@@ -859,6 +859,35 @@ ${routes}component App:
   });
 }
 
+published('listed pages navigate beside overlapping profile routes', 'listed-profiles', `routes nav:
+  home "/" render=build
+  docsPage "/en/docs/:slug" render=build pages=["auctions", "payments-fees"]
+  studio "/studio/:id" render=cached
+  profile "/:username" render=cached
+  profileArt "/:username/art" render=cached
+component App:
+  view:
+    column:
+      if top(nav).name == "docsPage":
+        h1 top(nav).params.slug
+        link "Fees" href=path("docsPage", "payments-fees")
+      else:
+        h1 top(nav).name
+`, '/en/docs/auctions', async page => {
+  await heading(page, 'auctions');
+  await page.getByRole('link', {name: 'Fees'}).click();
+  await heading(page, 'payments-fees');
+  expect(new URL(page.url()).pathname).toBe('/en/docs/payments-fees');
+  const built = await page.request.get(page.url());
+  expect(await built.text()).toContain('payments-fees</h1>');
+  await page.reload();
+  await heading(page, 'payments-fees');
+  for (const [path, owner] of [['/studio/art', 'studio'], ['/someone/art', 'profileArt']]) {
+    await page.goto(new URL(path, page.url()).href);
+    await heading(page, owner);
+  }
+});
+
 // The link opens the help page in the document of the first page.
 const home = 'home "/" render', help = 'help "/help" render';
 for (const [what, name, routes, parts, path = '/'] of [
@@ -1220,3 +1249,78 @@ for (const [direction, sign, order] of [['ltr', 1, 'order=0'], ['rtl', -1, '']])
         return document.activeElement.textContent === 'Card 150' && box.left >= seen.left && box.right <= seen.right;
       })).toBe(true);
     });
+
+for (const engine of ['chromium', 'webkit', 'firefox']) {
+  published(`${engine} keeps the hint size separate from the editor`, `hint-size-${engine}`, `style Hint:
+  ::placeholder:
+    font-size="0.75rem"
+
+component App:
+  state query = ""
+  action change(value: string):
+    query = value
+  view:
+    column:
+      input value=query input=change placeholder="Search by title or author" aria-label="Search" font="-exact-body":
+        ::placeholder:
+          font-size=16
+          color="#777777"
+      textarea class=Hint placeholder="Notes" aria-label="Notes" font="-exact-body"
+      input placeholder="Title" aria-label="Title" font-size=14:
+        ::placeholder:
+          font-size="-exact-body"
+      input placeholder="Author" aria-label="Author" font-size=14:
+        ::placeholder:
+          font-size="calc(50% + 1rem)"
+      input placeholder="Zero" aria-label="Zero" font-size=14:
+        ::placeholder:
+          font-size="0"
+`, '/', async page => {
+    for (const root of [20, 24]) {
+      await page.evaluate(size => document.documentElement.style.fontSize = size + 'px', root);
+      for (const [label, hint, body] of [
+        ['Search', 16, root], ['Notes', root * 0.75, root], ['Title', root, 14],
+        ['Author', root + 7, 14], ['Zero', 0, 14],
+      ]) {
+        const field = page.getByLabel(label, {exact: true});
+        const read = () => field.evaluate(el => [
+          getComputedStyle(el, '::placeholder').fontSize, getComputedStyle(el).fontSize,
+          el.getBoundingClientRect().height, el.matches(':placeholder-shown'), el.selectionStart,
+        ]);
+        await field.focus();
+        const empty = await read();
+        expect(empty.slice(0, 2)).toEqual([hint + 'px', body + 'px']);
+        expect(empty.slice(3)).toEqual([true, 0]);
+        await field.press('x');
+        expect(await read()).toEqual([...empty.slice(0, 3), false, 1]);
+        await field.press('Backspace');
+        expect(await read()).toEqual(empty);
+      }
+    }
+  }, [], {}, engine);
+}
+
+test('WebKit updates the hint size inside a shadow root with a fixed editor size', async () => {
+  const {site} = publish('hint-embed', `component App:
+  view:
+    input placeholder="Author" aria-label="Author" font-size=14:
+      ::placeholder:
+        font-size="calc(50% + 1rem)"
+`, '--embed');
+  const browser = await suiteBrowser('webkit'), page = await browser.newPage();
+  try {
+    await page.route('https://site.example/**', route => route.request().url().endsWith('.js')
+      ? route.fulfill({path: join(site, 'index.js')})
+      : route.fulfill({contentType: 'text/html', body: '<!doctype html><div id="mount"></div>'}));
+    await page.goto('https://site.example/');
+    await page.evaluate(async () => { (await import('/index.js')).mount(document.querySelector('#mount')); });
+    const field = page.getByLabel('Author');
+    for (const root of [20, 24]) {
+      await page.evaluate(size => document.documentElement.style.fontSize = size + 'px', root);
+      expect(await field.evaluate(el => [getComputedStyle(el).fontSize, getComputedStyle(el, '::placeholder').fontSize]))
+        .toEqual(['14px', root + 7 + 'px']);
+    }
+  } finally {
+    await browser.close();
+  }
+}, 120000);

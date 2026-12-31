@@ -39,20 +39,32 @@ fn macos_trim_selects_styled_measurement_and_ink_overflow() {
 }
 
 #[test]
-fn bitmap_cache_links_only_for_scroll_or_shadow_plans() {
-    for (body, expected) in [
-        (r#"text "Plain""#, false),
-        ("scroll height=80", true),
-        (r#"column box-shadow="0 2px 6px black""#, true),
+fn bitmap_cache_and_glyph_shadows_link_independently() {
+    for (body, cache, glyph) in [
+        (r#"text "Plain""#, false, false),
+        ("scroll height=80", true, false),
+        (
+            r#"text "Caption" text-shadow="0 1px 3px black""#,
+            false,
+            true,
+        ),
+        (r#"column box-shadow="0 2px 6px black""#, true, false),
+        (
+            r#"text "Both" box-shadow="0 2px 6px black" text-shadow="0 1px 3px black""#,
+            true,
+            true,
+        ),
     ] {
         let plan = contract::compile(&format!("component App\n  view\n    {body}\n")).unwrap();
         let cfg = MacosAppConfig::defaults_for("bitmaps");
-        let (_, links) = emit_links(&select_for_plan(&plan, &cfg, true));
-        assert_eq!(
-            links.contains("class MacImageClockCache"),
-            expected,
-            "{body}"
-        );
+        let selected = select_for_plan(&plan, &cfg, true);
+        let (_, links) = emit_links(&selected);
+        let separate = selected.box_shadow && selected.native_hints;
+        assert_eq!(separate, body.contains("box-shadow"), "{body}");
+        let readers = links.matches("enum ShadowWire").count() + usize::from(separate);
+        assert_eq!(readers, usize::from(glyph || separate), "{body}");
+        assert_eq!(links.contains("class MacImageClockCache"), cache, "{body}");
+        assert_eq!(links.contains("class MacShadowInk"), glyph, "{body}");
     }
 }
 
@@ -275,40 +287,8 @@ fn macos_appkit_idle_layer_memory_and_pixel_parity() {
 }
 
 #[cfg(target_os = "macos")]
-#[test]
-fn appkit_editors_raise_only_the_lines_with_taller_glyphs() {
-    let (source, flags) = parity_source("checkEditorLines()");
-    let run = |source: &str| {
-        let tmp = tempfile::tempdir().unwrap();
-        let (main, bin) = (tmp.path().join("main.swift"), tmp.path().join("main"));
-        std::fs::write(&main, source).unwrap();
-        let mut compile = std::process::Command::new("xcrun");
-        compile.arg("swiftc").arg(&main).arg("-o").arg(&bin);
-        assert!(compile.args(&flags).status().unwrap().success());
-        let output = std::process::Command::new(&bin).output().unwrap();
-        let errors = String::from_utf8_lossy(&output.stderr).into_owned();
-        (output.status.success(), errors)
-    };
-    let (passed, errors) = run(&source);
-    assert!(passed, "{errors}");
-    for (find, replace) in [
-        (
-            "guard box != own else { continue }",
-            "guard box != own, row.length == text.length else { continue }",
-        ),
-        (
-            "CTTypesetterSuggestLineBreak(typesetter, start, width) : text.length",
-            "text.length : text.length",
-        ),
-    ] {
-        assert_eq!(source.matches(find).count(), 1, "{find}");
-        let (passed, errors) = run(&source.replace(find, replace));
-        assert!(
-            !passed && errors.contains("wrapped editor of"),
-            "{find}: {errors}"
-        );
-    }
-}
+#[path = "links/lines.rs"]
+mod lines;
 
 #[cfg(target_os = "macos")]
 #[test]
@@ -367,6 +347,9 @@ fn parity_source(check: &str) -> (String, Vec<String>) {
         include_str!("../../../apple/selection/ParagraphStorage.swift"),
         include_str!("../../../modules/apple-runtime/ExactAppModules.swift"),
         include_str!("../swift/TextMark.swift"),
+        &exact_apple_tool::build::font_leading_swift(false),
+        include_str!("../../../apple/vertical/VerticalText.swift"),
+        include_str!("../swift/VerticalMetrics.swift"),
         include_str!("../../../apple/fonts/LineRoom.swift"),
         include_str!("../../../apple/fonts/NormalBox.swift"),
         include_str!("../swift/NormalLine.swift"),
@@ -375,6 +358,7 @@ fn parity_source(check: &str) -> (String, Vec<String>) {
         include_str!("../../../apple/fonts/EditorLines.swift"),
         include_str!("../../../apple/fonts/ReaderLayout.swift"),
         include_str!("../swift/ReaderMetrics.swift"),
+        include_str!("../../../apple/tool/tests/typography/FontLeading.swift"),
         include_str!("MixedLines.swift"),
         include_str!("../../../apple/fonts/TextLineInk.swift"),
         include_str!("../swift/BitmapCache.swift"),

@@ -52,6 +52,7 @@ fn mounted_with_wakes(
     let path = temp.path().canonicalize().unwrap().join("timer");
     let (wake, wakes) = mpsc::channel();
     let requests = !app.plan.plan().modules.is_empty();
+    let router = app.plan.plan().router.is_some();
     let mut starting = crate::start_with_registry(
         app.envelope.clone(),
         path,
@@ -64,6 +65,7 @@ fn mounted_with_wakes(
         }),
         move || {
             let mut links = listing();
+            links.router = router;
             if requests {
                 links.select_requests();
             }
@@ -965,5 +967,45 @@ fn a_start_time_in_the_opening_origin_view() {
         let origin = exact_origin_view_clock_origin(raw);
         exact_origin_view_free(raw);
         assert_eq!((origin, frame.keyframe_anims[0].start), (now(), 250));
+    }
+}
+
+#[test]
+fn back_follows_a_push_waiting_for_the_same_run() {
+    let app = clock_fixture(
+        &CLOCK_FIXTURE
+            .replace(
+                "component App:",
+                "routes nav:\n  library \"/\"\n  detail \"/detail\"\ncomponent App:",
+            )
+            .replace(
+                "    sampled = performanceNow()",
+                "    sampled = performanceNow() + 42\n    nav = push(nav, path(\"detail\"))",
+            ),
+    );
+    let (raw, _directory) = mounted(&app);
+    extern "C" fn now() -> f64 {
+        50_000.
+    }
+    unsafe {
+        assert!(exact_origin_view_live_clock(raw, now));
+        open(raw, true);
+        let frame = exact_origin_view_take(raw).cast::<Revision>();
+        assert!(!frame.is_null());
+        let frame = Box::from_raw(frame);
+        assert!(exact_origin_view_press(raw, &target(raw, &frame, "sample")));
+        assert!(exact_origin_view_back(raw));
+        assert!(exact_origin_view_run(raw));
+        assert_eq!(slot(raw, "sampled"), Some(Value::Number(42.)));
+        assert_eq!(
+            (&*raw.cast::<Presentation>())
+                .started
+                .engine
+                .0
+                .engine()
+                .url(),
+            "/"
+        );
+        exact_origin_view_free(raw);
     }
 }

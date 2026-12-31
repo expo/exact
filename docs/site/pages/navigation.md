@@ -167,6 +167,19 @@ header:
 - `change` runs once for each rename, with the new name. It does not run if the person cancels, leaves the name as it was, or enters a blank name.
 - While the field has `disabled=true` or `readonly=true`, the title offers no Rename. Use this while a save is running.
 
+To add commands to the title menu on iPhone and iPad, put buttons with `toolbarPlacement="title-menu"` directly in the same header. Tapping the title shows the buttons in document order. A disabled button stays in the menu.
+
+```text
+header:
+  input type="text" toolbarPlacement="title" value=name change=rename aria-label="Deck name" readonly=saving
+  button "Duplicate" toolbarPlacement="title-menu" press=duplicate
+  button "Export" toolbarPlacement="title-menu" press=exportDeck
+```
+
+While `saving` is true, Duplicate and Export stay available. When it becomes false, iOS adds Rename. For the two commands alone, replace the input with `h2 name`. Use an inline title. UIKit shows no menu on an expanded large title, so `exact check` refuses `h1` or `aria-level=1` in a standard header with a title menu. Keep the heading centered and any tab list outside the header.
+
+With `toolbarPlacement="editor"` or `"browser"` on the header, UIKit keeps even an `h1` inline. Tap the title at the leading edge for the menu. UIKit puts buttons with `toolbarPlacement="center"` in the middle when they fit and can move them to More when space is tight. On other hosts, use a button with a `popovertarget` that opens a menu.
+
 The other hosts refuse `toolbarPlacement="title"`. For an app that also runs there, [choose by platform](contract.md#use-another-file-on-one-platform), with `page` from [`exactPage()`](../../@main/modules/BUILTINS.md). Give their `header` a heading, and put the field in the page:
 
 ```text
@@ -266,7 +279,37 @@ On macOS, a button in the `header` shows only in that menu, and a button in the 
 
 In a native header on macOS or iOS, write `button "Undo" -exact-visibility-priority="high" press=undo` to keep Undo visible longer as space shrinks. The system moves `low` items into overflow before `standard` items (the default), then `high` items. This preference preserves the order of the buttons. It also applies to the iOS bottom toolbar. Before iOS 27, UIKit uses its default order.
 
+On iPadOS 16 and later, set `toolbarPlacement="editor"` on the route header to keep the title at the leading edge and show only the chevron for the system Back button. Use `toolbarPlacement="browser"` for the same layout with history navigation. Both styles show the title inline, even with an `h1`, and omit the wordmark image. Put `toolbarPlacement="center"` on each action button you want in the middle, directly inside the header. UIKit decides which actions fit as the window narrows.
+
+```text
+header toolbarPlacement="editor":
+  h2 "Draft"
+  button "Bold" toolbarPlacement="center" press=bold
+  button "Italic" toolbarPlacement="center" press=italic
+  button "Share" press=share
+```
+
+Use these placements in the iOS entry. On other hosts, omit them and put the buttons before or after the heading.
+
 On iOS 16 and later, `button "Done" toolbarPlacement="pinned-trailing" press=done` stays at the trailing edge of the header, past search and More. Keep the pinned group small because it cannot move into More. Use `button "Archive" toolbarPlacement="overflow" press=archive` for a command that belongs only in More. A disabled command stays in the menu. On macOS use a high priority for Done and an explicit menu for Archive.
+
+On iPadOS 16 and later, let people move and remove buttons in a route’s first native header. On iPadOS 27, choose **View > Customize Toolbar** in the menu bar.
+
+```text
+header id="editor" toolbarPlacement="customizable":
+  h2 document
+  button "Share" id="share" press=share
+  button "Annotate" id="annotate" disabled=locked press=annotate
+  button "Print" id="print" press=printDocument
+```
+
+Give the header a literal `id` for each arrangement. Reuse it for documents that share the arrangement. Give each button a distinct literal `id` and put it directly in the header. Keep these IDs when you translate a label. [UIKit saves the arrangement](https://developer.apple.com/documentation/uikit/uinavigationitem/customizationidentifier) across launches. Use `disabled` for permissions so the button keeps its place. Pinned and overflow-only actions stay outside the editor.
+
+The title stays inline, even with an `h1` or a leading-aligned `h2`. A button can use `press`, `popovertarget` or `commandfor` with `command="show-modal"`. Include at least one customizable button besides the control named by `navigationBack`. On a pushed route, UIKit uses that control for Back.
+
+On iPadOS 17 and later, a popover can point to a visible button. On iPadOS 16 UIKit does not report the button’s frame, so a popover uses the page as its anchor.
+
+On iPhone the buttons keep their declared positions. For hosts other than iOS, omit `toolbarPlacement="customizable"`. On Mac, use a [window toolbar](platforms/macos.md#let-people-arrange-the-windows-toolbar).
 
 On iOS 27.1 or later, give a header or bottom toolbar button `-exact-bar-axis="horizontal-only"` to hide it when no horizontal bar is available, or `"vertical-preferred"` to favor the side bar. `"automatic"` restores the default.
 
@@ -319,6 +362,20 @@ component App:
             input type="search" value=query input=search aria-label="Search cards" placeholder="Search"
             button "Add" press=add
 ```
+
+To show a verb beside a symbol in the bottom toolbar on iPhone and iPad, put both an image and text in a button that performs an immediate action. A button with a menu keeps the symbol alone. For an icon alone, give the button an `aria-label` and omit the text. Here Archive changes to Unarchive while Delete stays icon-only.
+
+```text
+row role="toolbar" toolbarPlacement="bottom" aria-label="Actions":
+  button press=archive disabled=saving:
+    image "symbol:sf/archivebox" aria-hidden=true
+    text (archived ? "Unarchive" : "Archive")
+  view flex=1
+  button press=remove aria-label="Delete":
+    image "symbol:delete" aria-hidden=true
+```
+
+VoiceOver and the overflow menu use the button’s `aria-label` if present and its text otherwise.
 
 On iOS 26 and later, an iPhone shows search as a field or a button to fit the width. The other actions leave while a person searches and return on Cancel. On iPad, inside a tab and on earlier versions, the search field is in the navigation bar and the buttons stay at the bottom.
 
@@ -507,6 +564,17 @@ A screen opens as usual when the element is missing or when the person has asked
 ### Going back
 
 Back removes the top screen and does nothing on the first one. iOS adds the edge swipe, macOS a toolbar button, Android its system gesture, and Linux the Back key, Alt+Left and Escape.
+
+In a Mac app with a local collection, choose **Window → Back**, press Command-[ or swipe back on a trackpad with page swiping enabled. In a test, use `back`. Keep the library mounted with `stack(nav)` so it keeps its scroll position. Save the selected key in the window's root state before pushing the detail.
+
+```text
+state selection = "" restore
+action show(id: string):
+  selection = id
+  nav = push(nav, path("note"))
+```
+
+Pass `note.id` to `show` from the row. Each window keeps its own selection. With `restore`, the key is part of that window's restoration record.
 
 A screen under another one stays mounted and its values stay up to date. Nobody can press or type there, but a [module's view](../../@main/modules/AUTHORING.md#build-a-widget) on it can still send its events.
 

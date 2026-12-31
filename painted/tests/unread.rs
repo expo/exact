@@ -60,6 +60,8 @@ fn a_drawing_names_the_effect_it_cannot_hold() {
     assert_eq!(unread(moved), ["a transform"]);
     let still = "column width=20 height=20 transition=\"translate 1s\"";
     assert_eq!(unread(still), [""; 0]);
+    let curved = "column width=20 height=20 border-radius=8 corner-shape=\"squircle\"";
+    assert_eq!(unread(curved), [""; 0]);
 }
 
 /// The lines of a Markdown text say how each run looks.
@@ -283,6 +285,49 @@ fn each_part_of_a_page_is_read_apart_from_the_others() {
     assert!(text.faded.is_none() && text.within.is_none());
 }
 
+/// UIKit's view of a navigation covers the whole outlet, also where the pages have no box.
+#[test]
+fn a_page_can_be_under_the_rest_of_its_outlet() {
+    let page = support::source(
+        r#"routes nav:
+  tab home "/" Home
+  tab more "/more" Home
+
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}`:
+      text "Behind" position="absolute" z-index=-1
+      column position="relative":
+        outlet
+        text "Beside"
+      row role="tablist":
+        button role="tab" aria-controls="panel-home" press=pick("home"):
+          text "Tabs"
+
+component Home:
+  view:
+    text "Page"
+"#,
+    );
+    let s = page.snapshot();
+    let mut entries = s.rows::<exact_scene::Entry>().values();
+    let apart = [entries.next().unwrap().0.node];
+    let faces = |pages_under| {
+        let part = Part {
+            apart: &apart,
+            pages_under,
+            ..Part::default()
+        };
+        let read = read_part(s, part).unwrap();
+        let face = |d: &Drawing| d.unread.or(d.text.as_deref()).map(str::to_owned);
+        read.display.iter().filter_map(face).collect::<Vec<_>>()
+    };
+    assert_eq!(faces(false), ["Behind", "Tabs", "Beside", APART]);
+    assert_eq!(faces(true), ["Behind", APART, "Beside", "Tabs"]);
+}
+
 /// The page around a turned box shows it, so it clips and fades it, and the box's own page does neither.
 #[test]
 fn a_turned_box_stands_in_its_place_with_its_opacity() {
@@ -411,6 +456,80 @@ fn a_run_with_a_background_is_named_and_its_words_stay_in_the_paragraph() {
         .any(|d| d.text.as_deref() == Some("After")));
 }
 
+/// Where no view has a material, the page has a colour for it, and never over one of the author's.
+#[cfg(exact_native)]
+#[test]
+fn a_material_is_a_translucent_colour_or_that_of_its_view() {
+    let page = support::source(
+        "component Page:\n  view:\n    column width=200 height=200:\n      row testId=\"glass\" border-radius=4 box-shadow=\"0 2px 4px #000000\" backgroundMaterial=\"glass\":\n        text \"In\"\n      row testId=\"own\" background-color=\"#112233\" backgroundMaterial=\"thin\"\n",
+    );
+    let s = page.snapshot();
+    let [glass, own] = ["glass", "own"].map(|name| page.find(name));
+    let of = |read: &Read, node| {
+        read.display
+            .iter()
+            .find(|it| it.node == node)
+            .unwrap()
+            .clone()
+    };
+    let shadows = |it: &Drawing| it.decor.as_ref().map_or(0, |decor| decor.shadows.len());
+
+    let whole = read(s).unwrap();
+    let part = Part {
+        top: Some(glass),
+        ..Part::default()
+    };
+    for read in [&whole, &read_part(s, part).unwrap()] {
+        let drawn = of(read, glass);
+        let paint = drawn.paint.unwrap();
+        assert_eq!((drawn.unread, shadows(&drawn)), (None, 1));
+        assert_eq!(
+            [paint.background_light, paint.background_dark],
+            [0xffff_ffb3, 0x2626_29b3]
+        );
+        assert_eq!([paint.top, paint.left], [0.5; 2]);
+        assert_eq!(
+            [paint.top_light, paint.top_dark],
+            [0x0000_001f, 0xffff_ff2e]
+        );
+    }
+    let paint = of(&whole, own).paint.unwrap();
+    assert_eq!(
+        [paint.background_light, paint.top.to_bits()],
+        [0x1122_33ff, 0]
+    );
+
+    // A sheet or a box that moves keeps its shadow. The page has that of any other box, under its view.
+    for (stay, left) in [(&[][..], 1), (&[glass], 0)] {
+        let materials = Some(stay);
+        let drawn = of(&read_part(s, Part { materials, ..part }).unwrap(), glass);
+        assert_eq!((drawn.unread, shadows(&drawn)), (None, left));
+        let paint = drawn.paint.unwrap();
+        assert_eq!([paint.background_light, paint.top.to_bits()], [0; 2]);
+    }
+    let around = Part {
+        apart: &[glass],
+        materials: Some(&[glass]),
+        ..Part::default()
+    };
+    let around = read_part(s, around).unwrap();
+    let stands: Vec<_> = around
+        .display
+        .iter()
+        .filter(|it| it.node == glass)
+        .collect();
+    let [shadow, view] = stands[..] else {
+        panic!("{stands:?}")
+    };
+    assert_eq!((shadow.unread, shadows(shadow)), (None, 1));
+    let paint = shadow.paint.unwrap();
+    assert_eq!(
+        [paint.background_light, paint.top_left_x.to_bits()],
+        [0, 4f32.to_bits()]
+    );
+    assert_eq!(view.unread, Some(APART));
+}
+
 #[test]
 fn what_is_not_displayed_has_no_place_on_the_page() {
     for style in ["", " position=\"relative\" z-index=1"] {
@@ -426,6 +545,22 @@ fn what_is_not_displayed_has_no_place_on_the_page() {
         assert_eq!(faces, ["Shown"], "{style}");
         assert_eq!(read.hidden.len(), 2);
     }
+}
+
+/// AppKit shows the button in the menu bar.
+#[cfg(all(exact_native, exact_host_appkit))]
+#[test]
+fn a_button_of_the_menu_bar_is_not_on_the_page() {
+    let page = support::source(
+        "component Page:\n  state n = 0\n  action add:\n    n = n + 1\n  view:\n    column width=200 height=200:\n      button -exact-menu=\"status\" aria-label=\"Tools\" press=add:\n        text \"Up there\"\n      button -exact-menu=\"file\" press=add:\n        text \"In both\"\n",
+    );
+    let read = read(page.snapshot()).unwrap();
+    let faces: Vec<_> = read
+        .display
+        .iter()
+        .filter_map(|d| d.text.as_deref())
+        .collect();
+    assert_eq!(faces, ["In both"]);
 }
 
 /// A commanded dialog inside a covered page or native bar is omitted as a layer on the page walk,

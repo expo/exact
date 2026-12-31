@@ -2,7 +2,7 @@
 use super::*;
 use exact_module_schema::local::{
     clipboard, links_call, local_network, login_item, provider_interface, request_slice,
-    NOTIFICATIONS,
+    NOTIFICATIONS, REQUEST_PERMISSION, STATUS,
 };
 
 pub fn reminders(plan: &Plan) -> bool {
@@ -58,9 +58,16 @@ impl Linked {
     }
 
     pub fn envelope(&self) -> Result<Option<exact_plan::collection::CollectionPlan>, String> {
+        self.envelope_for(false)
+    }
+
+    pub fn envelope_for(
+        &self,
+        has_app_code: bool,
+    ) -> Result<Option<exact_plan::collection::CollectionPlan>, String> {
         self.collection
             .as_deref()
-            .map(|bytes| origin::validated(bytes, self.module.is_some(), true))
+            .map(|bytes| origin::validated(bytes, self.module.is_some() || has_app_code, true))
             .transpose()
     }
 
@@ -176,7 +183,7 @@ impl WindowServices {
         Self {
             features,
             lock,
-            uses: "scheduleLocal, cancelLocal or setAppBadge",
+            uses: NOTIFICATIONS,
         }
     }
 
@@ -271,9 +278,9 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
     }
     #[cfg(feature = "app-code")]
     if let Some(code) = &app.app_code {
-        if data.collection.is_some() || data.has_queries() {
+        if data.collection.is_some() && !reminders(plan) && !clipboard(plan) {
             return Err(
-                "Use compiled app code without collections or rust.module.package on Linux.".into(),
+                "Use only local reminders and the clipboard with Linux collections.".into(),
             );
         }
         if let Some(module) = &data.module {
@@ -284,21 +291,27 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
             }
             #[cfg(feature = "script")]
             {
-                if app.images.remote() || !plan.fetches.is_empty() {
+                if data.collection.is_none() && (app.images.remote() || !plan.fetches.is_empty()) {
                     return Err("To use app.ts beside the clipboard or native modules on Linux, omit network requests and remote images.".into());
                 }
                 app_code::verify_script(plan, module, &code.sources)?;
                 return Ok(());
             }
         }
-        if let Some(missing) = exact_core_plan::app_source_names(plan)
-            .find(|name| !code.sources.iter().any(|s| s == name))
-        {
-            return Err(format!(
-                "Linux compiled app code package does not list declared source `{missing}`"
-            ));
+        if !data.has_queries() {
+            if let Some(missing) = exact_core_plan::app_source_names(plan)
+                .find(|name| !code.sources.iter().any(|s| s == name))
+            {
+                return Err(format!(
+                    "Linux compiled app code package does not list declared source `{missing}`"
+                ));
+            }
         }
-        return network(app, plan);
+        return if data.collection.is_some() {
+            Ok(())
+        } else {
+            network(app, plan)
+        };
     }
     if data.collection.is_some() || data.module.is_some() {
         if data.collection.is_some() && !reminders(plan) && !clipboard(plan) {
@@ -336,12 +349,16 @@ fn check_modules(app: &App, plan: &Plan) -> Result<(), String> {
             if provider_interface(plan.str(m.package)) == NOTIFICATIONS {
                 return !plan.str(m.package).starts_with("local/")
                     || m.live
-                    || !m.send
+                    || m.send == (plan.str(m.declared) == STATUS)
                     || match plan.str(m.declared) {
                         "scheduleLocal" => !plan.str(m.request).starts_with("schema:local:"),
                         "cancelLocal" => !plan.str(m.request).starts_with("schema:dismiss:"),
                         "setAppBadge" | "clearAppBadge" => {
                             !plan.str(m.request).starts_with("schema:badge:")
+                        }
+                        STATUS => !plan.str(m.request).starts_with("schema:status:"),
+                        REQUEST_PERMISSION => {
+                            !plan.str(m.request).starts_with("schema:permission:")
                         }
                         _ => true,
                     };
@@ -421,7 +438,11 @@ pub fn decode(bytes: &[u8], expected: [u8; 32]) -> Result<(App, Plan), String> {
         module: (!code.is_empty()).then(|| code.to_vec()),
         collection: (collection == 1).then(|| bytes.to_vec()),
     };
-    let plan = match linked.envelope()? {
+    #[cfg(feature = "app-code")]
+    let has_app_code = header.app.app_code.is_some();
+    #[cfg(not(feature = "app-code"))]
+    let has_app_code = false;
+    let plan = match linked.envelope_for(has_app_code)? {
         Some(envelope) => envelope.into_plan(),
         None => Plan::decode(bytes).map_err(|e| format!("{e:?}"))?,
     };

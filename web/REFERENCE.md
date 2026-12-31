@@ -205,6 +205,24 @@ returns `{ destroy, navigate, url }`. It accepts these options:
   other mounts of the same app.
 - `signal` is an `AbortSignal` that ends the mount.
 
+The app loads its modules, with their WebAssembly, workers and
+[picture decoders](../modules/AUTHORING.md#decode-pictures-on-the-web), from the
+folder of `index.js`. That can be another folder than the page's, such as one for
+each version, or another origin:
+
+```html
+<main id="shop"></main>
+<script type="module">
+  import { mount } from "https://cdn.example/shop/v2/index.js";
+  mount(document.getElementById("shop"));
+</script>
+```
+
+Another origin has to send `Access-Control-Allow-Origin` with these files. A
+module that starts a worker with `new Worker` needs one that the page's own origin
+serves, because browsers refuse a worker script from another origin. Pictures in
+`assets/` still load from the root of the page's origin.
+
 A click on a link to a path of the app first dispatches `exact-navigate` on
 `host`, with the path in `detail.url`. Call `preventDefault()` on that event to
 handle the link yourself.
@@ -673,11 +691,12 @@ routes nav:
 `newNote` could never open, so `exact check` refuses it. Keep the same route
 for links you have already published.
 
-You can include static pages if no two patterns with captures overlap. For
-example, `/shop/bookmarks` before `/shop/:category` can coexist with
-`/guide/:slug` and its list of pages.
+A route with `pages=` claims only the URLs its list produces. For example,
+`/en/docs/:slug` with `pages=["auctions", "payments-fees"]` builds two pages
+even when `/studio/:id` and `/:username/art` both match `/studio/art`.
+If another pattern matches a listed URL, put the page list before that pattern.
 
-For two patterns with captures to share URLs, omit static pages and use only
+For two open patterns with captures to share URLs, use only
 ASCII letters, digits and `-._~` in every literal segment in the table. The path
 parameters of both patterns must have type `string`. Find
 the first position where one pattern has a literal and the other has a capture.

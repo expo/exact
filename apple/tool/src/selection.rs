@@ -963,7 +963,8 @@ pub(crate) fn style_refusals_for_product(
     // inherited by the row or introduced within its content cannot.
     let mut promoted = std::collections::BTreeSet::new();
     let mut parents = std::collections::BTreeSet::new();
-    if tier2 && (requires_label_breaks(plan) || line_room(plan) || numerals(plan)) {
+    let native_lines = || line_room(plan) || exact_core_plan::font_leading(plan);
+    if tier2 && (requires_label_breaks(plan) || native_lines() || numerals(plan)) {
         promoted.extend(
             exact_core_plan::tier2_text_promotions(plan, &vectors)
                 .into_iter()
@@ -994,6 +995,7 @@ pub(crate) fn style_refusals_for_product(
     let projected = mounts.apple_visibility(true);
     let anchored = exact_apple_stamp::popovers::anchored(mounts, crate::admit::inactive_site);
     let gaps_lines = &exact_core_plan::gaps_lines(plan);
+    let leading = &exact_core_plan::requests_leading(plan);
     classify::uikit_style_nodes(plan, vectors)
         .flat_map(|(i, n, styles)| {
             let gesture = exact_apple_stamp::gesture::has_gesture(plan, &n);
@@ -1020,7 +1022,8 @@ pub(crate) fn style_refusals_for_product(
                     let conflicts = (id == StyleId::Hyphens as u32
                         || id == StyleId::ContentTransition as u32
                         || id == StyleId::TextBoxTrim as u32
-                        || gaps_lines(b))
+                        || gaps_lines(b)
+                        || leading(b))
                         && !promoted.is_empty()
                         && *promoted_here;
                     let (name, carried) = style(&b, conflicts);
@@ -1387,8 +1390,8 @@ pub(crate) fn may_return_word(plan: &Plan, binding: &exact_plan::BindingsRow, wo
 
 mod bars;
 pub(crate) use bars::{
-    back_title, context_menu_actions, large_titles, late_bar, leading_titles,
-    prominent_header_button, split_detail_bar, tab_targets, uikit_navigation_chrome,
+    back_title, context_menu_actions, large_titles, late_bar, leading_titles, prominent_bar_button,
+    split_detail_bar, tab_targets, uikit_navigation_chrome,
 };
 pub use bars::{
     clear_bars, header_search, header_shortcuts, header_subtitle, hidden_bars, navigation_chrome,

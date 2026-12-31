@@ -281,7 +281,7 @@ pub fn bundle_app_sources(
     } else {
         None
     };
-    crate::define::check_settings(settings, &snapshot.work.env_reads, |key| {
+    crate::define::check_settings(app, settings, &snapshot.work.env_reads, |key| {
         contract_reads.contains_key(key)
     })?;
     let stage = check_snapshot(tools, &req, &mut snapshot, Some(&roots))?;

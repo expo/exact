@@ -206,6 +206,8 @@ test "Look up a label":
   expect no failures
 ```
 
+To check what the app passed to an operation, add the argument's name after `.0`, as in `expect sent normalize.0.value == "bar"`.
+
 A source with a `url` or in an `api` block sends a request instead. Answer
 that with [`answer fetch`](#answer-requests), as in [Answer the server of
 an `api`](#answer-the-server-of-an-api).
@@ -888,7 +890,7 @@ test "Two callers share a refresh":
 - The actor answers other calls while its requests are out. A function outside `dataActor` that waits in `fetch` keeps the actor waiting too.
 - `clock +5000` runs the actor’s timers as their time comes. `clock settle` runs only those that are due now. `Date` keeps the real time.
 - [`answer socket`](#answer-a-websocket-from-typescript) plays the server of a `WebSocket`.
-- `exact test` cannot answer a request from [`exact:fetch`](typescript.md#read-a-reply-as-it-arrives). The call fails even with a matching `answer fetch`, so try that source in a standalone iOS or macOS development app.
+- `exact test` cannot answer a request from [`exact:fetch`](typescript.md#read-a-reply-as-it-arrives). The call fails even with a matching `answer fetch`, so try that source in a Linux app or a standalone iOS or macOS development app.
 - The actor can [keep a secret](typescript.md#keep-a-secret). A `reload` starts a new module and keeps the store, so a test can check that a sign-in outlives the app. `stored secret` seeds a token before launch.
 - `expect no failures` allows every caller of a request to fail with it.
 - For an [iOS or macOS account app](sign-in.md#keep-records-per-account) with `dataActor`, pass `--target ios` or `--target macos`, because `exact test` without a target refuses it.
@@ -1059,6 +1061,18 @@ Add `--json` for each test's file, inputs, failures, injected replies and checkp
 
 On Windows, run `exact test windows` in the app folder. Each test without `on` or with `windows` in its list opens a real window on a private desktop. Each test starts with fresh app storage. Install the [Windows build tools](platforms/windows.md#install-the-tools) and the matching Windows host source. Exact builds a test program for the app.
 
+If a step cannot find its target, the failure lists up to 12 painted test IDs in order and counts any others. It also tells you if the target is mounted without a visible box and gives the last failed app call’s message, if any. Password fields stay out of the list.
+
+For an overlay that calls [`captureScreens()`](platforms/windows.md#take-a-picture-of-every-display), put a PNG beside the test file. Give the answer first so the app can capture at startup. Use the installed `local/screen-capture` interface. The test can name `captureScreens` or the alias the app uses for it. The PNG can be up to 32 MiB, with at most 8192 pixels per side and 16,777,216 pixels in total.
+
+```contract-test
+test "Select part of the display" on windows:
+  answer call "captureScreens" with {"image":"display.png"}
+  tap "stage" drag 360 220 from 40 40 mouse
+```
+
+The test build replaces `local/screen-capture` for the whole case. Every call returns the same picture as one primary display at (0, 0), with scale 1 and the pointer at its center. The PNG dimensions are physical pixels. The window keeps its own size and scale, so use a picture the size of the desktop for a full-screen overlay. Without an answer the call fails. Neither case reads the desktop.
+
 Use a plain `tap` to press the center of a visible element by `testId`, including a Rust canvas. Check the text the window presented after the tap. For example, in the meter app, run this test.
 
 ```contract-test
@@ -1158,6 +1172,8 @@ web: 1 tests, 0 failed
 The web run skips the answer. With `--json`, its `skipped` list gives the line of each skipped step. The Mac run still refuses a misspelled call. Without `--target`, the steps for `web` run. Put the block above the first test to share its launch lines among all tests. A list such as `on macos, ios` names several platforms. See [the rules for these blocks](../../@main/contract/reference/docs/contract-grammar.md#steps-for-some-platforms).
 
 The platforms are those of [`by platform`](styles.md#give-a-platform-its-own-styles): `ios`, `macos`, `tvos`, `android`, `web`, `linux` and `windows`. The target also decides `formatShortcut` labels, and the app does not run if it uses an element, attribute or package call that the platform does not support. To check everything that a build for the platform refuses, run `exact check macos`. If `host` in `app.json` names platforms and leaves this one out, a warning says so. Repeat the option to run the files once for each platform, as in `exact test --target ios --target macos`. Each line of the report then starts with its platform.
+
+For `ios`, `macos` and `android`, a call that opens a system screen fails unless the action of an input step, such as `tap`, sends it. A call that a reply or a timer sends fails with `Presentation needs a foreground user action`, as it does in the app.
 
 The run still has no host. No simulator or device starts, and a test marked `on ios` stays `unknown`. On a Mac with Xcode, [`exact test ios`](#run-a-file-on-the-iphone-simulator) runs that test in UIKit if it uses only the steps listed there.
 

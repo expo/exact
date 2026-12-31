@@ -83,9 +83,21 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     },
     AppleOnly {
         hosts: IOS,
+        used: exact_core_plan::title_menu,
+        site: |sites| sites.title_menu,
+        message: r#"cannot use toolbarPlacement="title-menu". Use a button with a popovertarget that opens a menu"#,
+    },
+    AppleOnly {
+        hosts: IOS,
+        used: exact_core_plan::customizable_bar,
+        site: |sites| sites.bar_customization,
+        message: r#"cannot use toolbarPlacement="customizable". Remove the placement to keep the header buttons in their declared order"#,
+    },
+    AppleOnly {
+        hosts: IOS,
         used: exact_core_plan::bar_placement,
         site: |sites| sites.bar_placement,
-        message: r#"cannot use toolbarPlacement="pinned-trailing" or toolbarPlacement="overflow". On macOS prefer -exact-visibility-priority="high" for a pin. For overflow use a button that opens a menu"#,
+        message: r#"cannot use toolbarPlacement="editor", "browser", "center", "pinned-trailing" or "overflow". Remove toolbarPlacement to keep actions on either side of the heading. On macOS prefer -exact-visibility-priority="high" for a pin. For overflow use a button that opens a menu"#,
     },
     AppleOnly {
         hosts: IOS,
@@ -226,9 +238,27 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     },
     AppleOnly {
         hosts: IOS,
+        used: exact_core_plan::drag_points,
+        site: |sites| sites.drag_points,
+        message: "cannot name drag points for VoiceOver. Remove `-exact-accessibility-drag-points`",
+    },
+    AppleOnly {
+        hosts: IOS,
+        used: exact_core_plan::drop_points,
+        site: |sites| sites.drop_points,
+        message: "cannot name drop points for VoiceOver. Remove `-exact-accessibility-drop-points`",
+    },
+    AppleOnly {
+        hosts: IOS,
         used: exact_core_plan::activation_point,
         site: |sites| sites.activation_point,
         message: "has no touch of VoiceOver to place. Remove `-exact-accessibility-activation-point`",
+    },
+    AppleOnly {
+        hosts: (&["macos"], "a macOS"),
+        used: exact_core_plan::alert_quit,
+        site: |sites| sites.alert_quit,
+        message: "cannot set Quit behavior for an alert. Remove `-exact-prevents-app-termination`",
     },
     AppleOnly {
         hosts: APPLE,

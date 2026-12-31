@@ -96,6 +96,10 @@ pub struct App {
     /// replaces it with the row that the engine reads (LLP 1016.000 D11).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub streams: String,
+    /// The sources of app.ts that share the client of `dataActor` (LLP 1192 D1).
+    #[cfg(feature = "data-actor")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub data_actor: Vec<String>,
     /// The `fs.read` lines of app.ts, for the app files that a link drags out.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub drag_reads: String,
@@ -180,6 +184,9 @@ pub enum Provider {
     /// As `Script`, for an app.ts that sends requests.
     #[cfg(feature = "script")]
     ScriptHttp,
+    /// An app.ts whose `dataActor` keeps a client, with whatever its window needs.
+    #[cfg(feature = "data-actor")]
+    ScriptActor,
     #[cfg(feature = "app-code")]
     AppCode,
     #[cfg(feature = "app-code")]
@@ -344,6 +351,8 @@ fn describe_build(
         #[cfg(feature = "app-code")]
         app_code,
         streams: streams::names(&json, plan),
+        #[cfg(feature = "data-actor")]
+        data_actor: strings(&json["dataActor"]["sources"]),
         drag_reads: String::new(),
         regions: regions::request(&json)?,
         images: Images::collect(root, plan, payload.as_ref())?,
@@ -372,6 +381,13 @@ fn describe_build(
     admit::<true, true>(&mut app, plan)?;
     videos::held(root, plan)?;
     Ok(app)
+}
+
+#[cfg(feature = "data-actor")]
+fn strings(rows: &serde_json::Value) -> Vec<String> {
+    let rows = rows.as_array().into_iter().flatten();
+    rows.filter_map(|row| row.as_str().map(str::to_owned))
+        .collect()
 }
 
 /// Prefer the GTK theme for these roles. Other portable symbols use their baked paths.
@@ -477,6 +493,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         if !ordinary {
             return Err(presenter::BEFORE_UNLOAD_REFUSAL.into());
         }
+    }
+    #[cfg(feature = "data-actor")]
+    if !app.data_actor.is_empty() && presenter != Provider::ScriptActor {
+        return Err("A Linux window keeps the client of `dataActor` only for an app whose app.ts answers every source. Remove `dataActor` from app.json for this Linux app.".into());
     }
     streams::admit(app, presenter)?;
     if cfg!(not(feature = "wall-clock")) && clock(app, p) {

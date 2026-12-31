@@ -4,6 +4,8 @@ import UIKit
 
 typealias PlatformView = UIView
 typealias PlatformColour = UIColor
+@available(iOS 26, tvOS 26, visionOS 26, *)
+typealias PlatformContinuation = UIBackgroundExtensionView
 let uniformDepth = -CGFloat(1 << 20)
 /// Whether a link that is not paused always fires.
 let uniformLinkIsSteady = true
@@ -131,6 +133,14 @@ let uniformFont: UniformFont = { exact_session_font_ref($0, $1, $2) }
 
 @MainActor func uniformLayer(_ view: UIView) -> CALayer? { view.layer }
 
+private func materialMountTargetHook(_: some UIView, _ view: UIView) -> UIView { view }
+
+/// The view for a drawing over the material of another view.
+@MainActor func uniformMaterial(_ host: SessionView, _ view: UIView) -> UIView? {
+  let content = materialMountTargetHook(host, view)
+  return content === view ? nil : content
+}
+
 /// How much farther than the scene says a scroller's view goes, or nil for any other view.
 @MainActor func uniformOverhang(_ host: SessionView, _ id: UInt32, _ view: UIView)
   -> UIEdgeInsets?
@@ -168,7 +178,12 @@ let uniformFont: UniformFont = { exact_session_font_ref($0, $1, $2) }
   -> UniformLook
 {
   let traits = view.traitCollection
-  var behind: [UIColor] = []
+  // Past a round corner, or where the view ends within the one around it, another colour is behind.
+  let isWhole =
+    view === host
+    || view.layer.cornerRadius == 0
+      && view.frame.insetBy(dx: -0.5, dy: -0.5).contains(view.superview?.bounds ?? .zero)
+  var behind: [UIColor] = isWhole ? [] : [.clear]
   var at: UIView? = view
   while let view = at {
     if let colour = view.backgroundColor { behind.append(colour) }
@@ -177,7 +192,7 @@ let uniformFont: UniformFont = { exact_session_font_ref($0, $1, $2) }
   if let last, last.traits === traits, last.behind == behind { return last }
   return UniformLook(
     scale: traits.displayScale, dark: traits.userInterfaceStyle == .dark,
-    ground: uniformGround(host, view), traits: traits, behind: behind)
+    ground: isWhole ? uniformGround(host, view) : 0, traits: traits, behind: behind)
 }
 
 @MainActor private func uniformGround(_ host: SessionView, _ view: UIView) -> UInt32 {

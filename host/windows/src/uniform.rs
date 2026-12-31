@@ -31,7 +31,8 @@ use turned::Turned;
 #[cfg(not(exact_tier2_text))]
 compile_error!("the uniform renderer lays its own text out, which needs --cfg exact_tier2_text");
 
-/// Names the page among the parts of a window, whose other parts have the names of their nodes.
+/// Names the page among the parts of a window, whose other parts have the names of their nodes. What is raised
+/// over one has its name with every bit turned.
 const PAGE: u32 = u32::MAX;
 
 /// What the last page was made from.
@@ -40,7 +41,11 @@ struct Made {
     revision: u64,
     palette: Palette,
     scale: f32,
+    /// The nodes that the page leaves out, in order. `visibility` changes them between two revisions.
+    apart: Vec<u32>,
     parts: Vec<u32>,
+    /// The nodes that are over what the host has painted, in order.
+    raised: Vec<u32>,
     links: Vec<Links>,
     /// The boxes that are turned, and what motion shows of which nodes, both in order.
     turned: Vec<u32>,
@@ -66,8 +71,6 @@ pub(crate) struct Uniform {
     presenter: Option<Presenter>,
     /// The pixels of the display that a CSS pixel takes.
     pub scale: f32,
-    /// The images that show one of the system's symbols, which the host draws.
-    symbols: HashSet<u32>,
     /// What the page shows otherwise while an element is in a state, those states, and the ones that it was
     /// last shown in.
     looks: Vec<Look>,
@@ -89,7 +92,6 @@ impl Uniform {
             links: Vec::new(),
             presenter: None,
             scale: dpi as f32 / 96.,
-            symbols: HashSet::new(),
             looks: Vec::new(),
             states: BTreeSet::new(),
             shown: Vec::new(),
@@ -114,8 +116,6 @@ impl Uniform {
 
     /// Start a walk over the page.
     pub fn begin<C: Calls>(&mut self, host: &Host<C>) {
-        let symbols = host.images().iter().filter(|row| row.kind == 2);
-        self.symbols = symbols.map(|row| row.node).collect();
         self.links.clear();
         self.sheets.begin();
         self.look(host);
@@ -158,18 +158,29 @@ impl Uniform {
         all.filter(|state| self.states.contains(state)).collect()
     }
 
-    /// Whether the renderer draws what this node shows.
-    pub fn draws(&mut self, id: u32, kind: Kind, palette: Palette) -> bool {
-        self.dark = palette.dark;
+    /// A node shows something in a part of the page, which may hide all that is under it.
+    pub fn shows(&mut self, id: u32, kind: Kind, seen: Rect, hides: bool) {
         match kind {
-            Kind::Image => !self.symbols.contains(&id),
-            kind => kind == Kind::Svg,
+            Kind::Canvas | Kind::Video | Kind::WebView => self.sheets.paint(seen),
+            _ if kind.drawn_by_role() => self.sheets.paint(seen),
+            _ => self.sheets.show(id, seen, hides),
         }
+    }
+
+    /// Whether the renderer draws what this node shows.
+    pub fn draws(&mut self, kind: Kind, palette: Palette) -> bool {
+        self.dark = palette.dark;
+        matches!(kind, Kind::Image | Kind::Svg)
     }
 
     /// The next boxes are above all that was drawn so far.
     pub fn lift(&mut self, frame: &mut Frame, boxes: &[(u32, (f32, f32))]) {
         self.sheets.lift(frame, boxes);
+    }
+
+    /// All that was drawn so far shows blurred by so many device pixels.
+    pub fn blur(&mut self, frame: &mut Frame, by: f32) {
+        self.sheets.blur(frame, by);
     }
 
     /// Find the links in a text that the renderer draws. Says whether this is one.
@@ -249,19 +260,33 @@ impl Uniform {
             let styled = meta.disabled_styled || palette.contrast().is_some();
             item.node.drawn_opacity(own.unwrap_or(meta.opacity), styled)
         };
+        let sidebar = sidebar(host);
         let boxes = sheets.iter().flat_map(|sheet| &sheet.boxes);
-        let tops: HashSet<u32> = boxes.clone().map(|(node, _)| *node).collect();
+        let boxes = boxes.map(|(node, _)| *node);
+        let boxes = boxes.chain(sidebar.map(|(aside, _)| aside));
+        let tops: HashSet<u32> = boxes.clone().collect();
         let before = &self.turned;
-        let now = changes.find(host, opacity, &self.looks, before, self.scale, &tops);
+        let mut now = changes.find(host, opacity, &self.looks, before, self.scale, &tops);
+        if palette.contrast().is_some() {
+            let coloured = |look: &Look| matches!(look.other, Other::Background(_));
+            now.played.retain(|look| !coloured(look));
+        }
         let before = std::mem::replace(&mut self.turned, now);
         let mut turned: Vec<u32> = self.turned.poses.keys().copied().collect();
         turned.sort_unstable();
         let played = self.turned.played.iter();
+        let raised = sheets.iter().flat_map(|sheet| &sheet.raised);
+        let mut raised: Vec<u32> = raised.map(|(node, _)| *node).collect();
+        raised.sort_unstable();
+        let mut apart = host.apart();
+        apart.sort_unstable();
         let made = Made {
             revision: scene.header.revision,
             palette,
             scale: self.scale,
-            parts: boxes.map(|(node, _)| *node).collect(),
+            apart,
+            parts: boxes.collect(),
+            raised,
             links: std::mem::take(&mut self.links),
             turned,
             played: played
@@ -270,13 +295,6 @@ impl Uniform {
                 .collect(),
         };
         let again = new || self.made.as_ref() != Some(&made);
-        let meta = host.companion().nodes.iter();
-        // The button of a menu has the facts of a popover too, and belongs to the page.
-        let layers = meta.filter(|(node, meta)| {
-            meta.popover.is_some() && host.companion().menu_root(**node)
-                || meta.semantic_tag.as_deref() == Some("dialog")
-        });
-        let layers: Vec<u32> = layers.map(|(node, _)| *node).collect();
         let nodes = host.companion().nodes.keys();
         let nodes = nodes.filter(|node| scene.item(**node).is_some());
         let faded = nodes.map(|node| (*node, opacity(*node, None)));
@@ -287,27 +305,30 @@ impl Uniform {
         looks.extend(&self.turned.played);
         looks.sort_by_key(|look| look.node);
         let known = uniform::Known {
-            layers: &layers,
+            layers: &made.apart,
             moving: &[],
             links: &made.links,
             faded: &faded,
             looks: &looks,
             lines: &[],
             posed: &made.turned,
+            raised: &made.raised,
             colours: Colours {
                 of: &colours(host, palette),
                 all: varies(host, palette),
             },
+            forced: palette.contrast().map(|system| system.link),
         };
         let scheme = match palette.dark {
             true => uniform::Scheme::Dark,
             false => uniform::Scheme::Light,
         };
         let (reader, scale, now) = (&mut self.reader, self.scale, &self.turned);
-        let mut part = |top: Option<u32>, (x, y): (f32, f32)| {
+        let mut part = |top: Option<u32>, (x, y): (f32, f32), within, raised: bool| {
             let frame = top.and_then(|top| scene.window_frame(top));
-            let place = frame.map_or([0.; 2], |(left, top, ..)| [left - x, top - y]);
-            let ground = top.is_none().then(|| palette.canvas().to_be_bytes());
+            let [left, above] = frame.map_or([0.; 2], |(left, top, ..)| [left, top]);
+            let place = [left - x, above - y];
+            let ground = (top.is_none() && !raised).then(|| palette.canvas().to_be_bytes());
             let sheet = match top.filter(|top| now.poses.contains_key(top)) {
                 Some(top) => {
                     let mut played = now.played.iter().filter(|look| look.node == top);
@@ -315,26 +336,53 @@ impl Uniform {
                     let own = own.unwrap_or_else(|| opacity(top, None));
                     Some(uniform::Sheet::of_posed(top, own))
                 }
+                None if again && raised => reader.read_raised(scene, top, &known, scheme, scale),
                 None if again => reader.read(scene, top, &known, scheme, scale),
                 None => None,
             };
             uniform::Part {
-                name: top.unwrap_or(PAGE),
+                name: match raised {
+                    true => !top.unwrap_or(PAGE),
+                    false => top.unwrap_or(PAGE),
+                },
                 sheet,
                 corner: place.map(|by| (by * scale).round() as i32),
                 ground: ground.map(|[red, green, blue, _]| [red, green, blue]),
+                within,
             }
         };
+        let across = |x: u32| (x as f32 * scale).round() as i32;
+        let [right, bottom] = [width, height].map(|side| side as i32);
         let storeys = sheets.into_iter().enumerate().map(|(at, sheet)| {
-            let parts = match at {
-                0 => vec![part(None, (0., 0.))],
+            let mut parts = |raised| match at {
+                0 => match sidebar {
+                    // The host draws a line in the last pixels of the sidebar.
+                    Some((aside, wide)) => {
+                        let page = [across(wide), 0, right, bottom];
+                        let beside = [0, 0, across(wide - 1), bottom];
+                        vec![
+                            part(None, (wide as f32, 0.), Some(page), raised),
+                            part(Some(aside), (0., 0.), Some(beside), raised),
+                        ]
+                    }
+                    None => vec![part(None, (0., 0.), None, raised)],
+                },
                 _ => {
                     let boxes = sheet.boxes.iter();
-                    boxes.map(|(top, place)| part(Some(*top), *place)).collect()
+                    let boxes = boxes.map(|(top, place)| part(Some(*top), *place, None, raised));
+                    boxes.collect()
                 }
             };
             uniform::Storey {
-                parts,
+                blur: (sheet.blur > 0.).then_some(uniform::Blur {
+                    by: sheet.blur,
+                    with: crate::backdrop::soften,
+                }),
+                parts: parts(false),
+                raised: match sheet.raised.is_empty() {
+                    true => vec![],
+                    false => parts(true),
+                },
                 over: sheet.changes,
             }
         });
@@ -381,6 +429,14 @@ impl Uniform {
         let named: HashSet<&str> = named.filter_map(|m| m.image_source.as_deref()).collect();
         self.files.follow(&mut self.reader, &named, fresh)
     }
+}
+
+/// The aside that the window shows at the left of the page, and the width of its place there.
+fn sidebar<C: Calls>(_host: &Host<C>) -> Option<(u32, u32)> {
+    #[cfg(feature = "custom-sidebar")]
+    return _host.sidebar_beside_page();
+    #[cfg(not(feature = "custom-sidebar"))]
+    None
 }
 
 /// Each node's colours, as the host has them for what it paints itself.
@@ -431,11 +487,13 @@ fn looks<C: Calls>(host: &Host<C>, palette: Palette) -> Vec<Look> {
     looks
 }
 
-/// Measures the page's text in the fonts that the renderer draws, among them those of the app.
-pub(crate) fn measure(
+/// Has the page say what the renderer reads: its text is measured in the fonts that are drawn, among them those
+/// of the app, and a symbol has the name of its drawing in the app's package.
+pub(crate) fn prepare(
     engine: &mut exact_core_engine::CoreEngine,
     packed: Option<Arc<crate::Fonts>>,
 ) {
+    engine.set_portable_symbols(true);
     engine.set_tier2_layout_factory(
         Box::new(move || {
             let packed = packed.clone().map(|fonts| fonts as Arc<_>);
@@ -451,5 +509,80 @@ fn reader(artwork: &Artwork) -> uniform::Reader<File> {
     for (site, drawing) in artwork.vectors() {
         vectors.insert(*site, drawing.clone());
     }
+    for (name, drawing) in artwork.symbols() {
+        vectors.symbol(name, |_| drawing);
+    }
     uniform::Reader::new(vectors, uniform::letter)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct App(Arc<Artwork>);
+    impl Calls for App {
+        fn call(&mut self, source: &str, args: &[exact_plan::Value], answer: crate::Answer) {
+            ().call(source, args, answer);
+        }
+    }
+    impl crate::Sources for App {
+        const NAMES: &'static [&'static str] = &[];
+        fn artwork(&self) -> Option<&Arc<Artwork>> {
+            Some(&self.0)
+        }
+    }
+
+    #[test]
+    fn a_symbol_has_the_drawing_of_its_portable_name() {
+        let body = "image \"symbol:plus\" alt=\"Add\" width=20 height=20";
+        let plan = contract::compile(&format!("component App:\n  view:\n    {body}\n")).unwrap();
+        let line = exact_vector::lower::template("0 0 24 24", "M5 5H19V19Z", false).unwrap();
+        let line = exact_vector::record::try_encode(&line).unwrap();
+        let symbols = [("add".to_owned(), line)].into();
+        let artwork = Artwork::read(Default::default(), &symbols, &Default::default());
+        let app = App(artwork.unwrap().into());
+        let mut reader = reader(&app.0);
+        let display = crate::Display::with_calls(plan, app, (200, 100), 96, || {}).unwrap();
+        let (scene, known) = (display.host.snapshot(), uniform::Known::default());
+        let sheet = reader.read(scene, None, &known, uniform::Scheme::Light, 1.);
+        assert_eq!(sheet.unwrap().page.items.len(), 1);
+    }
+
+    #[cfg(all(feature = "motion", feature = "pointers"))]
+    #[test]
+    fn a_box_leaves_the_page_once_its_visibility_hides_it() {
+        let source = r#"component App:
+  state open = true
+  action close:
+    open = false
+  view:
+    column:
+      button "Close" testId="close" press=close
+      text "Saved" testId="saved" visibility=(open ? "visible" : "hidden") transition="visibility 0s 600ms"
+"#;
+        let plan = contract::compile(source).unwrap();
+        let program = crate::Program::admit(plan, "/").unwrap().with_directwrite();
+        let targets = crate::Targets::default();
+        let display = crate::Display::start(&program, (), (200, 100), 96, targets, || {});
+        let mut display = display.unwrap();
+        let time = Rc::new(std::cell::Cell::new(0.));
+        let clock = time.clone();
+        display.motion_clock(move || clock.get());
+        let mut apart = |display: &mut crate::Display<()>, now| {
+            time.set(now);
+            display
+                .dispatch(crate::Input::Tick, |frame, _| Ok(frame))
+                .unwrap();
+            let labels = display.view.labels.as_ref().unwrap();
+            let made = labels.uniform.as_ref().unwrap().made.as_ref().unwrap();
+            (made.revision, made.apart.clone())
+        };
+        assert!(apart(&mut display, 0.).1.is_empty());
+        let close = display.host.find("close").unwrap();
+        display.host.press(close).unwrap();
+        let (revision, nodes) = apart(&mut display, 599.);
+        assert!(nodes.is_empty());
+        let saved = display.host.find("saved").unwrap();
+        assert_eq!(apart(&mut display, 1200.), (revision, vec![saved]));
+    }
 }

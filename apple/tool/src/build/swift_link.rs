@@ -205,7 +205,7 @@ pub(super) fn select_system_bars(sources: &mut Vec<PathBuf>, plan: &Plan, reload
 // different font size.
 fn needs_ink_edges(plan: &Plan, mounts: &Mounts) -> bool {
     use exact_core_link::parse_style;
-    use exact_core_plan::StyleValue::{Auto, Em, Factor, Length};
+    use exact_core_plan::StyleValue::{Auto, Em, Factor, Keyword, Length};
     use exact_core_plan::{binding_closed_values, literal_value, node_bindings, Declaration::Set};
     let is_text = |node: &NodesRow| node.node_type == exact_schema::NodeType::Text as u8;
     let sized_run = plan.nodes.iter().any(|node| {
@@ -224,7 +224,7 @@ fn needs_ink_edges(plan: &Plan, mounts: &Mounts) -> bool {
         let styles = |id| node_bindings(plan, &node).filter(move |b| b.is_style(id));
         styles(LineHeight).any(|b| {
             binding_closed_values(plan, &b, |v| match parse_style(plan, &b, &v)? {
-                Set(Auto) => Some(()),
+                Set(Auto | Keyword(1)) => Some(()),
                 Set(Factor(bits)) => fits(f32::from_bits(bits)),
                 // Room between lines, which keep the height of their font.
                 Set(Length(room)) if room < 0 => Some(()),
@@ -701,11 +701,15 @@ pub(super) fn select_opt_in_hosts(
     hooks.symbol_variants = reloadable || selection::symbol_variants(plan);
     hooks.middle_ellipsis = reloadable || selection::middle_ellipsis(plan);
     hooks.line_room = reloadable || selection::line_room(plan);
+    hooks.font_leading = reloadable || exact_core_plan::font_leading(plan);
     sources.swift(hooks.refresh, "refresh/RefreshHost");
     sources.swift(hooks.inset_clip, "clip/InsetClip");
     sources.swift(hooks.inset_clip && hooks.button, "clip/ButtonClip");
     sources.swift(
-        hooks.text_size_limit || own.config.uikit.button_metrics || selection::grouped_labels(plan),
+        hooks.text_size_limit
+            || hooks.font_leading
+            || own.config.uikit.button_metrics
+            || selection::grouped_labels(plan),
         "text-size/TextSizeCategory",
     );
     sources.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
@@ -974,29 +978,7 @@ pub(super) fn optimized_module(name: &str, version: &str, sdk: &str, triple: &st
     module_command(name, version, sdk, triple, [SWIFT_OPTIMIZATION.into()])
 }
 
-/// The archive worker needs the line tables before either image is stripped.
-pub(super) fn device_symbols(args: &mut Vec<String>, options: Options) -> Option<PathBuf> {
-    if options.simulator || options.development {
-        return None;
-    }
-    let path = std::env::var_os("EXACT_DEVICE_DSYM")?;
-    args.push("-gline-tables-only".into());
-    Some(path.into())
-}
-
-pub(super) fn save_dsym(executable: &Path, destination: &Path) -> Result<()> {
-    let source = dsym_path(executable);
-    match fs::rename(&source, destination) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
-            fs::create_dir(destination)?;
-            resident::copy_dir(&source, destination, false)?;
-            fs::remove_dir_all(source)?;
-            Ok(())
-        }
-        Err(e) => Err(format!("preserve device dSYM: {e}").into()),
-    }
-}
+pub(super) use product::{device_symbols, save_dsym};
 
 pub(super) fn module_runtime(triple: &str) -> Vec<PathBuf> {
     let runtime = root().join("modules/apple-runtime");

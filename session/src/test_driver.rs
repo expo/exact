@@ -594,6 +594,9 @@ impl Case {
         let plan = match app {
             AppPlan::Ordinary(plan, map) => {
                 table.prepare_streams(plan, map)?;
+                if matches!(platform, Some("ios" | "macos" | "android")) {
+                    table.presents = contract::presenting_sources(plan, map);
+                }
                 plan
             }
             AppPlan::Collection(app) => app.plan(),

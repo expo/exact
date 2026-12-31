@@ -695,7 +695,7 @@ On iOS and macOS, a `textarea` with `markup="markdown"` shows a checkbox in plac
 
 In a standalone Android app, a task shows an empty or checked box, except while the field has the focus and the caret or the selection touches the task's paragraph. There the field shows the source. To tick or clear a task in an editable field, move the caret into it and change the character between the brackets.
 
-Windows refuses `markup="markdown"` on both `textarea` and `text`. Leave it out there, and both show the source.
+On Windows, a `textarea` takes a literal `markup="markdown"`. Its marks stay visible, and [`format` works from a toolbar](../docs/site/pages/controls.md#show-a-long-value-on-several-lines). Windows refuses `-exact-block-handles=true` on the field. It also refuses `markup="markdown"` on a `text`. Leave it out there, and the `text` shows the source.
 
 Set `"web_styled_markdown": true` to hide Markdown syntax in fields mounted on the client. Each field uses the reader's styles, keeps Markdown in its value and reports source offsets. The field formats up to 64 KiB of UTF-8. The lines after the last one that fits show their source and stay editable. Undo and redo stay with that field and reset when a new value replaces the draft. Server-rendered fields and browsers without plaintext editing support retain a native textarea.
 

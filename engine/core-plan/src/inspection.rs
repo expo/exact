@@ -142,7 +142,10 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let mut pages = Vec::<BindingPage>::with_capacity(count.div_ceil(PAGE));
     let mut repeated =
         (SELECT & BOUND_STYLE != 0 && !ignores_looks && p.bindings.cacheable_len() != 0)
-            .then(|| exact_plan::BindingCache::new(count));
+            .then(|| exact_plan::BindingCache::new(count.min(PAGE)));
+    // Only the preparation verdict can cross a page. Its reader and style
+    // column are fixed for this pass. Region line heights use a different reader.
+    let mut prepared = None;
     let mut next = 0;
     let mut implied_count = 0;
     let mut refused_layout = 0;
@@ -457,8 +460,17 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                             closed || crate::computed::open_style_supported(prop)
                         }) || paint_ready)
                         && styles.is_some_and(|unit| {
-                            unit.prepare(p, &b, paint, None, links.style_column)
-                                .is_some()
+                            let prepare = || {
+                                unit.prepare(p, &b, paint, None, links.style_column)
+                                    .is_some()
+                            };
+                            if repeated.is_some() && count >= 2 * PAGE {
+                                prepared
+                                    .get_or_insert_with(|| exact_plan::BindingCache::new(count))
+                                    .get_or_insert_with(b, prepare)
+                            } else {
+                                prepare()
+                            }
                         });
                     has_computed |= c.computed;
                     if c.computed && block {
@@ -494,6 +506,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     } else if !c.computed
                         && !dynamic_field_type
                         && !b.is_prop(PropId::KeepMounted)
+                        && !b.is_prop(PropId::EstimatedItemWidth)
                         && !b.is_prop(PropId::FontShorthand)
                         && !matches!(rule, Lower::Property(_) | Lower::Column(..))
                         && !(matches!(rule, Lower::Metadata)
@@ -557,6 +570,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
             rows.push(c);
         }
     }
+    drop(prepared);
     drop(slot_events);
     let binding = |id| {
         let s = slot(id);
@@ -597,6 +611,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let has_prop = |id: PropId| rules.contains_key(rule_key(BindingKind::Prop, id as u16));
     let has_style = |id: StyleId| rules.contains_key(rule_key(BindingKind::Style, id as u16));
     let has_list_props = has_prop(PropId::Virtualized)
+        || has_prop(PropId::EstimatedItemWidth)
         || has_prop(PropId::InitialItemCount)
         || has_prop(PropId::ReachMargin)
         || has_prop(PropId::KeepMounted);
@@ -1255,6 +1270,9 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
                     });
                 }
             }
+            // The check of drawings above has named a transition inside an SVG.
+            #[cfg(not(exact_core_no_std))]
+            let apple = apple && !sites::in_svg(&n);
             if apple && !visibility::apple_transition(p, &n, &b, || apple_visibility(node_id)) {
                 mark(location, "value.style.transition", true);
             }

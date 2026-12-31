@@ -88,7 +88,7 @@ Linux and Windows refuse `window` on a link, and `target` on a link into the app
 
 ### Finish work before a window closes
 
-On Linux, an action on `beforeunload` runs when a person closes the window or chooses Quit from a status item. Call `preventDefault()` to keep the window open. Call `close()` when the work is done, which does not ask again:
+On macOS and Linux, an action on `beforeunload` runs when a person closes the window. On macOS it also runs when the app receives a quit request. On Linux it runs when a person chooses Quit from a status item. Call `preventDefault()` to keep the window open. Call `close()` when the work is done, which does not ask again:
 
 ```contract
 component App:
@@ -104,8 +104,12 @@ component App:
         button "Close without saving" press=discard
 ```
 
+On macOS, put the listener in a standalone app with one window. The close button and ⌘W ask before hiding a window kept by `keepRunning` or a status item. Calling `hideWindow()` directly skips the question. ⌘Q and Quit from the Dock ask even when the window is hidden. A veto brings the window back.
+
+To answer after a save on macOS, include both `close()` and `cancelClose()` in the app. Call `close()` on success to finish the original close or quit. Call `cancelClose()` when the person stays or the save fails. Every vetoed quit needs an answer, since macOS can be waiting to log out or restart. Without a call to `cancelClose()` in the app, a veto cancels Quit immediately and a later `close()` closes only the window.
+
 - Put the one listener on a root view outside any `if` or `for`. `exact check linux` refuses it elsewhere, and in an app with a collection, an account, reminders, live activities, live updates (`updates` with `mode` set to `live`), server regions or a game.
-- Hiding the window to a status item does not ask. If the app keeps a hidden window, the window comes back.
+- On Linux, hiding the window to a status item does not ask. If the app keeps a hidden window, the window comes back.
 - A sign-out that closes other windows does not ask them.
 - On the web, the browser [asks the person itself](../../@main/web/INTERACTIONS.md).
 
@@ -276,6 +280,10 @@ component Reader:
 
 Set the first Mac window's size with [`host.macos.window`](platforms/macos.md#window-and-system-version) in `app.json`. Its default content size is 900 by 640 points and its default minimum is 320 by 240. A new window normally starts at the size of the window that opened it.
 
+For **Window → Zoom**, set [`idealWidth` and `idealHeight`](../../@main/contract/reference/APP-JSON.md#macos-window-size) together. Zoom fits that content size on the current display. Choose Zoom again to return to the previous size and position. You can still resize the window beyond its ideal size.
+
+Named windows inherit the main window’s ideal size unless you override it in `named`. Unnamed windows use the system default. Settings disables Zoom, so omit both ideal dimensions from `named.settings`.
+
 To give Settings its own content size, add this object under `host.macos.window` and open it with `link href="/settings" target="settings"`.
 
 ```json
@@ -286,7 +294,7 @@ To give Settings its own content size, add this object under `host.macos.window`
 }
 ```
 
-Set the main window's dimensions directly on `host.macos.window`. Each entry in `named` inherits any dimensions you omit. Exact refuses `named.main`. The minimum must fit the opening size after inheritance. Opening a live window keeps its current size. A saved frame takes precedence over the opening size, subject to the minimum.
+Set the main window's dimensions directly on `host.macos.window`. Each entry in `named` inherits any opening and minimum dimensions you omit. Exact refuses `named.main`. The minimum must fit the opening size and any ideal size after inheritance. Opening a live window keeps its current size. A saved frame takes precedence over the opening size, subject to the minimum.
 
 A Mac app normally relaunches with one window. In a standalone app with [`restore` state](data.md#keep-a-value-with-its-window), macOS can [reopen the main window and any unnamed windows](platforms/macos.md#what-a-relaunch-opens) that were open when the app quit. With [Exact's sign-in](sign-in.md#keep-records-per-account), each window gets its restored values back only if the same account is still signed in. An app with a local `collection` can restore its one window.
 

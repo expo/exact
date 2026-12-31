@@ -91,10 +91,27 @@ pub struct ExactAppleFolders {
 pub struct ExactAppleHttpHooks {
     pub open: unsafe extern "C" fn(
         *mut c_void,
-        unsafe extern "C" fn(*mut c_void, u64, bool, u16, *const u8, usize, *const u8, usize),
+        unsafe extern "C" fn(*mut c_void, u64, u8, u16, *const u8, usize, u64),
         unsafe extern "C" fn(*mut c_void),
     ) -> *mut c_void,
-    pub start: unsafe extern "C" fn(*mut c_void, u64, *const u8, usize, *const u8, usize, u8, u64),
+    pub start: unsafe extern "C" fn(
+        *mut c_void,
+        u64,
+        *const u8,
+        usize,
+        u8,
+        *const u8,
+        usize,
+        u64,
+        i64,
+        u8,
+        *const u8,
+        usize,
+        u8,
+        u64,
+    ),
+    pub read_next: unsafe extern "C" fn(*mut c_void, u64),
+    pub push_body: unsafe extern "C" fn(*mut c_void, u64, *const u8, usize, bool),
     pub cancel: unsafe extern "C" fn(*mut c_void, u64),
     pub close: unsafe extern "C" fn(*mut c_void),
 }
@@ -548,6 +565,8 @@ pub unsafe fn config_from_swift(
         access_group: access_group_from_c(access_group, access_group_len),
         #[cfg(any(test, all(exact_app_library, exact_app_library_secrets)))]
         la_host: Some(Arc::new(SwiftLaAuthHost(shared_host.clone()))),
+        #[cfg(test)]
+        secrets_override: None,
         #[cfg(any(test, all(exact_app_library, exact_app_files)))]
         folders: folders_from_c(folders),
         #[cfg(any(test, all(exact_app_library, exact_app_files)))]

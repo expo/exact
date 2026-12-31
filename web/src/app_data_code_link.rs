@@ -2,8 +2,8 @@
 //! apps) into one browser ES module (LLP 1279 D1, D2, D4).
 
 use super::{
-    direct_pool_js, direct_runtime_js, hash12, stage_kotlin_browser_assets, verify_esm,
-    CompiledCode, Language, CARRIER_JS, CLOSE, SERVICES_JS, WITH,
+    add_carrier_assets, direct_pool_js, direct_runtime_js, hash12, stage_kotlin_browser_assets,
+    verify_esm, CompiledCode, Language, CLOSE, WITH,
 };
 use crate::app_data::esm::AppModule;
 use crate::resource::quote;
@@ -19,14 +19,9 @@ pub(crate) fn build_direct_module(
     uses_table: bool,
     wasm_by_lang: &[(Language, &CompiledCode)],
 ) -> Result<(String, BTreeMap<String, Vec<u8>>, Vec<String>), String> {
-    let services_hash = hash12(SERVICES_JS);
-    let services_file = format!("exact-services.{services_hash}.mjs");
-    let services_path = format!("assets/{services_file}");
-    let carrier_src = CARRIER_JS.replace("'./services.mjs'", &quote(&format!("./{services_file}")));
-    let carrier_bytes = carrier_src.into_bytes();
-    let carrier_hash = hash12(&carrier_bytes);
-    let carrier_file = format!("exact-library.{carrier_hash}.mjs");
-    let carrier_path = format!("assets/{carrier_file}");
+    let mut assets = BTreeMap::new();
+    let mut extra_modules = Vec::new();
+    let carrier_file = add_carrier_assets(&mut assets, &mut extra_modules);
 
     let runtime_js = direct_runtime_js(&carrier_file);
     let runtime_hash = hash12(runtime_js.as_bytes());
@@ -54,8 +49,6 @@ pub(crate) fn build_direct_module(
         }
     }
 
-    let mut assets = BTreeMap::new();
-    let mut extra_modules = Vec::new();
     let mut wasm_paths = Vec::with_capacity(used_langs.len());
     let mut lang_to_idx: BTreeMap<Language, usize> = BTreeMap::new();
     let mut mod_entries: Vec<(String, Option<(String, String)>)> =
@@ -280,8 +273,6 @@ pub(crate) fn build_direct_module(
     if let Some((pool_path, pool_bytes)) = pool_asset {
         assets.insert(pool_path, pool_bytes);
     }
-    assets.insert(services_path, SERVICES_JS.to_vec());
-    assets.insert(carrier_path, carrier_bytes);
     Ok((direct_file, assets, wasm_paths))
 }
 
@@ -317,7 +308,10 @@ pub(crate) fn combine_all_modules(
         return Ok(compiled.into_iter().next().unwrap().0);
     }
 
+    let typescript = ts.is_some();
     let ts_local_imports = ts.as_ref().is_some_and(|(m, _)| m.local_imports);
+    let ts_client = ts.as_ref().and_then(|(m, _)| m.client.clone());
+    let has_client = ts_client.is_some();
     let mut js = String::new();
     let mut exports = BTreeSet::new();
     let mut extra_modules = Vec::new();
@@ -383,7 +377,7 @@ pub(crate) fn combine_all_modules(
         )
         .unwrap();
         writeln!(js, "export {{$allClose as {}}};", quote(CLOSE)).unwrap();
-    } else if account {
+    } else if account || has_client {
         if let Some((ts_mod, _)) = &ts {
             let ts_rel = ts_mod
                 .asset_path
@@ -405,23 +399,29 @@ pub(crate) fn combine_all_modules(
             objects.push("await $t.create(c)".to_owned());
         }
         let mut close_calls = Vec::new();
+        let mut top_close_calls = Vec::new();
         let mut with_wrap = String::from("f()");
         for mi in 0..compiled_rels.len() {
             writeln!(init, "const $o{mi}=$r{mi}.create();").unwrap();
             objects.push(format!("$o{mi}"));
             close_calls.push(format!("$o{mi}[{}]?.()", quote(CLOSE)));
+            top_close_calls.push(format!("$r{mi}[{}]?.()", quote(CLOSE)));
             with_wrap = format!("$o{mi}[{}](s,()=>({with_wrap}))", quote(WITH));
         }
         writeln!(
             js,
-            "export async function create(c){{{init}return Object.assign({},{{\
+            "function $allClose(){{{};}}\n\
+             export async function create(c){{{init}return Object.assign({},{{\
                 [{}]:()=>{{{};}},\
                 [{}]:(s,f)=>{with_wrap}\
-            }});}}",
+            }});}}\n\
+            export {{$allClose as {}}};",
+            top_close_calls.join(";"),
             objects.join(","),
             quote(CLOSE),
             close_calls.join(";"),
             quote(WITH),
+            quote(CLOSE),
         )
         .unwrap();
     } else {
@@ -522,7 +522,9 @@ pub(crate) fn combine_all_modules(
         asset_path,
         exports,
         assets,
+        typescript,
         local_imports: ts_local_imports,
+        client: ts_client,
         wasm_paths,
         extra_modules,
         fetch_origins,

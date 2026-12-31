@@ -205,6 +205,7 @@ final class OriginStartup: UIViewController, UIWindowSceneDelegate {
         host.session = session
         attachRangeReader(host, session)
         enableListPlacement(session)
+        installOriginAppCode(self, host)
         let changed = area.size != openingViewport.size || font != openingViewport.font
         if changed
           && !exact_origin_view_resize(session, Float(area.width), Float(area.height), font)
@@ -385,3 +386,4 @@ private func closeOriginDelivery(_: some UIViewController) {}
 @MainActor private func prepareOrigin<T>(_: T, _: SessionView) -> Bool { true }
 @MainActor private func refuseOrigin<T>(_: T, _: String) {}
 @MainActor private func finishPendingModuleTurn<T>(_: T) -> Bool { false }
+@MainActor private func installOriginAppCode<T>(_: T, _: SessionView) {}

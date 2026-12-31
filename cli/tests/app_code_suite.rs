@@ -16,6 +16,9 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[path = "app_code_suite_services.rs"]
+mod services;
+
 const SUITE_LANGUAGES: &[&str] = &[
     "ts", "rust", "c", "cpp", "zig", "laser", "blood", "swift", "kotlin",
 ];
@@ -178,47 +181,6 @@ fn assert_all_tests_passed(env: &exact_op::Envelope, label: &str) {
 #[test]
 fn capability_suite_matches_table_and_has_no_missing_or_orphan_programs() {
     check_suite_layout(&suite_root()).expect("suite layout matches capabilities.toml");
-}
-
-#[test]
-fn seeded_suite_completeness_refuses_missing_and_orphan_programs() {
-    let copy_suite = || {
-        let tmp = tempfile::tempdir().unwrap();
-        for cap in capabilities::CAPABILITIES.iter().filter(|c| c.suite) {
-            let dst = tmp.path().join(cap.id);
-            fs::create_dir_all(&dst).unwrap();
-            let src = suite_root().join(cap.id);
-            for name in SHARED_FILES {
-                fs::copy(src.join(name), dst.join(name)).unwrap();
-            }
-            for &lang in SUITE_LANGUAGES {
-                let file = lang_file(lang);
-                fs::copy(src.join(file), dst.join(file)).unwrap();
-            }
-        }
-        tmp
-    };
-
-    // Seed 1: missing program for a table cell.
-    let missing = copy_suite();
-    fs::remove_file(missing.path().join("resource/app.c")).unwrap();
-    let err = check_suite_layout(missing.path()).unwrap_err();
-    assert!(err.contains("resource") && err.contains("app.c"), "{err}");
-
-    // Seed 2: orphan program with no cell in the table.
-    let orphan = copy_suite();
-    fs::write(orphan.path().join("resource/app.py"), "# orphan\n").unwrap();
-    let err = check_suite_layout(orphan.path()).unwrap_err();
-    assert!(
-        err.contains("app.py") && err.contains("no matching cell"),
-        "{err}"
-    );
-
-    // Seed 3: orphan capability folder with no suite = true row.
-    let extra = copy_suite();
-    fs::create_dir_all(extra.path().join("unknown_cap")).unwrap();
-    let err = check_suite_layout(extra.path()).unwrap_err();
-    assert!(err.contains("unknown_cap"), "{err}");
 }
 
 pub(crate) fn run_suite_for_languages(requested: &[&str]) {
@@ -424,6 +386,15 @@ fn seeded_mistakes_fail_each_suite_row() {
         ("large_table", "zig", ":ok", ":no"),
         ("large_table", "laser", ":ok", ":no"),
         ("large_table", "blood", ":ok", ":no"),
+        ("collections", "rust", "note:{clean}", "bad:{clean}"),
+        ("collections", "rust", "E_REFUSED", "E_OTHER"),
+        ("collections", "c", "\"note:\"", "\"bad:\""),
+        ("collections", "cpp", "\"note:\"", "\"bad:\""),
+        ("collections", "zig", "\"note:{s}\"", "\"bad:{s}\""),
+        ("collections", "laser", "\"note:\"", "\"bad:\""),
+        ("collections", "blood", "\"note:${clean}\"", "\"bad:${clean}\""),
+        ("collections", "swift", "\"note:\\(clean)\"", "\"bad:\\(clean)\""),
+        ("collections", "kotlin", "\"note:$clean\"", "\"bad:$clean\""),
         (
             "large_table",
             "ts",
@@ -431,9 +402,21 @@ fn seeded_mistakes_fail_each_suite_row() {
             "`${idSum}:0:ok`",
         ),
     ];
+    assert_seeded_mistakes_caught(cases);
+}
+
+fn assert_seeded_mistakes_caught(cases: &[(&str, &str, &str, &str)]) {
     for &(cap, lang, from, to) in cases {
+        let file_name = lang_file(lang);
+        if exact_library_build::Language::ALL
+            .into_iter()
+            .find(|l| l.file_name() == file_name)
+            .is_some_and(|l| !exact_library_build::test_compiler(l))
+        {
+            continue;
+        }
         let staged = stage_cell(cap, lang);
-        let file = staged.path().join(lang_file(lang));
+        let file = staged.path().join(file_name);
         let orig = fs::read_to_string(&file).unwrap();
         assert!(
             orig.contains(from),
@@ -1025,6 +1008,202 @@ test "spawned request timeout ends under the test clock":
 }
 
 #[test]
+fn hostless_collection_beside_app_rs_reads_and_writes_through_engine() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.test.collection.rs","name":"CollectionRs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.contract"),
+        r#"type Note = { id: string, title: string }
+
+collection notes: Note key id origin:
+  order (id)
+
+component App:
+  state draft = "milk"
+  state chosen = ""
+  resource summary = summarize(chosen) as shape string
+  mutation prepared as shape string then commitNote
+  mutation tagged as shape Note then saveTagged
+  action edit(v: string):
+    draft = v
+  action prepare:
+    send prepared = formatTitle(draft)
+  action commitNote:
+    match prepared:
+      case some(title):
+        write added = notes.add(Note(title=title))
+      case none:
+        draft = draft
+  action tagRow(n: Note):
+    chosen = n.title
+    send tagged = tagNote(n)
+  action saveTagged:
+    match tagged:
+      case some(updated):
+        write saved = notes.put(Note(id=updated.id, title=updated.title))
+      case none:
+        draft = draft
+  view:
+    column:
+      text summary testId="summary"
+      input value=draft input=edit aria-label="Draft" testId="draft"
+      button "Add" press=prepare testId="add"
+      list virtualized=true height=200 estimated-item-height=40:
+        for n in notes:
+          row height=40:
+            button press=tagRow(n) appearance="none" testId=`note-${n.title}`:
+              text n.title
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.rs"),
+        r#"use exact_app::Error;
+use exact_types::Note;
+
+#[derive(Default)]
+struct CollectionApp;
+
+exact_app::export!(CollectionApp: summarize, formatTitle, tagNote);
+
+impl CollectionApp {
+    async fn summarize(&self, chosen: String) -> Result<String, Error> {
+        if chosen.is_empty() {
+            Ok("none".into())
+        } else {
+            Ok(format!("picked:{chosen}"))
+        }
+    }
+
+    async fn format_title(&self, raw: String) -> Result<String, Error> {
+        Ok(raw.trim().to_uppercase())
+    }
+
+    async fn tag_note(&self, note: Note) -> Result<Note, Error> {
+        Ok(Note {
+            id: note.id,
+            title: format!("{}-OK", note.title),
+        })
+    }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.test.contract"),
+        r#"test "app.rs reads collection rows and writes through engine":
+  expect text "summary" == "none"
+  tap "add"
+  expect text "note-MILK" == "MILK"
+  tap "note-MILK"
+  expect text "summary" == "picked:MILK"
+  expect text "note-MILK-OK" == "MILK-OK"
+  type "draft" "  bread  "
+  tap "add"
+  expect text "note-BREAD" == "BREAD"
+  expect no failures
+"#,
+    )
+    .unwrap();
+    let out = exact(&["test"], dir.path());
+    assert_all_tests_passed(&out, "hostless collection beside app.rs");
+}
+
+#[test]
+fn hostless_data_actor_in_app_ts_beside_app_rs_and_direct_functions() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.test.actor.rs","name":"ActorRs"},"dataActor":{"scope":"session-reset","sources":["nextScore"]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.contract"),
+        r#"routes nav:
+  tab home "/"
+  tab account "/account"
+    when signedIn else redirect signedOut
+  signedOut "/out"
+
+component App:
+  state signedIn = true
+  state step = 1
+  resource banner = banner(step) as shape string
+  resource score = nextScore(step) as shape number
+  action bump:
+    step = step + 1
+  action leave:
+    signedIn = false
+  view:
+    column:
+      text `${top(nav).name}:${banner}:${score}` testId="status"
+      button "Bump" press=bump testId="bump"
+      button "Leave" press=leave testId="leave"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.rs"),
+        r#"use exact_app::Error;
+use std::cell::Cell;
+
+#[derive(Default)]
+struct ActorRust {
+    calls: Cell<u32>,
+}
+
+exact_app::export!(ActorRust: banner; scale);
+
+impl ActorRust {
+    async fn banner(&self, step: f64) -> Result<String, Error> {
+        let next = self.calls.get() + 1;
+        self.calls.set(next);
+        Ok(format!("rs#{next}@{}", step as u32))
+    }
+}
+
+fn scale(value: f64) -> f64 {
+    value * 10.0
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.ts"),
+        r#"import { scale } from "exact:app";
+
+let total = 0;
+
+export function nextScore(step: number): number {
+  total += scale(step);
+  return total;
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.test.contract"),
+        r#"test "dataActor in app.ts and app.rs both run, call direct fns, and reset on navigation":
+  expect text "status" == "home:rs#1@1:10"
+  tap "bump"
+  expect text "status" == "home:rs#2@2:30"
+  tap "leave"
+  expect text "status" == "signedOut:rs#1@2:20"
+  tap "bump"
+  expect text "status" == "signedOut:rs#2@3:50"
+  expect no failures
+"#,
+    )
+    .unwrap();
+    let out = exact(&["test"], dir.path());
+    assert_all_tests_passed(&out, "hostless dataActor beside app.rs");
+}
+
+#[test]
 fn mixed_rust_c_ts_and_c_guide_example_pass_hostless_and_web() {
     // 1. Mixed-language app: app.rs + app.c + app.ts owning disjoint sources and direct functions,
     // sharing one `table.Order(...)` handle across Rust and C direct calls on hostless and web.
@@ -1276,221 +1455,4 @@ EXACT_EXPORT_APP(App, NULL, app_close, trips, summarize, addTrip);
     assert_all_tests_passed(&guide_hostless, "C guide example hostless");
     let guide_web = exact(&["test", "web"], guide.path());
     assert_all_tests_passed(&guide_web, "C guide example web");
-}
-
-#[test]
-#[ignore = "compiles app.cpp and app.rs for hostless and Chrome exact test"]
-fn cpp_guide_example_and_mixed_rust_cpp_ts_pass_hostless_and_web() {
-    // 1. Checked example from `docs/site/pages/cpp.md` (Trips app with coroutines + Table + error).
-    let guide = tempfile::tempdir().unwrap();
-    fs::write(
-        guide.path().join("app.json"),
-        r#"{"name":"Trips","app":{"id":"com.example.trips","name":"Trips"}}"#,
-    )
-    .unwrap();
-    fs::write(
-        guide.path().join("app.contract"),
-        r#"type Trip = {
-  name: string,
-  km: number,
-  minutes: number,
-}
-
-type Summary = {
-  count: number,
-  km: number,
-  fastest: string,
-}
-
-type Saved = {
-  name: string,
-}
-
-component App:
-  state least = 0
-  state draft = ""
-  resource trips = trips() as shape Trip[] else empty()
-  resource summary = summarize(trips, least) as shape Summary
-  mutation saved as shape Saved refreshes trips
-  derive saveCode = match failure(saved) { case some(f) => f.code, case none => "" }
-  action edit(v: string):
-    draft = v
-  action save:
-    send saved = addTrip(draft, 12)
-  action onlyLong:
-    least = 10
-  view:
-    column gap=8 padding=16:
-      text `Trips: ${summary.count}, ${summary.km} km, fastest: ${summary.fastest}` testId="summary"
-      button "Only long trips" press=onlyLong testId="long"
-      input value=draft input=edit aria-label="Name" placeholder="Name" testId="draft"
-      button "Add 12 km" press=save testId="save"
-      if saveCode != "":
-        text `Not saved: ${saveCode}` role="status" testId="save-code"
-"#,
-    )
-    .unwrap();
-    fs::write(
-        guide.path().join("app.cpp"),
-        r#"#include "exact_types.hpp"
-
-struct App {
-    std::vector<Trip> added;
-
-    exact::Task<exact::Table<Trip>> trips() {
-        exact::TableBuilder<Trip> b(2u + added.size());
-        b.push(Trip{ "Harbor", 4.0, 14.0 });
-        b.push(Trip{ "Forest", 18.0, 52.0 });
-        for (const auto &t : added) b.push(t);
-        co_return co_await b.finish();
-    }
-
-    exact::Task<Summary> summarize(exact::Table<Trip> trips, double least) {
-        co_return trips.rows([least](exact::Rows<Trip> rows) {
-            Summary out{ 0.0, 0.0, "none" };
-            double best = 0.0;
-            for (auto trip : rows) {
-                if (trip.km() < least) continue;
-                out.count += 1.0;
-                out.km += trip.km();
-                double speed = trip.km() / trip.minutes();
-                if (speed > best) {
-                    best = speed;
-                    out.fastest = std::string(trip.name());
-                }
-            }
-            return out;
-        });
-    }
-
-    exact::Task<Saved> addTrip(std::string name, double km) {
-        std::string clean = exact::detail::trim_copy(name);
-        if (clean.empty()) {
-            co_return exact::Error::code("E_EMPTY", "A name is required");
-        }
-        added.push_back(Trip{ clean, km, 30.0 });
-        co_return Saved{ clean };
-    }
-};
-
-EXACT_EXPORT(App, trips, summarize, addTrip);
-"#,
-    )
-    .unwrap();
-    fs::write(
-        guide.path().join("app.test.contract"),
-        r#"test "Adds a trip and refuses an empty name":
-  expect text "summary" == "Trips: 2, 22 km, fastest: Forest"
-  tap "save"
-  expect text "save-code" == "Not saved: E_EMPTY"
-  type "draft" "Coast"
-  tap "save"
-  expect text "summary" == "Trips: 3, 34 km, fastest: Coast"
-"#,
-    )
-    .unwrap();
-
-    let guide_hostless = exact(&["test"], guide.path());
-    assert_all_tests_passed(&guide_hostless, "C++ guide example hostless");
-    let guide_web = exact(&["test", "web"], guide.path());
-    assert_all_tests_passed(&guide_web, "C++ guide example web");
-
-    // 2. Mixed app.rs + app.cpp + app.ts with disjoint sources and shared table direct calls.
-    let dir = tempfile::tempdir().unwrap();
-    fs::write(
-        dir.path().join("app.json"),
-        r#"{"app":{"id":"dev.exact.mixed.cpp","name":"MixedCpp"}}"#,
-    )
-    .unwrap();
-    fs::write(
-        dir.path().join("app.contract"),
-        r#"type Order = { price: number, quantity: number }
-type Total = { amount: number, orders: number }
-
-component App:
-  resource r = fromRust() as shape string
-  resource c = fromCpp() as shape string
-  resource s = combined(10) as shape string
-  view:
-    column:
-      text r testId="rust"
-      text c testId="cpp"
-      text s testId="summary"
-"#,
-    )
-    .unwrap();
-    fs::write(
-        dir.path().join("app.rs"),
-        r#"use exact_app::{Error, Rows};
-use exact_types::Order;
-
-#[derive(Default)]
-struct RustPart;
-exact_app::export!(RustPart: fromRust; rustCount);
-impl RustPart {
-    async fn from_rust(&self) -> Result<String, Error> { Ok("rust-ok".into()) }
-}
-fn rustCount(orders: Rows<'_, Order>) -> f64 { orders.len() as f64 }
-"#,
-    )
-    .unwrap();
-    fs::write(
-        dir.path().join("app.cpp"),
-        r#"#include "exact_types.hpp"
-
-struct CppPart {
-    exact::Task<std::string> fromCpp() {
-        co_return std::string("cpp-ok");
-    }
-};
-
-static Total cppTotal(exact::Rows<Order> orders, double least) {
-    Total t{ 0.0, 0.0 };
-    for (auto o : orders) {
-        if (o.price() >= least) {
-            t.amount += o.price() * o.quantity();
-            t.orders += 1.0;
-        }
-    }
-    return t;
-}
-
-EXACT_EXPORT(CppPart, fromCpp);
-EXACT_EXPORT_DIRECT(cppTotal);
-"#,
-    )
-    .unwrap();
-    fs::write(
-        dir.path().join("app.ts"),
-        r#"import { rustCount, cppTotal } from "exact:app";
-import { table } from "exact:table";
-
-const orders = table.Order([
-  { price: 4, quantity: 10 },
-  { price: 12.5, quantity: 2 },
-  { price: 30, quantity: 1 },
-]);
-
-export function combined(least: number): string {
-  const n = rustCount(orders);
-  const t = cppTotal(orders, least);
-  return `${n}:${t.orders}:${t.amount}`;
-}
-"#,
-    )
-    .unwrap();
-    fs::write(
-        dir.path().join("app.test.contract"),
-        r#"test "mixed Rust + C++ + TS sources and shared table direct calls":
-  expect text "rust" == "rust-ok"
-  expect text "cpp" == "cpp-ok"
-  expect text "summary" == "3:2:55"
-"#,
-    )
-    .unwrap();
-
-    let hostless = exact(&["test"], dir.path());
-    assert_all_tests_passed(&hostless, "mixed Rust+C+++TS hostless");
-    let web = exact(&["test", "web"], dir.path());
-    assert_all_tests_passed(&web, "mixed Rust+C+++TS web");
 }

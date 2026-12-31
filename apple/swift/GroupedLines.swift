@@ -82,6 +82,10 @@ import UIKit
   }
 
   func draw(_ host: SessionView, _ snapshot: Snapshot, _ cards: Set<UInt32>) {
+    // The uniform renderer draws the lines itself.
+    #if UNIFORM
+      let cards = Set<UInt32>()
+    #endif
     for card in cards {
       if sidebarCard(host, card) {
         retire(card, false)
