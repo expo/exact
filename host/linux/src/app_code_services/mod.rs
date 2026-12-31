@@ -247,39 +247,35 @@ pub fn prepare_desktop_services(
     grants: &str,
     config: DesktopServiceConfig,
 ) -> Result<PreparedDesktopServices, String> {
-    #[cfg(all(target_os = "linux", feature = "app-code-secrets"))]
+    #[cfg(all(any(target_os = "linux", windows), feature = "app-code-secrets"))]
     let granted_secrets = {
         let dir = app_data_dir(&config.identity);
-        let store = Arc::new(linux_secrets::LinuxSecretServiceStore::new(
-            config.identity.id.clone(),
-            config.identity.dev,
-        ));
-        let keys = Arc::new(linux_tpm::LinuxTpmKeyStore::new(
-            config.identity.id.clone(),
-            dir.join("tpm2"),
-        ));
-        Arc::new(exact_service_secrets::native::GrantedSecrets::new(
-            grants,
-            std::collections::BTreeSet::new(),
-            store,
-            keys,
-        )?)
-    };
-    #[cfg(all(windows, feature = "app-code-secrets"))]
-    let granted_secrets = {
-        let dir = app_data_dir(&config.identity);
-        let store = Arc::new(windows_secrets::WindowsSecretStore::new_with_platform(
-            config.identity.id.clone(),
-            config.identity.dev,
-            dir.join("dpapi-secrets"),
-            config.platform_main.clone(),
-        ));
-        let keys = Arc::new(
-            windows_secrets::WindowsTpmKeyStore::new_in_dir_with_platform(
+        #[cfg(target_os = "linux")]
+        let (store, keys) = (
+            Arc::new(linux_secrets::LinuxSecretServiceStore::new(
                 config.identity.id.clone(),
                 config.identity.dev,
+            )),
+            Arc::new(linux_tpm::LinuxTpmKeyStore::new(
+                config.identity.id.clone(),
                 dir.join("tpm2"),
+            )),
+        );
+        #[cfg(windows)]
+        let (store, keys) = (
+            Arc::new(windows_secrets::WindowsSecretStore::new_with_platform(
+                config.identity.id.clone(),
+                config.identity.dev,
+                dir.join("dpapi-secrets"),
                 config.platform_main.clone(),
+            )),
+            Arc::new(
+                windows_secrets::WindowsTpmKeyStore::new_in_dir_with_platform(
+                    config.identity.id.clone(),
+                    config.identity.dev,
+                    dir.join("tpm2"),
+                    config.platform_main.clone(),
+                ),
             ),
         );
         Arc::new(exact_service_secrets::native::GrantedSecrets::new(
@@ -304,8 +300,7 @@ impl PreparedDesktopServices {
         mut bundle: ServiceBundle<H>,
         replies: Replies,
     ) -> ServiceBundle<H> {
-        let id = &self.config.identity.id;
-        let dev = self.config.identity.dev;
+        let (id, dev) = (&self.config.identity.id, self.config.identity.dev);
         self.config.life_pusher.register(replies.clone());
         #[cfg(feature = "app-code-timers")]
         {
@@ -335,32 +330,25 @@ impl PreparedDesktopServices {
                 exact_library_session::services::NativeSecretBackend::new(self.granted_secrets),
             );
         }
-        #[cfg(all(target_os = "linux", feature = "app-code-files"))]
+        #[cfg(all(any(target_os = "linux", windows), feature = "app-code-files"))]
         {
-            let folders = linux_files::xdg_app_folders(id, dev, self.config.assets_dir.clone());
+            #[cfg(target_os = "linux")]
+            let (folders, picker) = (
+                linux_files::xdg_app_folders(id, dev, self.config.assets_dir.clone()),
+                Arc::new(linux_files::LinuxPortalPicker::new_with_platform(
+                    id.clone(),
+                    self.config.platform_main.clone(),
+                )),
+            );
+            #[cfg(windows)]
+            let (folders, picker) = (
+                windows_files::windows_app_folders(id, dev, self.config.assets_dir.clone()),
+                Arc::new(windows_files::WindowsFilePicker::new_with_platform(
+                    self.config.platform_main.clone(),
+                )),
+            );
             let assets = Arc::new(exact_service_files::DirAssetBackend::new(
                 folders.assets.clone(),
-            ));
-            let picker = Arc::new(linux_files::LinuxPortalPicker::new_with_platform(
-                id.clone(),
-                self.config.platform_main.clone(),
-            ));
-            bundle = bundle.with_files(exact_library_session::services::NativeFileBackend::new(
-                folders,
-                assets,
-                picker,
-                replies.clone(),
-            ));
-        }
-        #[cfg(all(windows, feature = "app-code-files"))]
-        {
-            let folders =
-                windows_files::windows_app_folders(id, dev, self.config.assets_dir.clone());
-            let assets = Arc::new(exact_service_files::DirAssetBackend::new(
-                folders.assets.clone(),
-            ));
-            let picker = Arc::new(windows_files::WindowsFilePicker::new_with_platform(
-                self.config.platform_main.clone(),
             ));
             bundle = bundle.with_files(exact_library_session::services::NativeFileBackend::new(
                 folders,
@@ -411,8 +399,7 @@ pub(super) mod pick_state {
     pub(in crate::app_code_services) struct PickBookkeeping<T> {
         next_lease: AtomicU64,
         leases: Mutex<BTreeMap<u64, PathBuf>>,
-        active: Mutex<BTreeMap<(u64, u64), T>>,
-        pending_cancels: Mutex<BTreeSet<(u64, u64)>>,
+        cancels: Mutex<(BTreeMap<(u64, u64), T>, BTreeSet<(u64, u64)>)>,
     }
 
     impl<T> Default for PickBookkeeping<T> {
@@ -420,8 +407,7 @@ pub(super) mod pick_state {
             Self {
                 next_lease: AtomicU64::new(0),
                 leases: Mutex::default(),
-                active: Mutex::default(),
-                pending_cancels: Mutex::default(),
+                cancels: Mutex::default(),
             }
         }
     }
@@ -429,81 +415,65 @@ pub(super) mod pick_state {
     impl<T> PickBookkeeping<T> {
         pub(in crate::app_code_services) fn begin(
             &self,
-            opening: u64,
-            request_id: u64,
+            op: u64,
+            req: u64,
             handle: T,
         ) -> Result<(), FileError> {
-            if (opening, request_id) == (0, 0) {
+            if (op, req) == (0, 0) {
                 return Ok(());
             }
-            if self
-                .pending_cancels
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&(opening, request_id))
-            {
+            let mut st = self.cancels.lock().unwrap_or_else(|e| e.into_inner());
+            if st.1.remove(&(op, req)) {
                 return Err(FileError::new("E_CANCELLED", "file picker cancelled"));
             }
-            self.active
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert((opening, request_id), handle);
+            st.0.insert((op, req), handle);
             Ok(())
         }
 
-        pub(in crate::app_code_services) fn finish(&self, opening: u64, request_id: u64) {
-            if (opening, request_id) != (0, 0) {
-                self.active
+        pub(in crate::app_code_services) fn finish(&self, op: u64, req: u64) {
+            if (op, req) != (0, 0) {
+                self.cancels
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .remove(&(opening, request_id));
+                    .0
+                    .remove(&(op, req));
             }
         }
 
-        pub(in crate::app_code_services) fn cancel(
-            &self,
-            opening: u64,
-            request_id: u64,
-            on_cancel: impl FnOnce(T),
-        ) {
-            if (opening, request_id) == (0, 0) {
+        pub(in crate::app_code_services) fn cancel(&self, op: u64, req: u64, f: impl FnOnce(T)) {
+            if (op, req) == (0, 0) {
                 return;
             }
-            if let Some(h) = self
-                .active
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&(opening, request_id))
-            {
-                on_cancel(h);
-            } else {
-                self.pending_cancels
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert((opening, request_id));
+            let hit = {
+                let mut st = self.cancels.lock().unwrap_or_else(|e| e.into_inner());
+                let h = st.0.remove(&(op, req));
+                if h.is_none() {
+                    st.1.insert((op, req));
+                }
+                h
+            };
+            if let Some(h) = hit {
+                f(h);
             }
         }
 
         pub(in crate::app_code_services) fn cancel_opening(
             &self,
             opening: u64,
-            mut on_cancel: impl FnMut(T),
+            mut f: impl FnMut(T),
         ) {
-            self.pending_cancels
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .retain(|(op, _)| *op != opening);
             let doomed: Vec<_> = {
-                let mut map = self.active.lock().unwrap_or_else(|e| e.into_inner());
-                let keys: Vec<_> = map
-                    .keys()
-                    .copied()
-                    .filter(|&(op, _)| op == opening)
-                    .collect();
-                keys.into_iter().filter_map(|k| map.remove(&k)).collect()
+                let mut st = self.cancels.lock().unwrap_or_else(|e| e.into_inner());
+                st.1.retain(|(op, _)| *op != opening);
+                let keys: Vec<_> =
+                    st.0.keys()
+                        .copied()
+                        .filter(|&(op, _)| op == opening)
+                        .collect();
+                keys.into_iter().filter_map(|k| st.0.remove(&k)).collect()
             };
             for h in doomed {
-                on_cancel(h);
+                f(h);
             }
         }
 
@@ -591,15 +561,15 @@ mod bg_worker {
 
     enum BgJob {
         Availability(Token, Replies),
-        Schedule {
-            token: Token,
-            task_id: String,
-            source: Option<String>,
-            earliest_ms: Option<u64>,
-            req_net: bool,
-            req_power: bool,
-            replies: Replies,
-        },
+        Schedule(
+            Token,
+            String,
+            Option<String>,
+            Option<u64>,
+            bool,
+            bool,
+            Replies,
+        ),
         Unregister(Token, String, Replies),
     }
 
@@ -617,40 +587,34 @@ mod bg_worker {
         let mut sources = BTreeMap::<String, String>::new();
         while let Ok(job) = rx.recv() {
             match job {
-                BgJob::Availability(token, replies) if !is_cancelled(token) => {
+                BgJob::Availability(tok, r) if !is_cancelled(tok) => {
                     let (lt, why) = ops.availability();
-                    if !is_cancelled(token) {
+                    if !is_cancelled(tok) {
                         let value = Value::list(vec![Value::str(lt), Value::str(&why)]).to_bytes();
-                        replies.give_service(token, ServiceReply::Bg(Ok(BgReply { value })));
+                        r.give_service(tok, ServiceReply::Bg(Ok(BgReply { value })));
                     }
                 }
-                BgJob::Schedule {
-                    token,
-                    task_id,
-                    source,
-                    earliest_ms,
-                    req_net,
-                    req_power,
-                    replies,
-                } if !is_cancelled(token) => {
-                    let (one_shot, src_res) = match source {
+                BgJob::Schedule(tok, tid, src, earliest_ms, req_net, req_power, r)
+                    if !is_cancelled(tok) =>
+                {
+                    let (one_shot, src_res) = match src {
                         Some(s) => {
-                            sources.insert(task_id.clone(), s.clone());
+                            sources.insert(tid.clone(), s.clone());
                             (false, Ok(s))
                         }
                         None => (
                             true,
-                            sources.get(&task_id).cloned().ok_or_else(|| {
+                            sources.get(&tid).cloned().ok_or_else(|| {
                                 ServiceError::new(
                                     "E_NOT_FOUND",
-                                    format!("background task `{task_id}` is not registered"),
+                                    format!("background task `{tid}` is not registered"),
                                 )
                             }),
                         ),
                     };
                     let res = src_res.and_then(|s| {
                         ops.schedule(&BgTaskSpec {
-                            task_id: &task_id,
+                            task_id: &tid,
                             source: &s,
                             earliest_ms,
                             one_shot,
@@ -661,17 +625,17 @@ mod bg_worker {
                             value: Value::Unit.to_bytes(),
                         })
                     });
-                    if !is_cancelled(token) {
-                        replies.give_service(token, ServiceReply::Bg(res));
+                    if !is_cancelled(tok) {
+                        r.give_service(tok, ServiceReply::Bg(res));
                     }
                 }
-                BgJob::Unregister(token, task_id, replies) => {
-                    sources.remove(&task_id);
-                    let res = ops.remove(&task_id).map(|()| BgReply {
+                BgJob::Unregister(tok, tid, r) => {
+                    sources.remove(&tid);
+                    let res = ops.remove(&tid).map(|()| BgReply {
                         value: Value::Unit.to_bytes(),
                     });
-                    if !is_cancelled(token) {
-                        replies.give_service(token, ServiceReply::Bg(res));
+                    if !is_cancelled(tok) {
+                        r.give_service(tok, ServiceReply::Bg(res));
                     }
                 }
                 _ => {}
@@ -700,7 +664,7 @@ mod bg_worker {
 
         fn opt_ms(v: Option<&Value>) -> Option<u64> {
             match v {
-                Some(Value::Option(Some(inner))) => match inner.as_ref() {
+                Some(Value::Option(Some(i))) => match i.as_ref() {
                     Value::Number(n) if *n >= 0.0 => Some(*n as u64),
                     _ => None,
                 },
@@ -713,8 +677,7 @@ mod bg_worker {
                 let ops = self.ops.take().ok_or_else(|| {
                     ServiceError::new("E_UNAVAILABLE", "background worker exited")
                 })?;
-                let (tx, rx) = mpsc::channel();
-                let cancelled = self.cancelled.clone();
+                let ((tx, rx), cancelled) = (mpsc::channel(), self.cancelled.clone());
                 std::thread::Builder::new()
                     .name(ops.thread_name().into())
                     .spawn(move || run_bg_worker(ops, cancelled, rx))
@@ -745,30 +708,30 @@ mod bg_worker {
                             ))
                         } else {
                             check_no_control_chars("background source", src).map(|()| {
-                                BgJob::Schedule {
+                                BgJob::Schedule(
                                     token,
-                                    task_id: req.task_id,
-                                    source: Some(src.to_owned()),
-                                    earliest_ms: Self::opt_ms(it.get(2)),
-                                    req_net: matches!(it.get(3), Some(Value::Bool(true))),
-                                    req_power: matches!(it.get(4), Some(Value::Bool(true))),
-                                    replies: replies.clone(),
-                                }
+                                    req.task_id,
+                                    Some(src.to_owned()),
+                                    Self::opt_ms(it.get(2)),
+                                    matches!(it.get(3), Some(Value::Bool(true))),
+                                    matches!(it.get(4), Some(Value::Bool(true))),
+                                    replies.clone(),
+                                )
                             })
                         }
                     }
                     _ => Err(ServiceError::new("E_INVALID", "invalid register payload")),
                 },
                 act::REQUEST => match &extra {
-                    Value::List(it) => Ok(BgJob::Schedule {
+                    Value::List(it) => Ok(BgJob::Schedule(
                         token,
-                        task_id: req.task_id,
-                        source: None,
-                        earliest_ms: Self::opt_ms(it.first()),
-                        req_net: matches!(it.get(1), Some(Value::Bool(true))),
-                        req_power: matches!(it.get(2), Some(Value::Bool(true))),
-                        replies: replies.clone(),
-                    }),
+                        req.task_id,
+                        None,
+                        Self::opt_ms(it.first()),
+                        matches!(it.get(1), Some(Value::Bool(true))),
+                        matches!(it.get(2), Some(Value::Bool(true))),
+                        replies.clone(),
+                    )),
                     _ => Err(ServiceError::new("E_INVALID", "invalid request payload")),
                 },
                 act::UNREGISTER => Ok(BgJob::Unregister(token, req.task_id, replies.clone())),
@@ -816,75 +779,10 @@ mod desktop_service_tests {
         time::Duration,
     };
 
-    unsafe extern "C" fn noop_rel(_: *mut c_void) {}
-    unsafe extern "C" fn noop_drop(_: *mut c_void) {}
-    fn vn(n: u8) -> Value {
-        Value::Number(f64::from(n))
-    }
-
-    unsafe fn decode_events(ev: *const abi::Batch) -> Vec<Vec<Value>> {
-        let r = (*ev).records;
-        let bytes = if r.data.is_null() {
-            &[][..]
-        } else {
-            std::slice::from_raw_parts(r.data, r.length)
-        };
-        match Value::from_bytes(bytes) {
-            Ok(Value::List(items)) => items
-                .into_iter()
-                .filter_map(|v| match v {
-                    Value::List(f) => Some(f.to_vec()),
-                    _ => None,
-                })
-                .collect(),
-            _ => Vec::new(),
-        }
-    }
-
-    fn open_stub_app(entries: &'static [abi::Entry], id: &str) -> AppCode {
-        let app: &'static AppLibraries = Box::leak(Box::new(AppLibraries::linked(entries, "")));
-        let plan = exact_plan::builder::PlanBuilder::new(0, 0)
-            .finish()
-            .unwrap();
-        AppCode::open_linked(app, &plan, false, AppIdentity::new(id, false)).unwrap()
-    }
-
-    fn make_stub_lib(
-        exports: &std::sync::OnceLock<Vec<u8>>,
-        lib: &std::sync::OnceLock<abi::Library>,
-        source: &str,
-        open: unsafe extern "C" fn(*const abi::Host) -> *mut c_void,
-        turn: unsafe extern "C" fn(*mut c_void, *const abi::Batch, *mut abi::Batch) -> i32,
-        close: unsafe extern "C" fn(*mut c_void),
-    ) -> *const abi::Library {
-        let ex = exports.get_or_init(|| {
-            Value::list(vec![Value::list(vec![
-                vn(abi::export::SOURCE),
-                Value::str(source),
-                Value::str(""),
-            ])])
-            .to_bytes()
-        });
-        lib.get_or_init(|| abi::Library {
-            version: abi::VERSION,
-            size: std::mem::size_of::<abi::Library>() as u32,
-            exports: abi::Bytes {
-                data: ex.as_ptr(),
-                length: ex.len(),
-            },
-            functions: std::ptr::null(),
-            function_count: 0,
-            open,
-            turn,
-            release: noop_rel,
-            close,
-            drop_view: None,
-        })
-    }
-
-    #[cfg(feature = "app-code-timers")]
+    #[cfg(all(feature = "app-code-timers", feature = "app-code-life"))]
     #[test]
-    fn single_opener_composes_services_packages_and_platform_main() {
+    fn single_opener_composes_services_packages_platform_main_and_b8_life() {
+        static LIFE_SEEN: Mutex<Vec<u8>> = Mutex::new(Vec::new());
         #[derive(Default)]
         struct St {
             rec: Vec<u8>,
@@ -893,6 +791,8 @@ mod desktop_service_tests {
             call: u64,
             mask: u8,
         }
+        unsafe extern "C" fn noop_rel(_: *mut c_void) {}
+        unsafe extern "C" fn noop_drop(_: *mut c_void) {}
         unsafe extern "C" fn noop(_: *mut c_void, _: *const abi::PlatformHandles) {}
         unsafe extern "C" fn open_c(_: *const abi::Host) -> *mut c_void {
             Box::into_raw(Box::new(St::default())).cast()
@@ -906,78 +806,100 @@ mod desktop_service_tests {
             work: *mut abi::Batch,
         ) -> i32 {
             let st = &mut *app.cast::<St>();
-            st.rec.clear();
-            st.views.clear();
+            (st.rec.clear(), st.views.clear());
+            let r = (*ev).records;
+            let bytes = if r.data.is_null() {
+                &[][..]
+            } else {
+                std::slice::from_raw_parts(r.data, r.length)
+            };
+            let vn = |n: u8| Value::Number(f64::from(n));
             let mut out = Vec::new();
-            for f in decode_events(ev) {
-                let Some(Value::Number(k)) = f.first() else {
-                    continue;
-                };
-                match *k as u8 {
-                    k if k == abi::event::CALL => {
-                        if let Some(Value::Number(n)) = f.get(1) {
-                            st.call = *n as u64;
-                            out.push(Value::list(vec![
-                                vn(abi::work::TIMER_SET),
-                                Value::Number(*n),
-                                Value::Number(10.0),
-                                Value::Number(0.0),
-                                Value::Number(1e6),
-                            ]));
-                            out.push(Value::list(vec![
-                                vn(abi::work::PACKAGE_CALL),
-                                Value::Number(*n),
-                                Value::Number(11.0),
-                                Value::str("@exact/probe"),
-                                Value::str("ping"),
-                                Value::list(vec![]),
-                                Value::list(vec![]),
-                            ]));
-                            let raw = abi::MainClosureRaw {
-                                run: noop,
-                                drop_ctx: noop_drop,
-                                user_data: std::ptr::null_mut(),
-                            };
-                            st.cl = std::slice::from_raw_parts(
-                                (&raw as *const abi::MainClosureRaw).cast::<u8>(),
-                                std::mem::size_of::<abi::MainClosureRaw>(),
-                            )
-                            .to_vec();
-                            st.views.push(abi::View {
-                                handle: 0,
-                                bytes: abi::Bytes {
-                                    data: st.cl.as_ptr(),
-                                    length: st.cl.len(),
-                                },
-                            });
-                            out.push(Value::list(vec![
-                                vn(abi::work::PLATFORM_MAIN),
-                                Value::Number(*n),
-                                Value::Number(12.0),
-                                Value::Number(0.0),
-                            ]));
+            if let Ok(Value::List(items)) = Value::from_bytes(bytes) {
+                for item in items.iter() {
+                    let Value::List(f) = item else { continue };
+                    let Some(Value::Number(k)) = f.first() else {
+                        continue;
+                    };
+                    match *k as u8 {
+                        k if k == abi::event::LIFE => {
+                            if let Some(Value::Number(kind)) = f.get(1) {
+                                LIFE_SEEN.lock().unwrap().push(*kind as u8);
+                            }
                         }
+                        k if k == abi::event::CALL => {
+                            if let Some(Value::Number(n)) = f.get(1) {
+                                if f.get(2).and_then(Value::as_str) == Some("ping") {
+                                    out.push(Value::list(vec![
+                                        vn(abi::work::ANSWER),
+                                        Value::Number(*n),
+                                        Value::Unit,
+                                    ]));
+                                } else {
+                                    st.call = *n as u64;
+                                    out.push(Value::list(vec![
+                                        vn(abi::work::TIMER_SET),
+                                        Value::Number(*n),
+                                        Value::Number(10.0),
+                                        Value::Number(0.0),
+                                        Value::Number(1e6),
+                                    ]));
+                                    out.push(Value::list(vec![
+                                        vn(abi::work::PACKAGE_CALL),
+                                        Value::Number(*n),
+                                        Value::Number(11.0),
+                                        Value::str("@exact/probe"),
+                                        Value::str("ping"),
+                                        Value::list(vec![]),
+                                        Value::list(vec![]),
+                                    ]));
+                                    let raw = abi::MainClosureRaw {
+                                        run: noop,
+                                        drop_ctx: noop_drop,
+                                        user_data: std::ptr::null_mut(),
+                                    };
+                                    st.cl = std::slice::from_raw_parts(
+                                        (&raw as *const abi::MainClosureRaw).cast::<u8>(),
+                                        std::mem::size_of::<abi::MainClosureRaw>(),
+                                    )
+                                    .to_vec();
+                                    st.views.push(abi::View {
+                                        handle: 0,
+                                        bytes: abi::Bytes {
+                                            data: st.cl.as_ptr(),
+                                            length: st.cl.len(),
+                                        },
+                                    });
+                                    out.push(Value::list(vec![
+                                        vn(abi::work::PLATFORM_MAIN),
+                                        Value::Number(*n),
+                                        Value::Number(12.0),
+                                        Value::Number(0.0),
+                                    ]));
+                                }
+                            }
+                        }
+                        k if k == abi::event::TIMER_FIRED => st.mask |= 1,
+                        k if k == abi::event::PACKAGE_RESULT
+                            && matches!(f.get(2), Some(Value::Bool(true))) =>
+                        {
+                            st.mask |= 2
+                        }
+                        k if k == abi::event::PLATFORM_MAIN_RESULT
+                            && matches!(f.get(2), Some(Value::Bool(true))) =>
+                        {
+                            st.mask |= 4
+                        }
+                        _ => {}
                     }
-                    k if k == abi::event::TIMER_FIRED => st.mask |= 1,
-                    k if k == abi::event::PACKAGE_RESULT
-                        && matches!(f.get(2), Some(Value::Bool(true))) =>
-                    {
-                        st.mask |= 2
+                    if st.mask == 7 && st.call != 0 {
+                        out.push(Value::list(vec![
+                            vn(abi::work::ANSWER),
+                            Value::Number(st.call as f64),
+                            Value::str("all-three-ok"),
+                        ]));
+                        st.call = 0;
                     }
-                    k if k == abi::event::PLATFORM_MAIN_RESULT
-                        && matches!(f.get(2), Some(Value::Bool(true))) =>
-                    {
-                        st.mask |= 4
-                    }
-                    _ => {}
-                }
-                if st.mask == 7 && st.call != 0 {
-                    out.push(Value::list(vec![
-                        vn(abi::work::ANSWER),
-                        Value::Number(st.call as f64),
-                        Value::str("all-three-ok"),
-                    ]));
-                    st.call = 0;
                 }
             }
             st.rec = Value::list(out).to_bytes();
@@ -992,7 +914,36 @@ mod desktop_service_tests {
         extern "C" fn entry(_: *const abi::Platform) -> *const abi::Library {
             static E: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
             static L: std::sync::OnceLock<abi::Library> = std::sync::OnceLock::new();
-            make_stub_lib(&E, &L, "combo", open_c, turn_c, close_c)
+            let ex = E.get_or_init(|| {
+                Value::list(vec![
+                    Value::list(vec![
+                        Value::Number(f64::from(abi::export::SOURCE)),
+                        Value::str("combo"),
+                        Value::str(""),
+                    ]),
+                    Value::list(vec![
+                        Value::Number(f64::from(abi::export::SOURCE)),
+                        Value::str("ping"),
+                        Value::str(""),
+                    ]),
+                ])
+                .to_bytes()
+            });
+            L.get_or_init(|| abi::Library {
+                version: abi::VERSION,
+                size: std::mem::size_of::<abi::Library>() as u32,
+                exports: abi::Bytes {
+                    data: ex.as_ptr(),
+                    length: ex.len(),
+                },
+                functions: std::ptr::null(),
+                function_count: 0,
+                open: open_c,
+                turn: turn_c,
+                release: noop_rel,
+                close: close_c,
+                drop_view: None,
+            })
         }
         struct StubPkg;
         impl DesktopPackageHost for StubPkg {
@@ -1010,8 +961,19 @@ mod desktop_service_tests {
             fn unsubscribe(&self, _: u64, _: u64) {}
             fn close_opening(&self, _: u64) {}
         }
+        LIFE_SEEN.lock().unwrap().clear();
         static ENTRIES: [abi::Entry; 1] = [entry];
-        let mut ac = open_stub_app(&ENTRIES, "test.desktop.combo");
+        let app: &'static AppLibraries = Box::leak(Box::new(AppLibraries::linked(&ENTRIES, "")));
+        let plan = exact_plan::builder::PlanBuilder::new(0, 0)
+            .finish()
+            .unwrap();
+        let mut ac = AppCode::open_linked(
+            app,
+            &plan,
+            false,
+            AppIdentity::new("test.desktop.combo", false),
+        )
+        .unwrap();
         ac.set_package_host(Arc::new(StubPkg));
         ac.attach_platform_main(Arc::new(|c, done| {
             c.run_with(&abi::PlatformHandles::empty(abi::platform_kind::LINUX));
@@ -1021,6 +983,36 @@ mod desktop_service_tests {
             ac.run_source_blocking("combo", &[], Duration::from_secs(3))
                 .unwrap(),
             Value::str("all-three-ok")
+        );
+
+        // B.8: suspend/resume and lock/unlock while inactive must never emit FOREGROUND.
+        let p = ac.life_pusher();
+        crate::Calls::window_active(&mut ac, false);
+        p.set_system_awake(false);
+        p.set_system_awake(true);
+        p.set_session_unlocked(false);
+        p.set_session_unlocked(true);
+        ac.run_source_blocking("ping", &[], Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(*LIFE_SEEN.lock().unwrap(), vec![abi::life_kind::BACKGROUND]);
+        LIFE_SEEN.lock().unwrap().clear();
+        crate::Calls::window_active(&mut ac, true);
+        crate::Calls::window_active(&mut ac, true);
+        p.set_session_unlocked(false);
+        p.set_system_awake(false);
+        p.set_system_awake(true);
+        assert!(!p.is_foreground());
+        p.set_session_unlocked(true);
+        assert!(p.is_foreground());
+        ac.run_source_blocking("ping", &[], Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(
+            *LIFE_SEEN.lock().unwrap(),
+            vec![
+                abi::life_kind::FOREGROUND,
+                abi::life_kind::BACKGROUND,
+                abi::life_kind::FOREGROUND
+            ]
         );
     }
 
@@ -1036,88 +1028,6 @@ mod desktop_service_tests {
         assert_ne!(
             super::app_data_dir(&AppIdentity::new("com.example.identity", false)),
             super::app_data_dir(&AppIdentity::new("com.example.identity", true))
-        );
-    }
-
-    #[cfg(feature = "app-code-life")]
-    #[test]
-    fn b8_suspend_resume_while_window_inactive_never_sends_foreground() {
-        static SEEN: Mutex<Vec<u8>> = Mutex::new(Vec::new());
-        unsafe extern "C" fn open_l(_: *const abi::Host) -> *mut c_void {
-            Box::into_raw(Box::new(Vec::<u8>::new())).cast()
-        }
-        unsafe extern "C" fn close_l(app: *mut c_void) {
-            drop(Box::from_raw(app.cast::<Vec<u8>>()));
-        }
-        unsafe extern "C" fn turn_l(
-            app: *mut c_void,
-            ev: *const abi::Batch,
-            work: *mut abi::Batch,
-        ) -> i32 {
-            let buf = &mut *app.cast::<Vec<u8>>();
-            let mut out = Vec::new();
-            for f in decode_events(ev) {
-                let Some(Value::Number(k)) = f.first() else {
-                    continue;
-                };
-                if *k as u8 == abi::event::LIFE {
-                    if let Some(Value::Number(kind)) = f.get(1) {
-                        SEEN.lock().unwrap().push(*kind as u8);
-                    }
-                } else if *k as u8 == abi::event::CALL {
-                    out.push(Value::list(vec![
-                        vn(abi::work::ANSWER),
-                        f.get(1).cloned().unwrap_or(Value::Number(1.0)),
-                        Value::Unit,
-                    ]));
-                }
-            }
-            *buf = Value::list(out).to_bytes();
-            (*work).records = abi::Bytes {
-                data: buf.as_ptr(),
-                length: buf.len(),
-            };
-            (*work).views = std::ptr::null();
-            (*work).view_count = 0;
-            0
-        }
-        extern "C" fn entry(_: *const abi::Platform) -> *const abi::Library {
-            static E: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
-            static L: std::sync::OnceLock<abi::Library> = std::sync::OnceLock::new();
-            make_stub_lib(&E, &L, "ping", open_l, turn_l, close_l)
-        }
-        SEEN.lock().unwrap().clear();
-        static ENTRIES: [abi::Entry; 1] = [entry];
-        let mut ac = open_stub_app(&ENTRIES, "test.desktop.b8");
-        let p = ac.life_pusher();
-        ac.run_source_blocking("ping", &[], Duration::from_secs(2))
-            .unwrap();
-        crate::Calls::window_active(&mut ac, false);
-        p.set_system_awake(false);
-        p.set_system_awake(true);
-        p.set_session_unlocked(false);
-        p.set_session_unlocked(true);
-        ac.run_source_blocking("ping", &[], Duration::from_secs(2))
-            .unwrap();
-        assert_eq!(*SEEN.lock().unwrap(), vec![abi::life_kind::BACKGROUND]);
-        SEEN.lock().unwrap().clear();
-        crate::Calls::window_active(&mut ac, true);
-        crate::Calls::window_active(&mut ac, true);
-        p.set_session_unlocked(false);
-        p.set_system_awake(false);
-        p.set_system_awake(true);
-        assert!(!p.is_foreground());
-        p.set_session_unlocked(true);
-        assert!(p.is_foreground());
-        ac.run_source_blocking("ping", &[], Duration::from_secs(2))
-            .unwrap();
-        assert_eq!(
-            *SEEN.lock().unwrap(),
-            vec![
-                abi::life_kind::FOREGROUND,
-                abi::life_kind::BACKGROUND,
-                abi::life_kind::FOREGROUND
-            ]
         );
     }
 }

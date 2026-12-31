@@ -358,72 +358,56 @@ pub fn decode_background(bytes: &[u8]) -> Result<(App, Plan), String> {
     if header.app.app_code.is_none() {
         return Err("This app has no compiled app code for --background".into());
     }
-    let after_slash = header
+    let after = header
         .protocol
         .rsplit_once('/')
-        .map_or(header.protocol.as_str(), |(_, rest)| rest);
-    let flavor = after_slash
-        .split_once('+')
-        .map_or(after_slash, |(base, _)| base);
+        .map_or(header.protocol.as_str(), |(_, r)| r);
+    let flavor = after.split_once('+').map_or(after, |(b, _)| b);
+    let dec = |b: &[u8]| Plan::decode(b).map_err(|e| format!("{e:?}"));
 
-    let plan = if flavor.starts_with("app-code-") {
-        Plan::decode(payload).map_err(|e| format!("{e:?}"))?
-    } else if flavor.starts_with("script-app-code-") || flavor.starts_with("script-") {
-        let (plan_bytes, _) = split_len_prefixed(payload)?;
-        Plan::decode(plan_bytes).map_err(|e| format!("{e:?}"))?
+    let plan = if flavor.starts_with("script-") {
+        dec(split_len_prefixed(payload)?.0)?
     } else if flavor.starts_with("documents-") {
-        let (_, after_binding) = skip_json_line(payload)?;
-        let (plan_bytes, _) = split_len_prefixed(after_binding)?;
-        Plan::decode(plan_bytes).map_err(|e| format!("{e:?}"))?
+        dec(split_len_prefixed(skip_json_line(payload)?.1)?.0)?
     } else if flavor.starts_with("origin-script-") {
-        let (env_bytes, _) = split_len_prefixed(payload)?;
-        decode_collection_plan(env_bytes)?
+        decode_collection_plan(split_len_prefixed(payload)?.0)?
     } else if flavor.starts_with("origin-") {
         decode_collection_plan(payload)?
-    } else if flavor.starts_with("rust-queries-")
-        || flavor.starts_with("timed-rust-queries-")
-        || flavor.starts_with("query-commands-")
-    {
-        let (_, plan_bytes) = skip_json_line(payload)?;
-        Plan::decode(plan_bytes).map_err(|e| format!("{e:?}"))?
     } else if flavor.starts_with("local-activities-") {
         decode_activity_owner_plan(payload)?
     } else if flavor.starts_with("activity-queries-") || flavor.starts_with("drawing-activities-") {
-        let (_, after_receipt) = skip_json_line(payload)?;
-        decode_activity_owner_plan(after_receipt)?
+        decode_activity_owner_plan(skip_json_line(payload)?.1)?
     } else if flavor.starts_with("rust-module-") {
-        // Layout: 32-byte input hash | 1-byte kind (0=plan, 1=collection, 2=queries)
-        // | 8-byte LE module len | module bytes | body.
         let (_, rest) = payload
             .split_at_checked(32)
             .ok_or("Truncated providers package")?;
         let (&kind, rest) = rest.split_first().ok_or("Truncated providers package")?;
         let (_, body) = split_len_prefixed(rest)?;
         match kind {
-            0 => Plan::decode(body).map_err(|e| format!("{e:?}"))?,
+            0 => dec(body)?,
             1 => decode_collection_plan(body)?,
-            2 => {
-                let (_, plan_bytes) = skip_json_line(body)?;
-                Plan::decode(plan_bytes).map_err(|e| format!("{e:?}"))?
-            }
+            2 => dec(skip_json_line(body)?.1)?,
             _ => return Err("Unknown providers package payload kind".into()),
         }
     } else if flavor.starts_with("account-script-") {
-        let (_, rest) = skip_json_line(payload)?;
-        let (env_bytes, _) = split_len_prefixed(rest)?;
-        decode_collection_plan(env_bytes)?
+        decode_collection_plan(split_len_prefixed(skip_json_line(payload)?.1)?.0)?
     } else if flavor.starts_with("account-") {
-        let (_, env_bytes) = skip_json_line(payload)?;
-        decode_collection_plan(env_bytes)?
-    } else if flavor.starts_with("embedded-facts-")
-        || flavor.starts_with("timed-facts-")
-        || flavor.starts_with("timed-commands-")
-        || flavor.starts_with("signed-live-")
+        decode_collection_plan(skip_json_line(payload)?.1)?
+    } else if [
+        "rust-queries-",
+        "timed-rust-queries-",
+        "query-commands-",
+        "embedded-facts-",
+        "timed-facts-",
+        "timed-commands-",
+        "signed-live-",
+    ]
+    .iter()
+    .any(|p| flavor.starts_with(p))
     {
-        let (_, plan_bytes) = skip_json_line(payload)?;
-        Plan::decode(plan_bytes).map_err(|e| format!("{e:?}"))?
+        dec(skip_json_line(payload)?.1)?
     } else {
-        Plan::decode(payload).map_err(|e| format!("{e:?}"))?
+        dec(payload)?
     };
     Ok((header.app, plan))
 }

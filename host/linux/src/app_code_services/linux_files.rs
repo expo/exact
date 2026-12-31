@@ -68,9 +68,9 @@ pub fn xdg_app_folders(app_id: &str, dev: bool, assets_dir: Option<PathBuf>) -> 
 }
 
 pub fn probe_desktop_portal() -> Result<(), String> {
-    let (conn, is_private) = connect_bus(gio::BusType::Session, None, gio::Cancellable::NONE)?;
+    let (conn, is_priv) = connect_bus(gio::BusType::Session, None, gio::Cancellable::NONE)?;
     let res = dbus_name_available(&conn, PORTAL_BUS);
-    close_if_private(&conn, is_private);
+    close_if_private(&conn, is_priv);
     match res {
         Ok(true) => Ok(()),
         Ok(false) => Err(
@@ -165,16 +165,6 @@ fn format_wayland_parent(handle: &str) -> String {
 }
 
 type PtrFn = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
-type TypeFn = unsafe extern "C" fn() -> usize;
-type IsAFn = unsafe extern "C" fn(*mut c_void, usize) -> c_int;
-type XidFn = unsafe extern "C" fn(*mut c_void) -> c_ulong;
-type WlCbFn = unsafe extern "C" fn(*mut c_void, *const c_char, *mut c_void);
-type WlExportFn = unsafe extern "C" fn(
-    *mut c_void,
-    WlCbFn,
-    *mut c_void,
-    Option<unsafe extern "C" fn(*mut c_void)>,
-) -> c_int;
 type WlUnexportFn = unsafe extern "C" fn(*mut c_void, *const c_char);
 type UnrefFn = unsafe extern "C" fn(*mut c_void);
 
@@ -191,12 +181,13 @@ impl Drop for WaylandUnexportGuard {
         let (surface, handle, unexport, unref) =
             (self.surface, self.handle.clone(), self.unexport, self.unref);
         if query_platform_main(&self.slot, move |_| unsafe {
-            let unexp: WlUnexportFn = std::mem::transmute(unexport);
-            let unref_fn: UnrefFn = std::mem::transmute(unref);
             if let Ok(c) = CString::new(handle) {
-                unexp(surface as *mut c_void, c.as_ptr());
+                (std::mem::transmute::<usize, WlUnexportFn>(unexport))(
+                    surface as *mut c_void,
+                    c.as_ptr(),
+                );
             }
-            unref_fn(surface as *mut c_void);
+            (std::mem::transmute::<usize, UnrefFn>(unref))(surface as *mut c_void);
         })
         .is_none()
         {
@@ -205,101 +196,100 @@ impl Drop for WaylandUnexportGuard {
     }
 }
 
+unsafe fn export_gtk_surface(
+    win: *mut c_void,
+) -> Option<(String, Option<(usize, String, usize, usize)>)> {
+    if win.is_null() {
+        return None;
+    }
+    let (gtk, gobj) = (
+        open_so(c"libgtk-4.so.1").ok()?,
+        open_so(c"libgobject-2.0.so.0").ok()?,
+    );
+    let get_surface = load_sym::<PtrFn>(gtk, c"gtk_native_get_surface").ok()?;
+    let is_a = load_sym::<unsafe extern "C" fn(*mut c_void, usize) -> c_int>(
+        gobj,
+        c"g_type_check_instance_is_a",
+    )
+    .ok()?;
+    let surface = get_surface(win);
+    if surface.is_null() {
+        return None;
+    }
+
+    if let (Ok(ty), Ok(xid_fn)) = (
+        load_sym::<unsafe extern "C" fn() -> usize>(gtk, c"gdk_x11_surface_get_type"),
+        load_sym::<unsafe extern "C" fn(*mut c_void) -> c_ulong>(gtk, c"gdk_x11_surface_get_xid"),
+    ) {
+        if is_a(surface, ty()) != 0 {
+            let xid = xid_fn(surface);
+            if xid != 0 {
+                return Some((format_x11_parent(xid), None));
+            }
+        }
+    }
+    type WlCb = unsafe extern "C" fn(*mut c_void, *const c_char, *mut c_void);
+    type WlExp = unsafe extern "C" fn(*mut c_void, WlCb, *mut c_void, Option<UnrefFn>) -> c_int;
+    let ty =
+        load_sym::<unsafe extern "C" fn() -> usize>(gtk, c"gdk_wayland_surface_get_type").ok()?;
+    if is_a(surface, ty()) == 0 {
+        return None;
+    }
+    let exp = load_sym::<WlExp>(gtk, c"gdk_wayland_toplevel_export_handle").ok()?;
+    let unexp = load_sym::<WlUnexportFn>(gtk, c"gdk_wayland_toplevel_unexport_handle").ok()?;
+    let oref = load_sym::<PtrFn>(gobj, c"g_object_ref").ok()?;
+    let ounref = load_sym::<UnrefFn>(gobj, c"g_object_unref").ok()?;
+
+    struct St {
+        handle: Option<String>,
+        done: bool,
+    }
+    unsafe extern "C" fn on_wl(_: *mut c_void, h: *const c_char, d: *mut c_void) {
+        let st = &mut *d.cast::<St>();
+        if !h.is_null() {
+            st.handle = CStr::from_ptr(h)
+                .to_str()
+                .ok()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+        }
+        st.done = true;
+    }
+    let mut st = St {
+        handle: None,
+        done: false,
+    };
+    if exp(surface, on_wl, (&raw mut st).cast(), None) == 0 {
+        return None;
+    }
+    let ctx = glib::MainContext::default();
+    for _ in 0..64 {
+        if st.done {
+            break;
+        }
+        ctx.iteration(false);
+        if !st.done {
+            thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+    let handle = st.handle?;
+    Some((
+        format_wayland_parent(&handle),
+        Some((
+            oref(surface) as usize,
+            handle,
+            unexp as usize,
+            ounref as usize,
+        )),
+    ))
+}
+
 fn export_gtk_parent_window(
     slot: &DesktopPlatformMainSlot,
 ) -> (String, Option<WaylandUnexportGuard>) {
-    enum Exp {
-        None,
-        X11(String),
-        Wayland(String, usize, String, usize, usize),
-    }
-    let res = query_platform_main(slot, |handles| -> Exp {
-        if handles.linux_gtk_window.is_null() {
-            return Exp::None;
-        }
-        let (Ok(gtk), Ok(gobj)) = (open_so(c"libgtk-4.so.1"), open_so(c"libgobject-2.0.so.0"))
-        else {
-            return Exp::None;
-        };
-        unsafe {
-            let (Ok(get_surface), Ok(is_a)) = (
-                load_sym::<PtrFn>(gtk, c"gtk_native_get_surface"),
-                load_sym::<IsAFn>(gobj, c"g_type_check_instance_is_a"),
-            ) else {
-                return Exp::None;
-            };
-            let surface = get_surface(handles.linux_gtk_window);
-            if surface.is_null() {
-                return Exp::None;
-            }
-            if let (Ok(ty), Ok(xid_fn)) = (
-                load_sym::<TypeFn>(gtk, c"gdk_x11_surface_get_type"),
-                load_sym::<XidFn>(gtk, c"gdk_x11_surface_get_xid"),
-            ) {
-                if is_a(surface, ty()) != 0 {
-                    let xid = xid_fn(surface);
-                    if xid != 0 {
-                        return Exp::X11(format_x11_parent(xid));
-                    }
-                }
-            }
-            if let (Ok(ty), Ok(exp), Ok(unexp), Ok(oref), Ok(ounref)) = (
-                load_sym::<TypeFn>(gtk, c"gdk_wayland_surface_get_type"),
-                load_sym::<WlExportFn>(gtk, c"gdk_wayland_toplevel_export_handle"),
-                load_sym::<WlUnexportFn>(gtk, c"gdk_wayland_toplevel_unexport_handle"),
-                load_sym::<PtrFn>(gobj, c"g_object_ref"),
-                load_sym::<UnrefFn>(gobj, c"g_object_unref"),
-            ) {
-                if is_a(surface, ty()) != 0 {
-                    struct WlCb {
-                        handle: Option<String>,
-                        done: bool,
-                    }
-                    unsafe extern "C" fn on_wl(_: *mut c_void, h: *const c_char, d: *mut c_void) {
-                        let st = &mut *d.cast::<WlCb>();
-                        if !h.is_null() {
-                            st.handle = CStr::from_ptr(h)
-                                .to_str()
-                                .ok()
-                                .filter(|s| !s.is_empty())
-                                .map(str::to_owned);
-                        }
-                        st.done = true;
-                    }
-                    let mut st = WlCb {
-                        handle: None,
-                        done: false,
-                    };
-                    if exp(surface, on_wl, (&raw mut st).cast(), None) != 0 {
-                        let ctx = glib::MainContext::default();
-                        for _ in 0..64 {
-                            if st.done {
-                                break;
-                            }
-                            ctx.iteration(false);
-                            if !st.done {
-                                thread::sleep(std::time::Duration::from_millis(2));
-                            }
-                        }
-                        if let Some(handle) = st.handle {
-                            let retained = oref(surface);
-                            return Exp::Wayland(
-                                format_wayland_parent(&handle),
-                                retained as usize,
-                                handle,
-                                unexp as usize,
-                                ounref as usize,
-                            );
-                        }
-                    }
-                }
-            }
-            Exp::None
-        }
-    });
-    match res {
-        Some(Exp::X11(p)) => (p, None),
-        Some(Exp::Wayland(p, surface, handle, unexport, unref)) => (
+    match query_platform_main(slot, |h| unsafe { export_gtk_surface(h.linux_gtk_window) }).flatten()
+    {
+        Some((p, Some((surface, handle, unexport, unref)))) => (
             p,
             Some(WaylandUnexportGuard {
                 slot: slot.clone(),
@@ -309,7 +299,8 @@ fn export_gtk_parent_window(
                 unref,
             }),
         ),
-        _ => (String::new(), None),
+        Some((p, None)) => (p, None),
+        None => (String::new(), None),
     }
 }
 
@@ -369,43 +360,33 @@ impl ActivePickCancel {
     }
 }
 
-fn run_portal_pick_thread(
-    bus: Option<String>,
-    parent: String,
-    token: String,
-    req: PickRequest,
-    tx: mpsc::Sender<Result<Vec<String>, FileError>>,
-    state: Arc<Mutex<PickCancelState>>,
-) {
-    let ctx = glib::MainContext::new();
-    let _ = ctx.with_thread_default(|| {
-        let main_loop = glib::MainLoop::new(Some(&ctx), false);
-        if state.lock().unwrap_or_else(|e| e.into_inner()).cancelled {
-            let _ = tx.send(Err(FileError::new("E_CANCELLED", "file picker cancelled")));
-            return;
-        }
-        let (conn, is_priv) = match connect_bus(
-            gio::BusType::Session,
-            bus.as_deref(),
-            gio::Cancellable::NONE,
-        ) {
-            Ok(pair) => pair,
-            Err(e) => {
-                let _ = tx.send(Err(FileError::new(
-                    "E_UNAVAILABLE",
-                    format!("org.freedesktop.portal.Desktop unavailable: {e}"),
-                )));
-                return;
-            }
-        };
+fn run_portal_pick_inner(
+    ctx: &glib::MainContext,
+    bus: Option<&str>,
+    parent: &str,
+    token: &str,
+    req: &PickRequest,
+    tx: &mpsc::Sender<Result<Vec<String>, FileError>>,
+    state: &Arc<Mutex<PickCancelState>>,
+) -> Result<(), FileError> {
+    if state.lock().unwrap_or_else(|e| e.into_inner()).cancelled {
+        return Err(FileError::new("E_CANCELLED", "file picker cancelled"));
+    }
+    let (conn, is_priv) =
+        connect_bus(gio::BusType::Session, bus, gio::Cancellable::NONE).map_err(|e| {
+            FileError::new(
+                "E_UNAVAILABLE",
+                format!("org.freedesktop.portal.Desktop unavailable: {e}"),
+            )
+        })?;
+    let res = (|| -> Result<(), FileError> {
         if !dbus_name_available(&conn, PORTAL_BUS).unwrap_or(false) {
-            let _ = tx.send(Err(FileError::new(
+            return Err(FileError::new(
                 "E_UNAVAILABLE",
                 "xdg-desktop-portal is unavailable",
-            )));
-            close_if_private(&conn, is_priv);
-            return;
+            ));
         }
+        let main_loop = glib::MainLoop::new(Some(ctx), false);
         let sender = conn
             .unique_name()
             .map(|s| s.as_str().trim_start_matches(':').replace('.', "_"))
@@ -429,7 +410,7 @@ fn run_portal_pick_thread(
                         "E_IO",
                         format!("portal chooser status {st}"),
                     )),
-                    Some((_, res)) => Ok(res
+                    Some((_, r)) => Ok(r
                         .get("uris")
                         .and_then(|v| v.get::<Vec<String>>())
                         .unwrap_or_default()),
@@ -441,36 +422,24 @@ fn run_portal_pick_thread(
         {
             let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
             if st.cancelled {
-                drop(st);
-                drop(_sub);
-                close_if_private(&conn, is_priv);
-                return;
+                return Ok(());
             }
             st.req_path = Some(expected_path);
         }
-        let params = build_open_file_params(&parent, &token, &req);
-        let reply = match conn.call_sync(
-            Some(PORTAL_BUS),
-            PORTAL_PATH,
-            FILE_CHOOSER_IFACE,
-            "OpenFile",
-            Some(&params),
-            None,
-            gio::DBusCallFlags::NONE,
-            10_000,
-            gio::Cancellable::NONE,
-        ) {
-            Ok(r) => r,
-            Err(e) => {
-                let _ = tx.send(Err(FileError::new(
-                    "E_UNAVAILABLE",
-                    format!("portal OpenFile failed: {e}"),
-                )));
-                drop(_sub);
-                close_if_private(&conn, is_priv);
-                return;
-            }
-        };
+        let params = build_open_file_params(parent, token, req);
+        let reply = conn
+            .call_sync(
+                Some(PORTAL_BUS),
+                PORTAL_PATH,
+                FILE_CHOOSER_IFACE,
+                "OpenFile",
+                Some(&params),
+                None,
+                gio::DBusCallFlags::NONE,
+                10_000,
+                gio::Cancellable::NONE,
+            )
+            .map_err(|e| FileError::new("E_UNAVAILABLE", format!("portal OpenFile failed: {e}")))?;
         let returned_path = reply
             .get::<(ObjectPath,)>()
             .map(|(p,)| p.as_str().to_owned());
@@ -491,15 +460,16 @@ fn run_portal_pick_thread(
             }
         };
         if let Some(p) = close_now {
-            send_portal_close(bus.as_deref(), &p);
+            send_portal_close(bus, &p);
         }
         if should_run {
             main_loop.run();
         }
         state.lock().unwrap_or_else(|e| e.into_inner()).ctx_loop = None;
-        drop(_sub);
-        close_if_private(&conn, is_priv);
-    });
+        Ok(())
+    })();
+    close_if_private(&conn, is_priv);
+    res
 }
 
 /// Per-session Linux `xdg-desktop-portal` file/folder picker + persistent document grants (P12).
@@ -638,8 +608,10 @@ fn extract_portal_doc_id(path: &Path) -> Option<String> {
 }
 
 fn decode_file_uri(uri: &str) -> Option<PathBuf> {
-    let rest = uri.strip_prefix("file://")?;
-    let path_part = rest.strip_prefix("localhost").unwrap_or(rest);
+    let path_part = uri
+        .strip_prefix("file://")?
+        .strip_prefix("localhost")
+        .unwrap_or_else(|| uri.strip_prefix("file://").unwrap());
     if !path_part.starts_with('/') {
         return None;
     }
@@ -740,7 +712,22 @@ impl PickedBackend for LinuxPortalPicker {
         let (bus, req_c) = (self.bus_override.clone(), request.clone());
         let worker = thread::Builder::new()
             .name("exact-linux-portal-pick".into())
-            .spawn(move || run_portal_pick_thread(bus, parent, token, req_c, tx, state))
+            .spawn(move || {
+                let ctx = glib::MainContext::new();
+                let _ = ctx.with_thread_default(|| {
+                    if let Err(err) = run_portal_pick_inner(
+                        &ctx,
+                        bus.as_deref(),
+                        &parent,
+                        &token,
+                        &req_c,
+                        &tx,
+                        &state,
+                    ) {
+                        let _ = tx.send(Err(err));
+                    }
+                });
+            })
             .map_err(|e| FileError::new("E_IO", format!("spawn portal picker thread: {e}")))?;
 
         let uris_res = rx
@@ -793,7 +780,6 @@ impl PickedBackend for LinuxPortalPicker {
     fn cancel_pick(&self, opening: u64, request_id: u64) {
         self.book.cancel(opening, request_id, |a| a.cancel());
     }
-
     fn cancel_opening(&self, opening: u64) {
         self.book.cancel_opening(opening, |a| a.cancel());
     }
@@ -830,8 +816,12 @@ mod tests {
     fn b16_b17_b18_portal_parent_non_utf8_and_directory_flag() {
         let path = decode_file_uri("file:///tmp/dir/bad%FF%FEname.txt").unwrap();
         assert_eq!(path.as_os_str().as_bytes(), b"/tmp/dir/bad\xFF\xFEname.txt");
-        let bm = PortalBookmark::from_path(&path, Some("doc1".into()), true, false);
-        let dec = PortalBookmark::decode(&bm.encode().unwrap()).unwrap();
+        let dec = PortalBookmark::decode(
+            &PortalBookmark::from_path(&path, Some("doc1".into()), true, false)
+                .encode()
+                .unwrap(),
+        )
+        .unwrap();
         assert_eq!(
             dec.path().as_os_str().as_bytes(),
             b"/tmp/dir/bad\xFF\xFEname.txt"
