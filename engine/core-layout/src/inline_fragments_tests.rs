@@ -157,7 +157,8 @@ fn a_paragraph_that_the_host_measures_has_no_parts() {
     }
     .session();
     let driver = attach_shaper(driver_all_tier2(), Rc::new(RefCell::new(Square(false)))).unwrap();
-    session.set_layout_driver(Some(with_typography(driver).unwrap()));
+    let driver = with_run_fragments(with_typography(driver).unwrap()).unwrap();
+    session.set_layout_driver(Some(driver));
     let space = Constraints::new(165 * 64, 600 * 64);
     let root = session
         .turn(|t| t.layout_node("", None, LayoutKind::Container, space, text_site([])))
@@ -417,4 +418,20 @@ fn runs_follow_letters_that_make_room_for_an_ellipsis() {
         let rules = [clamp, width, sides[0], sides[1], right, border];
         assert_eq!(two_runs(words, &rules), wanted, "{lines}");
     }
+}
+
+#[test]
+#[cfg_attr(debug_assertions, should_panic(expected = "with_run_fragments"))]
+fn a_host_that_reads_the_parts_without_asking_for_them_stops() {
+    let mut session = exact_core::CoreSession::new(1);
+    let driver = attach_shaper(driver_all_tier2(), Rc::new(RefCell::new(Square(false)))).unwrap();
+    session.set_layout_driver(Some(driver));
+    let space = Constraints::new(165 * 64, 600 * 64);
+    let root = session
+        .turn(|t| t.layout_node("", None, LayoutKind::Container, space, text_site([])))
+        .unwrap();
+    let text = label(&mut session, root, "", []);
+    let run = label(&mut session, text, "abc", []);
+    let placed = session.run_fragments(text, &|id| id == run);
+    assert_eq!(placed, Err(exact_core::CoreFault::InvalidPhase));
 }

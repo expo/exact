@@ -79,7 +79,7 @@ pub(crate) struct InlineState {
     // Only drivers with a shaper link the glyph encoder and width search (P9).
     pub(crate) glyph_lines: fn(&CoreLayoutDriver, SlotId, u8) -> Option<String>,
     pub(crate) run_fragments:
-        fn(&CoreLayoutDriver, SlotId, &[(SlotId, Range<usize>)]) -> Option<PlacedRuns>,
+        Option<fn(&CoreLayoutDriver, SlotId, &[(SlotId, Range<usize>)]) -> Option<PlacedRuns>>,
     pub(crate) tight_width: fn(&CoreLayoutDriver, SlotId, i32, i32) -> Option<i32>,
     pub(crate) env_revision: u64,
     /// The revision whose letters `follow_letters` read.
@@ -99,7 +99,7 @@ impl InlineState {
             shows_every_text,
             label_breaks,
             glyph_lines: CoreLayoutDriver::encode_slot_glyph_lines,
-            run_fragments: CoreLayoutDriver::fragments_of_runs,
+            run_fragments: None,
             tight_width: CoreLayoutDriver::compute_tight_text_width,
             env_revision: 0,
             letters: 0,
@@ -203,10 +203,25 @@ pub fn attach_shaper_with_label_breaks(
     Ok(driver)
 }
 
+/// Lets a driver answer `run_fragments`, after `attach_shaper`. Only a host that calls this links
+/// the code.
+pub fn with_run_fragments(driver: Box<dyn LayoutDriver>) -> Result<Box<dyn LayoutDriver>, String> {
+    let mut driver = (driver as Box<dyn core::any::Any>)
+        .downcast::<CoreLayoutDriver>()
+        .map_err(|_| String::from("run fragments require the core layout driver"))?;
+    if let Some(inline) = driver.inline.as_mut() {
+        inline.run_fragments = Some(CoreLayoutDriver::fragments_of_runs);
+    }
+    Ok(driver)
+}
+
 /// Full Tier-2 solver set (block + inline + flex + grid + measured leaves for
-/// controls/images) wired to a session-local host `Shaper` (`LLP 1186.003` D4, `P12`).
+/// controls/images) wired to a session-local host `Shaper` (`LLP 1186.003` D4, `P12`). It answers
+/// `run_fragments`.
 pub fn driver_all_with_inline(shaper: Rc<RefCell<dyn Shaper>>) -> Box<dyn LayoutDriver> {
-    attach_shaper(driver_all_tier2(), shaper).expect("driver_all_tier2 accepts attach_shaper")
+    attach_shaper(driver_all_tier2(), shaper)
+        .and_then(with_run_fragments)
+        .expect("driver_all_tier2 accepts attach_shaper")
 }
 
 /// Map a core `TextFace` (`family`, `slant`) onto a portable `FontId`:
