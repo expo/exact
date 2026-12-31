@@ -1140,6 +1140,8 @@ impl WorkerCore {
         let _old_reveals = meta.appkit.stage_reveals(ack, wire);
         let _old_frame = meta.appkit.pending.replace(next);
         drop(meta);
+        #[cfg(any(test, feature = "uniform"))]
+        self.show_ahead(revision);
     }
 
     /// Tell main which calls the engine stopped waiting for. The loader reports only the
