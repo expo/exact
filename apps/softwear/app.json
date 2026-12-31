@@ -1,6 +1,7 @@
 {
   "name": "Softwear",
   "short_name": "Softwear",
+  "forma": "app.forma",
   "description": "Softwear, an Exact demo store featuring Alternative Apparel clothing.",
   "id": "com.example.softwear",
   "start_url": "/",

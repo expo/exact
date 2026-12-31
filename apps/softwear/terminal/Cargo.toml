@@ -1,0 +1,19 @@
+[package]
+name = "softwear-terminal"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "softwear"
+path = "src/main.rs"
+
+[dependencies]
+exact-plan = { path = "../../../plan" }
+exact-terminal = { path = "../../../host/terminal", features = ["dynamic-links"] }
+exact-tui-stub = { path = "../../../host/tui-stub", default-features = false, features = ["net"] }
+ibex-standalone = { workspace = true, features = ["builder", "net"] }
+
+[build-dependencies]
+contract = { path = "../../../contract/cli" }
+ibex-standalone = { workspace = true, features = ["builder"] }

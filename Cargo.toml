@@ -39,6 +39,7 @@ members = [
     "apps/caltrain/logic",
     "apps/caltrain/schedule",
     "apps/reversi/engine",
+    "apps/softwear/terminal",
     "apps/forma-workload",
     "apps/harness",
     "apps/llp",

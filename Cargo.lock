@@ -9277,6 +9277,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "softwear-terminal"
+version = "0.1.0"
+dependencies = [
+ "contract",
+ "exact-plan",
+ "exact-terminal",
+ "exact-tui-stub",
+ "ibex-standalone",
+]
+
+[[package]]
 name = "spdx"
 version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1,0 +1,692 @@
+// Softwear in a terminal. The catalog, prices and bag rules are the app's own, from `catalog.contract`;
+// `terminal.ts` draws the photos, asks the store and keeps the bag between visits.
+use {
+  Product,
+  Stock,
+  Order,
+  Placed,
+  Promo,
+  LineStock,
+  Viewport,
+  BagLine,
+  money,
+  plural,
+  clampQty,
+  decodeLine,
+  keyOf,
+  encodeLine,
+  withQty,
+  merged,
+  qtyFor,
+  afterPurchase,
+  demandFor,
+  productOf,
+  nameOf,
+  photoIn,
+  colorOr,
+  ownPhoto,
+  countOf,
+  hasStock,
+  sizeOr,
+  soldOut,
+  leftOf,
+  lineTotal,
+  subtotalOf,
+  countAll,
+  shippingFor,
+  matches,
+  showsWhole,
+  catLabel,
+  shipLabel,
+  catalog,
+} from "./catalog.contract"
+
+routes nav:
+  shop "/":
+    product "/p/:slug"
+  bag "/bag":
+    checkout "/checkout"
+  orders "/orders":
+    done "/orders/:id"
+  notfound
+
+type Ack = {
+  ok: bool,
+}
+
+type Kept = {
+  bag: string[50],
+  email: string,
+}
+
+fn shelves() -> string[] = ["", "hoodies", "sweatshirts", "tees", "long-sleeves", "tanks", "pants", "shorts", "kids", "accessories", "sale"]
+fn onShelf(p: Product, shelf: string) -> bool = shelf == "" || (shelf == "sale" ? p.compareCents > 0 : p.category == shelf)
+// The item `by` places along, stopping at both ends.
+fn along(items: string[], from: string, by: number) -> string =
+  items.at(max(0, min(items.length - 1, items.indexOf(from) + by))) ?? from
+fn within(at: number, length: number) -> number = max(0, min(length - 1, at))
+
+fn stockLine(p: Product, size: string, stock: Stock, offline: bool) -> string =
+  offline ? "The store is offline." : !hasStock(p, stock) ? "Checking stock…" : size == "" ? "Choose a size" : countOf(stock, size) <= 3 ? `Only ${countOf(stock, size)} left in ${size}` : `${size} is in stock`
+
+style Bare:
+  border="none" padding=0 background-color="transparent" color="inherit" text-align="left"
+
+style Quiet:
+  color="muted" white-space="nowrap" text-align="left"
+
+style Loud:
+  color="brand" font-weight=700 white-space="nowrap"
+
+// The focus draws a control in reverse, which makes this one solid.
+style Solid:
+  white-space="pre" background-color="card" color="brand" font-weight=700
+
+style Primary:
+  white-space="pre" background-color="brand" color="onbrand" font-weight=700
+
+style Field:
+  background-color="card" color="ink"
+
+style Picked:
+  background-color="ink" color="page"
+
+style Unpicked:
+  background-color="transparent" color="ink"
+
+style Cut:
+  white-space="nowrap" overflow="hidden" text-overflow="ellipsis" min-width=0 text-align="left"
+
+component Softwear:
+  resource viewport = exactViewport() as shape Viewport
+  // A column is 8 wide here and a row 16.
+  derive wide = viewport.width >= 640
+  // The photos are taller than wide, so a short window has a narrow one.
+  derive photoWidth = viewport.width >= 960 && viewport.height >= 592 ? "48ch" : viewport.width >= 800 && viewport.height >= 480 ? "38ch" : "30ch"
+
+  derive page = top(nav).name
+  state note = ""
+
+  state shelf = ""
+  state needle = ""
+  state searching = false
+  state cursor = 0
+  derive found = catalog.filter(p => onShelf(p, shelf) && matches(p, needle.trim().toLowerCase()))
+  derive at = within(cursor, found.length)
+
+  derive slug = page == "product" ? top(nav).params.slug : ""
+  state pickedColor = ""
+  state pickedSize = ""
+  state qty = 1
+
+  resource kept = getKept() as shape Kept
+  mutation saved as shape Ack
+  state changed = false
+  state mine: string[50] = []
+  derive bag = (changed ? mine : kept.bag).map(l => decodeLine(l))
+  state before: string[50] = []
+  state lineAt = 0
+  derive line = bag.slice(within(lineAt, bag.length)).slice(0, 1)
+
+  state promo = ""
+  state promoDraft = ""
+  state typing = false
+  resource promoInfo = getPromo(promo) when promo != "" as shape Promo else empty()
+  derive pct = promoInfo.code == promo ? promoInfo.pct : 0
+  derive subtotal = subtotalOf(catalog, bag)
+  derive discount = round(subtotal * pct / 100)
+  state ship = "standard"
+  derive shipping = shippingFor(ship, subtotal - discount)
+  derive total = subtotal - discount + shipping
+  derive toFree = max(0, 7500 - subtotal + discount)
+
+  derive product = page == "product" ? productOf(catalog, slug) : page == "bag" ? productOf(catalog, line.at(0)?.slug ?? "") : page == "shop" ? found.slice(at, at + 1) : []
+  derive color = page == "product" ? pickedColor : page == "bag" ? line.at(0)?.color ?? "" : ""
+  derive photo = product.map(p => photoIn(p, colorOr(p, color))).at(0) ?? ""
+  derive whole = product.some(p => showsWhole(p.category))
+  resource drawn = drawPhoto(photo, whole) as shape Ack
+
+  resource stock = getStock(slug) when page == "product" as shape Stock else empty()
+  resource bagStock = checkStock(bag.map(l => keyOf(l))) when page == "bag" && bag.length > 0 as shape LineStock[50] else empty()
+
+  state email = ""
+  state name = ""
+  state address = ""
+  state city = ""
+  state zip = ""
+  derive member = email != "" ? email : kept.email
+  mutation placed as shape Placed then afterOrder
+  resource orders = getOrders(member) when page == "orders" && member != "" as shape Order[50] else empty()
+  state submitted: BagLine[50] = []
+  state paid = 0
+
+  action keep(next: string[50]):
+    mine = next
+    changed = true
+    send saved = keepBag(next, member)
+
+  action visit(to: string):
+    note = ""
+    searching = false
+    nav = go(nav, to)
+  action checkOut:
+    email = member
+    note = ""
+    nav = push(nav, path("checkout"))
+    focus("email")
+  action leave:
+    if typing:
+      typing = false
+    elif searching:
+      searching = false
+      choose("")
+    elif page == "done":
+      visit("/")
+    elif page != "shop":
+      note = ""
+      nav = back(nav)
+    elif shelf != "" || needle != "":
+      choose("")
+  action quit:
+    close()
+
+  action choose(next: string):
+    shelf = next
+    needle = ""
+    cursor = 0
+    scrollIntoView("row-0", block="nearest")
+  action turn(by: number):
+    choose(along(shelves(), shelf, by))
+  action move(by: number):
+    let next = within(at + by, found.length)
+    cursor = next
+    scrollIntoView(`row-${next}`, block="nearest")
+  action search:
+    searching = true
+    focus("search")
+  action edit(v: string):
+    needle = v
+    cursor = 0
+  action searchKey(key: string):
+    if key == "Enter" || key == "ArrowDown":
+      preventDefault()
+      searching = false
+      if key == "Enter" && found.length > 0:
+        openAt(at)
+  action open(item: string, color: string, size: string):
+    pickedColor = color
+    pickedSize = size
+    qty = 1
+    note = ""
+    nav = push(nav, path("product", item))
+  action openAt(i: number):
+    match found.at(i):
+      some(p):
+        open(p.slug, "", p.sizes.length == 1 ? p.sizes.at(0) ?? "" : pickedSize)
+      none:
+        note = ""
+    cursor = i
+
+  action pickColor(c: string):
+    pickedColor = c
+  action pickSize(s: string):
+    pickedSize = s
+    note = ""
+  action stepColor(p: Product, by: number):
+    pickedColor = along(p.colors.map(c => c.name), colorOr(p, pickedColor), by)
+  action stepSize(p: Product, by: number):
+    pickSize(along(p.sizes.filter(s => !soldOut(p, stock).includes(s)), sizeOr(p, pickedSize, stock), by))
+  action stepQty(by: number):
+    qty = clampQty(qty + by)
+  action add(p: Product):
+    let size = sizeOr(p, pickedSize, stock)
+    let next = BagLine(slug=p.slug, color=colorOr(p, pickedColor), size=size, qty=qty)
+    if size == "":
+      note = "Choose a size first, with ↑ and ↓."
+    elif bag.length >= 50 && qtyFor(bag, keyOf(next)) == 0:
+      note = "Your bag holds up to 50 styles. Remove a line to add another."
+    else:
+      note = qtyFor(bag, keyOf(next)) + qty > 10 ? "Limit of 10 per colour and size." : `Added ${p.name}, ${size}, to your bag.`
+      qty = 1
+      before = []
+      keep(merged(bag, next).slice(0, 50).map(l => encodeLine(l)))
+
+  action moveLine(by: number):
+    let next = within(lineAt + by, bag.length)
+    lineAt = next
+    scrollIntoView(`line-${next}`, block="nearest")
+  action stepLine(i: number, by: number):
+    lineAt = i
+    before = []
+    note = ""
+    keep(bag.map((l, j) => encodeLine(j == i ? withQty(l, clampQty(l.qty + by)) : l)))
+  action removeLine(i: number):
+    let gone = bag.slice(i, i + 1)
+    let rest = bag.filter((l, j) => j != i)
+    let next = within(i, rest.length)
+    if gone.length > 0:
+      before = bag.map(l => encodeLine(l))
+      note = `Removed ${gone.map(l => nameOf(catalog, l.slug)).join("")}.`
+      lineAt = next
+      keep(rest.map(l => encodeLine(l)))
+  action undo:
+    if before.length > 0:
+      keep(before)
+      before = []
+      note = ""
+  action typePromo:
+    typing = true
+    focus("promo")
+  action editPromo(v: string):
+    promoDraft = v
+  action promoKey(key: string):
+    if key == "Enter":
+      preventDefault()
+      typing = false
+      promo = promoDraft.trim().toUpperCase()
+
+  action setShip(m: string):
+    ship = m
+  action editEmail(v: string):
+    email = v
+  action editName(v: string):
+    name = v
+  action editAddress(v: string):
+    address = v
+  action editCity(v: string):
+    city = v
+  action editZip(v: string):
+    zip = v
+  action fill:
+    email = member == "" ? "shopper@example.com" : member
+    name = "Demo Shopper"
+    address = "100 Example Street"
+    city = "Portland"
+    zip = "97205"
+    focus("place")
+  action formKey(key: string):
+    if key == "Enter":
+      preventDefault()
+      let missing = email.trim() == "" ? "email" : name.trim() == "" ? "name" : address.trim() == "" ? "address" : city.trim() == "" ? "city" : zip.trim() == "" ? "zip" : ""
+      if missing == "":
+        place()
+      else:
+        focus(missing)
+  action place:
+    if !pending(placed) && bag.length > 0:
+      paid = total
+      submitted = bag
+      note = "Placing your order…"
+      send placed = placeOrder(email.trim().toLowerCase(), name.trim(), address.trim(), city.trim(), zip.trim(), ship, promo, bag.map(l => encodeLine(l)))
+  action afterOrder:
+    match placed:
+      some(order):
+        note = order.error
+        if order.ok:
+          promo = ""
+          promoDraft = ""
+          keep(afterPurchase(bag, submitted).slice(0, 50).map(l => encodeLine(l)))
+          nav = go(nav, path("done", order.id))
+      none:
+        note = ""
+
+  view:
+    column width="100%" height="100%" background-color="page" color="ink":
+      row padding="0 1ch" gap="2ch" justify-content="space-between" border-bottom="thin solid var(--line)":
+        text "SOFTWEAR" class=Loud
+        row gap="2ch":
+          button press=visit("/") aria-keyshortcuts="1" class=Bare tabindex=-1 testId="tab-shop":
+            text "1 Shop" class=(page == "shop" || page == "product" ? Loud : Quiet)
+          button press=visit("/bag") aria-keyshortcuts="2" class=Bare tabindex=-1 testId="tab-bag":
+            text (bag.length == 0 ? "2 Bag" : `2 Bag (${countAll(bag)})`) class=(page == "bag" || page == "checkout" ? Loud : Quiet)
+          button press=visit("/orders") aria-keyshortcuts="3" class=Bare tabindex=-1 testId="tab-orders":
+            text "3 Orders" class=(page == "orders" || page == "done" ? Loud : Quiet)
+
+      row flex=1 min-height=0:
+        column flex=1 min-width=0 min-height=0:
+          if page == "shop":
+            row flex=1 min-height=0:
+              column width="15ch" flex-shrink=0 padding="0 1ch" border-right="thin solid var(--line)":
+                for s in shelves() key=`shelf-${s}`:
+                  button press=choose(s) class=Bare tabindex=-1 testId=`shelf-${s}`:
+                    text catLabel(s) class=(s == shelf ? Loud : Quiet)
+              column flex=1 min-width=0 min-height=0:
+                row padding="0 1ch" gap="1ch":
+                  if searching:
+                    text "/" class=Loud
+                    input id="search"
+                      class=Field
+                      value=needle
+                      input=edit
+                      keydown=searchKey
+                      placeholder="Search, such as navy or hoodie"
+                      aria-label="Search"
+                      flex=1
+                      testId="search"
+                  else:
+                    text (needle == "" ? catLabel(shelf) : `“${needle}”`) font-weight=700
+                      class=Cut
+                      flex=1
+                  text plural(found.length, "style", "styles") class=Quiet testId="count"
+                scroll flex=1 min-height=0 width="100%":
+                  column width="100%":
+                    if found.length == 0:
+                      text `Nothing matches “${needle}”.` padding="1lh 1ch" color="muted"
+                    for p, i in found key=p.slug:
+                      button id=`row-${i}` press=openAt(i) class=Bare tabindex=-1 width="100%" testId=`row-${i}`:
+                        row width="100%" padding="0 1ch" gap="1ch" class=(i == at ? Picked : Unpicked):
+                          text (i == at ? "▸" : " ") width="1ch" color="inherit"
+                          text p.name class=Cut
+                            flex=1
+                            color="inherit"
+                            font-weight=(i == at ? 700 : 400)
+                          if p.compareCents > 0:
+                            text money(p.compareCents) text-decoration="line-through"
+                              white-space="nowrap"
+                              color=(i == at ? "inherit" : "muted")
+                          text money(p.priceCents) white-space="nowrap"
+                            color=(p.compareCents > 0 && i != at ? "brand" : "inherit")
+
+          if page == "product":
+            for p in productOf(catalog, slug) key=p.slug:
+              scroll flex=1 min-height=0 width="100%":
+                column width="100%" padding="0 2ch" gap="1lh":
+                  column:
+                    text p.name font-weight=700 testId="product-name"
+                    row gap="1ch":
+                      text money(p.priceCents) color="brand" font-weight=700
+                      if p.compareCents > 0:
+                        text money(p.compareCents) class=Quiet text-decoration="line-through"
+                      text (p.weight == "" ? p.fit : `${p.fit} · ${p.weight}`) class=Cut
+                        color="muted"
+                        flex=1
+                  text p.description
+                  column:
+                    column role="radiogroup" aria-label="Colour":
+                      row gap="1ch":
+                        text "Colour" class=Quiet width="8ch"
+                        text colorOr(p, pickedColor) font-weight=700 class=Cut testId="color"
+                      row gap="1ch" padding-left="9ch":
+                        for c, i in p.colors key=c.name:
+                          button role="radio" aria-checked=(c.name == colorOr(p, pickedColor)) aria-label=c.name press=pickColor(c.name) class=Bare tabindex=-1 testId=`color-${i}`:
+                            column width="4ch" height="2lh":
+                              column width="4ch" height="1lh" background-color=c.hex
+                              // The edge shows a swatch that is as dark or light as the page.
+                              text "▔▔▔▔" color=(c.name == colorOr(p, pickedColor) ? "brand" : "line")
+                    column role="radiogroup" aria-label="Size":
+                      row gap="1ch" flex-wrap="wrap":
+                        text "Size" class=Quiet width="8ch"
+                        for s in p.sizes key=s:
+                          button role="radio" aria-checked=(s == sizeOr(p, pickedSize, stock)) press=pickSize(s) disabled=soldOut(p, stock).includes(s) class=Bare tabindex=-1 testId=`size-${s}`:
+                            text ` ${s} `
+                              white-space="pre"
+                              font-weight=(s == sizeOr(p, pickedSize, stock) ? 700 : 400)
+                              background-color=(s == sizeOr(p, pickedSize, stock) ? "brand" : "card")
+                              color=(s == sizeOr(p, pickedSize, stock) ? "onbrand" : soldOut(p, stock).includes(s) ? "muted" : "ink")
+                              text-decoration=(soldOut(p, stock).includes(s) ? "line-through" : "none")
+                      column padding-left="9ch":
+                        text stockLine(p, sizeOr(p, pickedSize, stock), stock, failed(stock)) color="muted"
+                          testId="stock"
+                  row gap="1ch":
+                    text "Quantity" class=Quiet width="8ch"
+                    text `${qty}` font-weight=700 testId="qty"
+                  button id="add" press=add(p) class=Bare tabindex=-1 align-self="flex-start" testId="add":
+                    text `  Add to bag   ${money(p.priceCents * qty)}  ` class=Primary
+                  column:
+                    for d in p.details key=d:
+                      text `· ${d}` color="muted"
+                    text `· ${p.fabric}` color="muted"
+
+          if page == "bag":
+            if bag.length == 0:
+              column padding="1lh 2ch" gap="1lh":
+                text "Nothing in here yet" font-weight=700 testId="bag-empty"
+                text "What you add is kept on this computer until you check out." color="muted"
+            else:
+              scroll flex=1 min-height=0 width="100%":
+                column width="100%":
+                  for l, i in bag key=keyOf(l):
+                    row width="100%" padding="0 1ch" gap="1ch" align-items="flex-start" class=(i == lineAt ? Picked : Unpicked):
+                      text (i == lineAt ? "▸" : " ") width="1ch" color="inherit"
+                      button id=`line-${i}` press=open(l.slug, l.color, l.size) class=Bare tabindex=-1 flex=1 min-width=0 testId=`line-${i}`:
+                        column width="100%":
+                          text nameOf(catalog, l.slug) class=Cut font-weight=700 color="inherit"
+                          text `${l.color} · ${l.size}` class=Cut
+                            color=(i == lineAt ? "inherit" : "muted")
+                          if leftOf(bagStock, keyOf(l)) < demandFor(bag, l):
+                            text (leftOf(bagStock, keyOf(l)) <= 0 ? "Sold out" : `Only ${leftOf(bagStock, keyOf(l))} left`) color="error"
+                      button press=stepLine(i, -1) aria-label="One fewer" class=Bare tabindex=-1:
+                        text "−" font-weight=700
+                      text `${l.qty}` color="inherit" testId=`qty-${i}`
+                      button press=stepLine(i, 1) aria-label="One more" class=Bare tabindex=-1:
+                        text "+" font-weight=700
+                      text money(lineTotal(catalog, l)) width="8ch"
+                        text-align="right"
+                        white-space="nowrap"
+                        color="inherit"
+              column padding="0 2ch" border-top="thin solid var(--line)":
+                row gap="1ch":
+                  text (toFree == 0 ? "Free standard shipping" : `${money(toFree)} from free shipping`) class=Quiet
+                    flex=1
+                  column width="16ch" height="1lh" background-color="card":
+                    column width=`${floor((7500 - toFree) / 7500 * 16) * 6.25}%`
+                      height="1lh"
+                      background-color="brand"
+                row gap="1ch":
+                  text "Promo code" class=Quiet
+                  if typing:
+                    input id="promo"
+                      class=Field
+                      value=promoDraft
+                      input=editPromo
+                      keydown=promoKey
+                      placeholder="WELCOME15"
+                      aria-label="Promo code"
+                      width="14ch"
+                      testId="promo"
+                  else:
+                    button press=typePromo class=Bare tabindex=-1:
+                      text (promo == "" ? "none" : promo) class=Loud
+                  text (promo == "" || pending(promoInfo) ? "" : failed(promoInfo) ? "The store is offline." : pct == 0 ? `${promo} isn’t a code we know.` : `${pct}% off`) class=Cut
+                    color=(pct > 0 ? "brand" : "error")
+                    testId="promo-note"
+                Sum(label="Subtotal", value=money(subtotal))
+                if discount > 0:
+                  Sum(label="Discount", value=`−${money(discount)}`)
+                Sum(label=shipLabel(ship), value=(shipping == 0 ? "Free" : money(shipping)))
+                Sum(label="Total", value=money(total), strong=true)
+
+          if page == "checkout":
+            scroll flex=1 min-height=0 width="100%":
+              column width="100%" max-width="64ch" padding="0 2ch" gap="1lh":
+                column:
+                  text "Checkout" font-weight=700
+                  text "A demo store: nothing is charged and nothing ships." color="muted"
+                column width="100%":
+                  row gap="1ch":
+                    text "Email" class=Quiet width="9ch"
+                    input id="email"
+                      class=Field
+                      value=email
+                      input=editEmail
+                      keydown=formKey
+                      aria-label="Email"
+                      flex=1
+                      testId="email"
+                  row gap="1ch":
+                    text "Name" class=Quiet width="9ch"
+                    input id="name"
+                      class=Field
+                      value=name
+                      input=editName
+                      keydown=formKey
+                      aria-label="Name"
+                      flex=1
+                      testId="name"
+                  row gap="1ch":
+                    text "Address" class=Quiet width="9ch"
+                    input id="address"
+                      class=Field
+                      value=address
+                      input=editAddress
+                      keydown=formKey
+                      aria-label="Address"
+                      flex=1
+                      testId="address"
+                  row gap="1ch":
+                    text "City" class=Quiet width="9ch"
+                    input id="city"
+                      class=Field
+                      value=city
+                      input=editCity
+                      keydown=formKey
+                      aria-label="City"
+                      flex=1
+                      testId="city"
+                  row gap="1ch":
+                    text "ZIP" class=Quiet width="9ch"
+                    input id="zip"
+                      class=Field
+                      value=zip
+                      input=editZip
+                      keydown=formKey
+                      aria-label="ZIP"
+                      flex=1
+                      testId="zip"
+                column role="radiogroup" aria-label="Shipping":
+                  for m in ["standard", "express"] key=m:
+                    button role="radio" aria-checked=(ship == m) press=setShip(m) class=Bare width="100%" testId=`ship-${m}`:
+                      row gap="1ch" width="100%":
+                        text (ship == m ? "(•)" : "( )") class=Loud
+                        text shipLabel(m) flex=1
+                        text (shippingFor(m, subtotal - discount) == 0 ? "Free" : money(shippingFor(m, subtotal - discount)))
+                button id="place" press=place class=Bare align-self="flex-start" testId="place":
+                  text `  Place order   ${money(total)}  ` class=Solid
+
+          if page == "done":
+            column max-width="64ch" padding="1lh 2ch" gap="1lh":
+              text "Thank you. Your order is in." font-weight=700 color="brand"
+              column width="100%":
+                Sum(label="Order", value=top(nav).params.id, strong=true)
+                Sum(label="Total", value=money(paid))
+                Sum(label="Receipt to", value=member)
+              text "This is a demo: nothing was charged and nothing ships." color="muted"
+              button id="again" press=visit("/") class=Bare tabindex=-1 align-self="flex-start" testId="again":
+                text "  Keep shopping  " class=Primary
+
+          if page == "orders":
+            scroll flex=1 min-height=0 width="100%":
+              column width="100%" max-width="84ch" padding="0 2ch" gap="1lh":
+                if member == "" || (!pending(orders) && !failed(orders) && orders.length == 0):
+                  text "No orders yet. They show up here after you check out." color="muted"
+                    testId="no-orders"
+                if member != "" && pending(orders):
+                  text "Looking up your orders…" color="muted"
+                if member != "" && failed(orders):
+                  text "The store is offline." color="error"
+                for o in orders key=o.id:
+                  column width="100%" testId=`order-${o.id}`:
+                    row justify-content="space-between" gap="2ch":
+                      text `${o.id}  ${o.placedAt.slice(0, 10)}  ${o.status}` font-weight=700
+                        class=Cut
+                      text money(o.totalCents) font-weight=700
+                    for l in o.lines key=`${l.slug}|${l.color}|${l.size}`:
+                      text `${l.qty} × ${l.name}, ${l.color}, ${l.size}` class=Cut color="muted"
+
+        // The TypeScript side draws into `photo`.
+        if wide && product.length > 0:
+          column width=photoWidth flex-shrink=0 min-height=0:
+            column id="photo" flex=1 min-height=0 width="100%" background-color="photo"
+            for p in product key=p.slug:
+              text (page == "shop" ? plural(p.colors.length, "colour", "colours") : ownPhoto(p, colorOr(p, color)) == "" ? "Photo may show another colour" : colorOr(p, color)) class=Cut
+                color="muted"
+                text-align="center"
+
+      if note != "":
+        row padding="0 1ch" background-color="card":
+          text note class=Cut testId="note"
+      row padding="0 1ch" gap="0 2ch" flex-wrap="wrap" border-top="thin solid var(--line)":
+        if page == "shop":
+          row gap="1ch":
+            button press=move(-1) aria-keyshortcuts="ArrowUp" class=Bare tabindex=-1:
+              Hint(key="↑", does="")
+            button press=move(1) aria-keyshortcuts="ArrowDown" class=Bare tabindex=-1:
+              Hint(key="↓", does="Choose")
+          row gap="1ch":
+            button press=turn(-1) aria-keyshortcuts="ArrowLeft" class=Bare tabindex=-1:
+              Hint(key="←", does="")
+            button press=turn(1) aria-keyshortcuts="ArrowRight" class=Bare tabindex=-1:
+              Hint(key="→", does="Shelf")
+          if found.length > 0:
+            button press=openAt(at) aria-keyshortcuts="Enter" class=Bare tabindex=-1:
+              Hint(key="Enter", does="View")
+          button press=search aria-keyshortcuts="/" class=Bare tabindex=-1 testId="find":
+            Hint(key="/", does="Search")
+        if page == "product":
+          for p in product key=p.slug:
+            row gap="1ch":
+              button press=stepColor(p, -1) aria-keyshortcuts="ArrowLeft" class=Bare tabindex=-1:
+                Hint(key="←", does="")
+              button press=stepColor(p, 1) aria-keyshortcuts="ArrowRight" class=Bare tabindex=-1:
+                Hint(key="→", does="Colour")
+            row gap="1ch":
+              button press=stepSize(p, -1) aria-keyshortcuts="ArrowUp" class=Bare tabindex=-1:
+                Hint(key="↑", does="")
+              button press=stepSize(p, 1) aria-keyshortcuts="ArrowDown" class=Bare tabindex=-1:
+                Hint(key="↓", does="Size")
+          row gap="1ch":
+            button press=stepQty(-1) aria-keyshortcuts="-" class=Bare tabindex=-1:
+              Hint(key="−", does="")
+            button press=stepQty(1) aria-keyshortcuts="+ =" class=Bare tabindex=-1:
+              Hint(key="+", does="Quantity")
+          for p in product key=p.slug:
+            button press=add(p) aria-keyshortcuts="Enter" class=Bare tabindex=-1:
+              Hint(key="Enter", does="Add")
+        if page == "bag" && bag.length > 0:
+          row gap="1ch":
+            button press=moveLine(-1) aria-keyshortcuts="ArrowUp" class=Bare tabindex=-1:
+              Hint(key="↑", does="")
+            button press=moveLine(1) aria-keyshortcuts="ArrowDown" class=Bare tabindex=-1:
+              Hint(key="↓", does="Choose")
+          row gap="1ch":
+            button press=stepLine(lineAt, -1) aria-keyshortcuts="-" class=Bare tabindex=-1:
+              Hint(key="−", does="")
+            button press=stepLine(lineAt, 1) aria-keyshortcuts="+ =" class=Bare tabindex=-1:
+              Hint(key="+", does="Quantity")
+          button press=removeLine(lineAt) aria-keyshortcuts="x" class=Bare tabindex=-1:
+            Hint(key="x", does="Remove")
+          button press=typePromo aria-keyshortcuts="p" class=Bare tabindex=-1:
+            Hint(key="p", does="Promo")
+          button press=checkOut aria-keyshortcuts="c" class=Bare tabindex=-1 testId="checkout":
+            Hint(key="c", does="Check out")
+        if page == "bag" && before.length > 0:
+          button press=undo aria-keyshortcuts="u" class=Bare tabindex=-1:
+            Hint(key="u", does="Undo")
+        if page == "done":
+          button press=visit("/") aria-keyshortcuts="Enter" class=Bare tabindex=-1:
+            Hint(key="Enter", does="Keep shopping")
+        if page == "checkout":
+          Hint(key="Tab", does="Next")
+          button press=fill aria-keyshortcuts="Control+F" class=Bare tabindex=-1 testId="fill":
+            Hint(key="Ctrl+F", does="Demo details")
+          button press=place aria-keyshortcuts="Control+O" class=Bare tabindex=-1:
+            Hint(key="Ctrl+O", does="Place order")
+        button press=leave aria-keyshortcuts="Escape" class=Bare tabindex=-1:
+          Hint(key="Esc", does="Back")
+        if page != "checkout":
+          button press=quit aria-keyshortcuts="q" class=Bare tabindex=-1:
+            Hint(key="q", does="Quit")
+
+// A key and what it does, at the foot of the screen. A click works too.
+component Hint(key: string, does: string):
+  view:
+    row gap="1ch":
+      text key class=Loud
+      if does != "":
+        text does class=Quiet
+
+component Sum(label: string, value: string, strong: bool = false):
+  view:
+    row justify-content="space-between" gap="2ch":
+      text label class=Quiet
+      text value font-weight=(strong ? 700 : 400) white-space="nowrap"

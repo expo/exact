@@ -53,6 +53,24 @@ come from the platform:
   glass, symbol effects and totals whose digits roll. The site reads the
   files without a platform in their names.
 
+## Shop in a terminal
+
+Leave the store running, open another terminal at the root of the repository
+and run this. The first build takes several minutes.
+
+```sh
+cargo run --release --locked -p softwear-terminal
+```
+
+[`terminal.contract`](../../@main/apps/softwear/terminal.contract) has its own
+screens and keys. It takes the catalog, prices and bag rules from
+`catalog.contract` and the colors from `app.forma`, which `app.json` names.
+[`terminal.ts`](../../@main/apps/softwear/terminal.ts) draws each photo as
+characters with `tui.surface`. The runner of `exact tui` gives an app no
+access to the network or the disk, so
+[a small program](../../@main/apps/softwear/terminal/src/main.rs) starts this
+one and grants it the store and the folder that keeps the bag.
+
 ## Trace the data
 
 [`catalog.contract`](../../@main/apps/softwear/catalog.contract) declares

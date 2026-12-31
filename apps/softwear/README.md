@@ -29,6 +29,18 @@ Use fictional details. Anyone with access to this demo can sign in with any emai
 
 Try size 3XL on the same hoodie to see a sold-out size and a restock request. Try a second browser to see stock change after an order. Colors of the same style and size draw from the same inventory.
 
+## Shop in a terminal
+
+The same store runs in a terminal. Leave the store running, open another terminal at the repository root and run this. The first build takes several minutes.
+
+```sh
+cargo run --release --locked -p softwear-terminal
+```
+
+The arrow keys choose a style, and its photo appears beside the list if the window has 80 columns or more. Press Enter to open the style, the arrow keys to pick a color and size, and Enter to add it to the bag. The last row of the screen lists the other keys. The bag stays in `~/.local/state/softwear`.
+
+The program `target/release/softwear` has the photos inside, so you can copy it elsewhere. Set `API_BASE_URL` to use a store at another address. Without a store you can still browse and fill the bag.
+
 ## How it works
 
 - [`app.contract`](app.contract) declares the routes and API calls. It holds the state and provides it to the screens in [`screens`](screens). [`shell.contract`](shell.contract) puts each screen under the native bar of an app or between the header and footer of the site.
@@ -36,17 +48,19 @@ Try size 3XL on the same hoodie to see a sold-out size and a restock request. Tr
 - [`native.contract`](native.contract) and [`line.contract`](line.contract) have a file for each platform that draws something its own way: glass, symbol effects and rolling totals on Apple platforms, and swipe to delete there and on Android.
 - [`catalog.contract`](catalog.contract) gives [`catalog.json`](catalog.json) a type and defines the search, price and stock calculations. The server reads the same data and recalculates totals before accepting an order.
 - On iOS 18 and later and on Android, a product opens from its card, and the photo viewer from the product. The viewer is a `scroll` with [`-exact-max-zoom`](../../docs/site/pages/interactions.md#zoom-a-photo), the platform’s own photo zoom.
+- [`terminal.contract`](terminal.contract) draws the terminal version with the catalog, prices, bag rules and colors of the app. [`terminal.ts`](terminal.ts) calls the store and draws the photos as characters, which [`jpeg.ts`](jpeg.ts) reads at an eighth of their size. The program in [`terminal`](terminal) lets that code reach the store and the folder of the bag, and nothing else.
 - A native build needs an API origin reachable from the device. Running `bun server.ts` without a site starts just the local API.
 - [`server.ts`](server.ts) checks the combined quantity across colors inside the transaction that decrements stock and writes the order. The account page shows the 50 most recent orders.
 
 ## Tests
 
-In `apps/softwear`, run the app tests and exercise the server and published site. The browser tests use the build above and start an isolated store on a spare port. They need Chromium.
+In `apps/softwear`, run the app tests and exercise the server, the published site and the terminal program. The browser and terminal tests use the builds above and start an isolated store on a spare port. The browser tests need Chromium.
 
 ```sh
 exact test
-bun test server.test.ts
+bun test server.test.ts jpeg.test.ts
 EXACT_WEB_DIST=../../target/softwear bun test softwear.test.mjs
+SOFTWEAR_TUI=../../target/release/softwear bun test terminal.test.ts
 ```
 
 For the paginated storefront benchmark with recorded replies, see [Shop](../shop).
