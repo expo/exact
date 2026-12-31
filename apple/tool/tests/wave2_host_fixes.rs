@@ -1111,11 +1111,7 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
             "area.isEditable && area.isUserInteractionEnabled",
             "true",
         ),
-        (
-            "rotor-picker",
-            "return table.visibleCells",
-            "return []",
-        ),
+        ("rotor-picker", "return table.visibleCells", "return []"),
         (
             "rotor-hidden",
             "$0.isHidden || $0.accessibilityElementsHidden",
