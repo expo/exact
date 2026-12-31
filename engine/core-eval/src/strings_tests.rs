@@ -36,6 +36,10 @@ fn index_of_and_split_are_javascripts() {
 /// Expected values from `bun -e`, `….toWellFormed()`.
 #[test]
 fn slice_is_javascripts_over_code_units() {
+    assert!(matches!(
+        slice_view("aé漢😀b", 1.0, 5.0),
+        Cow::Borrowed("é漢😀")
+    ));
     let inf = f64::INFINITY;
     for (s, a, b, want) in [
         ("hello", 1.0, 3.0, "el"),

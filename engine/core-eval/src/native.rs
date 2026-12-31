@@ -142,12 +142,11 @@ fn apply<const FILTER: bool>(
         }
     }
     f.fuel.lists = steps;
-    let result = if all_kept {
-        Value::List(items)
-    } else {
-        Value::list(out)
-    };
-    f.stack[at] = f.fuel.sizes.finish_list(result, size);
+    drop(items);
+    if !all_kept {
+        f.stack[at] = Value::list(out);
+    }
+    f.fuel.sizes.finish_list(&f.stack[at], size);
     f.next = end;
     Some(())
 }

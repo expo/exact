@@ -839,6 +839,13 @@ fn adjacent_bindings_charge_the_same_list_without_a_second_visit_table() {
     assert_eq!(read(large).0, Err(Trap::ValueTooLarge { pc: 5 }));
 }
 
+fn callback_paths(code: &[u8]) -> [Vec<Step>; 2] {
+    [
+        lower(code).unwrap(),
+        exact_core_eval::lower_linked(code, |op, _| exact_core_eval::handler(op)).unwrap(),
+    ]
+}
+
 #[test]
 fn a_measured_callback_preserves_retained_numbers_and_depth() {
     let (plan, slot, _) = test_plan();
@@ -853,10 +860,7 @@ fn a_measured_callback_preserves_retained_numbers_and_depth() {
         let pc = wire.position() as usize;
         wire.list(1);
         let code = wire.finish();
-        for steps in [
-            lower(&code).unwrap(),
-            exact_core_eval::lower_linked(&code, |op, _| exact_core_eval::handler(op)).unwrap(),
-        ] {
+        for steps in callback_paths(&code) {
             let check = |value| {
                 let row = Value::record(vec![value, Value::Bool(true)]);
                 TestScope::new(vec![Value::list(vec![row; 64])])
@@ -877,6 +881,61 @@ fn a_measured_callback_preserves_retained_numbers_and_depth() {
                 Scratch::default().run(&steps, &plan, &mut check(child)),
                 Err(Trap::ValueTooDeep { pc })
             );
+        }
+    }
+}
+
+#[test]
+fn a_whole_unicode_slice_keeps_its_storage() {
+    let (plan, _, slot) = test_plan();
+    let mut wire = Asm::new();
+    wire.load_slot(slot)
+        .number(0.)
+        .number(f64::MAX)
+        .call(Stdlib::Slice);
+    let text = Value::str("The whole text includes 漢 and 😀.");
+    let mut scope = TestScope::new(vec![Value::Unit, text.clone()]);
+    let result = run(&lower(&wire.finish()).unwrap(), &plan, &mut scope).unwrap();
+    assert!(exact_core_eval::same(&result, &text));
+}
+
+#[test]
+fn chained_callbacks_reuse_the_final_size_while_the_result_is_shared() {
+    let (plan, slot, _) = test_plan();
+    let mut wrap = Asm::new();
+    wrap.load_slot(slot).list(1);
+    let wrap = lower(&wrap.finish()).unwrap();
+    let row = |keep| {
+        let flag = Value::Bool(keep);
+        let item = Value::record(vec![Value::Number(1.), flag.clone()]);
+        Value::record(vec![item, flag])
+    };
+    let mut rows = vec![row(true); 64];
+    rows.push(row(false));
+    for ops in [[Opcode::Filter, Opcode::Map], [Opcode::Map, Opcode::Filter]] {
+        let mut wire = Asm::new();
+        wire.load_slot(slot);
+        for op in ops {
+            let end = wire.label();
+            wire.each_item(op, end)
+                .load_local(0)
+                .field(u16::from(op == Opcode::Filter))
+                .place(end);
+        }
+        let code = wire.finish();
+        for steps in callback_paths(&code) {
+            let mut scope = TestScope::new(vec![Value::list(rows.clone())]);
+            let mut scratch = Scratch::default();
+            let first = scratch.run(&steps, &plan, &mut scope).unwrap();
+            let second = scratch.run(&steps, &plan, &mut scope).unwrap();
+            // The first result still has a reader. Only the second needs a visit table.
+            let mut charge = |value| {
+                scope.slots[0] = value;
+                allocations::measure(|| scratch.run(&wrap, &plan, &mut scope).unwrap()).1
+            };
+            let warm = charge(first);
+            let cold = charge(second);
+            assert!(warm < cold, "{ops:?}: {warm} vs {cold}");
         }
     }
 }

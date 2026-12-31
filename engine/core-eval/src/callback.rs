@@ -228,8 +228,10 @@ fn resume<const FILTER: bool>(f: &mut Frame<'_>, pc: usize) -> Result<(), Trap> 
     let result = if kept_all {
         c.items
     } else {
+        drop(c.items);
         Value::list(c.out)
     };
-    f.stack.push(f.fuel.sizes.finish_list(result, c.size));
+    f.fuel.sizes.finish_list(&result, c.size);
+    f.stack.push(result);
     Ok(())
 }
