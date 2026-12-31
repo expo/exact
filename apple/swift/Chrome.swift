@@ -137,6 +137,14 @@ struct BarGroup: Equatable {
 @MainActor private func preserveBarGroups<T>(_: T) -> (() -> Void)? { nil }
 @MainActor private func barGroups<T>(_: T, _: [UIBarButtonItem]) -> [UIBarButtonItemGroup] { [] }
 
+@MainActor @inline(__always) private func installBarCustomization(
+  _: some UINavigationItem, _: (UInt32) -> [(UIBarButtonItem, String)]
+) -> UInt32 { 0 }
+
+@MainActor @inline(__always) private func centerContains(
+  _: some UINavigationItem, _: UIBarButtonItem
+) -> Bool { false }
+
 extension UINavigationItem {
   // Read either representation in outside-edge order. Assign only for flat presentation.
   fileprivate(set) var leadingButtons: [UIBarButtonItem]? {
@@ -158,6 +166,7 @@ extension UINavigationItem {
   }
 
   func anchor(for item: UIBarButtonItem) -> UIBarButtonItem? {
+    if centerContains(self, item) { return item }
     for group in leadingItemGroups + trailingItemGroups {
       if group.barButtonItems.contains(item) {
         return group.isDisplayingRepresentativeItem ? group.representativeItem : item
@@ -183,8 +192,11 @@ private struct ChromeBarItemKey: Equatable {
     var revised = self
     revised.spec = next.spec
     guard revised == next, barRole(flags) == nil else { return nil }
-    let (oldTitle, oldSymbol, _) = decodeChromeItemSpec(spec)
-    let (title, symbol, label) = decodeChromeItemSpec(next.spec)
+    var old = ChromeItemFields(spec)
+    var updated = ChromeItemFields(next.spec)
+    let (oldTitle, oldSymbol, _) = old.button()
+    let (title, symbol, label) = updated.button()
+    guard old.bytes.elementsEqual(updated.bytes) else { return nil }
     guard oldTitle.utf8.elementsEqual(title.utf8), oldSymbol.isEmpty, symbol.isEmpty, !label.isEmpty
     else { return nil }
     return (label, title.isEmpty ? label : title)
@@ -521,9 +533,12 @@ final class ChromeBarCache {
   _: T?, _: @autoclosure () -> (label: String, fallback: String)?
 ) -> Bool { false }
 
-func decodeChromeItemSpec(_ raw: String) -> (String, String, String) {
-  var bytes = raw.utf8[...]
-  func readField() -> String {
+struct ChromeItemFields {
+  fileprivate var bytes: Substring.UTF8View
+
+  init(_ spec: String) { bytes = spec.utf8[...] }
+
+  mutating func read() -> String {
     guard let end = bytes.firstIndex(where: { !(48...57).contains($0) }), bytes[end] == 58,
       let length = Int(String(decoding: bytes[..<end], as: UTF8.self)), length >= 0
     else { return "" }
@@ -532,7 +547,13 @@ func decodeChromeItemSpec(_ raw: String) -> (String, String, String) {
     bytes = bytes[field.endIndex...]
     return String(decoding: field, as: UTF8.self)
   }
-  return (readField(), readField(), readField())
+
+  mutating func button() -> (String, String, String) { (read(), read(), read()) }
+}
+
+func decodeChromeItemSpec(_ raw: String) -> (String, String, String) {
+  var fields = ChromeItemFields(raw)
+  return fields.button()
 }
 
 private func publishesLayout(_: some UIView) -> Bool { false }
@@ -922,8 +943,14 @@ extension SessionView {
       }
       installBarPlacements(bar, placed(1), placed(2))
     }
+    let custom = installBarCustomization(bar) { flag in
+      (sig.leading + sig.trailing).compactMap { key in
+        guard key.flags & flag != 0, let item = makeBarItem(key) else { return nil }
+        return (item, key.spec)
+      }
+    }
     func ordinary(_ key: ChromeBarItemKey) -> UIBarButtonItem? {
-      key.flags & barPlacementMask == 0 ? makeBarItem(key) : nil
+      key.flags & (barPlacementMask | custom) == 0 ? makeBarItem(key) : nil
     }
     leftItems.append(contentsOf: sig.leading.compactMap(ordinary))
     if let button = title.button { leftItems.append(button) }

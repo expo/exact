@@ -1015,3 +1015,37 @@ fn title_buttons_match_the_release_selector() {
         assert_eq!(grouped, selected && crate::bar::TITLE_GROUPS, "{source}");
     });
 }
+
+#[test]
+fn customizable_header_publishes_ids_independently_of_the_document() {
+    let mut host = presented(
+        r#"routes nav:
+  home "/"
+component App:
+  state locked = false
+  action toggle:
+    locked = !locked
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header id="editor" toolbarPlacement="customizable":
+            h2 "Document"
+            button "Done" testId="done" toolbarPlacement="pinned-trailing" press=toggle
+            button "Share" id="share" testId="open" press=toggle
+            button (locked ? "Read" : "Edit") id="筆:2" testId="pen" disabled=locked press=toggle
+"#,
+    );
+    let done = host.node("done");
+    let (item, spec) = host.scene.row::<ChromeItem>(done).unwrap();
+    assert_eq!((item.flags >> 23 & 3, item.flags >> 29 & 1), (1, 0));
+    assert_eq!(spec, "4:Done0:0:");
+    let pen = host.node("pen");
+    for (disabled, title) in [(0, "Edit"), (2, "Read")] {
+        let (item, spec) = host.scene.row::<ChromeItem>(pen).unwrap();
+        assert_eq!((item.flags >> 29 & 1, item.flags & 2), (1, disabled));
+        assert_eq!(spec, &format!("4:{title}0:0:6:editor5:筆:2"));
+        assert!(host.apply(&Op::Press("open")).contains("Accepted"));
+        host.apply(&Op::Present);
+    }
+}

@@ -164,3 +164,26 @@ fn find_in_a_note_returns_the_selection_and_undo_to_the_editor() -> Result<()> {
     }
     device.delete()
 }
+
+#[test]
+#[ignore = "rearranges a navigation bar in the system editor on iPadOS 27 and relaunches"]
+fn navigation_toolbar_restores_the_arrangement_with_current_actions() -> Result<()> {
+    let source = root().join("apple/tool/tests/navigation/customizable/app.contract");
+    let options = build::Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let product = build::build_app_core_from(options, "customizable", &source)?;
+    let test = include_str!("customizable/Observe.swift").replace("BUNDLE_ID", &product.identifier);
+    let device =
+        super::own_simulator::create(std::path::Path::new("xcrun"), "iPad Pro 11-inch (M5)")
+            .expect("iPadOS 27 or later");
+    observer::install(&device.udid, &product.bundle)?;
+    let out = tempfile::tempdir()?;
+    let log = observer::observe(&device.udid, out.path(), &test, "Test Case")?;
+    assert!(log
+        .lines()
+        .any(|line| line.contains("testArrangement") && line.contains("passed")));
+    Ok(())
+}

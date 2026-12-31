@@ -611,6 +611,33 @@ pub(super) fn group(node: &Node, styles: &[StyleDecl]) -> bool {
     matches!(part(node, styles), Part::Box)
 }
 
+pub(super) fn customizable(nodes: &[Node], styles: &[StyleDecl]) -> bool {
+    let mut ids = std::collections::BTreeSet::new();
+    for node in nodes {
+        let Node::Element { tag, attrs, .. } = node else {
+            return false;
+        };
+        match part(node, styles) {
+            Part::Heading | Part::Search | Part::Text => continue,
+            Part::Pressable
+                if tag == "button" && has(attrs, "press") && !holds_heading(node, styles) => {}
+            _ => return false,
+        }
+        if matches!(
+            literal(attrs, "toolbarPlacement"),
+            Some("pinned-trailing" | "overflow")
+        ) {
+            continue;
+        }
+        if has(attrs, "toolbarPlacement")
+            || !literal(attrs, "id").is_some_and(|s| !s.trim().is_empty() && ids.insert(s))
+        {
+            return false;
+        }
+    }
+    !ids.is_empty()
+}
+
 pub(super) fn toolbar_items(nodes: &[Node], styles: &[StyleDecl]) -> bool {
     nodes.iter().all(|node| match part(node, styles) {
         Part::Box => kids(node).is_empty(),

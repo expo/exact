@@ -122,7 +122,7 @@ impl Spot {
 fn bar_preference(a: &Attr) -> bool {
     matches!(a.name.as_str(), AXIS | PRIORITY)
         || a.name == "toolbarPlacement"
-            && matches!(&a.value, contract_syntax::Expr::Str(word, _) if matches!(word.as_str(), "pinned-trailing" | "overflow" | "menu" | "title"))
+            && matches!(&a.value, contract_syntax::Expr::Str(word, _) if matches!(word.as_str(), "pinned-trailing" | "overflow" | "menu" | "title" | "customizable"))
 }
 
 const PRIORITY: &str = "-exact-visibility-priority";
@@ -163,6 +163,26 @@ impl Check<'_> {
         for attr in attrs.iter().filter(|a| bar_preference(a)) {
             let name = &attr.name;
             let placement = name == "toolbarPlacement";
+            if placement && literal(attrs, name) == Some("customizable") {
+                let fix = if !self.routed
+                    || tag != "header"
+                    || bar(node, attrs, children, route, self.styles).is_err()
+                {
+                    "needs the route's first native header. Move it there or remove the placement."
+                } else if literal(attrs, "id").is_none_or(|s| s.trim().is_empty()) {
+                    "needs a stable literal id on the header. Use the same id across documents."
+                } else if !header_bar::customizable(children, self.styles) {
+                    "needs direct action buttons with distinct, nonempty literal ids. Use disabled to change permissions and keep the buttons in the header."
+                } else {
+                    continue;
+                };
+                self.out.push(LowerError {
+                    id: "lower-route-bar",
+                    message: format!(r#"toolbarPlacement="customizable" {fix}"#),
+                    span: attr.span,
+                });
+                continue;
+            }
             if placement && literal(attrs, "toolbarPlacement") == Some("menu") {
                 let styled = super::styled_attrs(tag, attrs, self.styles);
                 let attrs = styled.as_deref().unwrap_or(attrs);
