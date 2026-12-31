@@ -145,7 +145,6 @@ impl Fields {
                 heading: None,
                 colour: None,
                 roles: Default::default(),
-                inks: vec![],
                 drawn_by_role: None,
                 unread: None,
             };
@@ -231,7 +230,6 @@ mod tests {
             heading: None,
             colour: None,
             roles: Default::default(),
-            inks: vec![],
             figure: None,
             drawn_by_role: Some(RoleDrawing {
                 role: exact_scene::Kind::Field.role(),

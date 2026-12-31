@@ -26,7 +26,7 @@ use exact_layout::{
 };
 use exact_painted::{Clip, Clipper, Decor, Drawing, Faded, Figure};
 use exact_scene::{
-    Paint, Role, TextColour,
+    Paint, Role,
     exgl::{ExglDocument, ExglGlyph, ExglLine, ExglRun},
 };
 use exact_uniform_text::{BundledShaper, Face, GlyphKey};
@@ -48,7 +48,6 @@ pub(crate) fn boxed(paint: Paint) -> Drawing {
         heading: None,
         colour: None,
         roles: Default::default(),
-        inks: vec![],
         figure: None,
         drawn_by_role: None,
         unread: None,
@@ -185,7 +184,7 @@ fn a_text_is_in_its_own_colour_or_in_its_schemes() {
     assert_eq!(text(Scheme::Light), [0, 0, 0, 255]);
     assert_eq!(text(Scheme::Dark), [255; 4]);
     let mut text = written("I", &FontStyle::default());
-    text.colour = Some(TextColour::new(7, 0x112233ff, 0x445566ff));
+    text.colour = Some([0x112233ff, 0x445566ff]);
     assert_eq!(
         glyphs(text.clone(), Scheme::Dark, 1.)[0].colour,
         [0x44, 0x55, 0x66, 0xff]

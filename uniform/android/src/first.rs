@@ -162,7 +162,6 @@ mod tests {
             heading: None,
             colour: None,
             roles: Default::default(),
-            inks: vec![],
             figure: None,
             drawn_by_role: None,
             unread: None,
