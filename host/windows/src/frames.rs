@@ -7,6 +7,7 @@ use display::{
     host::pages::{Ask, Entry, Page, Told},
     Rect,
 };
+use exact_core_link::reader::page_address;
 use exact_plan::EventKind;
 use std::{
     collections::{hash_map::RandomState, HashMap},
@@ -62,6 +63,8 @@ pub struct Shown {
     pub scripts: bool,
     /// The app listens to what this page of the web does, or takes the links of this document.
     pub listens: bool,
+    /// The app decides where this page of the web goes.
+    pub asks: bool,
     /// How the keyboard came to it, while it has the focus of the page.
     pub entry: Option<Entry>,
     /// Its box inside the border. It is empty while a dialog or the page hides it.
@@ -72,6 +75,37 @@ pub struct Shown {
     pub covers: Vec<Rect>,
     /// The width of its box in layout units.
     pub width: f32,
+}
+
+/// A page of the web that is about to start in an `iframe` whose app decides about it.
+pub struct Start<'a> {
+    pub to: &'a str,
+    /// The address that the app asked for, until its page starts.
+    pub app: Option<&'a str>,
+    /// The page there loads again, goes through its history or to a place in it.
+    pub stays: bool,
+    pub redirected: bool,
+    pub pressed: bool,
+}
+
+impl Start<'_> {
+    /// Whether it is the page that the app asked for. The page there can start a step before it.
+    pub fn ours(&self) -> bool {
+        let same = |app| page_address(app).is_some_and(|app| page_address(self.to) == Some(app));
+        !self.redirected && self.app.is_some_and(same)
+    }
+
+    /// The `navigationType` of a step that waits for the app, or nothing for one that goes on.
+    pub fn asks(&self) -> Option<&'static str> {
+        match self {
+            Self {
+                redirected: true, ..
+            } => Some("redirect"),
+            _ if self.stays || self.ours() => None,
+            Self { pressed: true, .. } => Some("push"),
+            _ => Some("automatic"),
+        }
+    }
 }
 
 /// What the window learned of a document, by its number.
@@ -93,8 +127,8 @@ pub enum Heard {
 }
 
 /// What the web pages did since the engine's thread last looked, by the number of the document. A
-/// page can change its title and its address faster than the app follows, so the last of such
-/// changes in a row counts.
+/// page can change its title and its address, or start steps by itself, faster than the app follows,
+/// so the last of such reports in a row counts.
 #[derive(Clone, Default)]
 pub(crate) struct Reports(Arc<Mutex<Waiting>>);
 
@@ -110,10 +144,9 @@ impl Reports {
     pub fn add(&self, document: u64, press: Option<u64>, told: Told) -> bool {
         let reports = &mut self.0.lock().unwrap().reports;
         let first = reports.is_empty();
-        let changes = |told: &Told| told.event == EventKind::Currententrychange;
         let last = reports.iter_mut().rfind(|(of, ..)| *of == document);
         match last {
-            Some((.., last)) if changes(last) && changes(&told) => *last = told,
+            Some((.., last)) if told.replaces(last) => *last = told,
             _ => reports.push((document, press, told)),
         }
         first
@@ -233,6 +266,7 @@ impl Frames {
                 content: open.content.clone(),
                 scripts: open.scripts(),
                 listens: open.page.listens && open.content != Content::Nothing,
+                asks: open.page.asks,
                 entry: host.page_entry(*node),
                 area: Rect::default(),
                 clip: Rect::default(),

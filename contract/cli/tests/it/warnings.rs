@@ -1315,6 +1315,12 @@ fn a_header_a_box_below_its_route_is_named_with_the_repair() {
         "      row\n        header\n          text \"Home\" role=\"heading\" aria-level=1\n",
     );
     assert_eq!(warned(&deeper), [(NESTED.to_string(), 13)]);
+    // So is a stack that chooses each screen's component inside one route column.
+    let chosen = nested.replace(
+        "          Home()\n",
+        "          if e.name == \"away\"\n            text \"Away\"\n          if e.name == \"home\"\n            Home()\n",
+    );
+    assert_eq!(warned(&chosen), [(NESTED.to_string(), 15)]);
     // A route that draws its own chrome, a section (a grouped list's own
     // header), a scroller, and a header hidden or not first: no bar is
     // missed, so nothing is warned.

@@ -420,7 +420,8 @@ than the beta still needs that reason answered.
   On Android the owner released the pointer record for mouse and pen crossings,
   the four touch handlers and context menus, including the target, contact
   size, movement and lock keys. This includes Scroll Lock on a pointer on
-  Android and the web.
+  Android, Windows and the web. The owner also released `MouseEvent.isTrusted`
+  on Windows and the web under the same waiver.
   On Windows the owner released `PointerEvent` and `HoverEvent` after the boolean on `hover`,
   and the target, contact size, movement and lock keys of a `PointerEvent`.
 

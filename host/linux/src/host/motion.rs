@@ -3,7 +3,7 @@
 use super::motion_ends::{tracks, Ends};
 use super::{Calls, Host, Http};
 use crate::paint::{Effect, Pose};
-use exact_core_plan::paint::Calculation;
+use exact_core_plan::paint::{since_start, Calculation};
 use exact_core_plan::{
     binding_closed_values, literal_value, node_bindings,
     presentation::{planar_degrees, transition_text},
@@ -49,6 +49,8 @@ pub struct Motion {
     #[cfg(feature = "motion-ends")]
     exits: Option<Box<exits::Exits>>,
     engine: Engine,
+    /// The session start that each play has joined. Only for a page that declares one.
+    starts: Option<Box<HashMap<u64, u32>>>,
     revision: u64,
     /// Only for a page with visibility declarations or keyframes.
     hidden: Option<Box<BTreeSet<u32>>>,
@@ -176,6 +178,11 @@ impl Motion {
         }
         Ok(Some(Self {
             engine: Engine::new(),
+            starts: plan
+                .bindings
+                .iter()
+                .any(|b| b.is_style(StyleId::AnimationStartTime))
+                .then(Box::default),
             revision: 0,
             #[cfg(feature = "motion-ends")]
             exits: plan
@@ -404,7 +411,22 @@ impl Motion {
             if at_once {
                 crate::end_at_once(&mut animations);
             }
-            (self.engine.set_animations(key, &animations)).map_err(refused)?;
+            match (&mut self.starts, paint.animation_start) {
+                (Some(starts), Some(start)) => {
+                    let now = self.engine.sample_time() * 1000.;
+                    let elapsed = since_start(now, start) / 1000.;
+                    let restart = starts.insert(key, start) != Some(start);
+                    self.engine
+                        .set_animations_at(key, &animations, elapsed, restart)
+                }
+                (starts, _) => {
+                    if let Some(starts) = starts {
+                        starts.remove(&key);
+                    }
+                    self.engine.set_animations(key, &animations)
+                }
+            }
+            .map_err(refused)?;
             let [width, height] = size.map(f64::from);
             self.engine.set_translate_box(key, Some((width, height)));
             let own = || host.companion.node(id).map_or(1., |meta| meta.opacity);
@@ -532,6 +554,9 @@ impl Motion {
                     continue;
                 }
                 self.engine.remove(key(id, generation));
+                if let Some(starts) = &mut self.starts {
+                    starts.remove(&key(id, generation));
+                }
                 self.lists.remove(&key(id, generation));
                 #[cfg(feature = "motion-ends")]
                 if let Some(ends) = &mut self.ends {

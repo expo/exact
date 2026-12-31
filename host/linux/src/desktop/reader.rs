@@ -2,7 +2,9 @@
 use super::{api, backend::Surface, entry, Action};
 use crate::host::asks::{self, Ask, Told};
 use exact_core_engine::CoreEngine;
-use exact_core_plan::{handles, node_bindings, vocab::PropId, BindingKey, FRAME_EVENTS};
+use exact_core_plan::{
+    frame_veto, handles, node_bindings, vocab::PropId, BindingKey, FRAME_EVENTS,
+};
 use exact_plan::{EventKind, NodesId};
 use futures_channel::oneshot;
 use gtk4::{glib, prelude::*, Label, Widget};
@@ -35,8 +37,12 @@ enum Page {
         links: bool,
     },
     /// An address on the web with its `sandbox`. It keeps cookies with `allow-same-origin`. The
-    /// app can listen to where the page goes.
-    Web { sandbox: Arc<str>, listens: bool },
+    /// app can listen to where the page goes. With `asks`, it decides that.
+    Web {
+        sandbox: Arc<str>,
+        listens: bool,
+        asks: bool,
+    },
     #[cfg(feature = "guest-trial")]
     Bundle(Arc<bundle::Bundle>),
 }
@@ -82,7 +88,12 @@ impl Documents {
             if exact_core_link::reader::web_page(plan, &site) {
                 let listens = FRAME_EVENTS[1..].iter().any(|&e| handles(plan, &site, e));
                 let sandbox = sandbox(plan, resource).into();
-                return Some(Page::Web { sandbox, listens });
+                let asks = frame_veto(plan, site) == Some(true);
+                return Some(Page::Web {
+                    sandbox,
+                    listens,
+                    asks,
+                });
             }
             Some(document(plan, resource, inline(&source)?))
         });
@@ -482,6 +493,9 @@ impl Mount {
             (Ask::Reload { whole }, Some(Page::Web { .. })) if !load.failed.get() => {
                 if let (Some(view), Ok(webkit)) = (load.view(), self.app.webkit()) {
                     load.restore(&webkit);
+                    if load.asks() {
+                        load.lift(&webkit, &load.address());
+                    }
                     webkit.reload(&view, whole);
                 }
             }
@@ -520,6 +534,11 @@ struct Load {
 impl Load {
     fn web(&self) -> bool {
         matches!(self.page, Some(Page::Web { .. }))
+    }
+
+    /// Whether the app decides about each step of the page.
+    fn asks(&self) -> bool {
+        matches!(self.page, Some(Page::Web { asks: true, .. }))
     }
 
     fn resize(self: &Rc<Self>, size: Size) {
@@ -787,7 +806,10 @@ fn prepare(webkit: &Rc<WebKit>, owner: &Weak<Load>, guest: Guest<'_>) -> Option<
     let (failed, lost) = (owner.clone(), webkit.clone());
     view.connect_local("load-failed", false, move |values| {
         match failed.upgrade().filter(|load| load.web()) {
-            Some(load) => load.breaks(&lost, &values[3].get::<glib::Error>().unwrap()),
+            Some(load) => {
+                let address = values[2].get::<String>().unwrap_or_default();
+                load.breaks(&lost, address, &values[3].get::<glib::Error>().unwrap());
+            }
             None => refuse(&failed),
         }
         Some(true.to_value())
@@ -917,7 +939,8 @@ fn navigation(
                 return allow(false);
             }
         }
-        if step.gesture && step.link && web && !(load.web() && home(&step.address)) {
+        let asks = load.asks();
+        if step.gesture && step.link && web && !asks && !(load.web() && home(&step.address)) {
             if forms.is_some() {
                 load.presses(step.address);
             } else {
@@ -934,14 +957,28 @@ fn navigation(
             return allow(false);
         }
         // The page can go back to a site where the app has taken it before.
-        if step.history && !home(&step.address) && load.recalls(&webkit, &step.address) {
+        let back = step.history && !asks && !home(&step.address);
+        if back && load.recalls(&webkit, &step.address) {
             load.leaves(&webkit, &step.address, true);
         }
         if load.site.opens() {
-            return allow(load.site.asks_for(&step) && home(&step.address));
+            let ours = load.site.asks_for(&step);
+            if ours && asks && step.redirect {
+                load.turns(&webkit, step.address);
+                return allow(false);
+            }
+            return allow(ours && home(&step.address));
         }
-        let link = (step.gesture && step.link).then_some(step.address);
-        load.moves.link.replace(link);
+        if asks {
+            // A frame in the page is empty without this step too.
+            if step.address.starts_with("about:blank") {
+                return allow(false);
+            }
+            load.moves.starts(step);
+        } else {
+            let link = (step.gesture && step.link).then_some(step.address);
+            load.moves.link.replace(link);
+        }
         if load.site.waits(&decision) {
             return Some(true.to_value());
         }
@@ -951,7 +988,14 @@ fn navigation(
 
 /// Show the new window of a page with `allow-popups` in the browser of the person, once they have
 /// pressed something. A form that posts what they wrote opens nothing, since an address leaves it out.
+/// An app that decides gets each of them instead.
 fn open(load: &Load, step: &webkit::Step) {
+    if load.asks() {
+        if step.gesture && origin(&step.address).is_some() {
+            load.presses(format!("{}\n{}", step.kind(), step.address));
+        }
+        return;
+    }
     let allowed =
         matches!(&load.page, Some(Page::Web { sandbox, .. }) if has(sandbox, "allow-popups"));
     if allowed && step.gesture && step.get && origin(&step.address).is_some() {

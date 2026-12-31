@@ -44,3 +44,4 @@ component Controls(side: string):
       row gap=12:
         text `${level}` testId=`${side}-level`
         text `${count}` testId=`${side}-count`
+      text "MMMM · ا" testId=`${side}-words`

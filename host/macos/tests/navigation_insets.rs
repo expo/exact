@@ -16,6 +16,10 @@ mod dashes;
 #[path = "links/loops.rs"]
 mod loops;
 
+#[cfg(target_os = "macos")]
+#[path = "links/redirects.rs"]
+mod redirects;
+
 static NAVIGATION: LazyLock<exact_plan::Plan> = LazyLock::new(|| {
     let source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/apple-navigation/app.contract");
@@ -840,7 +844,7 @@ fn image_extension_follows_the_local_title_bar_with_one_bitmap() {
         + include_str!("../../../apple/image-pipeline/SymbolModes.swift")
         + include_str!("../../../apple/image-pipeline/SymbolValue.swift")
         + include_str!("../../../apple/image-pipeline/SymbolScale.swift")
-        + "final class SessionView: NSView {}\n"
+        + "final class SessionView: NSView { var views: [UInt32: NSView] = [:] }\n"
         + include_str!("../../../apple/image-pipeline/ImageArrival.swift")
         + &alert[alert.find("private func macAlertSymbol(").unwrap()..]
         + &reports[reports.find("func macImageTint(").unwrap()..]

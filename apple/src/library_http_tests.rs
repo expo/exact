@@ -12,7 +12,7 @@ use std::{
     ffi::CString,
     io::{BufRead, BufReader, Read, Write},
     net::{Ipv4Addr, TcpListener, TcpStream},
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -34,14 +34,46 @@ pub(super) struct SwiftHooks {
 }
 
 pub(super) fn load_swift_hooks() -> SwiftHooks {
-    static LOADED: std::sync::OnceLock<SwiftHooks> = std::sync::OnceLock::new();
-    *LOADED.get_or_init(compile_and_load_swift_hooks)
+    let sources = ["LibraryHttp.swift", "LibraryHttpTransfers.swift"];
+    let sym = crate::swift_test_library::load("library-http", &sources, compile_swift_hooks);
+    let http = ExactLibraryHttpHooks {
+        open: unsafe { std::mem::transmute(sym("test_library_http_open")) },
+        start: unsafe { std::mem::transmute(sym("test_library_http_start")) },
+        read_next: unsafe { std::mem::transmute(sym("test_library_http_read_next")) },
+        push_body: unsafe { std::mem::transmute(sym("test_library_http_push_body")) },
+        cancel: unsafe { std::mem::transmute(sym("test_library_http_cancel")) },
+        close: unsafe { std::mem::transmute(sym("test_library_http_close")) },
+    };
+    let short_http = ExactLibraryHttpHooks {
+        open: unsafe { std::mem::transmute(sym("test_library_http_open_short_idle")) },
+        ..http
+    };
+    let transfers = ExactLibraryTransferHooks {
+        open: unsafe { std::mem::transmute(sym("test_library_transfer_open")) },
+        start: unsafe { std::mem::transmute(sym("test_library_transfer_start")) },
+        list: unsafe { std::mem::transmute(sym("test_library_transfer_list")) },
+        status: unsafe { std::mem::transmute(sym("test_library_transfer_status")) },
+        cancel: unsafe { std::mem::transmute(sym("test_library_transfer_cancel")) },
+        forget: unsafe { std::mem::transmute(sym("test_library_transfer_forget")) },
+        close: unsafe { std::mem::transmute(sym("test_library_transfer_close")) },
+    };
+    let test_bg_session_wake: unsafe extern "C" fn(*const u8, usize, *const u8, usize) -> bool =
+        unsafe { std::mem::transmute(sym("test_bg_session_wake")) };
+    SwiftHooks {
+        default: Hooks {
+            http,
+            transfers: Some(transfers),
+        },
+        short_idle: Hooks {
+            http: short_http,
+            transfers: Some(transfers),
+        },
+        transfers,
+        test_bg_session_wake,
+    }
 }
 
-fn compile_and_load_swift_hooks() -> SwiftHooks {
-    let dir = std::env::temp_dir().join(format!("exact-library-http-test-{}", std::process::id(),));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+fn compile_swift_hooks(dir: &Path, sources: &[PathBuf], dylib: &Path) {
     let header = dir.join("Bridge.h");
     std::fs::write(
         &header,
@@ -243,7 +275,6 @@ public func testBgSessionWake(
     )
     .unwrap();
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let dylib = dir.join("library_http.dylib");
     let cache = manifest.join("../target/swift-cache");
     let out = Command::new("xcrun")
         .args([
@@ -260,16 +291,9 @@ public func testBgSessionWake(
             cache.to_str().unwrap(),
             "-o",
             dylib.to_str().unwrap(),
-            manifest
-                .join("native-views/LibraryHttp.swift")
-                .to_str()
-                .unwrap(),
-            manifest
-                .join("native-views/LibraryHttpTransfers.swift")
-                .to_str()
-                .unwrap(),
             bridge.to_str().unwrap(),
         ])
+        .args(sources)
         .output()
         .unwrap();
     assert!(
@@ -277,50 +301,6 @@ public func testBgSessionWake(
         "swiftc failed:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let path = CString::new(dylib.to_str().unwrap()).unwrap();
-    let handle = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW) };
-    assert!(!handle.is_null(), "dlopen failed");
-    let sym = |name: &str| {
-        let c = CString::new(name).unwrap();
-        let ptr = unsafe { libc::dlsym(handle, c.as_ptr()) };
-        assert!(!ptr.is_null(), "missing symbol {name}");
-        ptr
-    };
-    let http = ExactLibraryHttpHooks {
-        open: unsafe { std::mem::transmute(sym("test_library_http_open")) },
-        start: unsafe { std::mem::transmute(sym("test_library_http_start")) },
-        read_next: unsafe { std::mem::transmute(sym("test_library_http_read_next")) },
-        push_body: unsafe { std::mem::transmute(sym("test_library_http_push_body")) },
-        cancel: unsafe { std::mem::transmute(sym("test_library_http_cancel")) },
-        close: unsafe { std::mem::transmute(sym("test_library_http_close")) },
-    };
-    let short_http = ExactLibraryHttpHooks {
-        open: unsafe { std::mem::transmute(sym("test_library_http_open_short_idle")) },
-        ..http
-    };
-    let transfers = ExactLibraryTransferHooks {
-        open: unsafe { std::mem::transmute(sym("test_library_transfer_open")) },
-        start: unsafe { std::mem::transmute(sym("test_library_transfer_start")) },
-        list: unsafe { std::mem::transmute(sym("test_library_transfer_list")) },
-        status: unsafe { std::mem::transmute(sym("test_library_transfer_status")) },
-        cancel: unsafe { std::mem::transmute(sym("test_library_transfer_cancel")) },
-        forget: unsafe { std::mem::transmute(sym("test_library_transfer_forget")) },
-        close: unsafe { std::mem::transmute(sym("test_library_transfer_close")) },
-    };
-    let test_bg_session_wake: unsafe extern "C" fn(*const u8, usize, *const u8, usize) -> bool =
-        unsafe { std::mem::transmute(sym("test_bg_session_wake")) };
-    SwiftHooks {
-        default: Hooks {
-            http,
-            transfers: Some(transfers),
-        },
-        short_idle: Hooks {
-            http: short_http,
-            transfers: Some(transfers),
-        },
-        transfers,
-        test_bg_session_wake,
-    }
 }
 
 pub(super) struct WholeReply {

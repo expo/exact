@@ -14,6 +14,12 @@ fn seeded_native_intl_distinguishes_type_names_and_runtime_values() {
     let read = "function Intl(a: any): any;\nexport const run = () => Intl.DateTimeFormat();";
     assert_eq!(check(read).unwrap_err().symbol, "Intl.DateTimeFormat");
     check(&read.replacen(';', "; function Intl(a: any) { return a; }", 1)).unwrap();
+    for name in ["Locale", "DisplayNames"] {
+        let source = format!("export const picker = Intl.{name};");
+        let finding = check(&source).unwrap_err();
+        assert_eq!(finding.symbol, format!("Intl.{name}"));
+        assert!(finding.reason.contains("exact:app"), "{finding:?}");
+    }
     for expression in [
         "globalThis.Intl.NumberFormat",
         "globalThis['Intl'].DateTimeFormat",

@@ -464,14 +464,15 @@ final class Observe: XCTestCase {
     app.launch()
     defer { app.terminate() }
 
-    func checkTotals(taps: Int, holds: Int, swipes: Int) {
+    func checkTotals(taps: Int, holds: Int, swipes: Int, line: UInt = #line) {
       // Read on a later press to include any touchUpInside sent after the gesture.
       app.buttons["Read totals"].tap()
       let totals = app.staticTexts["totals"]
       let expected = "Taps \(taps), holds \(holds), swipes \(swipes)"
-      XCTAssertTrue(totals.wait(for: \.label, toEqual: expected, timeout: 5), totals.label)
+      XCTAssertTrue(
+        totals.wait(for: \.label, toEqual: expected, timeout: 5), totals.label, line: line)
     }
-    for (count, label) in ["Direct", "Nested"].enumerated() {
+    for (count, label) in ["Direct", "Nested", "Both"].enumerated() {
       let button = app.buttons[label]
       XCTAssertTrue(button.waitForExistence(timeout: 5))
       button.press(forDuration: 0.8)
@@ -486,11 +487,19 @@ final class Observe: XCTestCase {
     }
     drag("Swipe left", by: -128)
     drag("Swipe right", by: 128)
-    checkTotals(taps: 2, holds: 2, swipes: 2)
+    drag("Both", by: -128)
+    checkTotals(taps: 3, holds: 3, swipes: 3)
     drag("Swipe left", by: -20)
-    checkTotals(taps: 3, holds: 2, swipes: 2)
+    checkTotals(taps: 4, holds: 3, swipes: 3)
     app.buttons["Swipe right"].tap()
-    checkTotals(taps: 4, holds: 2, swipes: 2)
+    checkTotals(taps: 5, holds: 3, swipes: 3)
+    // Each launch can offer the touch to the two gestures of "Both" in the other order.
+    for _ in 0..<4 {
+      app.terminate()
+      app.launch()
+      drag("Both", by: -128)
+      checkTotals(taps: 0, holds: 0, swipes: 1)
+    }
   }
 
   @MainActor
