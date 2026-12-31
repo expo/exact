@@ -162,3 +162,23 @@ fn the_ordered_reference_refuses_dropped_and_abandoned_edits() {
         Err("commit following abandonment")
     );
 }
+
+#[test]
+fn repeated_arrivals_share_one_slot_and_the_same_published_neighbours() {
+    let mut rows = Indexed::new();
+    for keys in [[2, 2], [1, 1], [2, 2], [3, 3]] {
+        let mut matches = Vec::new();
+        rows.prepare();
+        rows.locate_arrivals(2, keys.iter(), |_, slot, exists, before, next| {
+            matches.push((slot, exists, before.map(|p| *p.0), next.map(|p| *p.0)));
+        });
+        assert_eq!(matches[0], matches[1]);
+        let (slot, exists, ..) = matches[0];
+        if !exists {
+            rows.publish_insert(slot, keys[0]);
+        }
+        rows.publish();
+        rows.settle();
+    }
+    assert!(rows.iter().eq([(&1, &1), (&2, &2), (&3, &3)]));
+}

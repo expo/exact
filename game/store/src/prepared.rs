@@ -231,8 +231,8 @@ impl<K: Ord + Clone> PreparedMap<K, usize> {
         &mut self,
         epoch: u64,
         count: usize,
-        keys: impl Iterator<Item = &'a K>,
-        mut assign: impl FnMut(&K, Option<(&K, usize)>, Option<(&K, usize)>, bool) -> usize,
+        keys: impl Iterator<Item = (&'a K, usize)>,
+        mut assign: impl FnMut(&K, usize, Option<(&K, usize)>, Option<(&K, usize)>, bool) -> usize,
     ) -> u64
     where
         K: 'a,
@@ -241,12 +241,10 @@ impl<K: Ord + Clone> PreparedMap<K, usize> {
         if self.current.is_empty() {
             self.prepare(epoch);
             let before = self.next.comparisons();
-            self.next.merge_at(
-                &self.current,
-                count,
-                keys.map(|k| (k, ())),
-                |key, (), _, _, _| assign(key, None, None, false),
-            );
+            self.next
+                .merge_at(&self.current, count, keys, |key, copies, _, _, _| {
+                    assign(key, copies, None, None, false)
+                });
             self.rebuild = true;
             self.peak = self.peak.max(self.next.len());
             return self.next.comparisons() - before;
@@ -255,7 +253,7 @@ impl<K: Ord + Clone> PreparedMap<K, usize> {
         // A shifted declaration can need a slot lookup without changing the
         // index. Walk the published neighbours and stage only missing keys.
         let mut keys = keys.peekable();
-        let Some(&first) = keys.peek() else {
+        let Some(&(first, _)) = keys.peek() else {
             return 0;
         };
         self.arrivals.clear();
@@ -266,10 +264,12 @@ impl<K: Ord + Clone> PreparedMap<K, usize> {
             let mut held = self.current.range_from(first);
             let mut next = held.next();
             let mut work = self.current.comparisons() - start;
-            for key in keys {
+            for (key, copies) in keys {
                 let mut equal = false;
                 while let Some((old, _)) = next {
-                    work += 1;
+                    if cfg!(debug_assertions) {
+                        work += 1;
+                    }
                     match old.cmp(key) {
                         std::cmp::Ordering::Less => {
                             before = next;
@@ -283,6 +283,7 @@ impl<K: Ord + Clone> PreparedMap<K, usize> {
                 }
                 let slot = assign(
                     key,
+                    copies,
                     before.map(|(k, v)| (k, *v)),
                     next.map(|(k, v)| (k, *v)),
                     equal,
@@ -296,6 +297,10 @@ impl<K: Ord + Clone> PreparedMap<K, usize> {
             }
             work
         };
+        if self.editing {
+            // Even an all-match retry must discard the abandoned spare.
+            self.prepare(epoch);
+        }
         self.finish_inserts(epoch, None);
         work
     }
@@ -309,6 +314,23 @@ impl<K: Ord + Clone> PreparedMap<K, usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn matching_only_published_keys_discards_an_abandoned_insertion() {
+        let mut map = PreparedMap::default();
+        map.insert(1, 1, 0);
+        map.commit(1);
+        map.settle();
+        map.insert(2, 2, 1);
+        let work = map.locate_arrivals(3, 1, std::iter::once((&1, 1)), |_, _, _, next, _| {
+            next.unwrap().1
+        });
+        assert_eq!(work > 0, cfg!(debug_assertions));
+        map.commit(3);
+        map.settle();
+        assert_eq!(map.next.len(), 1);
+        assert!(!map.editing);
+    }
+
     #[test]
     fn contraction_settles_the_spare_index_without_another_edit() {
         let mut map = PreparedMap::default();
