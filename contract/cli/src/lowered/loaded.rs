@@ -98,7 +98,7 @@ pub(super) fn compile_loaded_once(
         sources.manifest_bytes = bytes;
     }
     if sources.watch_entry {
-        sources.manifest = sources.manifest.as_ref().map(Manifest::without_renderer);
+        sources.manifest = sources.manifest.as_ref().map(Manifest::outside_window);
     }
     let manifest = sources
         .manifest

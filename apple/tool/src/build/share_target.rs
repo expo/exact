@@ -312,9 +312,14 @@ export type TypeScriptSources = {{
 }};
 "#
     );
-    let mut env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
-    env.include_reads(dir, "app.ts")
-        .map_err(|e| refuse(&e.to_string()))?;
+    let settings = map.app_settings()?;
+    let read: Vec<_> = if dir.join("app.ts").is_file() {
+        // The build of app.ts refuses a setting that no file reads.
+        settings.keys().cloned().collect()
+    } else {
+        map.api_bases().keys().cloned().collect()
+    };
+    let env = PublicEnv::for_app(settings, read);
     let mode = if development {
         BuildMode::Development {
             skip_typecheck: false,

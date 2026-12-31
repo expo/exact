@@ -29,15 +29,6 @@ impl PublicEnv {
         }
     }
 
-    /// Count settings used by a second entry without bundling it into this one.
-    pub fn include_reads(&mut self, app: &Path, entry: &str) -> Result<(), BuildError> {
-        if !self.settings.is_empty() && app.join(entry).is_file() {
-            let reads = entry_reads(app, entry)?;
-            self.contract_reads.extend(reads);
-        }
-        Ok(())
-    }
-
     pub(super) fn declarations<'a>(
         &self,
         app: &Path,
@@ -104,9 +95,17 @@ impl PublicEnv {
     }
 }
 
+/// The entries that only the iPhone build carries. Every host builds from one app.json, so each
+/// build counts the settings that these read.
+const OTHER_ENTRIES: [&str; 2] = ["share.ts", "watchos.ts"];
+
 fn entry_reads(app: &Path, entry: &str) -> Result<BTreeSet<String>, BuildError> {
     let mut roots = crate::snapshot::PackageRoots::default();
-    let staged = crate::snapshot::stage(app, entry, None, Some(&mut roots), None)?;
+    let staged = crate::snapshot::stage(app, entry, None, Some(&mut roots), None);
+    let staged = staged.map_err(|mut error| {
+        error.message = format!("{entry}: {}", error.message);
+        error
+    })?;
     Ok(staged.work.env_reads)
 }
 
@@ -152,17 +151,17 @@ pub(super) fn check_settings(
     if let Some(key) = reads.iter().find(|key| !settings.contains_key(*key)) {
         return Err(bundle_error(format!("Declare {key} in app.json env")));
     }
-    let mut unread = settings
+    let mut unread: Vec<_> = settings
         .keys()
         .filter(|key| !reads.contains(*key) && !contract_read(key))
-        .peekable();
-    // Every host builds from one app.json, and only the iPhone build has the watch entry.
-    let watch = if unread.peek().is_some() && app.join("watchos.ts").is_file() {
-        entry_reads(app, "watchos.ts")?
-    } else {
-        BTreeSet::new()
-    };
-    if let Some(key) = unread.find(|key| !watch.contains(*key)) {
+        .collect();
+    for entry in OTHER_ENTRIES {
+        if !unread.is_empty() && app.join(entry).is_file() {
+            let reads = entry_reads(app, entry)?;
+            unread.retain(|key| !reads.contains(*key));
+        }
+    }
+    if let Some(key) = unread.first() {
         return Err(bundle_error(format!(
             "Remove unused {key} from app.json env"
         )));

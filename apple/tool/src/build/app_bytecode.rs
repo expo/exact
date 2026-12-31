@@ -119,14 +119,7 @@ pub(super) fn resolve_for_host(
         let mut expected =
             exact_core_plan::app_sources(declarations.widget_sources.as_ref().unwrap_or(plan));
         expected.retain(|source| !own.contains(source));
-        let mut env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
-        if map
-            .admitted_manifest()
-            .is_some_and(|(m, _)| m.json.pointer("/share_target/handle").is_some())
-        {
-            env.include_reads(dir, "share.ts")
-                .map_err(|e| format!("share.ts: {e}"))?;
-        }
+        let env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
         let reserved = reserved()?;
         let direct_surface = if super::app_code::file(dir).is_some() {
             let inspected = super::app_code::direct::inspect(dir)?;

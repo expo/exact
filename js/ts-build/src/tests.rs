@@ -946,16 +946,21 @@ fn seeded_only_direct_public_setting_reads_are_replaceable() {
         unused.contains("Remove unused TEST_BASE from app.json env"),
         "{unused}"
     );
-    fs::write(
-        root.join("watchos.ts"),
-        "export const base = import.meta.env.TEST_BASE;",
-    )
-    .unwrap();
     let snapshot = snapshot::stage(root, "app.ts", None, None, None).unwrap();
-    assert!(
-        env.declarations(root, &snapshot.work.env_reads, "").is_ok(),
-        "a setting that only the watch entry reads is used"
-    );
+    for entry in ["share.ts", "watchos.ts"] {
+        let path = root.join(entry);
+        fs::write(&path, "export const base = import.meta.env.TEST_BASE;").unwrap();
+        assert!(
+            env.declarations(root, &snapshot.work.env_reads, "").is_ok(),
+            "a setting that only {entry} reads is used"
+        );
+        fs::write(&path, "export const = ;\n//# sourceMappingURL=x").unwrap();
+        let broken = env
+            .declarations(root, &snapshot.work.env_reads, "")
+            .unwrap_err();
+        assert!(broken.message.starts_with(entry), "{broken}");
+        fs::remove_file(path).unwrap();
+    }
 }
 
 #[test]
