@@ -1005,10 +1005,12 @@ Exact supplies no arrow keys for other group roles, such as `listbox` and `tree`
 
 ## Toolbars and grids
 
-On the web, macOS, Linux, Windows and Android, a `role="toolbar"` and a `role="grid"` are each one Tab stop, and the arrow keys move inside them. On iPad with a keyboard, a `role="grid"` has these keys too. For a row of buttons in the page on iOS, use `role="group"` in place of the toolbar below. Exact adds no arrow keys to that group.
+On the web, macOS, Linux, Windows and Android, a `role="toolbar"` and a `role="grid"` are each one Tab stop, and the arrow keys move inside them. On iPad with a keyboard, a `role="grid"` has these keys too. The formatting row below uses `role="group"` on iOS. Each button keeps its own Tab stop there.
 
 ```contract
+type Page = { platform: string }
 component App:
+  resource page = exactPage() as shape Page
   state bold = false
   state day = 2
   action embolden:
@@ -1017,11 +1019,11 @@ component App:
     day = n
   view:
     column gap=8 padding=16:
-      row role="toolbar" aria-label="Format" gap=4:
+      row role=(page.platform == "ios" ? "group" : "toolbar") aria-label="Format" gap=4:
         button "Bold" aria-pressed=bold press=embolden
         button "Plain" disabled=(!bold) press=embolden
         link "Help" href="https://example.com/help"
-      column role="grid" aria-label="Days":
+      column role="grid" aria-label="Days" direction="rtl":
         for week in [0, 1] key=week:
           row role="row":
             for n in [1, 2, 3] key=n:
@@ -1036,7 +1038,9 @@ component App:
 - Left and Right follow the writing direction. Disabled and hidden controls are passed over. If the focused control is removed or disabled, the nearest one takes the focus.
 - A text field, a `select`, a slider, and a group inside with its own role each keep their keys and their own Tab stop.
 
-A `keydown`, `keycapture` or `keyup` action on the group supplies its own navigation. The same holds for an action inside the group, except on a text field or, on Android, a pressable member of the group. A grid with its own action inside a toolbar, for example in a popover, leaves the toolbar its arrows. To hear other keys, such as Page Down for the next month, put the action on an element around the group. It hears the arrows too. On Windows and Android, that outer action hears an arrow before the focus moves, and `preventDefault()` keeps the focus where it is. On Linux, write `keydown`, because a window does not run `keycapture` or `keyup` actions. Windows refuses both.
+A `keydown`, `keycapture` or `keyup` action on the group supplies its own navigation. The same holds for an action inside the group, except on a text field or, on Android, a pressable member of the group. A grid with its own action inside a toolbar, for example in a popover, leaves the toolbar its arrows. To hear other keys, such as Page Down for the next month, put the action on an element around the group. It hears the arrows too. On Windows and Android, that outer action hears an arrow before the focus moves, and `preventDefault()` keeps the focus where it is. On Linux, `keycapture` and `keydown` hear an arrow after the focus has moved. Windows refuses `keycapture` and `keyup`.
+
+On iPad, the Days grid above starts each row on the right. From day 2, Left moves to day 3 and Right returns to day 2. Home reaches day 1. Set `direction="rtl"` on the grid or on a column around it. If your language picker [changes the layout direction](styles.md#spacing-that-follows-text-direction), the next arrow follows the new order.
 
 On macOS, set `direction="rtl"` on the toolbar or on a column around it to put the first button on the right. In this row, Left moves from Bold to Italic and Right returns to Bold. Home reaches the first remaining button.
 

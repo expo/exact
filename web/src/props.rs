@@ -676,7 +676,7 @@ fn expression(
         || id == PropId::ScrollDocument && value == "false"
         || serde_json::from_str::<String>(value).is_ok_and(|rel| search_tab(id, tag, &rel))
     {
-        return Ok("...{}".into());
+        return Ok(String::new());
     }
     if id == PropId::Href && namespace == super::nodes::HTML && crate::routes::enabled(plan) {
         use crate::routes;
@@ -995,7 +995,7 @@ pub(crate) fn expression_scoped(
         let part: String =
             serde_json::from_str(value).map_err(|_| "alertPart needs a compiler literal")?;
         if matches!(part.as_str(), "actions" | "cancel") {
-            return Ok("...{}".into());
+            return Ok(String::new());
         }
         let name = idref::alert_id(plan, site)?;
         return Ok(format!("id:{}", instance_id(plan, site, site, &name)));
@@ -1003,7 +1003,7 @@ pub(crate) fn expression_scoped(
     if id == PropId::AccessibilityLabel
         && literal(plan, site, PropId::AlertPart).as_deref() == Some("message")
     {
-        return Ok("...{}".into());
+        return Ok(String::new());
     }
     let mut value = if inert(id) {
         value.to_owned()

@@ -486,8 +486,7 @@ fn prepare_inner(
             Some(app_data::Input::AppCode {
                 ts_inputs,
                 ts_sources,
-                file_name,
-                app_rs,
+                code_files,
                 direct,
                 module,
             }) => {
@@ -502,7 +501,9 @@ fn prepare_inner(
                     )?;
                 }
                 inputs.extend(ts_inputs);
-                inputs.insert(file_name.into(), app_rs);
+                for (name, bytes) in code_files {
+                    inputs.insert(name.into(), bytes);
+                }
                 app_module = module;
                 None
             }
@@ -1153,8 +1154,11 @@ fn prepare_inner(
         startup_modules::request(&plan, &routes, &mut files);
     }
     // A cold shell can mount its first mask from a sibling template.
-    if split.file_mask {
-        mask_retries.extend(split.scripted.iter().cloned());
+    if let Some(retry) = split.file_mask {
+        for file in &split.scripted {
+            let entry = mask_retries.entry(file.clone()).or_insert(retry);
+            *entry = (*entry).max(retry);
+        }
     }
     let mut tab_scripted = std::collections::BTreeSet::new();
     let openers = match options.fragment.is_none() && census.embed.is_none() {
@@ -1165,8 +1169,11 @@ fn prepare_inner(
     let start = if census.offline { offline::START } else { "" };
     for file in &document_files {
         let bytes = files.get_mut(file).expect("a published document exists");
-        if mask_retries.contains(file) && !split.stripped.contains(file) {
-            projection::props::artwork::emit_mask_retry(bytes, options.fragment.as_deref());
+        if let Some(&retry) = mask_retries
+            .get(file)
+            .filter(|_| !split.stripped.contains(file))
+        {
+            projection::props::artwork::emit_mask_retry(retry, bytes, options.fragment.as_deref());
         }
         if let Some(script) = tabs_by_document.remove(file) {
             tab_scripted.insert(file.clone());

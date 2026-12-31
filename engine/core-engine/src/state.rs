@@ -855,10 +855,19 @@ impl<const SELECT: u32> PublicationState<SELECT> {
                     .add_offsets(core, numbers, last, &mut change.updated);
             }
         }
+        #[cfg(all(exact_native, exact_bottom_bar))]
+        if let Some((last, change)) = self.last.as_ref().zip(change.as_mut()) {
+            publication::bottom_bar::refresh(&core.reader(), numbers, last, change);
+        }
         #[cfg(all(exact_native, exact_window_rotors))]
         if const { SELECT & exact_core_plan::WINDOWS != 0 } {
             if let Some((last, change)) = self.last.as_ref().zip(change.as_mut()) {
                 publication::rotors::refresh(core, numbers, last, &mut change.updated);
+            }
+        }
+        if self.sites.projects_visibility() {
+            if let Some((last, change)) = self.last.as_ref().zip(change.as_mut()) {
+                publication::visibility::inherit(core, last, &mut change.updated);
             }
         }
         let keyed = |row: &exact_core::scene_delta::TextNode| {

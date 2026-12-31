@@ -577,9 +577,9 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   - Select `list-seek` for the seven-argument keyed form of
     `scrollIntoView`. Keep the request in action order on both button
     presses and key events. Resolve its key after applying the revision
-    that changes the rows. Use the vertical start, center, end, nearest
-    or explicit offset. The preview moves immediately and ignores
-    inline alignment. A seek inside the measured quiet interval finishes
+    that changes the rows. Use the start, center, end, nearest or
+    explicit offset on the axis of the list: `block` for a vertical
+    list and `inline` for a strip. The list moves immediately. A seek inside the measured quiet interval finishes
     in place, including a following focus request. Only a seek that posts
     a scroll report resolves the key again after measurement. Correct
     the offset only for the same list node and generation. A later scroll on that

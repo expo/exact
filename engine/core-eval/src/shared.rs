@@ -15,8 +15,13 @@ fn candidate(plan: &Plan, derive: u32, checked: &mut CheckedInputs) -> bool {
         return false;
     };
     let code = plan.code_at(row.body);
-    let direct =
-        instructions(&code).any(|s| s.is_ok_and(|s| matches!(s.op, Call | Map | Filter | Record)));
+    let works = |s: Instruction| match s.op {
+        #[cfg(exact_functions)]
+        CallFn => (plan.functions.get(s.args[0] as usize))
+            .is_some_and(|row| row.form() != exact_plan::FunctionForm::Arithmetic),
+        op => matches!(op, Call | Map | Filter | Record),
+    };
+    let direct = instructions(&code).any(|s| s.is_ok_and(works));
     if !direct {
         let mut head = instructions(&code).flatten();
         let repeated = head.next().is_some_and(|a| {

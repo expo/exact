@@ -1004,7 +1004,7 @@ pub(crate) fn script(
             "previewText(node._text,value);",
         )?;
     }
-    if routed && crate::routes::split::compact_sheets(plan) {
+    if routed && crate::routes::split::changes_pages(plan) {
         crate::routes::split::change_pages(&mut dom)?;
     }
     // The guard covers the whole patch, including placing and starting exits.
@@ -1016,6 +1016,7 @@ pub(crate) fn script(
         let held = plan.facts.leaving.get();
         crate::leaving::wire(&mut dom, &row_hooks, lists, compares, held)?;
     }
+    crate::leaving::preserve_moves(cap_plan, &mut dom);
     if patch_guard {
         dom = events::guard_patch(&dom)?;
     }

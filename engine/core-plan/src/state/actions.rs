@@ -155,12 +155,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub fn dispatch_terminal_key(
         &mut self,
         target: SlotId,
+        event: EventKind,
         chord: &str,
         record: impl FnOnce() -> Value,
     ) -> Result<Vec<SlotsId>, ActionError> {
         let missing = ActionError::Event(EventError::UnknownTarget(target));
         self.sampled(None, missing, |s| {
-            let (action, mut args, context) = s.invocation(target, EventKind::Key, None)?;
+            let (action, mut args, context) = s.invocation(target, event, None)?;
             args.push(Value::str(chord));
             if args.len() < s.plan.action(action).params.len as usize {
                 args.push(record());

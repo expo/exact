@@ -794,8 +794,8 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             buttons.emit(worker_engine, &mut sources, &mut header, &mut registry);
         }
         let archives = (session_archive, canvas_config);
-        if let Some(app) = origin.as_ref().filter(|app| app.account.is_some()) {
-            account_origin::link_wall_clock(app.archive, &mut header, &mut registry);
+        if account {
+            account_origin::link_wall_clock(&plan, &mut header, &mut registry);
         } else {
             own.emit_wall_clock(archives, worker_engine, &mut header, &mut registry);
         }

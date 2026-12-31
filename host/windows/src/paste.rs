@@ -394,6 +394,7 @@ mod tests {
         let pictures = Pasted::default();
         for (height, depth, pixels) in [
             (-2i32, 32u16, [0, 0, 255, 0, 0, 255, 0, 0]),
+            (2, 32, [0, 255, 0, 0, 0, 0, 255, 0]),
             (2, 24, [0, 255, 0, 1, 0, 0, 255, 2]),
         ] {
             let mut dib = vec![0; 40];
