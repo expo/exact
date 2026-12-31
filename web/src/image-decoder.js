@@ -2,7 +2,7 @@
 // Shows a picture that the browser cannot read once a decoder of the app has read it. The script runs
 // before the page's images, so it hears every `error` first.
 // The images of one address share a job, which has the largest picture that one of them needs.
-const root=/*root*/null,shared=new Map(),jobs=new WeakMap(),swapped=new WeakSet();
+const root=/*root*/null,shared=new Map(),jobs=new WeakMap(),told=new WeakSet();
 const reason=error=>String(error?.message??error);
 // A decoder has a worker of its own, which reads one picture at a time.
 const decoders=/*decoders*/[].map(address=>{
@@ -93,6 +93,7 @@ function place(image){
   if(style===null)image.removeAttribute('style');else image.setAttribute('style',style);
   return sides.map(side=>side>0?side:2048);
 }
+const whole=({width,height,natural})=>width===natural.width&&height===natural.height;
 const images=job=>[...job.images].map(held=>held.deref()).filter(Boolean);
 function drop([job,held]){
   job.images.delete(held);
@@ -104,22 +105,21 @@ function leave(image){
   jobs.delete(image);
   unused.unregister(held);
   boxes.unobserve(image);
-  swapped.delete(image);
+  told.delete(image);
   delete image.complete;
   delete image.naturalHeight;
   drop([job,held]);
 }
-function put(image,{url,picture:{width,height,natural}}){
+function put(image,{url,picture}){
+  const {width,height,natural}=picture;
   delete image.complete;
-  // Only the first picture is a `load` for the app.
-  if(image.srcset&&image.complete)swapped.add(image);
   // `src` stays what the app wrote. With widths, unlike with densities, the browser does not choose
   // it beside `srcset`, and a reduced picture has its original size.
   image.sizes=natural.width+'px';
   image.srcset=url+' '+width+'w';
   // The browser scales both sides by one factor, and the decoder has rounded the height.
   if(width*natural.height!==height*natural.width)Object.defineProperty(image,'naturalHeight',{value:natural.height,configurable:true});
-  if(width<natural.width){
+  if(!whole(picture)){
     // These pixels also change with the page's zoom. WebKit does not know them.
     try{boxes.observe(image,{box:'device-pixel-content-box'});}catch{boxes.observe(image);}
   }else boxes.unobserve(image);
@@ -147,7 +147,7 @@ async function read(job){
     const old=job.url;
     Object.assign(job,{url,picture});
     // The original pixels are there, so nothing asks for the file again.
-    if(picture.width===picture.natural.width)job.file=null;
+    if(whole(picture))job.file=null;
     for(const image of images(job))put(image,job);
     URL.revokeObjectURL(old);
   }catch(error){
@@ -168,10 +168,10 @@ async function read(job){
 function grow(image){
   const [job]=jobs.get(image)??[];
   if(!job?.picture||job.reads||job.signal.aborted)return;
-  const {width,natural}=job.picture,sides=box(image),fit=getComputedStyle(image).objectFit;
+  const {width,height,natural}=job.picture,sides=box(image),fit=getComputedStyle(image).objectFit;
   const scales=[sides[0]/natural.width,sides[1]/natural.height];
   const scale=fit==='none'?devicePixelRatio:Math[fit==='contain'||fit==='scale-down'?'min':'max'](...scales);
-  if(width<Math.min(1,scale)*natural.width&&sides.some((side,i)=>Math.min(8192,side)>job.asked[i]))read(job);
+  if(Math.min(width/natural.width,height/natural.height)<Math.min(1,scale)&&sides.some((side,i)=>Math.min(8192,side)>job.asked[i]))read(job);
 }
 const boxes=new ResizeObserver(entries=>{for(const {target} of entries)grow(target)});
 function show(image){
@@ -199,8 +199,12 @@ function failed(event){
   event.stopImmediatePropagation();
   show(image);
 }
+// A larger picture is no second `load` for the app. It can also come before the first one was told.
 function loaded(event){
-  if(swapped.delete(event.target))event.stopImmediatePropagation();
+  const image=event.target;
+  if(!jobs.has(image))return;
+  if(told.has(image))event.stopImmediatePropagation();
+  told.add(image);
 }
 root.addEventListener('error',failed,true);
 root.addEventListener('load',loaded,true);

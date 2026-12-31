@@ -391,6 +391,58 @@ test('images share a picture of the size that the largest one shows', async () =
   }
 }, 60_000);
 
+test('an image that joins while the picture grows gets its one `load`', async () => {
+  const source = resizing.replace('state source = "/photos/blue.dot"', 'state source = "/photos/plain.svg"')
+    .replace('text log', `image "/photos/blue.dot" alt="Small" width=side height=side object-fit="contain" testId="small"
+      button "Blue" press=change("/photos/blue.dot")
+      button "Larger" press=size(100)
+      text log`);
+  const site = publish('joining', {'app.contract': source, 'modules/dots/web/image-decoder.mjs': fitting});
+  const {page, log, press, close} = await open(site, page => page.addInitScript(() => {
+    const {decode} = HTMLImageElement.prototype, {port1, port2} = new MessageChannel();
+    const task = () => new Promise(done => { port1.onmessage = done; port2.postMessage(0); });
+    // Lets the larger picture take over once the photo has the small one and before its `load`.
+    HTMLImageElement.prototype.decode = async function () {
+      await decode.call(this);
+      if (this.isConnected) return;
+      const photo = document.querySelector('[data-testid=photo]');
+      [...document.querySelectorAll('button')].find(button => button.textContent === 'Blue').click();
+      while (!photo.srcset || !photo.complete) await task();
+      window.joined = photo.srcset;
+    };
+  }));
+  const shown = id => page.getByTestId(id).evaluate(image => image.srcset.split(' ')[1]);
+  try {
+    await log('8x4');
+    await until(async () => await shown('small') === '40w', 'small picture');
+    await press('Larger');
+    await until(async () => await shown('photo') === '100w', 'larger picture');
+    expect(await page.evaluate(() => window.joined)).toEndWith(' 40w');
+    await log('8x4 400x301');
+  } finally {
+    await close();
+  }
+}, 60_000);
+
+test('a picture that is reduced on one side only still grows', async () => {
+  const strip = `export async function decode(file, box) {
+    await fetch('/asked/' + box.width + 'x' + box.height);
+    const height = Math.min(1000, box.height);
+    return {width: 1, height, data: new Uint8Array(height * 4).fill(255), natural: {width: 1, height: 1000}};
+  }`;
+  const source = resizing.replace('width=100 height=100', 'width=side height=side')
+    .replace('text log', 'button "Larger" press=size(200)\n      text log');
+  const {asked, log, press, close} = await open(publish('strip', {'app.contract': source, 'modules/dots/web/image-decoder.mjs': strip}));
+  try {
+    await log('1x1000');
+    await press('Larger');
+    await until(() => asked.includes('/asked/200x200'), 'larger picture');
+    await log('1x1000');
+  } finally {
+    await close();
+  }
+}, 60_000);
+
 test('a picture with all its pixels no longer follows its box', async () => {
   const source = resizing.replace('width=100 height=100', 'width=side height=side')
     .replace('text log', 'button "Larger" press=size(400)\n      text log');
