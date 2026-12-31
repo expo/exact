@@ -353,6 +353,7 @@ fn update_kinds() {
 }
 
 fn main() {
+    product::marked("exact_font_leading", product::code_links::FONT_LEADING);
     product::marked("exact_action_calls", product::code_links::ACTION_CALLS);
     product::marked("exact_swipe_groups", product::code_links::SWIPE_GROUPS);
     product::marked("exact_layout_reads", product::code_links::LAYOUT_READS);

@@ -69,6 +69,15 @@ pub(crate) fn no_interval_progress(target: &str) -> String {
     format!("`{target}` cannot show `progress start=… end=…`. Use `progress value=…` with a fraction from 0 to 1, or target iOS, macOS or Android.")
 }
 
+pub(crate) fn no_font_leading(target: &str) -> String {
+    let remedy = if target == "terminal" {
+        "Omit `line-height`."
+    } else {
+        "Omit `line-height` or set a multiple such as `line-height=1.5`."
+    };
+    format!("`{target}` cannot use `-exact-tight` or `-exact-loose` on `line-height`. {remedy}")
+}
+
 pub(crate) fn no_scaled_font(target: &str) -> String {
     if target == "terminal" {
         return "A terminal has one text size. Omit `font-size` and its `-exact-scaled()` value."
@@ -213,6 +222,18 @@ impl Scope<'_> {
             };
             for row in rows.iter() {
                 match admission(*row) {
+                    None if *row == StyleId::LineHeight
+                        && exact_kernel_style::style::metrics::FONT_LEADING
+                            .iter()
+                            .any(|word| says(&a.value, word)) =>
+                    {
+                        errors.push(refusal(
+                            "terminal-refused",
+                            no_font_leading("terminal"),
+                            a.span,
+                        ));
+                        break;
+                    }
                     None if *row == StyleId::FontSize && says(&a.value, "-exact-scaled(") => {
                         errors.push(refusal(
                             "terminal-refused",
