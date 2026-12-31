@@ -8,6 +8,7 @@ use std::time::Duration;
 use ureq::tls::{Certificate, RootCerts, TlsConfig};
 
 const WAIT: Duration = Duration::from_secs(10);
+const SLOW: Duration = Duration::from_millis(100);
 
 type Route = (String, u16, Vec<u8>);
 
@@ -16,6 +17,7 @@ fn redirect(from: &str, to: impl Into<Vec<u8>>) -> Route {
 }
 
 /// Serves a picture at `/picture`, and sends every other path of `routes` on.
+/// The paths below `/slow/` answer after [`SLOW`].
 struct Server {
     origin: String,
     asked: mpsc::Receiver<String>,
@@ -104,6 +106,9 @@ fn answer<S: Read + Write>(
     let path = first.split_whitespace().nth(1).unwrap();
     // Record the path before the client can finish reading.
     tell.send(path.to_owned()).unwrap();
+    if path.starts_with("/slow/") {
+        std::thread::sleep(SLOW);
+    }
     let stream = stream.get_mut();
     if let Some((_, status, to)) = routes.iter().find(|(from, ..)| from == path) {
         write!(stream, "HTTP/1.1 {status} Test\r\nLocation: ")?;
@@ -118,6 +123,10 @@ fn answer<S: Read + Write>(
 
 /// The agent of the window, which here trusts the authority of the test server.
 fn trusting() -> ureq::Agent {
+    within(WAIT)
+}
+
+fn within(limit: Duration) -> ureq::Agent {
     let authority = include_bytes!("../../tests/fixtures/tls/local-ca.der");
     let authority = Certificate::from_der(authority);
     let config = agent().config().clone();
@@ -127,7 +136,7 @@ fn trusting() -> ureq::Agent {
         .max_redirects(config.max_redirects())
         .max_redirects_will_error(config.max_redirects_will_error())
         .proxy(None)
-        .timeout_global(Some(WAIT));
+        .timeout_global(Some(limit));
     config = config.tls_config(tls.build());
     crate::http_agent::configured(config.build())
 }
@@ -241,9 +250,10 @@ fn a_malformed_location_reports_a_redirect_refusal() {
                 redirect("/bad", "https://["),
                 redirect("/file", "file:///picture"),
                 redirect("/empty", ""),
+                redirect("/blank", " \t "),
             ],
         );
-        for path in ["/invalid", "/bad", "/file", "/empty"] {
+        for path in ["/invalid", "/bad", "/file", "/empty", "/blank"] {
             let error = still(&client, &format!("{}{path}", server.origin)).unwrap_err();
             assert_eq!(
                 redirect_refused(&error),
@@ -252,4 +262,14 @@ fn a_malformed_location_reports_a_redirect_refusal() {
             );
         }
     }
+}
+
+#[test]
+fn the_redirects_of_a_picture_share_one_timeout() {
+    let hop = |n: u32| redirect(&format!("/slow/{n}"), format!("/slow/{}", n - 1));
+    let server = Server::open(true, (1..=5).map(hop).collect());
+    // Each answer comes in time, but the six together do not.
+    let error = still(&within(SLOW * 5), &format!("{}/slow/5", server.origin)).unwrap_err();
+    assert!(matches!(error, ureq::Error::Timeout(_)), "{error:?}");
+    assert_eq!(server.asked()[..2], ["/slow/5", "/slow/4"]);
 }

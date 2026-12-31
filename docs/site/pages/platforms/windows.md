@@ -1020,7 +1020,7 @@ component App:
       image "https://picsum.photos/id/237/600/400" alt="A black puppy" width=300 height=200
 ```
 
-Windows follows up to five redirects, to any server but only over HTTPS. With one more, or one that leads to plain HTTP, the picture fails and `exact dev windows` prints `redirect-admission` with the reason. A [source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header) follows no redirect, so its header reaches no other server.
+Windows follows up to five redirects, to any server but only over HTTPS. With one more, or one that does not lead to HTTPS, the picture fails and `exact dev windows` prints `redirect-admission` with the reason. A [source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header) follows no redirect, so its header reaches no other server.
 
 When a picture cannot be shown, its place stays empty and its `error` action runs once. If the picture exceeds a limit in the table, the action's `string` parameter names that limit, and `exact dev windows` prints the same reason. If the reply could not be read, the parameter is `error`.
 
