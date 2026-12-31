@@ -22,7 +22,7 @@ final class KeyframesTest {
     private final SceneState scene = new SceneState();
     private final SceneNode page = new SceneNode(1);
     private final SceneNode box = new SceneNode(2);
-    private final ExactActivity context = new ExactActivity();
+    private final Context context = new android.app.Activity();
     private final ExactCanvasView canvas;
     private final CanvasAccessibility heard;
     /** How often the canvas asked its host for the images and other overlays. */
@@ -611,14 +611,15 @@ final class KeyframesTest {
 
     private void take() {
         Native.active = false;
-        context.sessionMs = 1300;
-        row("@1000:note");
+        // The session starts at boot millisecond 5200. Its 1000 ms beat falls at 6200.
+        SystemClock.setElapsedRealtimeForTest(6500);
+        row("@6200:note");
         check(canvas.gestureTransform$main(2).getTx() == 30, "late note missed 30% of the strip");
-        context.sessionMs += (1L << 32) + 200;
+        SystemClock.setElapsedRealtimeForTest((1L << 32) + 6700);
         canvas.setWindowVisibilityForTest(View.INVISIBLE);
         canvas.setWindowVisibilityForTest(View.VISIBLE);
         check(canvas.gestureTransform$main(2).getTx() == 50, "note lost time while hidden");
-        row("@1500:note");
+        row("@6700:note");
         check(canvas.gestureTransform$main(2).getTx() == 0, "new take kept the previous start");
     }
 
@@ -650,11 +651,6 @@ final class KeyframesTest {
         Native.active = false;
         System.out.println("KeyframesTest passed");
     }
-}
-
-final class ExactActivity extends android.app.Activity {
-    long sessionMs;
-    public long nowMs$main() { return sessionMs; }
 }
 
 final class KeyframesNative {

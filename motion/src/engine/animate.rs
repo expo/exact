@@ -80,6 +80,27 @@ impl Engine {
         node: u64,
         animations: &Animations,
     ) -> Result<(), EngineError> {
+        self.install_animations::<false>(node, animations, 0., false)
+    }
+
+    /// Join a session clock. Only a play held in the same take keeps its pose.
+    pub fn set_animations_at(
+        &mut self,
+        node: u64,
+        animations: &Animations,
+        elapsed: f64,
+        restart: bool,
+    ) -> Result<(), EngineError> {
+        self.install_animations::<true>(node, animations, elapsed, restart)
+    }
+
+    fn install_animations<const TIMED: bool>(
+        &mut self,
+        node: u64,
+        animations: &Animations,
+        elapsed: f64,
+        restart: bool,
+    ) -> Result<(), EngineError> {
         animations
             .validate()
             .map_err(|_| EngineError::InvalidAnimation)?;
@@ -96,6 +117,14 @@ impl Engine {
             return Ok(());
         }
         let on_clock = self.animation_clock(node).is_some();
+        let start = if TIMED { now - elapsed } else { now };
+        let timing = |prior: &AnimationPlay, paused: bool| {
+            if TIMED && (restart || !paused || prior.hold.is_none()) {
+                (start, paused.then_some(elapsed), None)
+            } else {
+                step_play_timing(prior, paused, now, pend, bound, on_clock)
+            }
+        };
         let culled = self.culled.contains(&node);
         let mut started_ids = [0usize; MAX_ANIMATIONS];
         let mut started_len = 0usize;
@@ -115,8 +144,7 @@ impl Engine {
                 prior.animation.paused = a.paused;
                 let same = prior.animation == *a;
                 mask |= prior.animation.keyframes.property_mask();
-                let (start, hold, pending) =
-                    step_play_timing(prior, a.paused, now, pend, bound, on_clock);
+                let (start, hold, pending) = timing(prior, a.paused);
                 if on_clock && !bound && old_held && !a.paused {
                     resumed_ids[resumed_len] = i;
                     resumed_len += 1;
@@ -170,8 +198,7 @@ impl Engine {
                     Some(i) => {
                         used[plays.len()] = i;
                         let prior = &old[i];
-                        let (start, hold, pending) =
-                            step_play_timing(prior, a.paused, now, pend, bound, on_clock);
+                        let (start, hold, pending) = timing(prior, a.paused);
                         if on_clock && !bound && prior.hold.is_some() && !a.paused {
                             resumed_ids[resumed_len] = idx;
                             resumed_len += 1;
@@ -192,10 +219,10 @@ impl Engine {
                         }
                         AnimationPlay {
                             animation: a.clone(),
-                            start: now,
-                            hold: a.paused.then_some(0.0),
+                            start,
+                            hold: a.paused.then_some(if TIMED { elapsed } else { 0. }),
                             dark: self.dark_of(node),
-                            pending: pend.filter(|_| !a.paused && !bound && !on_clock),
+                            pending: pend.filter(|_| !TIMED && !a.paused && !bound && !on_clock),
                             clock_wait: false,
                         }
                     }
@@ -220,26 +247,6 @@ impl Engine {
             );
         }
         Ok(())
-    }
-
-    /// Place the list on a session clock. A paused play keeps its pose across
-    /// a clock correction, but a new take also moves paused plays.
-    pub fn seek_animations(&mut self, node: u64, elapsed: f64, restart: bool) {
-        let now = self.sample_time();
-        let Some(plays) = self.animations.get_mut(&node) else {
-            return;
-        };
-        for play in plays.iter_mut() {
-            if play.hold.is_some() && !restart {
-                continue;
-            }
-            play.start = now - elapsed;
-            play.pending = None;
-            play.hold = play.animation.paused.then_some(elapsed);
-        }
-        let mask = plays_mask(plays, false);
-        self.dirty_mask(node, mask);
-        self.schedule_animations(node);
     }
 
     fn dirty_mask(&mut self, node: u64, mask: u32) {

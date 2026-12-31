@@ -204,9 +204,14 @@ impl crate::gestures::HybridGestureSession {
             }
             list.0.push(anim);
         }
-        self.set_animations(node, &list, now).then_some(())?;
-        #[cfg(any(test, exact_android_animation_start))]
-        self.sync_start(node, start.filter(|_| !still && !follows));
+        self.set_animations(
+            node,
+            &list,
+            now,
+            #[cfg(any(test, exact_android_animation_start))]
+            start.filter(|_| !still && !follows),
+        )
+        .then_some(())?;
         #[cfg(any(test, exact_box_transforms))]
         if tracks.is_empty() {
             self.lists.remove(&node);

@@ -295,20 +295,30 @@ impl HybridGestureSession {
         node: u64,
         list: &exact_motion::Animations,
         now: f64,
+        #[cfg(any(test, exact_android_animation_start))] start: Option<(i32, i32)>,
     ) -> bool {
-        (now <= self.engine.now() || self.engine.advance(now).is_ok())
-            && self.engine.set_animations(node, list).is_ok()
-    }
-
-    #[cfg(any(test, exact_android_animation_start))]
-    pub(crate) fn sync_start(&mut self, node: u64, start: Option<(i32, i32)>) {
-        if let Some((start, age)) = start {
-            let restart = self.starts.insert(node, start) != Some(start);
-            self.engine
-                .seek_animations(node, f64::from(age) / 1000., restart);
-        } else {
-            self.starts.remove(&node);
+        if now > self.engine.now() && self.engine.advance(now).is_err() {
+            return false;
         }
+        #[cfg(any(test, exact_android_animation_start))]
+        if let Some((start, age)) = start {
+            let restart = self.starts.get(&node) != Some(&start);
+            if self
+                .engine
+                .set_animations_at(node, list, f64::from(age) / 1000., restart)
+                .is_err()
+            {
+                return false;
+            }
+            self.starts.insert(node, start);
+            return true;
+        }
+        if self.engine.set_animations(node, list).is_err() {
+            return false;
+        }
+        #[cfg(any(test, exact_android_animation_start))]
+        self.starts.remove(&node);
+        true
     }
 
     /// Bind `node`'s keyframes to a drag, or return them to the clock.

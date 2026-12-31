@@ -10,6 +10,7 @@ pub(super) fn encode_motion(
     snapshot: &Snapshot,
     patch: Option<&Revision>,
     nodes: &[(u32, u8)],
+    #[cfg(any(test, exact_android_animation_start))] origin_ms: u32,
     dark: impl Fn(u32) -> bool,
 ) {
     use exact_scene::{KeyframeAnim, NativeEvent};
@@ -157,8 +158,11 @@ pub(super) fn encode_motion(
             #[cfg(any(test, exact_android_keyframes))]
             let wire = shaded.as_deref().unwrap_or(wire);
             #[cfg(any(test, exact_android_animation_start))]
-            let timed = (_row.flags & anim_flag::HAS_START != 0)
-                .then(|| format!("@{}:{wire}", _row.start as i32));
+            let timed = (_row.flags & anim_flag::HAS_START != 0).then(|| {
+                // The canvas reads elapsedRealtime, which starts at device boot.
+                let start = origin_ms.wrapping_add(_row.start) as i32;
+                format!("@{start}:{wire}")
+            });
             #[cfg(any(test, exact_android_animation_start))]
             let wire = timed.as_deref().unwrap_or(wire);
             push_str(buf, wire);

@@ -87,6 +87,7 @@ pub(crate) struct Features {
     transforms: bool,
     clock: bool,
     keyframes: bool,
+    animation_start: bool,
     exits: bool,
     press: bool,
     hover: bool,
@@ -191,6 +192,8 @@ impl Features {
         flags.extend(link::canvas_visibility(plan).then_some("--cfg=exact_canvas_visibility"));
         let keyframes = link::plan_uses_entry_keyframes(plan);
         flags.extend(keyframes.then_some("--cfg=exact_android_keyframes"));
+        let animation_start = link::plan_uses_animation_start(plan);
+        flags.extend(animation_start.then_some("--cfg=exact_android_animation_start"));
         let drags = link::plan_uses_drag_timelines(plan);
         flags.extend(drags.then_some("--cfg=exact_android_drag_timelines"));
         let box_lists = link::plan_uses_box_lists(plan);
@@ -302,6 +305,7 @@ impl Features {
             transforms,
             clock,
             keyframes,
+            animation_start,
             exits,
             press: link::plan_uses_press_feedback(plan),
             hover,
@@ -474,6 +478,7 @@ impl Features {
             (self.source_pictures, "images", "SourcePictures"),
             (self.hit_slop, "geometry", "HitSlop"),
             (self.keyframes, "keyframes", "Keyframes"),
+            (self.animation_start, "keyframes", "AnimationStart"),
             (self.exits, "motion", "ExitMotion"),
             (self.exits, "motion", "InView"),
             (self.press, "press", "PressFeedback"),

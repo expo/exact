@@ -114,7 +114,7 @@ internal fun GestureController.sampleVisuals(now: Double): Boolean {
             slot.pending = KEYFRAMES && m.keyframes != null && !showsKeyframes(hostView, node)
             if (KEYFRAMES && !slot.pending) {
                 val wire = m.keyframes
-                val row = if (ANIMATION_START && wire != null && wire.startsWith('@')) timedKeyframes(hostView, wire) else wire
+                val row = if (ANIMATION_START && wire != null && wire.startsWith('@')) timedKeyframes(wire) else wire
                 slot.follows = playKeyframes(handle, key, row, now, !animate)
                 slot.still = if (animate) null else slot.still ?: watchAnimators {
                     hostView.post { if (styles[id] === slot) syncFromScene() }
