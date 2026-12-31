@@ -3,6 +3,9 @@ use super::providers::{sdk_key, sdk_root};
 use crate::ops::providers::{quoted, uniform, Sdk, Stage, UNIFORM_FLAGS};
 use std::{fs, path::Path};
 
+/// The scene has the platform's facts for each node, a page's title and the scheme of a part of it.
+const NATIVE_FLAGS: &str = "--cfg exact_native --cfg exact_scene_admission";
+
 /// Links the installed program `runner` for one app, with the Cargo features `parts`.
 pub(super) fn link_runner(
     root: &Path,
@@ -94,7 +97,7 @@ impl Renderer {
     }
 
     pub(super) fn configure(self, cargo: &mut std::process::Command) {
-        cargo.env("RUSTFLAGS", format!("{UNIFORM_FLAGS} --cfg exact_native"));
+        cargo.env("RUSTFLAGS", format!("{UNIFORM_FLAGS} {NATIVE_FLAGS}"));
         cargo.env("EXACT_VULKAN_MANIFEST_SHA256", self.shaders.trim());
     }
 }

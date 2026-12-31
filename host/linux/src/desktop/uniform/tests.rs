@@ -204,6 +204,39 @@ fn the_picture_is_where_the_widgets_are() {
     });
 }
 
+/// The scene of this renderer has more facts than the host's own drawing asks for.
+#[test]
+#[ignore = "requires a Wayland display and a GPU with Vulkan"]
+fn a_page_opens_with_what_a_row_and_a_run_hold() {
+    let page = r##"component App:
+  state chosen = "Small"
+  action choose(size: string):
+    chosen = size
+  view:
+    column role="radiogroup" aria-label="Size":
+      row press=choose("Small") role="radio" aria-checked=(chosen == "Small") aria-label="Small":
+        :active:
+          #dot:
+            opacity=0.7
+        view#dot width=16 height=16
+        text "Small"
+      text:
+        text "Mixed "
+        image "symbol:star" width=12 height=10 aria-label="Starred"
+      text:
+        text "The build is "
+        text background-color="-exact-fill" padding="0 6px 0 4px":
+          image "symbol:star" width=12 height=10 aria-label="Starred"
+          text " ready"
+      button aria-label="First" appearance="none" width=101 height=51 background-color="#0a62d6"
+"##;
+    let name = "uniform::tests::a_page_opens_with_what_a_row_and_a_run_hold";
+    in_window(name, contract::compile(page).unwrap(), async {
+        shows(&window().await, FIRST, ROW).await;
+        std::process::exit(0);
+    });
+}
+
 const STATES: &str = r##"style key:
   background-color="#5856d6"
   :hover:
