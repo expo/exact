@@ -335,12 +335,17 @@ pub(crate) fn value(
 
 pub(crate) struct ValueBinding {
     js: String,
+    choice: Option<Box<crate::expr::StyleChoice>>,
     cache: Option<(BindingsId, crate::derive::BindingInputs)>,
 }
 
 impl ValueBinding {
     fn plain(js: String) -> Self {
-        Self { js, cache: None }
+        Self {
+            js,
+            cache: None,
+            choice: None,
+        }
     }
 
     fn emit(self, plan: &Plan, scope: &Scope, census: &mut crate::census::Census) -> String {
@@ -400,6 +405,7 @@ fn prepare_value(
     }
     Ok(ValueBinding {
         js: value,
+        choice: None,
         cache: Some((id, inputs)),
     })
 }
