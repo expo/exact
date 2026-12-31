@@ -299,7 +299,7 @@ Without a background of its own, the panel has the light or dark one of the desk
 
 - Give the panel an `id`, and write `popover` and `role` as literals.
 - Open and close it with buttons. `showPopover()`, `hidePopover()`, `togglePopover()` and `popovertargetaction="show"` do not work on Linux.
-- An app with live activities, signed updates, server regions or a game has no panels.
+- An app with live activities, server regions or a game has no panels. Neither has one with [signed updates](#signed-updates), unless it also has [compiled app code](../rust.md) such as `app.rs`.
 - An app with [live Rust queries](../rust-data.md#live-queries) needs presenters that you install with the `context-menus` Cargo feature.
 
 ## Put an icon in the panel

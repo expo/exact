@@ -629,6 +629,8 @@ fn a_panel_is_admitted_where_a_window_shows_one() {
         "",
     );
     assert_eq!(read(&menu), Ok((Provider::Plain, false)));
+    let spaced = menu.replace("\"menu\"", "\" menu \"");
+    assert_eq!(read(&spaced), Ok((Provider::Plain, false)));
     for attributes in [
         "popover=\"manual\"",
         "popover=\"auto\" role=\"dialog\" aria-label=\"Day\"",
@@ -640,6 +642,15 @@ fn a_panel_is_admitted_where_a_window_shows_one() {
         ("popover=\"auto\"", "popover=\"hint\""),
         ("popover=\"auto\"", "popover=\"auto\" role=\"tooltip\""),
         ("popover=\"auto\"", "popover=\"manual\" role=\"menu\""),
+        // The window reads each word of a role, so the build does too.
+        (
+            "popover=\"auto\"",
+            "popover=\"manual\" role=\" menu dialog\"",
+        ),
+        (
+            "popover=\"auto\"",
+            "popover=\"auto\" role=\"tooltip dialog\"",
+        ),
         (
             "popover=\"auto\"",
             "popover=\"auto\" role=(day == \"none\" ? \"menu\" : \"dialog\")",

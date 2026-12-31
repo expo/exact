@@ -284,6 +284,22 @@ impl WindowState {
             if let Some(child) = &mut native.child {
                 child.apply(c.child_data()?.1)?;
             }
+            let part = parts.remove(&target.node);
+            let grip = matches!(part, Some(exact_core_engine::ReorderPart::Handle { .. }));
+            let spot = places::Spot {
+                at: groups::node(target),
+                span: Default::default(),
+                widget: native.widget.clone(),
+                // `aria-hidden` hides a control from screen readers only.
+                stops: c.enabled && !c.meta.negative_tab_index(),
+                // The button of a grip and the rows that a list paints have no place of their own.
+                holds: !grip && native.holds() && !native.paints_rows(),
+            };
+            let panel =
+                || layers::PANELS && c.meta.popover.as_ref().is_some_and(|p| p.panel.is_some());
+            if !popup || panel() {
+                spots.insert(target.node, spot);
+            }
             if popup {
                 if let Some(motion) = &self.motion {
                     motion.place(&c, &native.widget);
@@ -305,18 +321,6 @@ impl WindowState {
             if native.mount(&c) {
                 covered.insert(target);
             }
-            let part = parts.remove(&target.node);
-            let grip = matches!(part, Some(exact_core_engine::ReorderPart::Handle { .. }));
-            let spot = places::Spot {
-                at: groups::node(target),
-                span: Default::default(),
-                widget: native.widget.clone(),
-                // `aria-hidden` hides a control from screen readers only.
-                stops: c.enabled && !c.meta.negative_tab_index(),
-                // The button of a grip and the rows that a list paints have no place of their own.
-                holds: !grip && native.holds() && !native.paints_rows(),
-            };
-            spots.insert(target.node, spot);
             if let Some(part) = part {
                 mounts.push(reorder::Mount {
                     target,

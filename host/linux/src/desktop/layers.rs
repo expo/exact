@@ -4,7 +4,7 @@ use super::*;
 use exact_core_engine::terminal_menus::Binding;
 
 /// Whether this window shows a popover as a panel. Admission refuses one elsewhere.
-const PANELS: bool = cfg!(feature = "context-menus");
+pub(super) const PANELS: bool = cfg!(feature = "context-menus");
 
 /// A popover that is neither a menu nor a hint. Its controls keep their own keys.
 #[derive(Clone, Copy)]
@@ -312,7 +312,8 @@ pub(super) fn refocus(widget: &Widget) {
 }
 
 struct Layer {
-    root: Widget,
+    /// A layer that `display` hides has no widget. It stays in the stack.
+    root: Option<Widget>,
     /// A context menu belongs to a place in the window, not to a button.
     opener: Option<Widget>,
     /// The box that stands in for the opener's place.
@@ -323,6 +324,11 @@ struct Layer {
 }
 
 impl Layer {
+    fn holds(&self, widget: &Widget) -> bool {
+        let root = self.root.as_ref();
+        root.is_some_and(|root| widget == root || widget.is_ancestor(root))
+    }
+
     /// The items that no `visibility` hides now.
     fn shown(&self) -> impl Iterator<Item = &(Widget, bool)> {
         self.items.iter().filter(|(w, _)| !native::concealed(w))
@@ -347,13 +353,26 @@ impl Shown {
 
     /// The layer in front that Escape closes. A `manual` panel stays.
     fn front(&self) -> Option<usize> {
-        (0..self.layers.len()).rfind(|&i| !PANELS || !self.panel(i).is_some_and(|p| p.manual))
+        (0..self.layers.len())
+            .rfind(|&i| self.layers[i].root.is_some() && !self.panel(i).is_some_and(|p| p.manual))
     }
 
-    /// The menu in front, unless a box around it hides it.
+    /// The menu in front that takes the keys. It takes none while a box around it hides it, or
+    /// while the focus is in a panel that did not open it.
     fn seen(&self) -> Option<&Layer> {
         let front = self.front().filter(|&i| self.panel(i).is_none())?;
-        Some(&self.layers[front]).filter(|l| l.root.is_child_visible())
+        let root = self.layers[front].root.as_ref()?;
+        let elsewhere = || {
+            let focus = root.root().and_then(|window| window.focus());
+            let held = focus.and_then(|w| self.layers.iter().rposition(|l| l.holds(&w)));
+            held.is_some_and(|at| self.panel(at).is_some() && !self.leads(at, front))
+        };
+        (root.is_child_visible() && !(PANELS && elsewhere())).then(|| &self.layers[front])
+    }
+
+    /// Whether this layer is `to`, or one of those that `to` opened from.
+    fn leads(&self, i: usize, to: usize) -> bool {
+        std::iter::successors(Some(to), |&at| self.parent(at)).any(|at| at == i)
     }
 
     /// The layer that holds the opener of this one.
@@ -378,23 +397,24 @@ impl Shown {
     /// What this layer stands beside, in the window. Only a panel has to see its place.
     fn place(&self, i: usize, root: &gtk4::Overlay) -> Option<[i32; 4]> {
         let Layer { opener, anchor, .. } = &self.layers[i];
-        let Some(opener) = opener else {
-            let [x, y, w, h] = self.stack.bindings[i].anchor?;
+        if let Some([x, y, w, h]) = self.stack.bindings[i].anchor {
             let [left, top, ..] = bounds(root.upcast_ref(), &root.root()?)?;
             return Some([x - left, y - top, w, h]);
-        };
+        }
         let shows = |widget: &Widget| showing(widget, root.upcast_ref());
         let named = anchor.as_ref().and_then(shows);
+        let opener = || opener.as_ref();
         match self.panel(i) {
-            Some(panel) => named.or_else(|| shows(opener).filter(|_| !panel.anchored)),
-            None => named.or_else(|| bounds(opener, root)),
+            Some(panel) => named.or_else(|| shows(opener()?).filter(|_| !panel.anchored)),
+            None => named.or_else(|| bounds(opener()?, root)),
         }
     }
 
     /// The layer that a press on `hit` closes, with those that it leads to.
     fn left(&self, hit: Option<&Widget>) -> Option<usize> {
         let inside = |w: &Widget| hit.is_some_and(|h| h == w || h.is_ancestor(w));
-        let on = |l: &Layer| inside(&l.root) || l.opener.as_ref().is_some_and(inside);
+        let on =
+            |l: &Layer| hit.is_some_and(|h| l.holds(h)) || l.opener.as_ref().is_some_and(inside);
         let on = self.layers.iter().rposition(on);
         if !PANELS {
             return on
@@ -402,7 +422,7 @@ impl Shown {
                 .then_some(0)
                 .filter(|_| !self.layers.is_empty());
         }
-        let leads = |i| std::iter::successors(on, |&at| self.parent(at)).any(|at| at == i);
+        let leads = |i| on.is_some_and(|on| self.leads(i, on));
         (0..self.layers.len()).find(|&i| match self.panel(i) {
             Some(panel) => !panel.manual && !leads(i),
             // A submenu stays while the person is in the menus around it.
@@ -493,7 +513,10 @@ impl Display {
         let state = shown.clone();
         root.connect_get_child_position(move |root, child| {
             let shown = state.borrow();
-            let i = shown.layers.iter().position(|layer| &layer.root == child)?;
+            let i = shown
+                .layers
+                .iter()
+                .position(|layer| layer.root.as_ref() == Some(child))?;
             let w = child.width_request();
             let h = child.height_request();
             let rect = shown.place(i, root);
@@ -584,8 +607,7 @@ impl Display {
             return;
         }
         let mut shown = self.shown.borrow_mut();
-        let holds = |l: &Layer| focus.is_some_and(|w| *w == l.root || w.is_ancestor(&l.root));
-        shown.held = shown.layers.iter().rposition(holds);
+        shown.held = focus.and_then(|w| shown.layers.iter().rposition(|l| l.holds(w)));
     }
 
     /// While a panel is open, keep the layers beside what they stand at in every frame that moves
@@ -616,7 +638,7 @@ impl Display {
             let shown = shown.borrow();
             let mut moved = false;
             for (i, layer) in shown.layers.iter().enumerate() {
-                if !layer.root.is_mapped() {
+                if !layer.root.as_ref().is_some_and(|root| root.is_mapped()) {
                     continue;
                 }
                 let at = shown.place(i, &root);
@@ -662,7 +684,8 @@ impl Display {
             let dialog =
                 dialog.and_then(|t| layer(t.node, t.generation, card.popup().upcast_ref()));
             let menus = menus.layers.iter().zip(&menus.stack.bindings);
-            let menus = menus.filter_map(|(l, b)| layer(b.root.node, b.root.generation, &l.root));
+            let menus =
+                menus.filter_map(|(l, b)| layer(b.root.node, b.root.generation, l.root.as_ref()?));
             let layers: Vec<_> = dialog.into_iter().chain(menus).collect();
             if *last.borrow() != layers {
                 let _ = tx.send(Action::Layers(layers.clone()));
@@ -719,17 +742,12 @@ impl Display {
         let lookup = |o| widgets.get(&stack.target(o)).map(|n| n.widget.clone());
         for (i, (b, anchor)) in stack.bindings.iter().zip(&stack.anchors).enumerate() {
             let opener = lookup(b.opener).filter(|_| b.anchor.is_none());
-            let Some(root) = lookup(b.root).filter(|_| opener.is_some() || b.anchor.is_some())
-            else {
-                *previous = Shown::default();
-                drop(previous);
-                self.follow_anchors();
-                return None;
-            };
+            let root = lookup(b.root);
             let mut items = Vec::new();
             // Native button metrics reserve a minimum regardless of label length.
             // Measure unellipsized labels before the engine chooses a side.
-            let mut width = root.width_request();
+            let given = root.as_ref().map_or(0, |root| root.width_request());
+            let mut width = given;
             let mut buttons = Vec::new();
             // The rows of a menu that scrolls are inside its scroller.
             let menu = widgets.get(&stack.target(b.root));
@@ -753,9 +771,9 @@ impl Display {
                     ));
                 }
             }
-            let extra = (width.min(self.root.width()) - root.width_request()).max(0);
-            if extra > 0 {
-                root.set_width_request(root.width_request() + extra);
+            let extra = (width.min(self.root.width()) - given).max(0);
+            if let Some(root) = root.as_ref().filter(|_| extra > 0) {
+                root.set_width_request(given + extra);
                 for button in buttons {
                     button.set_width_request(button.width_request() + extra);
                 }

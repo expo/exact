@@ -774,3 +774,187 @@ fn panels_leave_together_and_the_others_stay_in_place() {
     let name = "panels_leave_together_and_the_others_stay_in_place";
     run(name, TOGETHER, leave_together());
 }
+
+/// A menu whose item opens a `manual` panel over it.
+const OVER_MENU: &str = r#"component App:
+  state text = ""
+  state heard = 0
+  action key(k: string):
+    heard = heard + 1
+  view:
+    column width=500 height=300 gap=8 align-items="flex-start" keydown=key:
+      button "Menu" popovertarget="menu" width=90
+      text `Name ${text}.`
+      text `Heard ${heard}`
+      column id="menu" popover="auto" role="menu" width=120:
+        button "Rename" role="menuitem" popovertarget="rename"
+        button "Other" role="menuitem"
+      column id="rename" popover="manual" position-area="right span-bottom" width=160 padding=8 gap=8:
+        input bind=text autofocus=true aria-label="Name" height=36
+        button "Save" popovertarget="rename" popovertargetaction="hide"
+"#;
+
+async fn type_over_a_menu() {
+    let hand = Hand::opened("Menu").await;
+    hand.click("1", "Menu").await;
+    hand.focused("Rename").await;
+    hand.key("Return").await;
+    hand.eventually(|_| hand.focus().is_some_and(|w| w.is::<gtk4::Text>()))
+        .await;
+    // The field has the focus, so the menu under the panel takes none of its keys.
+    for key in ["a", "c", "Left", "b", "Right", "Home", "d", "End", "e"] {
+        hand.key(key).await;
+    }
+    hand.shows("Name dabce.").await;
+    hand.shows("Heard 9").await;
+    // These move the focus. The window drops a key that comes before the focus has moved.
+    hand.key("Down").await;
+    hand.focused("Save").await;
+    hand.key("Up").await;
+    hand.eventually(|_| hand.focus().is_some_and(|w| w.is::<gtk4::Text>()))
+        .await;
+    hand.key("Tab").await;
+    hand.focused("Save").await;
+    hand.shows("Heard 12").await;
+    assert!(hand.says("Rename").is_some());
+    // Back in the menu, the keys are its own.
+    hand.key("shift+Tab").await;
+    hand.eventually(|_| hand.focus().is_some_and(|w| w.is::<gtk4::Text>()))
+        .await;
+    hand.key("shift+Tab").await;
+    hand.focused("Rename").await;
+    hand.key("Down").await;
+    hand.focused("Other").await;
+    hand.key("Home").await;
+    hand.focused("Rename").await;
+    hand.key("Return").await;
+    hand.gone("Save").await;
+    hand.key("Return").await;
+    hand.shows("Save").await;
+    hand.key("Escape").await;
+    hand.gone("Rename").await;
+    hand.gone("Save").await;
+    hand.focused("Menu").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_panel_over_a_menu_keeps_its_keys() {
+    let name = "a_panel_over_a_menu_keeps_its_keys";
+    run(name, OVER_MENU, type_over_a_menu());
+}
+
+const UNDRAWN: &str = r#"component App:
+  state drawn = true
+  state opener = true
+  action hide:
+    drawn = !drawn
+  action remove:
+    opener = !opener
+  view:
+    column width=500:
+      box height=100
+      button "A" popovertarget="a" width=100 height=40
+      box height=40
+      button "B" popovertarget="b" width=100 height=40 display=(opener ? "flex" : "none")
+      button "Hide" press=hide width=100 height=40
+      button "Remove" press=remove width=100 height=40
+      box height=900
+      column id="b" popover="manual" width=100 height=40 position-area="right" display=(drawn ? "flex" : "none"):
+        text "Panel b"
+      column id="a" popover="auto" width=100 height=80 position-area="right":
+        text "Panel a"
+        button "Toggle" press=hide width=90
+"#;
+
+async fn hide_one_of_two() {
+    let hand = Hand::opened("A").await;
+    let page = hand
+        .button("A")
+        .ancestor(gtk4::ScrolledWindow::static_type());
+    let page = page.and_downcast::<gtk4::ScrolledWindow>().unwrap();
+    let page = page.vadjustment();
+    let beside = |button: &str, text: &str| {
+        let ([_, y, ..], [x, top, ..]) = (hand.at(button).unwrap(), hand.at(text).unwrap());
+        (x, top - y)
+    };
+    hand.click("1", "B").await;
+    hand.shows("Panel b").await;
+    hand.click("1", "A").await;
+    hand.shows("Panel a").await;
+    hand.paints().await;
+    let (a, b) = (beside("A", "Panel a"), beside("B", "Panel b"));
+    assert_eq!(a.0, 100);
+    // A panel that is not drawn leaves the other one beside its button.
+    hand.click("1", "Toggle").await;
+    hand.gone("Panel b").await;
+    for by in [20., 40., 60.] {
+        page.set_value(by);
+        hand.paints().await;
+        hand.paints().await;
+        assert_eq!(beside("A", "Panel a"), a, "scrolled by {by}");
+    }
+    assert!(expands(&hand.button("A")) && expands(&hand.button("B")));
+    // It is still open, and comes back to its place.
+    hand.click("1", "Toggle").await;
+    hand.shows("Panel b").await;
+    hand.paints().await;
+    assert_eq!((beside("A", "Panel a"), beside("B", "Panel b")), (a, b));
+    // Escape closes the panel that shows. A panel without its button closes alone.
+    hand.key("Escape").await;
+    hand.gone("Panel a").await;
+    hand.click("1", "A").await;
+    hand.shows("Panel a").await;
+    hand.button("Remove").grab_focus();
+    hand.key("space").await;
+    hand.gone("Panel b").await;
+    hand.paints().await;
+    assert_eq!(beside("A", "Panel a"), a);
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_panel_that_is_not_drawn_leaves_the_others_in_place() {
+    let name = "a_panel_that_is_not_drawn_leaves_the_others_in_place";
+    run(name, UNDRAWN, hide_one_of_two());
+}
+
+const LONG_TEXT: &str = r#"component App:
+  view:
+    column width=400 height=300 align-items="flex-start":
+      button "Notes" popovertarget="notes" width=100
+      button "Next" width=100
+      scroll id="notes" popover="auto" width=200 height=80:
+        text "One" height=60 flex-shrink=0
+        text "Two" height=60 flex-shrink=0
+        text "Three" height=60 flex-shrink=0
+"#;
+
+async fn read_with_the_keyboard() {
+    let hand = Hand::opened("Notes").await;
+    hand.click("1", "Notes").await;
+    hand.shows("One").await;
+    hand.focused("Notes").await;
+    hand.key("Tab").await;
+    let text = hand.says("One").unwrap();
+    let port = text.ancestor(gtk4::ScrolledWindow::static_type());
+    hand.eventually(|_| hand.focus() == port).await;
+    let port = port.and_downcast::<gtk4::ScrolledWindow>().unwrap();
+    hand.key("Page_Down").await;
+    hand.eventually(|_| port.vadjustment().value() > 0.).await;
+    hand.key("Tab").await;
+    hand.focused("Next").await;
+    hand.key("shift+Tab").await;
+    hand.key("shift+Tab").await;
+    hand.focused("Notes").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_panel_of_text_that_scrolls_takes_the_keyboard() {
+    let name = "a_panel_of_text_that_scrolls_takes_the_keyboard";
+    run(name, LONG_TEXT, read_with_the_keyboard());
+}

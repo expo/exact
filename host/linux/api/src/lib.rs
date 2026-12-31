@@ -747,7 +747,8 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             && text(PropId::Id).is_some_and(|id| hints.contains(id))
             && (literal(PropId::Popover, "hint")
                 || (literal(PropId::Popover, "manual")
-                    && literal(PropId::AccessibilityRole, "tooltip")));
+                    && text(PropId::AccessibilityRole)
+                        .is_some_and(|role| exact_core_plan::has_role_token(role, "tooltip"))));
         let root = !hint && prop_value(PropId::Popover).is_some();
         let target = prop_value(PropId::Popovertarget).is_some();
         let action = prop_value(PropId::Popovertargetaction).is_some();

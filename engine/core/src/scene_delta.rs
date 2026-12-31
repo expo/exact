@@ -67,7 +67,9 @@ impl fmt::Debug for Text {
 pub mod columns;
 #[path = "scene_delta_properties.rs"]
 mod properties;
-pub use properties::{DisplayFields, Field, Operand, Properties, StringProperty, Typography};
+pub use properties::{
+    has_role_token, DisplayFields, Field, Operand, Properties, StringProperty, Typography,
+};
 pub(crate) use properties::{PropertyStorage, PropertyWrite, RecentProperties};
 
 #[derive(Clone, Debug, PartialEq, Eq)]

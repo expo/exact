@@ -1,5 +1,5 @@
 //! The popovers that a button opens: menus, and panels that hold any content (LLP 1231.000).
-use exact_core_plan::{node_bindings, BindingKey};
+use exact_core_plan::{has_role_token, node_bindings, BindingKey};
 use exact_plan::{NodesRow, Plan};
 use exact_schema::{NodeType, PropId};
 
@@ -12,7 +12,7 @@ pub(super) const REPAIR: &str = match KNOWN {
     false => "Linux needs automatic menus with a button target and toggle or hide action",
 };
 
-pub(super) const REFUSAL: &str = "This Linux window shows menus and hints but no other popover. An app has no popover panels with live activities, signed updates, server regions or a game. Show the content in the page, or give a list of actions `role=\"menu\"`.";
+pub(super) const REFUSAL: &str = "This Linux window shows menus and hints but no other popover. An app has no popover panels with live activities, server regions or a game, or with signed updates unless it has compiled app code such as `app.rs`. Show the content in the page, or give a list of actions `role=\"menu\"`.";
 
 #[derive(PartialEq)]
 enum Kind {
@@ -27,8 +27,8 @@ fn kind(plan: &Plan, node: &NodesRow) -> Option<Kind> {
     let role = bound(PropId::AccessibilityRole).map(|b| b.direct_text(plan));
     let mode = popover.direct_text(plan);
     Some(match role {
-        Some(Some("menu")) => Kind::Menu,
-        Some(Some("tooltip")) => Kind::Hint,
+        Some(Some(role)) if has_role_token(role, "menu") => Kind::Menu,
+        Some(Some(role)) if has_role_token(role, "tooltip") => Kind::Hint,
         _ if mode == Some("hint") => Kind::Hint,
         // The role decides which keys a popover takes, so the build has to know it.
         _ => Kind::Panel {
@@ -58,7 +58,8 @@ pub(super) fn opens(plan: &Plan, node: &NodesRow, ty: NodeType) -> bool {
             Some(Kind::Hint) => false,
             None => {
                 let role = bound(PropId::AccessibilityRole);
-                role.and_then(|b| b.direct_text(plan)) == Some("menu") && auto()
+                let role = role.and_then(|b| b.direct_text(plan));
+                role.is_some_and(|role| has_role_token(role, "menu")) && auto()
             }
         }
 }
