@@ -5,6 +5,8 @@ mod app_code_langs;
 mod app_code_services;
 #[path = "app_code_suite.rs"]
 mod app_code_suite;
+#[path = "app_code_suite_step5c.rs"]
+mod app_code_suite_step5c;
 #[path = "app_code_swift_kotlin.rs"]
 mod app_code_swift_kotlin;
 #[path = "build_ios.rs"]

@@ -47,6 +47,8 @@ impl Window {
             commands: false,
             #[cfg(feature = "commands")]
             port: None,
+            #[cfg(feature = "app-code")]
+            platform_main: None,
             frames,
             input: input.clone(),
             events,
@@ -1183,7 +1185,9 @@ fn radio_arrows_press_once_and_leave_other_buttons_their_keys_on_wayland() {
 
 #[test]
 fn keys_move_in_groups_on_wayland() {
-    let mut window = Window::open(crate::desktop::groups::EXAMPLE, 1);
+    // This presenter leaves an app with `direction` to GTK, so the radio buttons run left to right.
+    let source = crate::desktop::groups::EXAMPLE.replace(" direction=\"rtl\"", "");
+    let mut window = Window::open(&source, 1);
     window.host.window_focus(true);
     let mut shown = access::Shown::default();
     let update = shown.tree(&window.host, &HashMap::new(), HashMap::new());
@@ -1195,6 +1199,7 @@ fn keys_move_in_groups_on_wayland() {
     assert_eq!(link.unwrap().1.role(), accesskit::Role::Link);
     window.host.focus(window.find("Before"));
     for (at, &(name, words)) in crate::desktop::groups::KEYS.iter().enumerate() {
+        let name = if words == "Thick" { "Right" } else { name };
         window.key(name);
         while name == "space" && window.find("Beta").is_some() {
             window.next();

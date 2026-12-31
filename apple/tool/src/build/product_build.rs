@@ -427,6 +427,7 @@ pub(super) fn link(
         sources.swift(hooks.surface_editor, "surface/swift/SurfaceDraft");
         sources.swift(hooks.surface_editor, "surface/swift/TouchEditor");
         hooks.surface_colours = reloadable || plan.has_surface_colors();
+        hooks.surface_platform = reloadable || surface_platform(&plan, "ios");
         hooks.shaders = has_shader(&plan);
         hooks.surface_events =
             hooks.surfaces && (reloadable || hooks.canvas_capture || hears_surfaces(&plan));
@@ -565,9 +566,7 @@ pub(super) fn link(
         {
             return Err(message.into());
         }
-        // Only the account door can share one writer between scenes.
-        multiple_scenes = publication::supports_multiple_scenes(&plan)
-            && origin.as_ref().is_none_or(|o| o.account.is_some());
+        multiple_scenes = publication::supports_multiple_scenes(&plan);
         // A header that the bar shows needs a view to hide it in the page.
         let appearance = hooks.select_appearance(
             &plan,
@@ -901,9 +900,6 @@ pub(super) fn link(
                 false,
                 hooks.state_only_scene,
             );
-            if hooks.resizable_split() || hooks.hides_panes() {
-                selected.emit_split_width(&mut header, &mut registry);
-            }
         }
         sources.swift(
             flags.authored_inert && !hooks.accessibility,
@@ -927,6 +923,13 @@ pub(super) fn link(
             None => format!("exact_session_create{style}"),
         };
         let origin_prefix = origin.as_ref().map(origin::Origin::view_prefix);
+        if hooks.resizable_split() || hooks.hides_panes() {
+            if let Some(prefix) =
+                origin_prefix.or_else(|| captured_inputs.map(CapturedInputs::prefix))
+            {
+                CapturedInputs::emit_split_width(prefix, &mut header, &mut registry);
+            }
+        }
         if let Some(prefix) = origin_prefix {
             let host = origin::HostCalls::of(
                 native_input,
@@ -935,6 +938,9 @@ pub(super) fn link(
                 hooks.state_only_scene,
             );
             host.bind(prefix, &mut header, &mut registry);
+            if hooks.local_collection && navigation {
+                origin_product::navigation(&mut header, &mut registry, hooks.account_windows);
+            }
         }
         if placement {
             let (publisher, prefix) = match (origin_prefix, captured_inputs) {
@@ -1338,6 +1344,7 @@ pub(super) fn link(
         scene_headers::write(&out, headers, own.is_tier2(), &hooks, &mut sources)?;
         sources.extend(appliers.map(|file| root().join("apple").join(file)));
         hooks.attach_window_sources(&mut sources);
+        hooks.attach_scene_fixture(app, simulator_checks, &mut sources);
         link_moments(&out, &mut sources).map_err(|e| e.to_string())?;
         if let BuildAction::Embed { swift, .. } = action {
             own.config.catalogue = catalogue;

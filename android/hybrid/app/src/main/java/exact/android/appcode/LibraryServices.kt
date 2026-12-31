@@ -84,6 +84,7 @@ private const val OP_RELEASE_PICKED = 14
 private const val OP_BG_REGISTER = 15
 private const val OP_BG_REQUEST = 16
 private const val OP_BG_UNREGISTER = 17
+private const val OP_PLATFORM_MAIN = 18
 
 internal object LibraryServicesNative {
     @JvmStatic
@@ -100,6 +101,21 @@ internal object LibraryServicesNative {
 
     @JvmStatic
     external fun freeLife(pusher: Long)
+
+    @JvmStatic
+    external fun invokeMainClosure(
+        closurePtr: Long,
+        app: Any?,
+        activity: Any?,
+        classLoader: Any?,
+    )
+
+    @JvmStatic
+    external fun dropMainClosure(
+        closurePtr: Long,
+        code: String,
+        message: String,
+    )
 
     @JvmStatic
     external fun bgCancelNew(): Long
@@ -864,6 +880,7 @@ internal class LibraryServicesHost(
     private var lifePusher: Long = 0L
     private val nextPickSeq = AtomicInteger(0)
     private val activePickers = ConcurrentHashMap<Int, PendingPick>()
+    private val pendingMainClosures = ConcurrentHashMap<Long, AtomicBoolean>()
     @Volatile
     private var activityRef: WeakReference<Activity>? = activity?.let { WeakReference(it) }
 
@@ -941,6 +958,13 @@ internal class LibraryServicesHost(
         for (p in pending) {
             p.future.complete(encodeError("E_CANCELLED", "activity closed"))
         }
+        for (entry in pendingMainClosures.entries) {
+            if (entry.value.compareAndSet(false, true)) {
+                pendingMainClosures.remove(entry.key)
+                LibraryServicesNative.dropMainClosure(entry.key, "E_CANCELLED", "session closed")
+            }
+        }
+        pendingMainClosures.clear()
         val pusher: Long = synchronized(lifeLock) {
             val p = lifePusher
             lifePusher = 0L
@@ -1030,6 +1054,7 @@ internal class LibraryServicesHost(
             OP_BG_REGISTER -> handleBgRegister(buf)
             OP_BG_REQUEST -> handleBgRequest(buf)
             OP_BG_UNREGISTER -> handleBgUnregister(buf)
+            OP_PLATFORM_MAIN -> handlePlatformMain(opening)
             else -> encodeError("E_INVALID", "unknown Android service op $op")
         }
     } catch (e: ServiceCallException) {
@@ -1037,6 +1062,44 @@ internal class LibraryServicesHost(
     } catch (t: Throwable) {
         Log.w(TAG, "Android service op $op failed", t)
         encodeError("E_UNAVAILABLE", t.message ?: t.javaClass.simpleName)
+    }
+
+    private fun handlePlatformMain(closurePtr: Long): ByteArray {
+        if (closurePtr == 0L) return byteArrayOf(0)
+        if (closed.get()) {
+            LibraryServicesNative.dropMainClosure(closurePtr, "E_CANCELLED", "session closed")
+            return byteArrayOf(0)
+        }
+        val claimed = AtomicBoolean(false)
+        pendingMainClosures[closurePtr] = claimed
+        if (closed.get()) {
+            if (claimed.compareAndSet(false, true)) {
+                pendingMainClosures.remove(closurePtr)
+                LibraryServicesNative.dropMainClosure(closurePtr, "E_CANCELLED", "session closed")
+            }
+            return byteArrayOf(0)
+        }
+        val posted = mainHandler.post {
+            if (!claimed.compareAndSet(false, true)) return@post
+            pendingMainClosures.remove(closurePtr)
+            if (closed.get()) {
+                LibraryServicesNative.dropMainClosure(closurePtr, "E_CANCELLED", "session closed")
+                return@post
+            }
+            val app = appContext
+            val act = activityRef?.get()
+            val loader = appContext.classLoader
+            LibraryServicesNative.invokeMainClosure(closurePtr, app, act, loader)
+        }
+        if (!posted && claimed.compareAndSet(false, true)) {
+            pendingMainClosures.remove(closurePtr)
+            LibraryServicesNative.dropMainClosure(
+                closurePtr,
+                "E_UNAVAILABLE",
+                "main looper rejected platform closure",
+            )
+        }
+        return byteArrayOf(0)
     }
 
     private fun startSafPick(scope: ScopeKey, buf: ByteBuffer): ByteArray {

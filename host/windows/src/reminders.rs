@@ -16,10 +16,12 @@ mod server;
 pub use server::listen;
 #[cfg(all(windows, feature = "toast-activation"))]
 pub use toasts::unregister;
+mod ahead;
 #[cfg(windows)]
 mod toasts;
+pub use ahead::{Ahead, Scheduler};
 #[cfg(windows)]
-pub use toasts::{allowed, Toasts};
+pub use toasts::{allowed, LocalTime, Toasts};
 
 #[cfg(any(windows, feature = "toast-activation"))]
 const KEPT: usize = 128;

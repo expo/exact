@@ -61,7 +61,7 @@ enum Arrival {
         target: Target,
         input: Event,
     },
-    Back(f64),
+    Navigation(f64, Event),
     /// A scroll report that arrived behind waiting input.
     Scroll {
         at: f64,
@@ -192,7 +192,7 @@ impl Presentation {
         let clocked = match &arrival {
             Arrival::Input { at, .. }
             | Arrival::Scroll { at, .. }
-            | Arrival::Back(at)
+            | Arrival::Navigation(at, _)
             | Arrival::Wake(at) => self.clock_to(*at),
             #[cfg(test)]
             Arrival::Interval(by_ms) => self.post_clock(*by_ms),
@@ -203,7 +203,7 @@ impl Presentation {
                 self.post_input(target, input) && self.run_engine()
             }
             Arrival::Scroll { record, value, .. } => self.post_scroll(record, value),
-            Arrival::Back(_) => self.post_back() && self.run_engine(),
+            Arrival::Navigation(_, event) => self.post_navigation(event) && self.run_engine(),
             Arrival::Wake(_) => true,
             #[cfg(test)]
             Arrival::Interval(_) => true,
@@ -288,10 +288,19 @@ impl Presentation {
         self.post_input(target, input)
     }
 
-    fn post_back(&mut self) -> bool {
+    fn navigate(&mut self, event: Event) -> bool {
+        #[cfg(any(test, feature = "timer"))]
+        if let Some(at) = self.arrival() {
+            self.clock.waiting.push_back(Arrival::Navigation(at, event));
+            return true;
+        }
+        self.post_navigation(event)
+    }
+
+    fn post_navigation(&mut self, event: Event) -> bool {
         self.verdict(
-            "go back in this window",
-            |engine| engine.post(Event::Back),
+            "navigate in this window",
+            |engine| engine.post(event),
             &[Verdict::Queued],
         )
     }
@@ -538,17 +547,44 @@ mod windows {
         })
     });
 
-    entry!(exact_origin_view_url(s, len: *mut usize) -> *const u8 {
-        s.output = s.started.engine.0.engine().url().into_bytes();
-        *len = s.output.len();
-        s.output.as_ptr()
-    });
-
     entry!(exact_origin_view_take_window_intent(s, url: *mut *const u8, url_len: *mut usize, target: *mut *const u8, target_len: *mut usize, reuse: *mut bool, epoch: *mut u64) -> u32 {
         let intent = s.started.engine.0.pop_window_intent();
         exact_apple_session::window::write_window_intent_out(&mut s.started.io, intent, url, url_len, target, target_len, reuse, epoch)
     });
 }
+
+entry!(exact_origin_view_url(s, len: *mut usize) -> *const u8 {
+    s.output = s.started.engine.0.engine().url().into_bytes();
+    *len = s.output.len();
+    s.output.as_ptr()
+});
+
+#[cfg(target_os = "ios")]
+entry!(exact_origin_view_attach_inspector(s, visit: u64, owner: exact_apple_session::ContentOwnerId, attached: bool) -> i32 {
+    s.report_layout(|engine| engine.attach_inspector(visit, owner, attached))
+});
+
+#[cfg(target_os = "ios")]
+entry!(exact_origin_view_traverse(s, shown: Acknowledgement, outlet: u32, source: u64, destination: u64) -> bool {
+    s.navigate(Event::Traverse { shown, outlet, source, destination })
+});
+
+#[cfg(target_os = "ios")]
+entry!(exact_origin_view_dismiss_modal(s, modal_root_visit: u64, _count: u32) -> bool {
+    s.navigate(Event::DismissModal { modal_root_visit })
+});
+
+#[cfg(target_os = "ios")]
+entry!(exact_origin_view_set_modal_bounds(s, group: u32, width: f32, height: f32) -> i32 {
+    match s.call(|engine| Ok(engine.set_modal_bounds(group, width, height))) {
+        Some(Verdict::Accepted) => 1,
+        Some(Verdict::Idle | Verdict::Dropped) => 0,
+        _ => {
+            s.error = "Report valid bounds for a current modal".into();
+            -1
+        }
+    }
+});
 
 entry!(exact_origin_view_open(s, url: *const u8, len: usize) -> bool {
     s.call(|engine| super::clock::open_location(engine, &location(url, len)?)).is_some()
@@ -632,14 +668,7 @@ entry!(exact_origin_view_run(s) -> bool { s.settle() });
 #[cfg(not(any(test, feature = "timer")))]
 entry!(exact_origin_view_run(s) -> bool { s.run_engine() });
 
-entry!(exact_origin_view_back(s) -> bool {
-    #[cfg(any(test, feature = "timer"))]
-    if let Some(at) = s.arrival() {
-        s.clock.waiting.push_back(Arrival::Back(at));
-        return true;
-    }
-    s.post_back()
-});
+entry!(exact_origin_view_back(s) -> bool { s.navigate(Event::Back) });
 
 entry!(exact_origin_view_take_delivery_check(s) -> bool {
     s.started.engine.0.take_delivery_check()

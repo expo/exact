@@ -290,3 +290,56 @@ fn seeded_a_scroller_that_lost_its_last_control_is_the_next_stop_on_gtk() {
         hand.0.close();
     });
 }
+
+/// Each dialog hides the button that opened it, before it closes or as it closes.
+const HIDDEN_OPENER: &str = r#"component App:
+  state off: string[4] = []
+  state asked = ""
+  action ask(name: string):
+    asked = name
+    showModal("card")
+  action hide:
+    off = off.concat([asked])
+  action finish:
+    off = off.concat([asked])
+    close("card")
+  view:
+    column:
+      row role="toolbar" aria-label="Format":
+        button "Bold" press=ask("Bold") visibility=(off.includes("Bold") ? "hidden" : "visible")
+        button "Italic" press=ask("Italic") visibility=(off.includes("Italic") ? "hidden" : "visible")
+        button "Code"
+      button "Alone" press=ask("Alone") visibility=(off.includes("Alone") ? "hidden" : "visible")
+      button "After"
+      text `${off.length} hidden`
+      dialog id="card" aria-label="Hide?" width=200:
+        button "Hide" press=hide
+        button "Finish" press=finish
+"#;
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_an_opener_that_hides_behind_its_dialog_passes_the_focus_on_on_gtk() {
+    let name =
+        "places::tests::seeded_an_opener_that_hides_behind_its_dialog_passes_the_focus_on_on_gtk";
+    shown(name, HIDDEN_OPENER, async {
+        let hand = Hand::opened("Bold").await;
+        hand.click("1", "Italic").await;
+        hand.focused("Hide").await;
+        hand.key("space").await;
+        hand.shows("1 hidden").await;
+        press(&hand, &[("Escape", "Code"), ("Left", "Bold")]).await;
+        hand.key("space").await;
+        hand.focused("Hide").await;
+        press(&hand, &[("Tab", "Finish"), ("space", "Code")]).await;
+        // Outside a toolbar no control takes the focus, and Tab goes on from the place.
+        hand.click("1", "Alone").await;
+        hand.focused("Hide").await;
+        hand.key("space").await;
+        hand.shows("3 hidden").await;
+        hand.key("Escape").await;
+        unfocused(&hand).await;
+        press(&hand, &[("Tab", "After")]).await;
+        hand.0.close();
+    });
+}

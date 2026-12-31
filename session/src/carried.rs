@@ -290,6 +290,15 @@ impl<C> Carried<C> {
         false
     }
 
+    /// When an open stream of compiled app code stops holding up `settle`.
+    pub fn next_quiet(&self) -> Option<Instant> {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if let Some(Running::Libraries(libraries)) = &self.running {
+            return libraries.next_quiet();
+        }
+        None
+    }
+
     /// `awaits` says whether the session still waits for the call that asks its host for something.
     fn heard(&mut self, heard: Heard, awaits: impl FnOnce(&C) -> bool) -> Vec<Delivery<C>> {
         if self.running.is_none() {

@@ -302,7 +302,7 @@ fn reminders(
     };
     let mut source = String::from("use exact_windows_app::modules::Package;\n");
     let mut provider = "None".to_owned();
-    let mut permission = "";
+    let mut wraps = String::new();
     if stage.toasts {
         // Development sends its toasts apart from the built app's. An AppUserModelID has at most
         // 128 characters, as an app.id has.
@@ -318,10 +318,16 @@ fn reminders(
         if stage.taskbar_badge {
             provider = format!("Some({provider})");
         }
+        if local::timed_reminders(plan) {
+            source.push_str("use exact_windows_app::modules::reminders::{Ahead, LocalTime};\n");
+            wraps.push_str(
+                ".map(|package| package.with_times(Ahead(Toasts::new(ID, NAME, ICON)), LocalTime))",
+            );
+        }
     }
     if asks {
         source.push_str("use exact_windows_app::modules::reminders::allowed;\n");
-        permission = ".map(|package| package.with_permission(|_| allowed(ID)))";
+        wraps.push_str(".map(|package| package.with_permission(|_| allowed(ID)))");
     }
     if stage.taskbar_badge {
         source.push_str("use exact_windows_app::modules::badge;\n");
@@ -333,7 +339,7 @@ fn reminders(
     }
     source.push_str(&format!(
         r#"pub fn package({parameter}) -> Result<Package, String> {{
-    Package::linked(include_bytes!("schema.json"), move || {provider}){permission}
+    Package::linked(include_bytes!("schema.json"), move || {provider}){wraps}
 }}
 "#
     ));

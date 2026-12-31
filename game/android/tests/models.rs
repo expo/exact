@@ -71,8 +71,17 @@ fn the_registered_preview_answers_once_on_each_picture() {
     .unwrap()
     .bundle()
     .unwrap();
+    #[cfg(feature = "models")]
+    let (send, retry) = {
+        let port = exact_android_shell::models::ModelPort::default();
+        let retry = exact_game_android::publish_models(&port, models);
+        (port.worker().unwrap(), retry)
+    };
     let mut time = 0;
     for expected in [true, false] {
+        #[cfg(feature = "models")]
+        let reply = send("stage", expected.then(|| triangle.clone())).unwrap();
+        #[cfg(not(feature = "models"))]
         let reply = if expected {
             models
                 .read_model("stage", triangle.as_slice(), triangle.len())
@@ -81,6 +90,11 @@ fn the_registered_preview_answers_once_on_each_picture() {
             models.unload_model("stage").unwrap()
         };
         assert!(wake.take_draw());
+        #[cfg(feature = "models")]
+        {
+            retry();
+            assert!(wake.take_draw());
+        }
         assert_eq!(reply.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
         for _ in 0..50 {
             let period = 16_666_667;
@@ -145,4 +159,53 @@ fn closing_the_preview_stops_the_stream_before_the_next_read() {
         Err(std::sync::mpsc::TryRecvError::Disconnected)
     );
     assert!(!wake.draw_requested());
+}
+
+#[cfg(feature = "models")]
+#[test]
+fn android_workers_follow_their_own_mount() {
+    use exact_android_shell::models::ModelPort;
+    let port = ModelPort::default();
+    assert!(port.worker().is_none());
+    let (made, models, wake) = mount();
+    let retry = exact_game_android::publish_models(&port, models);
+    retry();
+    assert!(!wake.draw_requested());
+    let worker = port.worker().unwrap();
+    let reply = worker("stage", None).unwrap();
+    assert!(wake.take_draw());
+    assert_eq!(reply.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
+    drop(made);
+    assert_eq!(
+        reply.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Disconnected)
+    );
+    assert!(worker("stage", Some(vec![]))
+        .unwrap_err()
+        .contains("closed"));
+}
+
+#[cfg(feature = "models")]
+#[test]
+fn a_bad_reservation_stops_world_construction() {
+    let game = Registered {
+        name: "preview",
+        hosted: preview,
+        hosted_with_assets: None,
+        bundle_sha256: None,
+    };
+    let make = game.try_make_with_assets(None, None, Default::default(), None, |world| {
+        world.reserve_models(
+            |_| {
+                Err(exact_game_session::Refusal {
+                    code: "E0533",
+                    sentence: "no preview places".into(),
+                })
+            },
+            NoticeWake::default(),
+        )?;
+        Ok(())
+    });
+    let made = make("{}", None, WallTime(0));
+    assert!(matches!(made, Err(Refusal(why)) if why.contains("no preview places")));
 }

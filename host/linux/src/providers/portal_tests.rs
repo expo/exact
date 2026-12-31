@@ -180,6 +180,18 @@ fn start(
     }
 }
 
+/// Posts the reminder `Late` as the package's worker does, without a call.
+struct Late(Box<dyn Service>);
+
+impl Service for Late {
+    fn invoke(&mut self, ctx: &Context, operation: &str, args: &Fields) -> Result<Json, String> {
+        let late = args.get("title").is_some_and(|title| title == "Late");
+        let standing = Context::standing(ctx.folders.clone(), false);
+        let ctx = if late { &standing } else { ctx };
+        self.0.invoke(ctx, operation, args)
+    }
+}
+
 struct Refusing;
 
 impl Service for Refusing {
@@ -501,7 +513,11 @@ component App:
     assert_eq!(removed(), first);
 
     Package::with_reminders(&bytes, |package| {
-        let mut session = services(package);
+        let open = package.open;
+        let mut session = services(Package {
+            open: Box::new(|| Box::new(Late(open()))),
+            ..package
+        });
         for key in 0..129 {
             let result = queue(&mut session, key, &key.to_string(), "New", None);
             session.flush_reminders();
@@ -519,17 +535,24 @@ component App:
         done()?;
         let fresh = queue(&mut session, 131, "128", "Fresh", None);
         session.flush_reminders();
-        fresh()
+        fresh()?;
+        let late = queue(&mut session, 132, "129", "Late", None);
+        session.flush_reminders();
+        late()
     })
     .unwrap();
-    let mut ids = (0..128)
-        .map(|_| added("New", None))
-        .collect::<BTreeSet<_>>();
+    let mut ids = (0..128).map(|_| added("New", None)).collect::<Vec<_>>();
+    let oldest = ids[1].clone();
+    let mut ids = ids.drain(..).collect::<BTreeSet<_>>();
     assert_eq!(ids.len(), 128);
     let replaced = added("Replaced", None);
     assert_eq!(removed(), replaced);
     assert!(ids.remove(&replaced));
     assert!(ids.insert(added("Fresh", None)));
+    // A reminder that comes at its time takes the place of the oldest.
+    assert_eq!(removed(), oldest);
+    assert!(ids.remove(&oldest));
+    assert!(ids.insert(added("Late", None)));
     for _ in 0..128 {
         assert!(ids.remove(&removed()));
     }
