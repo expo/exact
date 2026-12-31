@@ -531,6 +531,11 @@ fn repeated_bindings_keep_their_ids_without_retaining_a_row_per_id() {
     assert_eq!(copy.get(0), Some(row));
     assert_eq!(decoded.bindings.get(4), Some(row));
 
+    plan.bindings.to_mut()[8189].expr.len = 0;
+    assert!(matches!(
+        Plan::decode(&plan.encode()),
+        Err(PlanError::BadCode { row: 8189, .. })
+    ));
     plan.bindings.to_mut()[8189].expr.len = u32::MAX;
     assert_eq!(
         Plan::decode(&plan.encode()),

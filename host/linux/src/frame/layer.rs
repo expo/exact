@@ -44,6 +44,10 @@ impl Frame {
         let mut frame = Self::new(0, 0, 0);
         (frame.width, frame.height) = (size.w as u32, size.h as u32);
         frame.pixels = vec![0; size.w as usize * size.h as usize];
+        #[cfg(feature = "drawn-tiles")]
+        {
+            frame.drawn = super::Drawn::new(frame.width, frame.height);
+        }
         frame
     }
 
@@ -51,9 +55,16 @@ impl Frame {
     pub(crate) fn ink(&self) -> Option<Rect> {
         let width = self.width.max(1) as usize;
         let rows = || self.pixels.chunks(width);
-        let shows = |row: &[u32]| row[0] != 0 || row.iter().fold(0, |bits, word| bits | word) != 0;
-        let top = rows().position(shows)?;
-        let bottom = rows().rposition(shows)? + 1;
+        // The layer of one small box has as many pixels as the frame around it, or more.
+        #[cfg(feature = "drawn-tiles")]
+        let drawn = |row: usize| self.drawn.touches(row);
+        #[cfg(not(feature = "drawn-tiles"))]
+        let drawn = |_: usize| true;
+        let ink = |row: &[u32]| row[0] != 0 || row.iter().fold(0, |bits, word| bits | word) != 0;
+        let shows = |(at, row): &(usize, &[u32])| drawn(*at) && ink(row);
+        let mut inked = rows().enumerate();
+        let (top, _) = inked.find(shows)?;
+        let bottom = inked.rfind(shows).map_or(top, |(last, _)| last) + 1;
         let (mut left, mut right) = (width, 0);
         for row in rows().take(bottom).skip(top) {
             left = row[..left].iter().position(|&n| n != 0).unwrap_or(left);

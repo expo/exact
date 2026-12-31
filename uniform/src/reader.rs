@@ -46,7 +46,19 @@ pub struct Sheet<P> {
     pub gone: Vec<u32>,
 }
 
+impl<P> Sheet<P> {
+    /// That of [`Page::of_posed`].
+    pub fn of_posed(node: u32, opacity: f32) -> Self {
+        Self {
+            page: Page::of_posed(node, opacity),
+            pictures: vec![],
+            gone: vec![],
+        }
+    }
+}
+
 /// What a host knows of a scene that the scene does not say.
+#[derive(Clone, Copy)]
 pub struct Known<'a> {
     /// The dialogs and popovers. The page has none of them, and an open one is a sheet of its own.
     pub layers: &'a [u32],
@@ -58,6 +70,8 @@ pub struct Known<'a> {
     pub looks: &'a [Look],
     /// The light and the dark form of a colour of the platform's, by its number in the scene.
     pub role: &'a dyn Fn(u32) -> Option<[u32; 2]>,
+    /// The boxes, in order, that transforms turn, scale or move. Each is a sheet of its own.
+    pub posed: &'a [u32],
 }
 
 pub struct Reader<P> {
@@ -127,6 +141,31 @@ impl<P> Reader<P> {
         scheme: Scheme,
         scale: f32,
     ) -> Option<Sheet<P>> {
+        self.sheet(scene, top, known, scheme, scale, [0.; 2])
+    }
+
+    /// The page of a box that a transform moves, moved right and down by so many CSS pixels.
+    pub fn read_posed(
+        &mut self,
+        scene: &Snapshot,
+        top: u32,
+        known: &Known,
+        scheme: Scheme,
+        scale: f32,
+        by: [f32; 2],
+    ) -> Option<Sheet<P>> {
+        self.sheet(scene, Some(top), known, scheme, scale, by)
+    }
+
+    fn sheet(
+        &mut self,
+        scene: &Snapshot,
+        top: Option<u32>,
+        known: &Known,
+        scheme: Scheme,
+        scale: f32,
+        by: [f32; 2],
+    ) -> Option<Sheet<P>> {
         let others = known.layers.iter().copied();
         let apart = &others.filter(|node| Some(*node) != top).collect::<Vec<_>>();
         let mut varied: Vec<_> = known.looks.iter().filter_map(Look::fades).collect();
@@ -134,6 +173,7 @@ impl<P> Reader<P> {
         let part = Part {
             top,
             apart,
+            posed: known.posed,
             faded: known.faded,
             varied: &varied,
             ..Part::default()
@@ -150,10 +190,15 @@ impl<P> Reader<P> {
         for text in read.display.iter().filter_map(|text| text.glyphs.as_ref()) {
             self.letters(text);
         }
+        if top.is_some_and(|top| known.posed.contains(&top)) {
+            for clipper in &mut read.clippers {
+                (clipper.clip.0, clipper.clip.1) = (clipper.clip.0 + by[0], clipper.clip.1 + by[1]);
+            }
+        }
         let manner = Manner {
             scheme,
             scale,
-            by: [0.; 2],
+            by,
             looks: known.looks,
             role: known.role,
         };
