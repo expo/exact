@@ -637,7 +637,10 @@ class FilePickerTest {
         }
         mount("image/*")
         FilePicker(bare, scene, {}) { _, _, _, _ -> error("no failure") }.open(INPUT, GENERATION)
-        assertEquals(Intent.ACTION_OPEN_DOCUMENT, asked.last())
+        val expected = if (Build.VERSION.SDK_INT >= 33) {
+            listOf(MediaStore.ACTION_PICK_IMAGES, Intent.ACTION_OPEN_DOCUMENT)
+        } else listOf(Intent.ACTION_OPEN_DOCUMENT)
+        assertEquals(expected, asked)
     }
 
     @Test fun mimeParametersDoNotChangeTheFileType() {
@@ -795,12 +798,17 @@ class FilePickerTest {
     }
 
     @Test fun aPhoneWithoutAPickerReportsAFailure() {
+        var attempts = 0
         val bare = object : Activity() {
-            override fun startActivityForResult(intent: Intent, code: Int) = throw ActivityNotFoundException()
+            override fun startActivityForResult(intent: Intent, code: Int) {
+                attempts++
+                throw ActivityNotFoundException()
+            }
         }
         val events = mutableListOf<List<Int>>()
         val none = FilePicker(bare, scene, {}) { _, sent, _, taken -> events += sent; taken(true) }
         repeat(2) { assertTrue(none.open(INPUT, GENERATION)) }
+        assertEquals(2, attempts)
         assertEquals(listOf(listOf(FILE_ERROR), listOf(FILE_ERROR)), events)
     }
 }
