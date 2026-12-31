@@ -68,6 +68,8 @@ pub(super) struct Pictures<'a> {
     pub nests: bool,
     pub drawings: HashMap<u32, vector::Graphic>,
     pub photos: HashMap<u32, raster::Photo>,
+    #[cfg(feature = "videos")]
+    pub videos: Option<&'a api::videos::Sources>,
     pub images: &'a [exact_core_engine::ImageNodeRow],
 }
 
@@ -152,6 +154,8 @@ pub(super) fn project<const MOTION: bool>(
         nests,
         mut drawings,
         mut photos,
+        #[cfg(feature = "videos")]
+        videos,
         images,
     }: Pictures<'_>,
     #[cfg(feature = "world-trial")] receipt: &mut Receipt,
@@ -333,6 +337,11 @@ pub(super) fn project<const MOTION: bool>(
                 .and_then(api::symbol)
         };
         let mut symbol = icon(node);
+        // The picture of a video is its poster.
+        #[cfg(feature = "videos")]
+        let poster = (kind == Kind::Video)
+            .then(|| photos.remove(&node))
+            .flatten();
         let mut photo = photos.remove(&node);
         let mut graphic = drawings.remove(&node);
         let clips = scene.row::<exact_scene::ClipRect>(node).is_some();
@@ -661,11 +670,14 @@ pub(super) fn project<const MOTION: bool>(
             }
             #[cfg(feature = "videos")]
             Kind::Video => {
-                video = video::Packet::read(host.engine, scene, companion, node);
-                if video.is_none() {
+                video = videos.and_then(|videos| {
+                    video::Packet::read(host.engine, scene, companion, node, videos)
+                });
+                let Some(packet) = &mut video else {
                     unsupported = Some(kind);
                     return false;
-                }
+                };
+                packet.poster = poster;
                 String::new()
             }
             Kind::Scroll => {

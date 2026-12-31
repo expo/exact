@@ -89,3 +89,21 @@ fn box_shorthands_have_a_value_and_a_longhand_for_each_row() {
         );
     }
 }
+
+#[test]
+fn a_shorthand_splits_only_beside_a_longhand_of_its_state() {
+    let padding = attr("padding", lit("7px"));
+    for (name, rows) in [
+        ("padding-top", 4),
+        (":hover padding-top", 1),
+        ("margin-top", 1),
+    ] {
+        let other = attr(name, lit("4px"));
+        let all = [&padding, &other].map(|a| {
+            let state = state_of(&a.name).map(|(state, _)| state);
+            (a.name.as_str(), state, crate::anatomy::rows_of(a))
+        });
+        let split = by_row(std::slice::from_ref(&padding), &all, &[], false);
+        assert_eq!(split.len(), rows, "{name}");
+    }
+}

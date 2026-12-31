@@ -16,6 +16,7 @@
 mod card;
 mod concepts;
 mod frames;
+mod hosts;
 mod json;
 mod near;
 mod recipes;
@@ -416,6 +417,9 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
         if let Some(only) = only_on(name) {
             println!("  only on {only}");
         }
+        if let Some(line) = hosts::line(name, &hosts::of_attribute(name, &a)) {
+            println!("  {line}");
+        }
         if name == "src" {
             println!("  an `image`'s source is its argument: `image url` (HTML's `img src`)");
         }
@@ -526,9 +530,15 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
     }
     if let Some(command) = command {
         println!("{name}: {command}");
+        if let Some(line) = hosts::line(name, &hosts::of_command(name)) {
+            println!("  {line}");
+        }
     }
     if let Some(f) = &function {
         print!("{}", function_text(f));
+        if let Some(line) = hosts::line(name, &hosts::of_function(name)) {
+            println!("  {line}");
+        }
     }
     if let Some(c) = concept {
         if only {
@@ -708,7 +718,7 @@ const DIALS: &str = "`dial(\"hue\")` is the number of a dial that `app.forma` de
 
 /// See `modules/registry/declarations/notifications.json` (LLP 1209.003 D1/D2).
 const NOTIFICATIONS: &str = "On the web, Linux and Windows, and in standalone iOS, macOS and Android apps without collections, use `scheduleLocal` from `@exact/notifications` with the `notifications.deliver` grant. Pass `body` for detail and `requestPermission=true` from a button press. \
-    Linux supports device-local collections and an app worker built from `app.ts`. Pass `tapUrl` to open a local route on click. A routed web reminder needs service worker notifications. Windows shows a toast, and a click opens its route only while the app runs. On iOS, macOS, Android, Linux and the web, `notificationclick` on the root hears a tap without a route. On iOS, macOS and Android, pass `at` in epoch milliseconds or `daily=\"08:30\"` for a reminder that the system keeps after the app ends. On all of these hosts except the web, `cancelLocal(id=...)` dismisses a reminder. On iOS, macOS and Android, `notificationSettings()` reads `authorizationStatus`, `alertSetting` and `badgeSetting` without prompting. With the same grant, `setAppBadge(count=...)` and `clearAppBadge()` write the number on the app's icon in the iOS, macOS and Linux apps that can call `scheduleLocal` and in installed web apps. iOS asks for permission at the first number. On Android, `group` bundles reminders under the one that passes `groupSummary=true`. On Linux, omit `app.ibc`, `rust.module.package`, `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity calls such as `startActivity`. The desktop controls visibility without a permission prompt. \
+    Linux supports device-local collections and an app worker built from `app.ts`. Pass `tapUrl` to open a local route on click. A routed web reminder needs service worker notifications. On iOS, macOS, Android, Linux, Windows and the web, `notificationclick` on the root hears a tap without a route. On iOS, macOS and Windows, use `actions` for buttons on an immediate reminder. Windows delivers clicks only while the app runs. On iOS, macOS and Android, pass `at` in epoch milliseconds or `daily=\"08:30\"` for a reminder that the system keeps after the app ends. On all of these hosts except the web, `cancelLocal(id=...)` dismisses a reminder. On iOS, macOS and Android, `notificationSettings()` reads `authorizationStatus`, `alertSetting` and `badgeSetting` without prompting. With the same grant, `setAppBadge(count=...)` and `clearAppBadge()` write the number on the app's icon in the iOS, macOS and Linux apps that can call `scheduleLocal` and in installed web apps. iOS asks for permission at the first number. On Android, `group` bundles reminders under the one that passes `groupSummary=true`. On Linux, omit `app.ibc`, `rust.module.package`, `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity calls such as `startActivity`. The desktop controls visibility without a permission prompt. \
     On iOS, macOS, Android and the web, `resource permission = notificationStatus() as shape NotificationStatus` reads permission without prompting. Ask from a press with `requestNotificationPermission()`. Grant `notifications.push` for `subscribePush()`, `unsubscribePush()` and the passive `resource current = pushSubscription() as shape PushSubscription?`. Standalone iOS apps need an APNs provisioning profile. Android apps need `google-services.json` from Firebase beside app.json. \
     On the web, set `config[\"@exact/notifications\"][\"web.vapidPublicKey\"]` in app.json and subscribe from a button press. \
     In a standalone iOS app with one window, add `remote-notification` to `host.ios.backgroundModes` and grant `notifications.push`. Import `pushmessage` and `PushMessage` and write `column pushmessage=receive` on the root. A silent push runs `action receive(e: PushMessage)` even before a window opens. Read the JSON text in `e.data`. \
@@ -812,7 +822,7 @@ const TRANSCRIPT_END: &str = "on a `list virtualized=true`, `scroll-start=\"end\
 /// app was on.
 const NAVIGATE: &str = "on the navigation root: a location from outside the running app (a link, a protocol handler's or a notification's URL, the web's Back and Forward), whose action chooses the verb (LLP 1038 D8). `go` pops to the location when the selected stack holds it, selects the tab whose top it is, and otherwise pushes it on the selected tab, whatever tab declares its route. `open(nav, url)` lands in the route's declared tab, that tab's stack its declared chain. A cold launch's location is no event: it opens there, as `open` does";
 
-const TRANSFER: &str = "DataTransfer(text=, html=, type=, data=, pictures=) or DataTransfer(files=, names=). HTML and the local type and data pair are optional. Pictures need HTML. Pictures, files and names take lists of strings. Pictures are JPEG or PNG paths below `assets/`. So are files, and on Linux, macOS and iOS also paths below `app:/data/` that app.ts can read. macOS and iOS also take files below `app:/tmp/`. On iOS, macOS and Linux, DataTransfer(type=, data=, effectAllowed=) keeps the item inside the app, and effectAllowed is \"copy\" (the default) or \"move\"";
+const TRANSFER: &str = "DataTransfer(text=, html=, type=, data=, pictures=) or DataTransfer(files=, names=). HTML and the local type and data pair are optional. With files on macOS and iOS, add url or text to the first item. Pictures need HTML. Pictures, files and names take lists of strings. Pictures are JPEG or PNG paths below `assets/`. So are files, and on Linux, macOS and iOS also paths below `app:/data/` that app.ts can read. macOS and iOS also take files below `app:/tmp/`. On iOS, macOS and Linux, DataTransfer(type=, data=, effectAllowed=) keeps the item inside the app, and effectAllowed is \"copy\" (the default) or \"move\"";
 
 /// What `requires=` checks, on a row of a grouped list or on a route's header.
 const REQUIRES: &str = "on a row of a `list` with a grouped `listStyle`: `requires=\"value-row\"` refuses the row when it no longer has a title and a value, as direct `text` children or as the `dt` and `dd` of one `dl`. An `if` can show the value, and a view without a text can stand before the title. On a route's `header`, `requires=\"navigation-bar\"` refuses the header when iOS would draw it in the page and not as the navigation bar. It adds nothing to the app";

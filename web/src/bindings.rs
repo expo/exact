@@ -387,7 +387,7 @@ fn prepare_value(
     if crate::binding_elide::elide_value_binding(plan, code, scope, census.development)? {
         return Ok(ValueBinding::plain(value));
     }
-    let inputs = crate::derive::printed_inputs(plan, code, scope)?;
+    let inputs = crate::derive::printed_inputs(plan, code, scope, !census.development)?;
     // A cache hit would evaluate the entire value to check its only input.
     if matches!(inputs.values.as_slice(), [input] if input == &value) {
         return Ok(ValueBinding::plain(value));

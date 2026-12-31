@@ -172,9 +172,6 @@ impl Opening {
         // A second use can need the original at another size immediately.
         let image =
             |b: &BindingsRow| b.kind == BindingKind::Prop && b.id == PropId::ImageSource as u16;
-        let stand_in = |b: &BindingsRow| {
-            b.kind == BindingKind::Prop && b.id == PropId::ImagePlaceholder as u16
-        };
         let path = |b: BindingsRow| Some(plan.str(StrId(direct(plan.code(b.expr), Opcode::Str)?)));
         let mut seen = std::collections::HashSet::new();
         let repeated = plan.regions.iter().any(|r| r.kind == RegionKind::Each);
@@ -184,7 +181,7 @@ impl Opening {
             && plan
                 .bindings
                 .iter()
-                .filter(|b| image(b) || stand_in(b))
+                .filter(|b| image(b) || api::stand_in(b))
                 .all(|b| path(b).is_some_and(|p| inputs.files.contains_key(p) && seen.insert(p)));
 
         // The paint can still get a different allocation, scale, transform or fit.
@@ -832,7 +829,9 @@ impl Cache {
                         fit: row.fit,
                     },
                 );
-                let Some(State::Ready(image)) = state else {
+                // A poster gives its video no size.
+                let poster = Kind::of(item.node.kind) == Some(Kind::Video);
+                let Some(State::Ready(image)) = state.filter(|_| !poster) else {
                     continue;
                 };
                 image.dimensions()
@@ -1345,7 +1344,7 @@ impl Photo {
     }
 }
 
-#[cfg(any(feature = "wayland-desktop", feature = "tray"))]
+#[cfg(any(feature = "wayland-desktop", feature = "tray", feature = "videos"))]
 impl Photo {
     /// The whole picture in squares with these sides. The page's own paint takes
     /// the pixels of a photograph, so this one needs a photograph of `icons`.
