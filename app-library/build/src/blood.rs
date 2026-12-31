@@ -244,6 +244,9 @@ impl Package<'_> {
         let sdk_blood =
             sdk_blood_raw.replace("    // EXACT_PACKAGE_HOST_METHODS", &pkg_host_methods);
         write_changed(&src_dir.join("exact.blood"), &sdk_blood)?;
+        let net_blood = fs::read_to_string(self.root.join("app-library/blood/exact_net.blood"))
+            .map_err(|e| format!("read exact_net.blood: {e}"))?;
+        write_changed(&src_dir.join("exact_net.blood"), &net_blood)?;
         write_changed(&src_dir.join("exact_types.blood"), &gen.types_blood)?;
         if !used_pkgs.is_empty() {
             let pkgs_h = crate::codegen_packages::render_packages_c(&used_pkgs)?;
@@ -278,6 +281,7 @@ impl Package<'_> {
                 "app-library/blood/exact_blood_services.h",
                 "exact_blood_services.h",
             ),
+            ("app-library/blood/exact_blood_net.h", "exact_blood_net.h"),
         ] {
             let text =
                 fs::read_to_string(self.root.join(rel)).map_err(|e| format!("read {rel}: {e}"))?;

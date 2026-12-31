@@ -411,7 +411,7 @@ extern void exact_blood_entry_http_stream(uint64_t b, uint64_t c, uint64_t req, 
 extern void exact_blood_entry_transfer(uint64_t b, uint64_t c, uint64_t t, uint64_t x, uint32_t k, uint64_t h, bool ok);
 extern void exact_blood_entry_ws(uint64_t b, uint64_t rt, uint64_t sid, uint32_t k, uint32_t code, uint64_t h, uint64_t t, uint64_t x);
 extern void exact_blood_entry_package(uint64_t b, uint64_t rt, uint64_t c, uint64_t t, uint64_t x, uint32_t ek, uint64_t r, bool ok);
-extern void exact_blood_entry_platform_main(uint64_t b, uint64_t c, uint64_t t, uint64_t x, uint32_t pk, bool ok);
+extern void exact_blood_entry_platform(uint64_t b, uint64_t c, uint64_t t, uint64_t x, uint64_t r, bool ok);
 
 static void exact_bld_dispatch_http_(exact_bld_app_box_ *box, uint64_t c, uint64_t t, uint64_t x, uint64_t r, uint32_t s, bool ok) {
     exact_blood_entry_http(box->box_handle, c, t, x, r, s, ok);
@@ -428,6 +428,7 @@ static void exact_bld_dispatch_life_(exact_bld_app_box_ *box, uint64_t rt, uint3
 static void exact_bld_dispatch_service_(exact_bld_app_box_ *box, uint64_t c, uint64_t t, uint64_t x, uint64_t r, uint64_t tid, uint64_t rem, bool ok, bool hd, bool hr) {
     exact_blood_entry_service(box->box_handle, c, t, x, r, tid, rem, ok, hd, hr);
 }
+static void exact_bld_dispatch_file_change_(exact_bld_app_box_ *box, uint64_t rt, uint64_t w, uint32_t k, const uint8_t *p, size_t n, uint64_t t, uint64_t x) { (void)box;(void)rt;(void)w;(void)k;(void)p;(void)n;(void)t;(void)x; }
 static void exact_bld_dispatch_http_stream_(exact_bld_app_box_ *box, uint64_t c, uint64_t req, uint32_t k, uint32_t fl, uint64_t h, uint64_t a, uint64_t b, uint64_t t, uint64_t x) {
     exact_blood_entry_http_stream(box->box_handle, c, req, k, fl, h, a, b, t, x);
 }
@@ -440,9 +441,12 @@ static void exact_bld_dispatch_ws_(exact_bld_app_box_ *box, uint64_t rt, uint64_
 static void exact_bld_dispatch_package_(exact_bld_app_box_ *box, uint64_t rt, uint64_t c, uint64_t t, uint64_t x, uint32_t ek, uint64_t r, bool ok) {
     exact_blood_entry_package(box->box_handle, rt, c, t, x, ek, r, ok);
 }
-static void exact_bld_dispatch_platform_main_(exact_bld_app_box_ *box, uint64_t c, uint64_t t, uint64_t x, uint32_t pk, bool ok) {
-    exact_blood_entry_platform_main(box->box_handle, c, t, x, pk, ok);
+static uint64_t exact_bld_dispatch_on_main_(uint32_t pk, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h, uint64_t i, uint64_t j, uint64_t t, uint64_t x) { (void)a;(void)b;(void)c;(void)d;(void)e;(void)f;(void)g;(void)h;(void)i;(void)j;(void)t;(void)x; return (uint64_t)pk; }
+static void exact_bld_dispatch_platform_(exact_bld_app_box_ *box, uint64_t c, uint64_t t, uint64_t x, uint64_t r, bool ok) {
+    exact_blood_entry_platform(box->box_handle, c, t, x, r, ok);
 }
+static void exact_bld_dispatch_stream_demand_(exact_bld_app_box_ *box, uint64_t c, uint32_t cr, uint64_t t, uint64_t x) { (void)box;(void)c;(void)cr;(void)t;(void)x; }
+static void exact_bld_dispatch_wake_(exact_bld_app_box_ *box, uint64_t rt, uint64_t t, uint64_t x) { (void)box;(void)rt;(void)t;(void)x; }
 
 void rules_bld_pkg_send(uint64_t call_h, uint64_t tag, uint64_t ctx) {
     exact_call *call = (exact_call *)(uintptr_t)call_h;
@@ -540,6 +544,7 @@ fn build_blood() -> Library {
             "app-library/c/exact_schema_json.h",
             "app-library/blood/exact_blood_bridge.h",
             "app-library/blood/exact_blood_services.h",
+            "app-library/blood/exact_blood_net.h",
         ] {
             let full = root.join(p);
             fs::copy(&full, inc.join(full.file_name().unwrap())).unwrap();
@@ -547,6 +552,11 @@ fn build_blood() -> Library {
         fs::copy(
             root.join("app-library/blood/exact_app.blood"),
             src.join("exact_app.blood"),
+        )
+        .unwrap();
+        fs::copy(
+            root.join("app-library/blood/exact_net.blood"),
+            src.join("exact_net.blood"),
         )
         .unwrap();
         fs::copy(

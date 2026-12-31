@@ -210,9 +210,9 @@ pub fn exact_blood_entry_package(
     }
 }
 
-@export("exact_blood_entry_platform_main")
-pub fn exact_blood_entry_platform_main(
-    box_h: u64, call_h: u64, tag: u64, ctx: u64, platform_kind: u32, ok: bool
+@export("exact_blood_entry_platform")
+pub fn exact_blood_entry_platform(
+    box_h: u64, call_h: u64, tag: u64, ctx: u64, result: u64, ok: bool
 ) {
-    let _ = (box_h, call_h, tag, ctx, platform_kind, ok)
+    let _ = (box_h, call_h, tag, ctx, result, ok)
 }

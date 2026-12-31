@@ -17,12 +17,19 @@ pub fn probePlatform(mut app: App, call: exact.Call) needs { exact.Host } {
     exact.platform_main_thread(call, TAG_MAIN, 42)
 }
 
-pub fn on_platform_main(mut app: App, call: exact.Call, tag: u64, ctx: u64, platform_kind: u32, ok: bool) needs { exact.Host } {
+// Runs on the host's main thread without access to App state.
+pub fn on_main(handles: exact.PlatformHandles, tag: u64, ctx: u64) -> u64 {
+    handles.platform_kind.to_u64() * 1000 + ctx + tag - tag
+}
+
+pub fn on_platform(mut app: App, call: exact.Call, tag: u64, ctx: u64, result: u64, ok: bool) needs { exact.Host } {
     if tag != TAG_MAIN { return }
     if !ok {
         exact.fail(call, "E_UNSUPPORTED", "platform main_thread failed")
         return
     }
+    let platform_kind: u32 = (result / 1000).to_u32()
+    let echoed_ctx: u64 = result % 1000
     let kind = exact.platform_kind_label(platform_kind)
-    exact_types.answer_probePlatform(call, "platform:${kind}:${ctx}")
+    exact_types.answer_probePlatform(call, "platform:${kind}:${echoed_ctx}")
 }

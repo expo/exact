@@ -715,7 +715,11 @@ static void exact_bld_dispatch_http_stream_(exact_bld_app_box_ *a, uint64_t c, u
 static void exact_bld_dispatch_transfer_(exact_bld_app_box_ *a, uint64_t c, uint64_t t, uint64_t x, uint32_t k, uint64_t h, bool o) { (void)a;(void)c;(void)t;(void)x;(void)k;(void)h;(void)o; }
 static void exact_bld_dispatch_ws_(exact_bld_app_box_ *a, uint64_t rt, uint64_t s, uint32_t k, uint32_t c, uint64_t h, uint64_t t, uint64_t x) { (void)a;(void)rt;(void)s;(void)k;(void)c;(void)h;(void)t;(void)x; }
 static void exact_bld_dispatch_package_(exact_bld_app_box_ *a, uint64_t rt, uint64_t c, uint64_t t, uint64_t x, uint32_t ek, uint64_t r, bool o) { (void)a;(void)rt;(void)c;(void)t;(void)x;(void)ek;(void)r;(void)o; }
-static void exact_bld_dispatch_platform_main_(exact_bld_app_box_ *a, uint64_t c, uint64_t t, uint64_t x, uint32_t pk, bool o) { (void)a;(void)c;(void)t;(void)x;(void)pk;(void)o; }
+static void exact_bld_dispatch_file_change_(exact_bld_app_box_ *a, uint64_t rt, uint64_t w, uint32_t k, const uint8_t *p, size_t n, uint64_t t, uint64_t x) { (void)a;(void)rt;(void)w;(void)k;(void)p;(void)n;(void)t;(void)x; }
+static uint64_t exact_bld_dispatch_on_main_(uint32_t pk, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h, uint64_t i, uint64_t j, uint64_t t, uint64_t x) { (void)a;(void)b;(void)c;(void)d;(void)e;(void)f;(void)g;(void)h;(void)i;(void)j;(void)t;(void)x; return (uint64_t)pk; }
+static void exact_bld_dispatch_platform_(exact_bld_app_box_ *a, uint64_t c, uint64_t t, uint64_t x, uint64_t r, bool o) { (void)a;(void)c;(void)t;(void)x;(void)r;(void)o; }
+static void exact_bld_dispatch_stream_demand_(exact_bld_app_box_ *a, uint64_t c, uint32_t cr, uint64_t t, uint64_t x) { (void)a;(void)c;(void)cr;(void)t;(void)x; }
+static void exact_bld_dispatch_wake_(exact_bld_app_box_ *a, uint64_t rt, uint64_t t, uint64_t x) { (void)a;(void)rt;(void)t;(void)x; }
 
 static void noop_wake(void *c, uint64_t o) { (void)c; (void)o; }
 static void app_open(void *app, exact_runtime *rt) {
@@ -913,7 +917,11 @@ static void exact_bld_dispatch_http_stream_(exact_bld_app_box_ *a, uint64_t c, u
 static void exact_bld_dispatch_transfer_(exact_bld_app_box_ *a, uint64_t c, uint64_t t, uint64_t x, uint32_t k, uint64_t h, bool o) { (void)a;(void)c;(void)t;(void)x;(void)k;(void)h;(void)o; }
 static void exact_bld_dispatch_ws_(exact_bld_app_box_ *a, uint64_t rt, uint64_t s, uint32_t k, uint32_t c, uint64_t h, uint64_t t, uint64_t x) { (void)a;(void)rt;(void)s;(void)k;(void)c;(void)h;(void)t;(void)x; }
 static void exact_bld_dispatch_package_(exact_bld_app_box_ *a, uint64_t rt, uint64_t c, uint64_t t, uint64_t x, uint32_t ek, uint64_t r, bool o) { (void)a;(void)rt;(void)c;(void)t;(void)x;(void)ek;(void)r;(void)o; }
-static void exact_bld_dispatch_platform_main_(exact_bld_app_box_ *a, uint64_t c, uint64_t t, uint64_t x, uint32_t pk, bool o) { (void)a;(void)c;(void)t;(void)x;(void)pk;(void)o; }
+static void exact_bld_dispatch_file_change_(exact_bld_app_box_ *a, uint64_t rt, uint64_t w, uint32_t k, const uint8_t *p, size_t n, uint64_t t, uint64_t x) { (void)a;(void)rt;(void)w;(void)k;(void)p;(void)n;(void)t;(void)x; }
+static uint64_t exact_bld_dispatch_on_main_(uint32_t pk, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h, uint64_t i, uint64_t j, uint64_t t, uint64_t x) { (void)a;(void)b;(void)c;(void)d;(void)e;(void)f;(void)g;(void)h;(void)i;(void)j;(void)t;(void)x; return (uint64_t)pk; }
+static void exact_bld_dispatch_platform_(exact_bld_app_box_ *a, uint64_t c, uint64_t t, uint64_t x, uint64_t r, bool o) { (void)a;(void)c;(void)t;(void)x;(void)r;(void)o; }
+static void exact_bld_dispatch_stream_demand_(exact_bld_app_box_ *a, uint64_t c, uint32_t cr, uint64_t t, uint64_t x) { (void)a;(void)c;(void)cr;(void)t;(void)x; }
+static void exact_bld_dispatch_wake_(exact_bld_app_box_ *a, uint64_t rt, uint64_t t, uint64_t x) { (void)a;(void)rt;(void)t;(void)x; }
 
 static void noop_wake(void *c, uint64_t o) { (void)c; (void)o; }
 static bool disp(void *a, exact_call *call, exact_str s, exact_val_r *r, const exact_view *v, size_t n) {

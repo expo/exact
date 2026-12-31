@@ -290,8 +290,10 @@ fn compute_stamp(
     if lang == Language::Blood {
         for hdr in [
             "app-library/blood/exact_app.blood",
+            "app-library/blood/exact_net.blood",
             "app-library/blood/exact_blood_bridge.h",
             "app-library/blood/exact_blood_services.h",
+            "app-library/blood/exact_blood_net.h",
         ] {
             let p = root.join(hdr);
             if p.is_file() {

@@ -1186,18 +1186,99 @@ fn render_entry_blood(ir: &AppIr, export: &ExportDecl, hooks: BloodHooks) -> Str
         }
         out.push_str(
             "    }\n}\n\n\
-             @export(\"exact_blood_entry_platform_main\")\n\
-             pub fn exact_blood_entry_platform_main(box_h: u64, call_h: u64, tag: u64, ctx: u64, platform_kind: u32, ok: bool) {\n\
+             @export(\"exact_blood_entry_file_change\")\n\
+             pub fn exact_blood_entry_file_change(box_h: u64, rt_h: u64, watch_id: u64, change_kind: u32, path_bytes: [u8], tag: u64, ctx: u64) {\n\
              \x20   provide { exact.Host } {\n",
         );
-        if hooks.has_on_platform_main {
+        if hooks.has_on_file_change {
             out.push_str(
-                "        let _ = std.hot.try_with_box_mut<app.App, ()>(box_h, |mut inst: app.App| {\n\
-                 \x20           app.on_platform_main(mut inst, exact.Call { raw: call_h }, tag, ctx, platform_kind, ok)\n\
+                "        let p = try { std.text.from_utf8_slice(path_bytes)? } catch { _ => \"\" }\n\
+                 \x20       let _ = std.hot.try_with_box_mut<app.App, ()>(box_h, |mut inst: app.App| {\n\
+                 \x20           app.on_file_change(mut inst, rt_h, watch_id, change_kind, p, tag, ctx)\n\
                  \x20       })\n",
             );
         } else {
-            out.push_str("        let _ = (box_h, call_h, tag, ctx, platform_kind, ok)\n");
+            out.push_str(
+                "        let _ = (box_h, rt_h, watch_id, change_kind, path_bytes, tag, ctx)\n",
+            );
+        }
+        out.push_str(
+            "    }\n}\n\n\
+             @export(\"exact_blood_entry_on_main\")\n\
+             pub fn exact_blood_entry_on_main(\n\
+             \x20   platform_kind: u32, android_application: u64, android_activity: u64,\n\
+             \x20   java_vm: u64, class_loader: u64, ios_window_scene: u64, ios_window: u64,\n\
+             \x20   ios_view_controller: u64, macos_window: u64, windows_hwnd: u64,\n\
+             \x20   linux_gtk_window: u64, tag: u64, ctx: u64\n\
+             ) -> u64 {\n\
+             \x20   provide { exact.Host } {\n",
+        );
+        if hooks.has_on_main {
+            out.push_str(
+                "        app.on_main(exact.PlatformHandles {\n\
+                 \x20           platform_kind: platform_kind,\n\
+                 \x20           android_application: android_application,\n\
+                 \x20           android_activity: android_activity,\n\
+                 \x20           java_vm: java_vm,\n\
+                 \x20           class_loader: class_loader,\n\
+                 \x20           ios_window_scene: ios_window_scene,\n\
+                 \x20           ios_window: ios_window,\n\
+                 \x20           ios_view_controller: ios_view_controller,\n\
+                 \x20           macos_window: macos_window,\n\
+                 \x20           windows_hwnd: windows_hwnd,\n\
+                 \x20           linux_gtk_window: linux_gtk_window,\n\
+                 \x20       }, tag, ctx)\n",
+            );
+        } else {
+            out.push_str(
+                "        let _ = (android_application, android_activity, java_vm, class_loader, ios_window_scene, ios_window, ios_view_controller, macos_window, windows_hwnd, linux_gtk_window, tag, ctx)\n\
+                 \x20       platform_kind.to_u64()\n",
+            );
+        }
+        out.push_str(
+            "    }\n}\n\n\
+             @export(\"exact_blood_entry_platform\")\n\
+             pub fn exact_blood_entry_platform(box_h: u64, call_h: u64, tag: u64, ctx: u64, result: u64, ok: bool) {\n\
+             \x20   provide { exact.Host } {\n",
+        );
+        if hooks.has_on_platform {
+            out.push_str(
+                "        let _ = std.hot.try_with_box_mut<app.App, ()>(box_h, |mut inst: app.App| {\n\
+                 \x20           app.on_platform(mut inst, exact.Call { raw: call_h }, tag, ctx, result, ok)\n\
+                 \x20       })\n",
+            );
+        } else {
+            out.push_str("        let _ = (box_h, call_h, tag, ctx, result, ok)\n");
+        }
+        out.push_str(
+            "    }\n}\n\n\
+             @export(\"exact_blood_entry_stream_demand\")\n\
+             pub fn exact_blood_entry_stream_demand(box_h: u64, call_h: u64, credits: u32, tag: u64, ctx: u64) {\n\
+             \x20   provide { exact.Host } {\n",
+        );
+        if hooks.has_on_stream_demand {
+            out.push_str(
+                "        let _ = std.hot.try_with_box_mut<app.App, ()>(box_h, |mut inst: app.App| {\n\
+                 \x20           app.on_stream_demand(mut inst, exact.Call { raw: call_h }, credits, tag, ctx)\n\
+                 \x20       })\n",
+            );
+        } else {
+            out.push_str("        let _ = (box_h, call_h, credits, tag, ctx)\n");
+        }
+        out.push_str(
+            "    }\n}\n\n\
+             @export(\"exact_blood_entry_wake\")\n\
+             pub fn exact_blood_entry_wake(box_h: u64, rt_h: u64, tag: u64, ctx: u64) {\n\
+             \x20   provide { exact.Host } {\n",
+        );
+        if hooks.has_on_wake {
+            out.push_str(
+                "        let _ = std.hot.try_with_box_mut<app.App, ()>(box_h, |mut inst: app.App| {\n\
+                 \x20           app.on_wake(mut inst, rt_h, tag, ctx)\n\
+                 \x20       })\n",
+            );
+        } else {
+            out.push_str("        let _ = (box_h, rt_h, tag, ctx)\n");
         }
         out.push_str("    }\n}\n\n");
     }
