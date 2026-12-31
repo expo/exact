@@ -64,6 +64,11 @@ impl Player {
         Ok(Motion::of(plan, |_| Ok(()))?.map(|motion| Box::new(player(motion))))
     }
 
+    /// Whether nothing plays, nor will without something new.
+    pub fn rests(&self) -> bool {
+        self.change.is_none()
+    }
+
     pub fn effect(&self, node: u32) -> Effect {
         self.motion.effect(node)
     }

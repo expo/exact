@@ -17,6 +17,11 @@ const FAR: f64 = (1 << 28) as f64;
 pub struct Pose(pub(crate) [f64; 6]);
 
 impl Pose {
+    /// The six numbers, for a renderer of its own.
+    pub fn matrix(self) -> [f64; 6] {
+        self.0
+    }
+
     /// Move the local origin to the box's corner in the enclosing layer.
     fn placed(self, x: f64, y: f64) -> Self {
         let [a, b, c, d, e, f] = self.0;

@@ -587,6 +587,7 @@ for option in \
     "$has_video_part:--cfg exact_video_part" \
     "$has_video_start:--cfg exact_video_start" \
     "$has_background_playback:--cfg exact_now_playing" \
+    "$has_frame_forms:--cfg exact_android_frame_forms" \
     "$has_frames:--cfg exact_android_frames" \
     "$has_video:--cfg exact_video" \
     "$has_audio:--cfg exact_audio" \
@@ -1195,6 +1196,11 @@ if [ "$has_wall_clock" = "1" ]; then
 fi
 if [ "$has_frames" = 1 ]; then
     set -- "$@" "$host_dir"/frames/*.kt
+    if [ "$has_frame_forms" = 1 ]; then
+        set -- "$@" "$host_dir/frames/forms/FrameForms.kt"
+    else
+        set -- "$@" "$host_dir/frames/forms/FrameFormsStub.kt"
+    fi
     if [ "$has_frame_tabs" = 1 ]; then
         set -- "$@" "$host_dir/frames/tabs/FrameTabs.kt"
     else
