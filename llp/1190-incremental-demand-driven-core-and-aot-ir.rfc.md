@@ -1796,8 +1796,10 @@ the body actually read and spends its execution steps. Replay local
 reads in the reader's scope so a window's subscription to a captured
 slot stays in that window. If a limit would be crossed, run the body
 to report the failing instruction. Exclude a lone load in a binding
-that runs once. Fixed evaluators and mobile archives omit the cache
-when no derive qualifies.
+that runs once. At run time, count readers only when a repeatable body
+is first read from a possible lone binding. A load in a callback, arm
+or nested derive can run repeatedly at one site. Fixed evaluators and
+mobile archives omit the cache when no derive qualifies.
 Compare two sessions, one that evaluates every read and one that shares
 the value, for equal scenes, deltas and subscriptions
 (`a_child_derive_runs_once_for_its_rows`).
