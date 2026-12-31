@@ -267,7 +267,7 @@ pub use state::{
     NativeReport, NativeSnapshot, OwnerBlock, ReservedRegion, Session, TabGuardVerdict,
     TerminalCarry, ViewSample, WindowFeedback, MAX_CLOCK,
 };
-pub use state::{with_facts, CAPS_LOCK, NUM_LOCK, PLACEMENT_PIXEL, PLACES};
+pub use state::{with_facts, CAPS_LOCK, NUM_LOCK, PLACEMENT_PIXEL, PLACES, POINTER_SCROLL_LOCK};
 #[cfg(not(exact_core_product))]
 pub use state::{DevelopmentLaunch, OwnedState, RowKeys};
 

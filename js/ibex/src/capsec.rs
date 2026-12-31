@@ -2,12 +2,13 @@
 use crate::download;
 use crate::host::borrow_vm_str;
 use crate::upload;
+use exact_grants::is_local_network;
 use exact_service_authority::{CapSecSession, DenialReason, DenialRecord};
 use exact_service_http::download::{Download, Written, NO_REPLY_FILES};
 use exact_service_http::upload::{RequestBody, NO_APP_FILES};
 use exact_service_http::{
-    request_too_large, CarrierError, ExactHttpCarrier, HttpResponse, HttpTransport,
-    LOCAL_NETWORK_GRANT,
+    is_disallowed_metadata_ip, is_globally_routable_ip, is_localhost, request_too_large,
+    CarrierError, ExactHttpCarrier, HttpResponse, HttpTransport, LOCAL_NETWORK_GRANT,
 };
 use ibex_bc::CapManifest;
 use ibex_heap::ElementsKind;
@@ -21,6 +22,7 @@ use ibex_vm::object::{
 use ibex_vm::Vm;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -339,12 +341,48 @@ impl CapabilityResolver for CapSecResolver {
 
 pub(crate) fn cap_denied_js(vm: &mut Vm, denial: &DenialRecord) -> JsValue {
     let message = match denial.suggested_minimal_grant.as_deref() {
-        Some(LOCAL_NETWORK_GRANT) => {
-            "the address is on the local network. Add `net.fetch local-network` to `grants`"
-        }
-        _ => "capability denied",
+        Some(LOCAL_NETWORK_GRANT) => Some(
+            "the address is on the local network. Add `net.fetch local-network` to `grants`".into(),
+        ),
+        Some(hint) if denial.reason == DenialReason::OutsideGrant => missing_origin(hint),
+        _ => None,
     };
-    vm.make_cap_denied_error(denial.reason.as_str(), &denial.cap, message)
+    let message = message.unwrap_or(Cow::Borrowed("capability denied"));
+    vm.make_cap_denied_error(denial.reason.as_str(), &denial.cap, &message)
+}
+
+/// An origin refusal precedes DNS. A name may still need a grant for its resolved address.
+fn missing_origin(hint: &str) -> Option<Cow<'static, str>> {
+    let origin = hint.strip_prefix("net.fetch origin=")?.split(' ').next()?;
+    let (scheme, authority) = origin.split_once("://")?;
+    let usual = match scheme {
+        "https" => ":443",
+        "http" => ":80",
+        _ => return None,
+    };
+    let (host, _) = authority.rsplit_once(':')?;
+    let address = host.trim_matches(['[', ']']).parse::<IpAddr>().ok();
+    if address.is_some_and(is_disallowed_metadata_ip) {
+        return None;
+    }
+    if is_localhost(host) {
+        return Some("capability denied. Use a loopback IP in the URL and grant that origin with `net.fetch`".into());
+    }
+    let local = is_local_network(host, false);
+    if local && address.is_none() {
+        return Some("capability denied. Add `net.fetch local-network` to `grants`".into());
+    }
+    if scheme == "http" && !is_local_network(host, true) {
+        return Some(format!("capability denied. Use HTTPS for {host}. Plain HTTP needs a local name and a local address").into());
+    }
+    let origin = origin.strip_suffix(usual).unwrap_or(origin);
+    let mut message = format!("capability denied. Add `net.fetch {origin}` to `grants`");
+    if local {
+        message.push_str(", or `net.fetch local-network` for the local network");
+    } else if address.is_none_or(is_globally_routable_ip) {
+        message.push_str(", or `net.fetch https:` for every public HTTPS server");
+    }
+    Some(message.into())
 }
 
 pub(crate) fn js_str(vm: &Vm, val: JsValue) -> Option<Cow<'_, str>> {

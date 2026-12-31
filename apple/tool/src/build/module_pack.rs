@@ -271,6 +271,9 @@ pub fn check_selection(app: &Path, preview: Option<&str>) -> Result<()> {
         preview.map_or(origin::Target::Resident, origin::Target::Preview),
         |errors| contract::format_compile_errors(&errors).into(),
     )?;
+    if preview.is_some() {
+        actor::check_preview(app, &contract::Manifest::read(app)?, &plan)?;
+    }
     if preview.is_none() || exact_core_plan::has_app_sources(&plan) {
         actor::check(&plan, &map)?;
     }
@@ -330,6 +333,9 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
             .collect::<Vec<_>>()
             .join("\n")
     })?;
+    if map.preview_launch().is_some() {
+        actor::check_preview(app, &contract::Manifest::read(app)?, plan)?;
+    }
     if map.preview_setup().is_none() || exact_core_plan::has_app_sources(plan) {
         if let Some(code) = app_bytecode::resolve(app, plan, map, true, false)? {
             fs::write(bundle.join("app.ibc"), code)?;
