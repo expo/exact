@@ -587,6 +587,11 @@ impl Native {
         self.unseen || self.unread.as_ref().is_some_and(|flag| flag.get())
     }
 
+    /// Whether other controls can be inside this one.
+    pub fn holds(&self) -> bool {
+        self.content.is_some() || self.scroll.is_some() || self.widget.is::<Fixed>()
+    }
+
     pub fn container(&self) -> &Fixed {
         self.scroll
             .as_ref()
@@ -1178,7 +1183,7 @@ impl Native {
         }
         #[cfg(feature = "videos")]
         if let Some(view) = w.downcast_ref::<video::View>() {
-            view.apply(c);
+            view.apply(c, sources);
         }
         #[cfg(feature = "uniform")]
         class(uniform::DRAWN, drawn);

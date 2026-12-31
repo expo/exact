@@ -27,6 +27,8 @@ pub(crate) enum Mail {
     /// A person clicked a reminder, which can name a page.
     #[cfg(feature = "reminder-clicks")]
     Reminder(Option<String>),
+    #[cfg(feature = "reminder-clicks")]
+    ReminderClick(Box<serde_json::Value>),
     /// What was typed on the system's keyboard, or nothing if it was put away.
     Typed(Option<String>),
 }
@@ -64,6 +66,16 @@ impl Mailbox {
         let mut mail = held(&self.mail);
         let end = mail.iter().position(|mail| !streams && mail.streamed());
         let end = end.unwrap_or(mail.len());
+        // An activation gets a turn of its own. A reply beside it cannot borrow its press.
+        #[cfg(feature = "reminder-clicks")]
+        let end = match mail[..end]
+            .iter()
+            .position(|m| matches!(m, Mail::ReminderClick(_)))
+        {
+            Some(0) => 1,
+            Some(before) => before,
+            None => end,
+        };
         mail.drain(..end).collect()
     }
 
@@ -299,3 +311,15 @@ const _: fn() = || {
     crosses::<Answer>();
     crosses::<Typed>();
 };
+
+#[cfg(feature = "reminder-clicks")]
+#[test]
+fn a_reminder_click_alone_has_the_press() {
+    let mail = Mailbox::default();
+    mail.put(Mail::Typed(None));
+    mail.put(Mail::ReminderClick(Box::new(serde_json::Value::Null)));
+    mail.put(Mail::Typed(None));
+    assert!(matches!(&mail.take(true)[..], [Mail::Typed(None)]));
+    assert!(matches!(&mail.take(true)[..], [Mail::ReminderClick(_)]));
+    assert!(matches!(&mail.take(true)[..], [Mail::Typed(None)]));
+}

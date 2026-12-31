@@ -129,22 +129,7 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux. "Add on
 
 `destructive=true` marks a button that deletes or discards. On iOS and macOS the native button takes the platform’s destructive role. The platform chooses how to show it. For example, a plain iOS button outside a list can keep its accent color when the role changes. An authored color or tint keeps the role. The web draws its text in the system red, and Linux gives the button GTK's `destructive-action` style. An alert's action on iOS, macOS and Android, and a menu item on iOS, take the platform's destructive style. In a grouped list, the title of a `button` row is red. The value can change while the app runs: with `destructive=archived`, an enabled row turns red when `archived` becomes true.
 
-On iOS and macOS, set `-exact-control-size` once on a row or column of native controls. The nearest size reaches buttons, single-line text inputs and menu pickers (`select`) through child components. On macOS, it also reaches switches and checkboxes. A control can choose its own size. If a conditional class or optional size leaves one arm unset, that arm inherits the surrounding size. With no size, the control keeps the host default.
-
-If a size depends on a resource or local state that a child with `key=` cannot read, the compiler reports `lower-component-style`. Pass the choice as a prop, such as `Edit(compact=(host.platform == "ios")) key=1`, and set the size inside the child.
-
-```contract
-component App:
-  view:
-    row -exact-control-size="mini":
-      button "Edit" buttonStyle="bordered"
-      button "Save" -exact-control-size="small regular"
-      button "Done" -exact-control-size="regular"
-```
-
-Choose `mini`, `small`, `regular` (also called `medium`), `large` or `extra-large`. A pair gives the smallest and largest sizes that fit. Here Save uses small. If the row changes to large, Save uses regular. A pair on a container limits the size it passes down. An explicit size inside still wins.
-
-Each Apple host measures its own controls. UIKit keeps Dynamic Type for text fields and uses large for extra-large buttons. On iOS, switches and checkboxes keep their natural size. Wheel pickers and date pickers ignore this setting. Buttons drawn by the uniform renderer take a single literal size directly on the button. They ignore inherited sizes and ranges. Other hosts do not provide Apple control sizing.
+Set [`-exact-control-size`](#set-the-size-of-a-control) on a button or a group of controls.
 
 Set `buttonStyle` to `plain`, `gray`, `tinted`, `filled`, `borderless`, `bordered`, `bordered-tinted`, `bordered-prominent`, `glass`, `prominent-glass`, `clear-glass` or `prominent-clear-glass`. iOS draws all twelve. Before iOS 26, the four glass styles draw as `bordered` or `bordered-prominent`.
 
@@ -263,6 +248,50 @@ In a browser that supports `text-fit`, a title without a symbol shrinks too. Pas
 A button whose title changes can keep one width: see [Keep a button as wide as its longest title](styles.md#keep-a-button-as-wide-as-its-longest-title).
 
 A `buttonStyle` with a `background-color` is refused on every host (`lower-button-style`).
+
+### Set the size of a control
+
+Set `-exact-control-size` on a native control or on a row or column. Choose `mini`, `small`, `regular` (also called `medium`), `large` or `extra-large`. Press “Change size” to resize the menu on iOS and macOS and the text field on macOS. The button keeps its own size.
+
+```contract
+component App:
+  state title = ""
+  state status = "open"
+  state compact = true
+  action toggle:
+    compact = !compact
+  view:
+    column gap=12 padding=16 -exact-control-size=(compact ? "small" : "regular"):
+      input bind=title aria-label="Title" placeholder="Title"
+      select bind=status aria-label="Status":
+        option "Open" value="open"
+        option "Done" value="done"
+      button "Change size" press=toggle buttonStyle="bordered-prominent" -exact-control-size="large"
+```
+
+The nearest size reaches native controls through child components. If a conditional class or optional size leaves one arm unset, that arm inherits the surrounding size. With no size, the control keeps the host default.
+
+If a size depends on a resource or local state that a child with `key=` cannot read, the compiler reports `lower-component-style`. Pass the choice as a prop, such as `Edit(compact=(host.platform == "ios")) key=1`, and set the size inside the child.
+
+```contract
+component App:
+  view:
+    row -exact-control-size="mini":
+      button "Edit" buttonStyle="bordered"
+      button "Save" -exact-control-size="small regular"
+      button "Done" -exact-control-size="regular"
+```
+
+A pair gives the smallest and largest sizes that fit. Here Save uses small. If the row changes to large, Save uses regular. A pair on a container limits the size it passes down. An explicit size inside still wins.
+
+- **macOS** sizes buttons, single-line text fields, menus (`select`), switches and checkboxes. Before macOS 26, `extra-large` draws as `large`.
+- **iOS** sizes buttons and menus and draws `extra-large` as `large`. Text fields keep Dynamic Type. Switches and checkboxes keep their natural size. To size a button with a glass `buttonStyle`, set [`host.ios.minimumOS`](../../@main/contract/reference/APP-JSON.md#identity-and-install) to `"26.0"` or later, or use `bordered`.
+- **The web, Android and Linux** accept the attribute without effect on native controls.
+- **Windows** refuses the attribute. Leave it out there.
+
+Wheel pickers and date pickers ignore inherited sizes. Buttons drawn by the uniform renderer take a single literal size directly on the button. They ignore inherited sizes and ranges.
+
+Use a literal or choose between literals. On iOS, macOS, Android and Linux, `exact check` refuses a size from an editable text field. On every host it refuses the attribute directly on a `textarea`, a colour input, a date input or a button drawn as a plain box (`lower-button-style-attr`).
 
 ## Text fields
 

@@ -106,7 +106,12 @@ pub(super) fn check_manifest(file: &File, manifest: &Manifest) -> Result<(), Vec
 }
 
 pub(super) fn no_buttons(value: &Expr) -> bool {
-    matches!(value, Expr::None(_)) || matches!(value, Expr::List(items, _) if items.is_empty())
+    let list = match value {
+        Expr::None(_) => return true,
+        Expr::Some(inner, _) => inner.as_ref(),
+        other => other,
+    };
+    matches!(list, Expr::List(items, _) if items.is_empty())
 }
 
 // The system keeps each distinct category. Bound the set by the calls in the app.
