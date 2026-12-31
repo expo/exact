@@ -460,8 +460,7 @@ impl Sources for Standard {
             return Ok(Some(Box::new(exact_windows::Local::over(rows, local)?)));
         }
         #[cfg_attr(not(feature = "picture-cache"), allow(unused_mut))]
-        let mut service =
-            exact_windows::Service::over(Box::new(kept.folder.entry("write")), plan)?;
+        let mut service = exact_windows::Service::over(Box::new(kept.folder.entry("write")), plan)?;
         #[cfg(feature = "picture-cache")]
         if let Some((root, policy)) = pictures {
             service.keep_pictures(root, policy)?;

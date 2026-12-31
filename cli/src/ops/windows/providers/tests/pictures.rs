@@ -36,7 +36,8 @@ fn an_app_that_keeps_pictures_links_the_store_only_when_no_installed_program_has
     let ts = "export function name(): string { return \"Photos\"; }\n";
     let rs = "#[derive(Default)]\nstruct App;\nexact_app::export!(App: name);\nimpl App {\n    async fn name(&self) -> Result<String, exact_app::Error> { Ok(\"Photos\".into()) }\n}\n";
     let streams = r#","event_streams":{"edit":{"on_event":"hear"}}"#;
-    let frame = r#"iframe src="https://example.com/map" sandbox="" aria-label="Map" width=100 height=40"#;
+    let frame =
+        r#"iframe src="https://example.com/map" sandbox="" aria-label="Map" width=100 height=40"#;
     let clip = r#"video "assets/clip.mp4" width=100 height=40"#;
     for (more, shown, extra, file, runner, compiled) in [
         (

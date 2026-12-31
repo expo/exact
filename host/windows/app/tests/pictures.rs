@@ -1,6 +1,10 @@
 //! `host.windows.pictureCache` in an app with code of its own, a write and a stream
 //! (LLP 1162.003 D3).
-#![cfg(all(feature = "picture-cache", feature = "modules", feature = "streams-only"))]
+#![cfg(all(
+    feature = "picture-cache",
+    feature = "modules",
+    feature = "streams-only"
+))]
 mod support;
 use exact_module_schema::{local, Target};
 use exact_windows::Display;

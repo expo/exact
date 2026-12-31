@@ -845,7 +845,7 @@ $env:CARGO_ENCODED_RUSTFLAGS = "-Ctarget-feature=+crt-static"
 cargo install --locked --path host/windows/app --bin exact-windows-picture-cache --features picture-cache
 ```
 
-The store keeps only what the sources in `pictureCache` download. A picture that your Rust or TypeScript fetches is yours to save. `exact check windows` refuses `pictureCache` beside `host.windows.local`, because sample rows answer every source and nothing is downloaded.
+The store keeps only what the sources in `pictureCache` download. A picture that your Rust or TypeScript fetches is yours to save. `exact check windows` refuses `pictureCache` beside `local` under `host.windows`, because sample rows answer every source and nothing is downloaded.
 
 For a file you manage yourself, [save the reply to an app file](../typescript.md#save-a-reply-to-an-app-file) from a mutation in `app.ts`. Set a unique `app.id` in `app.json` so the files belong to this app. Give the function a grant for the server and one for the folder.
 
