@@ -9,6 +9,7 @@
 # Notes' route document sends its launch rows from a script before its route script; the route script keeps its limit.
 # A selection over the text that a write replaces becomes a caret (3 to 40 bytes in five release scripts).
 # A page that leaves waits for its last scroll report and keeps a draft of a refused turn (6 to 49 bytes in eleven).
+# A link whose address is refused leaves its row without a link (1 byte in five).
 [route_redo_scripts.base]
 "member-deep-second-test-dev" = [19094]
 "member-deep-second-test-release" = [11309]
@@ -235,12 +236,12 @@
 "notes/routes/1.html-release" = [2075, 238, 496]
 # The start-up fixture publishes the full list with no window helper.
 # Range and indexed reads are checked at their bytecode positions.
-"web-fixture/turn-startup/8/404.html-release" = [645, 101, 13061]
+"web-fixture/turn-startup/8/404.html-release" = [645, 101, 13062]
 # Range and indexed reads are checked at their bytecode positions.
-"web-fixture/turn-startup/8/cart/index.html-release" = [633, 101, 13061]
+"web-fixture/turn-startup/8/cart/index.html-release" = [633, 101, 13062]
 # Range and indexed reads are checked at their bytecode positions.
-"web-fixture/turn-startup/8/collection/index.html-release" = [634, 101, 13061]
+"web-fixture/turn-startup/8/collection/index.html-release" = [634, 101, 13062]
 # Range and indexed reads are checked at their bytecode positions.
-"web-fixture/turn-startup/8/index.html-release" = [632, 101, 13061]
+"web-fixture/turn-startup/8/index.html-release" = [632, 101, 13062]
 # Range and indexed reads are checked at their bytecode positions.
-"web-fixture/turn-startup/8/search/index.html-release" = [635, 101, 13061]
+"web-fixture/turn-startup/8/search/index.html-release" = [635, 101, 13062]
