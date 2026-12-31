@@ -20,7 +20,11 @@ pub(super) fn compile_positional_prop(
     locals: u16,
 ) -> Result<exact_plan::Code, LowerError> {
     let (mut asm, mut depth) = (Asm::new(), locals);
-    let ty = expr::compile(l, &mut asm, expr, scope, &mut depth)?;
+    let ty = if prop == exact_kernel_style::PropId::Text {
+        l.sharing_general(|l| expr::compile(l, &mut asm, expr, scope, &mut depth))?
+    } else {
+        expr::compile(l, &mut asm, expr, scope, &mut depth)?
+    };
     values::check_prop_value(&l.cx, tag, expr, expr.span(), prop, &ty)?;
     if prop == exact_kernel_style::PropId::Text && ty == Ty::Number {
         asm.call(exact_plan::Stdlib::ToString);

@@ -30,6 +30,8 @@ extension AccountOriginEntries {
 }
 
 struct UIApplication {
+  static let significantTimeChangeNotification = UIKit.UIApplication
+    .significantTimeChangeNotification
   static let shared = UIApplication()
   var delegate: Any? { nil }
   enum State { case active }
@@ -38,10 +40,21 @@ struct UIApplication {
   static let didBecomeActiveNotification = Notification.Name("active")
 }
 
+func exact_account_view_refresh_wall_clock(_ raw: Raw, _ changed: Bool) -> Int32 {
+  precondition(Int(bitPattern: raw) == 3)
+  return changed ? 1 : 0
+}
+
 @main struct Restore {
   @MainActor static func main() {
+    let owner = AccountOriginStartup()
+    let center = NotificationCenter.default
+    func drain() {
+      var drained = false
+      DispatchQueue.main.async { drained = true }
+      while !drained { RunLoop.main.run(mode: .default, before: .distantFuture) }
+    }
     for urls in [[], ["exact3:///"], ["callback:/done"], ["exact3:///a", "exact3:///b"]] {
-      let owner = AccountOriginStartup()
       let connection = Connection()
       connection.urls = Set(urls.map { unsafeBitCast(Context($0), to: UIOpenURLContext.self) })
       owner.prepareLaunch(
@@ -59,8 +72,29 @@ struct UIApplication {
       owner.mount(nil)
       owner.mount(Raw(bitPattern: 2))
       guard owner.mounted!.restored === saved else { exit(4) }
+      center.post(name: .NSSystemTimeZoneDidChange, object: nil)
       owner.mount(Raw(bitPattern: 3))
-      guard owner.mounted!.restored == nil else { exit(5) }
+      guard let view = owner.mounted, view.restored == nil else { exit(5) }
+      drain()
+      precondition(view.updates == 1)
+      owner.sceneDidBecomeActive(scene)
+      precondition(view.updates == 1)
+      for name in [
+        UIKit.UIApplication.significantTimeChangeNotification, .NSSystemTimeZoneDidChange,
+        NSLocale.currentLocaleDidChangeNotification,
+      ] {
+        let before = view.updates
+        center.post(name: name, object: nil)
+        drain()
+        guard view.updates == before + 1 else {
+          print("\(name.rawValue) delivered \(view.updates - before) updates")
+          exit(6)
+        }
+      }
+      owner.sceneDidDisconnect(scene)
+      center.post(name: .NSSystemTimeZoneDidChange, object: nil)
+      drain()
+      precondition(owner.mounted == nil && view.updates == 4)
     }
     print("Account scene restored")
   }
