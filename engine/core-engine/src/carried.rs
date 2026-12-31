@@ -1180,22 +1180,28 @@ pub(crate) fn progress_valued_state(
 }
 
 #[cfg(exact_mac_combobox)]
-pub(super) fn combo_reference(
+pub(super) fn publish_combo_reference(
+    sides: &mut exact_scene::Sides,
+    node: u32,
     kind: exact_scene::Kind,
     role: u32,
     props: &Properties,
-) -> Result<Option<String>, exact_core::CoreFault> {
-    use exact_scene::{Kind, Role};
-    if kind == Kind::Field && role == Role::Combobox as u32 {
+) -> Result<(), exact_core::CoreFault> {
+    use exact_scene::{ComboReference, Kind, Role};
+    let names = if kind == Kind::Field && role == Role::Combobox as u32 {
         let name = |key| owned_text(props, key).unwrap_or_default();
         let controls = name(PropId::AccessibilityControls);
         let active = name(PropId::AccessibilityActiveDescendant);
-        Ok(Some(controls + "\0" + &active))
+        Some(controls + "\0" + &active)
     } else if role == Role::Listbox as u32 || role == Role::Option as u32 {
-        props.owned(StringProperty::Id)
+        props.owned(StringProperty::Id)?
     } else {
-        Ok(None)
+        None
+    };
+    if let Some(names) = names {
+        crate::publication::insert(sides, ComboReference::new(node), names);
     }
+    Ok(())
 }
 
 /// The text of a meter: the text it already has, else a nonempty `aria-valuetext`.

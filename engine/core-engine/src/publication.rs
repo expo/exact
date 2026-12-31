@@ -1187,9 +1187,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         );
         let role = authored.unwrap_or(default_role as u32);
         #[cfg(exact_mac_combobox)]
-        if let Some(names) = carried::combo_reference(kind, role, &row.properties).map_err(fault)? {
-            insert(sides, exact_scene::ComboReference::new(node), names);
-        }
+        carried::publish_combo_reference(sides, node, kind, role, &row.properties)
+            .map_err(fault)?;
         #[cfg(exact_mac_meter)]
         let mut fields = fields;
         #[cfg(exact_mac_meter)]
