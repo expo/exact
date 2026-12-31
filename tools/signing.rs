@@ -273,15 +273,48 @@ mod tests {
     use exact_delivery::host::HostSession;
     use exact_delivery::{encode_hex, PriorTermination};
 
+    const CONFIG: &str = r#"{"domain":"example.app","channel":"stable","origin":"https://example.com","target":"ios-arm64","runtime_abi":1,"plan_format":7,"schema_version":1}"#;
+    const MANIFEST: &str = r#"{"target":"ios-arm64","runtime_abi":1,"plan_format":7,"grants":[],"linked_capabilities":[],"schema":{"min_read":1,"max_read":1,"writes":1},"assets":{}}"#;
+
+    #[test]
+    fn a_static_release_expires_with_its_root() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let dir = temp.path().join("private");
+        let config = temp.path().join("input.json");
+        fs::write(&config, CONFIG)?;
+        keys(&dir, &config, 10000, true)?;
+        let bootstrap = fs::read(dir.join("delivery.json"))?;
+        let (_, root) = parse_bootstrap(&bootstrap, 10000)?;
+        assert!(matches!(root.freshness, FreshnessPolicy::SignedHead { .. }));
+        let bytes = sign_manifest(
+            &dir.join("release"),
+            &bootstrap,
+            MANIFEST.into(),
+            1,
+            "release-1",
+            root.expires_at - 3600,
+        )?;
+        let update: SignedUpdateMetadata = serde_json::from_slice(&bytes)?;
+        let (_, targets) = parse_targets(update.targets.as_bytes())?;
+        assert_eq!(targets.expires_at, root.expires_at);
+        let mut host = HostSession::launch_bootstrap_assets_json(
+            &bootstrap,
+            temp.path().join("store"),
+            temp.path().to_owned(),
+            b"{}",
+            PriorTermination::Unknown,
+        )?;
+        assert!(host.stage_metadata_json(&bytes, root.expires_at).is_err());
+        host.stage_metadata_json(&bytes, root.expires_at - 1)?;
+        Ok(())
+    }
+
     #[test]
     fn a_signed_head_stages_in_the_host_and_rejects_mismatched_inputs() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let dir = temp.path().join("private");
         let config = temp.path().join("input.json");
-        fs::write(
-            &config,
-            r#"{"domain":"example.app","channel":"stable","origin":"https://example.com","target":"ios-arm64","runtime_abi":1,"plan_format":7,"schema_version":1}"#,
-        )?;
+        fs::write(&config, CONFIG)?;
         let now = 10000;
         let invalid = temp.path().join("invalid.json");
         fs::write(
@@ -295,7 +328,7 @@ mod tests {
         let bootstrap = dir.join("delivery.json");
         let release = dir.join("release");
         let path = temp.path().join("manifest.json");
-        let manifest = r#"{"target":"ios-arm64","runtime_abi":1,"plan_format":7,"grants":[],"linked_capabilities":[],"schema":{"min_read":1,"max_read":1,"writes":1},"assets":{}}"#;
+        let manifest = MANIFEST;
         fs::write(&path, manifest)?;
         let digest = encode_hex(sha256_bytes(manifest.as_bytes()));
         let issue = |sha: &str| sign(&release, &bootstrap, &path, sha, 1, "release-1", now);
