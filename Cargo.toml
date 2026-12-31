@@ -180,6 +180,7 @@ members = [
     "services/files",
     "services/http",
     "services/secrets",
+    "services/sockets",
     "services/timers",
     "session",
     "session/api",

@@ -207,9 +207,9 @@ if(read(null)!=='New'||read([2,'Other'])!=='Other')throw Error('changed');
 fn comparing_a_record_covers_its_fields_and_keeps_siblings() {
     let compiled = contract::compile(
         r#"type Size = { width: number, height: number }
-type Card = { size: Size, label: string }
+type Card = { size: Size, label: string, hidden: bool }
 component App:
-  state card = Card(size=Size(width=1, height=2), label="new")
+  state card = Card(size=Size(width=1, height=2), label="new", hidden=false)
   derive textLabel = card.size == Size(width=1, height=2) ? card.label : `${card.size.width} x ${card.size.height}`
   view:
     text textLabel
@@ -1206,4 +1206,267 @@ assert.equal(deriveCache.size, 1);
         prelude(&plan),
         runtime(false, false, false)
     ));
+}
+
+#[test]
+fn only_a_complete_set_of_record_fields_compares_the_whole_slot() {
+    let compiled = contract::compile(
+        r#"type Range = { start: number, end: number, scale: number }
+component App:
+  state span = Range(start=3, end=8, scale=2)
+  derive length = span.end - span.start
+  derive width = (span.end - span.start) * span.scale
+  view:
+    text `${length} ${width}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let deps = |i: usize| inputs(&plan, plan.derives[i].body, &Scope::default()).unwrap();
+    assert_eq!(deps(0), ["s0?.[0]", "s0?.[1]"]);
+    assert_eq!(deps(1), ["s0"]);
+}
+
+#[test]
+fn conditional_field_inputs_follow_the_selected_resource() {
+    let source = r#"type Catalog = { prices: number[], name: string, code: string }
+type Bundle = { catalog: Catalog }
+component App:
+  state visible = true
+  resource current = readCurrent() as shape Catalog
+  resource saved = readSaved() as shape Bundle
+  derive choice = SELECT ? current : saved.catalog
+  derive label = visible ? choice.name : OTHERWISE
+  view:
+    text label
+"#;
+    for (test, otherwise, expected) in [
+        ("true", "\"\"", vec!["resources[0].value?.[1]", "s0"]),
+        ("false", "\"\"", vec!["resources[1].value?.[0]?.[1]", "s0"]),
+        ("true", "choice.code", vec!["resources[0].value", "s0"]),
+        (
+            "false",
+            "choice.code",
+            vec!["resources[1].value?.[0]", "s0"],
+        ),
+        (
+            "visible",
+            "\"\"",
+            vec!["resources[0].value", "resources[1].value?.[0]", "s0"],
+        ),
+    ] {
+        let source = source
+            .replace("SELECT", test)
+            .replace("OTHERWISE", otherwise);
+        let compiled = contract::compile(&source).unwrap();
+        for development in [false, true] {
+            let mut plan = Plan::new(&compiled);
+            plan.facts.development = development;
+            let keys = inputs(&plan, plan.derives[1].body, &Scope::default()).unwrap();
+            assert_eq!(keys, expected);
+        }
+    }
+}
+
+#[test]
+fn a_field_of_a_row_alias_reads_the_declaring_frame() {
+    let mut compiled = contract::compile(
+        r#"type Product = { title: string, price: number }
+type Offer = { product: Product }
+component App:
+  state offers = [Offer(product=Product(title="Mug", price=4))]
+  view:
+    column:
+      for offer in offers key=offer.product.title:
+        let product = offer.product
+        for size in ["S", "L"] key=size:
+          let caption = product.title
+          text caption
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.derive_cache.set(true);
+    plan.facts.flat_view.set(true);
+    let label = &plan.derives[1];
+    let mut scope = Scope::at_arm(&plan, label.owner);
+    scope.flat = true;
+    let body = crate::expr::lower(&plan, label.body, &scope).unwrap();
+    let deps = inputs(&plan, label.body, &scope).unwrap();
+    assert_eq!(deps, ["items[1][0]?.[0]"]);
+    let outer = scope.frame_region(1).unwrap();
+    let inner = scope.frame_region(0).unwrap();
+    assert!(plan.facts.outer_item_reads.borrow()[&(outer, inner)].contains(&Some(0)));
+    assert_eq!(body, "items[1][0][0]");
+    assert!(crate::binding_elide::elide_value_binding(&plan, label.body, &scope, false).unwrap());
+    assert!(!crate::binding_elide::elide_value_binding(&plan, label.body, &scope, true).unwrap());
+    assert!(call(&plan, 0, &scope).unwrap().starts_with("d0("));
+
+    // A settled record without a proof of finite prices must check every field.
+    compiled.derives[0].unsettled = false;
+    let checked = Plan::new(&compiled);
+    checked.facts.joined.set(true).unwrap();
+    checked.facts.derive_cache.set(true);
+    checked.facts.guarded.set(true).unwrap();
+    assert!(checked.facts.finite_writes.set(None).is_ok());
+    assert!(finite_writes::needs_derive_check(&checked, 0));
+    let code = checked.derives[1].body;
+    let expr = crate::expr::lower(&checked, code, &scope).unwrap();
+    assert!(expr.starts_with("d0("));
+    assert!(inputs(&checked, code, &scope).unwrap()[0].starts_with("d0("));
+}
+
+#[test]
+fn a_nested_reader_passes_just_the_item_to_its_parent() {
+    let compiled = contract::compile(
+        r#"type Product = { name: string, price: number }
+component App:
+  state products = [Product(name="Tea", price=4)]
+  view:
+    column:
+      for product, position in products key=product.name:
+        let prices = [product.price, product.price * 2]
+        if product.price > 0:
+          for size in [0, 1] key=size:
+            let price = (prices.at(size) ?? 0) + position
+            text price.toString()
+"#,
+    )
+    .unwrap();
+    let mut plan = Plan::new(&compiled);
+    plan.facts.release_single_session = true;
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.derive_cache.set(true);
+    let price = call(&plan, 1, &Scope::at_arm(&plan, plan.derives[1].owner)).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{}{}
+function read(size, amount, position) {{
+    const k='a', items=[size, 0, ['Tea', amount], position];
+    items.slice=()=>{{throw Error('copied frame')}};
+    return {price};
+}}
+if(read(1,4,0)!==8||read(0,4,1)!==5||read(1,5,1)!==11)throw Error('stale price');
+"#,
+        runtime(false, false, false),
+        prelude(&plan),
+    ));
+}
+
+#[test]
+fn a_false_row_field_skips_the_remaining_cache_inputs() {
+    let compiled = contract::compile(
+        r#"type Product = { active: bool, label: string, code: string }
+component App:
+  state enabled = true
+  state products = [Product(active=true, label="Apple", code="P")]
+  view:
+    column:
+      for p in products key=p.code:
+        let listed = p.active && p.label < p.code && enabled
+        text (listed ? "Listed" : "Hidden")
+"#,
+    )
+    .unwrap();
+    for development in [false, true] {
+        let mut plan = Plan::new(&compiled);
+        plan.facts.development = development;
+        plan.facts.joined.set(true).unwrap();
+        plan.facts.derive_cache.set(true);
+        define(&plan, 0).unwrap();
+        crate::tests::run_js(&format!(
+            r#"{}{}
+const $work={{derives:{{}}}};
+let s0=false;
+const listed=active=>d0('p',[[active,"Apple","P"]]);
+if(listed(false)||deriveCache.size!=={})throw Error('inactive');
+if(listed(true)||deriveCache.size!==1)throw Error('enabled');
+s0=true;
+if(!listed(true)||listed(false))throw Error('stale');
+"#,
+            prelude(&plan),
+            runtime(false, false, false),
+            usize::from(development),
+        ));
+    }
+}
+
+#[test]
+fn wide_slot_reads_are_shared_only_during_a_view() {
+    let states: String = (0..32).map(|i| format!("  state count{i} = 0\n")).collect();
+    let sum = (0..32)
+        .map(|i| format!("count{i}"))
+        .collect::<Vec<_>>()
+        .join(" + ");
+    let app = contract::compile(&format!(
+        r#"component App:
+{states}  state fees = [1, 3]
+  view:
+    column:
+      for item, i in [1, 2] key=item:
+        let total = item + {sum} + (fees.at(i) ?? 0)
+        text total.toString()
+"#
+    ))
+    .unwrap();
+    let mut plan = Plan::new(&app);
+    plan.facts.release_single_session = true;
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.derive_cache.set(true);
+    define(&plan, 0).unwrap();
+    let bindings: String = (0..32).map(|i| format!("let s{i}=0;")).collect();
+    crate::tests::run_js(&format!(
+        r#"{bindings}let s32=[1,3];{}{}
+function check(ok){{if(!ok)throw Error('unexpected slot value')}}
+function read(a,b){{
+  check(d0('a',[1,0])===a && d0('b',[2,1])===b);
+  const inputs=k=>deriveCache.get('d|0|'+k).inputs;
+  const shared=inputs('a').find(Array.isArray);
+  check(shared?.length===32 && inputs('b').includes(shared));
+}}
+$withSlots(()=>read(2,5));
+s31=5;
+try{{$withSlots(()=>{{read(7,10);throw 1}})}}catch(e){{check(e===1)}}
+s0=7;
+check(d0('a',[1,0])===14);
+s31=1;
+s32=[4,2];
+$withSlots(()=>read(13,12));
+"#,
+        runtime(false, false, false),
+        prelude(&plan),
+    ));
+}
+
+#[test]
+fn wide_slot_reads_outside_a_list_stay_in_the_reader() {
+    let states: String = (0..32).map(|i| format!("  state count{i} = 0\n")).collect();
+    let sum = (0..32)
+        .map(|i| format!("count{i}"))
+        .collect::<Vec<_>>()
+        .join(" + ");
+    for (list, shared) in [("", false), ("      for line in [1, 2] key=line:\n", true)] {
+        let pad = if shared { "  " } else { "" };
+        let app = contract::compile(&format!(
+            r#"component App:
+{states}  state orders = [1, 3]
+  view:
+    column:
+{list}{pad}      match first(orders):
+{pad}        case some(order):
+{pad}          let total = order + {sum}
+{pad}          text total.toString()
+{pad}        case none:
+{pad}          text "No orders"
+"#
+        ))
+        .unwrap();
+        let mut plan = Plan::new(&app);
+        plan.facts.release_single_session = true;
+        plan.facts.joined.set(true).unwrap();
+        plan.facts.derive_cache.set(true);
+        define(&plan, 0).unwrap();
+        assert_eq!(prelude(&plan).contains("$readSlots("), shared);
+        assert_eq!(crate::expr::Helper::SlotGroup.needed(&plan), shared);
+    }
 }

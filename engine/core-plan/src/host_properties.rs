@@ -168,7 +168,11 @@ pub fn declares_text_language(plan: &Plan) -> bool {
 
 /// Whether an element has a setting that a screen reader takes beside its name and description.
 pub fn access_options(plan: &Plan) -> bool {
-    input_labels(plan) || activation_point(plan) || button_value(plan)
+    input_labels(plan)
+        || drop_points(plan)
+        || drag_points(plan)
+        || activation_point(plan)
+        || button_value(plan)
 }
 
 /// Whether a keyed list offers a named subset to VoiceOver.
@@ -193,6 +197,16 @@ pub fn input_labels(plan: &Plan) -> bool {
 /// Whether a button has a value for a screen reader to read after its name.
 pub fn button_value(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::AccessibilityValue)
+}
+
+/// Whether an element names drag sources for VoiceOver.
+pub fn drag_points(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityDragPoints)
+}
+
+/// Whether an element names drag destinations for VoiceOver.
+pub fn drop_points(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::AccessibilityDropPoints)
 }
 
 /// Whether an element says where VoiceOver's touch starts.

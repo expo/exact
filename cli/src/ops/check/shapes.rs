@@ -1,44 +1,127 @@
-//! The shapes of a Convex app follow its backend. When a check fails, this compares each shape
-//! that names an answer or an argument of `app.ts` with the function's own TypeScript type, and
-//! writes the shape that is missing or old. The types come from `convex/_generated`, offline.
+//! The shapes of a Convex app follow its backend. When a command refuses the app's types, this
+//! compares each shape that names an answer or an argument of `app.ts` with the function's own
+//! TypeScript type, and writes the shape that is missing or old. The types come from
+//! `convex/_generated`, offline.
+
+mod draft;
+mod together;
 
 use super::*;
 use contract_syntax::ast::{Param, UseName};
 use contract_syntax::lex_raw::{scan_raw, RawKind, RawToken};
 use contract_syntax::{Expr, File, IdCarrier, ShapeDecl, Stmt, TypeExpr};
+use draft::{drafts, errors, repaired, reports, Place};
 use exact_js_ts_build::signatures::{convex_signatures, Field, Signature, Type};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use together::Use;
 
-/// Add to a refused check of the app at `entry` what its shapes should say.
-pub(super) fn explain(request: &Request, entry: &Path, out: &mut Outcome) {
-    let error = |d: &Diagnostic| d.severity == exact_diag::Severity::Error;
+const TYPE_CHECK: &str = "TypeScript type check failed:";
+
+/// Explain the refusal of the app whose Contract is `entry` by its shapes. Returns whether that
+/// changed the findings, which name files as `cwd` sees them.
+pub(in crate::ops) fn explain(
+    cwd: &Path,
+    entry: &Path,
+    host: Option<&str>,
+    findings: &mut Vec<Diagnostic>,
+) -> bool {
     let Some(root) = entry.parent().filter(|root| root.join("app.ts").is_file()) else {
-        return;
+        return false;
     };
-    if entry.file_name().is_none_or(|name| name != "app.contract")
-        || !out.findings.iter().any(error)
+    if entry.file_name().is_none_or(|name| name != "app.contract") || !findings.iter().any(refused)
     {
-        return;
+        return false;
     }
     // The package needs a session actor.
     if contract::Manifest::read(root).map_or(true, |app| app.data_actor().is_empty()) {
-        return;
+        return false;
     }
-    let mut shapes = Shapes::read(request, entry);
-    shapes.unknown = out.findings.iter().filter_map(unknown).collect();
+    let mut shapes = Shapes::read(cwd, entry, host);
+    // A command can stop at the first error, so its findings do not name every missing shape.
+    shapes.errors = errors(entry, host, &shapes.files);
+    let errors = shapes.errors.iter();
+    shapes.unknown = errors.filter_map(|e| unknown(&e.message)).collect();
     let calls = shapes.calls();
     let names = calls.iter().map(|call| call.source.clone()).collect();
-    // The check itself reports missing tools and a folder that cannot be read.
+    // The command itself reports missing tools and a folder that cannot be read.
     let Ok(Some(signatures)) = convex_signatures(root, &names) else {
-        return;
+        return false;
     };
     for call in &calls {
-        if let Some(signature) = signatures.get(&call.source) {
-            shapes.compare(call, signature);
+        if let Some((ty, at)) = call.value(&signatures) {
+            shapes.collect(&call.ty, ty, &at);
         }
     }
-    shapes.report(request, entry, &signatures, out);
+    shapes.share();
+    for call in &calls {
+        if let Some((ty, at)) = call.value(&signatures) {
+            shapes.compare(call, ty, &at);
+        }
+    }
+    shapes.report(cwd, entry, host, &signatures, findings)
+}
+
+/// Explain the refusals of `exact test`, which can run the tests of several apps. Each app is
+/// explained by itself, because two of them can have an error in the same place.
+pub(in crate::ops) fn explain_tests(request: &Request, findings: &mut Vec<Diagnostic>) {
+    if !findings.iter().any(refused) {
+        return;
+    }
+    let cwd = &request.cwd;
+    let targets = request.strings("target");
+    let app = |d: &Diagnostic| {
+        // The type checker names the file in full, and the contract compiler in a range.
+        let mut lines = d.message.lines();
+        let folder = match lines.find_map(|line| Some(line.split_once("app.ts(")?.0)) {
+            Some(folder) => PathBuf::from(folder),
+            None => cwd.join(&d.range.as_ref()?.file).parent()?.to_owned(),
+        };
+        let mut entries = folder.ancestors().map(|folder| folder.join("app.contract"));
+        entries.find(|entry| entry.is_file())
+    };
+    let same = |a: &Path, b: &Path| a == b || a.canonicalize().ok() == b.canonicalize().ok();
+    let mut apps: Vec<(PathBuf, Option<&str>, Vec<Diagnostic>)> = Vec::new();
+    let mut rest = Vec::new();
+    for d in std::mem::take(findings) {
+        let Some(entry) = app(&d) else {
+            rest.push(d);
+            continue;
+        };
+        // The test runner prefixes each targeted finding with the platform it ran on.
+        let host = request.host.or_else(|| {
+            let (name, _) = d.message.split_once(": ")?;
+            targets
+                .iter()
+                .find(|target| *target == name)
+                .map(String::as_str)
+        });
+        match apps
+            .iter_mut()
+            .find(|(known, target, _)| *target == host && same(known, &entry))
+        {
+            Some((_, _, found)) => found.push(d),
+            None => apps.push((entry, host, vec![d])),
+        }
+    }
+    for (entry, host, mut found) in apps {
+        explain(cwd, &entry, host, &mut found);
+        findings.append(&mut found);
+    }
+    findings.append(&mut rest);
+}
+
+/// Whether `d` can be about a shape. A build is also refused for its signing or a missing tool,
+/// and a test for what the app does.
+fn refused(d: &Diagnostic) -> bool {
+    d.severity == exact_diag::Severity::Error
+        && (matches!(d.id.as_str(), "check.finding" | "web.input-invalid")
+            || refuses_types(&d.message))
+}
+
+/// Whether `message` is of the TypeScript checker, or of the contract compiler about a type.
+pub(in crate::ops) fn refuses_types(message: &str) -> bool {
+    message.contains(TYPE_CHECK) || message.contains("[type-")
 }
 
 /// One place where Contract gives a type to what a function answers or takes.
@@ -48,6 +131,25 @@ struct Call {
     /// The parameter, or none for the answer.
     param: Option<usize>,
     ty: TypeExpr,
+}
+
+impl Call {
+    /// The function's own type for the value, and where that is.
+    fn value<'a>(&self, signatures: &'a BTreeMap<String, Signature>) -> Option<(&'a Type, At)> {
+        let signature = signatures.get(&self.source)?;
+        let ty = match self.param {
+            None => &signature.answer,
+            Some(i) => signature.params.get(i)?,
+        };
+        let at = At {
+            sources: vec![self.source.clone()],
+            argument: self.param.is_some(),
+            file: self.file,
+            path: self.source.clone(),
+            name: String::new(),
+        };
+        Some((ty, at))
+    }
 }
 
 struct Source {
@@ -67,25 +169,33 @@ struct Shapes {
     files: Vec<Source>,
     /// The names that the contract compiler does not know. Others can be built in.
     unknown: BTreeSet<String>,
-    /// The shapes already compared, by the file that declares them.
+    /// The errors of the contract compiler.
+    errors: Vec<Place>,
+    /// What the functions have for each shape, by the file that declares it or has to.
+    uses: BTreeMap<(usize, String), Vec<Use>>,
+    /// For a name that several files miss, the one that declares it for the others.
+    homes: BTreeMap<(usize, String), usize>,
     seen: BTreeSet<(usize, String)>,
     problems: Vec<Problem>,
+    /// Reads of a renamed field are updated by the author after the declaration changes.
+    renamed: Vec<(String, String)>,
 }
 
 struct Problem {
-    source: String,
-    /// The file and local name of a missing shape.
-    missing: Option<(usize, String)>,
+    /// The functions whose type errors it explains.
+    sources: Vec<String>,
+    /// The name of a missing shape, and the files that miss it.
+    missing: Option<(Vec<usize>, String)>,
     message: String,
     range: Option<Range>,
     fixed: bool,
 }
 
-/// Where a comparison is: the function, whether the value goes into it, the file and the path
-/// of the value as a person would write it.
+/// Where a comparison is: the functions that have the value, whether it goes into them, the file
+/// and the path of the value as a person would write it.
 #[derive(Clone)]
 struct At {
-    source: String,
+    sources: Vec<String>,
     argument: bool,
     file: usize,
     path: String,
@@ -115,18 +225,36 @@ fn pascal(field: &str) -> String {
 }
 
 impl Shapes {
-    fn read(request: &Request, entry: &Path) -> Shapes {
-        let graph = contract::source_graph(entry);
-        let files = graph.sources.into_iter().filter_map(|source| {
+    fn read(cwd: &Path, entry: &Path, host: Option<&str>) -> Shapes {
+        let graph = contract::CompileSession::for_target(host).source_graph(entry);
+        let files = graph.sources.iter().filter_map(|source| {
             let text = std::fs::read_to_string(&source.path).ok()?;
+            // A style can inherit from a base that only the merged program knows.
+            let mut file = contract_syntax::parse_source(&text, 0)
+                .or_else(|_| contract_syntax::parse_source_partial_raw(&text, 0))
+                .ok()?;
+            if let Some(target) = host {
+                let dir = source.path.parent()?;
+                for used in file.uses.iter_mut().filter(|u| u.by_platform) {
+                    // Follow the sibling only when the compiler loaded it for this target.
+                    let Some(stem) = used.path.strip_suffix(".contract") else {
+                        continue;
+                    };
+                    let sibling = format!("{stem}.{target}.contract");
+                    if dir
+                        .join(&sibling)
+                        .canonicalize()
+                        .is_ok_and(|p| graph.sources.iter().any(|s| s.path == p))
+                    {
+                        used.path = sibling;
+                    }
+                }
+            }
             Some(Source {
-                shown: rel_display(&request.cwd, &source.path.to_string_lossy()),
-                // A style can inherit from a base that only the merged program knows.
-                file: contract_syntax::parse_source(&text, 0)
-                    .or_else(|_| contract_syntax::parse_source_partial_raw(&text, 0))
-                    .ok()?,
+                shown: rel_display(cwd, &source.path.to_string_lossy()),
+                file,
                 own: source.origin == contract::Origin::App,
-                path: source.path,
+                path: source.path.clone(),
                 text,
                 added: Vec::new(),
                 edits: Vec::new(),
@@ -195,31 +323,19 @@ impl Shapes {
         calls
     }
 
-    fn compare(&mut self, call: &Call, signature: &Signature) {
-        let ty = match call.param {
-            None => Some(&signature.answer),
-            Some(i) => signature.params.get(i),
-        };
-        let at = At {
-            source: call.source.clone(),
-            argument: call.param.is_some(),
-            file: call.file,
-            path: call.source.clone(),
-            name: String::new(),
-        };
-        let Some(Ok(Some(new))) = ty.map(|ty| self.fit(&call.ty, ty, &at)) else {
+    fn compare(&mut self, call: &Call, ty: &Type, at: &At) {
+        let Ok(Some(new)) = self.fit(&call.ty, ty, at) else {
             return;
         };
         let source = &self.files[call.file];
         let range =
             contract::edits::diagnostic_ranges(source.shown.clone(), &source.text)(call.ty.span());
         self.problems.push(Problem {
-            source: call.source.clone(),
+            sources: at.sources.clone(),
             missing: None,
             message: format!(
-                "`{}` {} `{new}`, not the type here.",
-                call.source,
-                verb(&at)
+                "{} `{new}`, not the type here.",
+                have(&at.sources, at.argument)
             ),
             range,
             fixed: false,
@@ -313,7 +429,7 @@ impl Shapes {
     fn refuse<T>(&mut self, ty: &str, at: &At) -> Result<T, ()> {
         let ty = ty.split_whitespace().collect::<Vec<_>>().join(" ");
         self.problems.push(Problem {
-            source: at.source.clone(),
+            sources: at.sources[..1].to_vec(),
             missing: None,
             message: format!(
                 "A Contract shape cannot hold `{}`, which is `{ty}`. In app.ts, convert it to a type that Contract has.",
@@ -344,7 +460,8 @@ impl Shapes {
                 return Some((file, Some(position(&self.files[file].file, &brought.name)?)));
             }
         }
-        Some((file, None))
+        let home = self.homes.get(&(file, name.to_owned()));
+        Some((*home.unwrap_or(&file), None))
     }
 
     /// Compare the shape that the file calls `name`, or write it.
@@ -352,32 +469,117 @@ impl Shapes {
         let Some((file, found)) = self.find(at.file, name) else {
             return Ok(());
         };
-        if !self.files[file].own || !self.seen.insert((file, name.to_owned())) {
+        let shape = found.map(|i| self.files[file].file.shapes[i].clone());
+        let name = shape.as_ref().map_or(name, |shape| &shape.name).to_owned();
+        let name = name.as_str();
+        let key = (file, name.to_owned());
+        if !self.files[file].own || !self.seen.insert(key.clone()) {
             return Ok(());
         }
-        let at = &At { file, ..at.clone() };
-        let Some(found) = found else {
-            if !self.unknown.contains(name) {
-                return Ok(());
-            }
-            let rows = self.new_shape(name, fields, at)?;
-            self.problems.push(Problem {
-                source: at.source.clone(),
-                missing: Some((file, name.to_owned())),
-                message: format!(
-                    "Declare `{name}`, which `{}` {}, with {}.",
-                    at.source,
-                    verb(at),
-                    rows.join(", ")
-                ),
-                range: None,
-                fixed: true,
-            });
+        if shape.is_none() && !self.unknown.contains(name) {
             return Ok(());
+        }
+        let uses = self.uses.remove(&key).unwrap_or_default();
+        let (joined, apart) = self.join(&uses, file, shape.as_ref());
+        let fields = joined.as_deref().unwrap_or(fields);
+        let mut sources: Vec<String> = Vec::new();
+        for used in uses.iter().filter(|used| used.argument == at.argument) {
+            if !sources.contains(&used.source) {
+                sources.push(used.source.clone());
+            }
+        }
+        if sources.is_empty() {
+            sources.clone_from(&at.sources);
+        }
+        let at = &At {
+            file,
+            sources,
+            ..at.clone()
         };
+        // The files that miss the name, for the errors that say so.
+        let missing = shape.is_none().then(|| {
+            let homes = self
+                .homes
+                .iter()
+                .filter(|(k, home)| k.1 == name && **home == file);
+            let mut files: Vec<_> = homes.map(|((file, _), _)| *file).collect();
+            files.push(file);
+            (files, name.to_owned())
+        });
+        let explained = self.problems.len();
+        if !apart.is_empty() {
+            let range = shape
+                .as_ref()
+                .and_then(|shape| self.range(file, shape.span));
+            let mut names: Vec<String> = Vec::new();
+            for source in apart.iter().flat_map(|apart| &apart.sources) {
+                if !names.contains(source) {
+                    names.push(source.clone());
+                }
+            }
+            let texts: Vec<_> = apart.into_iter().map(|apart| apart.text).collect();
+            // The type checker compares every function with the declared shape.
+            let mut sources = names.clone();
+            sources.extend(uses.iter().map(|used| used.source.clone()));
+            self.problems.push(Problem {
+                message: format!(
+                    "One `{name}` cannot fit {}. {}. Give one of them a shape of its own.",
+                    listed(&names),
+                    texts.join(". ")
+                ),
+                sources,
+                missing,
+                range,
+                fixed: false,
+            });
+            return Err(());
+        }
+        let done = match shape {
+            Some(shape) => self.changed_shape(&shape, fields, at),
+            None => self.missing_shape(name, fields, at, missing),
+        };
+        // The fix also repairs what the other functions have for the shape.
+        for problem in &mut self.problems[explained..] {
+            if problem.fixed && problem.sources == at.sources {
+                problem
+                    .sources
+                    .extend(uses.iter().map(|used| used.source.clone()));
+            }
+        }
+        done
+    }
+
+    fn range(&self, file: usize, span: contract_syntax::Span) -> Option<Range> {
+        let source = &self.files[file];
+        contract::edits::diagnostic_ranges(source.shown.clone(), &source.text)(span)
+    }
+
+    fn missing_shape(
+        &mut self,
+        name: &str,
+        fields: &[Field],
+        at: &At,
+        missing: Option<(Vec<usize>, String)>,
+    ) -> Result<(), ()> {
+        let rows = self.new_shape(name, fields, at)?;
+        self.problems.push(Problem {
+            sources: at.sources.clone(),
+            missing,
+            message: format!(
+                "Declare `{name}`, which {}, with {}.",
+                have(&at.sources, at.argument),
+                rows.join(", ")
+            ),
+            range: None,
+            fixed: true,
+        });
+        Ok(())
+    }
+
+    fn changed_shape(&mut self, shape: &ShapeDecl, fields: &[Field], at: &At) -> Result<(), ()> {
+        let file = at.file;
         let added = self.files[file].added.len();
-        let shape = self.files[file].file.shapes[found].clone();
-        let compared = self.compare_shape(&shape, fields, at);
+        let compared = self.compare_shape(shape, fields, at);
         // Nothing uses the new shapes if this one stays as it is.
         if compared != Ok(true) {
             self.files[file].added.truncate(added);
@@ -495,6 +697,7 @@ impl Shapes {
                 place.get_or_insert(old.span);
                 changes.push(match renamed.map(|at| fresh.remove(at).1) {
                     Some(new) => {
+                        self.renamed.push((name.clone(), old.name.clone()));
                         rows.push(new.clone());
                         format!("`{}` is now `{new}`", old.name)
                     }
@@ -522,21 +725,18 @@ impl Shapes {
         if changes.is_empty() {
             return Ok(true);
         }
+        let range = self.range(at.file, place.unwrap_or(shape.span));
         let source = &mut self.files[at.file];
-        let range = contract::edits::diagnostic_ranges(source.shown.clone(), &source.text)(
-            place.unwrap_or(shape.span),
-        );
         let fixed = written.is_some();
         if let Some(written) = written {
             source.edits.push(written.replace(&rows));
         }
         self.problems.push(Problem {
-            source: at.source.clone(),
+            sources: at.sources.clone(),
             missing: None,
             message: format!(
-                "`{name}` is old. In what `{}` {}, {}.",
-                at.source,
-                verb(at),
+                "`{name}` is old. In what {}, {}.",
+                have(&at.sources, at.argument),
                 changes.join(", ")
             ),
             range,
@@ -547,121 +747,141 @@ impl Shapes {
 
     fn report(
         mut self,
-        request: &Request,
+        cwd: &Path,
         entry: &Path,
+        host: Option<&str>,
         signatures: &BTreeMap<String, Signature>,
-        out: &mut Outcome,
-    ) {
+        findings: &mut Vec<Diagnostic>,
+    ) -> bool {
+        if self.problems.is_empty() {
+            return false;
+        }
+        // Apple previews can name the same source by its absolute path.
+        for range in findings.iter_mut().filter_map(|d| d.range.as_mut()) {
+            if Path::new(&range.file).is_absolute() {
+                range.file = rel_display(cwd, &range.file);
+            }
+        }
+        let problems = std::mem::take(&mut self.problems);
+        let mut drafts = drafts(&mut self.files);
+        let repaired = repaired(entry, host, &self, &mut drafts);
         // One fix has every shape, because a shape can need another one.
         let fix = Fix::edit(
             "Write the shapes that app.ts has",
             Applicability::MachineApplicable,
-            self.files.iter_mut().filter_map(Source::edit).collect(),
+            drafts
+                .into_iter()
+                .map(|(file, draft)| FileEdit {
+                    file: self.files[file].shown.clone(),
+                    revision: exact_diag::revision(self.files[file].text.as_bytes()),
+                    replacements: draft,
+                })
+                .collect(),
         );
-        let mut repaired = BTreeSet::new();
         let mut found = Vec::new();
-        for problem in self.problems {
-            let function = signatures[&problem.source].at;
-            for d in &mut out.findings {
-                d.message = without(&d.message, &problem.source, function);
+        for problem in problems {
+            for source in &problem.sources {
+                for d in findings.iter_mut() {
+                    d.message = without(&d.message, source, signatures[source].at);
+                }
             }
-            if let Some((file, name)) = problem.missing {
-                let path = &self.files[file].shown;
-                for d in &mut out.findings {
-                    let Some(range) = d.range.as_ref().filter(|r| r.file == *path) else {
-                        continue;
-                    };
-                    if d.fixes.is_empty() && unknown(d).as_ref() == Some(&name) {
-                        repaired.insert((path.as_str(), range.line));
+            if let Some((files, name)) = problem.missing {
+                let misses = |error: &&Place| {
+                    files.contains(&error.file) && unknown(&error.message).as_ref() == Some(&name)
+                };
+                for error in self.errors.iter().filter(misses) {
+                    let message = format!("{} {}", problem.message, error.message);
+                    let mut reported = false;
+                    for d in findings.iter_mut().filter(|d| reports(d, error)) {
                         d.message = format!("{} {}", problem.message, d.message);
-                        d.fixes.push(fix.clone());
+                        reported = true;
+                    }
+                    if !reported {
+                        let mut own = Diagnostic::new(ids::CHECK_FINDING, message);
+                        own.range = error.range.clone();
+                        findings.push(own);
                     }
                 }
                 continue;
             }
             let mut own = Diagnostic::new(ids::CHECK_FINDING, problem.message);
-            own.range = problem.range.or_else(|| position(request, entry, function));
-            if problem.fixed {
+            let function = signatures[&problem.sources[0]].at;
+            own.range = problem.range.or_else(|| position(cwd, entry, function));
+            if problem.fixed && repaired.is_some() {
                 own = own.fix(fix.clone());
             }
             found.push(own);
         }
-        if found.is_empty() && repaired.is_empty() {
-            return;
-        }
-        for d in &mut out.findings {
-            // Only the resource with the missing shape gains an empty value.
-            if d.message.starts_with("[type-placeholder-type]")
-                && d.message
-                    .ends_with("has no empty value: type is unknown or unresolved")
-                && d.range
-                    .as_ref()
-                    .is_some_and(|r| repaired.contains(&(r.file.as_str(), r.line)))
-            {
-                d.fixes.push(fix.clone());
+        if let Some((clean, fixed)) = repaired {
+            for d in findings.iter_mut() {
+                let edits = |fix: &Fix| matches!(fix.action, exact_diag::Action::Edit { .. });
+                // A preview also reports list errors that the checker groups with an unknown type.
+                let list = clean
+                    && d.message.contains("[type-each-list]")
+                    && d.range
+                        .as_ref()
+                        .is_some_and(|r| self.files.iter().any(|f| f.shown == r.file));
+                if !d.fixes.iter().any(edits)
+                    && (list || fixed.iter().any(|error| reports(d, error)))
+                {
+                    d.fixes.insert(0, fix.clone());
+                }
             }
         }
         // A type check is empty now if every error of it is explained here.
-        out.findings
-            .retain(|d| !d.message.ends_with("TypeScript type check failed:"));
-        out.findings.splice(0..0, found);
-        let error = |d: &&Diagnostic| d.severity == exact_diag::Severity::Error;
-        out.result["errors"] = json!(out.findings.iter().filter(error).count());
-        out.text.clear();
-    }
-}
-
-impl Source {
-    fn edit(&mut self) -> Option<FileEdit> {
-        let mut replacements = std::mem::take(&mut self.edits);
-        if !self.added.is_empty() {
-            let start = declarations(&self.text, &self.file);
-            let before = &self.text[..start];
-            let separate = before
-                .lines()
-                .last()
-                .is_none_or(|line| line.trim().is_empty());
-            let gap = if separate { "" } else { "\n" };
-            replacements.push(Replacement {
-                start,
-                end: start,
-                text: format!("{gap}{}\n", self.added.join("\n")),
-            });
+        let checks = findings.len();
+        findings.retain(|d| !d.message.ends_with(TYPE_CHECK));
+        if findings.len() < checks {
+            // `exact test` refers from a later test to the errors of the first one.
+            let again = |d: &Diagnostic| {
+                let rest = d
+                    .message
+                    .split_once(TYPE_CHECK)
+                    .map(|(_, rest)| rest.trim());
+                rest.is_some_and(|rest| rest.starts_with("The rest is the same"))
+            };
+            findings.retain(|d| !again(d));
         }
-        (!replacements.is_empty()).then(|| FileEdit {
-            file: self.shown.clone(),
-            revision: exact_diag::revision(self.text.as_bytes()),
-            replacements,
-        })
+        findings.splice(0..0, found);
+        true
     }
 }
 
 /// Where `app.ts` exports a function.
-fn position(request: &Request, entry: &Path, (line, column): (u32, u32)) -> Option<Range> {
+fn position(cwd: &Path, entry: &Path, (line, column): (u32, u32)) -> Option<Range> {
     let app = entry.with_file_name("app.ts");
     let text = std::fs::read_to_string(&app).ok()?;
     let before = text.split_inclusive('\n').take(line as usize - 1);
     let at = before.map(str::len).sum::<usize>() + column as usize - 1;
-    let shown = rel_display(&request.cwd, &app.to_string_lossy());
+    let shown = rel_display(cwd, &app.to_string_lossy());
     Some(Range::in_text(shown, &text, at, at))
 }
 
-/// The type or the record that the contract compiler does not know, if `d` says so.
-fn unknown(d: &Diagnostic) -> Option<String> {
-    let after = |id: &str| Some(d.message.split_once(id)?.1);
-    let rest = after("[type-unknown] unknown type `").or_else(|| {
-        let rest = after("[type-unknown-function] `")?;
-        rest.contains("` is not in the stdlib roster")
-            .then_some(rest)
-    })?;
-    Some(rest.split_once('`')?.0.to_owned())
+/// The type or the record that the contract compiler does not know, if `message` says so.
+fn unknown(message: &str) -> Option<String> {
+    if let Some((_, rest)) = message.split_once("unknown type `") {
+        return Some(rest.split_once('`')?.0.to_owned());
+    }
+    let (before, _) = message.split_once("` is not in the stdlib roster")?;
+    Some(before.rsplit_once('`')?.1.to_owned())
 }
 
-fn verb(at: &At) -> &'static str {
-    if at.argument {
-        "takes"
-    } else {
-        "answers"
+/// What `sources` do with a value, as in "`a` and `b` answer".
+fn have(sources: &[String], argument: bool) -> String {
+    let verb = match (argument, sources.len()) {
+        (true, 1) => "takes",
+        (true, _) => "take",
+        (false, 1) => "answers",
+        (false, _) => "answer",
+    };
+    format!("{} {verb}", listed(sources))
+}
+
+fn listed(names: &[String]) -> String {
+    let names: Vec<_> = names.iter().map(|name| format!("`{name}`")).collect();
+    match names.split_last() {
+        Some((last, before)) if !before.is_empty() => format!("{} and {last}", before.join(", ")),
+        _ => names.concat(),
     }
 }
 

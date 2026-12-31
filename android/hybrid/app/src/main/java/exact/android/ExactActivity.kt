@@ -299,6 +299,7 @@ open class ExactActivity : SourcePictureActivity() {
                 sessionHandle = h
                 if (APP_HTTP) installAppHttp(h, applicationContext, waker)
                 if (LIBRARY_HTTP) installLibraryHttp(h, applicationContext)
+                if (LIBRARY_SOCKETS) installLibrarySockets(h, applicationContext)
                 if (LIBRARY_SERVICES && !owner.isClosed()) {
                     libraryServices = installLibraryServices(h, this@ExactActivity)
                 }

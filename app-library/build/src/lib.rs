@@ -34,6 +34,8 @@ mod kotlin;
 mod kotlin_android_tests;
 mod kotlin_maven;
 mod laser;
+#[cfg(test)]
+mod random_tests;
 pub mod rust_naming;
 mod services;
 mod swift;
@@ -48,8 +50,6 @@ mod typed_blood_tests;
 mod typed_c_tests;
 #[cfg(test)]
 mod typed_cpp_tests;
-#[cfg(test)]
-mod random_tests;
 #[cfg(test)]
 mod typed_kotlin_tests;
 #[cfg(test)]
@@ -872,6 +872,18 @@ pub fn sends(manifest: &serde_json::Value) -> bool {
         line.as_str()
             .is_some_and(|line| capability(line) == "net.fetch")
     })
+}
+
+/// Whether the app declares any `net.websocket` grant so the host links its native WebSocket client.
+pub fn opens_sockets(manifest: &serde_json::Value) -> bool {
+    manifest["grants"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|line| {
+            line.as_str()
+                .is_some_and(|line| capability(line) == "net.websocket")
+        })
 }
 
 /// Whether the app declares any `secret.keep` grant so the host links its native secret store.

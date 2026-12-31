@@ -534,8 +534,8 @@ fn textfield_is_the_platforms_field_without_a_number_fields_stepper() {
 /// LLP 1104 D3: CSS's `::placeholder { color }`, a part
 /// block in a `style` or on the field itself, where its value may be
 /// computed. The field's own wins over its class's, an unset arm gives the
-/// platform's colour back, and a field without it has no row. Only `color`,
-/// only on a text field; the names an author might guess point at the block.
+/// platform's colour back, and a field without it has no row.
+/// The names an author might guess point at the block.
 #[test]
 fn a_placeholder_part_colours_a_text_field_and_nothing_else() {
     use exact_kernel_style::{Color, ColorValue};
@@ -577,6 +577,12 @@ fn a_placeholder_part_colours_a_text_field_and_nothing_else() {
     for (styles, body, refusal, says) in [
         (
             "",
+            "input type=\"checkbox\"\n  ::placeholder\n    font-size=16",
+            "lower-attr-tag",
+            "styles a text field",
+        ),
+        (
+            "",
             "input placeholder-color=\"red\"",
             "lower-unknown-attr",
             "::placeholder",
@@ -591,13 +597,13 @@ fn a_placeholder_part_colours_a_text_field_and_nothing_else() {
             "",
             "input\n  ::placeholder\n    font-style=\"italic\"",
             "lower-unknown-attr",
-            "only `color`",
+            "style the field itself",
         ),
         (
             "style S\n  ::placeholder\n    opacity=0.5\n",
             "input class=S",
             "lower-unknown-attr",
-            "only `color`",
+            "style the field itself",
         ),
         (
             "",
@@ -640,4 +646,82 @@ fn a_placeholder_part_colours_a_text_field_and_nothing_else() {
         assert_eq!(e.id, refusal, "{body}: {}", e.message);
         assert!(e.message.contains(says), "{body}: {}", e.message);
     }
+}
+
+#[test]
+fn placeholder_size_requires_a_web_target() {
+    let src = app("", "input\n  ::placeholder\n    font-size=16");
+    for result in [contract::compile(&src), contract::compile_terminal(&src)] {
+        let e = result.unwrap_err();
+        assert_eq!(e.id, "lower-attr-tag", "{e:?}");
+        assert!(e.message.contains("requires the web"), "{e:?}");
+        assert!(e.message.contains("Remove it"), "{e:?}");
+    }
+}
+
+fn web_errors(path: &std::path::Path, source: String) -> Vec<contract::CompileError> {
+    std::fs::write(path, source).unwrap();
+    contract::compile_web_source(path, None, false)
+        .0
+        .err()
+        .unwrap_or_default()
+}
+
+#[test]
+fn placeholder_size_requires_a_literal_the_browser_can_use() {
+    let dir = crate::folder::Folder::new();
+    let path = dir.join("app.contract");
+    std::fs::write(
+        dir.join("app.forma"),
+        "forma t\n\ntheme\n  hint = 14px\n  space.md = 40px\n",
+    )
+    .unwrap();
+    let mut failures = Vec::new();
+    for value in [
+        r#""hint""#,
+        r#""space.md""#,
+        r#""16""#,
+        "99999999",
+        r#""99999999px""#,
+        r#""bad""#,
+        "(on ? 14 : 16)",
+    ] {
+        let src = app(
+            "",
+            &format!("input\n  ::placeholder\n    font-size={value}"),
+        );
+        let errors = web_errors(&path, src);
+        if !errors.iter().any(|e| {
+            e.id == "lower-attr-value" && e.message.contains("literal `::placeholder font-size`")
+        }) {
+            failures.push((value, errors));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
+fn an_unused_hint_style_still_checks_its_target_and_size() {
+    let style = |value: &str| format!("style Hint\n  ::placeholder\n    font-size={value}\n");
+    let dir = crate::folder::Folder::new();
+    let errors = web_errors(&dir.join("app.contract"), app(&style(r#""bad""#), "input"));
+    assert!(
+        errors.iter().any(|e| e.id == "lower-attr-value"),
+        "{errors:?}"
+    );
+    let error = contract::compile(&app(&style("16"), "input")).unwrap_err();
+    assert!(error.message.contains("requires the web"), "{error:?}");
+}
+
+#[test]
+fn a_colour_picker_has_no_hint_to_resize() {
+    let dir = crate::folder::Folder::new();
+    let body = "input type=\"color\"\n  ::placeholder\n    font-size=16";
+    let errors = web_errors(&dir.join("app.contract"), app("", body));
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.id == "lower-attr-tag" && e.message.contains("text field")),
+        "{errors:?}"
+    );
 }

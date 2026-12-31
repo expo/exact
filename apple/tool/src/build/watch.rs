@@ -547,6 +547,12 @@ impl Watch<'_> {
                     .display()
                     .to_string(),
             );
+            args.push(
+                root()
+                    .join("apple/native-views/LibraryHttpTransfers.swift")
+                    .display()
+                    .to_string(),
+            );
         }
         args.push(archive.display().to_string());
         if product.app_code {

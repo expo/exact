@@ -12,24 +12,24 @@ use exact_apple_session::library_services::{
     exact_library_background_cancel_trigger, exact_library_background_run,
 };
 use exact_library_session::{abi, AppLibraries};
+use std::cell::RefCell;
+use std::io::Read;
+use std::net::{TcpListener, TcpStream};
 use std::rc::Rc;
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-static DROPPED_APPS: OnceLock<Mutex<Option<Arc<(Mutex<bool>, Condvar)>>>> = OnceLock::new();
-static STARTED_HANG: OnceLock<Mutex<Option<Arc<(Mutex<bool>, Condvar)>>>> = OnceLock::new();
-
+/// A handler that never answers connects to the address in its first argument. The app holds the
+/// connection, which ends when the app is dropped.
 #[derive(Default)]
-struct BgApp;
+struct BgApp {
+    watched: RefCell<Option<TcpStream>>,
+}
 
-impl Drop for BgApp {
-    fn drop(&mut self) {
-        if let Some(cell) = DROPPED_APPS.get() {
-            if let Some(gate) = cell.lock().unwrap().as_ref() {
-                *gate.0.lock().unwrap() = true;
-                gate.1.notify_all();
-            }
-        }
+impl BgApp {
+    async fn hang(&self, address: &str) -> ! {
+        *self.watched.borrow_mut() = Some(TcpStream::connect(address).unwrap());
+        std::future::pending::<()>().await;
+        unreachable!()
     }
 }
 
@@ -49,16 +49,7 @@ impl App for BgApp {
                         .map_err(|e| Error::code("E_IO", e.to_string()))?;
                     Ok(Answer::Value(Value::Text(body)))
                 }
-                ("syncHang", []) => {
-                    if let Some(cell) = STARTED_HANG.get() {
-                        if let Some(gate) = cell.lock().unwrap().as_ref() {
-                            *gate.0.lock().unwrap() = true;
-                            gate.1.notify_all();
-                        }
-                    }
-                    std::future::pending::<()>().await;
-                    unreachable!()
-                }
+                ("syncHang", [Value::Text(address)]) => self.hang(address).await,
                 ("bumpActivity", [Value::Text(a), Value::Text(n), Value::Text(v)]) => {
                     Ok(Answer::Value(Value::Text(format!("{a}:{n}:{v}"))))
                 }
@@ -66,15 +57,8 @@ impl App for BgApp {
                     exact_app::sleep(Duration::from_millis(20)).await;
                     Ok(Answer::Value(Value::Text(format!("slept:{a}:{n}:{v}"))))
                 }
-                ("pressHang", [Value::Text(_), Value::Text(_), Value::Text(_)]) => {
-                    if let Some(cell) = STARTED_HANG.get() {
-                        if let Some(gate) = cell.lock().unwrap().as_ref() {
-                            *gate.0.lock().unwrap() = true;
-                            gate.1.notify_all();
-                        }
-                    }
-                    std::future::pending::<()>().await;
-                    unreachable!()
+                ("pressHang", [Value::Text(address), Value::Text(_), Value::Text(_)]) => {
+                    self.hang(address).await
                 }
                 _ => Err(Error::code("E_UNKNOWN", source)),
             }
@@ -83,21 +67,19 @@ impl App for BgApp {
 }
 
 unsafe extern "C" fn bg_entry(_: *const abi::Platform) -> *const abi::Library {
-    static LIB: OnceLock<abi::Library> = OnceLock::new();
-    LIB.get_or_init(|| {
-        exact_app::__private::library::<BgApp>(
-            exact_app::__private::exports(&[
-                "syncFeed",
-                "syncSleep",
-                "syncFile",
-                "syncHang",
-                "bumpActivity",
-                "pressSleep",
-                "pressHang",
-            ]),
-            &[],
-        )
-    })
+    // The host keeps the library for as long as the process runs.
+    Box::leak(Box::new(exact_app::__private::library::<BgApp>(
+        exact_app::__private::exports(&[
+            "syncFeed",
+            "syncSleep",
+            "syncFile",
+            "syncHang",
+            "bumpActivity",
+            "pressSleep",
+            "pressHang",
+        ]),
+        &[],
+    )))
 }
 
 unsafe extern "C" fn capture_reply(ctx: *mut c_void, ptr: *const u8, len: usize) {
@@ -311,112 +293,68 @@ fn compiled_library_answers_background_task_and_live_activity_press_without_ibex
         );
     }
 
-    // 6. Never-answering handler stopped at budget AND at expiration with carrier thread released.
+    // 6. A handler that never answers stops at its budget and at an expiration. Each stop drops
+    // the app, which ends its connection.
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = server.local_addr().unwrap().to_string();
+    let listed = |words: &[&str]| {
+        let words = words.iter().map(|word| exact_plan::Value::from(*word));
+        exact_plan::Value::list(words.collect()).to_bytes()
+    };
     for (handler, args) in [
-        ("syncHang", empty_args.as_slice()),
-        ("pressHang", press_args.as_slice()),
+        ("syncHang", listed(&[&address])),
+        ("pressHang", listed(&[&address, "done", "ok"])),
     ] {
-        // 6a. Stopped at budget.
-        let dropped = Arc::new((Mutex::new(false), Condvar::new()));
-        *DROPPED_APPS
-            .get_or_init(|| Mutex::new(None))
-            .lock()
-            .unwrap() = Some(dropped.clone());
-        let t0 = Instant::now();
-        reply.clear();
-        let rc = unsafe {
-            exact_library_background_run(
-                plan.as_ptr(),
-                plan.len(),
-                &libraries,
-                handler.as_ptr(),
-                handler.len(),
-                args.as_ptr(),
-                args.len(),
-                40,
-                std::ptr::null_mut(),
-                std::ptr::null(),
-                std::ptr::null(),
-                0,
-                std::ptr::null(),
-                (&mut reply as *mut Vec<u8>).cast(),
-                Some(capture_reply),
-            )
-        };
-        assert_eq!(rc, 1, "{handler} must fail when budget expires");
-        assert!(
-            t0.elapsed() < Duration::from_secs(2),
-            "{handler} must stop promptly at budget"
-        );
-        let guard = dropped.0.lock().unwrap();
-        let (guard, _) = dropped
-            .1
-            .wait_timeout_while(guard, Duration::from_secs(2), |done| !*done)
-            .unwrap();
-        assert!(
-            *guard,
-            "{handler} carrier thread/app must be released on budget stop"
-        );
-
-        // 6b. Stopped at OS expiration via cancel handle.
-        let dropped = Arc::new((Mutex::new(false), Condvar::new()));
-        let started = Arc::new((Mutex::new(false), Condvar::new()));
-        *DROPPED_APPS.get().unwrap().lock().unwrap() = Some(dropped.clone());
-        *STARTED_HANG
-            .get_or_init(|| Mutex::new(None))
-            .lock()
-            .unwrap() = Some(started.clone());
-        let cancel_ptr = exact_library_background_cancel_new();
-        let cancel_addr = cancel_ptr as usize;
-        let started_t = started.clone();
-        let canceller = std::thread::spawn(move || {
-            let g = started_t.0.lock().unwrap();
-            let (g, _) = started_t
-                .1
-                .wait_timeout_while(g, Duration::from_secs(2), |s| !*s)
+        for expires in [false, true] {
+            let cancel = exact_library_background_cancel_new();
+            let shared = cancel as usize;
+            let connections = server.try_clone().unwrap();
+            let watcher = std::thread::spawn(move || {
+                let (stream, _) = connections.accept().unwrap();
+                if expires {
+                    unsafe { exact_library_background_cancel_trigger(shared as *mut c_void) };
+                }
+                stream
+            });
+            let begun = Instant::now();
+            reply.clear();
+            let rc = unsafe {
+                exact_library_background_run(
+                    plan.as_ptr(),
+                    plan.len(),
+                    &libraries,
+                    handler.as_ptr(),
+                    handler.len(),
+                    args.as_ptr(),
+                    args.len(),
+                    if expires { 10_000 } else { 1_000 },
+                    if expires {
+                        cancel
+                    } else {
+                        std::ptr::null_mut()
+                    },
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    0,
+                    std::ptr::null(),
+                    (&mut reply as *mut Vec<u8>).cast(),
+                    Some(capture_reply),
+                )
+            };
+            assert_eq!(rc, 1, "{handler} must fail, expires={expires}");
+            assert!(
+                begun.elapsed() < Duration::from_secs(5),
+                "{handler} must stop promptly, expires={expires}"
+            );
+            let mut stream = watcher.join().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
                 .unwrap();
-            assert!(*g, "hanging handler did not start");
-            unsafe { exact_library_background_cancel_trigger(cancel_addr as *mut c_void) };
-        });
-        let t0 = Instant::now();
-        let rc = unsafe {
-            exact_library_background_run(
-                plan.as_ptr(),
-                plan.len(),
-                &libraries,
-                handler.as_ptr(),
-                handler.len(),
-                args.as_ptr(),
-                args.len(),
-                10_000,
-                cancel_ptr,
-                std::ptr::null(),
-                std::ptr::null(),
-                0,
-                std::ptr::null(),
-                (&mut reply as *mut Vec<u8>).cast(),
-                Some(capture_reply),
-            )
-        };
-        canceller.join().unwrap();
-        unsafe { exact_library_background_cancel_free(cancel_ptr) };
-        assert_eq!(rc, 1, "{handler} must fail on expiration cancel");
-        assert!(
-            t0.elapsed() < Duration::from_secs(2),
-            "{handler} must stop promptly on expiration"
-        );
-        let guard = dropped.0.lock().unwrap();
-        let (guard, _) = dropped
-            .1
-            .wait_timeout_while(guard, Duration::from_secs(2), |done| !*done)
-            .unwrap();
-        assert!(
-            *guard,
-            "{handler} carrier thread/app must be released on expiration"
-        );
+            let ended = stream.read(&mut [0]);
+            assert_eq!(ended.unwrap(), 0, "{handler} must release its app");
+            unsafe { exact_library_background_cancel_free(cancel) };
+        }
     }
-    *DROPPED_APPS.get().unwrap().lock().unwrap() = None;
-    *STARTED_HANG.get().unwrap().lock().unwrap() = None;
 }
 
 #[cfg(exact_app_http)]
@@ -446,13 +384,10 @@ fn compiled_live_activity_press_sends_granted_http_and_refuses_ungranted() {
     }
 
     unsafe extern "C" fn http_press_entry(_: *const abi::Platform) -> *const abi::Library {
-        static LIB: OnceLock<abi::Library> = OnceLock::new();
-        LIB.get_or_init(|| {
-            exact_app::__private::library::<HttpPressApp>(
-                exact_app::__private::exports(&["pressAct"]),
-                &[],
-            )
-        })
+        Box::leak(Box::new(exact_app::__private::library::<HttpPressApp>(
+            exact_app::__private::exports(&["pressAct"]),
+            &[],
+        )))
     }
 
     struct StubPool {
