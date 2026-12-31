@@ -608,13 +608,22 @@ pub(super) fn link(
         if let Some(origin) = &origin {
             origin.check_view(text_styles, scroll || reports)?;
         }
-        let clock = enabled(selection::clock);
+        let saves = simulator_dev
+            && matches!(action, BuildAction::LinkInteractive(_))
+            && own.is_core()
+            && !canvas
+            && !multiple_scenes
+            && !hooks.shaders
+            && origin.is_none()
+            && own.config.queries.is_none()
+            && !own.config.uniform;
+        let clock = saves || enabled(selection::clock);
         // Collection openers and wake handlers already lend a live clock.
         let elapsed_only =
             origin.is_none() && !clock && exact_engine_origin::reads_elapsed_clock(&plan);
         selected_inputs = if canvas {
             None
-        } else if reloadable {
+        } else if reloadable || saves {
             Some(CapturedInputs::CLOCK_SHOWN)
         } else {
             captured_inputs::CapturedInputs::for_plan(
@@ -1191,9 +1200,14 @@ pub(super) fn link(
         );
         push_answers::link(&manifest, &identifier, &mut registry, &mut sources)?;
         sources.applier_sources(&hooks, app == "notes");
-        if own.phone {
+        own.config.uikit.simulator_saves = saves && !worker_engine && piece == "inputs";
+        if own.phone || own.config.uikit.simulator_saves {
             reject_if!(worker_engine || piece != "inputs" => "Phone saves require the direct clock and shown-input session.");
-            sources.swift(true, "phone/PhoneSaves");
+            sources.swift(true, "phone/SessionSaves");
+            sources.swift(
+                true,
+                swift(own.phone, "phone/PhoneSaves", "phone/SimulatorSaves"),
+            );
             header += "bool exact_phone_save(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n";
         }
         if hooks.checks_script() {
@@ -1393,7 +1407,11 @@ pub(super) fn link(
         swift_hooks::SwiftHooks::without_a_plan(typography, native_hints, is_resident)
     };
     publication::add_launch_sources(&mut sources, &out, options, launch_marks, audit_launch)?;
-    let keeps = simulator_dev && matches!(action, BuildAction::LinkPath { core: true, .. });
+    let keeps = simulator_dev
+        && matches!(
+            action,
+            BuildAction::LinkPath { core: true, .. } | BuildAction::LinkInteractive(_)
+        );
     let drawing = (&app_worlds, &given);
     let target = (!compile_only).then(|| catalogue::target(simulator));
     let keep_world = keeps && own.packages.selected();

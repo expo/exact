@@ -685,13 +685,18 @@ fn an_app_linked_whole_keeps_its_executable_until_an_input_changes() {
             .any(|part| part == text.as_bytes())
     };
     let first = uuid();
+    let original = runner.launched_pid.unwrap();
 
     edit("app.contract", ": read`", ": read now`");
     runner.reload(None).unwrap();
     assert!(holds("hello.plan", "read now"));
+    assert_eq!(runner.launched_pid, Some(original));
+    assert!(pid_alive(original));
+    assert!(ios::current_url(runner.listener.as_ref().unwrap().path()).is_some());
     edit("app.ts", "first", "second");
     runner.reload(None).unwrap();
     assert!(holds("app.ibc", "second"));
+    assert_ne!(runner.launched_pid, Some(original));
     assert_eq!(uuid(), first);
     // The app is not built from every file in its folder.
     let shown = runner.launched_pid.unwrap();

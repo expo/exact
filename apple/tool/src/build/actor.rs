@@ -28,12 +28,12 @@ pub fn link_interactive(app: &Path, out: &Path) -> super::Result<Product> {
     if !out.exists() {
         crate::first_build();
     }
-    let action = BuildAction::LinkPath {
-        core: true,
-        out: Some(out),
-    };
+    let action = BuildAction::LinkInteractive(out);
     Options::development(true).link_standalone("actor", &app.join("app.contract"), action)
 }
+
+/// A fresh token accompanies each executable linked for Simulator saves.
+pub const EDIT_LINK: &str = "ExactEditLink";
 
 pub fn has_widget_bundle(manifest: &contract::Manifest) -> bool {
     [
