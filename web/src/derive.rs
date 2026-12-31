@@ -223,12 +223,17 @@ impl InputBody {
         #[cfg(test)]
         crate::census::record_visit(&plan.facts.publication_work.input_body_decodes);
         let ops: Vec<_> = instructions(plan.code(code)).map(Result::unwrap).collect();
-        let mut callback_end = 0;
+        let mut ends = Vec::new();
         let mut conditional = false;
         let mut reads = vec![];
         for (at, i) in ops.iter().enumerate() {
             use Opcode::*;
-            let callback = inside_callback(i, &mut callback_end);
+            while ends.last().is_some_and(|&end| i.pc >= end) {
+                ends.pop();
+            }
+            if matches!(i.op, Map | Filter) {
+                ends.push(i.args[0] as usize);
+            }
             conditional |= matches!(i.op, JumpIfFalse | JumpIfNone);
             let collection = matches!(i.op, LoadSlot | LoadDerive | LoadItem | LoadBound);
             if !collection && i.op != LoadIndex && !crate::active::reads_request_state(i.op) {
@@ -239,7 +244,8 @@ impl InputBody {
                 plan,
                 &ops[at + 1..],
                 if nav { "nav".into() } else { String::new() },
-                !callback && collection,
+                collection,
+                ends.last().copied().unwrap_or(usize::MAX),
             );
             reads.push((i.op, i.args[0], projection));
         }
@@ -462,15 +468,6 @@ fn check_read(plan: &Plan, id: u32) -> bool {
             && lower_scalar().map_or(true, |lowered| !lowered.value.finite_by_construction())
 }
 
-// A call just past a callback reads the resulting list, even when the
-// callback ends with a slot read. Nested callbacks end no later than their parent.
-pub(crate) fn inside_callback(i: &Instruction, end: &mut usize) -> bool {
-    if matches!(i.op, Opcode::Map | Opcode::Filter) {
-        *end = (*end).max(i.args[0] as usize);
-    }
-    i.pc < *end
-}
-
 // A direct length comparison with zero observes only whether the list is empty.
 // Consume only the count and an optional zero. Neither reads another input.
 pub(crate) fn count_input(
@@ -505,9 +502,17 @@ pub(crate) fn count_field(presence: bool) -> &'static str {
 // A direct projection carries exactly the value read. A row index is a nonnegative
 // integer. A root slot can hold a negative or fractional index, so use the
 // same lookup as the expression. The slot remains an input in its own right.
-fn projected(plan: &Plan, ops: &[Instruction], mut value: String, collection: bool) -> Projection {
+fn projected(
+    plan: &Plan,
+    ops: &[Instruction],
+    mut value: String,
+    collection: bool,
+    end: usize,
+) -> Projection {
     let calls = |i: &Instruction, f: Stdlib| i.op == Opcode::Call && i.args[0] == f as u64;
-    let mut reads = ops.iter().copied().peekable();
+    // The next call or index at the boundary consumes the mapped list,
+    // not the final read inside its callback.
+    let mut reads = ops.iter().take_while(|i| i.pc < end).copied().peekable();
     if value == "nav" && reads.next_if(|i| calls(i, Stdlib::Top)).is_some() {
         value = "routeTop()".into();
     }

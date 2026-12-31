@@ -642,7 +642,11 @@ fn version_inputs(
             .peekable();
         let mut callback_end = 0;
         while let Some(i) = ops.next() {
-            let callback = crate::derive::inside_callback(&i, &mut callback_end);
+            // A trailing load in a callback can precede a count of its result.
+            if matches!(i.op, Opcode::Map | Opcode::Filter) {
+                callback_end = callback_end.max(i.args[0] as usize);
+            }
+            let callback = i.pc < callback_end;
             let id = i.args[0] as u32;
             let count = if kind != Version::Resource
                 && !callback
