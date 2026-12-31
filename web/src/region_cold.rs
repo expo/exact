@@ -80,10 +80,10 @@ impl Map {
         (!integrity.is_empty()).then(|| Self::new(integrity, None))
     }
 
-    pub(super) fn new(integrity: impl serde::Serialize, url_module: Option<&str>) -> Self {
+    pub(super) fn new(integrity: impl serde::Serialize, alias: Option<(&str, &str)>) -> Self {
         let mut imports = serde_json::json!({"regions/": "/regions/"});
-        if let Some(module) = url_module {
-            imports["regions/url"] = format!("/{module}").into();
+        if let Some((name, module)) = alias {
+            imports[name] = format!("/{module}").into();
         }
         let map = serde_json::json!({"imports": imports, "integrity": integrity}).to_string();
         let map = crate::sanitize::escape_inline_script(&map);
@@ -276,7 +276,7 @@ pub(super) fn capture(plan: &Plan) -> Result<String, String> {
     }
     let kinds = scroll_kinds(plan);
     let places = crate::route_scroll::places(plan);
-    let (nodes, inert) = crate::route_scroll::capture_nodes(
+    let (nodes, inert, _) = crate::route_scroll::capture_nodes(
         plan,
         &kinds,
         Some("r.inert||r.hidden?[]:r.querySelectorAll(regionScrollers)"),

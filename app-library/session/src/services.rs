@@ -46,7 +46,13 @@ pub trait BackgroundBackend: Send {
     fn close_opening(&mut self, opening: u64);
 }
 
-/// Composes an HTTP [`Services`] core with any subset of Step 5a capability backends.
+/// WebSocket backend (`SocketsBackend` on native hosts or test server in `exact test`).
+pub trait SocketBackend: Send {
+    fn handle(&mut self, op: ServiceOp);
+    fn close_opening(&mut self, opening: u64);
+}
+
+/// Composes an HTTP [`Services`] core with any subset of Step 5 capability backends.
 pub struct ServiceBundle<H> {
     http: H,
     replies: Replies,
@@ -55,6 +61,7 @@ pub struct ServiceBundle<H> {
     secrets: Option<Box<dyn SecretBackend>>,
     files: Option<Box<dyn FileBackend>>,
     background: Option<Box<dyn BackgroundBackend>>,
+    sockets: Option<Box<dyn SocketBackend>>,
 }
 
 impl<H: Services> ServiceBundle<H> {
@@ -67,6 +74,7 @@ impl<H: Services> ServiceBundle<H> {
             secrets: None,
             files: None,
             background: None,
+            sockets: None,
         }
     }
 
@@ -92,6 +100,11 @@ impl<H: Services> ServiceBundle<H> {
 
     pub fn with_background(mut self, backend: impl BackgroundBackend + 'static) -> Self {
         self.background = Some(Box::new(backend));
+        self
+    }
+
+    pub fn with_sockets(mut self, backend: impl SocketBackend + 'static) -> Self {
+        self.sockets = Some(Box::new(backend));
         self
     }
 }
@@ -129,6 +142,9 @@ impl<H: Services> Services for ServiceBundle<H> {
             b.close_opening(opening);
         }
         if let Some(b) = &mut self.background {
+            b.close_opening(opening);
+        }
+        if let Some(b) = &mut self.sockets {
             b.close_opening(opening);
         }
     }
@@ -200,6 +216,27 @@ impl<H: Services> Services for ServiceBundle<H> {
                         &self.replies,
                         ServiceOp::Bg { token, req },
                         "this host has no background scheduler configured",
+                    );
+                }
+            }
+            op @ (ServiceOp::HttpOpen { .. }
+            | ServiceOp::HttpRead { .. }
+            | ServiceOp::HttpBodyChunk { .. }
+            | ServiceOp::HttpCancel { .. }
+            | ServiceOp::Transfer { .. }) => {
+                self.http.service(op);
+            }
+            op @ (ServiceOp::WsConnect { .. }
+            | ServiceOp::WsSend { .. }
+            | ServiceOp::WsRead { .. }
+            | ServiceOp::WsClose { .. }) => {
+                if let Some(b) = &mut self.sockets {
+                    b.handle(op);
+                } else {
+                    refuse_unsupported_service(
+                        &self.replies,
+                        op,
+                        "Add a net.websocket line for this address to grants in app.json",
                     );
                 }
             }

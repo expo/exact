@@ -171,6 +171,7 @@ final class SessionView: SessionViewBase {
   deinit { teardownForTermination() }
 
   private func retirePointerAndSheets() {
+    retireMacUnload(self)
     windowPage.stop()
     stopMacURLQueries(self)
     viewport.stop()
