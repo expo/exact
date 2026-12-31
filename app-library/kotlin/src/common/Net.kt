@@ -547,71 +547,57 @@ object Http {
         private val url: String,
         private val path: String,
         private val headers: List<Header> = emptyList(),
-        private val allowsExpensive: Boolean = true,
-        private val allowsConstrained: Boolean = true,
-        private val requiresCharging: Boolean = false,
-        private val requiresUnmetered: Boolean = false,
+        private val userInitiatedTitle: String? = null,
+        private val userInitiatedBody: String? = null,
     ) {
+        fun id(transferId: String): TransferBuilder = TransferBuilder(
+            direction, transferId, method, url, path, headers, userInitiatedTitle, userInitiatedBody,
+        )
+
+        fun method(name: String): TransferBuilder = TransferBuilder(
+            direction, id, name, url, path, headers, userInitiatedTitle, userInitiatedBody,
+        )
+
         fun header(name: String, value: String): TransferBuilder = TransferBuilder(
             direction, id, method, url, path, headers + Header(name, value),
-            allowsExpensive, allowsConstrained, requiresCharging, requiresUnmetered,
+            userInitiatedTitle, userInitiatedBody,
         )
 
         fun bearer(token: String): TransferBuilder = header("Authorization", "Bearer $token")
 
-        fun allowsExpensive(value: Boolean): TransferBuilder = TransferBuilder(
-            direction, id, method, url, path, headers,
-            value, allowsConstrained, requiresCharging, requiresUnmetered,
-        )
-
-        fun allowsConstrained(value: Boolean): TransferBuilder = TransferBuilder(
-            direction, id, method, url, path, headers,
-            allowsExpensive, value, requiresCharging, requiresUnmetered,
-        )
-
-        fun requiresCharging(value: Boolean): TransferBuilder = TransferBuilder(
-            direction, id, method, url, path, headers,
-            allowsExpensive, allowsConstrained, value, requiresUnmetered,
-        )
-
-        fun requiresUnmetered(value: Boolean): TransferBuilder = TransferBuilder(
-            direction, id, method, url, path, headers,
-            allowsExpensive, allowsConstrained, requiresCharging, value,
+        fun userInitiated(title: String, body: String? = null): TransferBuilder = TransferBuilder(
+            direction, id, method, url, path, headers, title, body,
         )
 
         suspend fun start(): TransferInfo {
             val ctx = currentCallContextAnyThread()
             val encodedHeaders = encodeExactHeaders(headers)
-            val action: Int
-            val extra: Value
-            if (direction == TransferDirection.DOWNLOAD) {
-                action = Abi.TRANSFER_START_DOWNLOAD
-                extra = Value.List(
-                    listOf(
-                        Value.Text(url),
-                        encodedHeaders,
-                        Value.Text(path),
-                        Value.Bool(allowsExpensive),
-                        Value.Bool(allowsConstrained),
-                        Value.Bool(requiresCharging),
-                        Value.Bool(requiresUnmetered),
+            val action = if (direction == TransferDirection.DOWNLOAD) {
+                Abi.TRANSFER_START_DOWNLOAD
+            } else {
+                Abi.TRANSFER_START_UPLOAD
+            }
+            val notif: Value = if (userInitiatedTitle != null) {
+                Value.some(
+                    Value.List(
+                        listOf(
+                            Value.Text(userInitiatedTitle),
+                            userInitiatedBody?.let { Value.some(Value.Text(it)) } ?: Value.none,
+                        )
                     )
                 )
             } else {
-                action = Abi.TRANSFER_START_UPLOAD
-                extra = Value.List(
-                    listOf(
-                        Value.Text(method),
-                        Value.Text(url),
-                        encodedHeaders,
-                        Value.Text(path),
-                        Value.Bool(allowsExpensive),
-                        Value.Bool(allowsConstrained),
-                        Value.Bool(requiresCharging),
-                        Value.Bool(requiresUnmetered),
-                    )
-                )
+                Value.none
             }
+            val extra = Value.List(
+                listOf(
+                    Value.Text(method),
+                    Value.Text(url),
+                    encodedHeaders,
+                    Value.Text(path),
+                    notif,
+                )
+            )
             val raw = ctx.runtime.net.transferOp(ctx.callId, action, id, extra)
             return TransferInfo.fromWire(raw)
         }
@@ -640,8 +626,14 @@ object Http {
         }
     }
 
+    fun backgroundDownload(url: String, toPath: String): TransferBuilder =
+        TransferBuilder(TransferDirection.DOWNLOAD, "", "GET", url, toPath)
+
     fun backgroundDownload(id: String, url: String, toPath: String): TransferBuilder =
         TransferBuilder(TransferDirection.DOWNLOAD, id, "GET", url, toPath)
+
+    fun backgroundUpload(url: String, fromPath: String, method: String = "PUT"): TransferBuilder =
+        TransferBuilder(TransferDirection.UPLOAD, "", method, url, fromPath)
 
     fun backgroundUpload(
         id: String,
@@ -666,14 +658,16 @@ object Http {
         return opt.value?.let { TransferInfo.fromWire(it) }
     }
 
-    suspend fun cancelBackgroundTransfer(id: String) {
+    suspend fun cancelBackgroundTransfer(id: String): Boolean {
         val ctx = currentCallContextAnyThread()
-        ctx.runtime.net.transferOp(ctx.callId, Abi.TRANSFER_CANCEL, id, Value.Unit)
+        val raw = ctx.runtime.net.transferOp(ctx.callId, Abi.TRANSFER_CANCEL, id, Value.Unit)
+        return raw.bool ?: throw ExactError.code("E_PROTOCOL", "invalid background transfer cancel reply")
     }
 
-    suspend fun forgetBackgroundTransfer(id: String) {
+    suspend fun forgetBackgroundTransfer(id: String): Boolean {
         val ctx = currentCallContextAnyThread()
-        ctx.runtime.net.transferOp(ctx.callId, Abi.TRANSFER_FORGET, id, Value.Unit)
+        val raw = ctx.runtime.net.transferOp(ctx.callId, Abi.TRANSFER_FORGET, id, Value.Unit)
+        return raw.bool ?: throw ExactError.code("E_PROTOCOL", "invalid background transfer forget reply")
     }
 
     suspend fun transferEvents(): TransferEvents {

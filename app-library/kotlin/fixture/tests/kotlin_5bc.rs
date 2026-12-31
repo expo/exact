@@ -284,6 +284,16 @@ fn kotlin_5b_websocket_http_stream_upload_file_and_transfer() {
     };
     assert_eq!(req.action, abi::transfer_action::START_DOWNLOAD);
     assert_eq!(req.transfer_id, "t-1");
+    assert_eq!(
+        Value::from_bytes(&req.extra).unwrap(),
+        Value::list(vec![
+            Value::str("GET"),
+            Value::str("https://api.test/f"),
+            Value::list(vec![]),
+            Value::str("f.bin"),
+            Value::Option(None),
+        ])
+    );
     let info_val = Value::list(vec![
         Value::str("t-1"),
         Value::str("download"),
