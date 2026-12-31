@@ -572,8 +572,6 @@ struct ChromeBarItemsMain {
     archive.menu = nil
     archive.isEnabled = false
     UIView.performWithoutAnimation { search.isActive = false }
-    window.isHidden = true
-    window.rootViewController = nil
     navigation.searchController = nil
     if #available(iOS 17, *) {
       nav.traitOverrides.remove(UITraitPreferredContentSizeCategory.self)
@@ -601,6 +599,9 @@ struct ChromeBarItemsMain {
     check(
       navigation.pinnedTrailingGroup == nil && navigation.additionalOverflowItems == nil,
       "retired commands still occupy the navigation bar")
+    checkCenter(session, snap, navigation)
+    window.isHidden = true
+    window.rootViewController = nil
     let module = UIDeferredMenuElement.uncached { $0([]) }
     navigation.additionalOverflowItems = module
     snap.chromeItems[22]?.flags = 1
