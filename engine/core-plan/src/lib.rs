@@ -980,6 +980,7 @@ impl Links {
                     key,
                     "command.setSelectionRange"
                         | "command.setRangeText"
+                        | "command.format"
                         | "handlers.event.compositionstart"
                 )
             {

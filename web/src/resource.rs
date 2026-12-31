@@ -962,7 +962,7 @@ impl<'a> NodeContext<'a> {
                 }
                 let transactional = census.development || transactional(plan);
                 let focus = matches!(h.event, EventKind::Focusin | EventKind::Focusout);
-                if let Some(test) = plan.within_test(&h) {
+                if let Some(test) = read.filter(|_| focus && plan.shared_focus_path()) {
                     within = format!(",within:{test}");
                 }
                 let stop = if focus && plan.focus_paths().contains(&id) {
@@ -1003,14 +1003,13 @@ impl<'a> NodeContext<'a> {
             }
             press = crate::modules::handler(plan, &h, event, press)?;
             if node.handlers.len > 1 {
-                let field = events::node_field(plan, node_id, h.event);
-                handlers.push(census.listener(
-                    plan,
-                    scope.flat && shape.is_none(),
-                    &press,
-                    &field,
-                    std::mem::take(&mut within),
-                ));
+                let mut event = events::node_event(plan, node_id, h.event);
+                let shares = shape.is_none() && !census.data_regions;
+                if scope.flat && shares && crate::shapes::shares_literals(plan) {
+                    event = census.view_functions.literal(&event);
+                }
+                let focus = std::mem::take(&mut within);
+                handlers.push(format!("{{press:{press},event:{event}{focus}}}"));
             }
             let key = format!("handler {}", id.0);
             if !census.drops(&key) {
@@ -1185,7 +1184,7 @@ impl<'a> NodeContext<'a> {
                             && (!(census.development || transactional(plan))
                                 || crate::modules::is_file_input(plan, id, &node)))
                 })
-                .map(|kind| events::node_field(plan, node_id, kind))
+                .map(|kind| format!(",event:{}", events::node_event(plan, node_id, kind)))
                 .unwrap_or_default();
             let own_site = level.is_none()
                 && shell_children.is_none()

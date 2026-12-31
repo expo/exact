@@ -35,7 +35,6 @@ pub(crate) struct ViewFunctions {
     bodies: Vec<String>,
     interned: HashMap<(String, String), String>,
     action_uses: Option<HashMap<exact_plan::Code, usize>>,
-    listener_uses: Option<Box<HashMap<String, usize>>>,
     retained: bool,
     literals: bool,
 }
@@ -65,57 +64,7 @@ pub(crate) fn shared_constants<'a>(
     (declarations, names)
 }
 
-impl Census {
-    pub(crate) fn listener(
-        &mut self,
-        plan: &Plan,
-        flat: bool,
-        press: &str,
-        field: &str,
-        within: String,
-    ) -> String {
-        if flat
-            && plan.facts.release_single_session
-            && !plan.facts.tx_split
-            && !self.data_regions
-            && within.is_empty()
-            && self.view_functions.repeats_listener(plan, field)
-        {
-            // Only the event metadata repeats. Each callback closes over its own row.
-            let make = self
-                .view_functions
-                .declare("press", &format!("return {{press{field}}}"));
-            format!("{make}({press})")
-        } else {
-            format!("{{press:{press}{field}{within}}}")
-        }
-    }
-}
-
 impl ViewFunctions {
-    fn repeats_listener(&mut self, plan: &Plan, field: &str) -> bool {
-        let counts = self.listener_uses.get_or_insert_with(|| {
-            let mut counts = HashMap::new();
-            for (site, node) in plan.view_nodes().filter(|(_, node)| node.handlers.len > 1) {
-                for h in node.handlers.iter().map(|id| plan.handler(id)) {
-                    let event = h.event;
-                    // A later node can still need its own refusal. A listener that
-                    // carries a `within` test keeps its own record.
-                    if crate::events::admit_for(event, true).is_err()
-                        || plan.within_test(&h).is_some()
-                    {
-                        continue;
-                    }
-                    let field = crate::events::node_field(plan, NodesId(site as u32), event);
-                    *counts.entry(field).or_default() += 1;
-                }
-            }
-            Box::new(counts)
-        });
-        // Three short records can still cost less than a function and its calls.
-        counts.get(field).copied().unwrap_or(0) >= 4
-    }
-
     // Quoted JS strings escape NUL, so only a marked argument can delimit a literal.
     pub fn literal(&mut self, value: &str) -> String {
         self.literals = true;
@@ -241,7 +190,9 @@ impl ViewFunctions {
         }
         let names = action_names(plan, scope, action);
         let required: Vec<_> = names.iter().map(String::as_str).collect();
-        let (params, args, body) = crate::chunk_api::action_call(&body, &required, large)?;
+        let share = shares_literals(plan);
+        let (params, args, body) =
+            crate::chunk_api::action_call(&body, &required, large, share.then_some(self))?;
         Ok(format!("{}({args});", self.declare(&params, &body)))
     }
 
@@ -306,6 +257,11 @@ impl ViewFunctions {
     pub fn take(&mut self) -> String {
         std::mem::take(self).bodies.concat()
     }
+}
+
+/// Whether a release page can keep repeated literals beside its view functions.
+pub(crate) fn shares_literals(plan: &Plan) -> bool {
+    plan.facts.release_single_session && !plan.facts.tx_split
 }
 
 /// The lexical inputs an action would lose if moved out of the view.

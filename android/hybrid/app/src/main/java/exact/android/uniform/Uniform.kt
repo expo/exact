@@ -57,6 +57,7 @@ internal object UniformNative {
     @JvmStatic external fun open(cache: String): Long
     @JvmStatic external fun close(view: Long)
     @JvmStatic external fun end(view: Long, top: Int)
+    @JvmStatic external fun colours(view: Long, palette: IntArray)
     @JvmStatic external fun drawings(view: Long, catalogue: ByteArray)
     @JvmStatic external fun picture(view: Long, source: String, bitmap: Bitmap)
     @JvmStatic external fun forget(view: Long, source: String)
@@ -197,6 +198,8 @@ private class Shown {
 internal class UniformPage {
     @Volatile private var view = 0L
     private var opened = false
+    /** The palette that the renderer has. */
+    private var coloured: IntArray? = null
     /** The tiles that are shown or can be shown again, by their textures. */
     private val tiles = HashMap<Int, Bitmap>()
     /** What the last refresh shows of the page for 0 and of each dialog or sheet, and of the boxes that move in it. */
@@ -316,6 +319,9 @@ internal class UniformPage {
             val drawings = runCatching { host.context.assets.open("vectors.bin").use { it.readBytes() } }
             drawings.getOrNull()?.let { UniformNative.drawings(view, it) }
         }
+        val palette: IntArray? = host.themeState.roles
+        if (palette != null && palette !== coloured) UniformNative.colours(view, palette)
+        coloured = palette
         val fonts = scene.tier2.renderer
         giveFonts(fonts)
         // A picture of what is zoomed is asked for as it is drawn.

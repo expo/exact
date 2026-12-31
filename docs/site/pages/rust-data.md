@@ -156,12 +156,13 @@ An app that needs the window's commands opens in a third presenter. It needs the
 cargo install --locked --profile linux --path host/linux --features query-clock,commands,tray,web-links --bin exact-linux-query-commands
 ```
 
-The same presenter lets the app make requests and move its boxes. Add the features that it needs:
+The same presenter can make requests, move boxes and accept files. Add the features your app needs.
 
 | Feature | What the app can do |
 | --- | --- |
 | `reads` | Load a [`source`](contract.md#resources-and-mutations) with `GET`, and show pictures from the web |
 | `sends` | The same, and send with `POST` and `PATCH` |
+| `transfers` | Accept external files with `dropAccept="files"` and `drop=`. Use a `DragEvent` handler and read `e.files`. Omit drag sources and motion. |
 | `query-motion` | Use [transitions, animations and transforms](motion.md), and [gestures](interactions.md#gestures-and-pointer-events) |
 
 ```sh
@@ -314,7 +315,9 @@ On iOS, macOS, Android and Windows, a resource or mutation can also call [a loca
     page = page + 1
 ```
 
-On Linux, an app can also have local modules or `copyText` beside its live queries. It then has no `app.ts`, collection or reminders. Its data crate can [keep a secret](#keep-a-secret) and [use files](#read-and-write-files) as in an app without a module.
+On Linux, live queries can run alongside local modules, the clipboard or local reminders. Leave out `app.ts` and collections. The window supplies `exactTime()` and the data crate can [keep a secret](#keep-a-secret) and [use files](#read-and-write-files).
+
+To show a picture from a query, bind the returned string to `image`. For example, grant the data crate `fs.read app:/data/icons` to return `app:/data/icons/build.png`. Local pictures need no network source. A computed web address still needs a declared fetch from that origin.
 
 A module on Linux saves its files in `app:/data/modules/<name>`. With these methods in the data source, `resource report = report() as shape string` shows the `report.txt` that `local/meter` saved in its `data_dir()`:
 

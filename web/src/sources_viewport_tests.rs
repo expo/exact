@@ -235,3 +235,38 @@ component App:
     assert!(page.contains("enabled:false,pending:false"));
     assert!(!page.contains("gate:()=>true"));
 }
+
+#[test]
+fn removing_an_unread_source_keeps_calls_in_a_renumbered_action() {
+    let source = r#"routes nav:
+  home "/"
+    item "/items/:id"
+  notfound render=build
+
+type Window = { width: number }
+source load() -> string:
+  url "https://catalog.example/key"
+fn address(id: string) -> string = path("item", id)
+
+component App:
+  resource viewport = exactViewport() as shape Window
+  resource key = load() as shape string
+  state links: string[] = []
+  action open:
+    links = [address(key), address(key + "a"), address(key + "b")]
+  view:
+    column:
+      button "Show links" press=open
+      text links.join(" ")
+"#;
+    let html = crate::expr_tests::build(source).unwrap();
+    assert_eq!(html.matches("PathParameter:").count(), 1);
+    assert_eq!(
+        html,
+        crate::expr_tests::build(&source.replace(
+            "  resource viewport = exactViewport() as shape Window\n",
+            ""
+        ))
+        .unwrap()
+    );
+}

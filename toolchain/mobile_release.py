@@ -108,10 +108,25 @@ def inventory(root, source=False):
     return result
 
 
-def source_id(app):
+def source_files(app):
     files = inventory(app, source=True)
     check("app.contract" in files and "app.json" in files, "missing app.contract or app.json")
-    return digest(encode(files))
+    return files
+
+
+def source_id(app):
+    return digest(encode(source_files(app)))
+
+
+def check_unchanged(app, before):
+    # Approval compares the whole folder, and app code can read any file in it.
+    after = source_files(app)
+    names = [f"{'changed' if name in before and name in after else 'added' if name in after else 'removed'} {name}"
+             for name in sorted({*before, *after}) if before.get(name) != after.get(name)]
+    if len(names) > 10:
+        names[10:] = [f"{len(names) - 10} more"]
+    check(not names, f"app changed during build: {', '.join(names)}. "
+          "Every file in the app folder counts. Do not write there during a build.")
 
 
 def identity(app, platform):

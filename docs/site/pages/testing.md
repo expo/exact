@@ -984,7 +984,7 @@ If a step names a test ID that no element on screen has, the message says why. I
 
 Add `--json` for each test's file, inputs, failures, injected replies and checkpoint. The [command reference](../../@main/cli/REFERENCE.md#test) has the full result schema.
 
-On Windows, run `exact test windows` in the app folder to open a real window on a private desktop. Each test starts with fresh app storage. Install the [Windows build tools](platforms/windows.md) and the matching Windows host source. Exact builds a test program for the app.
+On Windows, run `exact test windows` in the app folder. Each test without `on` or with `windows` in its list opens a real window on a private desktop. Each test starts with fresh app storage. Install the [Windows build tools](platforms/windows.md#install-the-tools) and the matching Windows host source. Exact builds a test program for the app.
 
 Use a plain `tap` to press the center of a visible element by `testId`, including a Rust canvas. Check the text the window presented after the tap. For example, in the meter app, run this test.
 
@@ -1034,7 +1034,7 @@ The [offsets, sizes and `within N`](../../@main/contract/reference/docs/contract
 
 Windows gives no picture of an `iframe` on the private desktop, nor of an app with the uniform renderer. A crop over one makes the test `unknown`, as does a crop over a password field.
 
-The Windows driver supports these steps. It reports other steps as `unknown` before opening the window. Use `exact test --target windows` to exercise Windows branches without opening a window.
+The Windows driver supports these steps. It reports a test for other hosts or a test with an unsupported step as `unknown` before opening the window. Use `exact test --target windows` to exercise Windows branches without opening a window.
 
 ### Run the tests as another platform
 

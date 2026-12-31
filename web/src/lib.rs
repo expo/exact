@@ -983,6 +983,9 @@ fn prepare_inner(
         && !(options.development || census.split_regions || tx_split || census.edit_only)
         && matches!(cold_entries, ColdEntries::Automatic)
         && regions::data_split::admitted(&plan, &routes, map);
+    if cache_session && !census.data_regions && census.modules.app_sources {
+        census.shell_entry = census.modules.loaders.get("app").cloned();
+    }
     let publishes = standalone && !options.development && !census.edit_only;
     let release = publishes && !client_shell;
     // A required route waives the weight only where nothing splits, so no app changes splitter.
@@ -1139,7 +1142,7 @@ fn prepare_inner(
         cache.clear_entries();
     }
     if cache_session && census.shell_codec.is_none() {
-        output::cache_session(&mut files, &activations);
+        output::cache_session(&mut files, &activations, census.shell_entry.as_deref());
     }
     let document_statuses = head::apply_statuses(&mut files, statuses)
         .map_err(input_error("Restore the route table"))?;

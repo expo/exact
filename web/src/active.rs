@@ -568,6 +568,7 @@ impl Active {
         }
         const TEXT_WRITER: &str = "function text(n,v){if(n.data!==v)n.data=v}";
         let mut attribute_writer = "";
+        let mut image_writer = "";
         let mut text_writer = "";
         for ((node, id), handler) in &self.handlers {
             let input = handler.event == EventKind::Input;
@@ -775,9 +776,16 @@ impl Active {
                 } else if let Some((name, Printer::Presence)) = attribute {
                     js.push_str(&format!("n{node}.toggleAttribute('{name}',{value});"));
                 } else if *prop == PropId::ImageSource {
-                    js.push_str(&format!(
+                    if plan.facts.asset_urls.is_empty() {
+                        js.push_str(&format!(
                             "if(n{node}.getAttribute('src')!=={value})n{node}.setAttribute('src',$image({value}));"
                         ));
+                    } else {
+                        // A local path can resolve to the file already on the image.
+                        // Keep the browser's retry if the file has not loaded.
+                        image_writer = "function image(n,v){const s=n.getAttribute('src');if(s===v)return;const u=$image(v);if(s!==u||!n.complete||!n.naturalWidth)n.setAttribute('src',u)}";
+                        js.push_str(&format!("image(n{node},{value});"));
+                    }
                 } else if let Some((name, _)) = attribute {
                     let value = if *prop == PropId::AccessibilityExpanded {
                         format!("String({value})")
@@ -826,6 +834,7 @@ impl Active {
             census.record(key, "script");
         }
         js.push_str(attribute_writer);
+        js.push_str(image_writer);
         js.push_str(text_writer);
         if let Some(hooks) = &control_hooks {
             let early = hooks.activates_early();

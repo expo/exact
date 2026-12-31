@@ -234,15 +234,6 @@ impl Plan<'_> {
         self.facts.each_prefix.set(prefix);
     }
 
-    /// The test for `within` that a listener carries where components share the focus path.
-    pub(crate) fn within_test(&self, h: &exact_plan::HandlersRow) -> Option<String> {
-        use exact_plan::EventKind::{Focusin, Focusout};
-        if !matches!(h.event, Focusin | Focusout) || !self.shared_focus_path() {
-            return None;
-        }
-        self.event_field_read(h.action, crate::events::WITHIN)
-    }
-
     pub(crate) fn baked_site(&self, node: &exact_plan::NodesRow) -> bool {
         self.baked_path(node.arm)
     }

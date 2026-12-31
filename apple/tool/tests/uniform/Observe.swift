@@ -117,6 +117,11 @@ final class UniformTests: XCTestCase {
     try expect("Purple", "800080", "over a pushed page")
     app.buttons["back"].tap()
     try expect("Green", "00ff00", "after going back")
+    app.buttons["titled"].tap()
+    XCTAssertTrue(app.navigationBars.staticTexts["Title"].waitForExistence(timeout: 10))
+    try expect("Under", "ff0000", "under a navigation bar")
+    app.buttons["untitle"].tap()
+    try expect("Green", "00ff00", "after a page with a bar")
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
     // The memory is given back after a second.
