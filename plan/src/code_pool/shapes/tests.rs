@@ -62,11 +62,6 @@ fn in_full(plan: &Plan) -> Plan {
     plan
 }
 
-fn mapped(bytes: &'static [u8]) -> Plan {
-    let input = crate::input::PlanInput::decode_mapped::<{ table_id::ALL_MASK }>(bytes).unwrap();
-    Plan::clone(input.plan())
-}
-
 /// Where the wire form of the shapes is in an encoded plan.
 fn section(plan: &Plan, bytes: &[u8]) -> Range<usize> {
     let wire = plan.code.shapes().unwrap();
@@ -98,7 +93,11 @@ fn every_reader_gives_the_bodies_in_full() {
         Plan::decode(&wire).unwrap(),
         Plan::decode_admitted::<{ table_id::ALL_MASK }>(&wire).unwrap(),
         Plan::decode_static(lasting).unwrap(),
-        mapped(lasting),
+        crate::input::PlanInput::decode_mapped::<{ table_id::ALL_MASK }>(lasting)
+            .unwrap()
+            .plan()
+            .as_ref()
+            .clone(),
     ] {
         assert!(read.shares_code_shapes());
         assert_eq!(read.encode(), wire);
