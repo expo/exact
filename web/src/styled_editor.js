@@ -538,7 +538,7 @@ function styledEditor(){
   let drop=null;
 /*atoms{*/  n.addEventListener('dragstart',e=>{
     drop=null;
-    if(!n._atoms||e.defaultPrevented||!e.dataTransfer||composing)return;
+    if(!n._atoms||document.activeElement!==n||e.defaultPrevented||!e.dataTransfer||composing)return;
     read();
     copyAtoms(e.dataTransfer,value,runs,start,end);
   });

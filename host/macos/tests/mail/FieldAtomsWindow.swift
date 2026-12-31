@@ -177,14 +177,12 @@ extension ExactMacAppDelegate {
     check(
       board.string(forType: .string) == "Ann Lee" && board.string(forType: token) == "@ann",
       "plain copy \(board.string(forType: .string) ?? "")")
-    func checkRichText(_ label: String) {
+    func checkPlainFormats() {
       for type in [NSPasteboard.PasteboardType.rtf, .rtfd] {
-        guard let data = board.data(forType: type) else { continue }
-        let rich = try? NSAttributedString(data: data, options: [:], documentAttributes: nil)
-        check(rich?.string == label, "\(type.rawValue) copied \(rich?.string ?? "nothing")")
+        check(board.data(forType: type) == nil, "unexpected \(type.rawValue)")
       }
     }
-    checkRichText("Ann Lee")
+    checkPlainFormats()
     let prior = area.string
     until("the composed value") { value() == prior }
     _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
@@ -203,7 +201,7 @@ extension ExactMacAppDelegate {
     check(
       board.string(forType: .string) == "Sam LeeKim" && board.string(forType: token) == sam + kim,
       "several pills \(board.types ?? [])")
-    checkRichText("Sam LeeKim")
+    checkPlainFormats()
 
     // The picture arrives in the pill. A new face draws again in the same field.
     func vivid() -> Bool {
@@ -273,6 +271,26 @@ extension ExactMacAppDelegate {
     check(labels().isEmpty, "a pill in a composition: \(labels())")
     area.unmarkText()
     check(labels() == ["Samuel"], "a kept composition: \(labels())")
+    area.selectAll(nil)
+    area.insertText("**[](who:3)** and [Mail](mailto:help)", replacementRange: area.selectedRange())
+    area.selectAll(nil)
+    board.clearContents()
+    check(area.writeSelection(to: board, types: area.writablePasteboardTypes), "no HTML")
+    let rich = board.string(forType: .html) ?? ""
+    check(
+      rich.contains("<strong>Cy</strong>") && rich.contains("Mail") && !rich.contains("href"), rich)
+
+    check(window.makeFirstResponder(plain), "plain focus")
+    let old = plain.string
+    plain.selectedRanges = [NSRange(5..<8), NSRange(15..<20)].map { NSValue(range: $0) }
+    board.clearContents()
+    board.setString("@ann", forType: token)
+    board.setString("Ann Lee", forType: .string)
+    check(plain.readSelection(from: board), "multi-range paste refused")
+    check(plain.string == "@ann @ann @ann, ", "multi-range paste \(plain.string)")
+    check(plain.selectedRange() == caret(9), "paste caret \(plain.selectedRange())")
+    plain.undo(nil)
+    check(plain.string == old, "multi-range paste undo \(plain.string)")
     if !failures.isEmpty { fatalError(failures.joined(separator: "\n")) }
   }
 }

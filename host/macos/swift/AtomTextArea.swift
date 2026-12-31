@@ -150,10 +150,36 @@ class MacAtomArea: MacAtomBase {
       return false
     }
     breakUndoCoalescing()
-    insertText(source, replacementRange: selectedRange())
+    if selectedRanges.count > 1, let textStorage {
+      paste(source, over: selectedRanges.map(\.rangeValue), in: textStorage)
+    } else {
+      insertText(source, replacementRange: selectedRange())
+    }
     breakUndoCoalescing()
     return true
   }
+
+  // AppKit inserts once and removes every selected range. Keep the gaps in
+  // the same edit so Undo restores them and the limit counts only one paste.
+  private func paste(_ text: String, over ranges: [NSRange], in storage: NSTextStorage) {
+    let span = NSUnionRange(ranges[0], ranges.last!)
+    var kept = ""
+    for (left, right) in zip(ranges, ranges.dropFirst()) {
+      let gap = NSRange(NSMaxRange(left)..<right.location)
+      kept += copiedWords(self, storage.attributedSubstring(from: gap))
+    }
+    var removed = span
+    let source = sourceForSelection(&removed)
+    removed.length -= kept.utf16.count
+    let inserted = fittingText(self, text, source, removed)
+    insertAppText(self, inserted + kept, span)
+    let caret = NSRange(location: removed.location + inserted.utf16.count, length: 0)
+    if let place = editorRange(forSourceRange: caret) { setSelectedRange(place) }
+  }
+}
+
+@MainActor func copySource(_ text: NSTextStorage, _ range: NSRange) -> String {
+  FieldAtoms.copySource(text, range)
 }
 
 // A Markdown editor expands each picture into its source.

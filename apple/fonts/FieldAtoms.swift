@@ -229,13 +229,28 @@ private final class FieldAtom: NSObject {
     return result as String
   }
 
+  /// An empty link has no text for the Markdown parser to style. Give its pill a
+  /// visible run of the same UTF-16 length so the surrounding emphasis survives.
+  static func copySource(_ text: NSTextStorage, _ range: NSRange) -> String {
+    var result: NSMutableString?
+    marks(text, range) { run, atom in
+      guard atom.source.hasPrefix("[](") || atom.source.hasPrefix("![]("),
+        let pill = pill(run.location, text), pill.location == run.location
+      else { return }
+      if result == nil { result = NSMutableString(string: text.string) }
+      result?.replaceCharacters(in: pill, with: String(repeating: "\u{FFFC}", count: pill.length))
+    }
+    return result.map { $0 as String } ?? text.string
+  }
+
   /// Preserve surrounding styles and pictures. A link's first character can be hidden.
   static func replacingPills(_ text: NSAttributedString, _ range: NSRange) -> NSAttributedString? {
     let labels = replacements(text, range, spoken: false)
     guard !labels.isEmpty else { return nil }
     let result = NSMutableAttributedString(attributedString: text.attributedSubstring(from: range))
     for (place, label) in labels.reversed() {
-      let attributes = visible(result, place)
+      var attributes = visible(result, place)
+      attributes?[.link] = nil
       result.replaceCharacters(
         in: place, with: NSAttributedString(string: label, attributes: attributes))
     }

@@ -90,6 +90,7 @@ extension ExactMacAppDelegate {
     drag(last, 0, first, 10)
     menuCopy(last, 0, "paragraph.\n\n")
     drag(first, first.string.utf16.count, last, 3)
+    precondition(window.firstResponder === first && first.selectedRange().length == 0)
     menuCopy(first, first.string.utf16.count, "\n\nThe")
     transfer(to: reader("own"))
     precondition(host.editorData.selectionGroup == nil && last.selectedRange().length == 0)
