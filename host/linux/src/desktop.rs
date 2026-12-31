@@ -1219,7 +1219,13 @@ async fn session(
     }
     #[cfg(feature = "uniform")]
     state.stages.prefer_vulkan();
-    window.present();
+    #[cfg(feature = "tray")]
+    let hidden = state.tray.as_ref().is_some_and(|tray| tray.open_hidden());
+    #[cfg(not(feature = "tray"))]
+    let hidden = false;
+    if !hidden {
+        window.present();
+    }
     let receipt_tx = state.input.clone();
     #[cfg(feature = "signed-live")]
     let clock_display = display.clone();

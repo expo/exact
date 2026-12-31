@@ -130,7 +130,8 @@ pub struct WindowServices {
 }
 
 impl WindowServices {
-    /// The row for an app with reminders, or with a collection that uses the clipboard.
+    /// The row for an app with reminders, or with a collection that uses the clipboard or the
+    /// login item.
     pub fn select(plan: &Plan, collection: bool, script: bool) -> Self {
         // app.ts brings the commands' dependencies, so its lockfiles fit both windows.
         if !reminders(plan) {
@@ -144,7 +145,10 @@ impl WindowServices {
             return Self {
                 features,
                 lock,
-                uses: "the clipboard in an app with a collection",
+                uses: match clipboard(plan) {
+                    true => "the clipboard in an app with a collection",
+                    false => "@exact/login-item in an app with a collection",
+                },
             };
         }
         let commands = match collection {
@@ -182,7 +186,7 @@ impl WindowServices {
 
     /// An account signs in with the client that also reads its profile.
     #[cfg(feature = "account")]
-    fn account(script: bool) -> Self {
+    fn account(plan: &Plan, script: bool) -> Self {
         let (features, lock): (&[_], _) = match script {
             false => (&["commands", "account"], "commands-account-Provider.lock"),
             true => (
@@ -193,7 +197,10 @@ impl WindowServices {
         Self {
             features,
             lock,
-            uses: "the clipboard in an app with an account",
+            uses: match clipboard(plan) {
+                true => "the clipboard in an app with an account",
+                false => "@exact/login-item in an app with an account",
+            },
         }
     }
 
@@ -203,7 +210,7 @@ impl WindowServices {
             #[cfg(feature = "account")]
             Some(Payload::Account(account)) => {
                 let linked = account.linked.as_ref()?;
-                return Some(Self::account(linked.script));
+                return Some(Self::account(plan, linked.script));
             }
             _ => return None,
         };
@@ -237,8 +244,10 @@ impl WindowServices {
             "openWindow"
         } else if !plan.views.is_empty()
             || uses(&|package| {
-                !matches!(package, NOTIFICATIONS | clipboard::PACKAGE_ID)
-                    && (self.collection() || package != login_item::PACKAGE_ID)
+                !matches!(
+                    package,
+                    NOTIFICATIONS | clipboard::PACKAGE_ID | login_item::PACKAGE_ID
+                )
             })
         {
             "other native modules and views"
@@ -301,9 +310,11 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
         return network(app, plan);
     }
     if data.collection.is_some() || data.module.is_some() {
-        if data.collection.is_some() && !reminders(plan) && !clipboard(plan) {
+        let packages = reminders(plan) || clipboard(plan) || login_item(plan);
+        if data.collection.is_some() && !packages {
             return Err(
-                "Use only local reminders and the clipboard with Linux collections.".into(),
+                "Use only local reminders, the clipboard and the login item with Linux collections."
+                    .into(),
             );
         }
         #[cfg(not(feature = "script"))]

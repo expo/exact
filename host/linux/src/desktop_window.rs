@@ -180,6 +180,7 @@ fn window(
     #[cfg(feature = "tray")]
     if let Some(spec) = &mut options.tray {
         spec.launches = options.entry.launches();
+        spec.hidden = options.entry.at_login();
     }
     glib::MainContext::default().block_on(session(name, options, launch))
 }

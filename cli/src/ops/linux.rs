@@ -147,12 +147,6 @@ fn collection(
             declaration.name
         ).into());
     }
-    if api::providers::login_item(plan.plan()) {
-        return Err(format!(
-            "An app with the collection `{}` cannot use @exact/login-item on Linux. Remove its calls from the Linux entry.",
-            declaration.name
-        ).into());
-    }
     let root = map.compiled_app_root();
     stage::check_app_code(root, exact_library_build::Host::Linux, plan.plan(), true)?;
     let manifest = contract::Manifest::read(root)?;
@@ -175,8 +169,9 @@ fn collection(
     if reminders && account {
         return Err("Use scheduleLocal, cancelLocal or setAppBadge with a device-local collection on Linux. Omit the account partition.".into());
     }
-    let clipboard = api::providers::clipboard(plan.plan());
-    if reminders || clipboard && !account {
+    let packages =
+        api::providers::clipboard(plan.plan()) || api::providers::login_item(plan.plan());
+    if reminders || packages && !account {
         let app = providers::window(map, plan.plan(), dev, release, Some(bytes), None)?;
         return Ok((app, plan.plan().clone()));
     }
@@ -232,7 +227,7 @@ fn collection(
     let module = script
         .then(|| compile_script(calls::compile, map, plan.plan(), &[], release))
         .transpose()?;
-    let linked = clipboard
+    let linked = packages
         .then(|| providers::input(root, plan.plan()))
         .transpose()?;
     api::account::prepare(root, bytes, config, dev, module, linked, &streams)

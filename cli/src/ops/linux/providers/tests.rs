@@ -77,7 +77,7 @@ fn an_app_links_the_login_item() {
 }
 
 #[test]
-fn a_collection_refuses_the_login_item_by_name() {
+fn a_collection_links_the_login_item() {
     let source = r#"use setLoginItem, LoginItem from "@exact/login-item"
 type Note = { id: string, title: string }
 collection notes: Note key id origin:
@@ -118,15 +118,31 @@ component App:
         );
     let device = r#"{"app":{"id":"org.example.notes","name":"Notes"}}"#;
     let login = "@exact/login-item";
-    for (source, manifest, packages, grants) in [
-        (source, device, vec![login], vec![]),
+    for (source, manifest, packages, grants, service, lock) in [
+        (
+            source,
+            device,
+            vec![login],
+            vec![],
+            r#"desktop", "commands", "origin", "login-item"#,
+            "commands-origin-Provider.lock",
+        ),
         (
             &*reminders,
             device,
             vec![login, local::NOTIFICATIONS],
             vec!["notifications.deliver"],
+            r#"desktop", "notifications", "origin", "login-item"#,
+            "origin-Provider.lock",
         ),
-        (&*account, &*read("app.json"), vec![login], vec![]),
+        (
+            &*account,
+            &*read("app.json"),
+            vec![login],
+            vec![],
+            r#"reads", "commands", "account", "login-item"#,
+            "commands-account-Provider.lock",
+        ),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -135,10 +151,32 @@ component App:
         manifest["grants"] = grants.into();
         fs::write(root.join("app.json"), manifest.to_string()).unwrap();
         fs::write(root.join("app.contract"), source).unwrap();
-        let reason = linux::compile(root, false, None).err().unwrap();
-        assert_eq!(
-            reason,
-            "An app with the collection `notes` cannot use @exact/login-item on Linux. Remove its calls from the Linux entry."
-        );
+        let (app, plan, _) = linux::compile(root, false, None).unwrap();
+        linux::tests::open(&app, &plan, root).unwrap();
+        let (mut sources, _) = Sources::verified(root, &plan, &app).unwrap();
+        let linked = linked(&sources, &app, &plan);
+        assert_eq!(linked, (service.to_owned(), lock.to_owned()));
+        sources.main(b"");
+        let main = String::from_utf8_lossy(&sources.stage.files["src/main.rs"]);
+        assert!(main.contains("Package::login_item("), "{main}");
     }
+
+    let fetch = source
+        .replace(
+            "component App:",
+            "source count() -> number:\n  url \"https://example.org/count\"\ncomponent App:",
+        )
+        .replace(
+            "  mutation saved",
+            "  resource total = count() as shape number\n  mutation saved",
+        );
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let named = device.replace("}}", "},\"packages\":[\"@exact/login-item\"]}");
+    fs::write(root.join("app.json"), named).unwrap();
+    fs::write(root.join("app.contract"), fetch).unwrap();
+    assert_eq!(
+        linux::compile(root, false, None).err().unwrap(),
+        "To use @exact/login-item in an app with a collection on Linux, omit network requests and remote images."
+    );
 }

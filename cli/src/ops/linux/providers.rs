@@ -322,7 +322,8 @@ pub(super) fn check_settings(plan: &Plan, drawing: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// An app with reminders, or with a collection whose window uses the clipboard.
+/// An app with reminders, or with a collection whose window uses the clipboard or the login
+/// item.
 pub(super) fn window(
     map: &contract::SourceMap,
     plan: &Plan,
