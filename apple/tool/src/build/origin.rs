@@ -131,6 +131,11 @@ pub fn fixed_answers(app: &Path, plan: Plan) -> std::result::Result<Plan, String
             "On iOS, `{source}()` requires an origin collection with `partition account keep-sealed`. Display its rows in a virtualized list and build the standalone app, or remove the account calls."
         ));
     }
+    let manifest_json = contract::Manifest::read(app)
+        .ok()
+        .map(|m| m.json)
+        .unwrap_or(serde_json::Value::Null);
+    super::app_code::check_service_grants(app, &manifest_json, Some(super::app_code::Host::Ios))?;
     if let Some(folded) = rust_snapshot::fold_app_code(app, &plan)? {
         return Ok(folded);
     }

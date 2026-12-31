@@ -53,13 +53,20 @@ impl PickedBackend for SafTestPicker {
         if !uri.starts_with("content://") {
             return Err(FileError::new("E_INVALID", "expected SAF content URI"));
         }
+        #[cfg(unix)]
+        let fd = {
+            use std::os::fd::IntoRawFd;
+            Some(std::fs::File::open("/dev/null").unwrap().into_raw_fd())
+        };
+        #[cfg(not(unix))]
+        let fd = None;
         Ok(PickedItem {
             lease_id: 91,
             bookmark: uri.into(),
             name: "doc.txt".into(),
             is_dir: false,
             path: None,
-            fd: Some(123),
+            fd,
         })
     }
     fn release_picked(&self, lease_id: u64) {
@@ -128,10 +135,21 @@ impl exact_app::__private::App for AndroidServicesApp {
                     let asset = files::asset_string("info.txt").await?;
                     let picked = files::pick(&files::PickOptions::default()).await?;
                     let opened = files::open_picked(&picked[0].token, false).await?;
-                    let fd = opened.fd.unwrap_or(-1);
+                    let fd_ok = match opened.fd {
+                        #[cfg(unix)]
+                        Some(raw) if raw >= 0 => {
+                            use std::os::fd::{FromRawFd, OwnedFd};
+                            // SAFETY: `SafTestPicker::open_picked` transfers a real detached fd.
+                            drop(unsafe { OwnedFd::from_raw_fd(raw) });
+                            true
+                        }
+                        #[cfg(not(unix))]
+                        None => true,
+                        _ => false,
+                    };
                     opened.close();
                     Ok(exact_app::__private::Value::Text(format!(
-                        "has_dirs={}:asset={asset}:fd={fd}",
+                        "has_dirs={}:asset={asset}:fd_ok={fd_ok}",
                         dirs.data.exists()
                     ))
                     .into())
@@ -253,7 +271,7 @@ fn android_host_services_timers_life_secrets_files_and_workmanager_headless_wake
     assert_eq!(ask(&carrier, "secrets"), "len=81920:sig=true:ecdh=true");
     assert_eq!(
         ask(&carrier, "files"),
-        "has_dirs=true:asset=android-asset:fd=123"
+        "has_dirs=true:asset=android-asset:fd_ok=true"
     );
     assert_eq!(ask(&carrier, "bg"), "system-relaunch");
     assert_eq!(*seen_interval.lock().unwrap(), Some(900_000));
@@ -385,7 +403,7 @@ fn android_services_cancel_prompts_pickers_leases_and_reopen_after_reset_and_fai
                 name: "doc.txt".into(),
                 is_dir: false,
                 path: None,
-                fd: Some(42),
+                fd: None,
             })
         }
         fn release_picked(&self, lease_id: u64) {

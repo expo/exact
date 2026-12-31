@@ -49,6 +49,8 @@ pub struct PickedItem {
     /// Directly openable filesystem path (Apple, desktop, `exact test`).
     pub path: Option<PathBuf>,
     /// Detached open file descriptor (Android SAF `ContentResolver.openFileDescriptor().detachFd()`).
+    /// When `Some(fd)`, ownership of a valid OS file descriptor transfers to the caller so
+    /// session teardown and cancelled requests can close it safely.
     pub fd: Option<i32>,
 }
 
