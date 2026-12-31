@@ -147,10 +147,9 @@ pub fn rasterize(key: &GlyphKey) -> Option<Mask> {
     fill(&lines(key)?, Rule::NonZero, ANYWHERE)
 }
 
-/// The leftmost and rightmost ink of a glyph between two heights, in pixels from its origin, down
-/// and to the right. `None` when it has none there.
-pub fn crossing(key: &GlyphKey, [top, bottom]: [f64; 2]) -> Option<[f64; 2]> {
-    let lines = lines(key)?;
+/// The leftmost and rightmost place that an outline reaches between two heights. `None` when it has none
+/// there.
+pub fn crossing(lines: &[Line], [top, bottom]: [f64; 2]) -> Option<[f64; 2]> {
     let within = lines.iter().filter_map(|line| {
         let (from, to) = (line.from[1].max(top), line.to[1].min(bottom));
         (from < to).then(|| [line.x(from), line.x(to)])
@@ -161,7 +160,8 @@ pub fn crossing(key: &GlyphKey, [top, bottom]: [f64; 2]) -> Option<[f64; 2]> {
     (left < right).then_some([left, right])
 }
 
-fn lines(key: &GlyphKey) -> Option<Vec<Line>> {
+/// A glyph's outline, in pixels from its origin, down and to the right.
+pub fn lines(key: &GlyphKey) -> Option<Vec<Line>> {
     let font = font(key.face.file());
     let size = f32::from_bits(key.size);
     let scale = f64::from(size) * f64::from(f32::from_bits(key.scale));
@@ -184,22 +184,31 @@ fn lines(key: &GlyphKey) -> Option<Vec<Line>> {
     Some(lines.out)
 }
 
+/// The whole left, top, right and bottom edges of the pixels that outlines reach.
+pub fn bounds(lines: &[Line]) -> [f64; 4] {
+    let ends = lines.iter().flat_map(|line| [line.from, line.to]);
+    let bounds = ends.fold(
+        [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ],
+        |[left, top, right, bottom], [x, y]| [left.min(x), top.min(y), right.max(x), bottom.max(y)],
+    );
+    let [left, top, right, bottom] = bounds;
+    [left.floor(), top.floor(), right.ceil(), bottom.ceil()]
+}
+
 /// The exact area that closed outlines enclose in each pixel. Outlines may overlap, as those of
 /// a variable font do: an area is what they enclose together and not the sum. The mask holds
 /// what is within these whole left, top, right and bottom edges.
 pub fn fill(lines: &[Line], rule: Rule, within: [f64; 4]) -> Option<Mask> {
-    let ends = || lines.iter().flat_map(|line| [line.from, line.to]);
-    let low = |i: usize| {
-        let low = ends().map(|p| p[i]).fold(f64::INFINITY, f64::min);
-        low.floor().max(within[i])
-    };
-    let high = |i: usize| {
-        let high = ends().map(|p| p[i]).fold(f64::NEG_INFINITY, f64::max);
-        high.ceil().min(within[i + 2])
-    };
-    let (left, top) = (low(0), low(1));
+    let edges_of = bounds(lines);
+    let (left, top) = (edges_of[0].max(within[0]), edges_of[1].max(within[1]));
+    let (right, bottom) = (edges_of[2].min(within[2]), edges_of[3].min(within[3]));
     // Not a number, or less than none, is no pixels.
-    let (width, height) = ((high(0) - left) as usize, (high(1) - top) as usize);
+    let (width, height) = ((right - left) as usize, (bottom - top) as usize);
     if width == 0 || height == 0 {
         return None;
     }

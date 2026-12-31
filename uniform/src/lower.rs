@@ -9,7 +9,7 @@ use exact_scene::{
     Paint,
     exgl::{ExglDocument, ExglRun},
 };
-use exact_uniform_text::{Face, GlyphKey, crossing, line_through};
+use exact_uniform_text::{Face, GlyphKey, crossing, line_through, lines};
 use std::{ops::Range, sync::Arc};
 
 /// Which of the scene's two colour columns is drawn.
@@ -172,6 +172,25 @@ impl Page {
         self.items.push(Item::Quad(nth));
     }
 
+    /// Adds an outline of any size.
+    pub(crate) fn push_pieces(
+        &mut self,
+        outline: Outline,
+        origin: [i32; 2],
+        group: u32,
+        colour: [u8; 4],
+    ) {
+        let pieces = outline.pieces().into_iter().map(|outline| {
+            Item::Outlined(Outlined {
+                outline: Arc::new(outline),
+                origin,
+                group,
+                colour,
+            })
+        });
+        self.items.extend(pieces);
+    }
+
     pub fn push_image(&mut self, image: Image) {
         let nth = keep(&mut self.images, image);
         self.items.push(Item::Image(nth));
@@ -323,17 +342,15 @@ impl Placed {
     }
 }
 
-/// The tallest font drawn from the atlas, in device pixels. A larger glyph would fill it.
+/// The tallest font whose glyphs are kept from page to page, in device pixels.
 const TALLEST: f32 = 512.;
 
 /// `ImageSource`'s kind for a symbol.
 const SYMBOL: u32 = 2;
 
-/// The widest and tallest picture that every device's textures hold, in device pixels.
-const WIDEST: u32 = 8192;
-
-/// The same of a tinted one, whose sides are in one number of 24 bits.
-const WIDEST_TINTED: u32 = 4095;
+/// The widest and tallest raster of a picture, in device pixels. A larger one has several. A tinted one's
+/// sides are in one number of 24 bits.
+const WIDEST: u32 = 4095;
 
 /// Clips nothing. Finite, so that arithmetic on it is defined on every GPU.
 pub(crate) const UNCLIPPED: [f32; 4] = [-16_777_216., -16_777_216., 16_777_216., 16_777_216.];
@@ -451,12 +468,14 @@ fn rules(
         let clear = thickness.min(13.);
         let within = [below, below + thickness].map(f64::from);
         let gap = |letter: &Item| {
-            let Item::Glyph(glyph) = letter else {
-                return None;
+            let (inked, left) = match letter {
+                Item::Glyph(it) => (crossing(&lines(&it.key)?, within)?, it.origin[0]),
+                Item::Outlined(it) => (it.outline.crossing(within)?, it.origin[0]),
+                _ => return None,
             };
-            let [from, to] = crossing(&glyph.key, within)?.map(|x| x as f32);
+            let [from, to] = inked.map(|x| x as f32);
             let edges = [from - clear, to + clear];
-            Some(edges.map(|x| (glyph.origin[0] as f32 + x - 0.5).ceil()))
+            Some(edges.map(|x| (left as f32 + x - 0.5).ceil()))
         };
         let mut gaps: Vec<_> = letters.iter().filter_map(gap).collect();
         gaps.sort_by(|a, b| a[0].total_cmp(&b[0]));
@@ -506,10 +525,7 @@ fn glyphs(
         if run.decorations & !(UNDERLINE | LINE_THROUGH) != 0 {
             return Err("text with a line of another kind".into());
         }
-        let size = f32::from_bits(run.size_bits);
-        if size * scale > TALLEST {
-            return Err(format!("text taller than {TALLEST} device pixels"));
-        }
+        let is_large = f32::from_bits(run.size_bits) * scale > TALLEST;
         let colour = match run.color_rgba {
             0 => colour,
             own => own.to_be_bytes(),
@@ -545,12 +561,20 @@ fn glyphs(
                     .find_letter(&named)
                     .ok_or("text in a font that the host did not give")?;
                 match letter.item(key, origin, group, colour) {
+                    Some(crate::letter::Lowered::Outlined(it)) if is_large => {
+                        let outline = Arc::unwrap_or_clone(it.outline);
+                        out.push_pieces(outline, origin, group, colour);
+                    }
                     Some(crate::letter::Lowered::Outlined(it)) => {
                         out.items.push(Item::Outlined(it));
                     }
                     Some(crate::letter::Lowered::Image(it)) => out.push_image(it),
                     None => {}
                 }
+                continue;
+            }
+            if is_large {
+                out.push_pieces(Outline::glyph(&key), origin, group, colour);
                 continue;
             }
             out.items.push(Item::Glyph(Glyph {
@@ -824,7 +848,7 @@ fn draw(
                     });
                 }
                 let at = out.items.len();
-                if let Some(image) = image(picture, shape, pictures, group, scheme, scale)? {
+                for image in images(picture, shape, pictures, group, scheme, scale)? {
                     out.push_image(image);
                 }
                 for look in looks() {
@@ -835,15 +859,7 @@ fn draw(
                 }
             }
             Figure::Vector(vector) => {
-                crate::vector::vector(
-                    vector,
-                    shape,
-                    vectors,
-                    scheme,
-                    scale,
-                    group,
-                    &mut out.items,
-                )?;
+                crate::vector::vector(vector, shape, vectors, scheme, scale, group, out)?;
             }
         }
     }
@@ -927,15 +943,15 @@ fn padding_box(rectangle: exact_painted::Frame, paint: &Paint, scale: f32) -> Sh
     Shape::border_box(rectangle, paint, scale).inset(widths.map(|width| width * scale))
 }
 
-/// The picture of an image, or `None` while the host does not have it.
-fn image(
+/// What shows the picture of an image: nothing while the host does not have it.
+fn images(
     picture: &exact_painted::Picture,
     shape: Shape,
     pictures: &Pictures,
     group: u32,
     scheme: Scheme,
     scale: f32,
-) -> Result<Option<Image>, &'static str> {
+) -> Result<Vec<Image>, &'static str> {
     if picture.kind == SYMBOL {
         return Err("a symbol");
     }
@@ -951,31 +967,29 @@ fn image(
         _ => return Err("a picture that fits its box in an unknown way"),
     };
     let Some((index, natural, pixels)) = pictures.find(&picture.source) else {
-        return Ok(None);
+        return Ok(vec![]);
     };
     if shape.is_empty() {
-        return Ok(None);
+        return Ok(vec![]);
     }
     let key = RasterKey::new(index, natural, fit, &shape, scale);
-    if key.size.iter().any(|&side| side > WIDEST) {
-        return Err("a picture larger than 8192 device pixels");
-    }
     let tint = picture.tint.map(|tint| tint[scheme as usize].to_be_bytes());
-    if tint.is_some() && key.size.iter().any(|&side| side > WIDEST_TINTED) {
-        return Err("a tinted picture larger than 4095 device pixels");
-    }
-    let (key, enlarged) = match key.enlarged(pixels) {
-        _ if tint.is_some() => (key.mask(), None),
-        Some((own, enlarged)) => (own, Some(enlarged)),
-        None => (key, None),
-    };
-    Ok(Some(Image {
+    let image = |key, enlarged, shape| Image {
         key,
         enlarged,
         tint,
         shape,
         group,
-    }))
+    };
+    if tint.is_none()
+        && let Some((own, enlarged)) = key.enlarged(pixels)
+    {
+        return Ok(vec![image(own, Some(enlarged), shape)]);
+    }
+    let key = if tint.is_some() { key.mask() } else { key };
+    let pieces = key.pieces(&shape, WIDEST).into_iter();
+    let pieces = pieces.map(|(key, shape)| image(key, None, shape));
+    Ok(pieces.collect())
 }
 
 /// The background of a box and its border, and what `looks` change of them.
