@@ -586,3 +586,12 @@ fn inline_lists_share_the_builder_and_keep_their_own_keys() {
         "#
     ));
 }
+
+#[test]
+fn interned_functions_keep_their_component_prefix_and_arguments() {
+    let mut functions = ViewFunctions::with_prefix("card".into());
+    let name = functions.declare("v", "return v");
+    assert_eq!(functions.declare("v", "return v"), name);
+    assert_ne!(functions.declare("v,k", "return v"), name);
+    assert_eq!(functions.take().matches("function jcard").count(), 2);
+}

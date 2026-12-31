@@ -7,7 +7,7 @@ use exact_plan::{ArmsId, BindingKind, EventKind, NodesId, Opcode, Stdlib};
 use serde_json::{json, Value};
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, HashMap},
+    collections::{hash_map::Entry, BTreeMap, HashMap},
 };
 
 #[derive(Clone, Copy)]
@@ -137,12 +137,13 @@ impl ViewFunctions {
 
     pub fn declare(&mut self, params: &str, body: &str) -> String {
         let key = (params.to_owned(), body.to_owned());
-        if let Some(existing) = self.interned.get(&key) {
-            return existing.clone();
-        }
-        let name = format!("j{}{}", self.prefix, self.bodies.len());
+        let name = match self.interned.entry(key) {
+            Entry::Occupied(entry) => return entry.get().clone(),
+            Entry::Vacant(entry) => entry
+                .insert(format!("j{}{}", self.prefix, self.bodies.len()))
+                .clone(),
+        };
         self.declare_named(&name, params, body);
-        self.interned.insert(key, name.clone());
         name
     }
 
