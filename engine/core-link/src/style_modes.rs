@@ -87,6 +87,8 @@ pub(super) fn vary(
         for value in &values {
             match value {
                 Declaration::Set(StyleValue::ColorRole(_)) => role = true,
+                #[cfg(any(not(exact_core_product), exact_platform_paint))]
+                Declaration::Set(StyleValue::PlatformColor(..)) => {}
                 Declaration::Set(StyleValue::Color(_) | StyleValue::ColorPair(_)) => {}
                 _ => return None,
             }

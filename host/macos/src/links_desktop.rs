@@ -540,7 +540,11 @@ struct TextLanguage: Hashable {}
     ]);
     swift_sources!(swift; selected.archive_plan.inline_atoms || selected.run_room => [
         include_str!("../../../apple/fonts/ShownWords.swift"),
-        optional(reader, include_str!("../swift/AtomReader.swift"))
+        optional(reader, include_str!("../swift/AtomReader.swift")),
+        optional(
+            reader && selected.selection_groups && selected.archive_plan.inline_atoms,
+            include_str!("../swift/PagePills.swift")
+        )
     ]);
     swift_sources!(swift; selected.inline_paragraphs || selected.origin => [
         include_str!("../swift/InlineRuns.swift"),

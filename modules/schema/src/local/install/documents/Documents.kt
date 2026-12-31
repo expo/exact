@@ -95,6 +95,7 @@ suspend fun readBytes(context: ExactModuleContext, id: String): ByteArray = cont
         checkLength(out.size() + count.toLong())
         out.write(part, 0, count)
     }
+    throwIfCanceled()
     out.toByteArray()
 }
 
@@ -123,6 +124,8 @@ suspend fun importDocument(context: ExactModuleContext, id: String, path: String
                 input.copyTo(output)
                 output.fd.sync()
             }
+            // Closing a pipe can end the read without throwing. Keep the old file on cancellation.
+            throwIfCanceled()
             check(copy.renameTo(file)) { "Cannot save a file at $path" }
         } finally {
             copy.delete()
@@ -151,7 +154,7 @@ private fun Context.dataFile(path: String): File {
 }
 
 /** `use` gets the length that the provider knows, or a negative number. */
-private suspend fun <T> ExactModuleContext.read(id: String, use: (InputStream, Long) -> T): T {
+private suspend fun <T> ExactModuleContext.read(id: String, use: CancellationSignal.(InputStream, Long) -> T): T {
     val stop = CancellationSignal()
     onStop(stop::cancel)
     return work(id) {
@@ -159,7 +162,7 @@ private suspend fun <T> ExactModuleContext.read(id: String, use: (InputStream, L
         // A cloud provider can hold a pipe open without sending anything.
         stop.setOnCancelListener { runCatching(file::close) }
         // This stream reports a provider that ends its pipe with an error.
-        ParcelFileDescriptor.AutoCloseInputStream(file).use { use(it, file.statSize) }
+        ParcelFileDescriptor.AutoCloseInputStream(file).use { stop.use(it, file.statSize) }
     }
 }
 

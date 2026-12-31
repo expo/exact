@@ -1115,8 +1115,8 @@ pub fn symbol_value(plan: &Plan) -> bool {
 }
 
 pub fn animation_start(plan: &Plan) -> bool {
-    selects_style(plan, |style| style == StyleId::AnimationStartTime)
-        && exact_core_link::plan_uses_entry_keyframes(plan)
+    exact_core_plan::visibility::timed_opacity(plan)
+        || exact_core_link::plan_uses_animation_start(plan)
 }
 
 pub fn symbol_modes(plan: &Plan) -> bool {

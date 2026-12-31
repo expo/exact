@@ -176,7 +176,7 @@ final class SessionView: UIView {
     var layers: [UInt32: CALayer] = [:]
     let groupedLines = GroupedLines()
     var paintCache: [ObjectIdentifier: LayerPaint] = [:]
-    private var needsAppearanceRefresh = false
+    var needsAppearanceRefresh = false
     var objectIDs: Set<UInt32> { Set(views.keys).union(layers.keys) }
     func mountedLayer(_ id: UInt32) -> CALayer? { views[id]?.layer ?? layers[id] }
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {

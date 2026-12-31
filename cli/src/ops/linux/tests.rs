@@ -830,6 +830,10 @@ fn with(source: &str, extra: &str) -> String {
             "input id=\"probe\" aria-label=\"Probe\" value=\"a\"\n@button \"Select\" press=probe\n",
         ),
         "context menu" => (count, "text `More ${probes}` contextmenu=probe\n"),
+        "panel" => (
+            "",
+            "button \"More\" popovertarget=\"probe\"\n@column id=\"probe\" popover=\"auto\":\n@  text \"Panel\"\n",
+        ),
         "field action" => (count, "input aria-label=\"Probe\" value=\"a\" focus=probe\n"),
         "drag" => (
             "",
@@ -1145,6 +1149,7 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             "nothing",
             "text command",
             "context menu",
+            "panel",
             "field action",
             "drag",
             "swipe",
@@ -1269,7 +1274,7 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
             );
             assert_eq!(
                 named,
-                optional && extra == "context menu",
+                optional && matches!(extra, "context menu" | "panel"),
                 "{runner}, {extra}"
             );
             let named = parts.contains(&(api::SIDEBAR, api::SIDEBAR_REPAIR));
@@ -1313,6 +1318,11 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
         ("exact-linux-activity-queries", "ranges"),
         ("exact-linux-commands", "ranges"),
         ("exact-linux-commands", "context menu"),
+        ("exact-linux-commands", "panel"),
+        ("exact-linux-origin-commands", "panel"),
+        ("exact-linux-queries", "panel"),
+        ("exact-linux-query-commands", "panel"),
+        ("exact-linux-script", "panel"),
         ("exact-linux-commands", "text command"),
         ("exact-linux-commands-motion", "swipe and a text command"),
         ("exact-linux-documents", "context menu"),

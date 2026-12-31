@@ -1,0 +1,22 @@
+func withPlatformPaint(_ nodes: [UInt32], _ revision: Revision) -> [UInt32] {
+  var ids = nodes
+  withUnsafeMutablePointer(to: &ids) { list in
+    exact_revision_platform_paint(revision.raw, list) { context, id in
+      context!.assumingMemoryBound(to: [UInt32].self).pointee.append(id)
+    }
+  }
+  return ids
+}
+
+@MainActor func platformPair(
+  _ host: SessionView, _ snapshot: Snapshot, _ node: UInt32, _ ink: Bool
+) -> (UInt32, UInt32)? {
+  let name = stringBytes { exact_snapshot_platform_paint(snapshot.raw, node, ink, $0) }
+  guard !name.isEmpty else { return nil }
+  return resolvedPaint(host, snapshot, node, name)
+}
+
+private func paintRGBA(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat) -> UInt32 {
+  func byte(_ c: CGFloat) -> UInt32 { UInt32((min(max(c, 0), 1) * 255).rounded()) }
+  return byte(r) << 24 | byte(g) << 16 | byte(b) << 8 | byte(a)
+}

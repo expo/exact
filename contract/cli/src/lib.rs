@@ -291,6 +291,11 @@ pub struct CompileError {
     /// Other authored declarations or bindings involved in this rejection.
     pub related: Box<[RelatedLocation]>,
 }
+impl contract_syntax::inline::Refusal for CompileError {
+    fn names(&self, id: &str) -> bool {
+        self.id == id
+    }
+}
 impl CompileError {
     /// A warning (LLP 1116 D6): lowering's non-fatal diagnostic, which fails
     /// no build and no test and is reported after the refusals.
@@ -957,8 +962,12 @@ pub fn compile_path_terminal(path: &Path) -> Result<Plan, Vec<CompileError>> {
             .map(|e| sources.resolve(e))
             .collect::<Vec<_>>()
     })?;
-    compile_path_checked(path, &src, false, true, contract_lower::Profile::Terminal)
-        .map(|(plan, _)| plan)
+    let (plan, map) =
+        compile_path_checked(path, &src, false, true, contract_lower::Profile::Terminal)?;
+    if let Some(error) = module_targets::kept_mutation_refusal(&plan, "terminal", map.as_ref()) {
+        return Err(vec![sources.resolve(error)]);
+    }
+    Ok(plan)
 }
 
 /// [`compile_path_all`] without the surface-argument check, which the

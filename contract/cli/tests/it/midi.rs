@@ -84,12 +84,12 @@ fn clock_out_and_clock_in_compile_with_and_without_bpm() {
 
 #[test]
 fn midi_steps_parse_and_reach_the_driver() {
-    let src = "test \"midi\"\n  prefer midi.state granted midi.outputs \"synth, iac\" midi.inputs \"keys\"\n  tap midi \"keys\" 90 3c 64 b0 07 7f\n  expect midi sent \"synth\" 99 4c 7f at 500\n  expect midi missing \"synth\" fc\n  expect midi sent \"synth\" 1e 0a 00\n  tap midi \"clk\" clock 125 1000\n";
+    let src = "test \"midi\"\n  prefer midi.state granted midi.outputs \"synth, iac\" midi.inputs \"keys\"\n  tap midi \"keys\" 90 3d 64 9d 07 7f\n  expect midi sent \"synth\" 99 4c 7f at 500\n  expect midi missing \"synth\" fc\n  expect midi sent \"synth\" 1e 0a 00\n  tap midi \"clk\" clock 125 1000\n";
     let tests = contract::tests(src).unwrap();
     let json = contract::tests_json(&tests);
     for want in [
         r#"{"op":"prefer-midi","state":"granted","inputs":["keys"],"outputs":["synth","iac"],"line":2}"#,
-        r#"{"op":"tap-midi","input":"keys","data":[144,60,100,176,7,127],"line":3}"#,
+        r#"{"op":"tap-midi","input":"keys","data":[144,61,100,157,7,127],"line":3}"#,
         r#"{"op":"expect-midi","output":"synth","data":[153,76,127],"present":true,"at":500,"line":4}"#,
         r#"{"op":"expect-midi","output":"synth","data":[252],"present":false,"line":5}"#,
         r#"{"op":"expect-midi","output":"synth","data":[30,10,0],"present":true,"line":6}"#,

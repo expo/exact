@@ -383,7 +383,7 @@
     },
     {
       "name": "fetch_parts",
-      "_comment": "LLP 1162.001 D1: a declared source's parameter names (`value` empty), in order, and its request headers (`name`, and the value as written, with `{param}` and `{secret:name}` unexpanded).",
+      "_comment": "LLP 1162.001 D1: a declared source's parameter names (`value` empty), in order, and its request headers (`name`, and the value as written, with `{param}`, `{operation}` and `{secret:name}` unexpanded).",
       "fields": [
         {
           "name": "name",
@@ -1463,6 +1463,18 @@
       "fields": [
         {"name": "field", "codec": "opt:fields"},
         {"name": "source", "codec": "opt:sources"}
+      ]
+    },
+    {
+      "name": "kept_mutations", "format_extension": true,
+      "_comment": "LLP 1283.000 D4. Root operations in mutation order. The owner is a string or option of a string evaluated at send time; an omitted owner lowers as the empty string. An absent closing source has within_ms zero. Request templates retain {operation} for the engine to fill.",
+      "fields": [
+        {"name": "mutation", "codec": "idx:mutations"},
+        {"name": "keep_ms", "codec": "f64"},
+        {"name": "operation", "codec": "idx:slots"},
+        {"name": "owner", "codec": "code"},
+        {"name": "closes", "codec": "opt:sources"},
+        {"name": "within_ms", "codec": "f64"}
       ]
     }
   ],

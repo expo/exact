@@ -322,6 +322,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             layout_pan: mask & 4096 != 0,
             apple_backdrop: false,
             backdrop_colour: false,
+            platform_paint: false,
             modal_panels: false,
             popover_side: false,
             popover_anchor: false,

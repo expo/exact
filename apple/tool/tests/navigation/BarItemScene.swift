@@ -47,14 +47,6 @@ struct ExactScenePaint {
   var bottom_left_y: Float = 18
 }
 
-struct ExactSceneEntry {
-  var visit: UInt64
-  var node: UInt32
-  var outlet: UInt32
-  var column: UInt32
-  var modal_group: UInt32 = 0
-}
-
 struct ExactSceneChrome {
   var node: UInt32
   var bar: UInt32

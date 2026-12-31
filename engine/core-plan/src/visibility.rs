@@ -88,7 +88,7 @@ pub fn has_hidden_stop(p: &Plan, b: &BindingsRow) -> bool {
 
 #[cfg(not(exact_core_no_std))]
 pub(crate) fn track(p: &Plan, b: &BindingsRow) -> Option<exact_motion::Animation> {
-    use exact_motion::{Direction, Easing, FillMode, Property};
+    use exact_motion::{Easing, Property, StepPosition};
     if !cfg!(exact_visibility_keyframes) || !b.is_style(StyleId::Animation) {
         return None;
     }
@@ -103,7 +103,15 @@ pub(crate) fn track(p: &Plan, b: &BindingsRow) -> Option<exact_motion::Animation
         || a.delay < 0.
         || !matches!(
             a.easing,
-            Easing::Linear | Easing::Ease | Easing::EaseIn | Easing::EaseOut | Easing::EaseInOut
+            Easing::Linear
+                | Easing::Ease
+                | Easing::EaseIn
+                | Easing::EaseOut
+                | Easing::EaseInOut
+                | Easing::Steps {
+                    position: StepPosition::JumpEnd,
+                    ..
+                }
         )
         || frames.first()?.offset != 0.
         || frames.last()?.offset != 1.
@@ -113,13 +121,6 @@ pub(crate) fn track(p: &Plan, b: &BindingsRow) -> Option<exact_motion::Animation
     {
         return None;
     }
-    // A hidden scene box has no layer on which to start or resume opacity.
-    let hide = a.iterations == 1.
-        && a.direction == Direction::Normal
-        && a.fill == FillMode::Both
-        && frames.len() == 2
-        && shows(&frames[0])?
-        && !shows(&frames[1])?;
     for (i, frame) in frames.iter().enumerate() {
         shows(frame)?;
         if frame.transform.is_some()
@@ -127,12 +128,75 @@ pub(crate) fn track(p: &Plan, b: &BindingsRow) -> Option<exact_motion::Animation
             || frame
                 .values
                 .iter()
-                .any(|(k, _)| *k != Property::Visibility && !(hide && *k == Property::Opacity))
+                .any(|(k, _)| *k != Property::Visibility && *k != Property::Opacity)
         {
             return None;
         }
     }
     list.0.pop()
+}
+
+#[cfg(not(exact_core_no_std))]
+fn has_opacity(track: &exact_motion::Animation) -> bool {
+    track.keyframes.0.iter().any(|frame| {
+        frame
+            .values
+            .iter()
+            .any(|(key, _)| *key == exact_motion::Property::Opacity)
+    })
+}
+
+#[cfg(not(exact_core_no_std))]
+pub(crate) fn android_track(a: &exact_motion::Animation) -> bool {
+    use exact_motion::{Direction, Easing, FillMode};
+    let frames = &a.keyframes.0;
+    let hide = a.iterations == 1.
+        && a.direction == Direction::Normal
+        && a.fill == FillMode::Both
+        && frames.len() == 2
+        && shows(&frames[0]) == Some(true)
+        && shows(&frames[1]) == Some(false);
+    !matches!(a.easing, Easing::Steps { .. }) && (hide || !has_opacity(a))
+}
+
+/// A reveal can attach the layer partway through playback. A fade that
+/// stays visible until it hides for good can use the layer's own clock.
+#[cfg(not(exact_core_no_std))]
+pub(crate) fn needs_opacity_start(a: &exact_motion::Animation) -> bool {
+    use exact_motion::{Direction, FillMode};
+    if !has_opacity(a) {
+        return false;
+    }
+    let frames = &a.keyframes.0;
+    let reverse = matches!(
+        a.direction,
+        Direction::Reverse | Direction::AlternateReverse
+    );
+    let mut hidden = a.delay > 0. && !matches!(a.fill, FillMode::Both | FillMode::Backwards);
+    let mut visible = false;
+    for i in 0..frames.len() {
+        let frame = &frames[if reverse { frames.len() - 1 - i } else { i }];
+        if shows(frame) == Some(true) {
+            if hidden {
+                return true;
+            }
+            visible = true;
+        } else {
+            hidden = true;
+        }
+    }
+    // Another play or a return to the underlying style can reveal the box.
+    hidden
+        && (visible && a.iterations > 1. || !matches!(a.fill, FillMode::Both | FillMode::Forwards))
+}
+
+/// A layer created after a hidden interval needs the original session start.
+#[cfg(not(exact_core_no_std))]
+pub fn timed_opacity(p: &Plan) -> bool {
+    !p.keyframes.is_empty()
+        && p.bindings
+            .unique_iter()
+            .any(|b| track(p, &b).as_ref().is_some_and(needs_opacity_start))
 }
 
 #[cfg(not(exact_core_no_std))]
@@ -155,6 +219,7 @@ pub fn fades(p: &Plan) -> bool {
         && p.bindings.unique_iter().any(|b| fade(p, &b).is_some())
 }
 
+#[cfg(not(exact_core_no_std))]
 pub(crate) fn owns_fade(p: &Plan, node: &NodesRow) -> bool {
     !awaited(p, node)
         && node_bindings(p, node).all(|b| {

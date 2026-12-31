@@ -1,4 +1,5 @@
-//! A query presenter without the `context-menus` feature refuses an app that opens one.
+//! A query presenter without the `context-menus` feature refuses an app that opens one,
+//! or a popover panel.
 #![cfg(all(feature = "queries", not(feature = "context-menus")))]
 
 #[test]
@@ -15,6 +16,7 @@ fn seeded_a_query_presenter_without_context_menus_names_the_feature() {
   action add:
     n = n + 1
   view:
+   column:
     button result.toString() {event}=add
 "#
         );
@@ -23,6 +25,8 @@ fn seeded_a_query_presenter_without_context_menus_names_the_feature() {
         exact_linux_api::live::describe(root.path(), &plan, false, "sample").map(drop)
     };
     check("press").unwrap();
-    let refused = check("contextmenu").unwrap_err();
-    assert_eq!(refused, exact_linux_api::CONTEXT_REPAIR);
+    let panel = "popovertarget=\"more\"\n    column id=\"more\" popover=\"auto\":\n      button \"Add\" press";
+    for shown in ["contextmenu", panel] {
+        assert_eq!(check(shown).unwrap_err(), exact_linux_api::CONTEXT_REPAIR);
+    }
 }

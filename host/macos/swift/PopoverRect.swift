@@ -58,7 +58,7 @@ private final class MacRectAnchor: NSObject {
       holder = view
       layoutFrame = nil
     } else {
-      guard snapshot.tier(node) == .nothing else { return false }
+      guard host.macTier(snapshot, node) == .nothing else { return false }
       let place = host.placement(id, in: snapshot)
       holder = place.parent
       layoutFrame = place.frame

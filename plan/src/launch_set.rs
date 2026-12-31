@@ -735,6 +735,15 @@ fn kind(t: &Launch) -> Option<u8> {
 /// (or shorthand `{ ... }`) and ZERO top-level `mutation` or `subscription` definitions anywhere
 /// in the document (`LLP 1240.002` D2). `#![no_std]`-clean.
 pub fn is_readonly_graphql_document(doc: &str) -> bool {
+    graphql_document(doc, "query")
+}
+
+/// Whether every operation in the document is a mutation, with at least one mutation.
+pub fn is_mutation_graphql_document(doc: &str) -> bool {
+    graphql_document(doc, "mutation")
+}
+
+fn graphql_document(doc: &str, operation: &str) -> bool {
     let bytes = doc.as_bytes();
     let mut i = if bytes.starts_with(b"\xEF\xBB\xBF") {
         3
@@ -742,7 +751,8 @@ pub fn is_readonly_graphql_document(doc: &str) -> bool {
         0
     };
     let mut depth = 0usize;
-    let mut has_query = false;
+    let mut has_operation = false;
+    let mut definition = true;
     while i < bytes.len() {
         let b = bytes[i];
         // Whitespace and GraphQL insignificant commas.
@@ -805,8 +815,12 @@ pub fn is_readonly_graphql_document(doc: &str) -> bool {
             continue;
         }
         if b == b'{' {
-            if depth == 0 {
-                has_query = true;
+            if depth == 0 && definition {
+                if operation != "query" {
+                    return false;
+                }
+                has_operation = true;
+                definition = false;
             }
             depth += 1;
             i += 1;
@@ -817,6 +831,9 @@ pub fn is_readonly_graphql_document(doc: &str) -> bool {
                 return false;
             }
             depth -= 1;
+            if depth == 0 {
+                definition = true;
+            }
             i += 1;
             continue;
         }
@@ -839,16 +856,18 @@ pub fn is_readonly_graphql_document(doc: &str) -> bool {
             while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
                 i += 1;
             }
-            if depth == 0 {
-                match &doc[start..i] {
-                    "query" => has_query = true,
-                    "mutation" | "subscription" => return false,
-                    _ => {}
+            if depth == 0 && definition {
+                let word = &doc[start..i];
+                if word == operation {
+                    has_operation = true;
+                } else if word != "fragment" {
+                    return false;
                 }
+                definition = false;
             }
             continue;
         }
         i += 1;
     }
-    depth == 0 && has_query
+    depth == 0 && definition && has_operation
 }
