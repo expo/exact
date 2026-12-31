@@ -84,10 +84,10 @@ component App:
 ```
 
 - `inset(50%)` hides the whole button. A touch outside the visible part does not press it, so give people who see the screen another way to do the same thing.
-- On the web, the hidden button can still take keyboard focus.
+- On the web, the hidden button can still take keyboard focus. Make it visible when it has focus so people using a keyboard can see where they are.
 - On iOS, write a literal `inset()` with pixel lengths or percentages, or `none`. Put it on a `button`, or on a `text` that is not inside a button or another `text`. `exact check ios` refuses it on a link, an image or a box, and refuses rounded corners, other shapes and a computed value.
 - To change the clip on iOS while the app runs, put each literal on its own element in a branch of an `if`.
-- macOS, Android, Linux and Windows refuse `clip-path`. Keep the control visible there.
+- macOS, Android, Linux and Windows refuse `clip-path` on the button. Keep the control visible there.
 
 ### Give a button other names for Voice Control
 

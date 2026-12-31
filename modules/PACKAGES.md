@@ -61,10 +61,10 @@ a host that cannot link these providers.
 - Standalone iOS and Android apps without collections can find nearby
   Bluetooth LE devices and exchange packets with
   [`@exact/bluetooth`](#exactbluetooth).
-- Standalone iOS apps without collections or Canvas drawers in `data/`
-  can receive a call, even while the app is closed, with
-  [`@exact/calls`](#exactcalls) and a
-  [call transport](AUTHORING.md#bring-a-call-transport-to-ios).
+- With [`@exact/calls`](#exactcalls) and a
+  [call transport](AUTHORING.md#bring-a-call-transport-to-ios), a standalone
+  iOS app can receive calls even when closed. It can keep a local call
+  history. Omit account collections and Canvas drawers in `data/`.
 - Standalone iOS, macOS and Android apps without collections, and web apps, can scan
   codes with the camera through
   [`@exact/barcode-scanner`](#exactbarcode-scanner).
@@ -132,7 +132,7 @@ Check each package's entry for browser requirements.
 | [`@exact/vision`](#exactvision) | Crop a picture, read barcodes and text, or find faces | `cropImage` |
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
 | [`@exact/bluetooth`](#exactbluetooth) | Find nearby Bluetooth LE devices and exchange packets | Refused |
-| [`@exact/calls`](#exactcalls) | Ring a stopped iPhone app for an incoming call | Refused |
+| [`@exact/calls`](#exactcalls) | Receive calls on iOS even when the app is closed | Refused |
 | [`@exact/clipboard`](#exactclipboard) | Read and write the clipboard | `readText`, `readImage`, `writeText`, `writeHtml`, `writeUrl`, `writeImage` |
 | [`@exact/contacts`](#exactcontacts) | Let a person choose contacts | `selectContacts` |
 | [`@exact/device`](#exactdevice) | Device and network details | `getInfo`, `getNetwork`, `networkChanges` |
@@ -900,33 +900,42 @@ write. See [Read a heart rate strap](AUTHORING.md#read-a-heart-rate-strap).
 
 ### `@exact/calls`
 
-Ring an iPhone app for an incoming call, also when the app is not running. It
-works in a standalone iOS app without collections or Canvas drawers in `data/`.
-Every other host refuses the package.
+An incoming call can ring a standalone iOS app even when the app is closed.
+You can keep a [local call history](https://github.com/expo/exact/blob/main/modules/packages/calls/tests/ios/history.contract).
+Account collections, Canvas drawers in `data/` and other hosts cannot use
+`callEvents`.
 
 First [bring a call transport to iOS](AUTHORING.md#bring-a-call-transport-to-ios).
 Then add `@exact/calls` to `packages` in `app.json`, and add `app.launch` and
-`device.calls-push` to `grants` beside the transport's own.
+`device.calls-push` to `grants` alongside the transport's grants. Enable Push
+Notifications for the app ID and rebuild with a matching provisioning profile.
 
-`callEvents()` is a stream of what happens to a call:
+Call the transport from the app so the build links it. Here the root
+component forwards each call event to `signalCall` in the [example transport](https://github.com/expo/exact/blob/main/modules/packages/calls/tests/ios/modules/transport/module.contract).
 
 ```contract
 use callEvents, CallEvent from "@exact/calls"
+use signalCall from "local/transport"
 
 component App:
   resource event = callEvents() as shape CallEvent
+  task follow when event.id != "" key=`${event.id}/${event.kind}`:
+    change(forward)
+  action forward:
+    signalCall(id=event.id, kind=event.kind)
   view:
     text event.kind
 ```
 
 `CallEvent` is
 `{ kind: string, id: string, displayName: string, video: bool, token: string }`.
-`kind` is `token`, `incoming`, `answer`, `decline` or `end`. Send the `token`
-to your server, which rings the phone with a VoIP push. An empty `token` means
-that the earlier one no longer works.
+When `kind` is `token`, send the token to your server for VoIP pushes.
+An empty token on this event revokes the registration. The other events
+(`incoming`, `answer`, `decline` and `end`) carry the call ID instead.
 
-Keep the resource on the root component. Only the app's first window can read
-it, and a second reader fails with the code `busy`. See
+Keep the resource on the root component. A call can start the subscription
+before a window opens. The first window takes it over. Another window or
+a second subscription gets `busy`. See
 [the push payload, the order of the events and how to test on a locked phone](https://github.com/expo/exact/blob/main/modules/packages/calls/README.md).
 
 ### `@exact/clipboard`
