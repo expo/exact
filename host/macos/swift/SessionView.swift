@@ -537,6 +537,7 @@ final class SessionView: SessionViewBase {
     saveWidgetValues(session)
     guard let raw = protocolOpens.take(session) else {
       drainAppHostCommands(self, session)
+      if macosChecksForUpdates { drainDeliveryChecks(self) }
       drainClipboardWrites(self)
       drainSounds(self)
       drainEventStreams(self)
@@ -614,6 +615,7 @@ final class SessionView: SessionViewBase {
           if routeDividers.restore() || fit { take() }
         }
       }
+      if macosChecksForUpdates { drainDeliveryChecks(self) }
       drainClipboardWrites(self)
       drainSounds(self)
       drainEventStreams(self)

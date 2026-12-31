@@ -476,19 +476,8 @@ pub(super) fn prepare_ios(
     let (plan, manifest) = app;
     let (secrets, app_code) = flags;
     let bootstrap = prepare(app_dir, out.0, out.1, packages)?;
-    let app_code_digest = if app_code {
-        super::app_code::delivery_digest(app_dir, plan, &manifest.json).map_err(Failure::check)?
-    } else {
-        None
-    };
     record_ios_needs(
-        bundle,
-        bootstrap,
-        plan,
-        app_dir,
-        manifest,
-        secrets,
-        app_code_digest.as_deref(),
+        bundle, bootstrap, plan, app_dir, manifest, secrets, app_code,
     )
 }
 
@@ -499,29 +488,55 @@ pub(super) fn record_ios_needs(
     app_dir: &Path,
     manifest: &contract::Manifest,
     secrets: bool,
-    app_code_digest: Option<&str>,
+    app_code: bool,
 ) -> Result<Option<Vec<u8>>> {
     let_or_return!(Some(bytes) = bootstrap => Ok(None));
     let mut cfg: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bytes)?;
-    cfg.linked_capabilities.extend(ios_needs(plan));
+    cfg.linked_capabilities
+        .extend(source_needs(app_dir, manifest, plan, app_code)?);
     if secrets {
         cfg.linked_capabilities.insert(SECRET_STORE.into());
     }
-    if let Some(digest) = app_code_digest {
-        cfg.linked_capabilities
-            .insert(format!("{}{digest}", exact_delivery::IOS_APP_CODE));
-    }
     file_grants(&mut cfg.linked_capabilities, "host.ios.v1", bundle, plan)?;
-    let worlds = publication::worlds(&manifest.json)?;
-    let shown = super::default_world(&worlds);
-    let shown = shown.and_then(|first| world_table_name(exact_delivery::IOS_WORLDS, plan, first));
-    cfg.linked_capabilities.extend(shown);
-    let widgets = super::widgets::declared::digests(app_dir, manifest, plan)?;
-    cfg.linked_capabilities.extend(widgets);
     let bytes = serde_json::to_vec(&cfg)?;
     exact_delivery::DeliveryBootstrap::parse_and_validate(&bytes)
         .map_err(|e| format!("generated delivery.json: {e}"))?;
     Ok(Some(bytes))
+}
+
+/// Recreate the plan requirements and fixed tables that a standalone build records.
+pub fn ios_source_needs(
+    app_dir: &Path,
+    plan: &exact_plan::Plan,
+) -> Result<std::collections::BTreeSet<String>> {
+    let manifest = contract::Manifest::read(app_dir)
+        .map_err(Failure::check)?
+        .for_ios();
+    source_needs(
+        app_dir,
+        &manifest,
+        plan,
+        super::app_code::uses_any(app_dir, plan),
+    )
+}
+
+fn source_needs(
+    app_dir: &Path,
+    manifest: &contract::Manifest,
+    plan: &exact_plan::Plan,
+    app_code: bool,
+) -> Result<std::collections::BTreeSet<String>> {
+    let mut needs = ios_needs(plan);
+    if app_code {
+        let digest = super::app_code::delivery_digest(app_dir, plan, &manifest.json)
+            .map_err(Failure::check)?;
+        needs.extend(digest.map(|value| format!("{}{value}", exact_delivery::IOS_APP_CODE)));
+    }
+    let worlds = publication::worlds(&manifest.json)?;
+    let shown = super::default_world(&worlds);
+    needs.extend(shown.and_then(|first| world_table_name(exact_delivery::IOS_WORLDS, plan, first)));
+    needs.extend(super::widgets::declared::digests(app_dir, manifest, plan)?);
+    Ok(needs)
 }
 
 /// The signed manifest must name the store so that the installed app can check its links
@@ -701,6 +716,26 @@ pub(crate) fn check_ios(
     linked: impl FnOnce() -> Result<bool>,
 ) -> Option<(&'static str, String)> {
     let (key, missing) = exact_apple_stamp::classify::unlinked_delivery(plan)?;
+    check_request(plan, key, missing, linked)
+}
+
+pub fn check_mac(
+    plan: &exact_plan::Plan,
+    app_dir: &Path,
+    standalone: bool,
+) -> Option<(&'static str, String)> {
+    let key = exact_core_plan::delivery_check_key(plan)?;
+    check_request(plan, key, "To use deliveryCheck() or checkStatus on macOS, add a signed delivery.json beside app.contract and build a standalone app.", || {
+        if standalone { configured(app_dir) } else { Ok(false) }
+    })
+}
+
+fn check_request(
+    plan: &exact_plan::Plan,
+    key: &'static str,
+    missing: &str,
+    linked: impl FnOnce() -> Result<bool>,
+) -> Option<(&'static str, String)> {
     if exact_core_plan::any_command(plan, |name, n| {
         name == exact_core_plan::DELIVERY_CHECK && n != 0
     }) {

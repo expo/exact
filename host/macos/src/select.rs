@@ -455,6 +455,7 @@ selection_flags! {
         screen_turn: true from plan.resources.iter().any(|row| exact_core_plan::reads_orientation(plan, &row)),
         wall_clock: true from plan.locale.is_some() || selection::reads_wall_clock(plan),
         frame_counts: true from exact_core_plan::host_facts::reads_frames(plan),
+        mac_delivery_check: false from exact_core_plan::delivery_check_key(plan).is_some(),
         update_refusals: true from exact_core_plan::host_facts::reads_delivery_refusal(plan),
         bundle_version: true from exact_core_plan::host_facts::reads_bundle_version(plan),
         restart_session: true [input, standard_library] from exact_core_link::plan_restarts_session(plan),
@@ -476,6 +477,8 @@ selection_flags! {
         any_expression: false from config.any_expression,
     }
     swift(plan, config, release, local_views, app_modules, panes) deriving_from base {
+        manual_update: false => "macosChecksForUpdates" from exact_core_plan::calls_command(plan, exact_core_plan::DELIVERY_CHECK),
+        staged_update: false from selection::reads_resource(plan, "exactDelivery", &["staged"]),
         worker_engine: false,
         typography: true => "macosHasTypography" from selection::typography(plan)
             || has_style(plan, StyleId::WritingMode)
