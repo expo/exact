@@ -83,8 +83,8 @@ pub(super) fn eased(
                 Other::Ink(colours) => (Slot::Color, colours),
                 Other::Border(side, colours) => (SIDES[side.trailing_zeros() as usize], colours),
                 Other::Opacity(_) => (Slot::Opacity, [0; 2]),
-                // GTK's style sheet has the scale.
-                Other::Scale(_) | Other::Tint(_) => continue,
+                // GTK's style sheet has the scale, and the host fades no picture in.
+                Other::Scale(_) | Other::Tint(_) | Other::Arrival(_) => continue,
             };
             let Some(c) = boxes.get(&(look.node, slot)) else {
                 continue;

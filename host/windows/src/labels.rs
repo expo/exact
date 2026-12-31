@@ -1177,9 +1177,35 @@ impl Native for Labels {
     }
 
     #[cfg(all(windows, feature = "uniform"))]
-    fn shows(&mut self, id: u32, kind: Kind, seen: Rect, hides: bool) {
+    fn shows(&mut self, id: u32, kind: Kind, seen: Rect, hides: bool) -> bool {
+        let uniform = self.uniform.as_mut();
+        uniform.is_some_and(|uniform| uniform.shows(id, kind, seen, hides))
+    }
+
+    #[cfg(all(windows, feature = "uniform"))]
+    fn shows_posed(&mut self, id: u32, seen: Rect, paints: bool) -> bool {
+        let uniform = self.uniform.as_mut();
+        uniform.is_some_and(|uniform| uniform.shows_posed(id, seen, paints))
+    }
+
+    #[cfg(all(windows, feature = "uniform"))]
+    fn turn(&mut self, frame: &mut Frame) {
         if let Some(uniform) = &mut self.uniform {
-            uniform.shows(id, kind, seen, hides);
+            uniform.turn(frame);
+        }
+    }
+
+    #[cfg(all(windows, feature = "uniform"))]
+    fn sticks(&mut self, id: u32, from: f32, to: f32) {
+        if let Some(uniform) = &mut self.uniform {
+            uniform.sticks(id, from, to);
+        }
+    }
+
+    #[cfg(all(windows, feature = "uniform"))]
+    fn leaves(&mut self, left: Option<&display::host::motion::exits::Leaving>) {
+        if let Some(uniform) = &mut self.uniform {
+            uniform.leaves(left);
         }
     }
 

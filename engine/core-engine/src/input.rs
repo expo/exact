@@ -581,6 +581,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             | Event::Capture(_)
             | Event::View(_)
             | Event::Module { .. } => Verdict::AppRefused,
+            #[cfg(not(any(feature = "motion-results", exact_core_product, exact_core_no_std)))]
+            Event::MotionEnd { .. } => Verdict::AppRefused,
             Event::Clock { by_ms } => {
                 if by_ms.is_none() && self.timing.clock.is_some() {
                     return Verdict::AppRefused;
