@@ -10,7 +10,7 @@ extension ScrollPositionWrites {
       else { continue }
       let pending = host.deferredWrites[scroll]
       let held = pending.flatMap { $0.generation == generation ? $0.axes : nil }
-      let axes = row.axes | (held ?? 0)
+      let axes = row.requestedAxes | (held ?? 0)
       if scroll.isLiveScrolling || snapshot.inert(row.node) {
         host.deferredWrites.hold(scroll, generation: generation, axes: axes)
         // A visible new list needs its rows now. Keep the write for the report on activation.
@@ -20,7 +20,7 @@ extension ScrollPositionWrites {
         }
       } else {
         if pending != nil { host.deferredWrites.remove(scroll) }
-        Self.move(scroll, axes)
+        Self.move(scroll, axes, smooth: row.smooth)
         if held != nil { scroll.reportResumedClip() }
       }
     }
@@ -33,11 +33,11 @@ extension ScrollPositionWrites {
     }
   }
 
-  @MainActor static func move(_ scroll: SceneScrollView, _ axes: UInt32) {
+  @MainActor static func move(_ scroll: SceneScrollView, _ axes: UInt32, smooth: Bool = false) {
     guard let host = scroll.host,
       var row: ExactSceneScrollPosition = host.snapshot?.row(scroll.nodeId, .scrollposition)
     else { return }
-    row.axes &= axes
+    row.axes = row.requestedAxes & axes
     scroll.acceptScrollRequest(row.axes)
     let clip = scroll.contentView
     let range = clip.scrollRange
@@ -49,7 +49,7 @@ extension ScrollPositionWrites {
       next.y = scroll.requestedTop(next.y, in: range, scale: scale)
     }
     guard next != clip.bounds.origin else { return }
-    scroll.moveClip(to: next)
+    movePosition(scroll, next, smooth)
     scroll.swipe.offsetWritten(scroll)
     host.scrollReports.needsFlushAfterDrain = true
   }

@@ -3288,6 +3288,11 @@ They then check the hit targets and all four edges of a stationary overlay (LLP 
 
 Apply changed `scrollLeft` and `scrollTop` axes after the document and its
 insets settle, before commands such as `scrollIntoView` (LLP 1172.023.000).
+On a `scroll` with literal `scroll-behavior="smooth"`, animate changes from
+the current clip origin unless Reduce Motion is on. Opening positions are
+immediate. In `authored_positions_on_main` and `authored_positions_on_worker`,
+observe an intermediate top between 160 and 430 with the horizontal offset
+still at 120.
 A live gesture keeps the clip until settlement. A newly mounted, visible
 scroller takes its opening position even under an inert ancestor. Keep
 the write for the report on activation. A hidden page waits, and a retained

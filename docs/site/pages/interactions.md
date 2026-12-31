@@ -1094,9 +1094,24 @@ On the web, use `position-try-fallbacks="flip-block, flip-inline"` to allow both
 
 ## Scrolling
 
-On iOS and the web, `scroll-behavior="smooth"` on a `scroll` animates changes to
+On iOS, macOS and the web, `scroll-behavior="smooth"` on a `scroll` animates changes to
 `scrollLeft` and `scrollTop`. The initial position and `"auto"` apply the offset
-immediately, as Reduce Motion does on iOS. To reveal a mounted date by its id,
+immediately, as Reduce Motion does on iOS and macOS.
+
+```contract
+component App:
+  state top = 0
+  action next:
+    top = top + 100
+  view:
+    column:
+      button "Next row" press=next
+      scroll height=100 scrollTop=top scroll-behavior="smooth":
+        for n in range(10) key=n:
+          text `Row ${n}` height=100 flex-shrink=0
+```
+
+To reveal a mounted date by its id,
 call `scrollIntoView("week-2", block="nearest", inline="start", behavior="smooth")`.
 
 In a right-to-left layout, a sideways `scroll` starts at its right edge and continues to the left. `scrollLeft` is 0 at the start and counts down, as in a browser: `scrollLeft=(-240)` opens 240 pixels further on. A `scroll` action receives the same values. Content that arrives later leaves the reader in place.
@@ -1291,7 +1306,7 @@ In an app that also runs on Linux or Windows, put the list with these handlers u
 
 ### Follow until a person scrolls
 
-A transcript that moves with the sound should stop moving once a person scrolls it. `scroll` cannot tell the two apart. On Android, macOS and standalone iOS, use `scrolldragstart` to stop following as soon as the reader takes over. On iPadOS this also covers keyboard paging and wheel pans between two calls to `scrollIntoView`.
+A transcript that moves with the sound should stop moving once a person scrolls it. `scroll` cannot tell the two apart. On Android, macOS and standalone iOS, use `scrolldragstart` to stop following as soon as the reader takes over. On iPadOS, keyboard paging and wheel pans can take over even while a row is moving into view. If the gesture only bounces at the edge, the reveal continues.
 
 ```contract
 component Transcript:

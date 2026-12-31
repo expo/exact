@@ -820,6 +820,11 @@ struct MacSectionHeaders {
     swift_sources!(swift; selected.scroll && selected.indicator_flash => [
         include_str!("../swift/IndicatorFlash.swift")
     ] else "@inline(__always) func flashIndicators(_: SessionView, _: UInt32) {}\n");
+    swift_sources!(swift; selected.scroll && (selected.reveal || selected.smooth_positions) => [
+        include_str!("../swift/ClipAnimation.swift")
+    ] else if selected.scroll && selected.scroll_positions {
+        "@MainActor func movePosition(_ scroll: SceneScrollView, _ point: CGPoint, _: Bool) { scroll.moveClip(to: point) }\n"
+    } else { "" });
     swift_sources!(swift; selected.scroll && selected.reveal => [
         include_str!("../../../apple/reveal/RevealOffset.swift"),
         include_str!("../swift/Reveal.swift")

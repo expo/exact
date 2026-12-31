@@ -181,6 +181,7 @@ extension SessionView {
     precondition(host.ends.count == 2)
     indirectInput()
     keyboardCompletion()
+    takingOver()
     print("drag releases passed")
   }
 
@@ -272,6 +273,53 @@ extension SessionView {
     host.scrollViewWillBeginDragging(scroll)
     host.scrollViewDidEndDragging(scroll, willDecelerate: false)
     precondition(scroll.releases.last == [0, 0, 0, 80, 0], "stale wheel projection")
+  }
+
+  @MainActor static func takingOver() {
+    let host = SessionView()
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+    let scroll = Probe(frame: window.bounds)
+    window.addSubview(scroll)
+    scroll.tag = 1
+    host.views[1] = scroll
+    scroll.contentSize = CGSize(width: 100, height: 500)
+    scroll.contentOffset.y = 100
+    let gesture = IndirectPan()
+    scroll.addGestureRecognizer(gesture)
+    let key = PagePress()
+    key.gestures = [gesture]
+    precondition(host.followTarget(scroll) { CGPoint(x: 0, y: 360) })
+    scroll.advanceEndReveal(by: 1.0 / 60)
+    let shown = scroll.contentOffset.y
+    scroll.pressesBegan([key], with: nil)
+    scroll.advanceEndReveal(by: 1.0 / 60)
+    precondition(scroll.contentOffset.y == shown, "reveal displaced the first key frame")
+    scroll.setContentOffset(CGPoint(x: 0, y: shown - 20), animated: false)
+    scroll.pressesEnded([key], with: nil)
+    precondition(!scroll.revealing && scroll.starts == 1)
+
+    scroll.contentOffset.y = 0
+    precondition(host.followTarget(scroll) { CGPoint(x: 0, y: 360) })
+    scroll.pressesBegan([key], with: nil)
+    scroll.setContentOffset(CGPoint(x: 0, y: -10), animated: false)
+    scroll.setContentOffset(.zero, animated: false)
+    gesture.phase = .ended
+    scroll.pressesEnded([key], with: nil)
+    scroll.advanceEndReveal(by: 1.0 / 60)
+    precondition(scroll.revealing && scroll.contentOffset.y > 0 && scroll.starts == 1)
+
+    scroll.contentOffset.y = 0
+    precondition(host.followTarget(scroll) { CGPoint(x: 0, y: 360) })
+    gesture.phase = .began
+    scroll.wheel = gesture
+    scroll.simulatedDrag = true
+    host.scrollViewWillBeginDragging(scroll)
+    scroll.contentOffset.y = -10
+    scroll.advanceEndReveal(by: 1.0 / 60)
+    scroll.contentOffset.y = 0
+    precondition(scroll.revealing && scroll.starts == 1, "edge bounce ended the reveal")
+    scroll.contentOffset.y = 20
+    precondition(!scroll.revealing && scroll.starts == 2)
   }
 
   @MainActor static func keyboardCompletion() {
