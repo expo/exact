@@ -2,7 +2,7 @@ check = '''
 set -e
 features="account,commands,origin,reads,videos"
 cargo test --locked -p exact-linux --lib --features "$features" -- video:: retry_only_opens
-xvfb-run -a cargo test --locked -p exact-linux --lib --features "$features" -- --ignored --test-threads=1 video::feed_tests
+xvfb-run -a cargo test --locked -p exact-linux --lib --features "$features" -- --ignored video::feed_tests
 '''
 
 builds = "Builds the Linux window with the player once for both runs of its tests."
