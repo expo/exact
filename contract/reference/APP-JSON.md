@@ -170,7 +170,7 @@ On Android devices with certain graphics drivers, including Huawei's, Exact auto
 
 `exact check` refuses `"uniform"` for the web in every app. An app with a canvas, a game or a collection is refused on iOS, Android and Linux (`exact check ios` and `exact check android` do not report those build refusals), and on Linux an app with live activities, a query in Rust or signed updates is refused too.
 
-In an app with this setting, `exact check ios`, `exact check macos` and the Android build refuse an `image` that has a [`placeholder` or `fadeDuration`](../../docs/site/pages/styles.md#show-something-while-a-picture-loads) (`exact check android` does not report that build refusal). Both attributes work on iOS, macOS and Android with the default renderer.
+In an app with this setting, `exact check ios` and `exact check macos` refuse an `image` that has a [`placeholder` or `fadeDuration`](../../docs/site/pages/styles.md#show-something-while-a-picture-loads). Both attributes work there with the default renderer, and on Android with either.
 
 Leave the key out, or write `"platform"`, for an app that is refused because of this setting. Do the same for an app that needs something that the renderer leaves out:
 

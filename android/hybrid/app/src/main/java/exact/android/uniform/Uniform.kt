@@ -212,6 +212,8 @@ internal class UniformPage {
     private var screen: UniformScreen? = null
     private var window: SurfaceHolder? = null
     private var windowed = false
+    /** Those whose pixels go when no image fades to them any more. */
+    private val fading = ArrayList<String>()
     private val known = KnownPictures { url ->
         UniformNative.forget(view, url)
         // The store may have dropped the pixels, which the renderer had. Now nothing has them.
@@ -432,7 +434,12 @@ internal class UniformPage {
     /** Has the store let go of the pixels that the renderer has made its own pictures of. */
     private fun givePixels(now: Long) {
         gave = now
-        while (true) images?.give(UniformNative.letGo(view) ?: break)
+        val scene = page?.scene
+        if (IMAGE_FADES && fading.isNotEmpty()) fading.removeAll { url -> (scene?.fades(url) != true).also { if (it) images?.give(url) } }
+        while (true) {
+            val url = UniformNative.letGo(view) ?: break
+            if (IMAGE_FADES && scene?.fades(url) == true) fading.add(url) else images?.give(url)
+        }
     }
 
     private fun letGo() {
@@ -461,6 +468,7 @@ internal class UniformPage {
      * the box in its place, turned and scaled it.
      */
     fun body(host: ExactCanvasView, canvas: Canvas, node: SceneNode): Boolean {
+        if (IMAGE_FADES && host.scene.showsStandIn(node, known::shows)) return false
         // The host cuts a hole for these, and draws the poster of a video.
         if (node.kind == KIND_VIDEO || node.kind == KIND_FRAME || node.kind == KIND_NATIVE_VIEW) return false
         if (node.isDrawnControl) return false
@@ -690,6 +698,10 @@ internal class UniformPage {
             val density = host.primitives.density
             scene.forEachRing(host.width / density, host.height / density, host.renderRootOverride) { ids.add(it.id) }
         }
+        if (IMAGE_FADES) {
+            val density = host.primitives.density
+            scene.forEachStandIn(host.width / density, host.height / density, host.renderRootOverride, known::shows) { ids.add(it.id) }
+        }
         if (TOGGLES) scene.forEachTurn { ids.add(it.id) }
         if (SLIDERS) scene.slides?.let { ids.add(it.id) }
         if (LAYOUT_MOTION) scene.layoutMotion.forEachNode { if (scene.nodes[it]?.animatingLayout == true) ids.add(it) }
@@ -781,7 +793,9 @@ internal class UniformPage {
         host.images.evicted { url -> known.lose(url) && UniformNative.drop(view, url) }
         host.images.looking {
             for ((url, nodes) in scene.imageNodesByUrl) {
-                val picture = nodes.mapNotNull { id -> scene.nodeById(id)?.let { host.imageBitmap(it, draws = false) } }
+                // One that only stands in for another shows as long as the host draws it.
+                val own = if (IMAGE_FADES) nodes.filter { id -> scene.nodeById(id)?.imageUrl == url } else nodes
+                val picture = own.mapNotNull { id -> scene.nodeById(id)?.let { host.imageBitmap(it, draws = false) } }
                     .maxByOrNull { it.width } ?: continue
                 if (known.has(url, picture.width)) continue
                 val bytes = if (picture.config == Bitmap.Config.ARGB_8888) picture else picture.copy(Bitmap.Config.ARGB_8888, false)
