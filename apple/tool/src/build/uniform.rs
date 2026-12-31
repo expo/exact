@@ -88,6 +88,9 @@ pub fn uniform_archive(
     out: &Path,
 ) -> Result<PathBuf> {
     let manifest = root().join("uniform/apple/Cargo.toml");
+    let cache = std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root().join("target"));
     let target = engine.target.as_str();
     let flags = scene_flags(&core_archive_recipe("out", engine, Some("links.rs"))?);
     let mut command = std::process::Command::new("cargo");
@@ -104,7 +107,7 @@ pub fn uniform_archive(
         .arg(&manifest)
         .args(["--config", "profile.release.panic=\"abort\""])
         .args(settings)
-        .env("CARGO_TARGET_DIR", root().join("target/uniform"))
+        .env("CARGO_TARGET_DIR", cache.join("uniform"))
         .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"))
         .env(
             match target.contains("-ios") {
