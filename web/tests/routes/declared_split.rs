@@ -304,6 +304,7 @@ fn declared_split_regression_publication() {
             .replace("            text `Width ${wide}`", "            input autofocus=true submit=open blur=save aria-label=\"Filter\"\n            text `${saved}` testId=\"saved\""),
         "split-focus" => include_str!("split-focus.contract").to_owned(),
         "split-live-bounded" => include_str!("split-live.contract")
+            .replace("closed ||", "top(nav).name == \"home\" || closed ||")
             .replace("width=320 minWidth", "width=320 minPane=200 maxPane=400 minWidth")
             .replace("wide > 0 ?", "wide == 1 ? \"0x100\" : wide > 0 ?")
             .replace("            button \"Sidebar\"", "            text (splitCollapsed(nav, \"home\") ? \"narrow\" : \"wide\") testId=\"room\"\n            button \"Sidebar\""),

@@ -60,6 +60,8 @@ mod states;
 #[path = "table/streams.rs"]
 mod streams;
 mod support;
+#[path = "table/swift.rs"]
+mod swift_inputs;
 #[path = "table/text_selection.rs"]
 mod text_selection;
 #[path = "table/undescribed.rs"]
@@ -597,6 +599,10 @@ fn every_verb_passes_with_an_envelope_its_schema_accepts() {
         ("exact check --grammar-treesitter", &[]),
         ("exact module new barcode", &[("app.json", b"{}")]),
         ("exact setup --check", &[]),
+        (
+            "exact swift ios --out host",
+            &[("app.contract", b"component App:\n  view:\n    text \"Hi\"\n")],
+        ),
         (
             "exact build web --release --profile direct",
             &[
