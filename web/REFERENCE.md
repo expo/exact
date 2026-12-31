@@ -487,8 +487,8 @@ would need to follow a changing or percentage bottom inset.
 
 Release includes baked Markdown row data only in documents that can mount the reader, and development ships the plan's reader data once in each document.
 
-Reader documents block workers by default. An app that declares `app-sources`
-can set `web_source_worker` to a module name such as `sqlite.mjs`. The
+Reader documents block workers by default. A live Markdown reader or client
+shell that declares `app-sources` can set `web_source_worker` to a module name such as `sqlite.mjs`. The
 publisher checks that `modules/web` supplies the named file. The recorded
 policy then allows workers from the same origin. If a `local/*` module imports
 [`moduleURL`](../modules/AUTHORING.md#build-a-widget), the policy of every document

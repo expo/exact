@@ -345,7 +345,9 @@ pub fn reminder_provider(
     id: &str,
     mut schema: ModuleSchema,
 ) -> Result<ModuleSchema, String> {
-    omit_reminder_actions(&mut schema);
+    if !reminds_with(plan, REMINDER_ACTIONS) {
+        omit_reminder_actions(&mut schema);
+    }
     linked_slice(
         plan,
         id,

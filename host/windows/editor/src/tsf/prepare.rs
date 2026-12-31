@@ -24,6 +24,44 @@ pub(super) type Effect = (Decoration, ID2D1SolidColorBrush);
 pub(super) type Effects = Option<Arc<[Effect]>>;
 type Shape = (IDWriteTextLayout, f32, Effects);
 
+impl Decoration {
+    pub fn text_range(&self) -> DWRITE_TEXT_RANGE {
+        DWRITE_TEXT_RANGE {
+            startPosition: self.range.start as u32,
+            length: self.range.len() as u32,
+        }
+    }
+
+    /// The editor and the page must break lines with the same letters.
+    pub fn apply_style(&self, layout: &IDWriteTextLayout) -> Result<()> {
+        let range = self.text_range();
+        unsafe {
+            #[cfg(feature = "decorations")]
+            if let Some(style) = &self.source {
+                if let Some(weight) = style.weight {
+                    layout.SetFontWeight(DWRITE_FONT_WEIGHT(weight.clamp(1, 999).into()), range)?;
+                }
+                if style.normal {
+                    layout.SetFontStyle(DWRITE_FONT_STYLE_NORMAL, range)?;
+                }
+                if style.underline {
+                    layout.SetUnderline(true, range)?;
+                }
+            }
+            if self.bold {
+                layout.SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, range)?;
+            }
+            if self.strike {
+                layout.SetStrikethrough(true, range)?;
+            }
+            if self.italic {
+                layout.SetFontStyle(DWRITE_FONT_STYLE_ITALIC, range)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 pub(super) fn layout(
     factory: &IDWriteFactory,
     format: &Format,
@@ -41,32 +79,8 @@ pub(super) fn layout(
             if span.range.is_empty() || !boundary(span.range.start) || !boundary(span.range.end) {
                 return Err(E_INVALIDARG.into());
             }
-            let range = DWRITE_TEXT_RANGE {
-                startPosition: span.range.start as u32,
-                length: span.range.len() as u32,
-            };
-            layout.SetDrawingEffect(brush, range)?;
-            #[cfg(feature = "decorations")]
-            if let Some(style) = &span.source {
-                if let Some(weight) = style.weight {
-                    layout.SetFontWeight(DWRITE_FONT_WEIGHT(weight.clamp(1, 999).into()), range)?;
-                }
-                if style.normal {
-                    layout.SetFontStyle(DWRITE_FONT_STYLE_NORMAL, range)?;
-                }
-                if style.underline {
-                    layout.SetUnderline(true, range)?;
-                }
-            }
-            if span.bold {
-                layout.SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, range)?;
-            }
-            if span.strike {
-                layout.SetStrikethrough(true, range)?;
-            }
-            if span.italic {
-                layout.SetFontStyle(DWRITE_FONT_STYLE_ITALIC, range)?;
-            }
+            layout.SetDrawingEffect(brush, span.text_range())?;
+            span.apply_style(&layout)?;
         }
         let sample = if interactive { text } else { &[] };
         let metrics = super::fallback::measure(factory, &layout, sample, stop)?;

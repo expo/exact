@@ -401,6 +401,25 @@ fn step_json(step: &Step, s: &mut String) {
                 None => s.push_str(",\"times\":null"),
             }
         }
+        Step::Capture {
+            id,
+            path,
+            clip,
+            width,
+            height,
+            error,
+            message,
+            ..
+        } => {
+            let op = if error.is_empty() {
+                "answer-capture"
+            } else {
+                "fail-capture"
+            };
+            let record = serde_json::json!({ "op": op, "line": line, "id": id, "path": path, "clip": clip,
+                "width": width, "height": height, "error": error, "message": message });
+            return s.push_str(&record.to_string());
+        }
         Step::AnswerCall { source, body, .. } => {
             s.push_str("{\"op\":\"answer-call\",\"source\":");
             q(source, s);

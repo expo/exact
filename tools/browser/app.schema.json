@@ -462,7 +462,7 @@
     "web_source_worker": {
       "x-ios-impact": "metadata-only",
       "type": "string",
-      "description": "Name a worker in modules/web to opt a live Markdown reader with app-sources into same-origin workers."
+      "description": "Name a worker in modules/web to allow same-origin workers in a client shell or live Markdown reader that uses app-sources."
     },
     "web_mounted_references": {
       "type": "boolean",
