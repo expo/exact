@@ -280,8 +280,8 @@ fn desk() -> Desk {
     Desk { bus, calls }
 }
 
-/// Open the app as its executable does, and return when its window closes.
-fn run(root: &Path, service: bool) {
+/// Open the app as its executable does with `flag`, and return when its window closes.
+fn run(root: &Path, flag: Option<&str>) -> Result<(), String> {
     let entry = root.join("app.contract");
     let compiled = contract::compile_path_ported_for_target(&entry, "linux").unwrap();
     let mut linked = api::providers::Linked::default();
@@ -304,7 +304,7 @@ fn run(root: &Path, service: bool) {
     let schema = serde_json::to_vec(&schemas[0]).unwrap();
     let release = serde_json::to_vec(&release).unwrap();
     let launch = Launch {
-        flag: service.then(|| "--dbus".into()),
+        flag: flag.map(Into::into),
         ..Default::default()
     };
     Package::with_reminders(&schema, |package| {
@@ -315,7 +315,6 @@ fn run(root: &Path, service: bool) {
         };
         show_providers(app, plan, linked, launch)
     })
-    .unwrap();
 }
 
 /// The folder of an app that posts reminders, in the private data folder of this test.
@@ -393,9 +392,9 @@ fn click_in_each_state(source: &str) {
             std::process::exit(101);
         }
     });
-    run(&root, false);
+    run(&root, None).unwrap();
     exited.recv_timeout(LIMIT).unwrap();
-    run(&root, true);
+    run(&root, Some("--dbus")).unwrap();
     person.join().unwrap();
 }
 
@@ -410,6 +409,33 @@ fn seeded_a_reminder_click_runs_the_root_action_once() {
 #[ignore = "requires a GTK display"]
 fn seeded_a_reminder_click_runs_the_root_action_of_a_collection_once() {
     click_in_each_state(&ORDINARY.replace("TYPES", TYPES).replace("LIST", LIST));
+}
+
+/// A program chooses the features of the window that it opens.
+#[cfg(all(feature = "origin", not(feature = "commands")))]
+#[test]
+#[ignore = "runs with the window tests of reminders"]
+fn a_program_without_commands_refuses_a_collection_with_reminders_that_needs_them() {
+    if private_log().is_some() {
+        return;
+    }
+    let plain = ORDINARY.replace("TYPES", TYPES).replace("LIST", LIST);
+    let field = r#"textarea value=heard input=edit decorations=TextDecorations(value=heard, spans=[TextDecorationSpan(name="comment", start=0, end=0)]) aria-label="Heard"
+      button "Post""#;
+    let edit = "  action edit(next: string):\n    heard = next\n  view:";
+    let painted = plain
+        .replace("  view:", edit)
+        .replace(
+            "routes nav:",
+            "decoration comment color=\"#15803d\"\nroutes nav:",
+        )
+        .replace("button \"Post\"", field);
+    let root = app(&plain);
+    assert_eq!(run(&root, Some("--verify")), Ok(()));
+    let painted = painted.replace("PACKAGE", exact_pkg_notifications::PACKAGE_ID);
+    fs::write(root.join("app.contract"), painted).unwrap();
+    let refused = "Linux module presenter lacks the required window commands";
+    assert_eq!(run(&root, Some("--verify")), Err(refused.into()));
 }
 
 #[cfg(feature = "commands")]
@@ -504,7 +530,7 @@ fn paints_and_hears(source: &str) {
             std::process::exit(101);
         }
     });
-    run(&root, false);
+    run(&root, None).unwrap();
     person.join().unwrap();
 }
 

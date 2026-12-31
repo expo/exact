@@ -217,10 +217,32 @@ fn seeded_linux_reminder_presenters_match_the_sdk() {
         let page = source.replace("component Notes:", page);
         let network = "source fetch() -> number:\n  url \"https://example.org/count\"\ncomponent Notes:\n  resource count = fetch() as shape number";
         let button = |to: &str| source.replace("press=remind", to);
-        let mut linked = vec![painted(&source), button("press=remind title=\"Post\"")];
+        let select = r#"select value="Oak" aria-label="Tree":
+        option "Oak"
+      button "Remind""#;
+        let mut linked = vec![
+            painted(&source),
+            button("press=remind title=\"Post\""),
+            source.replace("remind:", "remind:\n    removeAllRanges()"),
+            source.replace("button \"Remind\"", select),
+        ];
         let mut refused = vec![("network", source.replace("component Notes:", network))];
         let another = "remind:\n    openWindow(path(\"home\"))";
         refused.push(("openWindow", painted(&source).replace("remind:", another)));
+        let view = "type View = { width: number }\ncomponent Notes:\n  resource size = exactViewport() as shape View";
+        let view = source
+            .replace("component Notes:", view)
+            .replace("\"Remind\"", "(size.width > 400 ? \"Remind\" : \"\")");
+        // Beside app.ts, only a window with a collection reads its size.
+        let mut unread = None;
+        match (collection, script) {
+            (false, true) => unread = Some(view),
+            (false, false) => linked.push(view),
+            (true, _) => {
+                let over = "  action over(hovered: bool):\n    copyText(\"42\")\n  view:";
+                linked.push(button("press=remind hover=over").replace("  view:", over));
+            }
+        }
         match collection {
             true => refused.push(("exactPage", page)),
             false => linked.push(page.replace("\"Remind\"", "(page.hasFocus ? \"Remind\" : \"\")")),
@@ -237,6 +259,10 @@ fn seeded_linux_reminder_presenters_match_the_sdk() {
             );
         }
         if !script || exact_js_ts_build::Tools::resolve().is_ok() {
+            if let Some(variant) = unread {
+                let reason = build(&variant).err().expect("a size beside app.ts");
+                assert!(reason.contains("app.ts requires a window"), "{reason}");
+            }
             for variant in linked {
                 let (app, plan, _) = build(&variant).unwrap_or_else(|e| panic!("{e}\n{variant}"));
                 open(&app, &plan, root).unwrap();
