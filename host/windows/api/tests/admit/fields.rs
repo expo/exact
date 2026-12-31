@@ -138,9 +138,7 @@ fn a_type_that_changes_cannot_become_a_colour() {
     assert!(message.contains("`color`"), "{message}");
 }
 
-#[test]
-fn decorations_belong_to_plain_fields() {
-    let source = r##"decoration comment color="#15803d" font-style="italic"
+const SOURCE: &str = r##"decoration comment color="#15803d" font-style="italic"
 component Example:
   state draft = "let x = 1;\n// note"
   derive start = draft.indexOf("//")
@@ -150,6 +148,10 @@ component Example:
   view:
     textarea value=draft input=edit decorations=marks font-family="monospace" aria-label="Source"
 "##;
+
+#[test]
+fn decorations_belong_to_plain_fields() {
+    let source = SOURCE;
     assert_eq!(
         admit(&plan(source), &App::default()).unwrap(),
         Runner::Standard
@@ -164,6 +166,45 @@ component Example:
     ] {
         admit(&plan(&color.replace("textarea", tag)), &App::default()).unwrap();
     }
+    for kind in ["password", "number", "color"] {
+        let mut field = plan(&color.replace("textarea", "input type=\"search\""));
+        let at = field.strings.iter().position(|s| s == "search").unwrap();
+        field.strings.set(at, kind);
+        assert!(refused(&field).contains("decorations"), "{kind}");
+    }
     let label = color.replace("textarea value=draft input=edit", "text draft");
     assert!(refused(&plan(&label)).contains("only on fields"));
+}
+
+#[test]
+fn a_decorated_package_needs_a_runner_that_knows_ranges() {
+    let source = SOURCE;
+    let bare = source.replace(" decorations=marks", "");
+    let package = |source: &str| encode(&App::default(), &plan(source), &Art::default()).unwrap();
+    let mut decorated = package(source);
+    let plain = package(&bare);
+    let header = |bytes: &[u8]| {
+        let end = bytes[32..].iter().position(|&b| b == b'\n').unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&bytes[32..32 + end]).unwrap();
+        value["protocol"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(
+        header(&decorated),
+        exact_windows_api::protocol(Runner::Standard)
+    );
+    assert_ne!(header(&decorated), header(&plain));
+    for bytes in [&plain, &decorated] {
+        decode(bytes, Runner::Standard).unwrap();
+    }
+    let protocol = header(&decorated);
+    let at = decorated
+        .windows(protocol.len())
+        .position(|s| s == protocol.as_bytes())
+        .unwrap();
+    decorated[at..at + protocol.len()].copy_from_slice(header(&plain).as_bytes());
+    let digest = Sha256::digest(&decorated[32..]);
+    decorated[..32].copy_from_slice(&digest);
+    assert!(decode(&decorated, Runner::Standard)
+        .unwrap_err()
+        .contains("protocol"));
 }

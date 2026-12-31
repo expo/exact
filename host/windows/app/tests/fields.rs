@@ -687,6 +687,19 @@ mod painted {
     }
 
     #[test]
+    fn decoration_background_is_independent_of_text_alpha() {
+        for ink in ["#00000000", "#00000080"] {
+            let source = SOURCE
+                .replace(
+                    "color=\"#15803d\"",
+                    "color=\"#15803d\" background-color=\"#ffcc00\"",
+                )
+                .replace("textarea ", &format!("textarea color=\"{ink}\" "));
+            assert!(pixels(&open(&source)).contains(&0xffffcc00), "{ink}");
+        }
+    }
+
+    #[test]
     fn decorations_keep_their_colour_across_focus_and_scroll() {
         let prefix = "row\\n".repeat(40);
         let source = SOURCE

@@ -368,12 +368,17 @@ const STANDARD: &[&str] = &[
 ];
 
 /// The engine compares the plan's own schema digest when it admits the plan.
-pub(crate) fn digest(_runner: Runner) -> String {
+pub(crate) fn digest(_runner: Runner, decorations: bool) -> String {
     let lists =
         format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{FRAME:?}{UNFRAMED:?}{MENU:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}{GRANTS:?}{STANDARD:?}");
     #[cfg(feature = "video")]
     let lists = if _runner == Runner::Video {
         format!("{lists}{VIDEO:?}{MEDIA_EVENTS:?}{SEEK:?}")
+    } else {
+        lists
+    };
+    let lists = if decorations {
+        format!("{lists}field decorations")
     } else {
         lists
     };
@@ -599,6 +604,15 @@ impl Report<'_> {
                     for name in names {
                         let name = name.unwrap_or("untyped");
                         self.controls |= !["button", "submit"].contains(&name);
+                        if kind == NodeType::TextInput
+                            && !matches!(name, "text" | "search" | "email" | "url" | "tel")
+                            && node
+                                .bindings
+                                .iter()
+                                .any(|id| self.plan.binding(id).is_prop(PropId::Decorations))
+                        {
+                            self.refuse(format!("Windows cannot draw `decorations` on a `{name}` input. Remove `decorations` or use a plain `textarea`."), Some(site));
+                        }
                         if name == "password" && hears(&[EventKind::Compositionstart]) {
                             self.refuse("Windows disables composition in a password field. Remove `compositionstart` and handle `input` instead.".into(), Some(site));
                         }

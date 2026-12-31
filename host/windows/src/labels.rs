@@ -419,6 +419,7 @@ impl Labels {
     /// `nested` holds the runs of a joined paragraph or a title.
     fn prepare(
         &mut self,
+        _opacity: u32,
         view: &View<'_>,
         frame: &mut Frame,
         label: Label<'_>,
@@ -426,7 +427,17 @@ impl Labels {
         batch: &mut Option<&mut Vec<Quad>>,
     ) -> Result<Option<Ink>> {
         let clip = self.grid.clip(label.clip).within(frame.bounds());
-        let blank = label.text.is_empty() || (label.runs.is_empty() && label.ink & 255 == 0);
+        #[cfg(feature = "field-decorations")]
+        let field_runs = self
+            .fields
+            .get(&label.id)
+            .and_then(|paint| paint.runs.as_deref());
+        #[cfg(feature = "field-decorations")]
+        let decorated = field_runs.is_some_and(|runs| !runs.is_empty());
+        #[cfg(not(feature = "field-decorations"))]
+        let decorated = false;
+        let blank =
+            label.text.is_empty() || (!decorated && label.runs.is_empty() && label.ink & 255 == 0);
         // Tab needs the line positions even when a scrollport hides the paragraph.
         let hidden = clip.rect.is_empty();
         if blank || hidden && !label.runs.iter().any(|run| run.tracks_hits()) {
@@ -509,13 +520,12 @@ impl Labels {
         // alignments only on a miss. Every paint recomputes origin and clip.
         let plain = nested.as_ref().is_none_or(Runs::plain);
         #[cfg(feature = "field-decorations")]
-        let decorations = self.fields.get(&label.id).and_then(|paint| {
-            let runs = paint.runs.as_deref()?;
+        let decorations = field_runs.and_then(|runs| {
             let start = scrolled.as_ref().map_or(0, |part| part.start);
             let disabled = snapshot
                 .item(id)
                 .is_some_and(|item| item.node.flags & flag::DISABLED != 0);
-            crate::forms::decorations::visible(runs, start, label.text, label.ink & 255, disabled)
+            crate::forms::decorations::visible(runs, start, label.text, _opacity, disabled)
         });
         // Keep a separate slot for each decorated input, even for equal strings.
         #[cfg(feature = "field-decorations")]
@@ -768,7 +778,19 @@ impl Labels {
         nested: Option<Runs>,
         batch: &mut Option<&mut Vec<Quad>>,
     ) -> Result<()> {
-        let Some(mut ink) = self.prepare(view, frame, label, nested, batch)? else {
+        self.draw_with_opacity(255, view, frame, label, nested, batch)
+    }
+
+    fn draw_with_opacity(
+        &mut self,
+        opacity: u32,
+        view: &View<'_>,
+        frame: &mut Frame,
+        label: Label<'_>,
+        nested: Option<Runs>,
+        batch: &mut Option<&mut Vec<Quad>>,
+    ) -> Result<()> {
+        let Some(mut ink) = self.prepare(opacity, view, frame, label, nested, batch)? else {
             return Ok(());
         };
         let plain = self.records || (ink.clip.round.is_none() && ink.opacity == 255);
@@ -1152,6 +1174,21 @@ impl Native for Labels {
         }
         let nested = (!label.runs.is_empty()).then(|| Runs::joined(view, label));
         if let Err(e) = self.draw(view, frame, label, nested, batch) {
+            self.measure.failure.set(Some(e.code()));
+        }
+        true
+    }
+
+    #[cfg(feature = "field-decorations")]
+    fn field_label(
+        &mut self,
+        view: &View<'_>,
+        frame: &mut Frame,
+        label: Label<'_>,
+        opacity: u32,
+        batch: &mut Option<&mut Vec<Quad>>,
+    ) -> bool {
+        if let Err(e) = self.draw_with_opacity(opacity, view, frame, label, None, batch) {
             self.measure.failure.set(Some(e.code()));
         }
         true

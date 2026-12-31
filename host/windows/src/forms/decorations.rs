@@ -11,14 +11,24 @@ pub(super) fn field<C: Sources>(
     let spans = meta.preferences.as_ref()?.decorations.as_deref()?;
     let palette = host.palette_at(node);
     let value = host.given_value(node)?;
+    let several = multiline(host, node);
     let adjusted;
     let spans = if value == text {
         spans
     } else {
-        adjusted = reconcile(value, text, multiline(host, node), spans);
+        adjusted = reconcile(value, text, several, spans);
         &adjusted
     };
-    Some(runs(text, spans, palette.dark, palette.contrast().is_some()).into_boxed_slice())
+    Some(
+        runs(
+            text,
+            spans,
+            palette.dark,
+            palette.contrast().is_some(),
+            several,
+        )
+        .into_boxed_slice(),
+    )
 }
 
 /// Remove the same code units as fit before mapping a pending local edit.
@@ -55,7 +65,13 @@ fn reconcile(
 
 /// Sweep the endpoints in UTF-16 order. As on Linux, round a split surrogate
 /// up to the next character and combine the active spans in declaration order.
-fn runs(text: &str, spans: &[FieldDecoration], dark: bool, contrast: bool) -> Vec<Decoration> {
+fn runs(
+    text: &str,
+    spans: &[FieldDecoration],
+    dark: bool,
+    contrast: bool,
+    several: bool,
+) -> Vec<Decoration> {
     // Tokenizers usually emit disjoint spans in source order. The engine
     // has already clipped them, and every ASCII offset is a boundary.
     if spans.is_empty() {
@@ -70,7 +86,7 @@ fn runs(text: &str, spans: &[FieldDecoration], dark: bool, contrast: bool) -> Ve
             .iter()
             .map(|span| {
                 let [start, end] = span.range.map(|n| n as usize);
-                combine(start..end, [*span], dark, contrast)
+                combine(start..end, [*span], dark, contrast, several)
             })
             .collect();
     }
@@ -96,6 +112,7 @@ fn runs(text: &str, spans: &[FieldDecoration], dark: bool, contrast: bool) -> Ve
                 active.iter().map(|&i| spans[i]),
                 dark,
                 contrast,
+                several,
             ));
         }
         if !active.remove(&index) {
@@ -110,6 +127,7 @@ fn combine(
     spans: impl IntoIterator<Item = FieldDecoration>,
     dark: bool,
     contrast: bool,
+    several: bool,
 ) -> Decoration {
     let mut run = Decoration {
         range,
@@ -127,11 +145,11 @@ fn combine(
         style.underline |= flags & 8 != 0;
         run.strike |= flags & 16 != 0;
         let slant = flags >> 8 & 3;
-        if slant != 0 {
+        if several && slant != 0 {
             run.italic = slant == 2;
             style.normal = !run.italic;
         }
-        if flags >> 10 != 0 {
+        if several && flags >> 10 != 0 {
             style.weight = Some((flags >> 10) as u16);
         }
     }
@@ -191,10 +209,10 @@ fn same_overlaps_as_the_linux_field() {
     ];
     let ordered = [spans[0], span([6, 7], 1 | 700 << 10, 3)];
     assert_eq!(
-        runs("1234567", &ordered, false, false),
-        runs("123456é", &ordered, false, false)
+        runs("1234567", &ordered, false, false, true),
+        runs("123456é", &ordered, false, false, true)
     );
-    let show = |dark, contrast| runs("😀abcéf", &spans, dark, contrast);
+    let show = |dark, contrast| runs("😀abcéf", &spans, dark, contrast, true);
     let light = show(false, false);
     let clipped = visible(&light, 3, "bcé", 255, false).unwrap();
     assert_eq!(
@@ -270,4 +288,62 @@ fn cached_layout_requires_matching_styles_and_no_target_brush() {
     assert!(!reusable(&[italic], &[run.clone()]));
     run.rgba = 0x15803dff;
     assert!(!reusable(&[run.clone()], &[run]));
+}
+
+#[cfg(any(windows, test))]
+pub(crate) fn replay<'a>(
+    published: &'a str,
+    written: Option<&'a str>,
+    runs: &[Decoration],
+) -> (&'a str, Vec<Decoration>) {
+    let mut runs = runs.to_vec();
+    let text = written.unwrap_or(published);
+    if written.is_some() && !runs.is_empty() && published != text {
+        let edit = exact_schema::decorations::Edit::between(published, text);
+        let shift = |at: usize| edit.boundary(at as u32) as usize;
+        for run in &mut runs {
+            run.range = shift(run.range.start)..shift(run.range.end);
+        }
+        runs.retain(|r| !r.range.is_empty());
+    }
+    (text, runs)
+}
+
+#[test]
+fn replay_keeps_the_comment_after_a_pending_insertion() {
+    use exact_windows_editor::{draft::Draft, Document};
+    let field = Field {
+        session: 1,
+        generation: 1,
+        node: 4,
+    };
+    let mut ledger = Ledger::new(Some("old"));
+    let mut draft = Draft::new(field, &ledger.publish());
+    draft.edit(0..0, "😀");
+    ledger.observe(Some("//a"));
+    let published = ledger.publish();
+    let written = draft.receive(&published, 100).unwrap();
+    assert!(written.sent.is_some());
+    let mut doc = Document::new(field, 0, &written.text).unwrap();
+    let run = Decoration {
+        range: 1..3,
+        italic: true,
+        ..Default::default()
+    };
+    let (text, runs) = replay(&published.text, Some(&written.text), &[run]);
+    assert!(doc.decorate(text, runs).unwrap());
+    assert_eq!(doc.decorations()[0].range, 3..5);
+}
+
+#[test]
+fn a_single_line_keeps_its_font() {
+    let span = FieldDecoration {
+        range: [0, 1],
+        flags: 1 | 2 << 8 | 700 << 10,
+        colour: [9; 2],
+        background: [0; 2],
+    };
+    let run = &runs("a", &[span], false, false, false)[0];
+    assert!(!run.italic && run.source.as_ref().unwrap().weight.is_none());
+    assert_eq!(run.rgba, 9);
 }
