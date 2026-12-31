@@ -88,9 +88,6 @@ pub(crate) fn read_options(plan: &mut Plan, manifest: &Json) -> Result<(), Strin
     plan.facts.route_options.reserve_literals = shared
         || plain && opts["reserved_literals"] == true
         || contract_types::routes::shares_pages(&exact_core_route::route_table(plan), admits);
-    if let Some(why) = (shared.then(|| contract::shared_urls_refusal(plan))).flatten() {
-        return Err(why.into());
-    }
     if let Some(names) = opts["numbered_queries"].as_array() {
         for name in names {
             let base = name.as_str().unwrap_or_default();

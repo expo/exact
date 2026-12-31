@@ -1674,11 +1674,13 @@ dependencies = [
  "exact-shader-build",
  "exact-surface-build",
  "exact-toolchain-api",
+ "exact-trust",
  "exact-vector",
  "flate2",
  "libc",
  "ring",
  "roxmltree",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -1735,6 +1737,7 @@ dependencies = [
  "exact-js-ibex",
  "exact-js-ibex-compile",
  "exact-js-ts-build",
+ "exact-library-session",
  "exact-module-schema",
  "exact-origin-start",
  "exact-plan",
@@ -3339,6 +3342,7 @@ dependencies = [
  "oxc_span",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "syn 2.0.119",
  "tempfile",
  "toml",
@@ -3871,6 +3875,7 @@ dependencies = [
  "exact-op",
  "exact-plan",
  "exact-scene",
+ "exact-schema",
  "exact-static-web",
  "png",
  "serde_json",
@@ -4626,10 +4631,10 @@ dependencies = [
  "exact-style",
  "exact-style-api",
  "exact-toolchain",
+ "exact-web-readers",
  "exact-web-sdui",
  "icu_casemap",
  "icu_normalizer",
- "jobserver",
  "oxc_allocator",
  "oxc_ast",
  "oxc_parser",
@@ -5126,6 +5131,13 @@ name = "exact-web-motion"
 version = "0.1.0"
 dependencies = [
  "exact-motion",
+]
+
+[[package]]
+name = "exact-web-readers"
+version = "0.1.0"
+dependencies = [
+ "jobserver",
 ]
 
 [[package]]

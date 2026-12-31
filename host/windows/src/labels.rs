@@ -1172,6 +1172,13 @@ impl Native for Labels {
     }
 
     #[cfg(all(windows, feature = "uniform"))]
+    fn shows(&mut self, id: u32, kind: Kind, seen: Rect, hides: bool) {
+        if let Some(uniform) = &mut self.uniform {
+            uniform.shows(id, kind, seen, hides);
+        }
+    }
+
+    #[cfg(all(windows, feature = "uniform"))]
     fn hovers(&self, id: u32) -> bool {
         let uniform = self.uniform.as_ref();
         uniform.is_some_and(|uniform| uniform.hovers(id))

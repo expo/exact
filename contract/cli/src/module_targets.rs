@@ -97,6 +97,22 @@ pub fn reached_module_slices(plan: &Plan) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The sources of a plan whose calls open a screen of the system, which only a press can do.
+pub fn presenting_sources(plan: &Plan, map: &SourceMap) -> BTreeSet<String> {
+    let sources = map.parts().1;
+    reached(plan)
+        .filter(|(_, name, _, digest)| {
+            let declaration = declaration_text(sources, digest)
+                .and_then(|text| serde_json::from_str::<Value>(text).ok());
+            declaration.is_some_and(|d| {
+                let mut operations = d["operations"].as_array().into_iter().flatten();
+                operations.any(|op| op["name"] == name.declared && op["activation"] == true)
+            })
+        })
+        .map(|(_, name, _, _)| name.source.into())
+        .collect()
+}
+
 impl SourceMap {
     /// Project only the settings required by the compiled slices and their web target.
     pub fn web_module_config(&self, plan: &Plan, package: &str) -> Result<Option<Value>, String> {

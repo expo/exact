@@ -56,11 +56,15 @@ internal object LibraryHttpNative {
     external fun release(poolCtx: Long)
 }
 
-internal fun installLibraryHttp(handle: Long, context: Context) {
+internal fun createLibraryHttpFactory(context: Context): Any? {
     val app = context.applicationContext
-    LibraryHttpNative.install(handle, object : LibraryHttpFactory(app) {
-        override fun open(poolCtx: Long) = SettledPool(super.open(poolCtx), app::flushSettings)
-    })
+    return object : LibraryHttpFactory(app) {
+        override fun open(poolCtx: Long) = SettledPool(super.open(poolCtx)) { app.flushSettings() }
+    }
+}
+
+internal fun installLibraryHttp(handle: Long, context: Context) {
+    LibraryHttpNative.install(handle, createLibraryHttpFactory(context) as LibraryHttpFactory)
 }
 
 internal typealias LibraryHttpComplete =

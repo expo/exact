@@ -669,7 +669,7 @@ pub fn parse_scalar_open_with<const SRGB: bool>(
     parse_scalar(p, b, value, SRGB.then_some(open_colour))
 }
 
-fn literal_colour(p: &Plan, raw: &str) -> Option<StyleValue> {
+pub(crate) fn literal_colour(p: &Plan, raw: &str) -> Option<StyleValue> {
     let resolved = crate::theme::colour(p, raw).unwrap_or(raw);
     literal::value_in(P::COLOR, literal::Literal::Str(resolved), None)
 }

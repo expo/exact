@@ -924,6 +924,7 @@ name = "exact-painted"
 version = "0.1.0"
 dependencies = [
  "exact-scene",
+ "exact-schema",
 ]
 
 [[package]]

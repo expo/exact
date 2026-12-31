@@ -73,6 +73,12 @@ const OWN: &[Own] = &[
         moved: &[],
     },
     Own {
+        name: "paint",
+        page: "paint",
+        size: [200, 82],
+        moved: &[],
+    },
+    Own {
         name: "button",
         page: "button",
         size: [280, 204],
@@ -214,21 +220,27 @@ fn own(name: &str) -> Option<&'static Own> {
 }
 
 fn list(name: &str) -> Listed {
-    plan_list(plan(name)).unwrap()
+    let (plan, vectors) = plan(name);
+    (with_scene(plan, exact_painted::read).unwrap(), vectors)
 }
 
-fn plan(name: &str) -> exact_plan::Plan {
+/// A page for the engine, and the drawings of its vectors.
+fn plan(name: &str) -> (exact_plan::Plan, Vectors) {
     let path = match own(name) {
         Some(own) => directory("tests/pages").join(own.page),
         None => directory("../../painted/tests/pixels").join(name),
     };
     let app = path.join("app.contract");
-    let plan = if app.exists() {
-        contract::compile_path(&app)
-    } else {
-        contract::compile(&std::fs::read_to_string(path.with_extension("contract")).unwrap())
-    };
-    plan.unwrap()
+    if app.exists() {
+        let plan = contract::compile_path(&app).unwrap();
+        let vectors = vectors(&plan).unwrap();
+        return (plan, vectors);
+    }
+    let page = std::fs::read_to_string(path.with_extension("contract")).unwrap();
+    let vectors = vectors(&contract::compile(&page).unwrap()).unwrap();
+    // The engine here is a Mac app's, which takes no gradient. The drawing has all that is in its `svg`.
+    let page = page.split("        defs:").next().unwrap();
+    (contract::compile(page).unwrap(), vectors)
 }
 
 /// A page's display list, and the drawings of its vectors.
@@ -324,7 +336,7 @@ const CASTS: [(&str, bool, [f32; 3], u32); 14] = [
 ];
 
 fn vectors(plan: &exact_plan::Plan) -> Result<Vectors, String> {
-    let (records, refused) = lower_catalogue(plan, None, Catalogue::Desktop);
+    let (records, refused) = lower_catalogue(plan, None, Catalogue::Uikit);
     if let Some(refused) = refused.first() {
         return Err(format!("{}; fix: {}", refused.what, refused.fix));
     }
@@ -688,8 +700,7 @@ fn a_frame_of_several_pages_is_the_page() {
     let mut count = 0;
     for own in OWN {
         let size = own.size.map(|side| side * 2);
-        let plan = plan(own.name);
-        let vectors = vectors(&plan).unwrap();
+        let (plan, vectors) = plan(own.name);
         with_scene(plan, |scene| {
             let of = |top, apart: &[u32]| {
                 let read = read_part(

@@ -444,7 +444,7 @@ impl Package<'_> {
                     cxx.arg("-fvisibility=hidden");
                 }
                 cxx.args(if release {
-                    &["-O2"][..]
+                    &["-O2", "-g1"][..]
                 } else {
                     &["-O0", "-g1"][..]
                 });
