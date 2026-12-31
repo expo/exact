@@ -1,16 +1,17 @@
 @MainActor private func resolvedPaint(
   _ host: SessionView, _ snapshot: Snapshot, _ node: UInt32, _ name: String
 ) -> (UInt32, UInt32)? {
+  let owner = host.views[node] ?? host.placement(node)?.0 ?? host
   let colour: UIColor
   if name == "tintColor" {
     if let tint = scopedPaintTint(snapshot, node) { return tint }
-    colour = host.window?.tintColor ?? host.tintColor ?? .systemBlue
+    // UIKit can expose a clear window tint while its descendants use the system tint.
+    colour = owner.tintColor ?? host.tintColor ?? .systemBlue
   } else if let system = backdropColour(name) {
     colour = system
   } else {
     return nil
   }
-  let owner = host.views[node] ?? host.placement(node)?.0 ?? host
   func rgba(_ style: UIUserInterfaceStyle) -> UInt32? {
     let traits = UITraitCollection(traitsFrom: [
       owner.traitCollection, UITraitCollection(userInterfaceStyle: style),
@@ -50,8 +51,10 @@ extension SessionView {
   guard let view = host.views[id] else { return }
   if let label = view as? UILabel, paragraphOwner(host, id) {
     host.applyLabel(label, id)
-  } else if controlLabel(view) != nil {
-    host.controlFace(id)
+  } else if let label = controlLabel(view),
+    let ink: ExactSceneTextColour = host.snapshot?.row(id, .textcolour)
+  {
+    label.textColor = host.labelInk(ink)
   } else {
     host.glyphTextFace(id)
   }

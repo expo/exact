@@ -11,7 +11,8 @@ func exact_revision_platform_paint(
 ) {}
 func stringBytes(_ read: (Int) -> String) -> String { read(0) }
 func exact_snapshot_platform_paint(_: Int, _ node: UInt32, _ ink: Bool, _: Int) -> String {
-  ink && (9...11).contains(node) ? "named:dot" : ""
+  if ink && node == 12 { return "tintColor" }
+  return ink && (9...11).contains(node) ? "named:dot" : ""
 }
 
 func backdropColour(_: String) -> UIColor? {
@@ -25,7 +26,6 @@ extension SessionView {
   }
   var session: UnsafeMutableRawPointer? { nil }
   func take() {}
-  func controlFace(_ id: UInt32) { (views[id] as? TextControl)?.apply(self, id) }
   func applyLabel(_: UILabel, _: UInt32) {}
   func glyphTextFace(_ id: UInt32) { syncGlyphTextFace(id) }
   func bringTier2OverlayToFront() {}
@@ -186,5 +186,20 @@ func systemBackground(_ light: UInt32, _ dark: UInt32) -> UIColor? {
     link.updateTraitsIfNeeded()
     host.refreshStyles()
     precondition(rgba(link.label.textColor) == rgba(.green), "link contrast")
+
+    let tinted = UILabel()
+    host.addSubview(tinted)
+    host.views[12] = tinted
+    host.tintColor = .red
+    tinted.tintColor = .purple
+    text.node = 12
+    ink.node = 12
+    scene.nodes[12] = text
+    scene.inks[12] = ink
+    host.style(12)
+    precondition(rgba(tinted.textColor) == rgba(.purple), "view tint")
+    tinted.tintColor = nil
+    host.refreshStyles()
+    precondition(rgba(tinted.textColor) == rgba(.red), "inherited tint")
   }
 }
