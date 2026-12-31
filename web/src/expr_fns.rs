@@ -70,9 +70,8 @@ fn closed(i: &Instruction, push: bool) -> bool {
             true
         }
         Call => Stdlib::from_wire(i.args[0] as u8).is_some_and(|f| {
-            f == Stdlib::EncodeRouteSegment
-                || push
-                    && (matches!(f, Stdlib::Stack | Stdlib::Top) || crate::routes::moves_router(f))
+            matches!(f, Stdlib::EncodeRouteSegment | Stdlib::Stack | Stdlib::Top)
+                || push && crate::routes::moves_router(f)
                 || matches!(super::function(f), super::Disposition::Lowered(_))
         }),
         _ => false,
