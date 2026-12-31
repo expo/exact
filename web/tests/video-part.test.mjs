@@ -29,22 +29,12 @@ beforeAll(() => {
     video "assets/numbers.mp4" muted=true autoplay=true startTime=(47 / 30) endTime=4 width=128 height=32
 `);
   publish(second, join(work, 'starts'));
-  writeFileSync(join(second, 'app.contract'), `component App:
-  state start = 47 / 30
-  action replay:
-    start = 0
-  view:
-    column:
-      video "assets/numbers.mp4" muted=true autoplay=true startTime=start endTime=4 width=128 height=32
-      button "Replay" press=replay
-`);
-  publish(second, join(work, 'moving'));
   const options = {
     hostname: '127.0.0.1', port: 0,
     async fetch(request) {
       const {pathname} = new URL(request.url);
       if (pathname === '/remote') return new Response(Bun.file(join(work, 'remote/index.html')));
-      if (['/held', '/starts', '/moving'].includes(pathname)) {
+      if (['/held', '/starts', '/moving', '/loops'].includes(pathname)) {
         const html = await Bun.file(join(work, pathname === '/held' ? 'site' : pathname.slice(1), 'index.html')).text();
         return new Response(html.replaceAll('<script>', '<script type="held">'), {headers: {'content-type': 'text/html'}});
       }
@@ -61,6 +51,37 @@ beforeAll(() => {
     },
   };
   server = Bun.serve(options);
+  writeFileSync(join(second, 'app.contract'), `component App:
+  state start = 47 / 30
+  state log = ""
+  action replay:
+    start = 0
+  action say(word: string):
+    log = \`\${log} \${word}\`
+  action lasts(seconds: number):
+    log = \`\${log} \${seconds}\`
+  view:
+    column:
+      video "assets/numbers.mp4" muted=true autoplay=true startTime=start endTime=4 loadedmetadata=say("metadata") durationchange=lasts width=128 height=32
+      video "${server.url.href}missing.mp4" endTime=(start + 9) error=say width=128 height=32
+      text log testId="log"
+      button "Replay" press=replay
+`);
+  publish(second, join(work, 'moving'));
+  writeFileSync(join(second, 'app.contract'), `component App:
+  state end = 9
+  state log = ""
+  action shorten:
+    end = 1
+  action say(word: string):
+    log = \`\${log} \${word}\`
+  view:
+    column:
+      video "assets/numbers.mp4" muted=true autoplay=true loop=true endTime=end pause=say("pause") ended=say("ended") width=128 height=32
+      button "Shorten" press=shorten
+      text log testId="log"
+`);
+  publish(second, join(work, 'loops'));
   const key = join(work, 'key'), cert = join(work, 'cert');
   const made = Bun.spawnSync(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2',
     '-subj', '/CN=127.0.0.1', '-keyout', key, '-out', cert]);
@@ -437,6 +458,65 @@ for (const engine of engines) {
     await past(80);
     const seen = (await runs()).filter(([first]) => first > 0);
     expect(seen.length === 1 && seen[0][0] >= 47, JSON.stringify(seen)).toBe(true);
+    await page.close();
+  }, 60000);
+}
+
+for (const engine of engines) {
+  test(`${engine}: the page hears a load that ended before its script`, async () => {
+    const {page} = await open(engine, 'moving');
+    await page.waitForFunction(() => {
+      const [first, missing] = [...document.querySelectorAll('exact-video')].map(box => box.shadowRoot.querySelector('video'));
+      return first.readyState > 2 && missing.error;
+    });
+    await page.waitForTimeout(100);
+    await page.evaluate(() => runHeld());
+    await page.waitForFunction(() => document.querySelector('[data-testid=log]')?.textContent.trim().split(' ').length > 2);
+    await page.waitForTimeout(300);
+    const words = await page.evaluate(() => document.querySelector('[data-testid=log]').textContent.trim().split(' ').sort());
+    expect(words).toEqual(['4', 'metadata', 'src-not-supported']);
+    await page.close();
+  }, 60000);
+
+  for (const next of ['ready', 'late', 'late without frame reports']) test(`${engine}: a whole file repeats without a stop when the next picture is ${next}`, async () => {
+    const {page} = await open(engine, 'loops');
+    await page.evaluate(next => {
+      // Without frame reports the page first hears of the end from the browser.
+      if (next.endsWith('reports')) HTMLVideoElement.prototype.requestVideoFrameCallback = undefined;
+      runHeld();
+      const box = player();
+      globalThis.moves = 0;
+      box.addEventListener('seeking', () => moves++);
+      if (next !== 'ready') box.addEventListener('playing', () => {
+        const prepared = [...box.shadowRoot.querySelectorAll('video')].find(video => video !== front());
+        if (!prepared?.getAttribute('src')) return;
+        prepared.removeAttribute('src');
+        prepared.load();
+      });
+      globalThis.repeats = () => frames.filter((n, i) => n < frames[i - 1] - 60).length;
+    }, next);
+    await page.waitForFunction(() => repeats() > 1);
+    expect(await page.evaluate(() => [player().paused, document.querySelector('[data-testid=log]').textContent])).toEqual([false, '']);
+    if (next === 'ready') expect(await page.evaluate(() => moves)).toBe(0);
+    await page.close();
+  }, 60000);
+
+  test(`${engine}: a part paused at the join plays from its start`, async () => {
+    const {page, press, pressAt, past, log} = await open(engine);
+    await press('Play');
+    await pressAt(3, 'Wave');
+    await past(93);
+    await press('Arrive');
+    await page.evaluate(() => {
+      player().addEventListener('ended', () => player().pause(), {once: true});
+    });
+    await log('ended ended pause');
+    await page.evaluate(() => {
+      frames.length = 0;
+      return player().play();
+    });
+    await log('ended ended pause pause ended');
+    expect(await page.evaluate(() => frames.filter(n => n < 25).length)).toBeGreaterThan(5);
     await page.close();
   }, 60000);
 }

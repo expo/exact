@@ -284,11 +284,15 @@ function mediaWatch(el, st) {
     const [start, end] = st.part, { duration } = el;
     // This frame is the last one if the next has no place in the part. The browser itself ends or
     // repeats a part that ends with the file.
-    if (time + ahead >= Math.min(end, duration) - 0.001 && (end < duration || st.next || el.loop && start)) {
+    if (time + ahead >= Math.min(end, duration) - 0.001 && (end < duration || st.next || el.loop && /*media.jump{*/(start || st.prepare)/*}else{*/start/*}media.jump*/)) {
       /*media.turns{*/if (st.turn?.(time)) return;/*}else{*//*}media.turns*/
       mediaEnd(el, st, time);
     }
   };
+  /*media.jump{*/
+  // Another element has its own frames, and no `seeking` tells of the change.
+  st.fresh = () => { last = undefined; };
+  /*}else{*//*}media.jump*/
   // A browser that rounds its times can report the start of the part up to 0.1 s early.
   const outside = time => time < st.part[0] - 0.2 || time >= st.part[1];
   // The system's controls can move a player at rest out of its part, Firefox can show a frame more
@@ -404,7 +408,17 @@ function mediaJumps(el, st) {
       return;
     }
     if (video !== front) return;
+    missed.delete(type);
     if ((type === 'pause' || type === 'ended') && video.ended && st.turn(video.duration)) return;
+    // The elements leave `loop` to this script, also where the next picture is late at the end of the file.
+    if (el.loop && !st.next) {
+      if (type === 'ended') return;
+      if (type === 'pause' && video.ended) {
+        mediaGo(el, st);
+        begin(true);
+        return;
+      }
+    }
     if (joining && (type === 'play' || type === 'playing' || type === 'pause')) return;
     if (type === 'pause' || type === 'emptied') cancel();
     if (type === 'seeking' || type === 'ratechange') clearTimeout(change);
@@ -444,6 +458,7 @@ function mediaJumps(el, st) {
   st.dress = changed => {
     if (changed) {
       cancel();
+      missed.clear();
       pausing = undefined;
       back?.removeAttribute('src');
       back?.load();
@@ -454,16 +469,17 @@ function mediaJumps(el, st) {
   st.prepare = prepare;
   const swap = () => {
     [front, back] = [back, front];
+    st.fresh();
     target = undefined;
     show(front, true);
     show(back, false);
   };
-  const begin = async () => {
+  const begin = async again => {
     const play = joining = front.play();
     try {
       await play;
     } catch {
-      if (joining !== play || st.retired) return;
+      if (again || joining !== play || st.retired) return;
       // Permission for sound can be refused after play returns. Keep any
       // seek made in the meantime when resuming on the original element.
       const position = front.currentTime;
@@ -558,6 +574,13 @@ function mediaJumps(el, st) {
   };
   if (front.requestVideoFrameCallback) el.requestVideoFrameCallback = run => { look = run; };
   mediaWatch(el, st);
+  // The published element can load or fail before this script runs, and its events stay in the
+  // shadow. The app hears those that do not still come.
+  const loaded = ['durationchange', 'loadedmetadata', 'canplay'].slice(0, front.readyState > 2 ? 3 : front.readyState && 2);
+  const missed = new Set(front.error ? [...loaded, 'error'] : loaded);
+  setTimeout(() => {
+    if (!st.retired) for (const type of missed) el.dispatchEvent(new Event(type));
+  });
 }
 /*}else{*//*}media.jump*/
 

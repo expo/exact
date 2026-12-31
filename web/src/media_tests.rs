@@ -72,6 +72,11 @@ fn a_player_keeps_the_files_of_its_sources() {
         for file in ["a.mov", "a.webm", "b.webm"] {
             std::fs::write(app.join("assets").join(file), file).unwrap();
         }
+        let float = if view.contains("press=float") {
+            "  action float:\n    requestPictureInPicture(\"clip\")\n"
+        } else {
+            ""
+        };
         std::fs::write(
             app.join("app.json"),
             r#"{"name":"Clip","app":{"id":"dev.exact.clip","name":"Clip"}}"#,
@@ -79,7 +84,7 @@ fn a_player_keeps_the_files_of_its_sources() {
         .unwrap();
         std::fs::write(
             app.join("app.contract"),
-            format!("component App:\n  state other = false\n  action swap:\n    other = !other\n  view:\n    column:\n{view}      button \"Swap\" press=swap\n"),
+            format!("component App:\n  state other = false\n  action swap:\n    other = !other\n{float}  view:\n    column:\n{view}      button \"Swap\" press=swap\n"),
         )
         .unwrap();
         let out = temp.path().join(format!("{name}-site"));
@@ -117,6 +122,11 @@ fn a_player_keeps_the_files_of_its_sources() {
         (
             "floating",
             format!("{moving} enterpictureinpicture=swap\n"),
+            false,
+        ),
+        (
+            "command",
+            format!("{moving} id=\"clip\"\n      button \"Float\" press=float\n"),
             false,
         ),
         (
