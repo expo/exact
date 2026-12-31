@@ -1,7 +1,7 @@
-// A client shell whose seven pages count filtered rows. The counts share a factory, and a page's
-// view brings the counts that only it reads. Each count is right when its page first shows, after
-// the filter changes while the page is away, and on return. In the second app an action, another
-// page and a derive of the first script read some of the counts.
+// Seven pages that count filtered rows, in one client document or one for each route. The counts
+// share a factory, and a page's view brings the counts that only it reads. Each count is right when
+// its page first shows, after the filter changes while the page is away, and on return. In the last
+// app an action, another page and a derive of the first script read some of the counts.
 import assert from 'node:assert/strict';
 import {beforeAll, test} from 'bun:test';
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
@@ -32,11 +32,13 @@ const readers = [
 export function derivedCountsTests(engines, work, publish) {
   const sites = {};
   beforeAll(() => {
-    for (const [name, source] of Object.entries({plain, readers})) {
+    for (const [name, source] of Object.entries({plain, documents: plain, readers})) {
       const app = join(work(), `counts-${name}-app`);
       mkdirSync(app);
       writeFileSync(join(app, 'app.contract'), source);
-      writeFileSync(join(app, 'app.json'), read('app.json'));
+      const config = JSON.parse(read('app.json'));
+      config.web_routes.client_shell = name !== 'documents';
+      writeFileSync(join(app, 'app.json'), JSON.stringify(config));
       sites[name] = publish('counts-' + name, app);
     }
   }, 60000);
@@ -70,7 +72,7 @@ export function derivedCountsTests(engines, work, publish) {
       }
     }, 60000);
 
-    run('a view brings its counts, which follow a change made while it is away', 'plain', async ({page, asked, press, open, shows, regions, origin}) => {
+    for (const site of ['plain', 'documents']) run(`a view brings its counts, which follow a change made while it is away (${site})`, site, async ({page, asked, press, open, shows, regions, origin}) => {
       const fetched = () => pages.filter(i => asked.includes(regions.templates['page' + i]));
       await page.getByText('Home').waitFor();
       assert.deepEqual(fetched(), []);

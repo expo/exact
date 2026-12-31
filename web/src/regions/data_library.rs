@@ -451,7 +451,8 @@ pub(super) fn share<'a>(
             settled.extend(statement.names.iter().map(String::as_str));
         }
     }
-    if tables && !complete(first, &shared) {
+    let mut each = indexed.iter();
+    if tables && !each.all(|(_, a, _, refs)| complete(a, refs, &shared)) {
         return share(modules, reserved, false);
     }
     let moves = |s: &Statement| !s.names.is_empty() && s.names.iter().all(|n| shared.contains(n));

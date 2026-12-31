@@ -4,7 +4,7 @@
 //! every entry as a statement of its own, `data_arms::split` places the entries like any other
 //! declaration, and `join` makes one statement of those that end up in one script. An entry adds
 //! itself to `$D`, so a view can add its entries when it arrives.
-use super::data_library::Activation;
+use super::data_library::{Activation, Use};
 use oxc_ast::ast;
 use oxc_span::GetSpan;
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,7 +12,7 @@ use std::ops::Range;
 
 /// The entries by number, as a derive of a factory can read them.
 const ENTRIES: &str = "$D";
-pub(super) const FACTORY: &str = "$df";
+const FACTORY: &str = "$df";
 /// What a library holds only while its entries stand apart.
 pub(super) const APART: &str = "var [d";
 
@@ -160,10 +160,21 @@ pub(super) fn numbered(statement: &ast::Statement, functions: &Functions) -> Vec
     }
 }
 
-/// Whether the script declares every factory itself, so that `numbered` sees each call of one.
-pub(super) fn complete(script: &Activation, shared: &BTreeSet<String>) -> bool {
-    let mut names = script.declarations().map(|(name, _)| name);
-    names.all(|name| !name.starts_with(FACTORY) || shared.contains(name))
+/// Whether what a script keeps of its own leaves the entries free to move: no factory, no reader by
+/// number, and no function that the row of a shared table names. `numbered` sees none of these in
+/// the shared script. `references` are those of each statement.
+pub(super) fn complete(
+    script: &Activation,
+    references: &[Vec<(&str, &Use)>],
+    shared: &BTreeSet<String>,
+) -> bool {
+    let mut statements = script.statements.iter().zip(references);
+    statements.all(|(s, uses)| {
+        if !s.names.is_empty() && s.names.iter().all(|name| shared.contains(name)) {
+            return s.table.is_none() || uses.iter().all(|(name, _)| shared.contains(*name));
+        }
+        s.numbered.is_empty() && !s.names.iter().any(|name| name.starts_with(FACTORY))
+    })
 }
 
 /// One statement for the entries of each factory, by the place of the first one. Each text is a
