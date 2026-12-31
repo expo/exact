@@ -117,3 +117,63 @@ fn generated_plant_life_world_table_links_only_plant_life_without_drift_greybox_
             .is_none()
     );
 }
+
+#[test]
+fn only_android_model_sends_link_the_preview_worker() {
+    let ws = root();
+    let app = tempfile::tempdir().unwrap();
+    let out = app.path().join("table");
+    let declare = |game: &str| {
+        fs::write(
+            app.path().join("app.json"),
+            format!(r#"{{"worlds":{{"world":"exact-game-{game}"}}}}"#),
+        )
+        .unwrap();
+    };
+    let source = r#"type Page = { platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  mutation shown as shape bool
+  action choose:
+    send shown = loadModel("world", "stage", "https://example.org/cup.model")
+  view:
+    column:
+      canvas surface=world() width=80 height=48
+      button "Choose" press=choose
+"#;
+    declare("model-preview");
+    for (body, enabled) in [
+        (source.to_owned(), true),
+        (
+            source.replace(
+                "loadModel(\"world\", \"stage\", \"https://example.org/cup.model\")",
+                "unloadModel(\"world\", \"stage\")",
+            ),
+            true,
+        ),
+        (
+            source.replace("    send ", "    if page.platform == \"web\":\n      send "),
+            false,
+        ),
+    ] {
+        let plan = contract::compile(&body).unwrap();
+        let generated = generate(&ws, app.path(), &out, sends_models(&plan))
+            .unwrap()
+            .unwrap();
+        let cargo = fs::read_to_string(generated.manifest).unwrap();
+        let lib = fs::read_to_string(out.join("src/lib.rs")).unwrap();
+        assert_eq!(cargo.contains("\"models\""), enabled);
+        assert_eq!(
+            lib.contains("Some(exact_game_model_preview::places)"),
+            enabled
+        );
+        assert!(lib.contains("Some(exact_game_model_preview::hosted_world_with_assets)"));
+    }
+    declare("plant-life");
+    let plan = contract::compile(source).unwrap();
+    let why = generate(&ws, app.path(), &out, sends_models(&plan)).unwrap_err();
+    assert!(
+        why.contains("exact-game-plant-life") && why.contains("models"),
+        "{why}"
+    );
+}

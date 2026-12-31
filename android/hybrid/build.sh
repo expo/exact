@@ -1460,7 +1460,7 @@ else
     if [ -f "$r8_jar" ]; then
         set -- --release --min-api "$api_level" --lib "$android_jar" \
             --pg-conf "$root/android/hybrid/app/proguard-rules.pro" --output "$stage/dex" "$@"
-        for option in "$has_ibc:ibex" "$has_app_code:app-code" "$app_code_dev:app-code-dev" "$app_code_kotlin:app-code-kotlin" "$app_code_kotlin_dev:app-code-kotlin-dev" "$has_hrefs:hrefs" "$has_delivery:delivery" "$has_widgets:widgets"; do
+        for option in "$has_ibc:ibex" "$has_app_code:app-code" "$app_code_dev:app-code-dev" "$app_code_kotlin:app-code-kotlin" "$app_code_kotlin_dev:app-code-kotlin-dev" "$has_hrefs:hrefs" "$has_delivery:delivery" "$has_widgets:widgets" "$has_world_models:world-models"; do
             if [ "${option%%:*}" = 1 ]; then
                 set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-${option#*:}.pro"
             fi

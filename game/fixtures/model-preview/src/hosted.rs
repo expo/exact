@@ -1,9 +1,6 @@
 //! The mount and the shader bake use the same producers as the page.
 use super::*;
-use exact_game_hosted::{
-    exact_game_host::{Made, Refusal, WallTime},
-    HostedWorld,
-};
+use exact_game_hosted::{exact_game_host::Refusal, HostedWorld};
 use exact_game_web::{Adding, Origin};
 use exact_gpu_device::Capabilities;
 
@@ -12,11 +9,11 @@ pub fn producers(renderer: &mut Renderer) {
     reserve(&mut Adding::new(renderer)).expect("the preview fits its fixed reservation");
 }
 
-pub fn hosted(
+fn session(
     caps: Capabilities,
     eager: bool,
     shaders: Option<&[u8]>,
-) -> Result<(HostedWorld, Uploads), Refusal> {
+) -> Result<exact_game_session::Session, Refusal> {
     let mut session = exact_game_session::Session::new(0, 0);
     if shaders.is_some() {
         session.record_shader_selections().map_err(Refusal)?;
@@ -40,6 +37,29 @@ pub fn hosted(
             },
         )
         .map_err(|why| Refusal(why.to_string()))?;
+    Ok(session)
+}
+
+/// Android reserves the places in the mount's preparation callback.
+pub fn hosted_world(args: &str, shaders: Option<&[u8]>) -> Result<HostedWorld, Refusal> {
+    hosted_world_with_assets(args, shaders, None, Capabilities::default())
+}
+
+pub fn hosted_world_with_assets(
+    _: &str,
+    shaders: Option<&[u8]>,
+    _: Option<&[u8]>,
+    caps: Capabilities,
+) -> Result<HostedWorld, Refusal> {
+    HostedWorld::new(session(caps, false, shaders)?, shaders.map(<[u8]>::to_vec))
+}
+
+pub fn hosted(
+    caps: Capabilities,
+    eager: bool,
+    shaders: Option<&[u8]>,
+) -> Result<(HostedWorld, Uploads), Refusal> {
+    let mut session = session(caps, eager, shaders)?;
     let uploads = session
         .reserve(reserve)
         .map_err(|why| Refusal(why.to_string()))?;
@@ -49,6 +69,10 @@ pub fn hosted(
     ))
 }
 
+#[cfg(not(target_os = "android"))]
+use exact_game_hosted::exact_game_host::{Made, WallTime};
+
+#[cfg(not(target_os = "android"))]
 pub fn apple_world(
     _: &str,
     kept: Option<&[u8]>,

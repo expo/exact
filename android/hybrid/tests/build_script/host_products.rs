@@ -136,7 +136,7 @@ test -e "$classes/SurfaceCanvas.class"
 }
 
 #[test]
-fn only_a_text_surface_selects_both_halves_of_the_editor() {
+fn world_models_and_surface_editors_select_their_own_helpers() {
     let build = super::BUILD;
     let flags = &build[build
         .find("if [ \"$has_surfaces\" = 1 ]; then\n    rustflags=")
@@ -159,8 +159,18 @@ printf '%s\0' "$has_keyboard" "$rustflags" "$surface_features" "$@"
 cat "$stage/java-sources.list"
 "#
     );
-    for (world, text) in [(false, false), (false, true), (true, true)] {
+    for (world, text, models) in [
+        (false, false, false),
+        (false, true, false),
+        (true, true, false),
+        (true, false, true),
+    ] {
         let stage = tempfile::tempdir().unwrap();
+        std::fs::write(
+            stage.path().join("world-table.meta"),
+            if models { "world_models=1" } else { "" },
+        )
+        .unwrap();
         let output = std::process::Command::new("/bin/sh")
             .args(["-c", &probe, "build", if text { "1" } else { "0" }])
             .env("stage", stage.path())
@@ -193,6 +203,14 @@ cat "$stage/java-sources.list"
         let files: Vec<_> = parts.collect();
         for (file, expected) in [
             ("/host/world/SurfaceKeyboard.kt", editor),
+            (
+                "/project/android/shell/models/dev/exact/shell/WorldModels.java",
+                models,
+            ),
+            (
+                "/project/android/shell/models/dev/exact/shell/ModelDownloads.java",
+                models,
+            ),
             ("/host/world/SurfaceKeyboardStub.kt", !world && !text),
             (
                 "/project/android/shell/java/dev/exact/shell/ExactSurfaceText.java",
