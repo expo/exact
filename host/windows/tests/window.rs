@@ -1479,3 +1479,22 @@ fn seeded_control_shortcuts_forward_every_letter_on_the_display() {
         assert_eq!(keys::name(WM_KEYDOWN, key, ctrl), Some(name));
     }
 }
+
+#[test]
+fn a_window_admits_set_mode_without_a_canvas() {
+    let root = tempfile::tempdir().unwrap();
+    let design = "forma t\n\naxes\n  palette = calm | vivid\n";
+    std::fs::write(root.path().join("app.forma"), design).unwrap();
+    let entry = root.path().join("app.contract");
+    std::fs::write(
+        &entry,
+        r#"component App:
+  action change:
+    setMode("palette", "vivid")
+  view:
+    button "Vivid" press=change
+"#,
+    )
+    .unwrap();
+    exact_windows::Program::admit(contract::compile_path(&entry).unwrap(), "/").unwrap();
+}

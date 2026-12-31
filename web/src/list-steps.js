@@ -1,5 +1,4 @@
 let $left=65536,$deep=0;
-const $charged=new Map();
 const $step=n=>{
   const left=$left-n;
   $left=$deep?left:65536;
@@ -11,10 +10,10 @@ const $each=(items,filter,fn)=>{
   try{return filter?items.filter(step):items.map(step)}
   finally{if(!--$deep)$left=65536}
 };
-const $derive=(key,charged,read)=>{
+const $derive=(charged,read)=>{
   const outer=$left;
-  const run=body=>{$left=65536;const value=body();$charged.set(key,65536-$left);return value};
+  const run=body=>{$left=65536;const value=body();run.steps=65536-$left;return value};
   $deep++;
   try{return read(run)}
-  finally{$deep--;$left=outer;if(charged&&$deep)$step($charged.get(key)||0)}
+  finally{$deep--;$left=outer;if(charged&&$deep)$step(run.steps||0)}
 };

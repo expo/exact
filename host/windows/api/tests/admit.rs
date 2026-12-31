@@ -1103,7 +1103,9 @@ fn a_canvas_needs_its_own_drawer() {
     let app = r#"{"app": {"id": "a.b"}, "surfaces": {"meter": "meter_view::Meter"}}"#;
     std::fs::write(dir.path().join("app.json"), app).unwrap();
     let app = describe(dir.path(), false).unwrap();
-    let canvas = view(r#"canvas surface=meter() width=320 height=200 aria-label="Surface""#);
+    let canvas = view(
+        r#"canvas surface=meter(ink=color("AccentColor")) width=320 height=200 aria-label="Surface""#,
+    );
     assert_eq!(admit(&canvas, &app).unwrap(), Runner::Standard);
     assert!(refused(&canvas).contains("meter"));
     let keyboard = |mode| {

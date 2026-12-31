@@ -565,6 +565,13 @@ impl<
         Ok(host)
     }
 
+    /// The arguments of each mounted canvas, with its colours resolved like box backgrounds.
+    #[cfg(feature = "app-surfaces")]
+    pub fn shown_surfaces(&self) -> Vec<(u32, u32, String, Vec<u8>)> {
+        self.engine
+            .shown_surfaces_with(|node, colour| self.palette_at(node).surface_colour(colour))
+    }
+
     #[cfg(feature = "app-surfaces")]
     pub fn surface_engine(&mut self) -> &mut CoreEngine<DATA, EDITS, ROUTES, SELECT> {
         &mut self.engine
@@ -832,6 +839,12 @@ impl<
                     Mail::Called(call, reply) => {
                         if let Some(capability) = self.asked.remove(&call) {
                             self.engine.deliver(&capability, Reply::Called(reply));
+                        }
+                    }
+                    #[cfg(feature = "app-code")]
+                    Mail::CalledTable(call, table) => {
+                        if let Some(capability) = self.asked.remove(&call) {
+                            self.engine.deliver(&capability, Reply::CalledTable(table));
                         }
                     }
                     #[cfg(feature = "services")]
@@ -1195,9 +1208,13 @@ impl<
         self.prevented = false;
         let top = self.companion.open_modals.last();
         let dialog = top.and_then(|id| self.companion.dialog(id));
-        let modifiers = [held.shift, held.control, held.alt, held.meta];
-        self.engine
-            .dispatch_display_key(focus, dialog, name, Some((modifiers, repeat)), locks)?;
+        self.engine.dispatch_display_key(
+            focus,
+            dialog,
+            name,
+            Some((held.modifiers(), repeat)),
+            locks,
+        )?;
         self.settle()?;
         Ok(self.prevented || self.closed)
     }
