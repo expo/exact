@@ -154,6 +154,7 @@ fn a_page_shows_the_states_of_its_elements_until_they_end() {
             storeys: vec![crate::Storey {
                 parts: vec![part],
                 over: vec![],
+                raised: vec![],
             }],
             turned: vec![],
             scale: 1.,
@@ -219,6 +220,7 @@ impl Boxes {
         let storey = crate::Storey {
             parts: vec![part],
             over: vec![],
+            raised: vec![],
         };
         let update = Update {
             size: [SIZE.width, SIZE.height],
