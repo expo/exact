@@ -74,9 +74,9 @@ impl Router {
                 let Some((port, moves)) = choose(ports, across, forward) else {
                     return;
                 };
-                if step.smooth && step.unit == gdk::ScrollUnit::Wheel {
+                if step.smooth {
                     // GTK moves a smooth step in capture, but only after the bubble controller
-                    // has seen the start. A wheel has no preceding touchpad hold.
+                    // has seen the start. A hold need not precede the first movement.
                     for wheel in wheels(port) {
                         if wheel.propagation_phase() == PropagationPhase::Bubble {
                             wheel.emit_by_name::<()>("scroll-begin", &[]);

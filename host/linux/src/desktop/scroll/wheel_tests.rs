@@ -26,6 +26,7 @@ const PAGE: &str = r#"component App
 struct Nested {
     hand: Hand,
     page: Adjustment,
+    outer: ScrolledWindow,
     notes: ScrolledWindow,
     strip: ScrolledWindow,
 }
@@ -36,12 +37,14 @@ impl Nested {
         let [notes, strip] = ["Note 0", "Card 0"].map(|text| port_of(&hand, text));
         let page = notes.parent().unwrap();
         let page = page.ancestor(ScrolledWindow::static_type()).unwrap();
-        let page = page.downcast::<ScrolledWindow>().unwrap().vadjustment();
+        let outer = page.downcast::<ScrolledWindow>().unwrap();
+        let page = outer.vadjustment();
         hand.eventually(|_| page.upper() > page.page_size() + 1000.)
             .await;
         Self {
             hand,
             page,
+            outer,
             notes,
             strip,
         }
@@ -118,25 +121,16 @@ fn seeded_a_contained_scroller_keeps_the_wheel() {
             press(&all.hand, "Contain");
             all.hand.shows("contain").await;
             notes.set_value(all.end_of_notes());
+            // GTK reads the pointer position when it handles each turn. Wait until
+            // the notes have the first one before crossing the edge by five pixels.
+            let edge = ["mousemove_relative", "0", "73", "click", "5"];
+            all.hand.over(all.notes.upcast_ref(), 0.5, &edge).await;
+            all.hand.eventually(|_| !ready(&all.outer)).await;
+            xdotool(&["mousemove_relative", "0", "5", "click", "5"]).await;
+            glib::timeout_future(REST).await;
+            assert_eq!([notes.value(), all.page.value()], [all.end_of_notes(), 0.]);
             all.turn(&all.notes, "5", "3").await;
             assert_eq!([notes.value(), all.page.value()], [all.end_of_notes(), 0.]);
-            // A small drift from the last two pixels of the notes into the strip
-            // does not release the page.
-            let cross = [
-                "mousemove_relative",
-                "0",
-                "73",
-                "click",
-                "5",
-                "mousemove_relative",
-                "0",
-                "5",
-                "click",
-                "5",
-            ];
-            all.hand.over(all.notes.upcast_ref(), 0.5, &cross).await;
-            glib::timeout_future(REST).await;
-            assert_eq!(all.page.value(), 0.);
             // The strip beside it contains nothing.
             all.turn(&all.strip, "5", "3").await;
             assert!(all.page.value() > 0.);
@@ -254,6 +248,10 @@ fn seeded_a_short_scroll_by_reaches_the_next_stop() {
     );
 }
 
+fn ready(port: &ScrolledWindow) -> bool {
+    super::wheel::wheels(port).all(|w| w.propagation_phase() != gtk4::PropagationPhase::None)
+}
+
 enum Signal {
     Hold,
     Step { by: f64, first: bool },
@@ -304,9 +302,7 @@ fn seeded_a_swipe_stays_with_the_scroller_where_it_began() {
         async {
             let all = Nested::opened().await;
             let (page, notes) = (&all.page, all.notes.vadjustment());
-            let around = all.notes.parent().unwrap();
-            let around = around.ancestor(ScrolledWindow::static_type()).unwrap();
-            let ports = [all.notes.clone(), around.downcast().unwrap()];
+            let ports = [all.notes.clone(), all.outer.clone()];
             let event = Rc::new(Cell::new(Step {
                 unit: gdk::ScrollUnit::Wheel,
                 smooth: true,
@@ -317,10 +313,6 @@ fn seeded_a_swipe_stays_with_the_scroller_where_it_began() {
             let under = ports.clone();
             let read = event.clone();
             let capture = controller(move |_| Some((read.get(), under.to_vec())));
-            let ready = |port| {
-                super::wheel::wheels(port)
-                    .all(|w| w.propagation_phase() != gtk4::PropagationPhase::None)
-            };
             let turn = |by: f64, first: bool| {
                 capture.emit_by_name::<bool>("scroll", &[&0f64, &by]);
                 deliver(&ports, Signal::Step { by, first });
@@ -338,15 +330,21 @@ fn seeded_a_swipe_stays_with_the_scroller_where_it_began() {
             turn(1., true);
             assert!(ready(&ports[1]));
             assert!(page.value() > 0.);
-            // A touchpad hold precedes the next movement.
-            capture.emit_by_name::<()>("scroll-begin", &[]);
-            assert!(ports.iter().all(ready));
-            capture.emit_by_name::<()>("scroll-end", &[]);
-
+            // After a smooth wheel turn GTK can skip the hold signal. The first
+            // touchpad step must still move the scroller that was turned off.
             event.set(Step {
                 unit: gdk::ScrollUnit::Surface,
                 ..event.get()
             });
+            assert!(!ready(&ports[0]));
+            turn(-1., true);
+            assert!(notes.value() < all.end_of_notes());
+            // A hold restores every scroller before the first movement.
+            capture.emit_by_name::<()>("scroll-begin", &[]);
+            assert!(ports.iter().all(ready));
+            capture.emit_by_name::<()>("scroll-end", &[]);
+            deliver(&ports, Signal::End);
+
             let swipe = |rests: bool, by: f64, steps: u32| {
                 // Fingers that rest first begin a swipe in every scroller.
                 capture.emit_by_name::<()>("scroll-begin", &[]);
