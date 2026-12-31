@@ -29,6 +29,8 @@ enum Request {
         body: Vec<u8>,
         client: Option<String>,
     },
+    #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
+    Picture,
 }
 
 enum Answer {
@@ -61,10 +63,7 @@ impl Reads {
                 .queue
                 .try_send(Read {
                     url,
-                    request: Request::Get {
-                        accept: "image/png, image/jpeg, image/webp".into(),
-                        headers: Vec::new(),
-                    },
+                    request: Request::Picture,
                     limit: None,
                     answer: Answer::Picture(answer),
                 })
@@ -106,6 +105,11 @@ impl Reads {
                             body,
                             client.as_deref(),
                         ),
+                        #[cfg(any(
+                            feature = "web-reads",
+                            all(target_os = "linux", feature = "reads")
+                        ))]
+                        Request::Picture => still(&agent, &job.url),
                     };
                     let read = || request().and_then(decode).unwrap_or_else(failure);
                     match job.answer {
@@ -115,7 +119,15 @@ impl Reads {
                             feature = "web-reads",
                             all(target_os = "linux", feature = "reads")
                         ))]
-                        Answer::Picture(done) => done(request().and_then(picture).ok()),
+                        Answer::Picture(done) => {
+                            let bytes = request().and_then(picture);
+                            if let Some(reason) = bytes.as_ref().err().and_then(redirect_refused) {
+                                // What follows the address can be a secret.
+                                let address = job.url.split('?').next().unwrap_or_default();
+                                eprintln!("Cannot show {address}: redirect-admission: {reason}");
+                            }
+                            done(bytes.ok());
+                        }
                     }
                 })
                 .map_err(|e| e.to_string())?;
@@ -496,6 +508,40 @@ fn room(response: &Response, most: u64) -> Vec<u8> {
     Vec::with_capacity(length.min(most) as usize)
 }
 
+/// Asks for a picture and follows at most five redirects, each to an `https` address
+/// (LLP 1240.003 D1).
+#[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
+fn still(agent: &ureq::Agent, url: &str) -> Result<Response, ureq::Error> {
+    const REDIRECTS: u32 = 5;
+    let ask = |url: &str, redirects| {
+        let config = agent.get(url).config().max_redirects(redirects);
+        let config = config.max_redirects_will_error(true);
+        // ureq checks this before each request, also after a redirect.
+        let request = config.https_only(redirects > 0).build();
+        let accept = "image/png, image/jpeg, image/webp";
+        request.header("Accept", accept).call()
+    };
+    if url.starts_with("https:") {
+        return ask(url, REDIRECTS);
+    }
+    // A picture on loopback HTTP. A relative redirect would stay there.
+    let reply = ask(url, 0)?;
+    let next = reply.headers().get(ureq::http::header::LOCATION);
+    match next.filter(|_| reply.status().is_redirection()) {
+        Some(next) => ask(next.to_str().unwrap_or_default(), REDIRECTS - 1),
+        None => Ok(reply),
+    }
+}
+
+#[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
+fn redirect_refused(error: &ureq::Error) -> Option<&'static str> {
+    match error {
+        ureq::Error::RequireHttpsOnly(_) => Some("a redirect must lead to an https address"),
+        ureq::Error::TooManyRedirects => Some("more than five redirects"),
+        _ => None,
+    }
+}
+
 /// A picture's bytes, with one more than the decoder takes when the reply is too large.
 #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
 fn picture(mut response: Response) -> Result<Vec<u8>, ureq::Error> {
@@ -532,6 +578,9 @@ pub(crate) fn failure(error: ureq::Error) -> Reply {
 
 #[cfg(all(test, feature = "web-reads"))]
 mod tests;
+
+#[cfg(all(test, feature = "web-reads"))]
+mod redirects;
 
 #[cfg(all(test, feature = "web-writes"))]
 mod failures;

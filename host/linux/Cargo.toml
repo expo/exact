@@ -134,6 +134,7 @@ exact-pkg-notifications = { path = "../../modules/packages/notifications" }
 bitmap-tests = { package = "exact-linux", path = ".", features = ["bitmap-wrap", "custom-sidebar", "motion-answer"] }
 exact-trust = { path = "../../trust" }
 ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 exact-module-door = { path = "../../modules/door" }
 exact-module-schema = { path = "../../modules/schema" }
 exact-plan-observe = { path = "../../plan/observe" }
