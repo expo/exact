@@ -274,6 +274,7 @@ component App:
         ("", "", [0, 0]),
         ("", late, [0, 1 << 15]),
         (stacked, "", [1 << 16, 0]),
+        (r#"searchBarPlacement="button""#, "", [1 << 28, 0]),
         (automatic, "", [0, 0]),
         ("hidesNavigationBar=false", "", [1 << 27, 0]),
         (
@@ -285,7 +286,7 @@ component App:
         let mut host = presented(&source(field, scopes));
         let flags = ["find", "scopes"].map(|id| {
             let node = host.node(id);
-            host.scene.row::<ChromeItem>(node).unwrap().0.flags & ((3 << 15) | (1 << 8) | (1 << 27))
+            host.scene.row::<ChromeItem>(node).unwrap().0.flags & ((3 << 15) | (1 << 8) | (3 << 27))
         });
         assert_eq!(flags, bits);
     }

@@ -101,6 +101,18 @@ pub trait Native {
         false
     }
 
+    /// A field can paint ranges whose colours have their own alpha.
+    fn field_label(
+        &mut self,
+        view: &View<'_>,
+        frame: &mut Frame,
+        label: Label<'_>,
+        _opacity: u32,
+        batch: &mut Option<&mut Vec<Quad>>,
+    ) -> bool {
+        self.label(view, frame, label, batch)
+    }
+
     /// The height of a dialog's title in a column of this width.
     #[cfg(feature = "dialogs")]
     fn title_height(&mut self, _view: &View<'_>, _id: u32, _text: &str, _width: f32) -> f32 {

@@ -548,7 +548,7 @@ pub fn schema() -> ModuleSchema {
                 optional: false,
                 doc: String::new(),
             }).into(),
-            doc: "A button on an immediate Apple reminder. A placeholder selects text input.".into(),
+            doc: "A button on an immediate reminder. A placeholder selects text input.".into(),
         }, ShapeDecl {
             name: "NotificationEvent".into(),
             fields: ["id", "title", "body", "action", "reply", "data"].map(|name| FieldDecl {
@@ -808,7 +808,7 @@ pub fn schema() -> ModuleSchema {
                         name: "actions".into(),
                         ty: TypeRef::List { item: Box::new(TypeRef::Named { name: "ReminderAction".into() }), max_len: Some(4) },
                         optional: true,
-                        doc: "Buttons for notificationclick on iOS and macOS.".into(),
+                        doc: "Buttons for notificationclick on iOS, macOS and Windows.".into(),
                     },
                 ],
                 result: TypeRef::Unit,

@@ -383,12 +383,17 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
     let actions = local::reminds_with(plan, local::REMINDER_ACTIONS);
     let message = if local::push_messages(plan) && target != "ios" {
         local::PUSH_MESSAGE_REFUSAL.into()
-    } else if actions && !matches!(target, "ios" | "macos") {
-        format!("Remove actions from scheduleLocal on {target}. Only iOS and macOS support local reminder buttons.")
+    } else if actions && !matches!(target, "ios" | "macos" | "windows") {
+        format!("Remove actions from scheduleLocal on {target}. iOS, macOS and Windows support local reminder buttons.")
     } else if actions && !clicks {
         "Bind notificationclick on the root to receive scheduleLocal actions.".into()
-    } else if clicks && !matches!(target, "ios" | "macos" | "android" | "linux" | "web") {
-        format!("Remove notificationclick on {target}. Use tapUrl on Windows. iOS, macOS, Android, Linux and the web deliver reminder clicks.")
+    } else if clicks
+        && !matches!(
+            target,
+            "ios" | "macos" | "android" | "linux" | "windows" | "web"
+        )
+    {
+        format!("Remove notificationclick on {target}. iOS, macOS, Android, Linux, Windows and the web deliver reminder clicks.")
     } else if (clicks
         || matches!(target, "ios" | "macos") && local::hears_reminders(plan).is_some())
         && !plan.modules.iter().any(|m| {
