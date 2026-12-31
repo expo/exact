@@ -59,8 +59,9 @@ Verbs:
   check            Check Contract and hosts or emit editor grammars.
   setup            Check host prerequisites.
   release          Inspect, sign or stage a mobile release.
+  swift            Select Swift inputs for an app-owned session.
   build            Build an app.
-  keys             Create a trust root and release keys.
+  keys             Create root and release keys.
   sign             Sign an update manifest offline.
   push             Check, stage or publish local updates.
   symbolicate      Resolve a release fault record offline against a sidecar symbol archive.
@@ -127,7 +128,7 @@ Run `exact --static-web build APP --out DIRECTORY` to publish a site. Add `--dev
 - [Requests, records and checkpoints](#requests-records-and-checkpoints): [`requests`](#requests), [`answer`](#answer), [`record`](#record), [`why`](#why), [`checkpoint`](#checkpoint), [`reopen`](#reopen), [`leases`](#leases), [`handles`](#handles)
 - [Studio scenarios](#studio-scenarios): [`studio declare`](#studio-declare), [`studio select`](#studio-select), [`studio deselect`](#studio-deselect), [`studio input`](#studio-input), [`studio edit`](#studio-edit), [`studio tick`](#studio-tick), [`studio show`](#studio-show)
 - [Test and verify](#test-and-verify): [`test`](#test), [`verify`](#verify)
-- [Build and release](#build-and-release): [`build`](#build), [`cache`](#cache), [`release`](#release), [`keys`](#keys), [`sign`](#sign), [`push`](#push), [`symbolicate`](#symbolicate)
+- [Build and release](#build-and-release): [`build`](#build), [`swift`](#swift), [`cache`](#cache), [`release`](#release), [`keys`](#keys), [`sign`](#sign), [`push`](#push), [`symbolicate`](#symbolicate)
 
 ## Help and feedback
 
@@ -5707,6 +5708,70 @@ Its result, when it passes:
 }
 ```
 
+### `swift`
+
+```text
+exact swift: Select Swift inputs for an app-owned session.
+
+Usage: exact swift <host> --out <string> [--sdk <string>]
+
+From the app root, use --json for sources, defines and Rust flags.
+Decode each base64 resource to its path in the bundle.
+With no app.ts or app.ibc, answer app-source calls.
+
+Hosts: ios, macos; it needs one.
+Target: none.
+Arguments:
+  --out <string>  required. New output directory.
+  --sdk <string>  optional. iOS SDK directory.
+Global flags: --json, --strict, --help.
+Side effects: writes-files.
+Progress: none. Cancellation: per-file.
+Refusals: check.finding, and the parser's.
+`exact explain <id>` explains a refusal.
+```
+
+Its result, when it passes:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "defines": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "resources": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "type": "object"
+    },
+    "rustflags": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "sources": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "sources",
+    "defines",
+    "rustflags",
+    "resources"
+  ],
+  "type": "object"
+}
+```
+
 ### `cache`
 
 ```text
@@ -5870,16 +5935,18 @@ Its result, when it passes:
 ### `keys`
 
 ```text
-exact keys: Create a trust root and release keys.
+exact keys: Create root and release keys.
 
-Usage: exact keys <config> --out <string>
+Usage: exact keys <config> --out <string> [--signed-head]
 
-Keep keys private outside the app. Back up root.pk8 offline. Ship only delivery.json.
+Ship only delivery.json. Keep root.pk8 offline.
 
 Hosts: none; it takes no host.
-Target: <config>, required. Bootstrap JSON without root_text or root_version.
+Target: <config>, required. JSON without root_text or root_version.
 Arguments:
   --out <string>  required. New folder for unencrypted keys.
+Flags:
+  --signed-head  Static hosting, up to 30 days (default 24h).
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
 Progress: none. Cancellation: per-file.
@@ -5911,15 +5978,15 @@ exact sign: Sign an update manifest offline.
 
 Usage: exact sign <manifest> --keys <string> --bootstrap <path> --sha256 <string> --sequence <integer> --commit <string>
 
-Verify, reserve the sequence and write update.json beside the manifest.
+Reserve the sequence. Write update.json beside the manifest.
 
 Hosts: none; it takes no host.
-Target: <manifest>, required. Unsigned manifest.json.
+Target: <manifest>, required. manifest.json.
 Arguments:
-  --keys <string>  required. Release folder from exact keys.
+  --keys <string>  required. Release keys folder.
   --bootstrap <path>  required. Bundled delivery.json.
   --sha256 <string>  required. Approved SHA-256 in lowercase hex.
-  --sequence <integer>  required. Higher than the last signed sequence.
+  --sequence <integer>  required. Above the last signed value.
   --commit <string>  required. Source revision.
 Global flags: --json, --strict, --help.
 Side effects: writes-files.

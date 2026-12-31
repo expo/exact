@@ -542,6 +542,17 @@ End with `close at 101` for a clean close or `error at 101` for a broken connect
 
 Closing the gate or leaving the page discards the remaining events. A fresh subscription starts the list again. An event `at 0` that opens its own stream again would repeat forever, so the test fails after 1,000 starts at one time. A stream without `reconnect` in `app.json` stays closed after it ends. To test recovery, put another `answer events` before the action that refreshes the resource. With `reconnect`, `close at` and `error at` drop the connection instead. The next one opens after 1, 2, 4, 8, 16 and then 30 seconds of test time and plays the list that the test has set by then. Count HTTP subscriptions with `expect fetch`. For a local module or standard package stream named `samples`, use `expect sent samples times == 1`.
 
+If `app.ts` [reads the stream itself](../../@main/modules/AUTHORING.md#show-each-value-while-the-loop-runs) with `for await`, name the stream instead of a resource, and write `bytes` in Base64. Each loop starts the list again when it opens the stream. The function takes the next event only after the page has the last value it yielded.
+
+```contract-test
+test "Two packets":
+  answer events "packets" with [at 0 {"room":"birds","body":"AAEC"}, at 100 {"room":"birds","body":"Aw=="}]
+  expect text "size" == "3 bytes"
+  clock +100
+  expect text "size" == "4 bytes"
+  expect sent packets times == 1
+```
+
 A chat app could send earlier messages with a new prompt and still make just one call. In a hostless test, check the prompt against a synthetic value as well as counting subscriptions.
 
 ```contract-test
@@ -984,6 +995,28 @@ test "The meter receives the tap":
 ```
 
 A tap waits for the window to present after pointer down and again after release. For a link that wraps, the tap lands on its first visible fragment. A Rust surface or an app call can reply later. If the next tap depends on that reply, put an `expect text` between the taps to wait for the update. Exact reads the visible text inside the named element and reports a mismatch after three seconds without a change. Each wait has a 15-second limit.
+
+Use `type` to replace a writable field’s text. Add `append` to write at the end. For a Rust canvas with `inputmode="text"`, omit `append`. The canvas receives one `Edit::Commit` at its cursor and decides how to insert the text. Exact taps the target first if it needs focus. It refuses read-only fields before tapping. Password fields stay out of the test.
+
+Keys go to the focused field or the app window. They cannot reach a page inside an `iframe`. For example, suppose an input updates an echo as you type. Its `submit` action removes the field and disables the Close button. Check both sides of Enter in the same window.
+
+```contract-test
+test "Enter closes the editor":
+  expect enabled "close"
+  tap "field"
+  type "field" "Ink"
+  expect focused "field"
+  expect text "echo" == "Ink"
+  type "field" key "Enter"
+  expect disabled "close"
+  expect text "status" == "Closed"
+```
+
+Hold a modifier across steps with `type "pad" key "Control" down`, `type "pad" key "z"` and `type "pad" key "Control" up`. If the press closes the field, use the same test ID for `up`. The other modifiers are `Shift`, `Alt` and `Meta` (the Windows key). Use `for 200` to hold a key for 200 milliseconds without repeating it.
+
+To move a crop handle, write `tap "pad" drag 24 -8 from 12 16 mouse`. The left button goes down 12 logical pixels right and 16 down from the top left of the canvas. It moves 24 right and 8 up, then lifts. Omit `from` to start in the center. Windows uses the mouse with or without `mouse`. With `tap "pad" drag to "bin" from 12 16`, Exact waits until the starting point and the destination are visible in the same frame. You can also use `then`, `press`, `over` and `hold`. Each key or drag time can be at most 20,000 milliseconds.
+
+Exact waits for the window to present after an edit, each key transition and each drag movement. Like `expect text`, `expect focused`, `expect enabled` and `expect disabled` wait for the named element in the presented frame. A visible control inside an `inert` container counts as disabled. While a modal dialog is open, only targets in the dialog are available.
 
 To check what a canvas or a control draws, compare a part of it before and after an action. In the meter app with `width=320` on its canvas, the bar ends at 128 pixels, left of this crop. A tap changes the counter and leaves the bar alone:
 

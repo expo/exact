@@ -261,6 +261,19 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         message: "moves a window by its title bar alone. Remove `app-region`",
     },
     AppleOnly {
+        hosts: APP_HOSTS,
+        used: exact_core_plan::access_actions,
+        site: |sites| sites.access_actions,
+        message: "cannot offer another button's press on an element. Remove `aria-actions`. The buttons it names stay available on their own",
+    },
+    // GTK tells AT-SPI of one action on a button, its click. The entry above refuses tvOS.
+    AppleOnly {
+        hosts: (&["web", "ios", "macos", "android", "windows", "tvos"], "a web, iOS, macOS, Android or Windows"),
+        used: exact_core_plan::pressed_access_actions,
+        site: |sites| sites.pressed_access_actions,
+        message: "cannot offer another button's press on an element that has its own `press` or `href`. Move `aria-actions` to a `text` or a merged group beside it",
+    },
+    AppleOnly {
         hosts: APPLE_WEB_LINUX,
         used: exact_core_plan::access_details,
         site: |sites| sites.access_details,
@@ -305,14 +318,6 @@ impl AppleOnly {
             .into()
         })
     }
-}
-
-pub(crate) fn access_actions_refusal(target: &str, span: Span) -> Option<CompileError> {
-    (!matches!(target, "web" | "ios" | "macos" | "android")).then(|| contract_lower::LowerError {
-        id: "lower-attr-tag",
-        span,
-        message: format!("`{target}` cannot offer another button's press on an element. Remove `aria-actions`. The buttons it names stay available on their own."),
-    }.into())
 }
 
 pub(crate) fn text_language_refusal(target: &str, span: Span) -> Option<CompileError> {
@@ -429,16 +434,7 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
 
 /// The remedy for a call on a host that answers other calls of its package or slice.
 pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Option<String> {
-    use local::clipboard::{CHANGES, HAS_WEB_URL, READ_TEXT, WRITE_HTML, WRITE_URL};
-    if (package, operation, target)
-        == (
-            local::media::PACKAGE_ID,
-            local::media::MUTE_VIDEO,
-            "android",
-        )
-    {
-        return Some(format!("`{operation}` from `{package}` is not available on `android` yet. It works on iOS, macOS and the web. On `android`, `startVideoRecording` records with sound from start to end."));
-    }
+    use local::clipboard::{CHANGES, HAS_WEB_URL};
     if package == local::background::PACKAGE_ID
         && local::background::CALLS.contains(&operation)
         && matches!(target, "macos" | "android" | "linux" | "windows")
@@ -452,26 +448,16 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
         return Some(local::clipboard_items_refusal(target));
     }
     let paste = match target {
-        "windows" => "let a person paste into a text field",
         "web" => "always show the button that pastes, and call `readText` from it",
-        "android" | "linux" => {
+        "android" | "linux" | "windows" => {
             "follow `clipboardKinds`, which tells whether there is text to paste"
         }
         // iOS and macOS answer every call.
         _ => return None,
     };
-    let copy = match target {
-        "windows" => "copy the text with `copyText`",
-        _ => "copy the text with `writeText`",
-    };
-    let (hosts, instead) = match (operation, target) {
-        (WRITE_HTML | WRITE_URL, "android" | "linux" | "web") | (CHANGES, "android" | "linux") => {
-            return None
-        }
-        (HAS_WEB_URL, _) => ("iOS and macOS", paste),
-        (READ_TEXT, "windows") => ("iOS, macOS, Android, Linux and the web", paste),
-        (WRITE_HTML | WRITE_URL, _) => ("iOS, macOS, Android, Linux and the web", copy),
-        (CHANGES, _) => ("iOS, macOS, Android and Linux", paste),
+    let hosts = match (operation, target) {
+        (HAS_WEB_URL, _) => "iOS and macOS",
+        (CHANGES, "web") => "iOS, macOS, Android, Linux and Windows",
         _ => return None,
     };
     let yet = match target {
@@ -480,7 +466,7 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
         _ => " yet",
     };
     Some(format!(
-        "`{operation}` from `@exact/clipboard` is not available on `{target}`{yet}. It works on {hosts}. On `{target}`, {instead}."
+        "`{operation}` from `@exact/clipboard` is not available on `{target}`{yet}. It works on {hosts}. On `{target}`, {paste}."
     ))
 }
 
@@ -493,8 +479,24 @@ pub(crate) fn option_refusals<'a>(
     let calls = plan.modules.iter().filter_map(move |row| {
         if target == "ios"
             || local::provider_interface(plan.str(row.package)) != CLIPBOARD
-            || !local::passes(plan.str(row.substitute), EXPIRES_IN)
         {
+            return None;
+        }
+        let passed = |option| local::passes(plan.str(row.substitute), option);
+        if target == "windows" {
+            let options = local::CLIPBOARD_OPTIONS
+                .into_iter()
+                .filter(|&option| passed(option))
+                .collect::<Vec<_>>()
+                .join("`, `");
+            if options.is_empty() {
+                return None;
+            }
+            let call = plan.str(row.declared);
+            let name = plan.str(plan.source(row.source).name);
+            return Some((name, format!("Remove `{options}` from `{call}` on Windows. Only copy content that may stay in clipboard history.")));
+        }
+        if !passed(EXPIRES_IN) {
             return None;
         }
         let why = match target {
@@ -514,7 +516,9 @@ pub(crate) fn option_refusals<'a>(
         );
         let refusal = report.then(|| (local::media::VIEW,
             "Remove `settingschange` from Viewfinder on iOS. Live camera settings are available on Android and the web.".to_owned()));
-        refusal.into_iter().chain(local::media::WEB_VIEW_PROPS.iter().filter_map(move |prop| {
+        let rate = (target == "ios" && uses_view_prop(plan, plan.str(view.tag), "frameRate"))
+            .then(|| (local::media::VIEW, format!("Remove `frameRate` from Viewfinder on `{target}`. Choose a preview rate on Android or the web.")));
+        refusal.into_iter().chain(rate).chain(local::media::WEB_VIEW_PROPS.iter().filter_map(move |prop| {
             uses_view_prop(plan, plan.str(view.tag), prop).then(|| {
                 (local::media::VIEW, format!("Viewfinder supports `{prop}` only on the web. Remove `{prop}` on `{target}` to use the default framing."))
             })
@@ -649,6 +653,14 @@ pub(crate) fn placement_refusal(target: &str, span: Span) -> Option<CompileError
             span,
         )
     })
+}
+
+pub(crate) fn inspector_width_refusal(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "ios" | "macos")).then(|| name_error(
+        "route-sizing",
+        format!("`{target}` presents an inspector as a sheet. Remove `width`, `minPane` and `maxPane` from the inspector route."),
+        span,
+    ))
 }
 
 pub(crate) fn form_width_refusal(target: &str, span: Span) -> Option<CompileError> {

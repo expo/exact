@@ -175,7 +175,7 @@ impl CoreLayoutDriver {
             }
         }
         self.table_on_mount(slot, owner, kind);
-        Ok(())
+        owner.map_or(Ok(()), |owner| self.refit_canvas(owner))
     }
 
     /// Give a box its solver's style.

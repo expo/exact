@@ -441,7 +441,7 @@ impl Loader<'_, '_> {
             }
         }
         // Without a target the build of each host decides.
-        let reads = matches!(target, None | Some("linux" | "windows"));
+        let reads = matches!(target, None | Some("linux" | "windows" | "web"));
         let contract_only =
             |m: &contract_syntax::ModuleDecl| contract_only(m).filter(|_| !(reads && streams(m)));
         let members = imported.into_iter().flat_map(|bindings| &bindings.members);
@@ -455,7 +455,7 @@ impl Loader<'_, '_> {
                 .iter()
                 .any(|m| m.declared == *member && streams(m));
             let more = if stream {
-                ", and read this stream only on Linux and Windows"
+                ", and read this stream only on Linux, Windows and the web"
             } else {
                 ""
             };
@@ -474,6 +474,10 @@ impl Loader<'_, '_> {
             .filter_map(|op| op["name"].as_str())
             .collect();
         let read = |op: &str| imported.is_some_and(|b| b.reads(op)) || names.contains(op);
+        self.sources.imports_module_stream |= file
+            .modules
+            .iter()
+            .any(|m| streams(m) && (read(&m.declared) || read(WHOLE)));
         if let Some(op) = presses.iter().find(|op| read(op)) {
             return Err(vec![locate(op, needs_press(op, name, "", span))]);
         }
@@ -776,7 +780,10 @@ fn imported(
         let mut local = Vec::new();
         for (spec, bindings, at) in imports {
             let site = (file.clone(), line_span(&text, at));
-            if spec == "exact:http" || spec == "exact:fetch" {
+            if matches!(
+                &*spec,
+                "exact:http" | "exact:fetch" | exact_js_admit::CONVEX_UPLOAD
+            ) {
                 *grants = None;
             } else if spec.starts_with('.') {
                 let Some(target) = ts_file(&lexical(&dir.join(&spec))) else {
@@ -792,6 +799,7 @@ fn imported(
             } else if !spec.starts_with("exact:")
                 && !spec.starts_with("node:")
                 && spec != exact_js_admit::CONVEX
+                && spec != exact_js_admit::CONVEX_STORAGE
             {
                 let key = (dir.to_path_buf(), spec);
                 if bindings.star {

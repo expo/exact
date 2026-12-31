@@ -149,6 +149,22 @@ impl Plan {
                 });
             }
         }
+        for (i, row) in self.route_inspector_widths.iter().enumerate() {
+            if row.min_pane == 0
+                || !(row.min_pane..=row.max_pane).contains(&row.width)
+                || i > 0 && self.route_inspector_widths[i - 1].route >= row.route
+                || self
+                    .route_inspectors
+                    .binary_search_by_key(&row.route, |r| r.route)
+                    .is_err()
+            {
+                return Err(PlanError::BadReference {
+                    table: "route_inspector_widths",
+                    row: i as u32,
+                    field: "width",
+                });
+            }
+        }
         let mut inspectors = self.route_inspectors.iter().map(|i| i.route.0).peekable();
         for (i, size) in self.route_sheet_sizes.iter().enumerate() {
             let slot = size.route.0;

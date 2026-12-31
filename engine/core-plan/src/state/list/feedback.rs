@@ -315,6 +315,23 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         })
     }
 
+    /// The first and last rows that a list with `keep-mounted` mounts for its port. A kept row can
+    /// stand apart from them.
+    pub fn port_rows(&self, id: SlotId) -> Option<[SlotId; 2]> {
+        #[cfg(not(exact_list_pins))]
+        {
+            let _ = id;
+            None
+        }
+        #[cfg(exact_list_pins)]
+        {
+            let list = self.list(id)?;
+            list.options.policy.as_ref()?.pins.as_ref()?;
+            let rows = list.window_mounts();
+            Some([rows.first()?.slot?, rows.last()?.slot?])
+        }
+    }
+
     /// The reading row's cumulative displacement across keyed edits and measurements.
     pub fn list_shift(&self, id: SlotId) -> Option<f64> {
         self.list(id).map(|list| list.anchor_shift)
@@ -381,9 +398,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let within = inside.as_ref().map(|(at, section)| (*at, section));
         let padding = f64::from(self.list_port(slot)?.padding[0]);
         let span = list.span(&index, pos, within)?.map(|edge| edge + padding);
-        let margins = self.row_slot(slot, pos, place).map_or([0.; 2], |row| {
-            self.clearance(row, true, list.options.across())
-        });
+        let margins = self
+            .row_slot(slot, pos, place)
+            .map_or([0.; 2], |row| self.clearance(slot, Some(row)));
         Some((slot, span, self.edges(slot, span, margins)?))
     }
 
@@ -546,9 +563,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let top = top + f64::from(port.padding[0]);
             let height = bottom - top + f64::from(port.padding[0]);
             let Some(offset) = offset else {
-                let margins = mounted(session).map_or([0.; 2], |row| {
-                    session.clearance(row, true, list.options.across())
-                });
+                let margins =
+                    mounted(session).map_or([0.; 2], |row| session.clearance(slot, Some(row)));
                 return session.landing(slot, block, start, [top, top + height], margins);
             };
             if force || index.range_measured(pos..pos + 1) {
@@ -722,6 +738,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 self.core
                     .pending_size_change(id, edge, || index.stale_height(i))
                     && (list.remeasure || PLACES && above(i))
+            }
+            _ => false,
+        })
+    }
+
+    /// Whether a mounted row is laid out at another height than the index has for it.
+    pub(super) fn shows_unmeasured_row(&self, list: &List, index: &SizeIndex) -> bool {
+        let edge = list.options.size_edge();
+        list.mounted.iter().any(|m| match (m.child, m.slot) {
+            (Child::Row(i), Some(id)) => {
+                let frame = self.core.reader_frame(id);
+                frame.map(|frame| f64::from(frame[edge])) != index.height(i)
             }
             _ => false,
         })

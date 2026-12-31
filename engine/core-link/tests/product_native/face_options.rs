@@ -189,8 +189,11 @@ fn scaled_fonts_link_the_reader_only_where_a_size_can_use_it() {
 #[test]
 fn symbol_modes_are_apple_image_styles() {
     for (property, values) in [
-        ("symbol-variable-value-mode", ["color", "draw"]),
-        ("symbol-color-rendering-mode", ["flat", "gradient"]),
+        ("symbol-variable-value-mode", &["color", "draw"][..]),
+        (
+            "symbol-color-rendering-mode",
+            &["flat", "gradient", "preferred"][..],
+        ),
     ] {
         let field = property.replace('-', "_");
         for (index, value) in values.iter().enumerate() {

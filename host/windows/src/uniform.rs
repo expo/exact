@@ -119,7 +119,7 @@ impl Uniform {
 
     /// The states that change the page now.
     fn now<C: Calls>(&self, host: &Host<C>) -> Vec<(State, u32)> {
-        let over = host.hovered().iter().map(|node| (State::Over, *node));
+        let over = host.hovered().map(|node| (State::Over, node));
         let keyed = host.view().focus.map(|node| (State::Keyed, node));
         let held = host.active().map(|node| (State::Held, node));
         let all = over.chain(keyed).chain(held);
@@ -237,6 +237,7 @@ impl Uniform {
             links: &made.links,
             faded: &faded,
             looks: &self.looks,
+            role: &roles(palette),
         };
         let scheme = match palette.dark {
             true => uniform::Scheme::Dark,
@@ -296,13 +297,18 @@ impl Uniform {
     }
 }
 
+/// The light and the dark form of a colour of the platform's, which this palette has for one of them.
+fn roles(palette: Palette) -> impl Fn(u32) -> Option<[u32; 2]> + Copy {
+    move |role| {
+        let role = exact_scene::ColourRole::of(role)?;
+        palette.role(role).map(|colour| [colour; 2])
+    }
+}
+
 /// What the page shows otherwise under the pointer, with the keyboard's focus and while pressed.
 fn looks<C: Calls>(host: &Host<C>, palette: Palette) -> Vec<Look> {
     let scene = host.snapshot();
-    let role = |role| {
-        let role = exact_scene::ColourRole::of(role)?;
-        palette.role(role).map(|colour| [colour; 2])
-    };
+    let role = roles(palette);
     let mut looks = uniform::hovered(scene, role);
     for (node, meta) in &host.companion().nodes {
         if let Some(held) = meta.held.as_deref() {
@@ -319,11 +325,15 @@ fn looks<C: Calls>(host: &Host<C>, palette: Palette) -> Vec<Look> {
     looks
 }
 
-/// Measures the page's text in the fonts that the renderer draws.
-pub(crate) fn measure(engine: &mut exact_core_engine::CoreEngine) {
+/// Measures the page's text in the fonts that the renderer draws, among them those of the app.
+pub(crate) fn measure(
+    engine: &mut exact_core_engine::CoreEngine,
+    packed: Option<Arc<crate::Fonts>>,
+) {
     engine.set_tier2_layout_factory(
-        Box::new(|| {
-            let shaper = Rc::new(RefCell::new(uniform::shaper()));
+        Box::new(move || {
+            let packed = packed.clone().map(|fonts| fonts as Arc<_>);
+            let shaper = Rc::new(RefCell::new(uniform::shaper(packed)));
             exact_core_layout::driver_all_with_inline(shaper)
         }),
         Box::new(()),

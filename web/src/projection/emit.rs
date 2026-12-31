@@ -163,12 +163,13 @@ fn emit_window(
     } else {
         "height"
     };
-    // A page is as wide as the list, which only the browser knows.
+    // A page is as long as the list, which only the browser knows.
     let length = if window.share {
         "100%".into()
     } else {
         format!("{}px", total as f64 * window.pitch)
     };
+    page.keyed += 1;
     page.html.push_str(&format!(
         "<div data-k=\"window-rail\" style=\"position:relative;overflow-anchor:none;flex:none;{size}:{length}{gap}\">"
     ));
@@ -214,6 +215,8 @@ fn emit_window(
                 .push_str(" style=\"display:flex;flex:none;align-items:inherit");
             page.html.push_if(window.share, ";width:100%");
             page.html.push('"');
+        } else if window.share {
+            page.html.push_str(" style=\"height:100%\"");
         } else if crate::list_window::contains_margin(child) {
             page.html.push_str(" style=\"display:flow-root\"");
         }

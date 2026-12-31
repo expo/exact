@@ -584,7 +584,7 @@ fn rollback_of_a_downward_reparent_keeps_the_former_parent_refusing_bits() {
         let refusing = |job: &crate::LayoutJob| {
             let node = job.tree().node(root);
             let indices = node.refusing_children.indices();
-            indices.map(|i| node.children[i]).collect::<Vec<_>>()
+            indices.map(|i| node.children()[i]).collect::<Vec<_>>()
         };
         assert_eq!(job.tree().children(root), [moved, middle, last]);
         assert_eq!(refusing(&job), [moved, last], "budget {budget}");

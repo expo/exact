@@ -937,7 +937,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if let Some(frame) = &frame {
             let revision = frame.scene.header.revision;
             if whole {
-                *display = self.core.extract_terminal_companion::<true>(revision);
+                *display = self.core.extract_terminal_companion::<true>(revision, None);
             } else {
                 display.revision = revision;
             }

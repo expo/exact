@@ -16,6 +16,11 @@ fn boot(source: &str) -> (CoreEngine, u32) {
 }
 
 fn boot_report(source: &str) -> (CoreEngine, exact_scene::Observation) {
+    let (engine, list, _) = boot_revision(source);
+    (engine, list)
+}
+
+fn boot_revision(source: &str) -> (CoreEngine, exact_scene::Observation, Revision) {
     let plan = contract::compile(source).unwrap();
     let host = HostInputs {
         viewport: Viewport {
@@ -60,7 +65,7 @@ fn boot_report(source: &str) -> (CoreEngine, exact_scene::Observation) {
         kind: exact_scene::Observed::Scroll as u32,
         ..Default::default()
     };
-    (engine, record)
+    (engine, record, rev)
 }
 
 fn scroll_and_take(engine: &mut CoreEngine, node: u32, motion: ScrollMotion) -> Option<Revision> {
@@ -1485,3 +1490,6 @@ component App:
         }
     }
 }
+
+#[path = "scroll_landing.rs"]
+mod landing;

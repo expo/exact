@@ -3,7 +3,7 @@
 
 use super::{
     direct_pool_js, direct_runtime_js, hash12, stage_kotlin_browser_assets, verify_esm,
-    CompiledCode, Language, CARRIER_JS, CLOSE, WITH,
+    CompiledCode, Language, CARRIER_JS, CLOSE, SERVICES_JS, WITH,
 };
 use crate::app_data::esm::AppModule;
 use crate::resource::quote;
@@ -19,7 +19,12 @@ pub(crate) fn build_direct_module(
     uses_table: bool,
     wasm_by_lang: &[(Language, &CompiledCode)],
 ) -> Result<(String, BTreeMap<String, Vec<u8>>, Vec<String>), String> {
-    let carrier_hash = hash12(CARRIER_JS);
+    let services_hash = hash12(SERVICES_JS);
+    let services_file = format!("exact-services.{services_hash}.mjs");
+    let services_path = format!("assets/{services_file}");
+    let carrier_src = CARRIER_JS.replace("'./services.mjs'", &quote(&format!("./{services_file}")));
+    let carrier_bytes = carrier_src.into_bytes();
+    let carrier_hash = hash12(&carrier_bytes);
     let carrier_file = format!("exact-library.{carrier_hash}.mjs");
     let carrier_path = format!("assets/{carrier_file}");
 
@@ -275,7 +280,8 @@ pub(crate) fn build_direct_module(
     if let Some((pool_path, pool_bytes)) = pool_asset {
         assets.insert(pool_path, pool_bytes);
     }
-    assets.insert(carrier_path, CARRIER_JS.to_vec());
+    assets.insert(services_path, SERVICES_JS.to_vec());
+    assets.insert(carrier_path, carrier_bytes);
     Ok((direct_file, assets, wasm_paths))
 }
 

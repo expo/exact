@@ -79,7 +79,11 @@ fn only_an_app_with_app_rs_links_a_library() {
     };
     let (selected, swift) = links(&config);
     assert!(
-        selected && swift.contains("exact_app_libraries_install(worker, exact_app_libraries())")
+        selected
+            && swift.contains(
+                "func loadAppCodeLibraries() -> UnsafeRawPointer? { exact_app_libraries() }"
+            )
+            && swift.contains("exact_app_libraries_install(worker, loadAppCodeLibraries())")
     );
     let (selected, swift) = links(&MacosAppConfig {
         app_code: false,
