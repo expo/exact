@@ -1,0 +1,164 @@
+type ScoreRow = { id: number, label: string, score: number }
+routes nav:
+  home "/" render=client
+  page1 "/page1" render=client
+  page2 "/page2" render=client
+  page3 "/page3" render=client
+  page4 "/page4" render=client
+  page5 "/page5" render=client
+  page6 "/page6" render=client
+  page7 "/page7" render=client
+
+component App:
+  state minScore = 0
+  derive page = top(nav).name
+  state items_r1p1 = [ScoreRow(id=1, label="Alpha", score=2), ScoreRow(id=2, label="Beta", score=5), ScoreRow(id=3, label="Gamma", score=9)]
+  derive visible_r1p1 = items_r1p1.filter(e => e.score >= minScore)
+  derive count_r1p1 = visible_r1p1.length
+  state items_r1p2 = [ScoreRow(id=1, label="Alpha", score=2), ScoreRow(id=2, label="Beta", score=5), ScoreRow(id=3, label="Gamma", score=9)]
+  derive visible_r1p2 = items_r1p2.filter(e => e.score >= minScore)
+  derive count_r1p2 = visible_r1p2.length
+  state items_r1p3 = [ScoreRow(id=1, label="Alpha", score=2), ScoreRow(id=2, label="Beta", score=5), ScoreRow(id=3, label="Gamma", score=9)]
+  derive visible_r1p3 = items_r1p3.filter(e => e.score >= minScore)
+  derive count_r1p3 = visible_r1p3.length
+  state items_r2p1 = [ScoreRow(id=1, label="Alpha", score=2), ScoreRow(id=2, label="Beta", score=5), ScoreRow(id=3, label="Gamma", score=9)]
+  derive visible_r2p1 = items_r2p1.filter(e => e.score >= minScore)
+  derive count_r2p1 = visible_r2p1.length
+  state items_r2p2 = [ScoreRow(id=1, label="Alpha", score=2), ScoreRow(id=2, label="Beta", score=5), ScoreRow(id=3, label="Gamma", score=9)]
+  derive visible_r2p2 = items_r2p2.filter(e => e.score >= minScore)
+  derive count_r2p2 = visible_r2p2.length
+  state items_r2p3 = [ScoreRow(id=1, label="Alpha", score=2), ScoreRow(id=2, label="Beta", score=5), ScoreRow(id=3, label="Gamma", score=9)]
+  derive visible_r2p3 = items_r2p3.filter(e => e.score >= minScore)
+  derive count_r2p3 = visible_r2p3.length
+  state items_r3p1 = [ScoreRow(id=1, label="Alpha", score=2), ScoreRow(id=2, label="Beta", score=5), ScoreRow(id=3, label="Gamma", score=9)]
+  derive visible_r3p1 = items_r3p1.filter(e => e.score >= minScore)
+  derive count_r3p1 = visible_r3p1.length
+  state items_r3p2 = [ScoreRow(id=1, label="Alpha", score=2), ScoreRow(id=2, label="Beta", score=5), ScoreRow(id=3, label="Gamma", score=9)]
+  derive visible_r3p2 = items_r3p2.filter(e => e.score >= minScore)
+  derive count_r3p2 = visible_r3p2.length
+  state items_r3p3 = [ScoreRow(id=1, label="Alpha", score=2), ScoreRow(id=2, label="Beta", score=5), ScoreRow(id=3, label="Gamma", score=9)]
+  derive visible_r3p3 = items_r3p3.filter(e => e.score >= minScore)
+  derive count_r3p3 = visible_r3p3.length
+  state items_r4p1 = [ScoreRow(id=1, label="Alpha", score=2), ScoreRow(id=2, label="Beta", score=5), ScoreRow(id=3, label="Gamma", score=9)]
+  derive visible_r4p1 = items_r4p1.filter(e => e.score >= minScore)
+  derive count_r4p1 = visible_r4p1.length
+  state items_r4p2 = [ScoreRow(id=1, label="Alpha", score=2), ScoreRow(id=2, label="Beta", score=5), ScoreRow(id=3, label="Gamma", score=9)]
+  derive visible_r4p2 = items_r4p2.filter(e => e.score >= minScore)
+  derive count_r4p2 = visible_r4p2.length
+  state items_r4p3 = [ScoreRow(id=1, label="Alpha", score=2), ScoreRow(id=2, label="Beta", score=5), ScoreRow(id=3, label="Gamma", score=9)]
+  derive visible_r4p3 = items_r4p3.filter(e => e.score >= minScore)
+  derive count_r4p3 = visible_r4p3.length
+  state items_r5p1 = [ScoreRow(id=1, label="Alpha", score=2), ScoreRow(id=2, label="Beta", score=5), ScoreRow(id=3, label="Gamma", score=9)]
+  derive visible_r5p1 = items_r5p1.filter(e => e.score >= minScore)
+  derive count_r5p1 = visible_r5p1.length
+  state items_r5p2 = [ScoreRow(id=1, label="Alpha", score=2), ScoreRow(id=2, label="Beta", score=5), ScoreRow(id=3, label="Gamma", score=9)]
+  derive visible_r5p2 = items_r5p2.filter(e => e.score >= minScore)
+  derive count_r5p2 = visible_r5p2.length
+  state items_r5p3 = [ScoreRow(id=1, label="Alpha", score=2), ScoreRow(id=2, label="Beta", score=5), ScoreRow(id=3, label="Gamma", score=9)]
+  derive visible_r5p3 = items_r5p3.filter(e => e.score >= minScore)
+  derive count_r5p3 = visible_r5p3.length
+  state items_r6p1 = [ScoreRow(id=1, label="Alpha", score=2), ScoreRow(id=2, label="Beta", score=5), ScoreRow(id=3, label="Gamma", score=9)]
+  derive visible_r6p1 = items_r6p1.filter(e => e.score >= minScore)
+  derive count_r6p1 = visible_r6p1.length
+  state items_r6p2 = [ScoreRow(id=1, label="Alpha", score=2), ScoreRow(id=2, label="Beta", score=5), ScoreRow(id=3, label="Gamma", score=9)]
+  derive visible_r6p2 = items_r6p2.filter(e => e.score >= minScore)
+  derive count_r6p2 = visible_r6p2.length
+  state items_r6p3 = [ScoreRow(id=1, label="Alpha", score=2), ScoreRow(id=2, label="Beta", score=5), ScoreRow(id=3, label="Gamma", score=9)]
+  derive visible_r6p3 = items_r6p3.filter(e => e.score >= minScore)
+  derive count_r6p3 = visible_r6p3.length
+  state items_r7p1 = [ScoreRow(id=1, label="Alpha", score=2), ScoreRow(id=2, label="Beta", score=5), ScoreRow(id=3, label="Gamma", score=9)]
+  derive visible_r7p1 = items_r7p1.filter(e => e.score >= minScore)
+  derive count_r7p1 = visible_r7p1.length
+  state items_r7p2 = [ScoreRow(id=1, label="Alpha", score=2), ScoreRow(id=2, label="Beta", score=5), ScoreRow(id=3, label="Gamma", score=9)]
+  derive visible_r7p2 = items_r7p2.filter(e => e.score >= minScore)
+  derive count_r7p2 = visible_r7p2.length
+  state items_r7p3 = [ScoreRow(id=1, label="Alpha", score=2), ScoreRow(id=2, label="Beta", score=5), ScoreRow(id=3, label="Gamma", score=9)]
+  derive visible_r7p3 = items_r7p3.filter(e => e.score >= minScore)
+  derive count_r7p3 = visible_r7p3.length
+  action bump:
+    minScore = minScore + 1
+  action visit(url: string):
+    nav = push(nav, url)
+  view:
+    main navigationKey=top(nav).id.toString() navigate=visit:
+      button `Min ${minScore}` press=bump
+      button "Page 1" press=visit("/page1")
+      if page == "home":
+        text "Home"
+      if page == "page1":
+        column:
+          text `Page 1 panel 1: ${count_r1p1} matching`
+          for e in visible_r1p1 key=e.id:
+            text `${e.label} (${e.score})`
+          text `Page 1 panel 2: ${count_r1p2} matching`
+          for e in visible_r1p2 key=e.id:
+            text `${e.label} (${e.score})`
+          text `Page 1 panel 3: ${count_r1p3} matching`
+          for e in visible_r1p3 key=e.id:
+            text `${e.label} (${e.score})`
+      if page == "page2":
+        column:
+          text `Page 2 panel 1: ${count_r2p1} matching`
+          for e in visible_r2p1 key=e.id:
+            text `${e.label} (${e.score})`
+          text `Page 2 panel 2: ${count_r2p2} matching`
+          for e in visible_r2p2 key=e.id:
+            text `${e.label} (${e.score})`
+          text `Page 2 panel 3: ${count_r2p3} matching`
+          for e in visible_r2p3 key=e.id:
+            text `${e.label} (${e.score})`
+      if page == "page3":
+        column:
+          text `Page 3 panel 1: ${count_r3p1} matching`
+          for e in visible_r3p1 key=e.id:
+            text `${e.label} (${e.score})`
+          text `Page 3 panel 2: ${count_r3p2} matching`
+          for e in visible_r3p2 key=e.id:
+            text `${e.label} (${e.score})`
+          text `Page 3 panel 3: ${count_r3p3} matching`
+          for e in visible_r3p3 key=e.id:
+            text `${e.label} (${e.score})`
+      if page == "page4":
+        column:
+          text `Page 4 panel 1: ${count_r4p1} matching`
+          for e in visible_r4p1 key=e.id:
+            text `${e.label} (${e.score})`
+          text `Page 4 panel 2: ${count_r4p2} matching`
+          for e in visible_r4p2 key=e.id:
+            text `${e.label} (${e.score})`
+          text `Page 4 panel 3: ${count_r4p3} matching`
+          for e in visible_r4p3 key=e.id:
+            text `${e.label} (${e.score})`
+      if page == "page5":
+        column:
+          text `Page 5 panel 1: ${count_r5p1} matching`
+          for e in visible_r5p1 key=e.id:
+            text `${e.label} (${e.score})`
+          text `Page 5 panel 2: ${count_r5p2} matching`
+          for e in visible_r5p2 key=e.id:
+            text `${e.label} (${e.score})`
+          text `Page 5 panel 3: ${count_r5p3} matching`
+          for e in visible_r5p3 key=e.id:
+            text `${e.label} (${e.score})`
+      if page == "page6":
+        column:
+          text `Page 6 panel 1: ${count_r6p1} matching`
+          for e in visible_r6p1 key=e.id:
+            text `${e.label} (${e.score})`
+          text `Page 6 panel 2: ${count_r6p2} matching`
+          for e in visible_r6p2 key=e.id:
+            text `${e.label} (${e.score})`
+          text `Page 6 panel 3: ${count_r6p3} matching`
+          for e in visible_r6p3 key=e.id:
+            text `${e.label} (${e.score})`
+      if page == "page7":
+        column:
+          text `Page 7 panel 1: ${count_r7p1} matching`
+          for e in visible_r7p1 key=e.id:
+            text `${e.label} (${e.score})`
+          text `Page 7 panel 2: ${count_r7p2} matching`
+          for e in visible_r7p2 key=e.id:
+            text `${e.label} (${e.score})`
+          text `Page 7 panel 3: ${count_r7p3} matching`
+          for e in visible_r7p3 key=e.id:
+            text `${e.label} (${e.score})`

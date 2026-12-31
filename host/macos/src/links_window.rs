@@ -768,6 +768,11 @@ func macMouseGesture(_: Snapshot, _: UInt32) -> Bool { true }
             @MainActor "macLookPath(_ host: SessionView) -> [ExactSceneTarget]" => ["{ host.hoverPath }"], "[]";
         }
     }
+    if selected.archive_plan.mac_combobox {
+        header.push_str(
+            "const uint8_t *exact_snapshot_combo_reference(const void *, uint32_t, size_t *);\n",
+        );
+    }
     if selected.archive_plan.focus_look {
         header.push_str("uint32_t exact_snapshot_focus_look(const void *, uint32_t, ExactSceneHoverFeedback *);\n");
         swift.push_str(include_str!("../swift/FocusLook.swift"));
@@ -931,6 +936,15 @@ struct MacPointerInput {
 }"#], "false";
         }
     }
+    hooks! { swift, selected.editor_keys && selected.dialogs && selected.archive_plan.mac_combobox;
+        @MainActor "macComboEscape(_ host: SessionView, _ snapshot: Snapshot) -> Bool" => [r#"{
+  guard let id = host.activeFocusedMacNodeId(), snapshot.role(id) == .combobox,
+    let node = snapshot.node(id), node.flags & SceneFlag.fieldKey != 0,
+    let row: ExactSceneAuthored = snapshot.row(id, .authored)
+  else { return false }
+  return row.state & macEditorExpanded != 0
+}"#], "false";
+    }
     hooks! { swift, selected.editor_keys;
         @MainActor "routeAppEditorKey(_ host: SessionView, _ window: NSWindow, _ event: NSEvent) -> Bool" => [r#"{
   guard event.type == .keyDown, host.editorData.delivered !== event,
@@ -960,7 +974,7 @@ struct MacPointerInput {
     && ((snapshot.row(id, .authored) as ExactSceneAuthored?)?.state ?? 0) & macEditorExpanded != 0
   if appOpenDialogsCount(host) > 0 {
     guard isInsideOpenAppDialog(host, id, snapshot) else { return false }
-    if !composing && !listKey && event.keyCode == 53 {
+    if !composing && !listKey && event.keyCode == 53 && !macComboEscape(host, snapshot) {
       requestCloseTopmostAppDialog(host)
       return true
     }

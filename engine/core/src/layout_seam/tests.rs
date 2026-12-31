@@ -87,17 +87,15 @@ impl LayoutDriver for MockDriver {
         &self,
         _: SlotId,
         runs: &[(SlotId, Range<usize>)],
-    ) -> Option<driver::PlacedRuns> {
+    ) -> Result<driver::PlacedRuns, CoreFault> {
         let part = |texts: &Range<usize>| driver::RunFragment {
             x: texts.start as f32,
             width: texts.len() as f32,
             ..Default::default()
         };
-        Some(
-            (runs.iter())
-                .map(|(id, texts)| (*id, alloc::vec![part(texts)]))
-                .collect(),
-        )
+        Ok((runs.iter())
+            .map(|(id, texts)| (*id, alloc::vec![part(texts)]))
+            .collect())
     }
     fn set_kind(&mut self, _: SlotId, _: LayoutKind) -> Result<(), CoreFault> {
         Ok(())

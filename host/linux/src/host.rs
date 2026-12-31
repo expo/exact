@@ -653,6 +653,34 @@ impl<
         exact_core_plan::access_actions(self.engine.plan())
     }
 
+    /// Those of `nodes` that keep the focus while they name an active element.
+    #[cfg(feature = "places")]
+    pub fn active_descendants(
+        &self,
+        nodes: impl Iterator<Item = u32>,
+    ) -> Vec<exact_core_engine::ActiveDescendant> {
+        (self.companion).active_descendants(&self.snapshot, nodes)
+    }
+
+    /// Whether an element of the app has `aria-activedescendant`.
+    #[cfg(feature = "places")]
+    pub fn has_active_descendants(&self) -> bool {
+        exact_core_plan::active_descendants(self.engine.plan())
+    }
+
+    /// Open or close the list of a field with `role="combobox"`, by the keys that such a field takes
+    /// (https://www.w3.org/WAI/ARIA/apg/patterns/combobox/). The focus alone can open it.
+    #[cfg(feature = "places")]
+    pub fn unfold(&mut self, node: u32, open: bool) -> Result<(), String> {
+        if open && self.focus() != Some(node) {
+            self.set_focus(Some(node));
+            return Ok(());
+        }
+        let key = if open { "ArrowDown" } else { "Escape" };
+        self.dispatch_key(Some(node), key, Held::NONE, false, 0)?;
+        Ok(())
+    }
+
     /// Bring an app's own spinbutton to `to`, or as near as its arrow keys do.
     #[cfg(feature = "places")]
     pub fn spin(&mut self, node: u32, to: f64) -> Result<(), String> {

@@ -173,7 +173,7 @@ A state that a host does not pass on is silent there, even though `exact check` 
 | --- | --- | --- | --- | --- | --- | --- |
 | `disabled` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `aria-selected`, `aria-checked`, `aria-pressed` | Yes | As "selected" | Yes | Yes | On the matching role | Selected and checked on matching roles |
-| `aria-expanded` | Yes | iOS 18 and later | On a button or tree item | Android 16 and later | Yes | On pressable controls |
+| `aria-expanded` | Yes | iOS 18 and later | On a button, tree item or combobox | Android 16 and later | Yes | On pressable controls |
 | `aria-invalid` | Yes | No | No | Yes | On fields | No (refused outside fields) |
 | `aria-busy` | Yes | No | No | No | Yes | No |
 | `aria-disabled` | Yes | Yes | No | No | Refused | Refused |
@@ -363,7 +363,7 @@ The hosts move the screen reader themselves when a screen changes:
 
 On Linux, write a literal `tabindex=0` on a box, as in `column tabindex=0 role="group" aria-label="Board" keydown=move`. Tab then stops at the box, and a click on it gives it the focus. A click on a button or field inside the box focuses that control instead. [Keyboard](interactions.md#keyboard) describes the keys that the box hears.
 
-`exact check linux` refuses any other value, a computed value, and `tabindex` on a `dialog`, a popover or an element that is not a box, such as a `button`, `input`, `text`, `scroll` or `canvas`. Buttons and text fields take the focus without it.
+`exact check linux` refuses any other value there, a computed value, and `tabindex` on a `dialog`, a popover or an element that is not a box, such as an `input`, `text`, `scroll` or `canvas`. Buttons and text fields take the focus without it. On a `button`, `tabindex=-1` makes Tab pass over it, and `tabindex=0` keeps the stop. The value can be a condition between the two.
 
 On Linux, Tab follows the order in the view. It finishes one column before it enters the next, wherever they are drawn:
 
@@ -413,6 +413,43 @@ On Android, each [toolbar, grid or tab list](controls.md#toolbars-and-grids) is 
 On the web, a box or text with `press` and the role `button`, `link`, `checkbox` or `switch` gets `tabindex=0` unless you write your own. Exact moves the focus in [toolbars and grids](controls.md#toolbars-and-grids), `tablist`, `radiogroup` and `menu`. For another [composite widget](controls.md#press-a-widget-on-the-web), give the group one Tab stop. Move `tabindex=0` with the active member, or keep focus on the group and set `aria-activedescendant` to that member’s ID. In the second case, handle activation on the group because the member never gets keyboard focus.
 
 A mark such as `text "▸" aria-hidden=true press=open` can give a pointer user a shortcut. You can also write `aria-hidden="true"`. A screen reader skips the mark. Make the same action available on a named control, for example through the tree item’s keys.
+
+### Name the active option while a field keeps the focus
+
+In a combobox or a command palette, a person types in a field while the arrow keys move through a list. Name the active option with `aria-activedescendant`, so a screen reader can say it although the focus stays in the field:
+
+```contract
+component App:
+  state commands = ["Archive", "Reply", "Forward"]
+  state at = 0
+  state done = ""
+  action run(name: string):
+    done = name
+  action move(key: string, e: KeyboardEvent):
+    if key == "ArrowDown" || key == "ArrowUp":
+      preventDefault()
+      at = key == "ArrowDown" ? min(at + 1, 2) : max(at - 1, 0)
+    elif key == "Enter":
+      preventDefault()
+      done = commands.at(at) ?? ""
+  view:
+    column gap=8 padding=16:
+      input role="combobox" aria-label="Command" aria-expanded=true aria-controls="commands" aria-activedescendant=`command-${at}` keydown=move testId="command"
+      column id="commands" role="listbox" aria-label="Commands":
+        for name, i in commands key=name:
+          button id=`command-${i}` role="option" aria-selected=(i == at) tabindex=-1 retainFocus=true press=run(name):
+            text name
+      text done testId="done"
+```
+
+This app passes `exact check` on the web, Android, Linux and Windows. On the web, set `"web_mounted_references": true` in `app.json`, because the options have computed ids. The [combobox recipe](../../@main/contract/reference/docs/recipes/combobox.md) also filters the list, opens and closes it, and scrolls the active option into view. For a command palette, put it in a `dialog` and write `elif k == "Escape" && open:` for its Escape key. The first Escape then closes the list, and the next one closes the dialog.
+
+- The attribute holds the `id` of one element that is shown, or is empty when none is active. An option in a list row can have it. Change `aria-selected` with it.
+- On the same field, `aria-controls` names the list, and `aria-expanded` says whether it is open.
+- On Linux and Windows, assistive technology finds the focus on the active option while the field has the keyboard, and typing still goes to the field. It is told when another option becomes active, also when a reply replaces the list. When none is active, it finds the focus on the field again.
+- On Windows, the field is a combo box in UI Automation. A client can open and close its list: the field gets the focus, or `ArrowDown` when it already has it, and `Escape` to close.
+- On Linux, GTK 4.18 and later send a focus event for the option. With an earlier GTK, the screen reader gets the option's name as an announcement, again when the name changes. Make each option a box or a `button`: any other element, such as a `text` or a checkbox, gets only the announcement on every version.
+- Android accepts the attribute, but TalkBack does not get it. iOS and macOS refuse `role="combobox"`.
 
 ### Suggest where VoiceOver starts in a new window
 

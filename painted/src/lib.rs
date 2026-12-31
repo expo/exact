@@ -16,7 +16,7 @@ use inset::{has_insets, inset};
 use line_inks::line_inks;
 pub use line_inks::LineInk;
 #[cfg(exact_native)]
-use moves::moved;
+use moves::{moved, plays};
 #[cfg(exact_native)]
 pub use moves::{movers, stays};
 pub use pictures::is_symbol;
@@ -870,7 +870,9 @@ fn native_effect(s: &Snapshot, part: Part, node: u32) -> Option<&'static str> {
     let own = part.top == Some(node);
     [
         (
-            !own && s.row::<KeyframeAnim>(node).is_some(),
+            !own && s
+                .row::<KeyframeAnim>(node)
+                .is_some_and(|(row, _)| plays(row)),
             "an animation",
         ),
         (
