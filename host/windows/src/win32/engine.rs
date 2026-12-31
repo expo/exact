@@ -511,7 +511,7 @@ pub(super) fn engine<C: crate::Sources>(
                 let period = if minimized {
                     Duration::from_millis(50)
                 } else {
-                    Duration::from_secs_f64(appearance::frame_time() / 1000.0)
+                    Duration::from_secs_f64(frame_time() / 1000.0)
                 };
                 let due = last_stream_frame.map(|last| last + period).unwrap_or(clock);
                 if clock >= due {
@@ -537,7 +537,7 @@ pub(super) fn engine<C: crate::Sources>(
                 .filter(|_| !minimized)
                 .and_then(Animation::deadline);
             #[cfg(feature = "motion")]
-            let motion = display.motion_due(appearance::frame_time);
+            let motion = display.motion_due(frame_time);
             #[cfg(feature = "motion")]
             let sample = sample.into_iter().chain(motion.map(|wait| clock + wait));
             #[cfg(feature = "hints")]
@@ -568,4 +568,23 @@ pub(super) fn engine<C: crate::Sources>(
         }
         Ok(())
     })
+}
+
+/// How long the display shows one frame, in milliseconds.
+#[cfg(any(feature = "motion", feature = "app-code"))]
+fn frame_time() -> f64 {
+    use windows_sys::Win32::Graphics::Dwm::{DwmGetCompositionTimingInfo, DWM_TIMING_INFO};
+    let mut timing = DWM_TIMING_INFO {
+        cbSize: size_of::<DWM_TIMING_INFO>() as u32,
+        ..Default::default()
+    };
+    let read = unsafe { DwmGetCompositionTimingInfo(std::ptr::null_mut(), &mut timing) };
+    let rate = timing.rateRefresh;
+    let frame = 1000. * f64::from(rate.uiDenominator) / f64::from(rate.uiNumerator);
+    let sane = read >= 0 && (1. ..=100.).contains(&frame);
+    if sane {
+        frame
+    } else {
+        1000. / 60.
+    }
 }
