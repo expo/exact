@@ -3,7 +3,7 @@ import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
-import {webPublisher} from './support/browser.mjs';
+import {publishedPage, webPublisher, withBrowserApp} from './support/browser.mjs';
 
 const root = resolve(import.meta.dir, '../..');
 const unused = 'keyframes unused:\n  to opacity=0\n';
@@ -949,3 +949,112 @@ theme
     rmSync(app, {recursive: true, force: true});
   }
 }, 120000);
+
+// Each element leaves and returns under a button of its own name.
+const returning = `keyframes leave:
+  to opacity=0
+keyframes slide:
+  to opacity=0 translate="0 40px"
+keyframes enter:
+  from opacity=0 translate="0 80px"
+  to opacity=1 translate="0 0"
+component App:
+  state tip = true
+  state card = true
+  state deep = true
+  state rows = 3
+  state long = 200
+  action toggleTip:
+    tip = !tip
+  action toggleCard:
+    card = !card
+  action toggleDeep:
+    deep = !deep
+  action toggleRow:
+    rows = rows == 3 ? 2 : 3
+  action toggleLong:
+    long = long == 200 ? 1 : 200
+  view:
+    column width=300:
+      button "Tip" testId="toggle-tip" press=toggleTip
+      button "Card" testId="toggle-card" press=toggleCard
+      button "Deep" testId="toggle-deep" press=toggleDeep
+      button "Row" testId="toggle-row" press=toggleRow
+      button "Long" testId="toggle-long" press=toggleLong
+      if tip:
+        text "tip" -exact-exit-animation="leave 2s linear both"
+      if card:
+        text "card" animation="enter 400ms linear" -exact-exit-animation="slide 2s linear both"
+      if deep:
+        column:
+          row:
+            text "deep" -exact-exit-animation="leave 2s linear both"
+      for i in range(rows) key=i:
+        text \`row \${i}\` -exact-exit-animation="leave 2s linear both"
+      list virtualized=true estimated-item-height=48 listStyle="none" height=120:
+        for i in range(long) key=i:
+          text \`long \${i}\` height=48 -exact-exit-animation="leave 2s linear both"
+`;
+
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  test(`${engine}: an element that returns during its exit shows once and goes on from there`, async () => {
+    await withBrowserApp('exit-return', async (app, chromium) => {
+      const browser = engine === 'chromium' ? chromium : await suiteBrowser(engine);
+      try {
+        writeFileSync(resolve(app, 'app.json'), readFileSync(resolve(root, 'apps/hello/app.json')));
+        writeFileSync(resolve(app, 'app.contract'), returning);
+        for (const flags of [[], ['--dev']]) {
+          const page = await publishedPage(app, resolve(app, 'site' + flags.length), browser, {flags});
+          // Presses the button, and holds what then moves at `ms`.
+          const press = (button, name, ms) => page.evaluate(async ([button, name, ms]) => {
+            document.querySelector(`[data-testid="toggle-${button}"]`).click();
+            // A long list places its rows in the next frame.
+            if (button === 'long') await new Promise(requestAnimationFrame);
+            return window.look(name, ms);
+          }, [button, name, ms]);
+          const look = (name, ms) => page.evaluate(([name, ms]) => window.look(name, ms), [name, ms]);
+          await page.evaluate(() => {
+            // The opacity, the shift and `inert` of each element with this text.
+            window.look = (name, ms) => {
+              for (const a of document.getAnimations()) { a.pause(); a.currentTime = ms; }
+              return [...document.querySelectorAll('*')]
+                .filter(el => el.textContent.trim() === name && !el.children.length)
+                .map(el => {
+                  const {opacity, translate} = getComputedStyle(el);
+                  const shift = translate === 'none' ? 0 : parseFloat(translate.split(' ')[1] ?? 0);
+                  return [Number(opacity), shift, !!el.closest('[inert]')].map(n => n.toFixed ? Number(n.toFixed(2)) : n);
+                });
+            };
+          });
+          for (const [button, name] of [['tip', 'tip'], ['deep', 'deep'], ['row', 'row 2'], ['long', 'long 1']]) {
+            expect(await press(button, name, 500), name).toEqual([[0.75, 0, true]]);
+            // It comes back in the time that it was leaving.
+            expect(await press(button, name, 0), name).toEqual([[0.75, 0, false]]);
+            expect(await look(name, 250), name).toEqual([[0.88, 0, false]]);
+            // It leaves again from what it shows.
+            expect(await press(button, name, 0), name).toEqual([[0.88, 0, true]]);
+            // Back at once, it still has the other half of its way to go.
+            expect(await press(button, name, 0), name).toEqual([[0.88, 0, false]]);
+            expect(await look(name, 125), name).toEqual([[0.94, 0, false]]);
+            expect(await look(name, 1e6), name).toEqual([[1, 0, false]]);
+          }
+          expect(await look('card', 1e6)).toEqual([[1, 0, false]]);
+          expect(await press('card', 'card', 1000)).toEqual([[0.5, 20, true]]);
+          // Its entrance starts from there.
+          expect(await press('card', 'card', 0)).toEqual([[0.5, 20, false]]);
+          expect(await look('card', 200)).toEqual([[0.75, 10, false]]);
+          expect(await look('card', 1e6)).toEqual([[1, 0, false]]);
+          // The next entrance, after a whole exit, is the authored one.
+          await press('card', 'card', 0);
+          await page.evaluate(async () => {
+            const exits = document.getAnimations();
+            for (const a of exits) a.finish();
+            await Promise.all(exits.map(a => a.finished));
+          });
+          expect(await press('card', 'card', 0)).toEqual([[0, 80, false]]);
+          await page.close();
+        }
+      } finally { if (browser !== chromium) await browser.close(); }
+    });
+  }, 60000);
+}

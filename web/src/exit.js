@@ -6,22 +6,26 @@ function patch(parent,rows,...rest){
   // The keyed writer owns only live children. Take the copies out and
   // remember where they were on the screen.
   for(const entry of exitCopies){
-    if(entry.layer.isConnected)entry.at=exitPoint(entry.mark=entry.layer);
-    else retireExit(entry);
+    if(entry.layer.isConnected){
+      entry.at=exitPoint(entry.mark=entry.layer);
+      readExit(entry);
+    }else retireExit(entry);
   }
   for(const {layer} of exitCopies)layer.remove();
   let leaving=[];
+  const returned=[];
   try{
-    const lost=departing(rows);
+    const lost=departing(rows,returned);
     patchContent(parent,rows,...rest);
     exitView=rows;
     for(const entry of leaving=lost)exitCopies.add(entry);
   }finally{
     placeExits();
   }
+  for(const entry of returned)turnExit(entry);
   leaving.forEach(playExit);
 }
-function departing(rows){
+function departing(rows,returned){
   const leaving=[];
   /*slide{*/if(published?.stack.at(-1)?.[0]!==routeTop()[0]){
     clearExits();
@@ -32,7 +36,9 @@ function departing(rows){
       if(before===after||!Array.isArray(before))return;
       const next=new Map(after?.map(row=>[row.key,row]));
       for(const entry of exitCopies){
-        if(entry.owner===parent&&next.has(entry.key))retireExit(entry);
+        if(entry.owner!==parent||!next.has(entry.key))continue;
+        retireExit(entry);
+        returned.push(entry);
       }
       let nodes;
       /*windows{*/
@@ -57,7 +63,7 @@ function departing(rows){
       for(const row of before){
         const kept=next.get(row.key);
         if(row===kept||kept&&kept.children===row.children)continue;
-        const lost=removed||(!kept&&{owner:parent,key:row.key});
+        let lost=removed||(!kept&&{owner:parent,key:row.key,path:[]});
         /*groups{*/if(row.group){
           visit(parent,row.children,kept?.children,lost);
           continue;
@@ -65,6 +71,7 @@ function departing(rows){
         nodes??=new Map(Array.from(parent.children,n=>[n._k??n.dataset.k,n]));
         const node=nodes.get(row.key);
         if(!node)continue;
+        if(lost)lost={...lost,path:[...lost.path,row.key]};
         if(lost&&row.exit)captureExit(node,row.exit,lost,leaving);
         else visit(node,row.children,kept?.children,lost);
       }
@@ -121,7 +128,9 @@ function captureExit(node,effects,lost,leaving){
     return probe;
   });
   layer.append(copy,...axes);
-  leaving.push({...lost,copy,layer,axes,effects,at:exitPoint(node),mark:copy,animations:[],/*ends{*/node,/*}else{*//*}ends*//*fields{*/offsets/*}else{*//*}fields*/});
+  // The time that an element which is still coming back has to go.
+  const back=node._back?.effect.getComputedTiming();
+  leaving.push({...lost,rest:back&&back.progress!==null?back.endTime-back.localTime:0,copy,layer,axes,effects,at:exitPoint(node),mark:copy,animations:[],/*ends{*/node,/*}else{*//*}ends*//*fields{*/offsets/*}else{*//*}fields*/});
 }
 // A transform moves the center of a box as it moves the box.
 function exitPoint(node){
@@ -174,6 +183,63 @@ function playExit(entry){
 /*ends{*/  // Reduce Motion takes the copies away at once, which ends the motion as well.
   entry.node._move=Promise.all(entry.animations.map(a=>a.finished)).then(()=>true,()=>exitMotion.matches);
 /*}else{*//*}ends*/}
+// What the copy shows now, and how long the way back takes.
+function readExit(entry){
+  const css=getComputedStyle(entry.copy);
+  const names=new Set(['opacity','translate','rotate','scale','transform']);
+  entry.time=0;
+  entry.effects.forEach(([frames,timing],i)=>{
+    for(const name of frames.flatMap(Object.keys))if(name!=='offset'&&name!=='easing')names.add(name);
+    const {duration,delay,localTime}=entry.animations[i].effect.getComputedTiming();
+    const time=Math.min(duration,Math.max(0,localTime-delay)+entry.rest);
+    if(time<=entry.time)return;
+    entry.time=time;
+    entry.easing=timing.easing||frames[0].easing;
+  });
+  entry.shown=Array.from(names,name=>[name,css[name]]);
+}
+// The element is back. Its entrance starts from what the copy showed. What the entrance does not
+// play goes back in the time that the exit had run (LLP 1063 D4).
+function turnExit(entry,again){
+  let node=entry.owner;
+  for(const key of entry.path){
+    /*windows{*/const list=windowLists.get(node);
+    if(list)node=[...list.slots.values()].find(slot=>slot.dataset.k.slice(2)===key)?.firstElementChild;
+    else /*}else{*//*}windows*/node=Array.from(node.children).find(n=>(n._k??n.dataset.k)===key);
+    if(!node){
+      /*windows{*/
+      // A long list places its rows in the next frame, before the browser paints.
+      if(!again)requestAnimationFrame(()=>turnExit(entry,true));
+      /*}else{*//*}windows*/
+      return;
+    }
+  }
+  const shown=new Map(entry.shown);
+  for(const a of node.getAnimations()){
+    if(!a.animationName||a.timeline!==document.timeline)continue;
+    const {iterations,direction,fill}=a.effect.getTiming();
+    if(iterations!==1||direction!=='normal')continue;
+    const frames=a.effect.getKeyframes();
+    let taken;
+    for(const [name,value] of shown){
+      const first=frames.find(frame=>name in frame);
+      if(first?.computedOffset!==0)continue;
+      first[name]=value;
+      shown.delete(name);
+      taken=true;
+    }
+    if(!taken)continue;
+    a.effect.setKeyframes(frames);
+    a.effect.updateTiming({fill:/forwards|both/.test(fill)?'both':'backwards'});
+  }
+  const css=getComputedStyle(node),from={offset:0,easing:entry.easing};
+  let turns;
+  for(const [name,value] of shown)if(css[name]!==value){
+    from[name]=value;
+    turns=true;
+  }
+  if(turns&&entry.time)node._back=node.animate([from],entry.time);
+}
 function retireExit(entry){
   if(!exitCopies.delete(entry))return;
   entry.layer.remove();

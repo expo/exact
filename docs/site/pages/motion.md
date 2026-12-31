@@ -876,7 +876,7 @@ On the web, use a finite `-exact-exit-animation` inside a nested `if`, on a keye
 
 If a parent and child leave together, the browser plays only the outermost exit. A page transition takes precedence over exits on the departing page.
 
-In the browser an inert copy stays at the old position in the same parent, outside the accessibility tree. The parent's clip, rounded corners, opacity, filter, mask, material and transform apply to the copy. Inside a `scroll` or `list`, it scrolls with the content and clips at the edges. If the row returns before the exit finishes, the copy disappears.
+In the browser an inert copy stays at the old position in the same parent, outside the accessibility tree. The parent's clip, rounded corners, opacity, filter, mask, material and transform apply to the copy. Inside a `scroll` or `list`, it scrolls with the content and clips at the edges. If the element returns before the exit finishes, the copy disappears and the element [goes on from there](#bring-an-element-back-during-its-exit).
 
 A parent that clips cuts the copy at its edge. If the parent takes its height from the departing element, it shrinks at once and hides the copy. Give the parent a size of its own, as this card does:
 
@@ -896,6 +896,32 @@ component App:
 ```
 
 For the web, put video, canvas, embedded frames and custom views outside the departing box. A copy cannot show them, so `exact check web` flags the exit with `web.motion-ignored` and the browser removes the element immediately.
+
+### Bring an element back during its exit
+
+On the web, an element that the same `if` or the same row key brings back during its exit goes on from what it showed. Press Toggle twice within two seconds: the hint stops fading and comes back from the opacity it had reached.
+
+```contract
+keyframes appear:
+  from opacity=0 translate="0 24px"
+  to opacity=1 translate="0 0"
+keyframes leave:
+  to opacity=0
+
+component App:
+  state shown = true
+  action toggle:
+    shown = !shown
+  view:
+    column padding=16 gap=8:
+      button "Toggle" press=toggle
+      if shown:
+        text "Hint" animation="appear 300ms ease-out both" -exact-exit-animation="leave 2s linear both"
+```
+
+- An `animation` that plays once and forwards starts from the opacity and the place of the departing element instead of its first keyframe.
+- Without one, the element comes back in the time that it had been leaving, with the easing of the exit.
+- It is a new element, so state inside it, such as typed text, starts again.
 
 ### Close a dialog or a popover on the web
 
