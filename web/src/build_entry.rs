@@ -202,7 +202,11 @@ fn build_cached_in(
         drawing::Transport::Worker,
         None,
         Some(session),
-        &mut Path::canonicalize,
+        &mut |path| {
+            // Most of the names that a resolver looks up have no file.
+            path.symlink_metadata()?;
+            path.canonicalize()
+        },
     );
     let result = publish(options, census, measure, start, prepared);
     if let Some(cache) = cache {

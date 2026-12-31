@@ -500,6 +500,61 @@ fn dev_watch_wakes_for_atomic_and_in_place_saves() {
     assert!(!wait(Duration::ZERO));
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn dev_watch_wakes_for_a_save_in_any_folder_of_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |path: &str| fs::write(dir.path().join(path), "new").unwrap();
+    for folder in ["src/view", "node_modules/pkg", ".exact/dev-web"] {
+        fs::create_dir_all(dir.path().join(folder)).unwrap();
+    }
+    let wait = idle(dir.path());
+    write("src/view/row.ts");
+    assert!(wait(Duration::ZERO));
+    for path in ["node_modules/pkg/index.ts", ".exact/dev-web/index.html"] {
+        write(path);
+    }
+    assert!(!wait(Duration::ZERO), "no source changed");
+    // A new folder can have files before it is watched.
+    fs::create_dir_all(dir.path().join("lib/deep")).unwrap();
+    assert!(wait(Duration::ZERO));
+    while wait(Duration::ZERO) {}
+    write("lib/deep/new.ts");
+    assert!(wait(Duration::ZERO));
+}
+
+#[test]
+fn the_walk_covers_only_what_it_would_report() {
+    let temp = tempfile::tempdir().unwrap();
+    let temp = temp.path().canonicalize().unwrap();
+    let app = temp.join("app");
+    for folder in ["app/src", "app/node_modules", "app/data", "shared"] {
+        fs::create_dir_all(temp.join(folder)).unwrap();
+    }
+    for file in ["src/row.ts", "src/file"] {
+        fs::write(app.join(file), "").unwrap();
+    }
+    let covered = ["src/row.ts", "src/row.js", "new/index.ts", "app.d.ts"];
+    let mut missed = vec![
+        "src/row",
+        "src/.hidden.ts",
+        "node_modules/pkg/index.ts",
+        "data/words.json",
+        "src/file/index.ts",
+        "../shared/row.ts",
+    ];
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink("../shared", app.join("linked")).unwrap();
+        symlink("row.ts", app.join("src/alias.ts")).unwrap();
+        missed.extend(["linked/row.ts", "src/alias.ts"]);
+    }
+    let paths = covered.iter().chain(&missed).map(|path| app.join(path));
+    let missed: Vec<_> = missed.iter().map(|path| app.join(path)).collect();
+    assert_eq!(unwalked(&app, Some(&app.join("data")), paths), missed);
+}
+
 #[test]
 fn a_build_learns_which_inputs_changed() {
     let root = tempfile::tempdir().unwrap();
