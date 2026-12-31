@@ -38,15 +38,17 @@ const ENDS: [&str; 15] = [
 /// A pause stops no event. Capture on the window starts the page before the event reaches the
 /// document. A browser fill can send input and change with no key or press. As in a lazy script,
 /// `r._ed` keeps adoption from delivering that edit, and the start leaves the control the value
-/// that the event reports.
+/// that the event reports. A page pauses only while its log is empty, so an edit that ends a pause
+/// can leave only itself there, and the start drops it for the event to deliver.
 fn paused(
     plan: &Plan,
     (guards, routed): (bool, bool),
     hovers: bool,
     controls: &crate::control::Hooks,
-    forget: &str,
+    cold: crate::control::ColdControls,
     draw: &str,
 ) -> String {
+    let forget = crate::control::large_presses::forget(cold);
     let text = controls.activates_early();
     let clear = pick(text, "delete r._ed;");
     let (open, close) = if forget.is_empty() && !text {
@@ -70,7 +72,7 @@ fn paused(
             "{mark}{open}activate(rows??({draw}));{close}",
             "if((edit||e?.type==='click')&&n.checked!==checked)n.checked=checked;",
             "if(edit&&n.value!==value)n.value=value;}};",
-            "for(const type of [{ends}])",
+            "{resets}for(const type of [{ends}])",
             "addEventListener(type,start,{{capture:true,signal}});",
             "addEventListener('pagehide',e=>e.persisted?start(e):ears.abort(),{{signal}});{moves}",
             "later(()=>{{if(signal.aborted)return;rows={draw};later(start);}});",
@@ -85,7 +87,9 @@ fn paused(
         ends = crate::resource::comma(ends),
         open = open,
         close = close,
-        mark = pick(text, "if(edit)r._ed=e;"),
+        mark = choose(cold.edits(), "if(edit){r._ed=e;if(r._log)r._log.length=0;}", pick(text, "if(edit)r._ed=e;")),
+        // The channel on which another tab tells of a reset (`route-session.js`).
+        resets = pick(guards, "turn.start=start;"),
         still = pick(hovers, "&&!matchMedia('(any-hover:hover)').matches"),
         draw = draw,
     )
@@ -297,13 +301,18 @@ pub(super) fn activate(
                         || plan
                             .view_nodes()
                             .any(|(site, _)| crate::projection::styles::manual_tooltip(plan, site));
-                    let forget = crate::control::large_presses::forget(page.cold);
+                    if guards {
+                        js.after(
+                            "routeAfKey);c.unref?.();c.onmessage=e=>{",
+                            "turn.start?.();",
+                        )?;
+                    }
                     js.push_str(&paused(
                         plan,
                         (guards, routed),
                         hovers,
                         controls,
-                        forget,
+                        page.cold,
                         &draw,
                     ));
                     page.boot.paused = true;

@@ -340,7 +340,7 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
   }), 60000);
 
   // Runs `act` in each pause and after the start. Each time `shown` must come to read `expected`.
-  const alike = (site, path, act, shown, expected) => async () => {
+  const alike = (site, path, act, shown, expected, options) => async () => {
     for (let before = 0; before < 3; before++) await visit(site, async (page, tools) => {
       if (path !== '/') await tools.open(path);
       for (let i = 0; i < before; i++) await resume(page);
@@ -352,7 +352,7 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
       while (await waiting(page)) await resume(page);
       await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
       expect(await shown(page)).toEqual(expected);
-    });
+    }, options);
   };
   const paste = node => {
     const clipboardData = new DataTransfer();
@@ -414,6 +414,31 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
     alike('routed', '/', inOtherTab('Swap'), page => text(page, 'units'), 'F'), 60000);
   test(`${engine} a pause takes a reset in another tab`,
     alike('fenced', '/closed', inOtherTab('Out'), place, ['/', 'home']), 60000);
+  // Keeps what the other tab sends, so that the test can deliver it in either order.
+  const holdReset = `(${holdTasks})();(${() => {
+    self.sent = {storage: [], channel: []};
+    addEventListener('storage', e => {
+      if (!e.isTrusted) return;
+      e.stopImmediatePropagation();
+      const {key, oldValue, newValue, url} = e;
+      sent.storage.push(() => dispatchEvent(new StorageEvent('storage', {key, oldValue, newValue, url, storageArea: localStorage})));
+    }, true);
+    const Channel = BroadcastChannel;
+    self.BroadcastChannel = class extends Channel {
+      set onmessage(hear) { this.addEventListener('message', e => sent.channel.push(() => hear.call(this, e))); }
+    };
+    self.left = 0;
+    for (const move of ['pushState', 'replaceState']) {
+      const run = history[move];
+      history[move] = function (state, title, url) { if (url === '/') left++; return run.call(this, state, title, url); };
+    }
+  }})();`;
+  for (const order of [['channel', 'storage'], ['storage', 'channel']])
+    test(`${engine} a pause takes a reset once when the ${order[0]} tells of it first`, alike('fenced', '/closed', async (page, tools) => {
+      await inOtherTab('Out')(page, tools);
+      await page.waitForFunction(() => sent.channel.length && sent.storage.length > 1);
+      for (const way of order) await page.evaluate(way => { for (const send of sent[way]) send(); }, way);
+    }, async page => [...await place(page), await page.evaluate(() => left)], ['/', 'home', 1], {init: holdReset}), 60000);
 
   test(`${engine} an image that settles in a pause tells its action once`, () => visit('pictured', async (page, {context}) => {
     const address = page.url();
@@ -482,31 +507,54 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
   ]) test(`${engine} an edit of ${what} in a pause reaches its action once`, alike(site, '/', edit(act, label), edited(label), expected), 60000);
 
   // The actions of these pages only store, so the page counts what the readers and the document hear.
-  for (const [site, label, value, held] of [
-    ['ordered', 'Draft', 'Ada', 'Ada off '],
-    ['mixed', 'Draft', 'Ada', 'Ada off '],
-    ['mixed', 'Size', 'l', ' off l'],
-    ['mixed', 'Bold', true, ' on '],
-  ]) test(`${engine} an edit of ${label} in a pause of the ${site} page is heard once`, alike(site, '/', async page => {
+  const count = field => field.evaluate(n => {
+    self.heard = [];
+    self.trusted = [];
+    for (const reader of ['_input', '_change']) {
+      let read = n[reader];
+      Object.defineProperty(n, reader, {get: () => read, set: run => {
+        read = run && function (...of) { heard.push(reader); return run.apply(this, of); };
+      }});
+      n[reader] = read;
+    }
+    for (const type of ['input', 'change']) {
+      document.addEventListener(type, () => heard.push(type));
+      addEventListener(type, e => trusted.push(e.isTrusted), true);
+    }
+  });
+  // A key edits the control, and the page hears nothing before the browser's own `input`, as when
+  // a browser fills in a form.
+  const withhold = `(${holdTasks})();for (const type of ['pointerdown', 'mousedown', 'focus', 'focusin', 'keydown', 'beforeinput', 'click'])
+    addEventListener(type, e => { if (self.quiet) e.stopImmediatePropagation(); }, true);`;
+  for (const [site, label, key, value, held] of [
+    ['ordered', 'Draft', 'a', 'a', 'a off '],
+    ['mixed', 'Draft', 'a', 'a', 'a off '],
+    ['mixed', 'Size', 'l', 'l', ' off l'],
+    ['mixed', 'Bold', ' ', true, ' on '],
+  ]) for (const own of [false, true]) test(`${engine} ${own ? "the browser's" : "a script's"} edit of ${label} in a pause of the ${site} page is heard once`, alike(site, '/', async page => {
     expect(documentOf(sites[site].out)).toContain('function controlAdopt(');
-    await page.getByLabel(label).evaluate((n, value) => {
-      self.heard = [];
-      for (const reader of ['_input', '_change']) {
-        let read = n[reader];
-        Object.defineProperty(n, reader, {get: () => read, set: run => {
-          read = run && function (...of) { heard.push(reader); return run.apply(this, of); };
-        }});
-        n[reader] = read;
-      }
-      for (const type of ['input', 'change']) document.addEventListener(type, () => heard.push(type));
-      if (n.type === 'checkbox') return n.click();
-      n.value = value;
-      for (const type of ['input', 'change']) n.dispatchEvent(new Event(type, {bubbles: true}));
-    }, value);
+    const field = page.getByLabel(label);
+    await count(field);
+    if (own) {
+      await field.evaluate(n => { self.quiet = true; n.focus(); });
+      await page.keyboard.press(key);
+      await page.evaluate(() => { self.quiet = false; });
+    } else if (value === true) await field.evaluate(n => n.click());
+    else await fill(field, value);
     await button(page, 'Fit').click();
   }, async page => [await page.evaluate(() => heard.sort()), await text(page, 'held'), await log(page),
-    await page.getByLabel(label).evaluate(n => n.type === 'checkbox' ? n.checked : n.value)],
-  [label === 'Draft' ? ['_input', 'change'] : ['_change', 'input'], held, `fit:${label === 'Draft' ? value : ''} `, value]), 60000);
+    await page.getByLabel(label).evaluate(n => n.type === 'checkbox' ? n.checked : n.value), await page.evaluate(() => trusted)],
+  [label === 'Draft' ? ['_input', 'change'] : ['_change', 'input'], held, `fit:${label === 'Draft' ? value : ''} `, value,
+    [own || value === true, own || value === true]], {init: withhold}), 60000);
+  // The queue of early edits on this page keeps the browser's own events only.
+  for (const [label, key, heard] of [['Draft', 'a', 'type:a '], ['Size', 'l', 'pick:l '], ['Bold', ' ', 'on ']])
+    test(`${engine} the browser's edit of ${label} in a pause of the large page reaches its action once`, alike('large', '/', async page => {
+      const field = page.getByLabel(label);
+      await count(field);
+      await field.evaluate(n => { self.quiet = true; n.focus(); });
+      await page.keyboard.press(key);
+      await page.evaluate(() => { self.quiet = false; });
+    }, async page => [await log(page), await page.evaluate(() => trusted.every(Boolean) && trusted.length > 0)], [heard, true], {init: withhold}), 60000);
 
   test(`${engine} a page with a data module and no module view pauses and loads its data`, () => visit('modules', async page => {
     expect(await waiting(page)).toBe(1);
