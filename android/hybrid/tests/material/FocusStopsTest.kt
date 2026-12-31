@@ -201,15 +201,39 @@ abstract class FocusStopCases {
             canvas.stops.leave()
             assertEquals(null, focused())
             assertEquals(SAVE, move(direction))
-            heard.clear()
-            press(KEYCODE_ENTER)
-            if (NATIVE_CONTROLS) {
-                val done = CountDownLatch(1)
-                checkNotNull(scene.focus.events).post { done.countDown() }
-                assertTrue(done.await(3, TimeUnit.SECONDS))
-                shadowOf(Looper.getMainLooper()).idle()
-            }
-            assertEquals(listOf("press $SAVE"), heard)
+            pressSave()
+        }
+    }
+
+    private fun pressSave() {
+        heard.clear()
+        press(KEYCODE_ENTER)
+        if (NATIVE_CONTROLS) {
+            val done = CountDownLatch(1)
+            checkNotNull(scene.focus.events).post { done.countDown() }
+            assertTrue(done.await(3, TimeUnit.SECONDS))
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        assertEquals(listOf("press $SAVE"), heard)
+    }
+
+    @Test fun tabReachesTheRemainingButtonAfterTheFocusedButtonHides() {
+        scene.nodes.getValue(1).children = intArrayOf(SAVE, DELETE)
+        for (id in listOf(FIRST, LAST)) fields.bindings.getValue(id).view.isFocusable = false
+        assertTrue(canvas.requestFocusFromTouch())
+        for (direction in listOf(View.FOCUS_FORWARD, View.FOCUS_BACKWARD)) {
+            val button = scene.nodes.getValue(DELETE)
+            button.flags = FLAG_PRESSABLE
+            button.inert = false
+            update()
+            assertEquals(DELETE, move(View.FOCUS_BACKWARD))
+            button.flags = button.flags or FLAG_COVERED
+            button.inert = true
+            update()
+            assertTrue(canvas.isFocused)
+            assertEquals(null, focused())
+            assertEquals(SAVE, move(direction))
+            pressSave()
         }
     }
 

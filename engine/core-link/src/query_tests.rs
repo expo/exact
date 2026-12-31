@@ -681,6 +681,37 @@ component Repro:
 }
 
 #[test]
+fn android_only_restricts_content_when_a_stop_can_hide_it() {
+    for body in [
+        r#"column animation="stay 600ms both":
+        input aria-label="Name""#,
+        r#"text:
+        text "x" animation="stay 600ms both""#,
+    ] {
+        for stop in ["visible", "hidden"] {
+            let plan = contract::compile(&format!(
+                r#"keyframes stay:
+  from visibility="visible"
+  50% visibility="{stop}"
+  to visibility="visible"
+component App:
+  view:
+    column:
+      {body}
+"#
+            ))
+            .unwrap();
+            let result = crate::emit_android(&plan);
+            if stop == "visible" {
+                result.unwrap();
+            } else {
+                assert!(result.unwrap_err().contains("visibility"));
+            }
+        }
+    }
+}
+
+#[test]
 fn android_refuses_visibility_keyframes_inside_a_drawing() {
     for part in [
         r#"rect width=30 height=30 animation="hide 600ms both""#,

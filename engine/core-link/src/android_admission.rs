@@ -298,7 +298,7 @@ pub fn android_presenter_refusals(p: &Plan) -> impl Iterator<Item = PresenterRef
                 if valid.is_none() {
                     record(Gap::VisibilityValue, AdmissionSite::Node(id));
                 }
-            } else if exact_core_plan::visibility::fade(p, &b).is_some() {
+            } else if exact_core_plan::visibility::has_hidden_stop(p, &b) {
                 hides.insert(NodesId(i as u32));
             }
             let kind = if field {

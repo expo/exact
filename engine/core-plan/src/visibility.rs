@@ -77,6 +77,16 @@ pub fn fade(p: &Plan, b: &BindingsRow) -> Option<f64> {
 }
 
 #[cfg(not(exact_core_no_std))]
+pub fn has_hidden_stop(p: &Plan, b: &BindingsRow) -> bool {
+    track(p, b).is_some_and(|a| {
+        a.keyframes
+            .0
+            .iter()
+            .any(|frame| shows(frame) == Some(false))
+    })
+}
+
+#[cfg(not(exact_core_no_std))]
 pub(crate) fn track(p: &Plan, b: &BindingsRow) -> Option<exact_motion::Animation> {
     use exact_motion::{Direction, Easing, FillMode, Property};
     if !cfg!(exact_visibility_keyframes) || !b.is_style(StyleId::Animation) {
