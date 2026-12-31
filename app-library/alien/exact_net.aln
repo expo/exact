@@ -33,7 +33,7 @@
                            SvcReply make-SvcReply TransferEv make-TransferEv TransferEv-id))
   (import exact_rt :only (Rt WorkRec make-WorkRec Cont KDone Waiter make-Waiter Waiter-scope-id
                           RunTask
-                          UploadWaiter make-UploadWaiter UploadWaiter-waiter UploadWaiter-data
+                          UploadWaiter make-UploadWaiter UploadWaiter-waiter UploadWaiter-data UploadWaiter-sent
                           UploadSt make-UploadSt UploadSt-owner-scope UploadSt-req-id
                           UploadSt-want-bytes UploadSt-waiters UploadSt-closed UploadSt-eof-sent UploadSt-failed
                           UploadSt-with-req-id UploadSt-with-want-bytes
@@ -281,22 +281,24 @@
             (if (not (scope-alive? rt sid))
               (drain-upload-loop rt uid req-id call-id src want rest)
               (let* ((data (UploadWaiter-data uw))
-                     (dlen (len data)))
+                     (from (UploadWaiter-sent uw))
+                     (dlen (- (len data) from)))
                 (if (= dlen 0)
                   (let* ((rt1 (scope-del-upload-waiter rt sid uid))
                          (rt2 (resume-ok rt1 w nil)))
                     (drain-upload-loop rt2 uid req-id call-id src want rest))
                   (let ((avail (if (< want 262144) want 262144)))
                     (if (<= dlen avail)
-                      (let* ((rt1 (emit-body-chunk-work rt call-id src req-id data t nil))
+                      (let* ((rt1 (emit-body-chunk-work rt call-id src req-id
+                                    (if (= from 0) data (sub data from (len data))) t nil))
                              (rt2 (scope-del-upload-waiter rt1 sid uid))
                              (rt3 (resume-ok rt2 w nil)))
                         (drain-upload-loop rt3 uid req-id call-id src (- want dlen) rest))
-                      (let* ((piece (sub data 0 avail))
-                             (rem (sub data avail dlen))
+                      (let* ((to (+ from avail))
+                             (piece (sub data from to))
                              (rt1 (emit-body-chunk-work rt call-id src req-id piece t nil))
                              (want2 (- want avail))
-                             (q2 (make-FifoQ (cons (make-UploadWaiter w rem) (FifoQ-front rest))
+                             (q2 (make-FifoQ (cons (make-UploadWaiter w data to) (FifoQ-front rest))
                                              (FifoQ-back rest)
                                              (+ (FifoQ-count rest) 1))))
                         (drain-upload-loop rt1 uid req-id call-id src want2 q2))))))))))))
@@ -335,7 +337,7 @@
              ((= (len data) 0)
               (resume-ok rt w nil))
              (t
-              (let* ((up2 (UploadSt-with-waiters up (q-push (UploadSt-waiters up) (make-UploadWaiter w data))))
+              (let* ((up2 (UploadSt-with-waiters up (q-push (UploadSt-waiters up) (make-UploadWaiter w data 0))))
                      (rt1 (Rt-with-uploads rt (map-put (Rt-uploads rt) uid up2)))
                      (rt2 (scope-add-upload-waiter rt1 scope-id uid)))
                 (drain-upload rt2 uid up2)))))))))

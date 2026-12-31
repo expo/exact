@@ -24,7 +24,7 @@
     Scope-keep-waiters Scope-pkg-subs Scope-pkg-sub-waiters Scope-main-reqs
     CallInfo make-CallInfo CallInfo-id CallInfo-source CallInfo-scope-id
     CallInfo-encode-fn CallInfo-is-table CallInfo-temp-slabs CallInfo-with-temp-slabs
-    UploadWaiter make-UploadWaiter UploadWaiter-waiter UploadWaiter-data
+    UploadWaiter make-UploadWaiter UploadWaiter-waiter UploadWaiter-data UploadWaiter-sent
     UploadSt make-UploadSt UploadSt-id UploadSt-owner-scope UploadSt-req-id
     UploadSt-want-bytes UploadSt-waiters UploadSt-closed UploadSt-eof-sent UploadSt-failed
     UploadSt-with-owner-scope UploadSt-with-req-id UploadSt-with-want-bytes
@@ -188,7 +188,8 @@
 
   (struct UploadWaiter
     (waiter Waiter)
-    (data str))
+    (data str)
+    (sent i64))
 
   (struct UploadSt
     (id i64)
