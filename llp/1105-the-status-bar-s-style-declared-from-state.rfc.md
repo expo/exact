@@ -110,6 +110,8 @@ and `-exact-navigation-bar-style` independently. Each takes `light-content`,
 For each bar the last declaration in canvas paint order that intersects
 the bar chooses its icons. When the window reserves an inset, use the
 adjacent content pixel. Navigation can be at the bottom or on either side.
+Measure the canvas in window coordinates. If a native tab bar separates
+the canvas from the navigation inset, the buttons follow the system theme.
 Apply the displayed transform, height, scroll position and ancestor clips
 before testing the intersection.
 A covered page, closed dialog or transparent branch cannot win.
@@ -131,9 +133,10 @@ Sample the settled scene on completion, cancellation or callback removal.
 Use the decor view flags on Android 10 and the window insets controller
 on later versions. Android does not animate or hide the bars on request.
 
-`checkStatusBars` in the canvas probe checks that a short header leaves
-the buttons alone, that a full page can choose opposite styles and that
-removing the navigation preference restores the theme.
+`checkStatusBars` in the canvas probe checks both bars during predictive
+Back, opposite styles on a full page and the theme after a preference is
+removed. It checks reserved insets and gaps on all three navigation
+edges and a parent offset at the bottom.
 
 In the Android canvas probe, moving the badge out of a rounded corner
 must change the winning declaration. Scrolling it past the top edge must

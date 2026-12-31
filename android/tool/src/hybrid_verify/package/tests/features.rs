@@ -362,6 +362,9 @@ fn a_status_bar_style_and_a_shadow_select_the_parts_that_build_sh_selects() {
         include_str!("../../../../../hybrid/build.sh"),
         include_str!("../../../../../hybrid/host-sources.sh")
     );
+    assert!(script.contains(r#""$has_status_bar:--cfg exact_android_bar_styles""#));
+    let windows = include_str!("../../../../../hybrid/compile/windows.rs");
+    assert!(windows.contains(r#"(features.status_bar, "--cfg=exact_android_bar_styles")"#));
     let status = r#" status-bar-style="light-content""#;
     let shadow = r##" box-shadow="0 2px 4px #000000""##;
     for (styles, bar, shade) in [

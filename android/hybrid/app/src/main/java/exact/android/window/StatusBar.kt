@@ -3,6 +3,8 @@ package exact.android
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Path
+import android.graphics.Point
+import android.graphics.Rect
 import android.graphics.Region
 import android.os.Build
 import android.view.View
@@ -87,6 +89,8 @@ internal class StatusProjection : Canvas() {
     private val rect = Path()
     private val matrix = Matrix()
     private val band = Region()
+    private val bounds = Rect()
+    private val origin = Point()
     private val visible = Region()
     private var chain = ArrayList<SceneNode>()
     private var winner = ArrayList<SceneNode>()
@@ -106,16 +110,29 @@ internal class StatusProjection : Canvas() {
 
     @Suppress("DEPRECATION")
     fun navigation(requests: Map<SceneNode, Boolean>, scene: SceneState, view: ExactCanvasView, paint: CanvasPrimitives, insets: WindowInsets): Boolean? {
-        if (view.width == 0 || view.height == 0) return null
+        if (!view.getGlobalVisibleRect(bounds, origin)) return null
+        // On Android 10 the system window inset can include the keyboard. The stable inset excludes it.
         val bars = if (Build.VERSION.SDK_INT >= 30) insets.getInsets(WindowInsets.Type.navigationBars()) else insets.stableInsets
-        // A window that reserves the inset lets the adjacent content pixel choose the icons.
+        // Include one adjacent pixel only when the canvas ends exactly at the inset.
         val root = view.rootView
         when {
-            bars.bottom > 0 -> band.set(0, (root.height - bars.bottom - view.top).coerceIn(0, view.height - 1), view.width, view.height)
-            bars.left > 0 -> band.set(0, 0, (bars.left - view.left).coerceIn(1, view.width), view.height)
-            bars.right > 0 -> band.set((root.width - bars.right - view.left).coerceIn(0, view.width - 1), 0, view.width, view.height)
+            bars.bottom > 0 -> {
+                val top = root.height - bars.bottom
+                bounds.top = maxOf(bounds.top, if (bounds.bottom == top) top - 1 else top)
+            }
+            bars.left > 0 -> {
+                val right = bars.left
+                bounds.right = minOf(bounds.right, if (bounds.left == right) right + 1 else right)
+            }
+            bars.right > 0 -> {
+                val left = root.width - bars.right
+                bounds.left = maxOf(bounds.left, if (bounds.right == left) left - 1 else left)
+            }
             else -> return null
         }
+        if (bounds.isEmpty) return null
+        bounds.offset(-origin.x, -origin.y)
+        band.set(bounds)
         return resolveBand(requests, scene, view, paint)
     }
 
