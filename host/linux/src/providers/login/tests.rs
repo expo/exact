@@ -21,10 +21,10 @@ use std::{
 };
 
 /// A home folder with a program that writes its arguments beside itself.
-struct Home(tempfile::TempDir);
+pub(crate) struct Home(tempfile::TempDir);
 
 impl Home {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let home = Self(tempfile::tempdir().unwrap());
         fs::create_dir(home.path("My $apps")).unwrap();
         home.install(&home.program());
@@ -39,7 +39,7 @@ impl Home {
         self.path("My $apps/the \"app\"")
     }
 
-    fn file(&self) -> PathBuf {
+    pub fn file(&self) -> PathBuf {
         self.path("config/autostart/dev.exact.login.desktop")
     }
 
@@ -64,10 +64,42 @@ impl Home {
     }
 
     /// Replace the file as a settings program does, with `line` at its end.
-    fn change(&self, line: &str) {
+    pub fn change(&self, line: &str) {
         let text = fs::read_to_string(self.file()).unwrap();
         glib::file_set_contents(self.file(), format!("{text}{line}\n").as_bytes()).unwrap();
     }
+
+    /// Start the entry with GIO, as a desktop does, and tell whether the login started the program.
+    pub fn launch(&self) -> bool {
+        let entry = gio::DesktopAppInfo::from_filename(self.file()).unwrap();
+        entry.launch(&[], gio::AppLaunchContext::NONE).unwrap();
+        let end = Instant::now() + LIMIT;
+        while !self.path("args").exists() {
+            assert!(Instant::now() < end, "the entry started nothing");
+            thread::sleep(Duration::from_millis(10));
+        }
+        let args = fs::read_to_string(self.path("args")).unwrap();
+        assert_eq!(args, format!("{ARGUMENT}\n"));
+        starts(&args.lines().map(Into::into).collect::<Vec<_>>())
+    }
+
+    /// The package of the app in `root`, installed in this home.
+    pub fn services(&self, root: &Path, plan: &Plan, at_login: bool) -> Services {
+        let entry = self.entry(self.program());
+        services(root, plan, Entry { at_login, ..entry })
+    }
+}
+
+fn services(root: &Path, plan: &Plan, entry: Entry) -> Services {
+    let (release, schemas) = local::linux_providers(root, plan, b"login", |_| None).unwrap();
+    let grants = SessionGrants {
+        capabilities: release.linux_capabilities(&[&schemas[0]]).unwrap(),
+        ..Default::default()
+    };
+    let schema = serde_json::to_vec(&schemas[0]).unwrap();
+    let package = Package::linked(&schema, || Box::new(Login::new(entry))).unwrap();
+    // The window is never active, as when a person presses the menu of a status item.
+    Services::start(plan, vec![package], grants, None, Target::Linux).unwrap()
 }
 
 struct Window {
@@ -84,15 +116,7 @@ impl Window {
         let contract::PortCompiled::Ordinary(plan, _) = compiled.unwrap() else {
             panic!()
         };
-        let (release, schemas) = local::linux_providers(&root, &plan, b"login", |_| None).unwrap();
-        let grants = SessionGrants {
-            capabilities: release.linux_capabilities(&[&schemas[0]]).unwrap(),
-            ..Default::default()
-        };
-        let schema = serde_json::to_vec(&schemas[0]).unwrap();
-        let package = Package::linked(&schema, || Box::new(Login::new(entry))).unwrap();
-        // The window is never active, as when a person presses the menu of a status item.
-        let calls = Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();
+        let calls = services(&root, &plan, entry);
         let host = crate::Host::boot(plan, "/", calls, (), (480, 360)).unwrap();
         let (tell, wake) = mpsc::channel();
         host.wake_with(Box::new(move || {
@@ -162,23 +186,12 @@ fn the_entry_starts_the_app_with_its_flag_until_the_app_is_removed() {
     // A desktop skips an entry whose TryExec is gone.
     let program = home.program();
     assert_eq!(launch.string("TryExec").as_deref(), program.to_str());
-    launch.launch(&[], gio::AppLaunchContext::NONE).unwrap();
-    let end = Instant::now() + LIMIT;
-    while !home.path("args").exists() {
-        assert!(Instant::now() < end, "the entry started nothing");
-        thread::sleep(Duration::from_millis(10));
-    }
-    let args = fs::read_to_string(home.path("args")).unwrap();
-    assert_eq!(args, format!("{ARGUMENT}\n"));
-    let args = args.lines().map(Into::into).collect::<Vec<_>>();
-    assert!(starts(&args));
+    let at_login = home.launch();
+    assert!(at_login);
     assert!(!starts(&[]) && !starts(&["--url".into(), ARGUMENT.into()]));
     // A login passes nothing else, and `--verify` keeps its meaning.
     assert!(!starts(&[ARGUMENT.into(), "--verify".into()]));
-    let answer = Entry {
-        at_login: starts(&args),
-        ..entry
-    };
+    let answer = Entry { at_login, ..entry };
     assert_eq!(answer.answer().unwrap()["launchedAtLogin"], true);
 
     fs::remove_file(home.program()).unwrap();
