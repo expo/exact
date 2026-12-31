@@ -82,7 +82,10 @@ internal class AppCodeStreamSlot(
         } catch (_: UnsatisfiedLinkError) {
             false
         }
-        if (!pending) return
+        if (pending) arm()
+    }
+
+    private fun arm() {
         if (armed.compareAndSet(false, true)) {
             main.post(armOnMain)
         }
@@ -97,8 +100,12 @@ internal class AppCodeStreamSlot(
             try {
                 if (AppCodeNative.wakeFrame(h, nowMs())) {
                     drainOwner()
+                    // A sender that keeps up with the display has its next value ready for the
+                    // next frame, and asking for that frame when the value comes can miss it.
+                    arm()
+                } else {
+                    scheduleIfPending(h)
                 }
-                scheduleIfPending(h)
             } catch (_: UnsatisfiedLinkError) {
             }
         }

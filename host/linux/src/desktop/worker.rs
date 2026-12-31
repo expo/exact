@@ -327,6 +327,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut flushing = false;
         #[cfg(feature = "app-code")]
         let mut stream_frame_requested = false;
+        // A sender that keeps up with the display has its next value ready for the next frame, and
+        // asking for that frame when the value comes can miss it.
+        #[cfg(feature = "app-code")]
+        let mut stream_showed = false;
         #[cfg(feature = "account")]
         let mut screen = account::Screen::Fixed;
         loop {
@@ -920,7 +924,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
             }
             #[cfg(feature = "app-code")]
-            if host.has_pending_latest_streams() && !stream_frame_requested {
+            if (stream_showed || host.has_pending_latest_streams()) && !stream_frame_requested {
                 stream_frame_requested = true;
                 if frames
                     .unbounded_send(Ok(Frame {
@@ -1083,6 +1087,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 #[cfg(feature = "app-code")]
                 Action::StreamFrame => {
                     stream_frame_requested = false;
+                    stream_showed = host.has_pending_latest_streams();
                     host.flush_latest_streams()?;
                     continue;
                 }
