@@ -797,7 +797,7 @@ A part block styles a piece of an element that has no element of its own. Write 
 
 | Part | On | Rows |
 | --- | --- | --- |
-| `::placeholder` | A text field, not `input type="color"` | `color`, and `font-size` on the web and Android inputs |
+| `::placeholder` | A text field, not `input type="color"` | `color`, and `font-size` on the web, iOS, macOS and Android inputs |
 | `::selection` | Text | `color`, `background-color` |
 | `::slider-track`, `::slider-fill` | `input type="range"` | `background-color`, and the track's `height` |
 | `::slider-thumb` | `input type="range"` | `width`, `background-color`, `box-shadow`, and a `transition` of `box-shadow`. `:hover::slider-thumb` and `:active::slider-thumb` take `box-shadow`. |
@@ -826,7 +826,7 @@ A placeholder colour can follow state, such as `color=(invalid ? "#bc002d" : "#6
 
 This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses `::selection`.
 
-On Android and the web, give a search hint a fixed size while the entered text follows the reader’s body size. Android accepts whole sizes from 1 to 127 on single-line text inputs, in density-independent pixels. Omit the size to use the editor’s font size.
+Give a search hint a fixed size while the entered text follows the reader’s body size. Here the hint stays at 16 points on iOS and macOS, 16dp on Android and 16px on the web. Clear the field to see the hint again. Omit the size to use the editor’s font size.
 
 ```contract
 component App:
@@ -838,6 +838,8 @@ component App:
       ::placeholder:
         font-size=16
 ```
+
+On iOS and macOS, use a whole number from 1 to 127 on a text input or a textarea. A one-line hint shares the entered text’s baseline. A textarea hint starts at the top of the text area and wraps at its own size. Leave out the hint size in a system search bar or a field with `field-sizing="content"`. Android accepts the same range on single-line text inputs.
 
 On the web, set `font-size` in `::placeholder` on an `input` or `textarea`, directly or in a shared `style`. A relative size such as `"0.875rem"` or a text style such as `"-exact-footnote"` lets the hint scale too.
 
@@ -865,7 +867,7 @@ component App:
 
 | Part | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
-| `::placeholder` | Colour and size | Colour | Colour | Colour and fixed input size | Colour |
+| `::placeholder` | Colour and size | Colour and fixed size | Colour and fixed size | Colour and fixed input size | Colour |
 | `::selection` | Yes | Not yet | Not yet | Not yet | Refused |
 | `::slider-*` | Yes | Not yet | Not yet | All but `box-shadow` and `transition` | Refused |
 | `::backdrop` | Yes | Painted panels | Panel previews | Yes | The colour |
@@ -1493,7 +1495,7 @@ These apps pass `exact check` on the web, iOS, Android, macOS and Linux. iOS 26 
 
 On the web, set `background-color` on the app's full-width root to extend it behind the iPhone status bar, below a short page and into the area revealed by overscrolling. Use an opaque color in both light and dark mode. If the color is dark in both modes, also set `color-scheme="dark"` there: colors that you leave unset, such as a link's, follow the scheme and not the background. A background on an inset or rounded panel or on an individual route stays inside it. If a media query controls the root’s background or width, the background also stays inside the root.
 
-An iPhone or iPad app also continues the root's background behind the status bar and the home indicator. The background must be opaque with square corners, and the root must cover the screen. On the same conditions, a [`background-color` on a route's outer element](navigation.md#hide-the-bar-or-make-it-clear) takes the place of the root's, except on a `fullscreen` route. Without either, those strips show the system's background, white or black.
+An iPhone or iPad app also continues the root's background behind the status bar and the home indicator. The background must be opaque with square corners, and the root must cover the screen. On the same conditions, a [`background-color` on the outer element of a page in the main stack](navigation.md#hide-the-bar-or-make-it-clear) takes the place of the root's. To fill both strips on a `fullscreen` route, give its outer element square corners and a `background-color` that's opaque in both light and dark mode. The element must cover the content area at full opacity. The root's color does not carry over. You don't need extra padding.
 
 ### Extend a picture or a chart under a bar
 

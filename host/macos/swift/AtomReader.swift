@@ -61,15 +61,6 @@ extension MacParagraph {
 // A text with inline atoms links the concrete overload.
 @inline(__always) private func atomSpeech<T>(_: T) -> String? { nil }
 
-func paragraphTypes(_ range: NSRange, _ parts: () -> [(NSAttributedString, Int)])
-  -> [NSPasteboard.PasteboardType]
-{
-  AtomTransfer.types(parts().contains { hasSelectedPill($0.0, $0.1, range) })
-}
-
-func copiedText(
-  _ text: String, _ range: NSRange, _ type: NSPasteboard.PasteboardType,
-  _ parts: () -> [(NSAttributedString, Int)]
-) -> String {
-  paragraphText(text, range, parts(), type == AtomTransfer.sourceType ? .source : .label)
+func pageLabel(_ text: NSAttributedString, _ range: NSRange) -> String {
+  atomSource(text, range, .label)
 }

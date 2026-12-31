@@ -577,6 +577,17 @@ With the default renderer, Linux also reduces a PNG, a WebP or a smaller JPEG fr
 
 When a picture cannot be shown, its `error` action runs once. If the picture exceeds a limit, the action's `string` parameter names that limit. `exact dev linux` prints the same reason, except for the limit that all pictures in a window share. If the file or the reply could not be read, the parameter is `error`.
 
+Give the address that the picture's server documents, also when it redirects, as many image services do:
+
+```contract
+component App:
+  view:
+    main:
+      image "https://picsum.photos/id/237/600/400" alt="A black puppy" width=300 height=200
+```
+
+Linux follows up to five redirects, to any server but only over HTTPS. With one more, or one that does not lead to HTTPS, the picture fails and `exact dev linux` prints `redirect-admission` with the reason. A [source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header) follows no redirect, so its header reaches no other server.
+
 If a picture needs a token, [declare a source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header). To reuse a thumbnail across launches and token changes, set `host.linux.pictureCache` and install `exact-linux-picture-cache` as in that example. Give the app its own `app.id`.
 
 The cache works only in a plain window whose declared HTTP sources all use GET. For example, `exact check linux` refuses it in an app that also has a POST source, a `contextmenu`, a `transition`, `openURL` or `exactViewport()`. Without `pictureCache`, the resource asks the server again on each launch.

@@ -5,6 +5,9 @@ struct MacReadingOrder {
   var id: UInt32 = 0
 }
 
+/// AppKit reads an article through the text views of its paragraphs.
+func inArticle(_ scene: Snapshot, _ id: UInt32) -> Bool { scene.readingArticle(id) != nil }
+
 extension MacParagraph {
   override func accessibilitySharedTextUIElements() -> [Any]? {
     guard let host = reading.host, let scene = host.snapshot,

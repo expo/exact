@@ -123,7 +123,7 @@ extension ExactMacAppDelegate {
     let board = NSPasteboard.withUniqueName()
     defer { board.releaseGlobally() }
     let token = NSPasteboard.PasteboardType("dev.exact.atom-source")
-    func checkTypes(_ reader: MacParagraph, _ label: String, _ source: String) {
+    func checkTypes(_ reader: NSTextView, _ label: String, _ source: String) {
       let offered = reader.writablePasteboardTypes
       check(offered.contains(token) && !offered.contains(.rtfd), "offered \(offered)")
       board.clearContents()
@@ -149,9 +149,13 @@ extension ExactMacAppDelegate {
     }
     reader.selectAll(nil)
     checkTypes(reader, "Sam Lee kept notes", "[Sam](who:1) kept notes")
-    let team = MacParagraph.reader(text("team"))!
-    team.selectAll(nil)
-    checkTypes(team, "Team\n\nBy Sam Lee", "Team\n\nBy [Sam](who:1)")
+    let team = MacPageReader.of(host)
+    team.selectAll(from: text("team"))
+    checkTypes(team, "Team\n\nBy Sam LeeSam Lee", "Team\n\nBy [Sam](who:1)[Sam](who:1)")
+    team.setSelectedRange(NSRange(location: 4, length: 12))
+    checkTypes(team, "\n\nBy Sam Lee", "\n\nBy [Sam](who:1)")
+    team.setSelectedRange(NSRange(location: 6, length: 2))
+    check(!team.writablePasteboardTypes.contains(token), "the words beside a pill")
     // A selection beside the pill is copied as it is from any other text.
     reader.setSelectedRange(NSRange(location: 2, length: 4))
     board.clearContents()

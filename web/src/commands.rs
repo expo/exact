@@ -113,6 +113,10 @@ pub(crate) struct Selection {
     pub(crate) game_message: bool,
 }
 
+pub(crate) fn smooth(text: &str) -> bool {
+    text == "smooth"
+}
+
 pub(crate) fn enabled(plan: &Plan) -> bool {
     let selection = selected(plan);
     selection.browser || selection.scheme || selection.locale
@@ -1280,7 +1284,7 @@ pub(crate) fn wire(
         let turn = select_template(&turn, "kept", kept);
         let turn = select_template(&turn, "covered", covers);
         // A `behavior` or a `scroll-behavior` names a smooth scroll.
-        let glides = selection.scrolls && plan.strings.iter().any(|s| s == "smooth");
+        let glides = selection.scrolls && plan.strings.iter().any(smooth);
         let turn = select_template(&turn, "glides", glides);
         let turn = select_template(&turn, "commit-blur", plan.facts.route_blur.get());
         let turn = select_template(&turn, "ends", selection.motion_end);

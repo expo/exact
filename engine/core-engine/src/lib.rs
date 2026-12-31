@@ -386,6 +386,8 @@ pub struct CoreEngine<
     /// The plan as construction admitted it, with the links of the product. Open boots it.
     admitted: Admitted<DATA, SELECT>,
     session: Option<Session<DATA, SELECT>>,
+    #[cfg(exact_list_text)]
+    held_rows: Option<exact_core_plan::HeldRows>,
     /// This window's handle on the store its app shares.
     #[cfg(all(
         not(exact_core_no_std),
@@ -844,6 +846,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             plan: shared.clone(),
             admitted,
             session: None,
+            #[cfg(exact_list_text)]
+            held_rows: None,
             #[cfg(all(
                 not(exact_core_no_std),
                 any(not(exact_core_product), exact_shared_settings)

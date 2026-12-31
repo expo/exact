@@ -96,7 +96,10 @@ private fun partsOf(sdk: Int) {
     phone.manager.settle()
     same(phone.note(id).parts["quiet"], true)
     same(phone.manager.shown.size, 1)
-    for ((order, path) in listOf("a/b c" to "https://localhost/orders/a%2Fb%20c", "" to null, ".." to null)) {
+    for ((order, path) in listOf(
+        "a%2Fb c" to "https://localhost/orders/a%252Fb%20c",
+        "a/b" to null, "a\\\\b" to null, "a\\u0000b" to null, "" to null, ".." to null
+    )) {
         same(phone.send("updateActivity", id, state(order = order)), true to id)
         phone.manager.settle()
         same((phone.note(id).parts["tap"] as PendingIntent).intent.data?.text, path)
