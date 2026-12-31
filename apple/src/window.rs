@@ -623,6 +623,7 @@ pub fn host_command_wire(command: HostCommand) -> impl Iterator<Item = (u32, u32
         HostCommand::FocusWindow => (5, 0),
         HostCommand::HideWindow => (6, 0),
         HostCommand::CloseWindow => (99, 0),
+        HostCommand::CancelClose => (99, 1),
         HostCommand::SetWindowAlwaysOnTop(on) => (116, on.into()),
         HostCommand::SetWindowIgnoreMouseEvents(on) => (117, on.into()),
         HostCommand::SetWindowOpacity(bits, 0) => (7, bits),

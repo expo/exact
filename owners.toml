@@ -638,3 +638,7 @@ owner = "runner"
 [[owner]]
 path = "services/files"
 owner = "runner"
+
+[[owner]]
+path = "services/sockets"
+owner = "runner"

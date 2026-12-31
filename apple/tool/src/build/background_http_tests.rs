@@ -341,6 +341,51 @@ func loadBundledPlan() throws -> Data { Data([1]) }
 }
 
 #[test]
+fn item_7_background_transfers_delegate_emitted_only_when_selected() {
+    let mut plain = String::new();
+    SwiftHooks {
+        app_code: true,
+        app_http: true,
+        ..SwiftHooks::default()
+    }
+    .emit(&mut plain);
+    assert!(
+        plain.contains("func makeLibraryTransferHooks() -> ExactLibraryTransferHooks? { nil }"),
+        "HTTP app without transfers must emit nil transfer hooks stub"
+    );
+    assert!(
+        !plain.contains("handleEventsForBackgroundURLSession"),
+        "HTTP app without transfers must not emit AppDelegate background session hook (P9)"
+    );
+
+    let mut with_transfers = String::new();
+    SwiftHooks {
+        app_code: true,
+        app_http: true,
+        app_services: exact_library_build::ServicesNeed {
+            transfers: true,
+            ..Default::default()
+        },
+        ..SwiftHooks::default()
+    }
+    .emit(&mut with_transfers);
+    assert!(
+        with_transfers.contains("handleEventsForBackgroundURLSession"),
+        "app with transfers must emit AppDelegate background session hook"
+    );
+    assert!(
+        with_transfers.contains("exactHandleLibraryBackgroundURLSession")
+            && with_transfers.contains("exact_library_transfer_wake"),
+        "app with transfers must wire exactHandleLibraryBackgroundURLSession and headless wake"
+    );
+    assert!(
+        !with_transfers
+            .contains("func makeLibraryTransferHooks() -> ExactLibraryTransferHooks? { nil }"),
+        "app with transfers must link real LibraryHttpTransfers instead of nil stub"
+    );
+}
+
+#[test]
 fn adapter_preserves_missing_compiler_diagnostic() {
     use std::process::Command;
 
@@ -836,6 +881,8 @@ struct ExactAppleFolders { let tag: Int = 1 }
 struct ExactAppleHttpHooks {
   let open: Any
   let start: Any
+  let read_next: Any
+  let push_body: Any
   let cancel: Any
   let close: Any
 }
@@ -876,6 +923,8 @@ func openLibraryHTTP(
   _: (@convention(c) (UnsafeMutableRawPointer?) -> Void)?
 ) -> UnsafeMutableRawPointer? { nil }
 func startLibraryHTTP(_: UnsafeMutableRawPointer?, _: UInt64, _: UnsafePointer<UInt8>?, _: Int, _: UnsafePointer<UInt8>?, _: Int, _: UInt8, _: UInt64) {}
+func readNextLibraryHTTP(_: UnsafeMutableRawPointer?, _: UInt64) {}
+func pushBodyLibraryHTTP(_: UnsafeMutableRawPointer?, _: UInt64, _: UnsafePointer<UInt8>?, _: Int, _: Bool) {}
 func cancelLibraryHTTP(_: UnsafeMutableRawPointer?, _: UInt64) {}
 func closeLibraryHTTP(_: UnsafeMutableRawPointer?) {}
 
@@ -1097,6 +1146,9 @@ fn compiled_background_and_press_hook_typechecks_against_ios_simulator_sdk_with_
              func loadBundledPlan() throws -> Data { Data() }\n\
              @inline(__always) func exactLibraryAppGroupId() -> String? { nil }\n",
         );
+        if library_http {
+            swift.push_str(crate::build::LIBRARY_TRANSFERS_STUB);
+        }
         emit_hooks(
             &mut swift,
             &tasks,

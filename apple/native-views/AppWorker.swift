@@ -51,6 +51,7 @@ class AppWorker {
     }
     guard let raw = handle.flatMap(installIbexHTTP) else { return nil }
     guard installLibraryHTTP(raw),
+      installLibrarySockets(raw),
       let services = installLibraryServices(raw, owner.servicesPresenter)
     else {
       exact_mac_calls_close(raw)
