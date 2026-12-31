@@ -524,6 +524,15 @@ pub(crate) fn admit(
     turn_candidate: bool,
     census: &mut crate::census::Census,
 ) -> Result<(), Box<Diagnostic>> {
+    let standalone = !snapshot && census.fragment.is_none() && census.embed.is_none();
+    if !standalone && map.language_documents() {
+        return Err(refusal(
+            STATIC,
+            "`lang=` needs standalone documents without snapshots",
+            "Remove `lang=` or publish without fragments, embeds or web.snapshots",
+        )
+        .into());
+    }
     authored_nodes(plan, manifest, map, app, census);
     crate::head::admit(plan, map, app, census);
     crate::projection::styles::control_paint(plan, census)
@@ -559,7 +568,6 @@ pub(crate) fn admit(
         diagnostic.range = provenance::range(map, site, app).ok();
         census.record_refusal(format!("node:{site}"), diagnostic);
     }
-    let standalone = !snapshot && census.fragment.is_none() && census.embed.is_none();
     if !standalone && crate::commands::selected(plan).locale {
         return Err(refusal(
             STATIC,
