@@ -3,7 +3,7 @@ use super::client::Client;
 use crate::control_emission::{choose, optional, pick};
 use crate::diagnostic::{reject_if, Refused};
 use crate::events::Template;
-use crate::{plan::Plan, resource::quote};
+use crate::{plan::Plan, resource::quote, resource::sources};
 use exact_js_ts_build::{Factory, GrantExport, GrantedCapabilities, MapWriter};
 use exact_plan::{ResourcesId, ResourcesRow, TypeKind, TypesId};
 use oxc_ast::{ast, AstKind};
@@ -1023,11 +1023,10 @@ pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, St
     } else {
         format!("args:()=>[{}]", arguments(plan, row)?)
     };
-    let gates = crate::resource::sources::gates(plan, row)?;
-    let app = crate::resource::sources::app_reply(plan, row);
-    let marks = crate::resource::sources::Marks::of(plan, source_name);
-    let decode =
-        crate::resource::sources::decode_app(plan, row.ty, plan.str(row.name), app, marks)?;
+    let gates = sources::gates(plan, row)?;
+    let app = sources::app_reply(plan, row);
+    let marks = sources::Marks::of(plan, source_name);
+    let decode = sources::decode_app(plan, row.ty, plan.str(row.name), app, marks)?;
     // Use the same provider lookup as the dispatcher. Loading app.ts does
     // not make package operations exports of that module on a refresh.
     // A page can close this gate. Calls sharing its module also need to
