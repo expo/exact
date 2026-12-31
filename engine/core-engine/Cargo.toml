@@ -50,6 +50,8 @@ context-input = ["exact-engine-api/context-input"]
 row-lines = []
 # `truncationchange` from a host in the engine's process.
 text-cuts = []
+# `scrollend` and `scrollsnapchange` from a host that scrolls its content itself and says when it rests.
+scroll-rests = ["text-cuts"]
 # `intersect`, `resize` and `truncationchange` from a host that keeps no geometry of its own.
 intersections = ["text-cuts", "exact-core-plan/intersections", "exact-engine-api/intersect-input"]
 dialog-facts = []

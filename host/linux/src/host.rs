@@ -71,6 +71,8 @@ pub mod pages;
 mod pictures;
 #[cfg(feature = "pointing")]
 pub mod pointing;
+#[cfg(feature = "scroll-rests")]
+mod rests;
 pub mod reveal;
 pub(crate) mod scroll;
 #[cfg(all(target_os = "linux", feature = "signed-live"))]
@@ -330,6 +332,9 @@ pub struct Host<
     /// What the texts were told, in an app with a `truncationchange` action.
     #[cfg(feature = "text-cuts")]
     cuts: Option<Box<exact_core_engine::Cuts>>,
+    /// The movement of the scrollers, in an app that hears it.
+    #[cfg(feature = "scroll-rests")]
+    rests: Option<Box<rests::Rests>>,
     /// The revision applied and not yet presented.
     unshown: Option<std::num::NonZeroU64>,
     awaiting_display: bool,

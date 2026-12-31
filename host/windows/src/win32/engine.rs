@@ -531,6 +531,12 @@ pub(super) fn engine<C: crate::Sources>(
             let sample = sample.into_iter().chain(motion.map(|wait| clock + wait));
             #[cfg(feature = "hints")]
             let sample = sample.into_iter().chain(display.hint_due());
+            #[cfg(feature = "shell")]
+            let sample = {
+                let rest = display.host.rest_due();
+                let wait = rest.map(|at| at.saturating_duration_since(Instant::now()));
+                sample.into_iter().chain(wait.map(|wait| clock + wait))
+            };
             input = if let Some(event) = pending.take() {
                 event
             } else {

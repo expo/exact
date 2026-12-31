@@ -82,6 +82,7 @@ shell = [
     "display/clear-ground",
     "display/dialogs",
     "display/pointing",
+    "display/scroll-rests",
     "display/sized-buttons",
     "windows-sys/Win32_Graphics_Dwm",
     "windows-sys/Win32_UI_Controls",
