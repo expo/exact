@@ -1325,7 +1325,8 @@ Web maps
 Windows global-shortcuts, screen-capture, screenshots
 Mac/Linux process
 Mac desktop-accessibility, shortcut-holds, system-audio
-Mac/Windows desktop-window, global-pointer, login-item, window-capture
+Mac/Windows desktop-window, global-pointer, window-capture
+Desktop login-item
 Apple/Android documents, speech, storage
 Apple/Android/web audio, camera, kv-storage, microphone, midi, speech-synthesis
 Apple/web gamepad, reading-text
