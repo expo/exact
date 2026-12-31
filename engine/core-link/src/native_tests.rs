@@ -1225,6 +1225,9 @@ fn only_a_plan_that_calls_an_action_links_the_call() {
         let archive = crate::archive_code(&plan);
         assert_eq!(archive.links(ACTION_CALLS), linked);
         assert!(archive.with_any_expression().links(ACTION_CALLS));
+        // Development links serve the next edit too, which can cross the limit.
+        let development = emit_module_development(&plan, false, false).unwrap();
+        assert!(development.contains(ACTION_CALLS));
         for emit in [emit_uikit, emit_appkit] {
             let links = emit(&plan, false, false, true, false).unwrap();
             assert_eq!(links.contains(ACTION_CALLS), linked);
@@ -1338,4 +1341,31 @@ component App:
         }
     }
     assert!(admitted.is_empty(), "admitted {admitted:?}");
+}
+
+#[test]
+fn only_a_bottom_bar_links_the_sibling_lookup() {
+    use exact_plan::code_links::BOTTOM_BAR;
+    for (bar, linked) in [
+        ("", false),
+        (r##" -exact-scroll-content-inset="bottom #books""##, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  view:
+    column position="relative" height=120:
+      scroll id="books" flex=1 -exact-scroll-content-inset="4px"
+      row position="absolute" bottom=0{bar}:
+        text "Review"
+"#
+        ))
+        .unwrap();
+        assert_eq!(crate::archive_code(&plan).links(BOTTOM_BAR), linked);
+        for emit in [emit_uikit, emit_appkit] {
+            let mut links = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(links.contains(BOTTOM_BAR), linked);
+            enable_plan_updates(&mut links);
+            assert_eq!(links.matches(BOTTOM_BAR).count(), 1);
+        }
+    }
 }
