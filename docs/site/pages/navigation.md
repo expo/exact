@@ -895,7 +895,7 @@ Write `modal` on the route to open a sheet on the web, iOS, macOS and Android. G
 settings "/settings" modal detents="medium,large" Settings
 ```
 
-On the web, a sheet can open another sheet. For example, push `"/note"` from Home, then `"/note/next"` from Note. Home and Note stay visible behind Next and keep their scroll positions. Only Next takes input. Back returns focus to Note.
+On the web, declare a separate route for each sheet you want to stack. For example, push `"/note"` from Home, then `"/note/next"` from Note. Home and Note stay visible behind Next and keep their scroll positions. Only Next takes input. Back returns focus to Note.
 
 ```text
 routes nav:

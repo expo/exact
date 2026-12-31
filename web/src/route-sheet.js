@@ -3,7 +3,8 @@
 /*}stacked*//*stacked{*/function sheetPresenters(url){
   const visits=nav.tabs?.flatMap(tab=>tab[1])??nav.stack;
   const ids=visits.map(e=>e[0]).filter(id=>sheetShown.has(id));
-  /*sheet-scroll{*/if(url&&published){
+  /*sheet-scroll{*/if(traversing)sheetPlaces.delete(routeTop()[0]);
+  if(url&&published){
     const live=new Set(ids);
     for(const id of sheetPlaces.keys())if(!live.has(id))sheetPlaces.delete(id);
     const saved=!traversing&&current().scroll;
@@ -36,6 +37,7 @@ function restoreSheets(ids){
     // A presenter's path still names its own visit. Rebasing it would scroll the top sheet.
     for(const [path,left,top] of saved.nodes){
       const box=routeNode(path);
+      if(!box&&!left&&!top)continue;
       if(box&&!box.closest('[inert]'))continue;
       if(box)place(box,left,top);
       if(!box||Math.abs(box.scrollLeft-left)>=1||Math.abs(box.scrollTop-top)>=1)waiting=true;
@@ -150,9 +152,18 @@ function routeSheetMount(node,{sheet:stops,attrs/*limit{*/,left/*}else{*//*}limi
   if(node.open)return;
   queueMicrotask(()=>{
     /*stacked{*/if(below){
-      if(node.isConnected&&!node.open){
+      if(node.isConnected&&!node.open&&routeSheetBelow(attrs['data-route-sheet'])){
         /*limit{*/if(stops.length)routeLimit(node,stops,left);
-        /*}else{*//*}limit*/node.showModal();
+        /*}else{*//*}limit*//*compact{*/// A width change can insert a dialog below one already in the top layer.
+        const focus=node.getRootNode().activeElement;
+        /*}else{*//*}compact*/node.showModal();
+        /*compact{*/for(let next=node.nextElementSibling;next;next=next.nextElementSibling){
+          if(!next.matches('dialog[data-route-sheet]:modal'))continue;
+          next.close();
+          next.showModal();
+          if(next.contains(focus))focus.focus({preventScroll:true});
+        }
+        /*}else{*//*}compact*/
       }
       return;
     }
