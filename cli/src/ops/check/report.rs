@@ -1134,6 +1134,7 @@ fn check_rust_target(host: Option<&str>, has_rust: bool) -> String {
             "x86_64-apple-ios"
         }),
         Some("android") => Some("aarch64-linux-android"),
+        Some("web") => Some("wasm32-unknown-unknown"),
         _ => None,
     };
     let Some(want) = want else {

@@ -767,15 +767,10 @@ extension Runtime {
       switch fields[2] {
       case .option(nil): bytes = nil
       case .option(let inner?):
-        guard let place = inner.whole, place < UInt64(views.count) else { return false }
-        let vb = views[Int(place)].bytes
-        if vb.length == 0 {
-          bytes = []
-        } else if let ptr = vb.data {
-          bytes = Array(UnsafeBufferPointer(start: ptr, count: vb.length))
-        } else {
-          return false
-        }
+        guard let place = inner.whole, place < UInt64(views.count),
+          let data = readEventViewBytes(views[Int(place)])
+        else { return false }
+        bytes = data
       default: return false
       }
       let st = done ? net.httpStreams.removeValue(forKey: req) : net.httpStreams[req]
@@ -951,15 +946,10 @@ extension Runtime {
       switch fields[3] {
       case .option(nil): payload = []
       case .option(let inner?):
-        guard let place = inner.whole, place < UInt64(views.count) else { return false }
-        let vb = views[Int(place)].bytes
-        if vb.length == 0 {
-          payload = []
-        } else if let ptr = vb.data {
-          payload = Array(UnsafeBufferPointer(start: ptr, count: vb.length))
-        } else {
-          return false
-        }
+        guard let place = inner.whole, place < UInt64(views.count),
+          let data = readEventViewBytes(views[Int(place)])
+        else { return false }
+        payload = data
       default: return false
       }
       let parsed: Result<Socket.Message, Socket.Error>

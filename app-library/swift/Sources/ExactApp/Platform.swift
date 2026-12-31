@@ -166,6 +166,12 @@ public enum Platform {
   public static func mainThread<R: Sendable>(
     _ body: @escaping @MainActor @Sendable (borrowing PlatformHandles) throws -> R
   ) async throws -> R {
+    if exactIsWasm {
+      throw ExactError.code(
+        "E_UNSUPPORTED",
+        "A web page has no native window, activity, or view controller handles; use browser APIs or device packages instead."
+      )
+    }
     guard let runtime = currentRuntimeOnTurnThread() else {
       throw ExactError.code("E_THREAD", "Platform.mainThread must run on the library's turn thread")
     }

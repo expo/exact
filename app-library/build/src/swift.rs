@@ -147,6 +147,9 @@ impl Package<'_> {
         if self.target.contains("android") {
             return self.check_swift_android(source, release);
         }
+        if self.target.starts_with("wasm32") {
+            return self.check_swift_wasm(source, release);
+        }
         let plans = self.plans.ok_or_else(|| {
             "app.swift requires compiled Contract plans for ExactTypes.".to_owned()
         })?;
@@ -241,6 +244,9 @@ impl Package<'_> {
     pub(crate) fn build_swift(&self, release: bool, source: &Path) -> Result<Built, String> {
         if self.target.contains("android") {
             return self.build_swift_android(release, source);
+        }
+        if self.target.starts_with("wasm32") {
+            return self.build_swift_wasm(release, source);
         }
         let plans = self.plans.ok_or_else(|| {
             "app.swift requires compiled Contract plans for ExactTypes.".to_owned()

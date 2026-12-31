@@ -477,15 +477,10 @@ extension Runtime {
       else { return false }
       var bytes: [UInt8]? = nil
       if case .option(let somePlace) = fields[3], let place = somePlace?.whole {
-        guard place < UInt64(views.count) else { return false }
-        let vb = views[Int(place)].bytes
-        if vb.length == 0 {
-          bytes = []
-        } else if let ptr = vb.data {
-          bytes = Array(UnsafeBufferPointer(start: ptr, count: vb.length))
-        } else {
-          return false
-        }
+        guard place < UInt64(views.count),
+          let data = readEventViewBytes(views[Int(place)])
+        else { return false }
+        bytes = data
       }
       if let entry = serviceReplies.removeValue(forKey: req) {
         switch entry.slot {
@@ -510,15 +505,10 @@ extension Runtime {
       else { return false }
       var bytes: [UInt8]? = nil
       if case .option(let somePlace) = fields[3], let place = somePlace?.whole {
-        guard place < UInt64(views.count) else { return false }
-        let vb = views[Int(place)].bytes
-        if vb.length == 0 {
-          bytes = []
-        } else if let ptr = vb.data {
-          bytes = Array(UnsafeBufferPointer(start: ptr, count: vb.length))
-        } else {
-          return false
-        }
+        guard place < UInt64(views.count),
+          let data = readEventViewBytes(views[Int(place)])
+        else { return false }
+        bytes = data
       }
       if let entry = serviceReplies.removeValue(forKey: req) {
         let meta = fields[4]

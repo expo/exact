@@ -189,10 +189,7 @@ fn table_drives_host_and_direct_refusals() {
         .unwrap_err()
         .contains("iOS cannot build app.kt"));
     assert!(Language::Swift.check_host(Host::Android).is_ok());
-    assert!(Language::Swift
-        .check_host(Host::Web)
-        .unwrap_err()
-        .contains("The web cannot build app.swift"));
+    assert!(Language::Swift.check_host(Host::Web).is_ok());
     assert!(Language::Kotlin.check_host(Host::Hostless).is_ok());
     assert!(Language::Rust.check_host(Host::Hostless).is_ok());
     assert!(Language::C.check_host(Host::Hostless).is_ok());

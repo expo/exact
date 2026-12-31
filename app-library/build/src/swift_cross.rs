@@ -17,11 +17,11 @@ use std::{
     process::Command,
 };
 
-struct CrossSwiftDeps {
-    swiftc_flags: Vec<String>,
-    archives: Vec<PathBuf>,
-    link_flags: Vec<String>,
-    watch_files: Vec<PathBuf>,
+pub(crate) struct CrossSwiftDeps {
+    pub(crate) swiftc_flags: Vec<String>,
+    pub(crate) archives: Vec<PathBuf>,
+    pub(crate) link_flags: Vec<String>,
+    pub(crate) watch_files: Vec<PathBuf>,
 }
 
 const ANDROID_LIBCXX_COMPAT_C: &str = r#"#include <stddef.h>
@@ -133,7 +133,7 @@ fn swiftc_android_base(
 /// Builds declared Swift packages (`Package.swift` or `code.swift.packages`) for a Swift SDK
 /// cross-compilation target (`--swift-sdk`).
 #[allow(clippy::too_many_arguments)]
-fn prepare_swift_sdk_deps(
+pub(crate) fn prepare_swift_sdk_deps(
     app: &Path,
     work: &Path,
     toolchain: &swift_sdk::SwiftOrgToolchain,

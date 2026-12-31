@@ -152,4 +152,13 @@
     return (Int64(sinceEpoch / 10_000_000), Int32((sinceEpoch % 10_000_000) * 100))
   }
 
+  internal func exactWasmRead(
+    handle: UInt64,
+    from: Int,
+    length: Int,
+    into: UnsafeMutablePointer<UInt8>
+  ) -> Bool {
+    false
+  }
+
 #endif

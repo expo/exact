@@ -52,6 +52,7 @@ mod swift_pkg;
 #[cfg(test)]
 mod swift_pkg_tests;
 pub mod swift_sdk;
+mod swift_wasm;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -1234,6 +1235,7 @@ impl Package<'_> {
                 }
                 Language::Swift => {
                     if self.target.contains("android")
+                        || self.target.starts_with("wasm32")
                         || (cfg!(target_os = "macos") && apple_target(self.target).is_ok())
                     {
                         self.check_swift(&source, release)?;

@@ -510,6 +510,9 @@ internal final class SharedState: @unchecked Sendable {
   }
 
   func waitForAllHoldsReleased(drain: ([UnownedJob]) -> Void) {
+    if exactIsWasm {
+      return
+    }
     while true {
       mutex.lock()
       while (!held.isEmpty || !autoHeld.isEmpty) && queue.isEmpty {

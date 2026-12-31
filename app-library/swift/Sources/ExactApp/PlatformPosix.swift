@@ -212,4 +212,13 @@
     return (Int64(tv.tv_sec), Int32(tv.tv_usec) * 1_000)
   }
 
+  internal func exactWasmRead(
+    handle: UInt64,
+    from: Int,
+    length: Int,
+    into: UnsafeMutablePointer<UInt8>
+  ) -> Bool {
+    false
+  }
+
 #endif
