@@ -1164,6 +1164,27 @@ component App:
 
 On Android, Linux and Windows, use `role="toolbar"` in place of `role="group"` in the example above.
 
+On the web, Linux and Windows, a toolbar button can open a dialog that removes it. Focus moves to the next available button when the dialog closes, or to the preceding button if you removed the last one. In this example, choose Italic and then Remove. Underline gets focus. Choosing Keep returns focus to the button that opened the dialog.
+
+```contract
+component App:
+  state tools: string[4] = ["Bold", "Italic", "Underline", "Code"]
+  state pending: string? = none
+  action ask(tool: string):
+    pending = some(tool)
+  action remove:
+    tools = tools.filter(tool => some(tool) != pending)
+    close("confirm")
+  view:
+    column:
+      row role="toolbar" aria-label="Formatting":
+        for tool in tools key=tool:
+          button tool press=ask(tool)
+      dialog id="confirm" bind=pending aria-label="Remove this tool?":
+        button "Remove" press=remove
+        button "Keep" commandfor="confirm" command="close"
+```
+
 On Android, Tab enters at the last button you focused. If Material has scrolled that button out of view, Tab enters at the first visible button instead. In a grid or a row of `role="tab"` buttons inside a `role="tablist"`, a selected member takes priority and scrolls into view. Arrows move focus without pressing a button. Press Enter to choose it. A second Tab leaves the group.
 
 On Android, group keys and focus recovery apply to pressable controls such as buttons, links, checkboxes and switches. In a button’s `keydown` action, call `preventDefault()` to cancel an arrow move or to stop Enter or Space from pressing the button. This works with or without `tabindex`. When a key moves focus, Exact scrolls the destination into view. Text fields, sliders and links inside a paragraph do not take part.

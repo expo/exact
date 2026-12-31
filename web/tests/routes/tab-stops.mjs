@@ -1206,6 +1206,16 @@ export function tabStopTests({test,tab,afterAll}) {
     for(const [name,run] of Object.entries(recovery)){
       test(`tab lists recovery ${name}/${mode}`,()=>serve('local-recovery',mode,run),300000);
     }
+    for(const tool of ['Italic','Code']){
+      test(`tab lists dialog removes ${tool}/${mode}`,()=>serve('local-confirm',mode,async p=>{
+        await keyFrom(p,tool,'Enter','remove');
+        await key(p,'Enter');
+        await settle(p);
+        assert.equal(await active(p),'Underline');
+        assert.equal(await p.evaluate(node(tool)),null);
+        assert.equal(await index(p,'Underline'),'0');
+      }),300000);
+    }
     const tools={node,focus,key,canceled,settle,walk};
     for(const [name,run] of Object.entries(widgetKeys(tools))){
       test(`tab lists widget keys ${name}/${mode}`,()=>serve('local-widgets',mode,run),300000);

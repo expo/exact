@@ -37,7 +37,7 @@ pub(crate) struct Script {
     pub(crate) menu: bool,
     pub(crate) fieldset: bool,
     pub(crate) inert: Inert,
-    /// A dialog can stand in a group. While it is modal, its arrows are not the group's.
+    /// A dialog can separate a group from its keys or return focus to a widget.
     pub(crate) dialogs: bool,
     /// A tab can replace another in its list. The one that names the same panel keeps the stop.
     pub(crate) replace: bool,
@@ -547,7 +547,8 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     let grid = supplied.iter().any(|id| lists[id].contains("grid"));
     let keyed_grid = !grid && keyed.iter().any(|id| lists[id].contains("grid"));
     let mut own_groups = false;
-    let dialogs = crate::control::holds_dialog(plan, false, |id| lists.contains_key(&(id as u32)));
+    let dialogs =
+        crate::control::holds_dialog(plan, widgets, |id| lists.contains_key(&(id as u32)));
     let (mut keys, mut menu_ends) = (None, false);
     let menu = !automatic.is_disjoint(&held);
     // The editor also creates a menu for its block handles.
@@ -774,6 +775,7 @@ fn install(script: Script, fragment: bool) -> String {
         let mut recovery = include_str!("tab-recovery.js").to_owned();
         for (part, selected) in [
             ("panels", selected == Keys::Panels),
+            ("returns", script.widgets && script.dialogs),
             ("widgets", script.widgets),
             ("toolbar", toolbar),
             ("grid", script.grid),
