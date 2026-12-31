@@ -365,6 +365,12 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         env: Option<exact_core::layout_seam::LayoutEnv>,
         split_geom: Option<ViewportGeometry>,
     ) -> Result<(), super::ActionError> {
+        #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
+        let previous = self
+            .state
+            .as_mut()
+            .and_then(|s| s.live_times.as_mut())
+            .map(|t| t.preferences(viewport_sample.preferences));
         let result = self.resize_with(
             roots,
             space,
@@ -380,9 +386,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             },
         );
         #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
-        if result.is_ok() {
-            if let Some(times) = self.state.as_mut().and_then(|s| s.live_times.as_mut()) {
-                times.preferences(viewport_sample.preferences);
+        if result.is_err() {
+            if let Some((times, bits)) = self
+                .state
+                .as_mut()
+                .and_then(|s| s.live_times.as_mut())
+                .zip(previous)
+            {
+                times.preferences(bits);
             }
         }
         result
@@ -429,6 +440,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let pane_before = prev_split_geom
                 .as_ref()
                 .and_then(|_| state_ref.as_deref().map(|s| s.split_saved_styles.clone()));
+            #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
+            let mut finished = None;
             let result = self
                 .core
                 .turn(|turn| {
@@ -438,9 +451,23 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     {
                         super::splits::apply_column_styles(plan, state, None, turn, geom)?;
                     }
+                    #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
+                    if let Some(state) = state_ref.as_deref() {
+                        if let Some(times) = &state.live_times {
+                            finished = times.finish_reduced(turn, state.now_ms)?;
+                        }
+                    }
                     Ok(())
                 })
                 .map_err(super::ActionError::Core);
+            #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
+            if result.is_ok() {
+                if let Some((times, next)) =
+                    state_ref.and_then(|s| s.live_times.as_mut()).zip(finished)
+                {
+                    **times = next;
+                }
+            }
             if result.is_err() {
                 if let (Some(state), Some((prev, _))) = (self.state.as_mut(), prev_split_geom) {
                     state.split_geometry = prev;

@@ -371,7 +371,7 @@ selection_flags! {
         markdown_runs: true [standard_library] from selection::markdown_labels(plan),
         geometry_observers: true [input] from handles(plan, &[Resize, Intersect, Truncationchange]),
         host_requires_std: true,
-        visibility: true from exact_core_link::canvas_visibility(plan),
+        visibility: true from exact_core_link::apple_visibility(plan),
         paint_order: true,
         ibex_carrier: true from exact_core_plan::has_app_sources(plan)
             && !crate::calls::store_owns_all(plan, config),
@@ -477,6 +477,7 @@ selection_flags! {
             || exact_core_link::plan_uses_font_typography(plan),
         middle_ellipsis: true => "macosHasMiddleEllipsis" from selection::middle_ellipsis(plan),
         line_room: true from selection::line_room(plan),
+        font_leading: true from exact_core_plan::font_leading(plan),
         numerals: true from selection::numerals(plan),
         vertical_text: true from has_style(plan, StyleId::WritingMode),
         text_box: true from has_style(plan, StyleId::TextBoxTrim),
@@ -1231,6 +1232,7 @@ pub(crate) fn select_with_modules(
         || has_prop(PropId::ViewportFit)
         || s.reads_window_geometry(plan);
     s.reorder = s.virtual_lists && selection::appkit::single_list_reorder(plan);
+    s.history_swipe |= s.router && matches!(session, Session::Origin);
     s.pointer = s.reorder
         || s.archive_plan.pinch
         || s.swipes
@@ -1463,18 +1465,11 @@ pub(crate) fn select_with_modules(
     s.opening_keys = s.worker_engine && (keyboard || can_focus);
     s.navigation_scroll =
         s.nav_chrome && s.scroll && (s.viewport || has_prop(PropId::NavigationScroll));
-    let command_arrow = |keys: &str| {
-        let keys = keys.to_ascii_lowercase();
-        let modifiers = ["meta+", "cmd+", "command+"];
-        let arrow = keys.contains("arrow")
-            || keys.contains(['\u{f700}', '\u{f701}', '\u{f702}', '\u{f703}']);
-        arrow && modifiers.iter().any(|m| keys.contains(m))
-    };
     s.menu_shortcuts = s.shortcuts
         && ((s.nav_chrome && (selection::header_shortcuts(plan) || s.archive_plan.bar_placement))
             || plan.bindings.iter().any(|b| {
                 b.is_prop(PropId::AccessibilityKeyShortcuts)
-                    && b.direct_text(plan).is_none_or(command_arrow)
+                    && b.direct_text(plan).is_none_or(menus::command_arrow)
             }));
     s.styled_measure = !s.no_std;
     s

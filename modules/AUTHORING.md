@@ -232,10 +232,12 @@ call fails or the user declines.
   `send started = startFaceTracking()` with `mutation started as shape bool`.
   On Android, disable Start until the call finishes. The host rejects a
   second presentation while the first is pending. On iOS and macOS, starts that
-  overlap a permission request share its result.
+  overlap a permission request share its result. Cancelling a pending Swift
+  task withdraws only that call. If the last caller cancels before startup
+  finishes, the provider releases the camera. Call `stopFaceTracking()` when
+  leaving the avatar to stop capture for everyone.
   Starting again during capture returns true. Offer manual controls on
   unsupported devices or after denial.
-  Call `stopFaceTracking()` when leaving the avatar.
   After an interruption or failure, start again from a press.
 - Edit `modules/face-tracking/ios/Provider.swift` on iOS or
   `modules/face-tracking/macos/Provider.swift` on macOS. Give
@@ -254,7 +256,10 @@ call fails or the user declines.
   unwrapped `values` with `withUnsafeBytes(of:)`
   before returning. Use `time` for the frame timestamp in seconds.
   The 256 bytes are 64 little-endian floats. Slots 0–51 are weights in
-  the iOS `FaceReader.locations` order, each from zero to one. Slots 52–55 give the
+  the iOS `FaceReader.locations` order, each from zero to one. ARKit supplies
+  all 52 weights on supported iOS devices. Android maps the 51 matching
+  MediaPipe scores to slots 0–50. Slot 51 (tongue out) stays zero on Android.
+  Slots 52–55 give the
   head rotation in ARKit world space on iOS and relative to the camera on macOS.
   Slots 56–59 and 60–63 give the left and right eye rotations relative to the
   head. Each quaternion is x, y, z, w.
@@ -263,9 +268,12 @@ call fails or the user declines.
   No sample passes through Contract.
 - On macOS, Vision tracks the largest face in the default camera feed.
   Use a camera that delivers an upright picture.
-  The provider estimates brow down (0–1), outer brow up (3–4), blink (8–9),
+  The provider estimates brow down (0–1), inner brow up (2),
+  outer brow up (3–4), blink (8–9),
   wide eyes (20–21), jaw opening (24), pucker (37) and mouth stretch (45–46).
-  For example, use `values[24]` for jaw opening and `values[8]` for left blink.
+  For example, use `values[2]` to raise the inner ends of both brows,
+  `values[24]` for jaw opening and `values[8]` for left blink. The two stretch
+  slots share one mouth width measurement.
   Other weights stay at zero and both eye rotations stay at identity.
   These estimates use landmark proportions and can vary by face and angle.
   The provider requests up to 60 frames a second where the camera allows it
@@ -291,8 +299,12 @@ call fails or the user declines.
   ```
 
   Copy the 64 floats before returning. Jaw opening is at 24. The head turns
-  relative to the camera. Eye rotations stay at identity and tongue weight
-  stays zero. The provider opens the front camera, drops stale frames and
+  relative to the camera. Use slots 56–59 and 60–63 for the left and right
+  eye joints relative to the head. Android estimates these turns from iris
+  positions. A narrow or missing eye returns to identity. Tongue weight
+  stays zero. To update an existing install, copy `AvatarFrames.kt` and
+  `AvatarVideo.kt` from a fresh install into the module’s Android folder.
+  The provider opens the front camera, drops stale frames and
   releases it when the activity stops. Start again from a press on return.
   If your app already owns the camera, [feed the adapter directly](https://github.com/expo/exact/blob/main/modules/examples/face-tracking/README.md#feed-the-renderer).
 - Mount `camera-preview(width="100%", height=160, unavailable=onError)`
@@ -4184,10 +4196,12 @@ Here is a small format to try. The file has the text `DOT`, then the red, green
 and blue of one colour. Put this in `modules/dots/web/image-decoder.mjs`:
 
 ```js
-export async function decode(file) {
+export async function decode(file, box) {
   if (String.fromCharCode(...file.subarray(0, 3)) !== "DOT") return null;
   if (file.length < 6) throw new Error("the dot ends early");
-  const width = 40, height = 30, data = new Uint8Array(width * height * 4);
+  const scale = Math.min(1, Math.max(box.width / 4000, box.height / 3000));
+  const width = Math.round(4000 * scale), height = Math.round(3000 * scale);
+  const data = new Uint8Array(width * height * 4);
   for (let i = 0; i < data.length; i += 4) data.set([...file.subarray(3, 6), 255], i);
   return { width, height, data, natural: { width: 4000, height: 3000 } };
 }
@@ -4206,21 +4220,37 @@ component App:
       text label
 ```
 
-- **What `decode` gets.** The bytes of the file, as a `Uint8Array`. It runs in a
-  worker of its own, one picture at a time. If the address changes during a
-  decode, the page stops the worker and starts a new one when needed.
+- **What `decode` gets.** The bytes of the file, as a `Uint8Array`, and the
+  `width` and `height` of the image's box in device pixels. A side that takes its
+  size from the picture, such as a height that the page does not set, is 2048.
+  `decode` runs in a worker of its own, one picture at a time. If the address
+  changes during a decode that no other image waits for, the page stops the worker
+  and starts a new one when needed.
 - **What it returns.** An `ImageBitmap`, or an object with `width`, `height` and
   `data`: the whole upright picture, four bytes per pixel in RGBA order, straight
   alpha and sRGB colour, top row first. An `ImageData` is such an object. If you
-  reduce the picture, keep the exact aspect ratio and give the original size
-  as `natural` for layout and `load`. For example, 4000 by 3000 can become
-  400 by 300. Omit `natural` to use the decoded size.
+  reduce the picture, keep its aspect ratio, with each side rounded to a whole
+  pixel, and give the original size as `natural` for layout and `load`. For
+  example, 4000 by 3000 can become 400 by 300. Omit `natural` to use the decoded
+  size.
   Return `null` for a format that the decoder does not know.
   Throw an error for a damaged file. The `error` action then runs with `"error"`,
   and the browser console has your message.
 - **When it runs.** After the browser has refused the picture. It never gets a
   JPEG, PNG, GIF, WebP or SVG. The page loads the decoder for the first picture
   that needs it, so other pages do not request it.
+- **Images that share.** Images of the same address share one download and one
+  decoded picture, for the largest box among them. When a box outgrows the pixels
+  and `natural` has more, `decode` runs again with the larger box. The smaller
+  picture stays until the new one is ready, or if that one fails. The app gets one
+  `load`. A decoder can ignore the box and always return the whole picture, but
+  each pixel takes four bytes of memory, so a photo of 12 megapixels takes 48 MB.
+- **Embedded apps.** An app built with [`--embed`](../web/REFERENCE.md) loads the
+  decoder from beside its `index.js`, also on a page in another folder or on
+  another origin. That origin has to send `Access-Control-Allow-Origin` with the
+  app's files. If the page has a `Content-Security-Policy`, allow `blob:` in its
+  `worker-src` for an app from another origin, and in its `img-src` and
+  `connect-src` for any.
 - **More than one decoder.** The page asks the modules in the alphabetical order
   of their names until one returns something other than `null`.
 - **Pictures from another site.** The page's script requests the file again, so

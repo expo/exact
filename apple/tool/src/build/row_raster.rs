@@ -124,8 +124,11 @@ pub(super) fn emit_row_raster_hooks(out: &mut String, hooks: &SwiftHooks) {
         out.when(hooks.middle_ellipsis, " && !cutsMiddle(row.overflow)");
         // It draws no small capitals and tightens no line.
         out.when(hooks.face_options || hooks.numerals, " && row.numeric <= 1");
-        // It also stacks lines without room between them.
-        out.when(hooks.line_room, " && row.line_height >= 0");
+        // The painter only understands ordinary line heights.
+        out.when(
+            hooks.line_room || hooks.font_leading,
+            " && row.line_height >= 0",
+        );
         out.push_str(
             " else { return nil }\n\
              \x20 let align: UInt8 = row.alignment == 1 ? 4 : (row.alignment == 2 ? 1 : (row.alignment == 3 ? 2 : (row.alignment == 4 ? 3 : 0)))\n\

@@ -486,7 +486,7 @@ impl Dialogs {
         if self.names.get(&node) != next.and_then(|e| e.names.as_ref()) {
             return false;
         }
-        if UIKIT_BAR_MENUS
+        if (UIKIT_BAR_MENUS || self.ids.len() != self.targets.len())
             && next
                 .and_then(|e| e.part.as_ref())
                 .and_then(|(p, _)| menus::context_id(p))
@@ -536,7 +536,7 @@ impl Dialogs {
         node: u32,
         entry: &DialogEntry,
     ) -> Option<ContextMenu> {
-        if UIKIT_BAR_MENUS {
+        if UIKIT_BAR_MENUS || self.ids.len() != self.targets.len() {
             let props = &entry.part.as_ref()?.0;
             menus::context_id(props)?;
             let mut menu = scene.row::<ContextMenu>(node)?.0;
@@ -577,25 +577,23 @@ impl Dialogs {
                 .filter(|item| item.node.node == node)
                 .ok_or_else(|| format!("dialog node {node} has no matching published row"))
         };
-        let menus = if HOST_POPOVERS {
-            menus::Menus::default()
-        } else {
-            self.menus(reader, &tables.sides, item_at)?
-        };
-        #[cfg(exact_invokers)]
+        #[cfg(any(exact_invokers, exact_list_selection))]
         use exact_core_plan::native_tables::invocation_scope;
         #[cfg(exact_invokers)]
         let scope = |node| {
             let slot = numbers.id(node);
             slot.map_or_else(Vec::new, |slot| invocation_scope(_core, slot))
         };
-        #[cfg(exact_invokers)]
+        #[cfg(any(exact_invokers, exact_list_selection))]
         let find = {
-            let scopes = std::cell::RefCell::new(BTreeMap::new());
-            move |node, id: &str| {
+            let scopes = core::cell::RefCell::new(BTreeMap::new());
+            move |node, id: &str, local: bool| {
                 let slot = numbers.id(node)?;
                 let (name, nodes) = self.targets.get_key_value(id)?;
                 if nodes.len() == 1 {
+                    if local {
+                        return None;
+                    }
                     let target = *nodes.first()?;
                     return numbers.id(target).map(|_| target);
                 }
@@ -616,13 +614,36 @@ impl Dialogs {
                     matches
                 });
                 let path = invocation_scope(_core, slot);
-                let (_, target) = (0..=path.len()).rev().find_map(|i| named.get(&path[..i]))?;
+                let (_, target) = if local {
+                    if path.is_empty() {
+                        return None;
+                    }
+                    named.get(&path)?
+                } else {
+                    (0..=path.len()).rev().find_map(|i| named.get(&path[..i]))?
+                };
                 Some(*target)
             }
         };
+        // A loop mounts the same declaration more than once. Match its menu
+        // in the list's keyed frame before consulting page-wide names.
+        let list_menu = |_sides: &Sides, _node: u32, _name: &Text| -> Option<u32> {
+            #[cfg(any(exact_invokers, exact_list_selection))]
+            if _sides.roles.get(&u64::from(_node))?.0.role == exact_scene::Role::List as u32 {
+                return _name.with_str(|id| find(_node, id, true));
+            }
+            None
+        };
+        let menus = if HOST_POPOVERS {
+            menus::Menus::default()
+        } else {
+            self.menus(reader, &tables.sides, item_at, |node, name| {
+                list_menu(&tables.sides, node, name)
+            })?
+        };
         #[cfg(exact_invokers)]
         let resolve = |node, name: &Text, popover: bool| {
-            let target = name.with_str(|id| find(node, id))?;
+            let target = name.with_str(|id| find(node, id, false))?;
             let root = self.roots.get(&target)?;
             let valid = (popover && root.popover) || (!popover && root.accepts_modal);
             valid.then_some(target)
@@ -667,7 +688,7 @@ impl Dialogs {
                     let row = scope(node);
                     ids.with_str(|ids| {
                         ids.split_ascii_whitespace()
-                            .filter_map(|id| find(node, id))
+                            .filter_map(|id| find(node, id, false))
                             .filter(|&target| row.starts_with(&scope(target)))
                             .filter_map(read)
                             .collect::<Vec<_>>()
@@ -691,7 +712,14 @@ impl Dialogs {
             let context = if UIKIT_BAR_MENUS {
                 menus.resolve(reader, node, props)?
             } else {
-                self.context_menu(node, props)
+                self.context_menu(node, props).map(|mut menu| {
+                    if let Some(target) =
+                        menus::context_id(props).and_then(|id| list_menu(&tables.sides, node, &id))
+                    {
+                        menu.target = target;
+                    }
+                    menu
+                })
             };
             if let Some(menu) = context {
                 side(&mut tables.sides, menu);

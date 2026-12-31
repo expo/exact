@@ -11128,7 +11128,6 @@ Read the full message for this ID in the compiler output for your program.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
 Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
 Only the Mac, iOS, Android, Linux and Windows hosts draw with the uniform renderer yet. Remove `renderer` from app.json.
-The uniform renderer cannot show an image’s `placeholder` or `fadeDuration`. Remove `renderer` from app.json to use the platform’s image view.
 Use an ordinary iOS window host or remove handoff=true from the route.
 ```
 
@@ -12783,6 +12782,7 @@ the iPhone widget draws a `text` in one style; put the pieces beside each other 
 ### `snapshot-value`
 
 ```text
+`…` cannot use `-exact-tight` or `-exact-loose` on `line-height`. …
 `…`: a snapshot cannot scroll or stick; write static, relative or absolute as literal choices
 `…`: a snapshot cannot scroll; write visible, hidden or clip on both axes
 a tap on the Android notification opens one `link` of `lockScreen`, and this one is inside an `if`, a `match` or a `for`: choose the address in one `link` outside of it, such as `path("order", id)` with string fields of the state
@@ -12816,6 +12816,7 @@ a tap on the Android notification opens the first `link` of `lockScreen`: write 
 `…` cannot scale `font-size` with `-exact-scaled()`. Use `font-size=20` for a fixed size or `font-size="-exact-title2"` for the platform size.
 `…` cannot shorten the middle of a line. Give the part that has to stay, such as a file name, a `text` of its own, or write `text-overflow="ellipsis"`.
 `…` cannot show `progress start=… end=…`. Use `progress value=…` with a fraction from 0 to 1, or target iOS, macOS or Android.
+`…` cannot use `-exact-tight` or `-exact-loose` on `line-height`. …
 `…` on `…`: a terminal entry cannot draw `…`…
 ```
 

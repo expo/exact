@@ -395,6 +395,9 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             self.symbol_variants => [include_str!("../../../image-pipeline/SymbolVariant.swift")]
                 else include_str!("../../../image-pipeline/SymbolVariantStub.swift");
         }
+        if self.font_leading {
+            out.push_str(&font_leading_swift(true));
+        }
         out.when(
             self.font_lines && self.worker_engine && self.typography,
             include_str!("../../../worker/NormalLine.swift"),

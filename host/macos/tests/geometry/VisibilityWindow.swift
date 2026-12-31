@@ -13,6 +13,7 @@ extension ExactMacAppDelegate {
       }
     }
     until { view("settings") != nil }
+    precondition(view("tip")?.isAccessibilityElement() == true)
     let front = view("settings")!
     let frame = front.convert(front.bounds, to: host)
     let neighbour = view("count")!.frame
@@ -34,6 +35,7 @@ extension ExactMacAppDelegate {
     precondition(view("stays")!.isAccessibilityElement())
     precondition(host.performAccessiblePress(id("stays")!))
     until { view("settings")?.isAccessibilityElement() == true }
+    until { view("tip")?.isAccessibilityElement() != true }
     let restored = view("settings")!
     precondition(restored.convert(restored.bounds, to: host) == frame)
   }

@@ -70,6 +70,9 @@ exact-store-file-host = { path = "../store/file-host" }
 exact-store-sqlite = { path = "../store/sqlite" }
 
 [dev-dependencies]
+# A build that contains a painted desktop has this feature too.
+exact-core-engine = { path = "../engine/core-engine", features = ["motion-results"] }
+exact-core-link = { path = "../engine/core-link" }
 rustix = { version = "1", features = ["process"] }
 exact-auth-door = { path = "../auth/door" }
 caltrain-data = { path = "../apps/caltrain/data" }

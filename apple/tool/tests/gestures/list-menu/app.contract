@@ -60,3 +60,20 @@ component App:
         text `Request ${requests}`
         button "Delete" press=remove destructive=true commandfor="confirm" command="close" testId="accept"
         button "Cancel" commandfor="confirm" command="close" testId="cancel"
+      for name in ["Left", "Right"] key=name:
+        Deck(name=name)
+
+component Deck(name: string):
+  state selected: string[] = []
+  state saved = "-"
+  action file(e: ListActionEvent):
+    saved = e.keys.slice(0, 1).join(",")
+  view:
+    column:
+      text `${name} saved ${saved}` testId=`saved-${name}`
+      column id="file-menu" role="menu" popover="auto":
+        button `File ${name}` press=file popovertarget="file-menu" popovertargetaction="hide"
+      list virtualized=true bind=selected contextPopover="file-menu" height=44 estimated-item-height=44:
+        for key in ["A"] key=key:
+          row height=44 testId=name:
+            text `${name} row` testId=`label-${name}`

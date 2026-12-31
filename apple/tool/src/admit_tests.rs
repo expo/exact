@@ -1460,3 +1460,27 @@ fn keyboard_context_needs_an_app_owned_text_editor() {
         );
     }
 }
+
+#[test]
+fn ios_explains_visibility_keyframe_conflicts() {
+    let (dir, plan) = compile_ios_plan(
+        r#"keyframes fadeAway:
+  from visibility="visible"
+  to visibility="hidden"
+component App:
+  view:
+    column:
+      text "x" visibility="visible" animation="fadeAway 600ms both"
+"#,
+    );
+    let refused = admit_ios_plan(&plan, dir.path(), false).unwrap_err();
+    assert!(
+        refused
+            .iter()
+            .any(|r| r.key.as_deref() == Some("value.style.animation")
+                && r.guidance
+                    .as_deref()
+                    .is_some_and(|g| g.contains("Remove") && g.contains("visibility"))),
+        "{refused:?}"
+    );
+}

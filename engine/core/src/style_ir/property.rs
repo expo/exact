@@ -411,6 +411,8 @@ impl StylePropId {
                     && (0.0..=1.0).contains(&f32::from_bits(bits))
             ),
             Self::LINE_HEIGHT => match v {
+                #[cfg(exact_font_leading)]
+                Keyword(0..=1) => true,
                 // Less than zero is the complement of the room between lines.
                 Length(_) => true,
                 Factor(bits) | Rem(bits) => {

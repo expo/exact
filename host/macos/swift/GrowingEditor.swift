@@ -57,12 +57,14 @@ class MacGrowingArea: MacGrowingBase {
     let authored = style.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }
     // The fonts of formatted text can have lines of different heights.
     let own = formatting == nil ? (authoredStyle?.font).flatMap { normalLine($0) } : nil
-    let line = fixedLine(authored) == nil && (grows || authored == nil) ? own : nil
-    let height = fixedLine(authored) ?? line?.height ?? 0
+    let leading = authoredStyle.flatMap { macLeading(authored, $0.font) }
+    let fixed = leading?.line ?? fixedLine(authored)
+    let line = fixed == nil && (grows || authored == nil) ? own : nil
+    let height = fixed ?? line?.height ?? 0
     editorFallback(textLayoutManager, grows && line != nil)
     omitsLineGap(self, own != nil && height > 0)
     let paragraph = NSMutableParagraphStyle()
-    paragraph.lineSpacing = lineRoom(authored)
+    paragraph.lineSpacing = leading?.spacing ?? lineRoom(authored)
     paragraph.minimumLineHeight = height
     // A Markdown heading can be taller than a body line.
     if formatting == nil { paragraph.maximumLineHeight = height }

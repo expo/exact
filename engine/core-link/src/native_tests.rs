@@ -1028,6 +1028,28 @@ fn only_a_declared_language_or_a_replaceable_plan_selects_text_language() {
 }
 
 #[test]
+fn only_automatic_hyphens_or_a_replaceable_plan_select_divided_words() {
+    use exact_plan::code_links::HYPHENS;
+    for (style, divides) in [
+        ("", false),
+        (r#"hyphens="none""#, false),
+        (r#"hyphens="auto""#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    text \"Wednesday\" {style}\n"
+        ))
+        .unwrap();
+        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
+        assert_eq!(links.contains(HYPHENS), divides);
+        // AppKit's own drawing divides no word.
+        let links_of_mac = emit_appkit(&plan, false, false, true, false).unwrap();
+        assert!(!links_of_mac.contains(HYPHENS));
+        enable_plan_updates(&mut links);
+        assert_eq!(links.matches(HYPHENS).count(), 1);
+    }
+}
+
+#[test]
 fn only_a_shrinking_text_or_a_replaceable_plan_selects_text_fit() {
     use exact_plan::code_links::TEXT_FIT;
     for (style, measures, shrinks) in [
