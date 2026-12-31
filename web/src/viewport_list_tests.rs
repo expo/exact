@@ -155,7 +155,7 @@ class Set extends globalThis.Set {
                 "new Set()",
                 "new Set(rows.map(r=>r.key))",
             ),
-            ("wrong survivors", "viewportFlatten(item.children)", "[]"),
+            ("wrong survivors", "rowLeaves(item.children)", "[]"),
         ],
     );
 }
@@ -475,4 +475,17 @@ component App:
     plan.facts.binding_graph.set(true);
     plan.facts.flat_view.set(true);
     assert!(!enabled(&plan));
+}
+
+#[test]
+fn nested_adoption_collects_present_rows_in_one_array() {
+    let check = r#"
+const a={key:"a"},b={key:"b"},group=children=>({group:true,children});
+const rows=[a,,group([group([]),group([,b,a])])];
+const out=[];
+if(rowLeaves(rows,out)!==out)throw Error("replaced output");
+if(out.length!==3||out[0]!==a||out[1]!==b||out[2]!==a)throw Error("wrong order");
+if(rowLeaves([]).length)throw Error("shared output");
+"#;
+    check_script(&format!("{RUNTIME}{check}"), "");
 }
