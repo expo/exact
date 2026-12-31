@@ -1,0 +1,10 @@
+component App:
+  state top = 50
+  action down:
+    top = 430
+  view:
+    column:
+      button "Down" press=down testId="down"
+      scroll width=200 height=100 overflow-x="auto" scrollLeft=30 scrollTop=top scroll-behavior="smooth" testId="pane" -exact-scroll-content-inset="10px 15px 20px 5px":
+        column width=500 height=600 flex-shrink=0:
+          text "Today"

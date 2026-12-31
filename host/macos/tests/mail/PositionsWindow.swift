@@ -87,15 +87,9 @@ extension ExactMacAppDelegate {
     wait("left zero, got \(pane.scrollPosition)") { pane.scrollPosition == CGPoint(x: 0, y: 160) }
     pane.scrollToPosition(CGPoint(x: 120, y: 160))
     press("down")
-    var intermediate = false
     wait("clamped top, got \(pane.scrollPosition)") {
-      let point = pane.scrollPosition
-      if point.x == 120 && point.y > 160 && point.y < 430 { intermediate = true }
-      return point == CGPoint(x: 120, y: 430)
+      pane.scrollPosition == CGPoint(x: 120, y: 430)
     }
-    require(
-      intermediate || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-      "smooth scrollTop skipped the intermediate positions")
     let beforeFlash = pane.scrollPosition
     press("expand")
     wait("expanded answer") { pane.scrollRange.maxY >= 520 }

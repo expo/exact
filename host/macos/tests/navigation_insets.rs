@@ -80,9 +80,11 @@ fn authored_scroll_positions_select_the_writer_on_both_owners() {
         let (_, links) = emit_links(&selected);
         assert!(links.contains("scroll.flashScrollers()"));
         assert!(links.contains("revision.scroll_positions"));
-        assert!(links.contains("func alignRevealStart"));
         assert!(links.contains("NSMapTable<SceneScrollView, Write>"));
     }
+    let smooth = contract::compile(include_str!("mail/smooth.contract")).unwrap();
+    let selected = select_for_plan(&smooth, &MacosAppConfig::defaults_for("smooth"), true);
+    assert!(emit_links(&selected).1.contains("extension MacLineWheel"));
     for axis in ["scrollLeft", "scrollTop"] {
         let plan = contract::compile(&format!(
             "component App\n  view\n    scroll height=120 {axis}=0\n      text \"Row\"\n"
@@ -91,7 +93,7 @@ fn authored_scroll_positions_select_the_writer_on_both_owners() {
         let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("zero"), true);
         let (_, links) = emit_links(&selected);
         assert!(!links.contains("scroll.flashScrollers()"));
-        assert!(!links.contains("func alignRevealStart"));
+        assert!(!links.contains("extension MacLineWheel"));
         assert!(selected.native_hints && selected.scroll_positions, "{axis}");
     }
     let chart = r#"component App

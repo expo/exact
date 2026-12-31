@@ -3290,7 +3290,9 @@ Apply changed `scrollLeft` and `scrollTop` axes after the document and its
 insets settle, before commands such as `scrollIntoView` (LLP 1172.023.000).
 On a `scroll` with literal `scroll-behavior="smooth"`, animate changes from
 the current clip origin unless Reduce Motion is on. Opening positions are
-immediate. In `authored_positions_on_main` and `authored_positions_on_worker`,
+immediate. Use the wheel curve without starting a user gesture. Drive
+it from the display link in a visible window and a run-loop timer in
+an occluded window, where AppKit delivers no frames. In `smooth_position_writes`,
 observe an intermediate top between 160 and 430 with the horizontal offset
 still at 120.
 A live gesture keeps the clip until settlement. A newly mounted, visible

@@ -204,6 +204,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       if oldValue != isLiveScrolling, let session = host?.session {
         setAppScrollActive(session, isLiveScrolling)
       }
+      if isLiveScrolling && !oldValue { lineWheel?.stop() }
       rowImages?.active = isLiveScrolling
       if !isLiveScrolling {
         settleDocument()
