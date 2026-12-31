@@ -552,7 +552,7 @@ fn file_picker_links_only_its_own_listeners_or_reload() {
             own.config.select_controls(&hooks);
             let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
             let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
-            let photos = reload || listener.contains(r#"? "image/*""#);
+            let photos = reload || listener.contains(r#""image/*""#);
             let folders = reload || listener.contains("webkitdirectory");
             for (flag, source, expected) in [
                 ("exact_file_photos", "FilePhotos.swift", photos),
@@ -1151,7 +1151,7 @@ fn stream_delivery_flags_follow_the_live_stream_kind() {
 }
 
 #[test]
-fn rust_queries_keep_the_clipboard_entry_of_the_captured_archive() {
+fn rust_queries_keep_the_features_of_the_captured_archive() {
     for (piece, package) in [
         ("session", "exact-apple-session"),
         ("inputs", "exact-apple-inputs"),
@@ -1161,6 +1161,22 @@ fn rust_queries_keep_the_clipboard_entry_of_the_captured_archive() {
         let mut core =
             Selected::of(&BuildAction::LinkOwn(Own::Core)).ios_plan(false, target, false);
         core.clipboard_writer = true;
+        // The worker is in the other two, and draws ahead with the uniform renderer.
+        let has_worker = piece != "session";
+        core.worker_haptics = has_worker;
+        core.uniform = true;
+        let features = |core: &CoreArchivePlan| {
+            let args = core_archive_recipe("rust-core", core, Some("links.rs")).unwrap();
+            let at = args.iter().position(|arg| arg == "--features").unwrap();
+            args[at + 1]
+                .split(',')
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let own = features(&core);
+        for name in ["worker-haptics", "uniform"] {
+            assert_eq!(own.iter().any(|it| it == name), has_worker, "{own:?}");
+        }
         core.queries = Some(Box::new(queries::Selection {
             sdk: "sdk".into(),
             data: "data".into(),
@@ -1172,11 +1188,17 @@ fn rust_queries_keep_the_clipboard_entry_of_the_captured_archive() {
             supply: exact_engine_carrier::Supply::Sdk,
             grants: String::new(),
         }));
-        let args = core_archive_recipe("rust-core", &core, Some("links.rs")).unwrap();
-        assert!(
-            args.contains(&format!("{package}/clipboard-writer")),
-            "{args:?}"
-        );
+        let with_queries = features(&core);
+        for (name, is_in) in [
+            ("clipboard-writer", true),
+            ("worker-haptics", has_worker),
+            ("uniform", has_worker),
+        ] {
+            let name = format!("{package}/{name}");
+            assert_eq!(with_queries.contains(&name), is_in, "{with_queries:?}");
+        }
+        core.uniform = false;
+        assert!(!features(&core).contains(&format!("{package}/uniform")));
     }
 }
 

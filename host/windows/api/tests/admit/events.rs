@@ -107,3 +107,30 @@ fn a_card_can_stop_a_swipe() {
         admit(&page, &App::default()).unwrap();
     }
 }
+
+#[test]
+fn a_scroller_tells_where_it_is_and_where_it_rests() {
+    for (extra, runner) in RUNNERS {
+        for element in ["scroll", "list virtualized=true estimated-item-height=80"] {
+            let page = plan(&format!(
+                r#"component App:
+  state at = 0
+  state card = ""
+  action moved(x: number, y: number, e: ScrollEvent):
+    at = y
+  action settled(e: SnapEvent):
+    card = e.snapTargetBlock?.id ?? ""
+  action ended:
+    at = round(at)
+  view:
+    column:
+      {element} height=80 scroll-snap-type="y mandatory" scroll=moved scrollsnapchange=settled scrollend=ended:
+        for n in [1, 2] key=n:
+          view id="card" height=80 scroll-snap-align="start"
+      {extra}
+"#
+            ));
+            assert_eq!(admit(&page, &App::default()).unwrap(), runner, "{element}");
+        }
+    }
+}

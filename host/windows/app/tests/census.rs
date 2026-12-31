@@ -103,6 +103,16 @@ fn the_command_line_takes_one_known_request() {
     assert_eq!(ask(&["--dev", "a b"]), Ok((Request::Dev, named("a b"))));
     assert_eq!(ask(&["--verify", "x"]), Ok((Request::Verify, named("x"))));
     assert!(ask(&["--protocol", "x"]).is_err());
+    for arg in ["--exact-toast", "--unregister-toasts", "--toast-manifest"] {
+        assert_eq!(ask(&[arg]).is_ok(), cfg!(feature = "toast-activation"));
+        assert!(ask(&[arg, "x"]).is_err());
+    }
+    #[cfg(feature = "toast-activation")]
+    assert_eq!(
+        ask(&["--exact-toast", "-Embedding"]),
+        Ok((Request::Toast, None))
+    );
+    assert!(ask(&["--exact-toast", "-Embedding", "x"]).is_err());
     assert_eq!(
         ask(&["--exact-login"]).is_ok(),
         cfg!(feature = "login-item")
