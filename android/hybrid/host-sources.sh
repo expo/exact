@@ -28,8 +28,19 @@ for f in "$host_dir"/*.kt; do
             ;;
         LibraryHttpStub.kt)
             if [ "$has_library_http" = 1 ]; then
-                set -- "$@" "$host_dir/appcode/LibraryHttpEngine.kt"
+                set -- "$@" "$host_dir/appcode/LibraryHttpUrlPool.kt" "$host_dir/appcode/LibraryHttpEngine.kt"
+                if [ "${app_code_transfers:-0}" = 1 ]; then
+                    set -- "$@" "$host_dir/appcode/LibraryTransferService.kt"
+                else
+                    set -- "$@" "$host_dir/appcode/LibraryTransfersUnused.kt"
+                fi
                 f="$host_dir/appcode/LibraryHttp.kt"
+            fi
+            ;;
+        LibrarySocketsStub.kt)
+            if [ "${has_library_sockets:-0}" = 1 ]; then
+                set -- "$@" "$host_dir/appcode/LibrarySocketsCodec.kt"
+                f="$host_dir/appcode/LibrarySockets.kt"
             fi
             ;;
         LibraryServicesStub.kt)

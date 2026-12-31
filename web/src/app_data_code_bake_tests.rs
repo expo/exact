@@ -82,9 +82,14 @@ impl HttpApp {
 }
 "#;
     let http_app = temp.path().join("http-build");
+    let http_manifest = json!({
+        "app": { "id": "dev.exact.http.build", "name": "HttpBuild" },
+        "grants": ["net.fetch http://127.0.0.1:9"]
+    })
+    .to_string();
     write_app(
         &http_app,
-        SIMPLE_MANIFEST,
+        &http_manifest,
         build_contract,
         Some(http_rs),
         None,

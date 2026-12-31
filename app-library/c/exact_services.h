@@ -379,8 +379,9 @@ static inline int exact_svc_handle_event_(
                 hit->on_drop(hit->userdata);
             }
             free(hit);
+            return 1;
         }
-        return 1;
+        return 2;
     }
     if (kind == EXACT_LIFE && fields == 3u) {
         double lkf = 0.0, tidf = 0.0;
@@ -416,8 +417,9 @@ static inline int exact_svc_handle_event_(
                 if (hit->on_reply) hit->on_reply(c, &rep, hit->userdata);
             } else if (hit->on_drop) hit->on_drop(hit->userdata);
             free(hit);
+            return 1;
         }
-        return 1;
+        return 2;
     }
     if ((kind == EXACT_SECRET_RESULT || kind == EXACT_FILE_RESULT) && fields == 7u) {
         double reqf = 0.0, placef = 0.0;
@@ -460,8 +462,9 @@ static inline int exact_svc_handle_event_(
                 if (hit->on_reply) hit->on_reply(c, &rep, hit->userdata);
             } else if (hit->on_drop) hit->on_drop(hit->userdata);
             free(hit);
+            return 1;
         }
-        return 1;
+        return 2;
     }
     if (kind == EXACT_BG_RESULT && fields == 6u) {
         double reqf = 0.0;
@@ -485,8 +488,9 @@ static inline int exact_svc_handle_event_(
                 if (hit->on_reply) hit->on_reply(c, &rep, hit->userdata);
             } else if (hit->on_drop) hit->on_drop(hit->userdata);
             free(hit);
+            return 1;
         }
-        return 1;
+        return 2;
     }
     return 0;
 }

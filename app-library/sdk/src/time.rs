@@ -1,7 +1,7 @@
 //! Timers, wall clock, and monotonic `Instant` following the host or `exact test` clock
 //! (LLP 1279 step 5).
 
-use crate::{Error, runtime};
+use crate::{runtime, Error};
 use std::fmt;
 use std::future::Future;
 use std::ops::{Add, Sub};
