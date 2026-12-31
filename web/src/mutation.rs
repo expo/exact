@@ -792,7 +792,10 @@ pub(crate) fn script(
         census.split_regions && !cold,
         transport.after_history,
     )?;
-    if (f.binding_graph.get() || f.replies.atoms || delivery && transport.keyed)
+    if (f.binding_graph.get()
+        || f.replies.atoms
+        || f.worlds.reads_records()
+        || delivery && transport.keyed)
         && (!delivery || plan.resource_pages.is_empty())
     {
         if flat && f.binding_graph.get() {
@@ -1013,6 +1016,7 @@ pub(crate) fn script(
         let held = plan.facts.leaving.get();
         crate::leaving::wire(&mut dom, &row_hooks, lists, compares, held)?;
     }
+    crate::leaving::preserve_moves(cap_plan, &mut dom);
     if patch_guard {
         dom = events::guard_patch(&dom)?;
     }
