@@ -4292,6 +4292,10 @@ component App:
         image shot.src alt="Blue dot" width=40 height=30
 ```
 
+An `Image` reply can have up to 16 MiB. If the browser cannot read it, the
+module limit is 8 MiB. Exceeding either limit gives the failure code `refused`.
+The source timeout also covers the call to learn the dimensions.
+
 If the browser cannot read the reply, the resource asks `decode` for a 1 by 1
 box to learn the original dimensions. Return a small picture with `natural`.
 If all decoders decline or one throws, the resource fails. Otherwise the example

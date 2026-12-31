@@ -66,7 +66,7 @@ async function download(address,signal){
   for(let part;body&&!(part=await body.read()).done;){
     if((size+=part.value.length)>8388608){
       body.cancel();
-      throw Error('the file is larger than 8 MiB');
+      throw Object.assign(Error('the file is larger than 8 MiB'),{kind:'Refused'});
     }
     parts.push(part.value);
   }
@@ -216,6 +216,8 @@ function reset(image){
   if(!jobs.has(image))return;
   leave(image);
   if(!image.srcset)return;
+  // Clearing srcset would otherwise fetch the original again on the detached element.
+  if(!root.contains(image))image.removeAttribute('src');
   image.removeAttribute('sizes');
   // Chromium would give the next picture the density of this one if no `1x` came between them.
   if(image.getAttribute('src'))image.srcset=image.src+' 1x';

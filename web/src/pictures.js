@@ -9,11 +9,13 @@ function dropPictures(){
 /*decoder{*/async /*}else{*//*}decoder*/function settlePicture(capability,reply){
   /*decoder{*/if(reply.picture&&reply.kind&&r._pictureSize){
     const signal=book.get(capability)?.controller?.signal;
-    if(signal&&!signal.aborted){
+    if(signal){
       try{
+        signal.throwIfAborted();
         const src=reply.picture,{width,height}=await r._pictureSize(src,signal);
         reply={status:reply.status,picture:src,body:JSON.stringify({src,width,height})};
       }catch(error){
+        if(signal.aborted||error?.kind==='Refused')reply.kind='Refused';
         reply.message=String(error?.message??error);
       }
     }
