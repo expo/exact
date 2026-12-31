@@ -237,12 +237,12 @@ private struct Departure {
   let basis: KeyframeBasis
   let returning: [ReturnTime]
   let finish: (Bool) -> Void
-  var displayed: (opacity: Float, transform: CATransform3D)?
+  var displayed: (opacity: Float, transform: CATransform3D, background: CGColor?)?
 
   @MainActor func interrupt(on session: SessionView) -> Departure {
     var copy = self
     if let shown = session.exitPresentation(layer) {
-      copy.displayed = (shown.opacity, shown.transform)
+      copy.displayed = (shown.opacity, shown.transform, shown.backgroundColor)
     }
     remove(finished: false)
     return copy
@@ -326,25 +326,27 @@ private struct Departure {
     active.removeValue(forKey: exit.key)
     mounted[id] = exit.interrupt(on: session)
     let layer = exit.layer
-    exit.picture?.removeFromSuperlayer()
-    layer.contents = nil
-    layer.actions = nil
-    layer.transform = CATransform3DIdentity
-    layer.opacity = 1
-    layer.backgroundColor = nil
-    layer.cornerRadius = 0
-    layer.masksToBounds = false
-    layer.zPosition = 0
-    layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
-    layer.cornerCurve = .circular
-    layer.maskedCorners = [
-      .layerMinXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner,
-    ]
-    if let view = exit.carrier {
-      view.accessibilityElementsHidden = false
-      view.isAccessibilityElement = view is UILabel
-      view.isUserInteractionEnabled = !(view is UILabel)
-      layer.contentsScale = session.traitCollection.displayScale
+    withoutMotionActions {
+      exit.picture?.removeFromSuperlayer()
+      layer.contents = nil
+      layer.actions = nil
+      layer.transform = CATransform3DIdentity
+      layer.opacity = 1
+      layer.backgroundColor = nil
+      layer.cornerRadius = 0
+      layer.masksToBounds = false
+      layer.zPosition = 0
+      layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+      layer.cornerCurve = .circular
+      layer.maskedCorners = [
+        .layerMinXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMinYCorner, .layerMaxXMaxYCorner,
+      ]
+      if let view = exit.carrier {
+        view.accessibilityElementsHidden = false
+        view.isAccessibilityElement = view is UILabel
+        view.isUserInteractionEnabled = !(view is UILabel)
+        layer.contentsScale = session.traitCollection.displayScale
+      }
     }
     return layer
   }
@@ -387,9 +389,18 @@ private struct Departure {
   MotionHost.attached(to: session)?.exits.claim(session, id, nil)
 }
 
-// The last exit to write a channel owns its return. Put a sampled first stop on a
-// forward entrance, or let the existing player supply the new resting value at 100%.
 extension Departure {
+  private func packedBackground(_ color: CGColor) -> UInt32? {
+    var r: CGFloat = 0
+    var g: CGFloat = 0
+    var b: CGFloat = 0
+    var a: CGFloat = 0
+    guard UIColor(cgColor: color).getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
+    return [r, g, b, a].reduce(0) { ($0 << 8) | UInt32((min(1, max(0, $1)) * 255).rounded()) }
+  }
+
+  // The last exit to write a channel owns its return. Put a sampled first stop on a
+  // forward entrance, or let the existing player supply the new resting value at 100%.
   @MainActor func resuming(
     _ entries: [MotionAnimSpec], at elapsed: Double, host: MotionHost
   ) -> [MotionAnimSpec] {
@@ -409,6 +420,11 @@ extension Departure {
         spec, atProgress: progress, before: spec.beforeFlag(at: local), basis: basis)
       if let displayed {
         pose.opacity = displayed.opacity
+        if pose.background != nil, let color = displayed.background,
+          let rgba = packedBackground(color)
+        {
+          pose.background = (rgba, rgba)
+        }
         let matrix = displayed.transform
         var shown = basis.transform
         shown.adoptShown(matrix)
@@ -433,18 +449,25 @@ extension Departure {
       guard channels != 0 else { continue }
       let held = spec.fillsBefore && spec.stops.first?.offset == 0
       let played = elapsed - (held ? min(0, delay) : delay)
-      let previous = returning.first { $0.channels & channels != 0 }
-      let remaining = max(0, (previous?.end ?? started) - started)
-      let duration = min(Double(spec.durationMs), (remaining + max(0, played)) * 1000)
-      guard duration > 0 else { continue }
       let first = spec.stops.first
       let easing = first?.offset == 0 ? first?.easing ?? spec.easing : spec.easing
-      var track = MotionAnimSpec(
-        name: "", durationMs: Float(duration), delayMs: 0, iterations: 1, infinite: false,
-        paused: false, direction: 0, fillMode: 0, easing: easing, transforms: [], transformStops: 0,
-        stops: [])
-      track.start(at: pose, channels: channels)
-      result.append(track)
+      func resume(_ mask: UInt8, remaining: Double) {
+        let duration = min(Double(spec.durationMs), (remaining + max(0, played)) * 1000)
+        guard mask != 0, duration > 0 else { return }
+        var track = MotionAnimSpec(
+          name: "", durationMs: Float(duration), delayMs: 0, iterations: 1, infinite: false,
+          paused: false, direction: 0, fillMode: 0, easing: easing, transforms: [],
+          transformStops: 0,
+          stops: [])
+        track.start(at: pose, channels: mask)
+        result.append(track)
+      }
+      // A new exit can combine properties that were returning at different speeds.
+      for previous in returning where previous.end > started {
+        resume(channels & previous.channels, remaining: previous.end - started)
+        channels &= ~previous.channels
+      }
+      resume(channels, remaining: 0)
     }
     return result
   }
@@ -452,19 +475,34 @@ extension Departure {
 
 extension MotionAnimSpec {
   fileprivate mutating func start(at pose: MotionPose, channels: UInt8) {
-    let old = stops.first?.offset == 0 ? stops.removeFirst() : nil
-    let opacity = channels & MotionWire.propOpacity != 0 ? pose.opacity : old?.opacity
-    let move =
-      channels & MotionWire.propTranslate != 0
-      ? pose.translate.map { (Float($0.0.x), Float($0.0.y), Float(0), Float(0)) } : old?.translate
-    let scale =
-      channels & MotionWire.propScale != 0
-      ? pose.scale.map { SIMD2(Float($0.x), Float($0.y)) } : old?.scale
-    let turn = channels & MotionWire.propRotate != 0 ? pose.rotateDeg.map(Float.init) : old?.rotate
-    let color = channels & MotionWire.propBackground != 0 ? pose.background : old?.background
-    stops.insert(
-      MotionStopSpec(
-        offset: 0, easing: old?.easing, opacity: opacity, translate: move, scale: scale,
-        rotate: turn, background: color), at: 0)
+    if delayMs > 0 && !fillsBefore {
+      self = MotionAnimSpec(
+        name: name, durationMs: durationMs, delayMs: delayMs, iterations: iterations,
+        infinite: infinite, paused: paused, direction: direction, fillMode: fillsAfter ? 3 : 2,
+        easing: easing, transforms: transforms, transformStops: transformStops, stops: stops)
+    }
+    // The last declaration of each property at 0% supplies its easing. Keep
+    // other properties intact and supply any missing start values at the first stop.
+    let count = stops.prefix { $0.offset == 0 }.count
+    var pending = channels
+    for i in (0..<max(1, count)).reversed() {
+      let old = count == 0 ? nil : stops[i]
+      func start<T>(_ channel: UInt8, _ original: T?, _ shown: T?) -> T? {
+        guard channels & channel != 0 else { return original }
+        guard pending & channel != 0, i == 0 || original != nil else { return nil }
+        pending &= ~channel
+        return shown
+      }
+      let move = pose.translate.map { (Float($0.0.x), Float($0.0.y), Float(0), Float(0)) }
+      let scale = pose.scale.map { SIMD2(Float($0.x), Float($0.y)) }
+      let stop = MotionStopSpec(
+        offset: 0, easing: old?.easing,
+        opacity: start(MotionWire.propOpacity, old?.opacity, pose.opacity),
+        translate: start(MotionWire.propTranslate, old?.translate, move),
+        scale: start(MotionWire.propScale, old?.scale, scale),
+        rotate: start(MotionWire.propRotate, old?.rotate, pose.rotateDeg.map(Float.init)),
+        background: start(MotionWire.propBackground, old?.background, pose.background))
+      if count == 0 { stops.insert(stop, at: 0) } else { stops[i] = stop }
+    }
   }
 }

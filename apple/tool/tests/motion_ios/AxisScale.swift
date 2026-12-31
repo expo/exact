@@ -166,7 +166,7 @@ func checkAxisScale(
   }
 }
 @MainActor
-func motionSampler() -> (CALayer, Double) -> CALayer {
+func motionRenderer() -> CARenderer {
   // A process without a window has presentation layers only under a renderer.
   let target = MTLTextureDescriptor.texture2DDescriptor(
     pixelFormat: .bgra8Unorm, width: 1, height: 1, mipmapped: false)
@@ -174,7 +174,12 @@ func motionSampler() -> (CALayer, Double) -> CALayer {
   guard let texture = MTLCreateSystemDefaultDevice()?.makeTexture(descriptor: target) else {
     fatalError("no Metal device to sample animations with")
   }
-  let renderer = CARenderer(mtlTexture: texture)
+  return CARenderer(mtlTexture: texture)
+}
+
+@MainActor
+func motionSampler() -> (CALayer, Double) -> CALayer {
+  let renderer = motionRenderer()
   return { layer, seconds in
     let root = CALayer()
     root.speed = 0

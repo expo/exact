@@ -1012,7 +1012,7 @@ For a fade on macOS, leave opacity out of the entrance. An entrance that sets op
 
 On iOS and macOS, if you hide Tooltip again while it fades back in, the next return includes the time left on the interrupted fade, up to two seconds in this example.
 
-On iOS and the web, you can set a separate entrance duration. The same `if` brings the hint back. If it had faded to half opacity, it starts there and takes 300 ms to reach full opacity. A row that returns with the same key works the same way.
+On iOS and the web, you can set a separate entrance duration. The same `if` brings the hint back. If it had faded to half opacity, it starts there and takes 300 ms to reach full opacity. A row that returns with the same key works the same way. On iOS, try `animation="appear 300ms linear 100ms"`. The returning hint holds its opacity for the 100 ms delay, then fades in over 300 ms.
 
 ```contract
 keyframes appear:

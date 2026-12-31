@@ -230,6 +230,7 @@ func checkReturningExit(_ session: SessionView, _ snap: Snapshot, _ wires: [Stri
       layer = view.layer
     } else {
       layer = returningLayer(session, id) ?? CALayer()
+      suppressLayerActions(layer)
       layer.frame = frame
       parent.layer.addSublayer(layer)
       session.layers[id] = layer
@@ -317,16 +318,80 @@ func checkReturningExit(_ session: SessionView, _ snap: Snapshot, _ wires: [Stri
   checkPose(entered, after: 0.15, fraction: 0.325, opacity: 0.8)
   clear(701)
   clear(702)
-  for type: UIView.Type? in [UIView.self, nil] {
-    _ = mount(703, wires[0], as: type)
+  let renderer = motionRenderer()
+  renderer.layer = session.window!.layer
+  // Detaching the renderer drops the live tracks at the next transaction flush.
+  defer { renderer.layer = nil }
+  parent.layer.speed = 0
+  for type: UIView.Type? in [UILabel.self, UIView.self, nil] {
+    let source = mount(703, wires[0], as: type)
+    withoutMotionActions {
+      source.opacity = 0.75
+      source.backgroundColor = UIColor.orange.cgColor
+      source.cornerRadius = 8
+      source.zPosition = 3
+      source.anchorPoint = .zero
+    }
     let box = leave(703)
+    CATransaction.flush()
+    check(box.presentation() != nil, "the exit must have been presented before reclaiming it")
     session.exitTime += 0.8
     let returned = mount(703, wires[0], as: type)
     check(
       box === returned && box.contents == nil, "the box must reuse its layer without the picture")
-    checkPose(returned, after: 0.4, fraction: 0.2, opacity: 0.8)
+    let implicit = (returned.animationKeys() ?? []).filter { !$0.hasPrefix("exact.") }
+    check(implicit.isEmpty, "implicit animations on the returned box \(implicit)")
+    checkPose(returned, after: 0.4, fraction: 0.2, opacity: 0.725)
     clear(703)
   }
+
+  // The first entrance has a delay and only a final stop. The second declares 0% twice.
+  for index in [3, 4] {
+    _ = mount(704, wires[0])
+    _ = leave(704)
+    session.exitTime += 0.8
+    let hint = mount(704, wires[index])
+    // The sampler's zero is the start of the active interval.
+    if index == 3 {
+      let held = sample(hint, -0.05).opacity
+      check(abs(held - 0.6) < 0.01, "delayed entrance jumped to \(held)")
+    }
+    let midway = sample(hint, 0.15).opacity
+    check(abs(midway - 0.8) < 0.01, "entrance restarted at its authored opacity, got \(midway)")
+    clear(704)
+  }
+
+  _ = mount(705, wires[5])
+  let tint = leave(705)
+  session.exitTime += 0.8
+  // The presented frame predates the sample on the session clock.
+  let shown = sample(tint, 0.6)
+  session.exitPresentation = { _ in shown }
+  let colored = mount(705, wires[5])
+  session.exitPresentation = { _ in nil }
+  let before = shown.backgroundColor!.components!
+  let after = sample(colored, 0).backgroundColor!.components!
+  check(
+    zip(before, after).allSatisfy { abs($0 - $1) < 0.005 },
+    "color jumped from \(before) to \(after)")
+  clear(705)
+
+  // A 2 s fade and 500 ms slide return separately. The next exit combines them.
+  _ = mount(706, wires[6])
+  _ = leave(706)
+  session.exitTime += 0.8
+  _ = mount(706, wires[0])
+  session.exitTime += 0.2
+  session.exitPresentation = { sample($0, 0.2) }
+  _ = leave(706)
+  session.exitPresentation = { _ in nil }
+  session.exitTime += 0.2
+  let combined = mount(706, wires[0])
+  // After 200 ms back and 200 ms out, the slide still takes 500 ms and the fade 800 ms.
+  let halfway = sample(combined, 0.4)
+  check(abs(halfway.opacity - 0.815) < 0.01, "lost the longer fade, got \(halfway.opacity)")
+  check(abs(halfway.transform.m41 - 12.8) < 0.01, "lost the shorter slide")
+  clear(706)
   session.exitPresentation = { $0.presentation() }
   parent.removeFromSuperview()
 }

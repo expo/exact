@@ -1,5 +1,7 @@
 #[path = "axis_scale.rs"]
 mod axis_scale;
+#[path = "exit_return.rs"]
+mod exit_return;
 #[path = "../appearance/gesture.rs"]
 mod gesture;
 #[path = "gesture_motion.rs"]
@@ -486,26 +488,7 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
     let held_translation_checks = held_translation::checks();
     let round3_checks = round3::swift_checks();
     let shadow_checks = include_str!("KeyframeShadows.swift");
-    let returning = |key: u8, enter: bool| {
-        let mut slide = anim_op("leave", 2000., 0., 1., 0, 3, false, 1., 0.);
-        slide.stops.remove(0);
-        slide.stops[0].translate = Some([100., 0., 0., 0.]);
-        slide.stops[0].scale = Some([0.5, 0.5]);
-        slide.stops[0].rotate = Some(30.);
-        let appear = anim_op("appear", 300., 0., 1., 0, 3, false, 0., 1.);
-        exact_scene::motion::encode_base64_addressed(
-            if enter {
-                std::slice::from_ref(&appear)
-            } else {
-                &[]
-            },
-            &[slide],
-            None,
-            Some(&[0, key]),
-        )
-        .unwrap()
-    };
-    let turns = [returning(1, false), returning(2, false), returning(2, true)];
+    let turns = exit_return::wires();
     let exit_checks = include_str!("ExitSnapshots.swift");
     let route_motion = include_str!("../../../motion/RouteMotion.swift");
     let mock_scene = include_str!("MockScene.swift");
