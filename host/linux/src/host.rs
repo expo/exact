@@ -110,8 +110,6 @@ pub use window::turn;
 #[cfg(any(feature = "desktop", feature = "frames"))]
 pub(crate) use window::WindowFacts;
 
-#[cfg(feature = "slider")]
-pub use calls::SliderValue;
 #[cfg(feature = "pointer-events")]
 pub use mouse::{Button, DRAG};
 #[cfg(feature = "slider")]
