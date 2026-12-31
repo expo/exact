@@ -69,7 +69,7 @@ struct MacWindowFade {
       return
     }
     window.toggleFullScreen(nil)
-  case 134:
+  case 135:
     requestMacRelaunch(host)
   case 99:
     if answerMacClose(host, arg == 0) { return }
