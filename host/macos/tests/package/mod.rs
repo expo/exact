@@ -934,7 +934,7 @@ component Notebook:
     write added = notes.add(Note(title="First note"))
   view:
     column:
-      button "Save" press=save aria-keyshortcuts="Meta+S" testId="save"
+      button "Save" press=save aria-keyshortcuts="Meta+S" testId=(pressed ? "pressed" : "save")
       if !pending(notes):
         text "Ready" testId="ready"
       if failed(added):

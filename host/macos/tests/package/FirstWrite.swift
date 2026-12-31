@@ -35,7 +35,7 @@ extension ExactMacAppDelegate {
     }
     func node(_ name: String) -> UInt32? { view.testIds.first { $0.value == name }?.key }
 
-    if mode == "key" {
+    if mode == "key" || mode == "press" {
       let win = view.window!
       view.isWindowKey = true
       let key = NSEvent.keyEvent(
@@ -43,6 +43,10 @@ extension ExactMacAppDelegate {
         windowNumber: win.windowNumber, context: nil, characters: "s",
         charactersIgnoringModifiers: "s", isARepeat: false, keyCode: 1)!
       win.sendEvent(key)
+      if mode == "press" {
+        view.isWindowKey = false
+        view.isWindowKey = true
+      }
     }
     store.begin(in: view)
     if mode == "busy" {
@@ -60,7 +64,11 @@ extension ExactMacAppDelegate {
     store.releaseRead()
     wait("first frame") { view.snapshot != nil }
     check(node("ready") != nil, "The first frame has no rows yet")
-    if mode == "press" { check(view.performAccessiblePress(node("save")!), "Press refused") }
+    if mode == "press" {
+      wait("opening shortcuts") { !view.openingKeys.isOpening }
+      check(node("pressed") == nil, "Replayed a shortcut after losing focus")
+      check(view.performAccessiblePress(node("save")!), "Press refused")
+    }
     if mode != "restart" {
       wait("write outcome") { node("saved") != nil || node("failed") != nil }
       check(node("failed") == nil, "Write refused")

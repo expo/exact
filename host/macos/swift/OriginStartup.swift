@@ -84,7 +84,8 @@ class MacOriginStartup {
 
   func showRefusal(_ message: String, in hostView: SessionView) {
     let label = NSTextField(wrappingLabelWithString: message)
-    label.frame = hostView.bounds.insetBy(dx: 20, dy: 20)
+    let bounds = hostView.bounds
+    label.frame = bounds.insetBy(dx: min(20, bounds.width / 10), dy: min(20, bounds.height / 10))
     label.autoresizingMask = [.width, .height]
     hostView.addSubview(label)
     hostView.presentRefusal("origin refusal: \(message)")
