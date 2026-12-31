@@ -622,7 +622,8 @@ Full `plan_decoding` stays `pending`.
 
 On iOS, macOS and Android, a build that bundles `delivery.json` checks for
 updates after the first frame and applies a staged release on the next
-launch without an app command.
+launch without an app command. On macOS it also
+[checks while the app stays open](#sign-a-mac-update).
 
 On iOS, the installed host checks the staged plan before opening it.
 If the host refuses the plan, it quarantines the release and tries the

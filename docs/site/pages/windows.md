@@ -121,7 +121,7 @@ Call `send request = requestScene(url=path("card"))` with `mutation request as s
 
 ## Share state between windows
 
-Each window has its own `nav`, state and tasks. A [saved collection](data.md#read-records) works in one window only, except in a [Mac or iPad app with accounts](#share-an-account-between-windows).
+Each window has its own `nav`, state and tasks. A [saved collection](data.md#read-records) works in one window only, except on Mac and iPad. There, an app's windows can share a [local collection](data.md#check-which-hosts-run-it) or [an account's records](#share-an-account-between-windows). On a Mac, open only unnamed windows in an app with a collection. On an iPad, an app that uses `callEvents` can show a collection in one window only.
 
 Changing a root `persist` setting updates the app's other windows. On the web, the app's other open tabs take the change too, unless you [scope the setting to a window](../../@main/web/DATA.md#offline-data-on-the-web). To keep a value in one browser tab across reloads without a `web_settings` entry, declare the root state with [`restore`](data.md#keep-a-value-with-its-window) instead of `persist`. `exact check windows` refuses `restore`.
 
@@ -298,7 +298,7 @@ To give Settings its own content size, add this object under `host.macos.window`
 
 Set the main window's dimensions directly on `host.macos.window`. Each entry in `named` inherits any opening and minimum dimensions you omit. Exact refuses `named.main`. The minimum must fit the opening size and any ideal size after inheritance. Opening a live window keeps its current size. A saved frame takes precedence over the opening size, subject to the minimum.
 
-A Mac app normally relaunches with one window. In a standalone app with [`restore` state](data.md#keep-a-value-with-its-window), macOS can [reopen the main window and any unnamed windows](platforms/macos.md#what-a-relaunch-opens) that were open when the app quit. With [Exact's sign-in](sign-in.md#keep-records-per-account), each window gets its restored values back only if the same account is still signed in. An app with a local `collection` can restore its one window.
+A Mac app normally relaunches with one window. In a standalone app with [`restore` state](data.md#keep-a-value-with-its-window), macOS can [reopen the main window and any unnamed windows](platforms/macos.md#what-a-relaunch-opens) that were open when the app quit. With [Exact's sign-in](sign-in.md#keep-records-per-account), each window gets its restored values back only if the same account is still signed in. In a standalone app with a local `collection` and `restore` state, the main window and each unnamed window can return with their own route and restored values.
 
 When you open a named window again, such as `target="compose"` or Settings, it returns to its [saved position and size](../../@main/contract/reference/APP-JSON.md#macos-window-size), even after a relaunch. Closing a named window as a tab preserves its last separate frame. Settings remembers the last pane only until the app quits.
 
