@@ -1161,8 +1161,8 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         use crate::routes::select_template;
         let stream = select_template(include_str!("source-stream.js"), "owned", owned);
         let stream = select_template(&stream, "client", module.client.is_some());
-        let stream = select_template(&stream, "script", scripts);
         let stream = select_template(&stream, "wasm", wasm);
+        let stream = select_template(&stream, "script", scripts);
         (
             select_template(&stream, "iterator", iterators),
             "$retireSources();",
