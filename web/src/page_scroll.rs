@@ -22,7 +22,36 @@ macro_rules! page {
     };
 }
 const PAGE: &str = page!();
+const PRESENTER_PAGE: &str = "[data-exact-scroll-document]:not([data-route-pane=\"\"][inert]:not([data-route-presenter]) *,[data-route-modal] *)";
 const UNCOVERED: &str = ":not([data-route-pane=\"\"][inert] *,[data-route-modal] *)";
+const PRESENTER_UNCOVERED: &str =
+    ":not([data-route-pane=\"\"][inert]:not([data-route-presenter]) *,[data-route-modal] *)";
+
+/// Whether a document scroller can stay in flow as the immediate presenter of a modal route.
+pub(crate) fn modal_presenter(plan: &Plan) -> bool {
+    selected(plan) && crate::output::has_overlay(plan) && !plan.facts.split_navigation
+}
+
+fn page_selector(plan: &Plan) -> &'static str {
+    choose(modal_presenter(plan), PRESENTER_PAGE, PAGE)
+}
+
+/// Marks each covered route pane whose immediate next sibling is an active non-fullscreen modal.
+pub(crate) fn presenter_runtime(holds_leaving: bool) -> String {
+    let next = choose(
+        holds_leaving,
+        "stay(n.nextElementSibling)",
+        "n.nextElementSibling",
+    );
+    format!(
+        "function routePresenters(){{\
+         for(const n of r.querySelectorAll('[data-route-pane]')){{\
+         const m=n.inert&&n.getAttribute('data-route-pane')===''&&{next};\
+         n.toggleAttribute('data-route-presenter',\
+         !!(m&&m.hasAttribute('data-route-modal')&&!m.inert&&m.getAttribute('navigationpresentation')!=='fullscreen'));\
+         }}}}"
+    )
+}
 
 // The boxes around the page grow with it. A covered page keeps the window's size, so that it adds
 // nothing to the document and its own boxes keep their places.
@@ -43,6 +72,18 @@ const DIALOG_FIXED: &str = concat!(
     "html:has(",
     page!(),
     ") dialog:modal{position:fixed!important}",
+);
+// A modal visit over a document-scrolling presenter locks the window and pins itself to the
+// viewport so an authored `position="absolute" inset=0` modal does not stretch to the page's height.
+const MODAL_CSS: &str = concat!(
+    "html:has(",
+    page!(),
+    "):has([data-route-modal]:not([inert],[navigationpresentation=fullscreen])){overflow:hidden}",
+);
+const MODAL_FIXED: &str = concat!(
+    "html:has(",
+    page!(),
+    ") [data-route-modal]:not([inert],[navigationpresentation=fullscreen]){position:fixed!important}",
 );
 
 /// Links to a part, focus and Page Down keep clear of the bar. The scroll margin puts the bar's own
@@ -129,19 +170,34 @@ pub(crate) fn css(plan: &Plan) -> String {
     }
     let dialog = |(_, node)| plan_element(plan, &node).is_ok_and(|(tag, _)| tag == "dialog");
     let dialogs = plan.nodes.iter().enumerate().any(dialog);
-    let fixed = pick(dialogs, DIALOG_FIXED);
+    let presenter = modal_presenter(plan);
+    let fixed = format!(
+        "{}{}",
+        pick(dialogs, DIALOG_FIXED),
+        pick(presenter, MODAL_FIXED)
+    );
     let block = pick(blocks(plan), BLOCK_CSS);
-    if embedded(plan) {
+    let css = if embedded(plan) {
         // The app's own root stands for the body. The rest of the document is not the app's.
         let own = format!("{CSS}{fixed}")
             .replace("html{scrollbar-gutter:stable}", "")
             .replace("html:has", "body:has")
             .replace("body", "[data-exact-app]");
         let header = pick(headed(plan), EMBED_HEADER_CSS);
-        return format!("{own}{block}{header}");
+        format!("{own}{block}{header}")
+    } else {
+        let header = pick(headed(plan), HEADER_CSS);
+        format!(
+            "{CSS}{block}{header}{}{}{fixed}",
+            pick(dialogs, DIALOG_CSS),
+            pick(presenter, MODAL_CSS)
+        )
+    };
+    if modal_presenter(plan) {
+        css.replace(PAGE, PRESENTER_PAGE)
+    } else {
+        css
     }
-    let header = pick(headed(plan), HEADER_CSS);
-    format!("{CSS}{block}{header}{}{fixed}", pick(dialogs, DIALOG_CSS))
 }
 
 /// Whether a box that holds a page can be a block box.
@@ -170,7 +226,7 @@ fn shows(plan: &Plan, at: usize, word: &str) -> bool {
 
 /// The part of a script that a plan with a page needs.
 pub(crate) fn select(plan: &Plan, choice: &str, source: &str) -> String {
-    select_template(source, choice, selected(plan)).replace("$page", PAGE)
+    select_template(source, choice, selected(plan)).replace("$page", page_selector(plan))
 }
 
 fn headed(plan: &Plan) -> bool {
@@ -195,7 +251,7 @@ pub(crate) fn publish(plan: &Plan, page: &mut Page) {
         return;
     }
     let script = HEADER_SCRIPT
-        .replace("$page", PAGE)
+        .replace("$page", page_selector(plan))
         .replace("/*added*/", pick(live, ADDED))
         // The session adopts the page's boxes by their places, so it may not find a script there.
         + pick(live && !page.adopts, "document.currentScript.remove();");
@@ -207,7 +263,7 @@ pub(crate) fn embed_scripts(plan: &Plan) -> [String; 2] {
     let bar = HEADER_SCRIPT
         .replace("document.documentElement", "r")
         .replace("document.querySelectorAll", "r.querySelectorAll")
-        .replace("$page", PAGE)
+        .replace("$page", page_selector(plan))
         .replace("/*added*/", &ADDED.replace(SCRIPT_ROOT, "r"));
     [
         pick(selected(plan), EMBED_PORT).into(),
@@ -238,6 +294,7 @@ pub(crate) fn events(
     plan: &exact_plan::Plan,
     list: bool,
     after_scroll: bool,
+    presenter: bool,
 ) -> Option<(String, String)> {
     let page = sites(plan).any(|(_, node)| hears(plan, &node));
     let taken = [
@@ -254,7 +311,13 @@ pub(crate) fn events(
     (!taken.is_empty()).then(|| {
         let source = select_template(include_str!("page-events.js"), "after-scroll", after_scroll);
         // What a visit covers does not follow the window, whether it is a page or a list.
-        let source = source.replace("$page", choose(list, UNCOVERED, PAGE));
+        let selector = match (list, presenter) {
+            (true, true) => PRESENTER_UNCOVERED,
+            (true, false) => UNCOVERED,
+            (false, true) => PRESENTER_PAGE,
+            (false, false) => PAGE,
+        };
+        let source = source.replace("$page", selector);
         (source, taken.join("||"))
     })
 }

@@ -1,0 +1,173 @@
+import {expect} from 'bun:test';
+
+export function modalPresenter(published) {
+  published('a modal presenter keeps its document scroll position while fullscreen hides it',
+  'page-modal-presenter', `routes nav:
+  tab feed "/feed" render=build FeedScreen:
+    viewer "/viewer" render=build ViewerScreen
+  tab other "/other" render=build OtherScreen
+  second "/second" render=build SecondScreen
+  full "/full" render=build FullScreen
+  notfound render=build FeedScreen
+
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  action open(url: string):
+    nav = push(nav, url)
+  action close:
+    nav = back(nav)
+  provide:
+    open
+    close
+  view:
+    view navigationKey=\`\${top(nav).id}\` navigate=follow:
+      view position="relative" width="100%" min-height="100dvh":
+        outlet
+      row role="tablist" position="fixed" display="none":
+        for t in nav.tabs key=t.name:
+          button role="tab" aria-controls=\`panel-\${t.name}\` aria-selected=(nav.tab == t.name) press=follow(\`/\${t.name}\`):
+            text t.name
+
+component FeedScreen(entry: Entry):
+  inject:
+    open: action(string)
+  view:
+    view width="100%" min-height="100dvh" testId="feed-pane":
+      scroll document id="feed-scroll" width="100%" height="100dvh" testId="feed-scroll":
+        column width="100%":
+          button "Open Viewer" press=open("/viewer")
+          button "Open Full" press=open("/full")
+          for i in range(60) key=i:
+            row height=40 testId=\`row-\${i}\`:
+              text \`Row \${i}\`
+
+component OtherScreen(entry: Entry):
+  view:
+    view width="100%" min-height="100dvh":
+      scroll document width="100%" height="100dvh":
+        text "Other"
+
+component ViewerScreen(entry: Entry):
+  inject:
+    open: action(string)
+    close: action
+  view:
+    column navigationPresentation="modal" background-color="transparent" position="absolute" inset=0 testId="viewer-pane":
+      scroll document id="viewer-scroll" testId="viewer-scroll" flex=1 min-height=0:
+        button "Stack Second" press=open("/second")
+        button "Close Viewer" press=close
+        for i in range(50) key=i:
+          row height=40:
+            text \`Viewer \${i}\`
+
+component SecondScreen(entry: Entry):
+  inject:
+    close: action
+  view:
+    column navigationPresentation="modal" position="fixed" inset=0 width="100%" height="100dvh" testId="second-pane":
+      button "Close Second" press=close
+      text "Second"
+
+component FullScreen(entry: Entry):
+  inject:
+    close: action
+  view:
+    column navigationPresentation="fullscreen" position="fixed" inset=0 width="100%" height="100dvh" testId="full-pane":
+      button "Close Full" press=close
+      text "Full"
+`, '/feed',
+  async page => {
+    const press = name => page.getByRole('button', {name}).evaluate(node => node.click());
+    const state = () => page.evaluate(() => {
+      const feed = document.querySelector('[data-testid=feed-pane]');
+      const viewer = document.querySelector('[data-testid=viewer-pane]');
+      return {
+        path: location.pathname,
+        scrollY,
+        scrollHeight: document.documentElement.scrollHeight,
+        feedInert: feed?.inert ?? false,
+        feedPresenter: feed?.hasAttribute('data-route-presenter') ?? false,
+        feedVis: feed ? getComputedStyle(feed).visibility : null,
+        viewerPresenter: viewer?.hasAttribute('data-route-presenter') ?? false,
+        viewerVis: viewer ? getComputedStyle(viewer).visibility : null,
+      };
+    });
+    const frames = () => page.evaluate(() => new Promise(done =>
+      requestAnimationFrame(() => requestAnimationFrame(done))));
+
+    await page.evaluate(() => scrollTo(0, 500));
+    const before = await state();
+    expect(before.scrollY).toBe(500);
+    expect(before.scrollHeight).toBeGreaterThan(2000);
+    expect(before.feedInert).toBe(false);
+    expect(before.feedPresenter).toBe(false);
+
+    // Opening a transparent modal keeps the presenter in document flow, visible, inert, and at scrollY=500.
+    await press('Open Viewer');
+    await page.waitForSelector('[data-testid=viewer-pane]');
+    await frames();
+    const withModal = await state();
+    expect(withModal.path).toBe('/viewer');
+    expect(withModal.scrollY).toBe(500);
+    expect(withModal.scrollHeight).toBe(before.scrollHeight);
+    expect(withModal.feedInert).toBe(true);
+    expect(withModal.feedPresenter).toBe(true);
+    expect(withModal.feedVis).toBe('visible');
+
+    // The modal's own scroll document stays a box scroller, not the document.
+    const boxScroll = await page.evaluate(() => {
+      const box = document.querySelector('[data-testid=viewer-scroll]');
+      box.scrollTo(0, 120);
+      return [box.scrollTop, box.scrollHeight > box.clientHeight];
+    });
+    expect(boxScroll).toEqual([120, true]);
+
+    // Stacking a second modal covers the feed beneath the first modal.
+    await press('Stack Second');
+    await page.waitForSelector('[data-testid=second-pane]');
+    await frames();
+    const stacked = await state();
+    expect(stacked.feedPresenter).toBe(false);
+    expect(stacked.feedVis).toBe('hidden');
+    expect(stacked.viewerPresenter).toBe(true);
+    expect(stacked.viewerVis).toBe('visible');
+
+    // Closing stacked modals returns to the feed at scrollY=500.
+    await press('Close Second');
+    await page.waitForFunction(() => !document.querySelector('[data-testid=second-pane]'));
+    await frames();
+    expect((await state()).feedPresenter).toBe(true);
+    await press('Close Viewer');
+    await page.waitForFunction(() => location.pathname === '/feed');
+    await frames();
+    const afterModal = await state();
+    expect(afterModal.scrollY).toBe(500);
+    expect(afterModal.feedInert).toBe(false);
+    expect(afterModal.feedPresenter).toBe(false);
+
+    // A fullscreen replacement hides its presenter and resets document scroll.
+    await press('Open Full');
+    await page.waitForSelector('[data-testid=full-pane]');
+    await frames();
+    const withFull = await state();
+    expect(withFull.path).toBe('/full');
+    expect(withFull.feedInert).toBe(true);
+    expect(withFull.feedPresenter).toBe(false);
+    expect(withFull.feedVis).toBe('hidden');
+    expect(withFull.scrollY).toBe(0);
+
+    await press('Close Full');
+    await page.waitForFunction(() => location.pathname === '/feed' && scrollY === 500);
+    expect((await state()).feedInert).toBe(false);
+
+    // Cold load of a modal route marks its presenter in the published HTML.
+    await page.goto(new URL('/viewer', page.url()).href);
+    await page.waitForSelector('[data-testid=viewer-pane]');
+    const cold = await state();
+    expect(cold.feedInert).toBe(true);
+    expect(cold.feedPresenter).toBe(true);
+    expect(cold.feedVis).toBe('visible');
+    expect(cold.scrollHeight).toBe(before.scrollHeight);
+  });
+}

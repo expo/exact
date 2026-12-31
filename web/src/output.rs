@@ -96,14 +96,17 @@ pub(crate) fn holds_size(plan: &Plan, id: exact_plan::NodesId) -> bool {
 }
 
 /// Whether a page can lie under a modal: inert, but shown and still in the flow.
-fn has_overlay(plan: &Plan) -> bool {
-    crate::routes::split::declared_sheets(plan)
-        || plan.bindings.iter().any(|b| {
-            b.kind == exact_plan::BindingKind::Prop
-                && b.id == exact_kernel_style::PropId::NavigationPresentation as u16
-                && crate::routes::split::literal_value(plan, b.expr)
-                    .is_none_or(|v| matches!(v, "modal" | "sheet"))
-        })
+pub(crate) fn has_overlay_bindings(plan: &exact_plan::Plan) -> bool {
+    plan.bindings.iter().any(|b| {
+        b.kind == exact_plan::BindingKind::Prop
+            && b.id == exact_kernel_style::PropId::NavigationPresentation as u16
+            && crate::routes::split::literal_value(plan, b.expr)
+                .is_none_or(|v| matches!(v, "modal" | "sheet"))
+    })
+}
+
+pub(crate) fn has_overlay(plan: &Plan) -> bool {
+    crate::routes::split::declared_sheets(plan) || has_overlay_bindings(plan)
 }
 
 /// Whether an element that holds a size can have scroll bars of its own. A shared page may take its
