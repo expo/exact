@@ -3,8 +3,8 @@
 //!
 //! Designed to run cleanly under AddressSanitizer (`-Zsanitizer=address`) as well as normal runs:
 //! verifies zero double-frees, zero reads after end, and zero leaked views or kept holds.
-use exact_app::__private::{Answer, Answering, App, RawTable, Value as AppValue, exports, library};
-use exact_app::{Error, Table as AppTable, TableBuilder, abi, slab, thread};
+use exact_app::__private::{exports, library, Answer, Answering, App, RawTable, Value as AppValue};
+use exact_app::{abi, slab, thread, Error, Table as AppTable, TableBuilder};
 use exact_library_carrier::{
     Answer as CarrierAnswer, AnswerValue, Carrier, Library, Request, Services, Table, Token,
 };
@@ -13,9 +13,9 @@ use exact_plan::Value;
 use std::{
     rc::Rc,
     sync::{
-        Arc, Barrier,
         atomic::{AtomicBool, AtomicUsize, Ordering},
-        mpsc::{Receiver, channel},
+        mpsc::{channel, Receiver},
+        Arc, Barrier,
     },
     time::Duration,
 };
@@ -176,7 +176,7 @@ impl App for StressApp {
                             assert_eq!(last.id(), (len - 1) as f64);
                             assert_eq!(last.body(), format!("{tag}-msg-{}", len - 1));
                             reads += 1;
-                            if closing.load(Ordering::Acquire) || reads >= 2_000 {
+                            if closing.load(Ordering::Acquire) {
                                 break;
                             }
                         }

@@ -134,6 +134,8 @@ const RESERVED_BUNDLE_ENTRIES: &[&str] = &[
     "Frameworks",
     "assets",
     "haptics",
+    "preview.now",
+    "preview.json",
     "hello.plan",
     "hello.sites",
     "hello.selections",
@@ -952,6 +954,17 @@ impl Entitlements {
         Self {
             keychain_access_groups: Vec::new(),
             ..self.extension(manifest, manifest.watch_bundle_id_suffix(), Vec::new())
+        }
+    }
+
+    /// The widgets in the watch app, which saves no values for them.
+    pub fn watch_widget_extension(&self, manifest: &contract::Manifest) -> Self {
+        let watch = self.watch_app(manifest);
+        let bundle = format!("{}.widgets", watch.bundle_id());
+        let groups = declared_app_groups(manifest, Some(&bundle), false).map(str::to_owned);
+        Self {
+            keychain_access_groups: Vec::new(),
+            ..watch.extension(manifest, "widgets", groups.collect())
         }
     }
 

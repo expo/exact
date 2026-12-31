@@ -146,7 +146,7 @@ impl Request {
 
 #[cfg(test)]
 mod tests {
-    use super::{Reply, post};
+    use super::{post, Reply};
 
     #[test]
     fn header_lookup_ignores_case_and_keeps_first() {

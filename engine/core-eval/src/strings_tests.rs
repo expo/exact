@@ -26,8 +26,9 @@ fn index_of_and_split_are_javascripts() {
         (",a,", ",", vec!["", "a", ""]),
         ("a😀b😀", "😀", vec!["a", "b", ""]),
     ] {
-        assert_eq!(split(s, sep), want, "{s:?}.split({sep:?})");
-        assert_eq!(pieces(s, sep), want.len(), "{s:?}.split({sep:?}).length");
+        let count = pieces(s, sep);
+        assert_eq!(split::<&str>(s, sep, count), want, "{s:?}.split({sep:?})");
+        assert_eq!(count, want.len(), "{s:?}.split({sep:?}).length");
     }
 }
 

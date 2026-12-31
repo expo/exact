@@ -1,6 +1,6 @@
 //! Live `URLSession` verification of `apple/native-views/LibraryHttp.swift` on macOS.
 use super::*;
-use exact_grants::{GrantSet, HttpMethod, Origin, policy::AppGrantPolicy};
+use exact_grants::{policy::AppGrantPolicy, GrantSet, HttpMethod, Origin};
 use exact_service_authority::CapSecSession;
 use exact_service_http::{HopOutcome, HttpExchange};
 use std::{

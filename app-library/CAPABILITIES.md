@@ -36,33 +36,33 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 
 ### Answer a resource
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Works | Works | Works | Works | Works | Works | Works |
-| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works |
-| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 ### Answer an action
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Works | Works | Works | Works | Works | Works | Works |
-| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works |
-| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 ### Several calls waiting
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works |
-| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 
@@ -76,13 +76,13 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 
 ### Send HTTP
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works |
-| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 
@@ -96,39 +96,40 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 
 ### Direct functions
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
-| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works |
-| C (`app.c`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
-| Swift (`app.swift`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
+| Rust (`app.rs`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| C (`app.c`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
+| Swift (`app.swift`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
 
 ### Tables
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Works | Works | Works | Works | Works | Works | Works |
-| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works |
-| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 ### Keep a table past a turn
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works |
-| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 
 - `app.ts` on exact test (2026-12-30): Ordinary app.ts keeps no state between calls outside dataActor.
 - `app.ts` on macOS (2026-12-30): Ordinary app.ts keeps no state between calls on macOS outside dataActor.
 - `app.ts` on iOS (2026-12-30): Ordinary app.ts keeps no state between calls on iOS outside dataActor.
+- `app.ts` on watchOS (2026-12-30): Ordinary app.ts keeps no state between calls on watchOS outside dataActor.
 - `app.ts` on Android (2026-12-30): Ordinary app.ts keeps no state between calls on Android outside dataActor.
 - `app.ts` on Web (2026-12-30): Ordinary app.ts forbids top-level mutable state on the web outside dataActor.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts keeps no state between calls on Linux outside dataActor.
@@ -136,23 +137,23 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 
 ### Tables larger than 16 MiB
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Works | Works | Works | Works | Works | Works | Works |
-| Rust (`app.rs`) | Works | Works | Works | Works | Refused | Works | Works |
-| C (`app.c`) | Works | Works | Works | Works | Refused | Works | Works |
-| Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Refused | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Rust (`app.rs`) | Works | Works | Works | Works | Works | Refused | Works | Works |
+| C (`app.c`) | Works | Works | Works | Works | Works | Refused | Works | Works |
+| Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Refused | Refused | Refused |
 
 ### Timers, clock, and random
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
-| C (`app.c`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
-| Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 
@@ -163,20 +164,23 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts cannot await timers outside dataActor.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts cannot await timers outside dataActor.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts cannot await timers outside dataActor.
+- `app.rs` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.rs` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
 - `app.rs` on Windows (2026-12-30): Windows desktop host services for compiled app code are not wired yet.
+- `app.c` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.c` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
 - `app.c` on Windows (2026-12-30): Windows desktop host services for compiled app code are not wired yet.
+- `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 
 ### App life
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
-| C (`app.c`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
-| Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 
@@ -187,20 +191,23 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts does not receive lifecycle or memory-warning streams.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts does not receive lifecycle or memory-warning streams.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts does not receive lifecycle or memory-warning streams.
+- `app.rs` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.rs` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
 - `app.rs` on Windows (2026-12-30): Windows desktop host services for compiled app code are not wired yet.
+- `app.c` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.c` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
 - `app.c` on Windows (2026-12-30): Windows desktop host services for compiled app code are not wired yet.
+- `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 
 ### Secrets and hardware keys
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Works | Works | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| C (`app.c`) | Works | Works | Works | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Refused | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Refused | Refused | Refused |
 
 **Gaps**
 
@@ -210,20 +217,23 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Android (2026-12-30): app.ts exact:secret is capped at 64 KiB and does not expose accessibility, unlock prompts, access groups, or hardware keys.
 - `app.ts` on Linux (2026-12-30): app.ts exact:secret is capped at 64 KiB and does not expose hardware keys.
 - `app.ts` on Windows (2026-12-30): app.ts exact:secret is capped at 64 KiB and does not expose TPM hardware keys.
+- `app.rs` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.rs` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
 - `app.rs` on Windows (2026-12-30): Windows desktop host services and TPM hardware keys are not wired yet.
+- `app.c` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.c` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
 - `app.c` on Windows (2026-12-30): Windows desktop host services and TPM hardware keys are not wired yet.
+- `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 
 ### App folders, picked files, assets, and watch
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
-| C (`app.c`) | Works | Works | Works | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
-| Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Gap (2026-12-30) | Gap (2026-12-30) |
+| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 
@@ -234,20 +244,23 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Web (2026-12-30): Ordinary app.ts does not expose OPFS private files or bundled assets.
 - `app.ts` on Linux (2026-12-30): Ordinary app.ts has no native folder paths or OS file watchers.
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts has no native folder paths or OS file watchers.
+- `app.rs` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.rs` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
 - `app.rs` on Windows (2026-12-30): Windows desktop host services for compiled app code are not wired yet.
+- `app.c` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.c` on Linux (2026-12-30): Linux desktop host services for compiled app code are not wired yet.
 - `app.c` on Windows (2026-12-30): Windows desktop host services for compiled app code are not wired yet.
+- `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 
 ### Background work
 
-| Language | exact test | macOS | iOS | Android | Web | Linux | Windows |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Rust (`app.rs`) | Works | Works | Works | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| C (`app.c`) | Works | Works | Works | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
-| Swift (`app.swift`) | Works | Works | Works | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Works | Refused | Refused | Refused |
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| C (`app.c`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
+| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Refused | Refused | Refused |
 
 **Gaps**
 
@@ -257,10 +270,13 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Android (2026-12-30): app.ts uses @exact/background module actions rather than compiled headless background sources.
 - `app.ts` on Linux (2026-12-30): app.ts uses @exact/background module actions rather than compiled headless background sources.
 - `app.ts` on Windows (2026-12-30): app.ts uses @exact/background module actions rather than compiled headless background sources.
+- `app.rs` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.rs` on Linux (2026-12-30): Linux desktop host services and closed-app background relaunch are not wired yet.
 - `app.rs` on Windows (2026-12-30): Windows desktop host services and closed-app background relaunch are not wired yet.
+- `app.c` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 - `app.c` on Linux (2026-12-30): Linux desktop host services and closed-app background relaunch are not wired yet.
 - `app.c` on Windows (2026-12-30): Windows desktop host services and closed-app background relaunch are not wired yet.
+- `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
 
 ## Minimum OS requirements
 
@@ -268,3 +284,4 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | --- | --- | --- | --- |
 | `app.swift` | macOS | 15.0 | app.swift requires macOS 15.0 or later; set host.macos.minimumOS to "15.0" or later in app.json. |
 | `app.swift` | iOS | 18.0 | app.swift requires iOS 18.0 or later; set host.ios.minimumOS to "18.0" or later in app.json. |
+| `app.swift` | watchOS | 26.0 | app.swift on watchOS requires watchOS 26.0 or later. |

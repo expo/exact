@@ -1,4 +1,4 @@
-use super::{Tier2Session, session_state};
+use super::{session_state, Tier2Session};
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 use core::{ffi::c_void, ptr, task::Poll};
 use exact_layout::{Budget, Direction, FontStyle, LayoutUnit, Rounding, TextStyle};
@@ -6,61 +6,25 @@ use exact_text::{
     items::Items,
     lines::{Line, LineOffer, Prepared, PreparedCore, Settings},
 };
-use exact_text_coretext::{CoreTextShaper, CoreTextTypesetter, ffi::CtTypesetter};
-use exact_text_typeset::{EngineTypesetter, ParagraphLines, Typesetter, rest};
+use exact_text_coretext::{ffi::CtTypesetter, CoreTextShaper, CoreTextTypesetter};
+use exact_text_typeset::{rest, EngineTypesetter, ParagraphLines, Typesetter};
 use std::time::Instant;
 
 /// Realistic multilingual corpus covering 9 scripts & prose lengths.
 /// Shared between the interactive Stress Lab and the head-to-head A13 benchmark.
 const SAMPLES: &[(Direction, &str)] = &[
-    (
-        Direction::Ltr,
-        "Exact shapes every paragraph once through Core Text and reflows across widths in pure Rust with deterministic CSS line breaking and zero per-frame Core Text calls.",
-    ),
-    (
-        Direction::Ltr,
-        "When you drag the width slider or sweep at 60 to 120 Hz, layout walks every paragraph's compact PreparedCore prefix table while only visible viewport paragraphs materialize glyph runs.",
-    ),
-    (
-        Direction::Ltr,
-        "日本語の段落も禁則処理と約物の詰めを含めて、幅が変わるたびに再シェイプせず高速に折り返されます。長い文書でもスムーズに再配置できます。",
-    ),
-    (
-        Direction::Ltr,
-        "中文排版在改变容器宽度时无需重新塑形，只需在缓存的字形与断点表上执行线性折行，在移动设备上也能保持流畅帧率。",
-    ),
-    (
-        Direction::Ltr,
-        "한국어 문단도 음절 경계와 단어 간격을 유지하면서 다양한 화면 너비에 맞춰 즉시 재배치됩니다. 긴 문서에서도 일정한 성능을 유지합니다.",
-    ),
-    (
-        Direction::Rtl,
-        "يدعم المحرك تشكيل النصوص العربية من اليمين إلى اليسار مع الحركات والروابط بدقة كاملة عند تغيير العرض دون إعادة التشكيل.",
-    ),
-    (
-        Direction::Rtl,
-        "טקסט בעברית מוצג מימין לשמאל עם סידור דו-כיווני מדויק גם כאשר משלבים מספרים ומילים באנגלית 2026 בכל רוחב עמודה.",
-    ),
-    (
-        Direction::Ltr,
-        "देवनागरी लिपि में संयुक्त अक्षर और मात्राएँ सही स्थान पर बैठती हैं और चौड़ाई बदलने पर तुरंत पुनः व्यवस्थित होती हैं।",
-    ),
-    (
-        Direction::Ltr,
-        "ภาษาไทยไม่มีช่องว่างระหว่างคำแต่ระบบแบ่งคำตามพจนานุกรมและจัดบรรทัดได้อย่างถูกต้องในทุกความกว้างของหน้าจอ",
-    ),
-    (
-        Direction::Ltr,
-        "Mixed bidirectional prose: Hello مرحبا שלום 世界 12365 — Emoji 🚀🎨📱 measured at 15pt across live widths without re-shaping.",
-    ),
-    (
-        Direction::Ltr,
-        "Incremental text layout separates width-independent shaping from width-dependent line breaking. Each paragraph keeps a compact immutable core instead of retaining full platform framesetters.",
-    ),
-    (
-        Direction::Ltr,
-        "Performance under real scrolling documents depends on measuring thousands of offscreen paragraphs quickly while painting only the ten or twelve paragraphs currently intersecting the screen.",
-    ),
+(Direction::Ltr, "Exact shapes every paragraph once through Core Text and reflows across widths in pure Rust with deterministic CSS line breaking and zero per-frame Core Text calls."),
+(Direction::Ltr, "When you drag the width slider or sweep at 60 to 120 Hz, layout walks every paragraph's compact PreparedCore prefix table while only visible viewport paragraphs materialize glyph runs."),
+(Direction::Ltr, "日本語の段落も禁則処理と約物の詰めを含めて、幅が変わるたびに再シェイプせず高速に折り返されます。長い文書でもスムーズに再配置できます。"),
+(Direction::Ltr, "中文排版在改变容器宽度时无需重新塑形，只需在缓存的字形与断点表上执行线性折行，在移动设备上也能保持流畅帧率。"),
+(Direction::Ltr, "한국어 문단도 음절 경계와 단어 간격을 유지하면서 다양한 화면 너비에 맞춰 즉시 재배치됩니다. 긴 문서에서도 일정한 성능을 유지합니다."),
+(Direction::Rtl, "يدعم المحرك تشكيل النصوص العربية من اليمين إلى اليسار مع الحركات والروابط بدقة كاملة عند تغيير العرض دون إعادة التشكيل."),
+(Direction::Rtl, "טקסט בעברית מוצג מימין לשמאל עם סידור דו-כיווני מדויק גם כאשר משלבים מספרים ומילים באנגלית 2026 בכל רוחב עמודה."),
+(Direction::Ltr, "देवनागरी लिपि में संयुक्त अक्षर और मात्राएँ सही स्थान पर बैठती हैं और चौड़ाई बदलने पर तुरंत पुनः व्यवस्थित होती हैं।"),
+(Direction::Ltr, "ภาษาไทยไม่มีช่องว่างระหว่างคำแต่ระบบแบ่งคำตามพจนานุกรมและจัดบรรทัดได้อย่างถูกต้องในทุกความกว้างของหน้าจอ"),
+(Direction::Ltr, "Mixed bidirectional prose: Hello مرحبا שלום 世界 12365 — Emoji 🚀🎨📱 measured at 15pt across live widths without re-shaping."),
+(Direction::Ltr, "Incremental text layout separates width-independent shaping from width-dependent line breaking. Each paragraph keeps a compact immutable core instead of retaining full platform framesetters."),
+(Direction::Ltr, "Performance under real scrolling documents depends on measuring thousands of offscreen paragraphs quickly while painting only the ten or twelve paragraphs currently intersecting the screen."),
 ];
 
 const STRESS_FONT_SIZE: f32 = 15.0;
@@ -318,7 +282,7 @@ fn append_visible_record(wire: &mut Vec<u8>, index: u32, y: f32, height: f32, li
 }
 
 fn encode_raw_exgl(bytes: &mut Vec<u8>, lines: &[Line], font_size_px: f32) {
-    use exact_scene::exgl::{ExglGlyph, ExglLine, ExglRun, encode_v1};
+    use exact_scene::exgl::{encode_v1, ExglGlyph, ExglLine, ExglRun};
 
     let size_bits = font_size_px.to_bits();
     let mut encoded_lines = Vec::with_capacity(lines.len());

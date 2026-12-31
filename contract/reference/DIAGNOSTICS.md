@@ -113,6 +113,8 @@ component A:
 ```text
 `…` expands past the limit of … ….
 `…` expands to … …. The limit is ….
+`…` expands to … …. With the actions before it that expand past …, that makes …. The limit is ….
+`…` holds … …. The limit is ….
 ```
 
 ### `syntax-call-target`
@@ -3708,6 +3710,24 @@ component A:
 `…`: `empty` takes `field=value` pairs; `…` got a positional argument
 ```
 
+### `type-placeholder-fn`
+
+```contract
+type Radio = {
+  on: bool,
+  title: string,
+}
+fn silent() -> Radio = Radio(on=false, title="Off")
+component App:
+  resource radio = radioOf() as shape Radio else silent()
+  view:
+    text radio.title
+```
+
+```text
+7:50 [type-placeholder-fn] `radio`'s placeholder calls a `fn`, and a placeholder is a source's answer: write `else empty(field=…)`, the shape's zero with `field=constant` overrides
+```
+
 ### `type-placeholder-reads`
 
 ```contract
@@ -3740,7 +3760,7 @@ component A:
 ```
 
 ```text
-6:47 [type-placeholder-shape] `todo`'s placeholder calls the shape `Todo`: write `else empty(field=…)`, the shape's zero with `field=constant` overrides
+6:47 [type-placeholder-shape] `todo`'s placeholder calls a shape: write `else empty(field=…)`, the shape's zero with `field=constant` overrides
 ```
 
 ### `type-placeholder-type`
@@ -10425,8 +10445,8 @@ Remove `…` on … or use it in a macOS entry.
 Remove actions from scheduleLocal on …. Only iOS and macOS support local reminder buttons.
 Remove alternate_icons for … or build for iOS or Android.
 Remove controls for …. Recording controls require a standalone iOS development build.
-Remove notificationclick on …. Use tapUrl on Linux. iOS, macOS, Android and the web deliver reminder clicks.
-Remove tapUrl from scheduleLocal on …. Use iOS, macOS, Android, Linux or the web to open reminder paths.
+Remove notificationclick on …. Use tapUrl on Windows. iOS, macOS, Android, Linux and the web deliver reminder clicks.
+Remove tapUrl from scheduleLocal on …. Use iOS, macOS, Android, Linux, Windows or the web to open reminder paths.
 Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
 The web cannot load `exact:secrets`, because every script of a page can read what the page stores. Remove the import. Let your server keep the login in an HttpOnly cookie.
@@ -10569,6 +10589,7 @@ component A:
 
 ```text
 A confined dataActor needs bytecode alone for iOS or macOS. Rebuild without --map.
+The installed exact-ts-build is older than this build of Exact and cannot compile this app.ts. Run this from the clone: cargo install --locked --force --path js/ts-build --root "…"
 expected a stateless native bytecode profile
 invalid TypeScript driver refusal
 invalid TypeScript driver result: expected bundle and manifest
@@ -10736,6 +10757,7 @@ keep the app and its Contract source on the same filesystem path root
 ### `contract-use-standard-unavailable`
 
 ```text
+`…` is a TypeScript package. Import it in app.ts and call your own function from Contract, as in `resource list = messages() as shape string[]`.
 cannot verify `…`'s compiled declaration; restore it or rebuild from source
 standard module `…` is not available in this tree; remove its import and uses or restore its pinned checkout declaration and use the package's root name
 ```
@@ -11385,7 +11407,6 @@ Android cannot load `…` as an image. Use an inline `svg` or a PNG asset.
 ### `event-field-target`
 
 ```text
-On `ios` only `hover` sends `…`. … Or target ….
 On `linux` a `contextmenu` action gets no `PointerEvent`. Omit `…` there and bind what the action needs, as in `contextmenu=open("title")`.
 On `…` a native … does not say what pressed it. Omit `…` here or use an ordinary button in the page.
 `…` does not send `…`. … Or target ….
@@ -13042,7 +13063,7 @@ failed to set deterministic preview clock: …
 Give setup once as `setup="words/threeWords"` for modules/words/previews/threeWords.swift.
 Swift preview setup requires exact dev ios --preview on a Simulator or exact dev macos --preview. Remove setup to use sample props on this host.
 preview option `height` must be a finite positive number
-preview option `now` must be a finite epoch millisecond number
+preview option `now` must be Unix milliseconds in years 1 through 9999
 preview option `reduced-motion` must be a boolean (`true` or `false`)
 preview option `scheme` must be `"light"` or `"dark"`
 preview option `text-scale` must be a finite positive number

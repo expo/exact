@@ -95,6 +95,7 @@ pub fn check_desktop(
         .pointer("/rust/module/package")
         .and_then(|v| v.as_str())
         .is_some()
+        && !crate::drawing_only_module(app)
     {
         return Err(format!(
             "Use either {file} or rust.module.package, not both."

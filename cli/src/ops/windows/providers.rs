@@ -45,6 +45,13 @@ pub fn package() -> Result<Package, String> {
 
 const IMAGE: &str = "src/clipboard.json";
 
+const REMINDERS: &str = r#"
+use exact_windows_app::modules::{reminders::{Reminders, Toasts}, Package};
+pub fn package() -> Result<Package, String> {
+    Package::linked(include_bytes!("schema.json"), || Box::new(Reminders(Toasts::new(ID, NAME, ICON))))
+}
+"#;
+
 const MANIFEST: &str = r#"
 [workspace]
 resolver = "2"
@@ -93,13 +100,15 @@ pub(super) fn stage(
 ) -> Result<Option<Stage>, String> {
     let uniform = uniform(root)?;
     let queries = queries(root, plan, app)?;
+    let custom_sidebar = exact_core_link::plan_uses_custom_sidebar(plan);
     // A page can link a module's view and call none of its functions.
     let modules = !plan.modules.is_empty() || !plan.views.is_empty();
     let app_code_host = app.app_code.is_some()
         && (portable || exact_core_link::reader::selected(plan) || !app.streams.is_empty());
     if uniform {
         drawn(plan)?;
-    } else if !testing
+    } else if !custom_sidebar
+        && !testing
         && !modules
         && plan.surfaces.is_empty()
         && queries.is_none()
@@ -108,6 +117,7 @@ pub(super) fn stage(
         return Ok(None);
     }
     let mut stage = Stage::default();
+    stage.custom_sidebar = custom_sidebar;
     if modules {
         for id in local::provider_ids(plan) {
             if local::provider_interface(id) == local::app_icon::PACKAGE_ID {
@@ -142,6 +152,8 @@ pub(super) fn stage(
                     stage.files.insert(format!("src/login_item/{file}"), bytes);
                 }
                 stage.packages.push("login_item".into());
+            } else if local::provider_interface(id) == exact_pkg_notifications::PACKAGE_ID {
+                reminders(&mut stage, (root, plan, id), app)?;
             } else if local::provider_interface(id) == local::clipboard::PACKAGE_ID {
                 let schema = local::clipboard_provider(
                     plan,
@@ -224,6 +236,14 @@ pub(super) fn stage(
     if app.app_code.is_some() {
         identity.push_str(" app-code");
     }
+    stage.provider_images = !stage.libraries.is_empty()
+        && plan
+            .nodes
+            .iter()
+            .any(|node| node.node_type == exact_core_plan::vocab::NodeType::Image as u8);
+    if stage.provider_images {
+        identity.push_str(" images");
+    }
     let digest = match uniform {
         true => stage.identity(&format!("{identity} uniform")),
         false => stage.identity(&identity),
@@ -234,6 +254,40 @@ pub(super) fn stage(
     }
     app.providers = Some(stamp);
     Ok(Some(stage))
+}
+
+/// Link the toasts of `scheduleLocal`, under the name and the icon of the app.
+fn reminders(
+    stage: &mut Stage,
+    (root, plan, id): (&Path, &Plan, &str),
+    app: &api::App,
+) -> Result<(), String> {
+    let mut schema = local::reminder_provider(plan, id, exact_pkg_notifications::schema())?;
+    local::finish_selection(id, &mut schema)?;
+    // Development sends its toasts apart from the built app's. An AppUserModelID has at most
+    // 128 characters, as an app.id has.
+    let sender = match app.dev {
+        true => format!("{:.124}-dev", app.id),
+        false => app.id.clone(),
+    };
+    let icon = contract::Manifest::read(root)?.square_png_icon(root)?;
+    let picture = match icon {
+        Some((_, bytes)) => {
+            stage.files.insert("src/reminders/icon.png".into(), bytes);
+            "Some(include_bytes!(\"icon.png\"))"
+        }
+        None => "None",
+    };
+    let source = format!(
+        "{REMINDERS}const ID: &str = {sender:?};\nconst NAME: &str = {:?};\nconst ICON: Option<&[u8]> = {picture};\n",
+        app.name
+    );
+    let schema = serde_json::to_vec(&schema).map_err(|e| e.to_string())?;
+    for (file, bytes) in [("mod.rs", source.into_bytes()), ("schema.json", schema)] {
+        stage.files.insert(format!("src/reminders/{file}"), bytes);
+    }
+    stage.packages.push("reminders".into());
+    Ok(())
 }
 
 fn queries(
@@ -263,7 +317,7 @@ fn queries(
         ));
     }
     let grants = contract::data_grants(root)?;
-    let mut selected = live::resource_queries(root, package, plan, false)
+    let mut selected = live::admit(root, package, false)
         .map_err(|why| format!("Windows cannot answer {names}. {why}"))?;
     selected.grants = grants;
     Ok(Some(selected))
@@ -304,14 +358,7 @@ pub(super) fn cargo(runner: api::Runner, script: bool) -> Result<PathBuf, String
         let asked = Command::new(compiler).arg("--version").output().ok()?;
         asked.status.success().then_some(())
     };
-    let needs_clang = matches!(
-        runner,
-        api::Runner::Script | api::Runner::ScriptAppCode | api::Runner::ScriptAppCodeHttp
-    ) || (matches!(
-        runner,
-        api::Runner::Web | api::Runner::Streams | api::Runner::Sockets
-    ) && script);
-    if needs_clang && clang().is_none() {
+    if needs_clang(runner, script) && clang().is_none() {
         missing.push(&set_clang);
     }
     let cargo = cargo
@@ -319,6 +366,20 @@ pub(super) fn cargo(runner: api::Runner, script: bool) -> Result<PathBuf, String
         .ok_or_else(|| missing_tools(&missing))?;
     source()?;
     Ok(cargo)
+}
+
+/// Whether the program has the engine of app.ts, whose C++ needs clang-cl.
+fn needs_clang(runner: api::Runner, script: bool) -> bool {
+    matches!(
+        runner,
+        api::Runner::Script
+            | api::Runner::ScriptAppCode
+            | api::Runner::ScriptAppCodeHttp
+            | api::Runner::Video
+    ) || (matches!(
+        runner,
+        api::Runner::Web | api::Runner::Streams | api::Runner::Sockets
+    ) && script)
 }
 
 fn missing_tools(missing: &[&str]) -> String {
@@ -427,12 +488,18 @@ pub(super) fn link(
     let (builds, _lease) = module_builds(root, local.as_deref())
         .map_err(|e| format!("Windows module build directory: {e}"))?;
     let mut libraries = Vec::new();
-    for library in &stage.libraries {
+    for (_, library) in &stage.libraries {
         let cache = builds.join("rust");
         library.build(root, &cache, exact_toolchain_api::TARGET, folder)?;
         let file = library.file();
-        let hash = digest(&folder.join(&file))?;
-        libraries.push((file, hash));
+        let path = folder.join(&file);
+        let (hash, decoder) = if stage.provider_images {
+            let bytes = std::fs::read(&path).map_err(|e| format!("{file}: {e}"))?;
+            (Sha256::digest(&bytes).into(), library.image_decoder(&bytes))
+        } else {
+            (digest(&path)?, None)
+        };
+        libraries.push((file, hash, decoder));
     }
     let source = source()?;
     let lock = source.join("Cargo.lock");
@@ -470,7 +537,7 @@ pub(super) fn link(
         }
         for name in libraries
             .iter()
-            .map(|(name, _)| name.as_str())
+            .map(|(name, ..)| name.as_str())
             .chain(surfaces.map(|_| "surface.dll"))
         {
             let bytes = std::fs::read(folder.join(name)).map_err(|e| format!("{name}: {e}"))?;
@@ -571,7 +638,7 @@ fn program(
     source: &Path,
     runner: api::Runner,
     identity: &str,
-    libraries: &[(String, [u8; 32])],
+    libraries: &[(String, [u8; 32], Option<&str>)],
     surface: Option<([u8; 32], bool)>,
 ) -> Result<(Stage, String), String> {
     program_for(
@@ -589,7 +656,7 @@ fn program_for(
     source: &Path,
     runner: api::Runner,
     identity: &str,
-    libraries: &[(String, [u8; 32])],
+    libraries: &[(String, [u8; 32], Option<&str>)],
     surface: Option<([u8; 32], bool)>,
 ) -> Result<(Stage, String), String> {
     let standalone_app_code = app_code.is_some_and(|(script, _)| !script);
@@ -606,11 +673,15 @@ fn program_for(
         api::Runner::Streams => ("streams", "Streams"),
         api::Runner::Sockets if standalone_app_code => ("sockets-only", "Sockets"),
         api::Runner::Sockets => ("sockets", "Sockets"),
+        api::Runner::Video => ("video", "Video"),
         api::Runner::Standard => ("standard", "Standard"),
         api::Runner::PictureCache => ("picture-cache", "PictureCache"),
     };
     let mut extra_args = String::new();
     let mut feature = format!("{feature:?}");
+    if stage.custom_sidebar {
+        feature.push_str(r#", "custom-sidebar""#);
+    }
     if let Some((script, http)) = app_code {
         if !matches!(
             runner,
@@ -636,11 +707,20 @@ fn program_for(
             extra_args.push_str(&format!(r#", include_bytes!({:?})"#, api::APP_CODE_FILE));
         }
     }
+    let decoders: Vec<_> = libraries.iter().filter_map(|(_, _, slug)| *slug).collect();
+    if stage.provider_images && !decoders.is_empty() {
+        feature.push_str(r#", "provider-images""#);
+        extra_args.push_str(&format!(", &{decoders:?}"));
+    }
+    let libraries: Vec<_> = libraries
+        .iter()
+        .map(|(name, hash, _)| (name, hash))
+        .collect();
     if !libraries.is_empty() {
         lookup.push_str("fn library(name: &str) -> Result<std::path::PathBuf, String> {\n");
         if portable {
             lookup.push_str("match name {\n");
-            for (name, digest) in libraries {
+            for (name, digest) in &libraries {
                 lookup.push_str(&format!(
                     "{name:?} => exact_windows_app::modules::library(name, {digest:?}, include_bytes!({name:?})),\n"
                 ));
@@ -666,6 +746,9 @@ fn program_for(
     }
     if stage.files.contains_key("src/login_item/mod.rs") {
         feature.push_str(r#", "login-item""#);
+    }
+    if stage.files.contains_key("src/reminders/mod.rs") {
+        feature.push_str(r#", "reminders""#);
     }
     if stage.clipboard_rgba {
         feature.push_str(r#", "clipboard-rgba""#);

@@ -95,9 +95,8 @@ those out of view:
 ## H6. The hosts
 
 The web, the test runner, Linux and Windows apps and standalone UIKit, AppKit and
-Android apps window a horizontal list. A Mac app needs the list placement consumer
-to restore the reading key after a change. A host without it reports
-`list.window-axis`. The AppKit test `horizontal_list_placement` checks
+Android apps window a horizontal list. An iOS or Mac app with a collection, and an
+iOS app whose Canvas `data/` draws, report `list.window-axis`. The AppKit test `horizontal_list_placement` checks
 both engine owners in a hidden window. Fewer than 20 of 2,000 fields
 are mounted at the start, middle and end. After a keyed jump, a width
 change and a gap change, inserting a card before the focused field
@@ -130,8 +129,10 @@ measured, inserted or resized. A wider window can move the end in front of that
 offset. The offset then stays at its card, and the strip returns there when the
 window shrinks. The new cards are mounted before the frame is painted, so no card
 is held in place meanwhile. The arrow keys, Tab, Shift with the wheel, a
-horizontal wheel or touchpad and the scroll bar move the strip. As on Linux, snap
-targets come from the mounted items, and a strip with `reorderdrop` reports
+horizontal wheel or touchpad and the scroll bar move the strip. A keyed reveal
+reads the axis from `RowAim::across`, as on Linux. Every packaged program except
+the plain one links keyed reveals, and an app that uses one gets such a program.
+Snap targets come from the mounted items, and a strip with `reorderdrop` reports
 `list.window-axis`.
 
 ## H7. Snapping strips and pagers on the web

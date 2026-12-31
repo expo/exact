@@ -54,12 +54,10 @@ fn refused_drive_open_reports_once_then_quiet_take_has_no_apply_error() {
         );
         let result: serde_json::Value =
             serde_json::from_slice(slice::from_raw_parts(bytes, len)).unwrap();
-        assert!(
-            result["refusal"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("unknown location")
-        );
+        assert!(result["refusal"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("unknown location"));
     }
     assert!(s.take().is_none());
     assert!(
@@ -78,11 +76,9 @@ fn a_reported_location_refusal_does_not_become_a_later_apply_error() {
         let raw = (&mut s as *mut Session).cast();
         let mut len = 0;
         let error = exact_session_error(raw, &mut len);
-        assert!(
-            std::str::from_utf8(slice::from_raw_parts(error, len))
-                .unwrap()
-                .contains("unknown location")
-        );
+        assert!(std::str::from_utf8(slice::from_raw_parts(error, len))
+            .unwrap()
+            .contains("unknown location"));
         assert!(s.take().is_none());
         exact_session_error(raw, &mut len);
         assert_eq!(len, 0, "reported refusal survived into the quiet take");

@@ -5,7 +5,7 @@
 
 use crate::abi;
 use core::marker::PhantomData;
-pub use exact_slab::{RowSink, is_null, read_bool, read_f64};
+pub use exact_slab::{is_null, read_bool, read_f64, RowSink};
 
 pub const ERR_PANIC: i32 = -1;
 pub const ERR_INVALID: i32 = -2;

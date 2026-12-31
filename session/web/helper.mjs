@@ -372,7 +372,7 @@ function browserInput(host,verb,id,motion,testing){
   const scrolls=value=>/^(auto|scroll)$/.test(value);
   const horizontal=!scrolls(style.overflowY)&&scrolls(style.overflowX);
   const actionable=n=>n.matches('button,input,select,textarea,a[href],summary,[role="button"]')||
-    n.onclick||Object.keys(n._events||{}).some(key=>key.startsWith('click:'));
+    n.onclick||Object.keys(n._events||{}).some(key=>/^click(:|$)/.test(key));
   const eligible=verb==='scroll'?scrolls(horizontal?style.overflowX:style.overflowY):
     verb==='type'?node.matches('input:read-write,textarea:read-write')||node.isContentEditable:
     verb==='enter'?node.matches('input:read-write[data-submit]')&&node.form:

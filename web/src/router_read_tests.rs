@@ -257,7 +257,11 @@ component About(visitId: string):
                 "{file}\n{source}"
             );
             // The visit that owns a node is read from its frame, or from the pane that is one.
-            let frame = ["'data-route-frame':k", "node.matches('[data-route-pane]')"];
+            let frame = [
+                "'data-route-frame':k",
+                "node.matches('[data-route-pane]')",
+                "routeOwner=node=>node.closest('[data-route-pane]')",
+            ];
             assert!(frame.iter().any(|f| html.contains(f)), "{file}\n{source}");
         }
     }

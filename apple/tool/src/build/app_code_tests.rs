@@ -259,6 +259,31 @@ fn check_ios_refuses_unsupported_combinations_and_checks_source_ownership() {
         .unwrap_err(),
         no_queries("app.rs")
     );
+    // A drawing-only logic crate (`export_draw!` without `export!`) coexists with compiled app code.
+    fs::create_dir_all(dir.path().join("logic/src")).unwrap();
+    fs::write(
+        dir.path().join("logic/src/lib.rs"),
+        "exact_logic_abi::export_draw!(caltrain_data::Caltrain);\n",
+    )
+    .unwrap();
+    let drawing_manifest =
+        with_manifest(serde_json::json!({"rust": {"module": {"package": "data"}}}));
+    assert_eq!(
+        check_ios(dir.path(), &plan, &drawing_manifest, false, true).unwrap(),
+        ["notes", "addNote"]
+    );
+    // Adding `export!` alongside `export_draw!` is still refused.
+    fs::write(
+        dir.path().join("logic/src/lib.rs"),
+        "exact_logic_abi::export!(caltrain_data::Caltrain, caltrain_data::Caltrain);\n\
+         exact_logic_abi::export_draw!(caltrain_data::Caltrain);\n",
+    )
+    .unwrap();
+    assert_eq!(
+        check_ios(dir.path(), &plan, &drawing_manifest, false, true).unwrap_err(),
+        no_queries("app.rs")
+    );
+    fs::remove_dir_all(dir.path().join("logic")).unwrap();
     assert_eq!(
         check_ios(
             dir.path(),

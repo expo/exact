@@ -3,13 +3,13 @@ use core_foundation::{base::TCFType, propertylist::CFPropertyList, string::CFStr
 use core_foundation_sys::{
     bundle::{CFBundleGetIdentifier, CFBundleGetMainBundle},
     preferences::{
-        CFPreferencesCopyAppValue, CFPreferencesSetAppValue, kCFPreferencesCurrentApplication,
+        kCFPreferencesCurrentApplication, CFPreferencesCopyAppValue, CFPreferencesSetAppValue,
     },
     string::CFStringRef,
 };
 use exact_core_plan::RootSettings;
 use exact_plan::{Plan, SlotsId, Value};
-use exact_plan_observe::{PERSIST_LIMIT, not_saved, restore_state, save};
+use exact_plan_observe::{not_saved, restore_state, save, PERSIST_LIMIT};
 use std::sync::Arc;
 
 #[cfg(all(exact_host_appkit, exact_root_settings))]

@@ -1,23 +1,23 @@
 //! Retain the original caller for each ticket. A provider operation belongs
 //! to the instance even when navigation revokes the first caller.
 use super::{
-    Answers, Batch, Call, CallFailure, CallFailureKind, Reply, Runtime, Ticket, modules::Dispatch,
+    modules::Dispatch, Answers, Batch, Call, CallFailure, CallFailureKind, Reply, Runtime, Ticket,
 };
 use crate::app_modules::ModuleResult;
 use exact_js_api::{ActorIdentity, EngineConfig, ExecutionMode};
 use exact_js_ibex::{
-    IbexActorRuntime, IbexAppCarrier,
     actor::{
-        ActorInstance, ActorOperation, ActorRead, ActorTicket,
         sockets::{SocketEvent, SocketRequest},
+        ActorInstance, ActorOperation, ActorRead, ActorTicket,
     },
+    IbexActorRuntime, IbexAppCarrier,
 };
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::sync::{
-    Arc,
     atomic::{AtomicU64, Ordering},
     mpsc::{Receiver, RecvTimeoutError, Sender},
+    Arc,
 };
 use std::time::Duration;
 

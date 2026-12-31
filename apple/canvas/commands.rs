@@ -59,7 +59,7 @@ fn operands(record: list::Record<'_>) -> Result<[f64; 6], String> {
         }
         LineWidth if ops[0] <= 0.0 => return err("record a positive line width"),
         Fill if !matches!(ops[0], 0.0 | 1.0) => {
-            return err("record a nonzero or evenodd fill rule");
+            return err("record a nonzero or evenodd fill rule")
         }
         _ => {}
     }

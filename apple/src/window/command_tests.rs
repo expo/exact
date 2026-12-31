@@ -1,4 +1,4 @@
-use super::{HostCommand, host_command_wire};
+use super::{host_command_wire, HostCommand};
 
 #[test]
 fn fixed_width_commands_keep_each_argument_with_its_command() {

@@ -344,7 +344,8 @@ impl Shared {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use exact_library_carrier::{AnswerValue, Carrier, Library, abi};
+    use exact_library_carrier::AnswerValue;
+    use exact_library_carrier::{abi, Carrier, Library};
     use exact_service_http::{HopRequest, OnHopDone};
     use std::sync::{
         atomic::{AtomicUsize, Ordering},

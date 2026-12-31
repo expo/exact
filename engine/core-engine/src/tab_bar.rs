@@ -21,6 +21,11 @@ use exact_scene::{
 use exact_schema::PropId;
 use std::collections::BTreeSet;
 
+/// Marks an authored `aside toolbarPlacement="sidebar"` subtree hosted inside the native window
+/// sidebar split pane (`bar == 0`, distinct from iPadOS's 1024/2048/4096 tab-sidebar slots).
+#[cfg(all(exact_host_appkit, any(not(exact_core_product), exact_custom_sidebar)))]
+pub(crate) const CUSTOM_SIDEBAR_FLAG: u32 = 8192;
+
 impl<const SELECT: u32> Sites<SELECT> {
     pub(super) fn publish_tab_bars(
         &self,
@@ -34,7 +39,48 @@ impl<const SELECT: u32> Sites<SELECT> {
                 numbers,
                 positions: &projection.rows,
             };
-            publish(nav.tabbed, &rows, &mut projection.tables, !self.drawn_bars);
+            publish(
+                nav.tabbed,
+                &rows,
+                &mut projection.tables,
+                !self.drawn_bars(),
+            );
+        }
+        #[cfg(all(exact_host_appkit, any(not(exact_core_product), exact_custom_sidebar)))]
+        self.publish_custom_sidebar(core, numbers, projection);
+    }
+
+    #[cfg(all(exact_host_appkit, any(not(exact_core_product), exact_custom_sidebar)))]
+    fn publish_custom_sidebar(
+        &self,
+        core: &exact_core::CoreSession,
+        numbers: &NodeNumbers,
+        projection: &mut Projection,
+    ) {
+        if !self.custom_sidebar() || self.drawn_bars() {
+            return;
+        }
+        projection
+            .tables
+            .sides
+            .tab_bar_items
+            .retain(|_, (item, _)| item.flags != CUSTOM_SIDEBAR_FLAG);
+        if projection
+            .tables
+            .sides
+            .tab_bars
+            .values()
+            .any(|(bar, _)| bar.adaptive != 0 && bar.hidden == 0)
+        {
+            return;
+        }
+        if let Some(id) =
+            crate::viewport::owner::select_custom_sidebar_aside(core, numbers, projection)
+        {
+            side(
+                &mut projection.tables.sides,
+                TabBarItem::new(id, 0, 0, CUSTOM_SIDEBAR_FLAG),
+            );
         }
     }
 
@@ -121,7 +167,7 @@ impl Navigation {
         update.route.as_ref() == self.routes.get(&node)
             && self.nodes.get(&node).map_or_else(
                 || !self.watches(update.props.name.as_deref()),
-                |old| *old == update.props,
+                |old| **old == update.props,
             )
     }
 }
@@ -698,11 +744,14 @@ fn sidebar_sections(
         })
     };
     let item = |id| &tables.items[rows.index(id).expect("published sidebar node")];
-    let Some(&column) = item(parent)
-        .children
-        .iter()
-        .find(|&&id| placed(id, "sidebar"))
-    else {
+    let Some(&column) = item(parent).children.iter().find(|&&id| {
+        placed(id, "sidebar")
+            && visible(id).is_some_and(|row| {
+                !row.properties
+                    .string(StringProperty::SemanticTag)
+                    .is_some_and(|tag| tag == "aside")
+            })
+    }) else {
         return;
     };
     let column_inert = parent_inert || item(column).node.flags & AUTHOREDINERT != 0;

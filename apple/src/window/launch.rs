@@ -1,4 +1,4 @@
-use super::{Viewport, c_void};
+use super::{c_void, Viewport};
 
 #[derive(Clone)]
 pub struct AppHandle {

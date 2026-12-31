@@ -626,6 +626,13 @@ while playing and fits a paused frame to its box. The video presenter
 reserves the window's picture provider. Use a separate window for
 `PicturePreview`.
 
+Use `startTime` and `endTime` in seconds to [play part of a file](../../docs/site/pages/platforms/windows.md#play-part-of-a-video). Check the images at the join and during a loop without opening a window. The packaged check uses a private desktop and waits for the app to report both ends.
+
+```sh
+cargo test -p exact-windows --features player --lib seeded_touching_parts -- --ignored
+cargo test -p exact-windows-app --features video --test desktop seeded_ended_starts_the_next_part_in_the_packaged_program -- --ignored --exact
+```
+
 These checks use the same silent 1080p clip. The first checks the painter.
 Run the second from a signed-in Windows session with hardware acceleration.
 It creates a private desktop and reads the video's own back buffer.
@@ -1075,10 +1082,12 @@ with Notes. The suggested name keeps the message number from the
 original conversation. This preview cannot send messages or contact
 a service.
 
-The list keeps stable message numbers across filters. Enable
-`list-seek` and call `scrollIntoView("timeline", key, block="nearest")`
-to bring an offscreen row into view. Use a fixed row height for exact
-placement. The host uses estimates until it measures other rows.
+The list keeps stable message numbers across filters. Call
+`scrollIntoView("timeline", key, block="nearest")` to bring an
+offscreen row into view. A packaged app can do so as it is. An
+executable built for one app needs the feature `list-seek`. Use a
+fixed row height for exact placement. The host uses estimates until
+it measures other rows.
 
 To move keyboard focus to a virtualized row, give its button a
 unique id that matches the string key. Reveal the row first.

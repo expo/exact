@@ -14,7 +14,7 @@ use crate::components_frames::{action_prop_params, is_scroller, Signatures, SVG_
 use crate::components_inputs::{expanded_input_refusals, shared_inputs, text_menu_needs_caller};
 use crate::components_slots::{self, Scrolled};
 use crate::labelled_by::untyped;
-use contract_syntax::{is_scroll_document, Attr, Component, Expr, File, Node, Span};
+use contract_syntax::{inline::calls, is_scroll_document, Attr, Component, Expr, File, Node, Span};
 use contract_types::Checked;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -656,11 +656,7 @@ pub(crate) fn prepare_with_expanded_tier(
     // Without the checks that `keep_keyed_calls` leaves out, a shared body can lose a style or
     // a native look of its caller.
     let strict = !allow_frames || !file.vnext().is_some_and(|v| v.keep_keyed_calls);
-    let anchored = |c: &Component| {
-        Node::walk(&c.view).any(|n| {
-            matches!(n, Node::Element { attrs, .. } if attrs.iter().any(|a| a.name == "contextTarget"))
-        })
-    };
+    let anchored = |c: &Component| crate::tags::has_context_target(&c.view);
     if file.components.len() <= 1 || file.components.iter().any(anchored) {
         if let Some(cs) = census.as_deref_mut() {
             cs.reject_all_unset("has-context-target");
@@ -693,8 +689,10 @@ pub(crate) fn prepare_with_expanded_tier(
     };
     let mut inline_edits = HashSet::new();
     for (action, &instance) in expanded.root.actions.iter().zip(&expanded.action_instances) {
-        if instance != 0 && contract_syntax::inline::calls::joins_record_edits(action) {
-            inline_edits.insert(&expanded.instances[instance as usize].component);
+        let component = &expanded.instances[instance as usize].component;
+        let large = || !single_use(component) && !calls::fits_once(action);
+        if instance != 0 && (calls::joins_record_edits(action) || large()) {
+            inline_edits.insert(component);
         }
     }
     let keep_ids = needs_expanded_ids(file, expanded);

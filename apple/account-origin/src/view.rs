@@ -150,6 +150,12 @@ impl View {
         self.remember(result)
     }
 
+    fn scrolled(&mut self, record: exact_engine_api::Observation, value: Vec<u8>) -> bool {
+        let remedy = "check the displayed scroll target";
+        let event = Event::Observed { record, value };
+        self.verdict(remedy, |e| e.post(event), &[Verdict::Queued]) && self.run()
+    }
+
     /// Run the engine, forget the turns it recorded, and ask the host to pump what it
     /// released.
     fn run(&mut self) -> bool {
@@ -307,6 +313,36 @@ entry!(exact_account_view_frame_counts(v, counts: *const exact_apple_session::Fr
     v.call(|engine| engine.attach_frame_counts((*counts).clone())).is_some()
 });
 
+#[cfg(exact_wall_clock)]
+entry!(exact_account_view_refresh_wall_clock(v, clock_changed: bool) -> i32 {
+    let mut ran = false;
+    let changed = v.call(|engine| {
+        let before = engine.next_turn_index();
+        let mut sample = Ok(false);
+        engine.measured(|core| {
+            // Pair both clock readings after measured has drained pending input.
+            sample = if clock_changed {
+                core.refresh_wall_clock()
+            } else {
+                core.refresh_place()
+            };
+            match sample {
+                Ok(true) => Verdict::Accepted,
+                Ok(false) => Verdict::Idle,
+                Err(_) => Verdict::CommitRefused,
+            }
+        });
+        // A refused sample can follow input that measured already committed.
+        ran = engine.next_turn_index() != before;
+        sample.map_err(Into::into)
+    });
+    if ran || changed == Some(true) {
+        v.prune();
+        v.post_released();
+    }
+    changed.map_or(-1, |updated| i32::from(updated || ran))
+});
+
 #[cfg(exact_page)]
 entry!(exact_account_view_window_visibility(v, focused: bool, hidden: bool) -> i32 {
     match v.call(|engine| engine.set_window_visibility(focused, hidden)) {
@@ -351,10 +387,12 @@ entry!(exact_account_view_refuse(v, ack: *const Acknowledgement) -> bool {
 entry!(exact_account_view_scrolled(v, session: u64, generation: u32, target: *const Target, offset: f64, maximum: f64, completed: bool) -> bool {
     let (record, value) =
         exact_engine_api::scroll_observation(session, generation, *target, offset, maximum, completed);
-    let remedy = "check the displayed scroll target";
-    let posted = v.verdict(remedy, |e| e.post(Event::Observed { record, value }), &[Verdict::Queued]);
-    posted && v.run()
+    v.scrolled(record, value)
 });
+
+#[cfg(exact_native)]
+exact_apple_session::list_entries!("exact_account_view_", View, |v, record, value| v
+    .scrolled(record, value));
 
 #[cfg(exact_native)]
 entry!(exact_account_view_native_decision(s, out: *mut exact_scene::NativeDecision) -> bool {

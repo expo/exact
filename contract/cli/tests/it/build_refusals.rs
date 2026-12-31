@@ -355,6 +355,18 @@ fn typescript_declared_grant_and_publication_are_checked_through_the_cli() {
 }
 
 #[test]
+fn a_typescript_package_in_contract_is_sent_to_app_ts() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        "use convex from \"@exact/convex\"\ncomponent App\n  view\n    text \"hello\"\n",
+    );
+    let errors = diagnostics(&app.run(&["app.contract", "--json", "-o", "out.plan"]), 1);
+    let message = errors[0]["message"].as_str().unwrap();
+    assert!(message.contains("Import it in app.ts"), "{message}");
+}
+
+#[test]
 fn a_missing_standard_module_has_a_named_refusal_and_a_fix() {
     let app = App::new();
     app.write(
@@ -399,6 +411,45 @@ pub(super) fn install_driver(app: &App) -> std::path::PathBuf {
     perms.set_mode(0o755);
     fs::set_permissions(&driver, perms).unwrap();
     tools
+}
+
+/// One helper refuses a field that it does not know. An older one ignores the functions of
+/// `app.rs` and cannot find `exact:app`.
+#[cfg(unix)]
+#[test]
+fn an_outdated_typescript_helper_is_named() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        include_str!("../../../../apps/web-fixture/data/app.contract"),
+    );
+    app.write("app.ts", "export {countLetters} from 'lookup'");
+    app.write(
+        "app.rs",
+        "fn twice(x: f64) -> f64 { x * 2.0 }\nexact_app::export!(direct: twice);",
+    );
+    let tools = install_driver(&app);
+    for reply in [
+        "echo 'Error: unknown field `direct_hex`' >&2; exit 1",
+        r#"echo '{"Err":{"code":"contract-ts-check","message":"Cannot find module '"'exact:app'"'"}}'"#,
+    ] {
+        fs::write(
+            tools.join("bin/exact-ts-build"),
+            format!("#!/bin/sh\ncat >/dev/null\n{reply}\n"),
+        )
+        .unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
+            .args(["build", "--target", "android"])
+            .args(PLAIN)
+            .env("EXACT_TS_TOOLS_DIR", &tools)
+            .current_dir(&app.0)
+            .output()
+            .unwrap();
+        let errors = diagnostics(&out, 1);
+        let message = errors[0]["message"].as_str().unwrap();
+        assert!(message.contains("exact-ts-build is older"), "{message}");
+        assert!(message.contains("cargo install"), "{message}");
+    }
 }
 
 #[cfg(unix)]

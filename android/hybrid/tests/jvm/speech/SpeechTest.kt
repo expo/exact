@@ -155,6 +155,16 @@ fun main() {
     expect()
     expect(bEnd, b, "interrupted")
     expect(ask(c), c, "canceled")
+    val waiting = say()
+    readTea(queue = true)
+    val behind = voice.id
+    stop(behind)
+    check(ask(waiting)() == null)
+    stop(waiting)
+    events.onStart(waiting)
+    expect()
+    expect(ask(waiting), waiting, "canceled")
+    expect(ask(behind), behind, "canceled")
     val slow = say(0.6)
     check(voice.rate == 0.9f) { "slow ${voice.rate}" }
     events.onStart(slow)

@@ -61,7 +61,11 @@ pub unsafe extern "C" fn exact_session_screen_captured(
 fn finish(session: &mut Session, result: Result<bool, String>) -> i32 {
     let changed = result == Ok(true);
     let kept = session.record(result.map(drop)) && (!changed || session.run());
-    if kept { changed.into() } else { -1 }
+    if kept {
+        changed.into()
+    } else {
+        -1
+    }
 }
 
 #[cfg(any(exact_frame_counts, all(test, not(exact_core_product))))]

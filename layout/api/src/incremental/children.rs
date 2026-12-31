@@ -354,7 +354,7 @@ impl crate::job::JobState {
         next: &ConstraintSpace,
     ) -> Option<&'a ScrollRows> {
         let rows = mark.scroll.as_deref()?;
-        let obs = self.caches.observation(&node)?;
+        let obs = self.written(node)?;
         // A parent may keep its placement while this port publishes new rows.
         // The replacement can supply the next move only if it owns this bookmark.
         let replacement = self.patched_live.get(&node);
@@ -970,15 +970,11 @@ impl LayoutJob {
             return false;
         }
         let obs = self.state.caches.observation(&node);
-        let asked = obs.map_or(&[][..], |obs| obs.questions.as_slice());
-        // The caller knows that the first question is of the present environment.
-        let env = asked.first().map(|q| q.env(&self.state.arena));
-        asked.iter().any(|q| match q {
-            ObservedEntry::Intrinsic(_, held) => {
-                let input = held.input();
-                !input.max_content_only && Some(input.env) == env
-            }
-            _ => false,
+        obs.is_some_and(|obs| {
+            obs.questions.as_slice().iter().any(|q| match q {
+                ObservedEntry::Intrinsic(_, held) => !held.input().max_content_only,
+                _ => false,
+            })
         })
     }
 

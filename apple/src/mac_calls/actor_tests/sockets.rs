@@ -284,7 +284,7 @@ impl exact_js_ibex::capsec_secrets::SecretStore for Kept {
 
 /// A session whose actor keeps its secrets in `store`, and the events of its sockets.
 fn signed(store: &Arc<Kept>) -> (Host, mpsc::Receiver<Request>) {
-    use exact_js_ibex_compile::{BundleInput, compile_bundle};
+    use exact_js_ibex_compile::{compile_bundle, BundleInput};
     let range = SIGNED.rfind("export {").unwrap()..SIGNED.len();
     let names = ["count", "plain", "__exactLocalPump"].map(|name| (name.into(), name.into()));
     let input = BundleInput::admit(SIGNED, range.clone(), &names).unwrap();

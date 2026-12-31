@@ -70,7 +70,7 @@ fn usage() -> String {
   contract previews <file.contract>
   contract why <file.contract> <name>
   contract gallery <app> -o <dir>  (<app>: a directory or app.contract; <dir>: a build cache, never the app's tree)
-  contract forma check <app> | eval <app> [--mode <axis>=<value>] | ir <app> [-o <forma.json>] | fmt <app> [--check]  (<app>: a directory, app.contract or file.forma; a flag before or after it)")
+  contract forma check <app> | eval <app> [--mode <axis>=<value>] [--json] | ir <app> [-o <forma.json>] | fmt <app> [--check]  (<app>: a directory, app.contract or file.forma; a flag before or after it)")
 }
 
 fn main() -> ExitCode {
@@ -883,8 +883,9 @@ fn check_cmd(args: &[String]) -> ExitCode {
     } else if report.ok && report.diagnostics.is_empty() {
         println!("{}: ok", report.file);
     } else {
-        for d in &report.diagnostics {
-            eprintln!("{}{}", d.error, session.excerpt(&d.error));
+        for places in report.diagnostics.chunk_by(|a, b| a.error.same(&b.error)) {
+            let places: Vec<_> = places.iter().map(|d| &d.error).collect();
+            eprintln!("{}", session.said(&places));
         }
     }
     if report.ok {

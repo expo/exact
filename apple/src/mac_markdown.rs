@@ -1,6 +1,6 @@
 //! Borrow UTF-8 source for one operation. All editor offsets on the wire are UTF-16.
-use exact_markdown::{BlockMove, Range, wire};
-use std::ffi::{CStr, CString, c_char};
+use exact_markdown::{wire, BlockMove, Range};
+use std::ffi::{c_char, CStr, CString};
 
 /// `ranges` holds a start and an end for each of `count` selections.
 /// An empty command requests styles for at most one. Without a selection, all syntax is hidden.

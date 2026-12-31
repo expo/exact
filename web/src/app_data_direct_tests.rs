@@ -290,9 +290,7 @@ fn sum(rows: Rows<'_, Order>) -> f64 { rows.iter().map(|r| r.price()).sum() }
         SIMPLE_MANIFEST,
         contract,
         Some(rs_no_direct),
-        Some(
-            "import { table } from \"exact:table\";\nexport function score() { return table.Order([]).length; }\n",
-        ),
+        Some("import { table } from \"exact:table\";\nexport function score() { return table.Order([]).length; }\n"),
     );
     let built = crate::build(&Build {
         app: app1,
@@ -315,9 +313,7 @@ fn sum(rows: Rows<'_, Order>) -> f64 { rows.iter().map(|r| r.price()).sum() }
         SIMPLE_MANIFEST,
         contract,
         Some(rs_with_direct),
-        Some(
-            "import { sum } from \"exact:app\";\nimport { table } from \"exact:table\";\nfunction evil() { return []; }\nconst bad = table.Order(evil());\nexport function score() { return sum(bad); }\n",
-        ),
+        Some("import { sum } from \"exact:app\";\nimport { table } from \"exact:table\";\nfunction evil() { return []; }\nconst bad = table.Order(evil());\nexport function score() { return sum(bad); }\n"),
     );
     let built = crate::build(&Build {
         app: app2,
@@ -337,9 +333,7 @@ fn sum(rows: Rows<'_, Order>) -> f64 { rows.iter().map(|r| r.price()).sum() }
         SIMPLE_MANIFEST,
         contract,
         Some(rs_with_direct),
-        Some(
-            "import { sum } from \"exact:app\";\nimport { table } from \"exact:table\";\nconst bad = table.Order(Array.from({ length: 1 }, () => ({ price: 1 })));\nexport function score() { return sum(bad); }\n",
-        ),
+        Some("import { sum } from \"exact:app\";\nimport { table } from \"exact:table\";\nconst bad = table.Order(Array.from({ length: 1 }, () => ({ price: 1 })));\nexport function score() { return sum(bad); }\n"),
     );
     let built = crate::build(&Build {
         app: app2b,
@@ -359,9 +353,7 @@ fn sum(rows: Rows<'_, Order>) -> f64 { rows.iter().map(|r| r.price()).sum() }
         SIMPLE_MANIFEST,
         contract,
         Some(rs_with_direct),
-        Some(
-            "import { sum } from \"exact:app\";\nexport function score() { return (__exactDirect as any).sum() + sum.length; }\n",
-        ),
+        Some("import { sum } from \"exact:app\";\nexport function score() { return (__exactDirect as any).sum() + sum.length; }\n"),
     );
     let built = crate::build(&Build {
         app: app2c,
@@ -390,9 +382,7 @@ component App:
         SIMPLE_MANIFEST,
         build_route_contract,
         Some(rs_with_direct),
-        Some(
-            "import { sum } from \"exact:app\";\nimport { table } from \"exact:table\";\nexport function score() { return sum(table.Order([{ price: 1 }])); }\n",
-        ),
+        Some("import { sum } from \"exact:app\";\nimport { table } from \"exact:table\";\nexport function score() { return sum(table.Order([{ price: 1 }])); }\n"),
     );
     let built = crate::build(&Build {
         app: app3,
@@ -423,9 +413,7 @@ component App:
         account_manifest,
         &account_contract,
         Some(rs_with_direct),
-        Some(
-            "import { sum } from \"exact:app\";\nimport { table } from \"exact:table\";\nexport function score(): number { return sum(table.Order([{ price: 9 }])); }\n",
-        ),
+        Some("import { sum } from \"exact:app\";\nimport { table } from \"exact:table\";\nexport function score(): number { return sum(table.Order([{ price: 9 }])); }\n"),
     );
     let out4 = t4.path().join("out");
     let built = crate::build(&Build {
@@ -489,9 +477,7 @@ component App:
         local_manifest,
         local_contract,
         Some(rs_with_direct),
-        Some(
-            "import { ping } from \"local/one\";\nimport { sum } from \"exact:app\";\nimport { table } from \"exact:table\";\nexport async function score(): Promise<number> {\n  const tag = \"./__exact_direct_module_spec__!\";\n  return tag.length + (await ping()) + sum(table.Order([{ price: 5 }]));\n}\n",
-        ),
+        Some("import { ping } from \"local/one\";\nimport { sum } from \"exact:app\";\nimport { table } from \"exact:table\";\nexport async function score(): Promise<number> {\n  const tag = \"./__exact_direct_module_spec__!\";\n  return tag.length + (await ping()) + sum(table.Order([{ price: 5 }]));\n}\n"),
     );
     let out5 = t5.path().join("out");
     let built = crate::build(&Build {

@@ -1,5 +1,5 @@
 use super::*;
-use crate::tests::{Measured, presented};
+use crate::tests::{presented, Measured};
 use exact_engine_api::Engine;
 
 /// Send `message` and count the turns that it takes.

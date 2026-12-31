@@ -75,6 +75,7 @@ It can also depend on a package in the app directory. For example, with
 
 Exact copies the bundles in `ios/Resources/` on each save. An edit to a file
 of a bundle keeps the executable. A new or removed bundle triggers a new link.
+An edit in another platform's folder, such as `web/`, keeps the executable too.
 
 Exact links on every save, and names the file or setting that is the reason:
 
@@ -122,6 +123,7 @@ Then read the part you need:
 - [Test a Swift provider](#test-a-swift-provider) through its generated adapter on a Mac.
 - [Build for a phone](#build-for-a-phone): preview builds and development signing.
 - [Build a widget](#build-a-widget): a native view with props and events.
+- [Stop the camera while the view is hidden](#stop-the-camera-while-the-view-is-hidden): what a view does when its tab is left.
 - [Ask for access](#ask-for-access): grants, permission prompts and location.
 - [Open a link in the app](#open-a-link-in-the-app): declare a route for a custom link.
 - [Rebuild after a native edit](#rebuild-after-a-native-edit): what a build can reuse.
@@ -259,7 +261,8 @@ call fails or the user declines.
 - Mount `camera-preview(width="100%", height=160, unavailable=onError)`
   after `requestCamera()` returns true. The error action takes a string.
   On Android, approve `android.permission.CAMERA` in `android.permissions`.
-  On the web use HTTPS or localhost. Removing the view stops the live feed.
+  On the web use HTTPS or localhost. The live feed stops while another tab or
+  page hides the view and when you remove it. Under a sheet it goes on, except on the web.
 - To review a still in the view, give it an `id` and listen for `phase`.
   With `id="finder"`, call `camera-preview.shutter(target="finder")` from a
   button when the phase is `"live"`. The view releases the camera and reports
@@ -1654,6 +1657,34 @@ options. If an Exact recorder holds the session, `speak` fails with
 `busy` and leaves the recorder running. The example skips that word.
 Speech that was playing without a hold keeps playing.
 
+On iOS, subscribe to `speechSynthesisAudioStatus()` to decide when to
+offer Listen. Check the same two flags before starting ambient speech
+on a new card. Keep the saved Autoplay preference separate.
+
+```contract
+use speak, SpeechUtteranceInfo, speechSynthesisAudioStatus, SpeechSynthesisAudioStatus from "local/speech-synthesis"
+
+component Card:
+  state autoplay = true persist
+  state word = "tea"
+  resource audio = speechSynthesisAudioStatus() as shape SpeechSynthesisAudioStatus
+  mutation reading as shape SpeechUtteranceInfo
+  action listen:
+    send reading = speak(text=word, lang="en-US")
+  view:
+    column:
+      text word
+      if !autoplay || audio.outputVolumeZero || audio.secondaryAudioShouldBeSilencedHint:
+        button "Listen" press=listen
+```
+
+The first value reports whether output volume is zero and whether iOS
+asks secondary audio to yield. Neither flag reads the silent switch.
+The stream checks both again on volume changes, route changes, silence
+hints and return to the foreground. It never activates the audio session
+or changes its category. iOS sends silence hints only to foreground apps
+with an active audio session. Outside iOS, omit this stream.
+
 To prepare the next sentence while the first plays, call
 `enqueueSpeech(text="本を読む", lang="ja-JP")` or pass `queue=true` to `speak`. Each call returns a
 fresh `id`. Match `word.utterance` to that ID to highlight the sentence
@@ -1663,8 +1694,9 @@ A dictionary pronunciation can replace the queue by omitting `queue`.
 
 For Stop All, call `cancelSpeech()`. For cleanup when leaving a card,
 save the ID returned by `speak` and call `cancelSpeech(id=cardId)`.
-The provider stops the whole queue only if that utterance is speaking
-or paused. A late cleanup leaves the next card alone.
+The ID can stop the whole queue as soon as its utterance reaches the
+front, even before playback starts. An ID waiting behind it cannot stop
+speech. A late cleanup leaves the next card alone.
 
 On iOS, macOS and the web, call `pauseSpeech(id=word.utterance)` and
 `resumeSpeech(id=word.utterance)`. On Apple, true means the host accepted
@@ -1796,7 +1828,8 @@ starts from the normal speed again. A voice can have limits of its own:
 on iOS and macOS the slowest is about half the normal speed and the
 fastest about four times.
 
-If your installed `speak` lacks `audioSession`, save any local edits,
+If your module lacks `audioSession` or `speechSynthesisAudioStatus`,
+save any local edits,
 remove `local/speech-synthesis` from `packages`, move the
 `modules/speech-synthesis` directory aside and run
 `exact module install speech-synthesis` again.
@@ -1921,9 +1954,11 @@ Undo restores the text and both readings together. The editor sends
 one document when conversion ends.
 
 For a form, set `returnKey="next"` and leave out the height. The editor
-grows and shrinks with the text, including the space above each line for
-readings. The form scrolls as a whole. Replace the `view` above with
-these declarations and the new `view`.
+reserves space above each line only while the document has readings.
+The form scrolls as a whole. Set `lang`, `font-family` and `font-size` as
+on `reading-text`. Here the editor uses Hiragino Sans at 23 points and
+follows the body size curve on iOS. Replace the `view` above with these
+declarations and the new `view`.
 
 ```contract
   state meaning = ""
@@ -1933,7 +1968,7 @@ these declarations and the new `view`.
   view:
     scroll height="100%":
       column gap=12 padding=16:
-        reading-editor(id="sentence", document=doc, changed=edit, width="100%", returnKey="next", submitted=advance)
+        reading-editor(id="sentence", document=doc, changed=edit, width="100%", returnKey="next", submitted=advance, lang="ja", font-family="Hiragino Sans", font-size="-exact-scaled(23px, -exact-body)")
         input id="meaning" bind=meaning placeholder="Meaning" aria-label="Meaning"
 ```
 
@@ -1944,19 +1979,49 @@ the selection without submitting. Pasting drops line breaks.
 With the default `returnKey="newline"`, Return inserts a line break
 and the editor scrolls within its height.
 
-To correct an existing reading, save its range and the document revision
-when the prompt opens. Send those values with the new reading. For example,
-after inserting 今, the second 生 spans UTF-16 offsets 7 through 8 (exclusive).
+To put Edit Reading beside Copy, import `ReadingSelection` from
+`"local/reading-editor"` and set `editReadingTitle="Edit Reading"` and
+`editReading=ask` on the editor. Leave the title empty to omit the command.
+It appears when one selection covers exactly one existing reading and
+the input method has no marked text. Moving the selection cancels the
+open menu's action, even if the text stays the same.
+
+In `🌱生と生`, choosing the second 生 gives `ask` UTF-16 offsets
+`start=4` and `end=5`. Prefill the prompt with `selection.reading` and
+send the saved offsets and revision on submit, as in the
+[complete form](schema/src/local/install/reading-editor/readings.contract).
 
 ```contract
-  action correct(savedRevision: number, value: string):
-    reading-editor.correctReading(target="sentence", revision=savedRevision, start=7, end=8, reading=value)
+  state prompt: ReadingSelection? = none
+  state draft = ""
+  action ask(selection: ReadingSelection):
+    prompt = some(selection)
+    draft = selection.reading
+  action correct:
+    match prompt:
+      some(saved):
+        reading-editor.correctReading(target="sentence", revision=saved.revision, start=saved.start, end=saved.end, reading=draft)
+      none:
+        draft = ""
+    prompt = none
 ```
 
-The editor sends one `changed` document. Undo restores the old reading
-before it undoes the insertion. The editor ignores corrections during
-conversion, for an older revision, or without an exact range match.
-An empty or unchanged reading also leaves history alone.
+To remove the reading or add one where the text has none, save the
+current revision and the UTF-16 range when the prompt opens. These
+actions target the second 生 in `🌱生と生`.
+
+```contract
+  action clearReading(savedRevision: number):
+    reading-editor.removeReading(target="sentence", revision=savedRevision, start=4, end=5)
+  action annotate(savedRevision: number, value: string):
+    reading-editor.addReading(target="sentence", revision=savedRevision, start=4, end=5, reading=value)
+```
+
+Each edit preserves text and selection, sends one `changed` document
+and takes one undo step. Use the new revision for the next edit.
+Additions must cover whole characters and cannot overlap a reading.
+Corrections and removals require an exact range match. The editor ignores
+empty or unchanged readings, stale revisions and commands during conversion.
 
 Store the document you receive, including its revision. To replace it
 from the app, use a higher integer revision. The editor applies that
@@ -2321,7 +2386,7 @@ See the [Mac signing steps](https://exact.expo.dev/docs/reference/app-json/hosts
 Run `exact module install group-storage` in each app. The installer binds
 the module to one root. The app can sign for other groups too.
 
-On iOS, [list the extensions that share the module’s group](../contract/reference/APP-JSON.md#share-files-between-ios-apps)
+On iOS, [list the extensions that share the module’s group](https://exact.expo.dev/docs/reference/app-json/hosts-and-release#share-files-between-ios-apps)
 to give a widget or keyboard access to that container. Run
 `exact check ios --sdk device --json` and look up each bundle ID under
 `result.bundle_requirements` to see its grants, entitlements and plist entries.
@@ -4316,6 +4381,65 @@ The service has to call `startForeground` with a notification within a few
 seconds. Each [type](https://developer.android.com/develop/background-work/services/fgs/service-types)
 has its own permission. Google Play asks for the reason that an app uses it.
 
+Decide what happens after a crash. With `START_NOT_STICKY` the service stays
+stopped and its notification goes away. With `START_STICKY` Android starts it
+again after about a second, with a null `intent`. It may then go back to the
+foreground only if it was there when the app crashed. A player that called
+`stopForeground` during a pause gets a `ForegroundServiceStartNotAllowedException`
+from `startForeground`. Uncaught, it is a second crash. If the service crashes
+within two minutes of such a start, the next try comes 30 minutes later.
+
+This service goes on by itself where Android allows it, and otherwise asks the
+person. A tap on a notification
+[may start a foreground service](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start#background-start-restriction-exemptions)
+from the background:
+
+```kotlin
+class RecorderService : Service() {
+    private val notes get() = getSystemService(NotificationManager::class.java)
+
+    override fun onBind(intent: Intent?) = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        try {
+            startForeground(1, notification("Recording"))
+        } catch (refused: RuntimeException) {
+            if (intent != null) throw refused
+            // Android started the service again after a crash, but not in the foreground.
+            val again = Intent(this, javaClass)
+            val tap = PendingIntent.getForegroundService(this, 0, again, PendingIntent.FLAG_IMMUTABLE)
+            notes.notify(1, notification("Recording stopped. Tap to go on.", tap))
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        // Start the work here. If `intent` is null, go on with what the module last saved.
+        return START_STICKY
+    }
+
+    private fun notification(text: String, tap: PendingIntent? = null): Notification {
+        val channel = NotificationChannel("recorder", "Recorder", NotificationManager.IMPORTANCE_DEFAULT)
+        notes.createNotificationChannel(channel)
+        return Notification.Builder(this, channel.id)
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle(text)
+            .setContentIntent(tap)
+            .build()
+    }
+}
+```
+
+From Android 13 on, notifications show only after the person allows them.
+[Request `android.permission.POST_NOTIFICATIONS`](#ask-for-access) before the
+start. An exact alarm could start the service without a tap, but it is not for
+this: Google Play allows `USE_EXACT_ALARM` only in an app
+[whose main function needs exact times](https://support.google.com/googleplay/android-developer/answer/13161072),
+such as an alarm clock or a calendar, and the person has to grant
+`SCHEDULE_EXACT_ALARM` in the settings.
+
+To try it, start the service, leave the app and run
+`adb shell am crash com.example.app`, once while the service is in the
+foreground and once after `stopForeground`.
+
 If the module also [records on iOS](#record-a-route-on-ios), its
 `module.contract` requires `geolocation` and `geolocation.background-updates`.
 The same two `grants` in `app.json` then cover both hosts. On Android they
@@ -5608,6 +5732,12 @@ To run a worker of the app’s `modules/web`, write `import { moduleURL } from "
 and `new Worker(moduleURL("worker.mjs"), { type: "module" })`. In the worker,
 `new URL("./model.bin", import.meta.url)` names the file beside it.
 
+A web provider can also import a `.wasm` file, its own or one of an SDK. The
+import gives the file's address relative to the provider, so make it absolute
+before use: `import file from "./codec.wasm"`, then
+`fetch(new URL(file, import.meta.url))`. The site publishes the file beside the
+provider.
+
 In TypeScript, an editor needs a declaration of `exact:modules`. Put it beside
 the provider, in `modules/viewer/web/exact-modules.d.ts`:
 
@@ -5791,6 +5921,98 @@ final class Card: ExactModule, ExactHatchProvider {
   }
 }
 ```
+
+### Stop the camera while the view is hidden
+
+When a person selects another tab or opens a page over this one, the views of
+the page stay mounted with their state. Exact calls `destroy()` only when it
+removes a view, so a camera, a sensor or a socket keeps running until your view
+stops it. On the web, an `if` on a hidden page also keeps its last value, so a
+guard around the view does not remove it. `exact test` reads only the page
+that shows. Each platform tells the view itself.
+
+**Web.** The hidden page is `inert`. `start` and `stop` are your own methods.
+
+```js
+class Camera {
+  constructor({ element }) {
+    this.element = element
+    this.covers = new MutationObserver(this.sync)
+    this.covers.observe(document, { subtree: true, attributeFilter: ["inert", "hidden"] })
+    document.addEventListener("visibilitychange", this.sync)
+    this.sync()
+  }
+  sync = () => {
+    const shown = !document.hidden && !this.element.closest("[inert],[hidden]")
+    if (shown === this.shown) return
+    this.shown = shown
+    if (shown) this.start()
+    else this.stop()
+  }
+  setProps() {}
+  destroy() {
+    this.covers.disconnect()
+    document.removeEventListener("visibilitychange", this.sync)
+    this.stop()
+  }
+}
+```
+
+The view can be hidden or removed while `getUserMedia` waits for an answer. When
+the stream arrives, stop its tracks if `stop` has run since the request. To stop
+when the view scrolls away too, add an `IntersectionObserver`. The installed
+[`camera`](#install-a-device-module) module does both.
+
+**Android.** Override
+[`onVisibilityAggregated`](https://developer.android.com/reference/android/view/View#onVisibilityAggregated(boolean))
+in the view that your `ExactNativeInstance` returns. Android calls it for the
+page and for the window, so it also covers a person who leaves the app.
+
+```kotlin
+override val view = object : TextureView(context) {
+    override fun onVisibilityAggregated(visible: Boolean) {
+        super.onVisibilityAggregated(visible)
+        if (visible) start() else stop()
+    }
+}
+```
+
+**iOS.** UIKit takes the hidden page out of its window. Override
+[`didMoveToWindow`](https://developer.apple.com/documentation/uikit/uiview/didmovetowindow())
+in the view that your instance returns. It can come more than once during a
+transition, so let `start` and `stop` do nothing when there is nothing to change.
+
+```swift
+override func didMoveToWindow() {
+  super.didMoveToWindow()
+  if window == nil { stop() } else { start() }
+}
+```
+
+**macOS.** AppKit hides the page and calls
+[`viewDidHide`](https://developer.apple.com/documentation/appkit/nsview/viewdidhide())
+and `viewDidUnhide`. A view that is made on a hidden page gets neither, so ask
+when it joins the window too. Do not set `isHidden` on that view yourself:
+AppKit then skips the calls for its page.
+
+```swift
+override func viewDidMoveToWindow() { sync() }
+override func viewDidHide() { sync() }
+override func viewDidUnhide() { sync() }
+
+private func sync() {
+  if window == nil || isHiddenOrHasHiddenAncestor { stop() } else { start() }
+}
+```
+
+A sheet or a dialog leaves the page behind it in sight, so no call comes. On the
+web, a route that opens as a sheet does make the page behind it `inert`.
+
+A sound or a recording that should go on in another tab needs none of this.
+Start it from an operation of the module rather than from a view.
+
+The views `barcode-scanner`, `Viewfinder` and the installed `camera-preview`
+stop and start their camera in this way.
 
 ### Put the AirPlay button beside a player
 
@@ -7193,9 +7415,8 @@ hosting controller and availability observer.
     #endif
 ```
 
-If a router keeps the camera screen mounted, set `active` to false
-when leaving it. In a recorder, mount the accessory on the existing
-camera view so both use one session.
+The camera stops while another page or tab hides this screen. In a recorder,
+mount the accessory on the existing camera view so both use one session.
 
 If the camera cannot start, the preview and its availability label stay
 hidden. To check the prompt in the simulator without a camera, temporarily
@@ -7292,8 +7513,8 @@ leave out Canvas drawers in `data/`. For `surfaces` or `worlds` on iOS or
 macOS, build from an Exact checkout.
 
 On Linux, use `scheduleLocal` with the same grant in an app that meets its
-[Linux requirements](PACKAGES.md#exactnotifications). `exact check` refuses a
-set time there.
+[Linux requirements](PACKAGES.md#exactnotifications). [Windows](https://exact.expo.dev/docs/platforms/windows#show-a-reminder)
+needs the same grant. `exact check` refuses a set time on both.
 
 On iOS and macOS, your own provider can instead request authorization directly
 from `UNUserNotificationCenter`. To post from your own Android provider,

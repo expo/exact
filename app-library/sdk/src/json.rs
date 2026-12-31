@@ -916,14 +916,14 @@ mod tests {
 
         // Overflowing number refused even inside a skipped field.
         assert!(from_str::<Note>(r#"{"id":"1","title":"a","done":true,"x":1e400}"#).is_err());
-        assert!(
-            from_str::<Note>(r#"{"id":"1","title":"a","done":true,"x":1.7976931348623159e308}"#)
-                .is_err()
-        );
-        assert!(
-            from_str::<Note>(r#"{"id":"1","title":"a","done":true,"x":1.7976931348623157e308}"#)
-                .is_ok()
-        );
+        assert!(from_str::<Note>(
+            r#"{"id":"1","title":"a","done":true,"x":1.7976931348623159e308}"#
+        )
+        .is_err());
+        assert!(from_str::<Note>(
+            r#"{"id":"1","title":"a","done":true,"x":1.7976931348623157e308}"#
+        )
+        .is_ok());
 
         // Strict RFC 8259 refusals: lone surrogates, unescaped control chars, trailing commas,
         // leading zeros, trailing garbage, depth > 127, bad UTF-8.

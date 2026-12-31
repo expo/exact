@@ -476,7 +476,7 @@ fn emit_stops(
     context: *mut c_void,
     emit: RouteStop,
 ) {
-    use exact_schema::detents::{Detent, route_order};
+    use exact_schema::detents::{route_order, Detent};
     for (key, words) in stops {
         for (index, stop) in route_order(&words) {
             let (unit, value) = match stop {
