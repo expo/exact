@@ -693,7 +693,16 @@ impl<const SELECT: u32> Sites<SELECT> {
                 }
                 let springload = !external && carried_flag(PropId::Springload);
                 let link = exact_scene::Href::new(node, external.into(), springload.into());
-                insert(sides, link, href);
+                // UIKit follows an href before delivering the press with its modifiers.
+                #[cfg(all(target_os = "ios", exact_list_selection, exact_list_primary))]
+                let primary = self
+                    .row_list(core, row.id)
+                    .is_some_and(|id| self.primary_list(id));
+                #[cfg(not(all(target_os = "ios", exact_list_selection, exact_list_primary)))]
+                let primary = false;
+                if !primary {
+                    insert(sides, link, href);
+                }
                 flags |= exact_scene::flag::PRESSABLE | exact_scene::flag::FOCUSABLE;
                 Some(exact_scene::Role::Link as u32)
             }
@@ -829,11 +838,12 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(exact_native)]
         self.publish_refresh(sides, node, kind, site.declaration, &row.properties);
-        #[cfg(all(exact_native, exact_list_selection))]
+        #[cfg(all(exact_native, exact_list_selection, exact_list_primary))]
         let flags = if cfg!(exact_host_appkit)
             && bound_list
             && site.press
             && state.0 & exact_scene::state::SELECTED != 0
+            && self.primary_list(site.declaration)
         {
             flags | exact_scene::flag::PRESSABLE
         } else {
@@ -867,7 +877,9 @@ impl<const SELECT: u32> Sites<SELECT> {
             .properties
             .flag(PropId::AccessibilitySelected as u16)
             .is_some()
-            && self.selection_row(core, row.id)
+            && self
+                .row_list(core, row.id)
+                .is_some_and(|id| self.list_selection(id).is_some())
         {
             state.0 |= exact_scene::state::SELECTIONMODE;
         }

@@ -783,11 +783,14 @@ impl Lowerer<'_> {
         // Return and menu commands are available only with a selection.
         if tag == "list" && !expanded.iter().any(|a| a.name == "delete") {
             let menu = self.list_actions.captures.contains_key(&(*span, *instance));
-            let bound = expanded.iter().any(|a| a.name == "bind");
-            if let Some(reader) = expanded
-                .iter()
-                .find(|a| (menu && a.name == "contextPopover") || (bound && a.name == "press"))
-            {
+
+            if let Some(reader) = expanded.iter().find(|a| {
+                (menu && a.name == "contextPopover")
+                    || (a.name == "press"
+                        && self
+                            .handler_target(a)
+                            .is_ok_and(|(_, _, _, tys)| Ty::list_action(tys)))
+            }) {
                 bindings.push(self.selection_binding(reader, expanded, scope, locals)?);
             }
         }

@@ -265,6 +265,7 @@ selection_flags! {
             node.node_type == NodeType::View as u8 && can_have_role(plan, &node, "meter")),
         mac_access_sets: false [hint] from mac_access_sets(plan),
         list_selection: false [input] from exact_core_plan::lists::uses_selection(plan),
+        list_primary: false [input] from plan.has_list_primary(),
         list_strip: false [input] from exact_core_plan::lists::uses_strip(plan),
         list_pins: false [input] from exact_core_plan::lists::uses_pins(plan),
         mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),
@@ -755,6 +756,7 @@ selection_flags! {
         swipe_cues: false derived(base.swipes && presentation::trackpad_swipe_cues(plan)),
         history_swipe: true from handles(plan, &[Historyswipe]),
         mouse_press: true [input] => "macMouseValues" derived(base.archive_plan.list_selection || plan.reads_mouse_record()),
+        opens_list: true [input] => "macListPrimary" derived(base.archive_plan.list_primary),
         double_clicks: true [shown] from handles(plan, &[Dblclick]),
         context_events: true => "macContextEvents" from plan.takes_event_record(Contextmenu, 0),
         text_menus: true derived(plan.nodes.iter().enumerate().any(|(i, node)| {

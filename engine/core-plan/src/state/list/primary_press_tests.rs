@@ -15,14 +15,8 @@ fn list_primary_press_opens_the_selection_once() {
     for invalid in [
         source.replace("bind=selected ", ""),
         source
-            .replace("press=open", "role=\"listbox\" press=clear")
-            .replace("  view:", "  action clear:\n    selected = []\n  view:"),
-        source
             .replace("string[]", "number[]")
             .replace("key=doc", "key=0"),
-        source
-            .replace("press=open", "press=clear")
-            .replace("  view:", "  action clear:\n    selected = []\n  view:"),
     ] {
         let error = contract::compile(&invalid)
             .err()
@@ -177,4 +171,23 @@ fn a_mac_click_starts_optional_selection_and_accessibility_opens_another_row() {
     press(&mut s, "D");
     assert_eq!(s.slot(SlotsId(1)), Some(&selected("D")));
     assert_eq!(s.slot(SlotsId(2)), Some(&Value::str(" D")));
+}
+
+#[test]
+fn ordinary_bound_list_presses_keep_their_signature() {
+    for role in ["", r#"role="listbox""#] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state selected: string[] = []
+  action clear:
+    selected = []
+  view:
+    list virtualized=true bind=selected {role} press=clear height=100:
+      for doc in ["A", "B"] key=doc:
+        button doc height=40
+"#
+        ))
+        .unwrap();
+        assert!(!plan.needs_press_detail());
+    }
 }

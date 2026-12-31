@@ -494,6 +494,7 @@ impl Selected {
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_list_selection(plan) {
             reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());
             self.config.list_selection = true;
+            self.config.list_primary = plan.has_list_primary();
         }
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_geometry(plan) {
             reject_if!(!(standalone || origin) || matches!(self.own, Some(Own::Seed | Own::DynamicCore)) => message.into());

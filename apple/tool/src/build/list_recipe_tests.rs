@@ -119,7 +119,8 @@ fn list_selection_links_only_for_bound_uikit_lists() {
         if !bound {
             source = source
                 .replace(" bind=selected", "")
-                .replace(" bind=picks", "");
+                .replace(" bind=picks", "")
+                .replace(" bind=docs", "");
         }
         let plan = contract::compile(&source).unwrap();
         let mut own = Selected::of(&BuildAction::Link);
@@ -140,6 +141,10 @@ fn list_selection_links_only_for_bound_uikit_lists() {
         assert_eq!(hooks.press_detail, primary);
         let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
         let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_list_primary")),
+            primary
+        );
         assert_eq!(
             args.iter().any(|a| a.contains("exact_press_detail")),
             primary

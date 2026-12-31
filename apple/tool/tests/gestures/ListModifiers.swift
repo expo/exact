@@ -13,6 +13,11 @@ extension Observe {
       app.buttons["Done"].tap()
       XCTAssertTrue(app.staticTexts["Selected [off]"].waitForExistence(timeout: 4))
     }
+    let link = app.buttons["Draft"]
+    XCUIElement.perform(withKeyModifiers: .command) { link.click() }
+    XCTAssertTrue(link.isSelected)
+    XCTAssertFalse(app.staticTexts["Link detail"].exists)
+    XCTAssertTrue(app.staticTexts["Opened [-]"].exists)
     row.tap()
     XCTAssertTrue(app.staticTexts["Opened [B]"].waitForExistence(timeout: 4))
   }

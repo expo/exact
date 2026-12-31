@@ -114,13 +114,21 @@ impl<const SELECT: u32> Sites<SELECT> {
     }
 
     #[cfg(all(exact_native, exact_list_selection))]
-    pub(crate) fn selection_row(&self, core: &exact_core::CoreSession, id: SlotId) -> bool {
+    pub(crate) fn row_list(&self, core: &exact_core::CoreSession, id: SlotId) -> Option<u32> {
         core.layout_output(id)
             .and_then(|row| row.parent)
             .filter(|&wrapper| core.declaration(wrapper) == Some(exact_core_plan::lists::VIEW))
             .and_then(|wrapper| core.layout_output(wrapper)?.parent)
             .and_then(|list| self.site(core, list).map(|(_, site)| site.declaration))
-            .is_some_and(|declaration| self.list_selection(declaration).is_some())
+    }
+
+    #[cfg(all(exact_native, exact_list_selection, exact_list_primary))]
+    pub(super) fn primary_list(&self, declaration: u32) -> bool {
+        self.plan
+            .node(exact_plan::NodesId(declaration))
+            .handlers
+            .iter()
+            .any(|h| self.plan.is_list_press(self.plan.handler(h)))
     }
 
     /// A pressed look owned by its own box follows the controls inside it.

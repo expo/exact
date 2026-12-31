@@ -22,6 +22,7 @@ component Cards:
     offset = y
   state other: string[2] = []
   state picks: string[2]? = none
+  state docs: string[1]? = none
   action prepare:
     picks = some([])
   action fill:
@@ -55,3 +56,7 @@ component Cards:
         for item in other key=item:
           link href="/detail" aria-label=item height=48 testId=item:
             text item text-align="center"
+      list virtualized=true bind=docs press=open height=48 estimated-item-height=48:
+        for item in ["Draft"] key=item:
+          link href="/detail" aria-label=item height=48 testId=item:
+            text item

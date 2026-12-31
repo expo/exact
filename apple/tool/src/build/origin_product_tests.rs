@@ -58,7 +58,7 @@ fn collections_select_settings_and_restoration_independently() {
 
 #[test]
 fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
-    let parts: [(fn(&mut CoreArchivePlan), &str); 21] = [
+    let parts: [(fn(&mut CoreArchivePlan), &str); 22] = [
         (|p| p.development = true, "exact_names_issuers"),
         (|p| p.restoration_state = true, "exact_restoration_state"),
         (|p| p.uikit.widget_values = true, "exact_widget_values"),
@@ -79,6 +79,7 @@ fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
         (|p| p.scroll_zoom = true, "exact_scroll_zoom"),
         (|p| p.image_fade = true, "exact_image_fade"),
         (|p| p.list_selection = true, "exact_list_selection"),
+        (|p| p.list_primary = true, "exact_list_primary"),
         (|p| p.bundle_version = true, "exact_bundle_version"),
     ];
     for (select, flag) in parts {
@@ -274,6 +275,7 @@ fn origin_archive_matches_the_swift_readers() {
             markdown_runs: false,
             list_pins: false,
             list_selection: false,
+            list_primary: false,
             geometry: false,
             code: Default::default(),
             localized: false,

@@ -233,7 +233,12 @@ impl Plan {
 
     /// UIKit needs the modifier flags even when no action reads a MouseEvent.
     pub fn needs_press_detail(&self) -> bool {
-        self.reads_mouse_record() || self.handlers.iter().any(|h| self.is_list_press(h))
+        self.reads_mouse_record() || self.has_list_primary()
+    }
+
+    /// Whether the release archive needs activation of a list selection.
+    pub fn has_list_primary(&self) -> bool {
+        self.handlers.iter().any(|h| self.is_list_press(h))
     }
 
     /// Whether a press handler accepts the optional mouse record.

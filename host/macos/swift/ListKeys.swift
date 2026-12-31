@@ -107,7 +107,7 @@ extension FlippedDocumentView {
       (key == .delete || key == .deleteForward) && deletes
       && event.modifierFlags.isDisjoint(with: [.command, .control, .option])
     let text = window?.firstResponder === self ? sidebar?.typedText(event) : nil
-    let opens = opensSelection(event)
+    let opens = macListPrimary && opensSelection(event)
     guard selects, let scroll = scrollOwner, let host = scroll.host,
       erases || key.map(keys.contains) == true || text != nil || opens
     else { return super.keyDown(with: event) }

@@ -1628,7 +1628,7 @@ On macOS the list selects as a system table does. A click on a row gives the lis
 
 Disabled rows are left out. The row that an arrow key reaches scrolls into view. A selection longer than the bound of the state, such as `string[100]`, changes nothing. A text field that has the focus keeps its own keys. An app's `keydown` action hears the arrow keys, the four keys that scroll and the two Delete keys before the list answers them. If your action handles such a key itself, call `preventDefault()` in it. Command-A is a command of the Edit menu and does not reach `keydown`.
 
-To open documents together, put `press` on the list and give the action a `ListActionEvent`. Use string keys. On Mac, a click starts selection even when `selected` is `none`. Clicking a selected document keeps the group selected. Double-click a selected document or press Return to open the group once, including documents scrolled out of view. The action receives the enabled keys in list order.
+To open documents together, put `press` on the list and give the action a `ListActionEvent`. Use string keys. On iOS, the list action takes precedence over a row link’s `href`. On Mac, a click starts selection even when `selected` is `none`. Clicking a selected document keeps the group selected. Double-click a selected document or press Return to open the group once, including documents scrolled out of view. The action receives the enabled keys in list order.
 
 ```contract
 component Documents:
@@ -1792,7 +1792,7 @@ component Move:
       button "Move" disabled=(destination == none)
 ```
 
-In both forms a tap or a click on a row selects it and does not run its `press`. With an optional list this holds only while the list is `some`. While it is `none`, Tab passes the list by on macOS, and the arrow keys and Command-A leave its rows alone. The web, Android, Linux and Windows refuse `bind` on a list.
+In both forms a tap or a click on a row selects it and does not run its `press`. With an optional list this holds only while the list is `some`. While it is `none`, the arrow keys and Command-A leave the rows alone on macOS. Tab skips the list unless it has a primary action. The web, Android, Linux and Windows refuse `bind` on a list.
 
 A grouped list, such as a settings screen, is a `list` with a `listStyle` of `"inset-grouped"`, `"grouped"` or `"plain"`, and a `section` for each group. `delete` on a row is its swipe to delete.
 

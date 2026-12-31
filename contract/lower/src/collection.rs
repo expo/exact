@@ -909,9 +909,6 @@ impl Lowerer<'_> {
             {
                 return err("lower-handler-type", "A list press with a `ListActionEvent` needs `bind` and string row keys. Bind a virtualized list to its string selection.", press.span);
             }
-            if bound && !primary {
-                return err("lower-handler-type", "Give the list's `press` action a `ListActionEvent` parameter or put `press` on the row button.", press.span);
-            }
         }
         let reorder = literal(attrs, "reorderdrop");
         if let Some(reorder) = reorder.filter(|_| !virtualized && !grouped) {

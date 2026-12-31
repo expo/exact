@@ -21,6 +21,9 @@ impl List {
     }
 
     fn primary(&self, plan: &Plan) -> Option<ActionsId> {
+        if !cfg!(exact_list_primary) {
+            return None;
+        }
         let parent = plan.regions[self.site.region as usize].parent?;
         plan.node(parent)
             .handlers
@@ -282,15 +285,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if !selection.editing() {
             return Some((Ok(Vec::new()), None));
         }
-        if key == keys::OPEN {
+        if cfg!(exact_list_primary) && key == keys::OPEN {
             let action = selection.list.primary(&self.plan)?;
             let held = selection.binding.held(&selection.value)?;
+            let refuses = self.refusals(selection.list);
             let rows = selection
                 .list
                 .selected_positions(held)
                 .into_iter()
-                .filter(|&i| !self.refusals(selection.list)(i))
+                .filter(|&i| !refuses(i))
                 .collect::<Vec<_>>();
+            drop(refuses);
             if rows.is_empty() {
                 return Some((Ok(Vec::new()), None));
             }
@@ -323,7 +328,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         };
         let RowSelection { list, row, primary } = &selection;
         let context = list.list.site.context.clone();
-        if let Some(action) = primary.filter(|_| !flag(0) && !flag(3)) {
+        if let Some(action) = primary.filter(|_| cfg!(exact_list_primary) && !flag(0) && !flag(3)) {
             // Assistive activation carries no pointer or a keyboard record with zero clicks.
             let activate = match &mouse {
                 Some(Value::Record(fields)) => {
@@ -559,7 +564,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
 
 impl RowSelection<'_> {
     pub(in crate::state) fn handles_press(&self) -> bool {
-        self.list.editing() || self.primary.is_some()
+        self.list.editing() || (cfg!(exact_list_primary) && self.primary.is_some())
     }
 }
 
