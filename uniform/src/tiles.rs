@@ -603,9 +603,9 @@ impl Tiles {
                     || !shows && !passes.is_empty()
             });
             if waits || missing {
-                for picture in pictures {
-                    if needs.insert(picture) && !self.renderer.has(&picture) {
-                        plan.wanted.push(picture);
+                for picture in &pictures {
+                    if needs.insert(*picture) && !self.renderer.has(picture) {
+                        plan.wanted.push(*picture);
                     }
                 }
             }
@@ -618,6 +618,9 @@ impl Tiles {
                 continue;
             }
             kept.waited = 0;
+            for picture in &pictures {
+                self.renderer.make_wash(picture);
+            }
             let (sides, within, pass) = self.compose(cell);
             let look = Look {
                 hash: wants,
