@@ -170,7 +170,7 @@ impl App {
             || self.local.is_some()
             || crate::writes(plan)
             || self.uniform
-            || !plan.modules.is_empty()
+            || crate::needs_modules(plan)
             || !plan.surfaces.is_empty()
         {
             return Err("host.windows.pictureCache needs the standard window with declared GET sources. Remove pictureCache for this app.".into());

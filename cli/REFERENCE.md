@@ -59,6 +59,7 @@ Verbs:
   check            Check Contract and hosts or emit editor grammars.
   setup            Check host prerequisites.
   release          Inspect, sign or stage a mobile release.
+  swift            Select Swift inputs for an app-owned session.
   build            Build an app.
   keys             Create a trust root and release keys.
   sign             Sign an update manifest offline.
@@ -127,7 +128,7 @@ Run `exact --static-web build APP --out DIRECTORY` to publish a site. Add `--dev
 - [Requests, records and checkpoints](#requests-records-and-checkpoints): [`requests`](#requests), [`answer`](#answer), [`record`](#record), [`why`](#why), [`checkpoint`](#checkpoint), [`reopen`](#reopen), [`leases`](#leases), [`handles`](#handles)
 - [Studio scenarios](#studio-scenarios): [`studio declare`](#studio-declare), [`studio select`](#studio-select), [`studio deselect`](#studio-deselect), [`studio input`](#studio-input), [`studio edit`](#studio-edit), [`studio tick`](#studio-tick), [`studio show`](#studio-show)
 - [Test and verify](#test-and-verify): [`test`](#test), [`verify`](#verify)
-- [Build and release](#build-and-release): [`build`](#build), [`cache`](#cache), [`release`](#release), [`keys`](#keys), [`sign`](#sign), [`push`](#push), [`symbolicate`](#symbolicate)
+- [Build and release](#build-and-release): [`build`](#build), [`swift`](#swift), [`cache`](#cache), [`release`](#release), [`keys`](#keys), [`sign`](#sign), [`push`](#push), [`symbolicate`](#symbolicate)
 
 ## Help and feedback
 
@@ -5702,6 +5703,70 @@ Its result, when it passes:
     "permits_native_code_ota",
     "privacy_manifest",
     "symbol_archive"
+  ],
+  "type": "object"
+}
+```
+
+### `swift`
+
+```text
+exact swift: Select Swift inputs for an app-owned session.
+
+Usage: exact swift <host> --out <string> [--sdk <string>]
+
+From the app root, use --json for sources, defines and Rust flags.
+Decode each base64 resource to its path in the bundle.
+With no app.ts or app.ibc, answer app-source calls.
+
+Hosts: ios, macos; it needs one.
+Target: none.
+Arguments:
+  --out <string>  required. New output directory.
+  --sdk <string>  optional. iOS SDK directory.
+Global flags: --json, --strict, --help.
+Side effects: writes-files.
+Progress: none. Cancellation: per-file.
+Refusals: check.finding, and the parser's.
+`exact explain <id>` explains a refusal.
+```
+
+Its result, when it passes:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "defines": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "resources": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "type": "object"
+    },
+    "rustflags": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "sources": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "sources",
+    "defines",
+    "rustflags",
+    "resources"
   ],
   "type": "object"
 }

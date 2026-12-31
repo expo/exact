@@ -1246,6 +1246,137 @@ component App:
     }
 }
 
+/// A page of a route with a list of `ROWS` rows under `PAGE`, and a `next` action that adds
+/// one to `ticks`.
+#[cfg(debug_assertions)]
+const PAGE: &str = r#"routes nav:
+  home "/"
+  notfound
+
+type Row = { id: number, label: string }
+component App:
+  state ticks = 0
+  state marked = 0
+  state items: Row[] = range(ROWS).map(i => Row(id=i, label=`Item ${i}`))
+  action next:
+    ticks = ticks + 1
+  action edit:
+    items = items.map(i => i.id == 3 ? Row(id=3, label="Edit 1") : i)
+  action mark(id: number):
+    marked = marked + id
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          button press=next testId="next":
+            text "Next"
+          button press=edit testId="edit":
+            text "Edit"
+"#;
+
+/// The panels of two tabs, where a page goes. The second stays unopened.
+#[cfg(debug_assertions)]
+const TABS: &str = r#"    main position="relative" width=320 height=480:
+      row role="tablist":
+        button height=24 role="tab" aria-controls="panel-home" aria-selected=true aria-label="Home"
+        button height=24 role="tab" aria-controls="panel-away" aria-label="Away"
+      for t in nav.tabs key=t.name:
+        column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
+"#;
+
+/// The clock and the grouped list, whose rows no turn of the clock changes.
+#[cfg(debug_assertions)]
+const GROUPED: &str = r#"          text `Tick ${ticks}`
+          list flex=1 min-height=0 listStyle="inset-grouped":
+            for g in range(ROWS / 6) key=g:
+              section:
+                header:
+                  text `${8 + g * 3}:00 AM`
+                for r in [0, 1, 2, 3, 4, 5] key=r:
+                  row min-height=60:
+                    button press=mark(r) aria-label="Mark" width=44 min-height=44:
+                      column width=24 height=24
+                    column flex=1:
+                      text `Item ${r}`
+                      text "202 kcal"
+"#;
+
+#[cfg(debug_assertions)]
+#[test]
+fn one_change_on_a_page_costs_the_same_beside_a_list_of_any_length() {
+    let flat = |list: &str, row: &str| {
+        format!("          list height=600{list}:\n            for i in items key=i.id:\n              column:\n                text i.label\n{row}")
+    };
+    let placeholder = r#"                if i.label == `Item ${i.id}`:
+                  box height=20
+                else:
+                  text "Loaded"
+"#;
+    let windowed = " virtualized=true estimated-item-height=40";
+    let leaf = GROUPED.replace("Item ${r}", "Item ${g == 1 && r == 2 ? ticks : 0}");
+    let tick: &[&str] = &["Tick 1"];
+    let views = [
+        (
+            "a clock above a grouped list",
+            "next",
+            GROUPED.to_owned(),
+            tick,
+        ),
+        ("one leaf of a section", "next", leaf, &["Tick 1", "Item 1"]),
+        ("one row's item", "edit", flat("", ""), &["Edit 1"]),
+        (
+            "one row's placeholder",
+            "edit",
+            flat("", placeholder),
+            &["Edit 1", "Loaded"],
+        ),
+        (
+            "a clock beside a window",
+            "next",
+            format!("{GROUPED}{}", flat(windowed, "")),
+            tick,
+        ),
+    ];
+    for (name, press, view, expected) in views {
+        for tabs in [false, true] {
+            let mut source = format!("{PAGE}{view}");
+            if tabs {
+                let (head, page) = source.split_once("    main:\n").unwrap();
+                let head = head.replace("home \"/\"", "tab home \"/\"\n  tab away \"/away\"");
+                let page = page
+                    .replace("stack(nav)", "t.stack")
+                    .replace('\n', "\n    ");
+                source = format!("{head}{TABS}    {}\n", page.trim_end());
+            }
+            let [short, long] = [24, 240].map(|rows| {
+                let plan = contract::compile(&source.replace("ROWS", &rows.to_string()));
+                let mut host = booted(&plan.unwrap_or_else(|e| panic!("{name}: {e:?}\n{source}")));
+                let before = host.engine.table_work().unwrap().bindings_run;
+                assert_eq!(
+                    host.apply(&Op::Press(press)),
+                    "(Queued, Accepted)",
+                    "{name}"
+                );
+                let after = host.engine.table_work().unwrap().bindings_run;
+                settle(&mut host).unwrap();
+                let scene = host.scene.tables();
+                for &shown in expected {
+                    assert!(
+                        scene.sides.texts.values().any(|(_, text)| text == shown),
+                        "{name}, tabs {tabs}, {rows} rows: missing {shown}"
+                    );
+                }
+                after - before
+            });
+            // A long list keeps its rows, which can spare a turn their list.
+            assert!(
+                long <= short && short < 200,
+                "{name}, tabs {tabs}: {short} bindings at 24 rows and {long} at 240"
+            );
+        }
+    }
+}
+
 #[cfg(exact_native)]
 #[path = "../tests/support/archive_tests.rs"]
 mod archive;

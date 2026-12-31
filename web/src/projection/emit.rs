@@ -169,6 +169,7 @@ fn emit_window(
     } else {
         format!("{}px", total as f64 * window.pitch)
     };
+    page.keyed += 1;
     page.html.push_str(&format!(
         "<div data-k=\"window-rail\" style=\"position:relative;overflow-anchor:none;flex:none;{size}:{length}{gap}\">"
     ));

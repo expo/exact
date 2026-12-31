@@ -165,6 +165,9 @@ impl LayoutJob {
                         {
                             let first = self.state.txn.first_made;
                             self.state.txn.undone = Some(first..self.state.arena.next_id());
+                            let [forgotten, edited] = self.state.txn.notes;
+                            self.state.forgotten.truncate(forgotten);
+                            self.state.edited.truncate(edited);
                         }
                         self.clear_txn();
                         return Some(replayed);
@@ -377,11 +380,7 @@ impl LayoutJob {
                     self.restore_root(key, rm.accepted_root);
                 }
             }
-            TxnUndo::Observed { key, old } => {
-                #[cfg(debug_assertions)]
-                self.state.forgotten.clear();
-                self.restore_observation(key, old);
-            }
+            TxnUndo::Observed { key, old } => self.restore_observation(key, old),
             TxnUndo::ObservedHeader {
                 key,
                 parent_epoch,

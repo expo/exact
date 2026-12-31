@@ -7,6 +7,60 @@ import vision from '../../modules/registry/declarations/vision.json' with {type:
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
 import { publishedPage, webPublisher, withBrowserApp } from './support/browser.mjs';
 
+/** Opens a page without a sign-in on `html`, with the file store and `exact:http` as modules. */
+async function uploadPage(browser, origins, html = '') {
+  const page = await browser.newPage();
+  const source = name => readFileSync('js/ts-build/src/web-' + name + '.mjs', 'utf8').replace(/\/\*(login|temporary)\*\/[^]*?\/\*\1\*\//g, '');
+  const modules = {
+    '/__exact_storage.mjs': source('storage').replace('__EXACT_DATABASE_NAME__', '"test"'),
+    '/__exact_http.mjs': source('http').replace('__EXACT_UPLOAD_GRANTS__',
+      JSON.stringify({origins, prefixes: ['app:/data']})),
+  };
+  await page.route('https://app.test/**', route => {
+    const body = modules[new URL(route.request().url()).pathname];
+    return route.fulfill(body ? {body, contentType: 'text/javascript'} : {body: html, contentType: 'text/html'});
+  });
+  await page.goto('https://app.test/');
+  return page;
+}
+
+test('upload progress survives a stopped request and gives the total of a file for the page itself', async () => {
+  await withBrowserApp('upload-stop', async (_, browser) => {
+    const page = await uploadPage(browser, ['self', 'https://files.test']);
+    // The server never answers.
+    await page.route('https://files.test/**', () => {});
+    const sent = page.waitForRequest('https://files.test/a');
+    await page.evaluate(async () => {
+      const {fs} = (await import('/__exact_storage.mjs'))['import.meta.storage'];
+      const {fetch, uploadProgress} = await import('/__exact_http.mjs');
+      await fs.writeFile('app:/data/clip', new Blob(['abc']));
+      globalThis.outcome = fetch('https://files.test/a', {method: 'POST', exactBodyFrom: 'app:/data/clip'})
+        .then(() => 'sent', error => `${error} ${uploadProgress()}`);
+    });
+    await sent;
+    const outcome = await page.evaluate(() => {
+      window.stop();
+      return Promise.race([outcome, new Promise(done => setTimeout(done, 2000, 'still pending'))]);
+    });
+    expect(outcome).toBe('TypeError: Failed to send to https://files.test undefined');
+
+    const own = await page.evaluate(async () => {
+      const {fetch, uploadProgress} = await import('/__exact_http.mjs');
+      let answer;
+      const asked = new Promise(resolve => {
+        globalThis.fetch = () => { resolve(); return new Promise(done => { answer = done; }); };
+      });
+      const reply = fetch('/', {method: 'POST', exactBodyFrom: 'app:/data/clip'});
+      await asked;
+      const pending = uploadProgress();
+      answer({url: location.href});
+      await reply;
+      return [pending, uploadProgress() ?? 'none'];
+    });
+    expect(own).toEqual([{loaded: 0, total: 3}, 'none']);
+  });
+});
+
 test('signing out fences pending file reads and upload responses', async () => {
   await withBrowserApp('upload-login', async (_, browser) => {
     const page = await browser.newPage();
@@ -118,18 +172,7 @@ test('signing out fences pending file reads and upload responses', async () => {
 test('a private window of WebKit keeps a picked file for an upload', async () => {
   const browser = await suiteBrowser('webkit');
   try {
-    const page = await browser.newPage();
-    const source = name => readFileSync('js/ts-build/src/web-' + name + '.mjs', 'utf8').replace(/\/\*(login|temporary)\*\/[^]*?\/\*\1\*\//g, '');
-    const modules = {
-      '/__exact_storage.mjs': source('storage').replace('__EXACT_DATABASE_NAME__', '"test"'),
-      '/__exact_http.mjs': source('http').replace('__EXACT_UPLOAD_GRANTS__',
-        JSON.stringify({origins: ['self'], prefixes: ['app:/data']})),
-    };
-    await page.route('https://app.test/**', route => {
-      const body = modules[new URL(route.request().url()).pathname];
-      return route.fulfill(body ? {body, contentType: 'text/javascript'} : {body: '<input type=file>', contentType: 'text/html'});
-    });
-    await page.goto('https://app.test/');
+    const page = await uploadPage(browser, ['self'], '<input type=file>');
     await page.locator('input').setInputFiles({name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from('abc')});
     const results = await page.evaluate(async () => {
       const {fs} = (await import('/__exact_storage.mjs'))['import.meta.storage'];
