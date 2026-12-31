@@ -3,19 +3,19 @@ use crate::{
     bitmap::Bitmap,
     colours,
     fields::Fields,
+    first::{Ahead, First, Look, symbols},
     letters::{Drawn, Font},
     pace::Due,
     screen::Screen,
-    surface::{Gpu, Look, Surface, ends, hurry},
+    surface::{Gpu, Surface, ends},
 };
 use exact_gpu_device::Size;
 use exact_gpu_vulkan::LayerMemory;
 use exact_painted::{APART, Part, Read};
-use exact_scene::{KeyframeAnim, Kind, Placed, Revision, Snapshot, Transform, exgl};
+use exact_scene::{KeyframeAnim, Kind, Placed, Revision, Snapshot, Transform};
 use exact_uniform::{
-    Again, Bytes, Colours, Encoded, Face, Letter, LetterKey, Manner, Picture, Pictures, Port, Pull,
-    QuickMap, QuickSet, RasterKey, Scheme, Stand, Stood, Texts, Vectors, Whole, Workers, again,
-    in_scene, lower_rest,
+    Again, Bytes, Encoded, Face, Letter, LetterKey, Picture, Pictures, Port, Pull, QuickMap,
+    QuickSet, RasterKey, Scheme, Stand, Stood, Texts, Tiles, Vectors, Whole, Workers, again,
 };
 use exact_vector::shapes;
 use std::{
@@ -119,62 +119,12 @@ pub struct Moved {
     pub fill: u32,
 }
 
-/// The letters in Android's fonts and the app's that the new lines of a revision have, each once.
-pub fn lent(revision: &Revision) -> Vec<LetterKey> {
-    let mut wanted = vec![];
-    for row in &revision.glyph_lines {
-        let start = row.wire_offset as usize;
-        let wire = revision.utf8.get(start..start + row.wire_count as usize);
-        let wire = wire.and_then(|wire| std::str::from_utf8(wire).ok());
-        let Some(wire) = wire.filter(|wire| !wire.is_empty()) else {
-            continue;
-        };
-        let lent = |face| Face::of(face).platform().is_some();
-        let mut any = false;
-        // Applying the scene reports lines that cannot be read.
-        let _ = exgl::visit_run_fonts_base64(wire, |face, _| any |= lent(face));
-        let Some(text) = any.then(|| exgl::decode_base64(wire).ok()).flatten() else {
-            continue;
-        };
-        let runs = text.lines.iter().flat_map(|line| &line.runs);
-        for run in runs.filter(|run| lent(run.face_index)) {
-            let (face, size) = (run.face_index, run.size_bits);
-            let glyphs = run.glyphs.iter().map(|glyph| glyph.gid);
-            wanted.extend(glyphs.map(|glyph| LetterKey { face, size, glyph }));
-        }
-    }
-    let mut seen = QuickSet::default();
-    wanted.retain(|key| seen.insert(*key));
-    wanted
-}
-
-/// A whole scene and what the page shows of it, which a thread reads while the host takes the scene.
-pub struct First {
-    scene: Snapshot,
-    texts: Texts,
-    page: Read,
-    pub letters: Vec<LetterKey>,
-}
-
-impl First {
-    pub fn read(revision: &Revision) -> Option<Self> {
-        hurry();
-        let (mut scene, mut texts) = (Snapshot::default(), Texts::default());
-        scene.apply(revision).ok()?;
-        let page = texts.read(&scene, Part::default()).ok()?;
-        Some(Self {
-            scene,
-            texts,
-            page,
-            letters: lent(revision),
-        })
-    }
-}
-
 pub struct View {
     scene: Snapshot,
     /// What a thread has read of this scene for the page, if no box in it moves.
     first: Option<Read>,
+    /// What it has made for that.
+    ahead: Option<Ahead>,
     /// The host's palette, if the app has a colour of it.
     palette: Option<colours::Words>,
     vectors: Vectors,
@@ -233,6 +183,7 @@ impl View {
         Ok(Self {
             scene: Snapshot::default(),
             first: None,
+            ahead: None,
             palette: None,
             vectors: Vectors::default(),
             pictures: Pictures::default(),
@@ -266,6 +217,11 @@ impl View {
     pub fn face(&self) -> Option<&String> {
         let key = self.waits.first()?;
         self.faces.get(Face::of(key.face).platform()? as usize)
+    }
+
+    /// Tiles for a page that is not shown yet.
+    pub fn tiles(&mut self) -> Tiles {
+        self.gpu.surface().tiles
     }
 
     /// Gives a font of the app, by the name of its face: its file, its number in it and its axes.
@@ -356,12 +312,10 @@ impl View {
     /// Takes a revision, and the letters of its new lines that [`lent`] gives.
     pub fn apply(&mut self, revision: &Revision, first: Option<First>, letters: Vec<LetterKey>) {
         self.letters(letters);
-        self.first = None;
-        if let Some(First {
-            scene, texts, page, ..
-        }) = first
-        {
-            (self.scene, self.texts, self.first) = (scene, texts, Some(page));
+        (self.first, self.ahead) = (None, None);
+        if let Some(first) = first {
+            (self.scene, self.texts) = (first.scene, first.texts);
+            (self.first, self.ahead) = (Some(first.page), first.ahead);
         } else if let Err(why) = self.scene.apply(revision) {
             self.scene = Snapshot::default();
             self.faded.clear();
@@ -372,12 +326,7 @@ impl View {
         let items = (0..self.scene.node_count()).filter_map(|at| self.scene.item_at(at));
         let beneath = items.filter(|item| BENEATH.contains(&item.node.kind));
         self.beneath = beneath.map(|item| item.node.node).collect();
-        #[cfg(exact_canvas_images)]
-        for (row, name) in self.scene.rows::<exact_scene::ImageSource>().values() {
-            if row.kind == exact_painted::SYMBOL {
-                self.vectors.symbol(name, crate::symbols::of);
-            }
-        }
+        symbols(&self.scene, &mut self.vectors);
         self.changed();
     }
 
@@ -389,7 +338,7 @@ impl View {
             moved |= self.scene.place(placed);
         }
         if moved {
-            self.first = None;
+            (self.first, self.ahead) = (None, None);
             self.changed();
         }
     }
@@ -995,13 +944,20 @@ impl View {
                 apart: &others,
                 ..Part::default()
             };
-            let first = self.first.take();
-            let first = first.filter(|_| node == PAGE && others.is_empty());
+            let whole = node == PAGE && others.is_empty();
+            let first = self.first.take().filter(|_| whole);
             match first.map_or_else(|| self.texts.read(&self.scene, part), Ok) {
                 Ok(read) => surface.read = Some(read),
                 Err(why) => self.say(why),
             }
             (surface.changed, surface.lowered) = (false, None);
+            let ahead = self.ahead.take();
+            if let Some(ahead) =
+                ahead.filter(|it| whole && it.look == look && it.palette == self.palette)
+            {
+                (surface.tiles, surface.lowered) = (ahead.tiles, Some(look));
+                surface.extent = surface.tiles.extent();
+            }
         }
         let scrolled = |node: u32| {
             let by = self.scrolled.get(&node).copied().unwrap_or_default();
@@ -1047,20 +1003,9 @@ impl View {
                 (paint.background_light, paint.background_dark) = (fill, fill);
             }
         }
-        let (page, refused) = {
-            let palette = self.palette.as_ref();
-            let platform = |node, role| colours::of(&self.scene, palette, node, role);
-            let (of, all) = in_scene(&self.scene, platform);
-            let manner = Manner {
-                scheme: look.scheme,
-                scale: look.scale,
-                by: look.by,
-                looks: &[],
-                lines: &[],
-                colours: Colours { of: &of, all },
-            };
-            lower_rest(&display, &clippers, pictures, vectors, manner)
-        };
+        let palette = self.palette.as_ref();
+        let (page, refused) =
+            look.lower(&self.scene, palette, &display, &clippers, pictures, vectors);
         refused.into_iter().for_each(|why| self.say(why));
         if look.fields {
             self.fields.place(node, &page.images);

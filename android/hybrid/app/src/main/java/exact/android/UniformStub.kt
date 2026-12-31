@@ -14,7 +14,13 @@ internal inline fun uniformPage() {}
 internal val UniformPage.draws: Boolean get() = false
 internal fun bundledFont(face: Int, size: Float): android.graphics.fonts.Font? = null
 internal fun UniformPage.prepare(cache: java.io.File) {}
-internal fun UniformPage.join(session: Long, cache: java.io.File) {}
+internal fun UniformPage.join(
+    session: Long,
+    cache: java.io.File,
+    density: Float,
+    dark: Boolean,
+    palette: IntArray?,
+) {}
 internal fun UniformPage.close() {}
 internal fun UniformPage.pictureArrived() {}
 internal fun UniformPage.trim() {}

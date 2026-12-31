@@ -54,7 +54,7 @@ internal object UniformNative {
 
     @JvmStatic external fun apply(): Long
     @JvmStatic external fun prepare(cache: String)
-    @JvmStatic external fun open(cache: String): Long
+    @JvmStatic external fun open(cache: String, density: Float, dark: Boolean, palette: IntArray?): Long
     @JvmStatic external fun close(view: Long)
     @JvmStatic external fun end(view: Long, top: Int)
     @JvmStatic external fun colours(view: Long, palette: IntArray)
@@ -272,11 +272,12 @@ internal class UniformPage {
 
     private fun shaders(cache: File) = File(cache, "uniform.pipelines").path
 
-    /** Takes the scenes of a session, before it gives the first. */
-    fun join(session: Long, cache: File) {
+    /** Takes the scenes of a session, before it gives the first, which is most likely to show like this. */
+    fun join(session: Long, cache: File, density: Float, dark: Boolean, palette: IntArray?) {
         early?.join()
-        val opened = UniformNative.open(shaders(cache))
+        val opened = UniformNative.open(shaders(cache), density, dark, palette)
         if (opened != 0L) UniformScenes.join(session, opened, UniformNative.apply())
+        coloured = palette
         view = opened
         DecoderNative.isHere = opened != 0L
     }

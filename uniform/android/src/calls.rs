@@ -2,9 +2,11 @@
 use crate::{
     bitmap::Bitmap,
     decode::Opened,
+    first::{Ahead, First, Look, lent},
     pace::Due,
     screen::Screen,
-    view::{Acts, First, Moved, View, lent, log},
+    surface::hurry,
+    view::{Acts, Moved, View, log},
 };
 use exact_gpu_device::Size;
 use exact_scene::{Array, Fill, Header, Placed, Revision};
@@ -31,6 +33,8 @@ struct Open {
     given: Mutex<Vec<Given>>,
     /// A thread that reads the scene of this revision, which has all of it.
     first: Mutex<Option<(u64, JoinHandle<Option<First>>)>>,
+    /// What that thread is to make besides, for the first scene.
+    ahead: Mutex<Option<Ahead>>,
     view: UnsafeCell<View>,
 }
 
@@ -84,7 +88,12 @@ unsafe extern "C" fn apply(
     if letters.is_none() {
         let whole = revision.clone();
         let reads = thread::Builder::new().name("uniform scene".into());
-        let reads = reads.spawn(move || First::read(&whole)).ok();
+        let ahead = open.ahead.lock().unwrap().take();
+        let reads = reads.spawn(move || {
+            hurry();
+            First::read(&whole, ahead)
+        });
+        let reads = reads.ok();
         *open.first.lock().unwrap() = reads.map(|reads| (revision.header.revision, reads));
     }
     open.given
@@ -116,18 +125,41 @@ pub extern "system" fn Java_exact_android_UniformNative_prepare(
     View::prepare(cache.resolve::<LogErrorAndDefault>().into());
 }
 
+/// Opens a view that is expected to show its first scene at this scale and in these colours, and gives 0
+/// if it cannot. The palette is the one that `colours` takes, or null.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_exact_android_UniformNative_open(
     mut env: EnvUnowned,
     _: JClass,
     cache: JString,
+    scale: jfloat,
+    dark: jboolean,
+    palette: JIntArray,
 ) -> jlong {
     let cache = env.with_env(|env| cache.try_to_string(env));
+    let palette = (!palette.is_null()).then(|| numbers(env, &palette));
+    let palette = palette.and_then(|palette| palette.try_into().ok());
     match View::open(cache.resolve::<LogErrorAndDefault>().into()) {
-        Ok(view) => {
-            let view = UnsafeCell::new(view);
-            let (given, first) = Default::default();
-            Box::into_raw(Box::new(Open { given, first, view })) as jlong
+        Ok(mut view) => {
+            let look = Look {
+                scheme: scheme(dark),
+                scale,
+                by: [0.; 2],
+                fill: None,
+                fields: false,
+            };
+            view.colours(palette);
+            let tiles = view.tiles();
+            Box::into_raw(Box::new(Open {
+                given: Mutex::default(),
+                first: Mutex::default(),
+                ahead: Mutex::new(Some(Ahead {
+                    look,
+                    palette,
+                    tiles,
+                })),
+                view: UnsafeCell::new(view),
+            })) as jlong
         }
         Err(why) => {
             log(&format!("The uniform renderer cannot draw here: {why}"));
