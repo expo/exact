@@ -3,6 +3,7 @@ use std::{io::Cursor, sync::Barrier, sync::Mutex, time::Duration};
 
 const FIXTURE: &str = include_str!("../tests/request-public/app.contract");
 const APP: &str = include_str!("../tests/request-public/app.ts");
+const MANIFEST: &str = include_str!("../tests/request-public/app.json");
 const LIMITS: Limits = Limits {
     requests: 4,
     waves: 3,
@@ -13,24 +14,27 @@ const LIMITS: Limits = Limits {
 };
 
 fn prepared(source: &str, app: &str, public: &[&str]) -> Result<Server, String> {
-    let manifest = include_str!("../tests/request-public/app.json");
-    prepared_with(manifest, source, app, public)
+    prepared_with(MANIFEST, source, &[("app.ts", app)], public)
+}
+
+fn app_of(manifest: &str, source: &str, files: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let own = [("app.contract", source), ("app.json", manifest)];
+    for (name, text) in own.iter().chain(files) {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    dir
 }
 
 fn prepared_with(
     manifest: &str,
     source: &str,
-    app: &str,
+    files: &[(&str, &str)],
     public: &[&str],
 ) -> Result<Server, String> {
-    let dir = tempfile::tempdir().unwrap();
-    for (name, text) in [
-        ("app.contract", source),
-        ("app.ts", app),
-        ("app.json", manifest),
-    ] {
-        std::fs::write(dir.path().join(name), text).unwrap();
-    }
+    let dir = app_of(manifest, source, files);
     prepare_public(dir.path(), public).map_err(|errors| errors[0].message.clone())
 }
 
@@ -109,7 +113,7 @@ fn the_document_holds_only_declared_fields_and_no_markup_of_an_answer() {
 
 #[test]
 fn a_misfit_or_a_failure_shows_as_a_failed_read_without_its_text() {
-    let code = r#"text (match failure(item) { case some(f) => f.code, case none => "Answered" })"#;
+    let code = r#"text (match failure(item) { case some(f) => `${f.code}:${f.message}`, case none => "Answered" })"#;
     let told = server(&edit(&[(
         r#"text failed(item) ? "No answer" : "Answered""#,
         code,
@@ -129,7 +133,7 @@ fn a_misfit_or_a_failure_shows_as_a_failed_read_without_its_text() {
     ] {
         let page = ask(&told, LIMITS, |_| answer.clone());
         assert_eq!(page.status, 200, "{page:?}");
-        assert!(page.html.contains(&format!(">{code}<")), "{page:?}");
+        assert!(page.html.contains(&format!(">{code}:<")), "{page:?}");
         assert!(!page.html.contains("the vault"));
         let sent = data(&page.html)["0"]["[\"7\"]"].clone();
         assert_eq!((&sent["code"], sent.get("body")), (&json!(code), None));
@@ -238,6 +242,12 @@ fn a_source_that_the_host_does_not_name_stays_with_the_browser() {
     let rest = BTreeSet::from(["cost".to_owned(), "shelf".to_owned()]);
     assert_eq!(page.left_out, rest);
 
+    // Without a resolver the browser asks for the named sources too, and for what depends on them.
+    let named = prepared(&early, APP, &["lookup", "price"]).unwrap();
+    let page = render_interactive(&named, "/details/7", LIMITS, no_get).unwrap();
+    let all = ["cost", "item", "shelf"].map(str::to_owned);
+    assert_eq!((page.status, page.left_out), (200, BTreeSet::from(all)));
+
     let both = prepared(&source, APP, &["lookup", "price"]).unwrap();
     let page = render_public(
         &both,
@@ -320,8 +330,130 @@ fn preparation_refuses_a_name_that_a_host_cannot_answer() {
     assert!(error.contains("the pages of lookup()"), "{error}");
     let live = edit(&[("render=build", "render=client")]);
     let shared = r#"{"name":"Shared","app":{"id":"dev.exact.web.shared","name":"Shared"},"dataActor":{"scope":"session-reset","sources":["lookup"]}}"#;
-    let error = prepared_with(shared, &live, APP, &["lookup"])
+    let error = prepared_with(shared, &live, &[("app.ts", APP)], &["lookup"])
         .err()
         .unwrap();
     assert!(error.contains("only a function of app.ts"), "{error}");
+}
+
+const PACKAGE: &str = r#"{"name":"Package","app":{"id":"dev.exact.web.package","name":"Package"},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#;
+
+/// The fixture with an operation of a package in place of its read of `app.ts`.
+fn package() -> String {
+    let source = edit(&[
+        (
+            "lookup(route.params.id) when open as shape Detail",
+            "notificationStatus() when open as shape NotificationStatus",
+        ),
+        ("text item.title", r#"text "Lamp""#),
+    ]);
+    format!("use notificationStatus, NotificationStatus from \"@exact/notifications\"\n{source}")
+}
+
+#[test]
+fn preparation_refuses_what_app_ts_does_not_answer_with_one_value() {
+    let mut wrong = Vec::new();
+    let mut refused = |manifest: &str, source: &str, files: &[(&str, &str)], name| {
+        let prepared = prepared_with(manifest, source, files, &[name]).map(drop);
+        if !matches!(&prepared, Err(error) if error.contains("only a function of app.ts")) {
+            wrong.push((manifest.to_owned(), prepared));
+        }
+    };
+    refused(PACKAGE, &package(), &[], "notificationStatus");
+
+    let rust = r#"use exact_app::Error;
+use exact_types::Detail;
+
+#[derive(Default)]
+struct App;
+
+exact_app::export!(App: lookup);
+
+impl App {
+    async fn lookup(&self, id: String) -> Result<Detail, Error> {
+        Ok(Detail { title: id })
+    }
+}
+"#;
+    refused(MANIFEST, FIXTURE, &[("app.rs", rust)], "lookup");
+
+    let owned = r#"{"name":"Owned","app":{"id":"dev.exact.web.owned","name":"Owned"},"modules":["app-sources"]}"#;
+    let module = "export function implementation() { return { lookup: id => ({ title: id }) }; }\n";
+    let live = edit(&[("render=build", "render=client")]);
+    refused(owned, &live, &[("modules/web/index.mjs", module)], "lookup");
+    assert_eq!(wrong, []);
+}
+
+/// Only an app whose `app.ts` imports a stream can answer a resource with an iterator.
+#[test]
+fn preparation_refuses_a_function_that_can_return_an_iterator() {
+    let manifest = r#"{"name":"Stream","app":{"id":"dev.exact.web.stream","name":"Stream"},"packages":["local/link"]}"#;
+    let live = edit(&[("render=build", "render=client")]);
+    let answer = |lookup: &str| {
+        let app = format!("import {{ titles }} from \"local/link\";\n{lookup}");
+        let files = [
+            ("app.ts", app.as_str()),
+            (
+                "modules/link/module.contract",
+                "module:\n  stream titles: string latest-value\n",
+            ),
+            (
+                "modules/link/web/index.mjs",
+                "export async function* titles() { yield 'Lamp'; }\n",
+            ),
+        ];
+        prepared_with(manifest, &live, &files, &["lookup"]).map(drop)
+    };
+    let each = "for await (const title of titles())";
+    let many =
+        format!("export async function* lookup(id: string) {{ {each} yield {{ title }}; }}\n");
+    let error = answer(&many).unwrap_err();
+    assert!(error.contains("only a function of app.ts"), "{error}");
+    let one = format!("export async function lookup(id: string): Promise<{{title: string}}> {{ {each} return {{ title }}; return {{ title: id }}; }}\n");
+    assert_eq!(answer(&one), Ok(()));
+}
+
+#[test]
+fn a_marked_list_leaves_out_what_does_not_match() {
+    let marked = edit(&[
+        (
+            "  title: string,",
+            "  title: string,\n  tags: string[] skip invalid,",
+        ),
+        ("text item.title", r#"text item.tags.join(" ")"#),
+    ]);
+    let app = APP.replace("{title: string}", "{title: string, tags: string[]}");
+    let app = app.replace("${id}`", "${id}`, tags: []");
+    let server = prepared(&marked, &app, &["lookup"]).unwrap();
+    let page = ask(&server, LIMITS, |_| {
+        Ok(json!({"title": "Lamp", "tags": ["new", 7, "red"]}))
+    });
+    assert_eq!(page.status, 200, "{page:?}");
+    assert!(page.html.contains(">new red</h1>"), "{page:?}");
+    let body = data(&page.html)["0"]["[\"7\"]"]["body"].clone();
+    let sent: Json = serde_json::from_str(body.as_str().unwrap()).unwrap();
+    assert_eq!(sent, json!({"title": "Lamp", "tags": ["new", "red"]}));
+}
+
+#[test]
+fn only_an_app_that_reads_app_ts_publishes_the_reader_of_its_answers() {
+    let scripts = |manifest: &str, source: &str, files: &[(&str, &str)]| {
+        let app = app_of(manifest, source, files);
+        let out = tempfile::tempdir().unwrap();
+        crate::tests::publish(app.path(), out.path());
+        let mut pending = vec![out.path().to_owned()];
+        let mut text = String::new();
+        while let Some(path) = pending.pop() {
+            if path.is_dir() {
+                pending.extend(std::fs::read_dir(path).unwrap().map(|e| e.unwrap().path()));
+            } else if let Ok(script) = std::fs::read_to_string(path) {
+                text += &script;
+            }
+        }
+        assert!(text.contains("function readAnswers("));
+        text
+    };
+    let asks = "row.lastKey=row.signature=row.previousArgs=null";
+    assert!(scripts(MANIFEST, FIXTURE, &[("app.ts", APP)]).contains(asks));
+    assert!(!scripts(PACKAGE, &package(), &[]).contains(asks));
 }

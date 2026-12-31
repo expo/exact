@@ -1,7 +1,7 @@
 //! The reader of the answers that a document rendered for a request carries (LLP 1153.004 §8).
 use crate::control_emission::{choose, pick};
 use crate::{census::Census, plan::Plan};
-use exact_plan::RenderPolicy;
+use exact_plan::{RenderPolicy, ResourcesRow};
 use std::collections::BTreeSet;
 
 /// Marks the data in the document, and lists the resources that it answers.
@@ -25,6 +25,12 @@ pub(crate) fn enabled(plan: &Plan, census: &Census) -> bool {
 pub(crate) fn has_data(plan: &Plan) -> bool {
     let mut resources = plan.resources.iter();
     resources.any(|row| !crate::resource::sources::platform(plan, row))
+}
+
+/// Whether a function of the app's own module answers `resource`. The browser can always ask it.
+pub(crate) fn app_read(plan: &Plan, resource: &ResourcesRow) -> bool {
+    crate::app_data::esm::resource(plan, resource)
+        && plan.module_named(plan.str(resource.source)).is_none()
 }
 
 /// Why the client could not start from the answers of this app's resources.
@@ -57,10 +63,7 @@ pub(crate) fn reader(plan: &Plan, js: &str, asked: bool) -> String {
     let check = check(&crate::web_keep::plan_digest12(plan));
     let live = crate::live_reads::enabled(plan);
     let shell = plan.facts.route_options.client_shell;
-    let app = plan
-        .resources
-        .iter()
-        .any(|row| crate::app_data::esm::resource(plan, row));
+    let app = plan.resources.iter().any(|row| app_read(plan, row));
     // A module's read has no request. The JSON of its arguments names its answer.
     let (rows, each, read) = if app {
         (

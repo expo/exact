@@ -1,8 +1,8 @@
 //! Reads of `app.ts` that a host answers in its own process (LLP 1153.004 §9).
-use super::{Call, CallFailure, Capability, Instant, Json, Plan, Reply};
+use super::{app_read, Call, CallFailure, Capability, Instant, Json, Plan, Reply};
 use exact_engine_api::CallFailureKind;
-use exact_js_value::{from_json_text, project_json, to_json, PlanShapes, Shape};
-use exact_plan::{bytecode::js_number, ResourcesId, ResourcesRow, SourcesRow, Value};
+use exact_js_value::{from_json_text, mended, project_json, to_json, PlanShapes, Shape};
+use exact_plan::{bytecode::js_number, ResourcesId, SourcesRow, Value};
 use std::collections::BTreeSet;
 
 /// One read of a source that [`prepare_public`](super::prepare_public) names.
@@ -70,11 +70,14 @@ impl Asked {
         })?;
         let fit = || {
             let declared = row(plan, &self.source)?;
-            let value = project_json(&answer, &PlanShapes::answers(plan).answer(declared)?)?;
-            if !value.conforms(plan, declared.ty) {
-                return Err(exact_plan::mismatch(plan, &value, declared.ty));
-            }
             let shape = Shape::from_plan(plan, declared.ty)?;
+            let value = mended::answer(plan, declared, &answer, |answer| {
+                let value = project_json(answer, &shape)?;
+                match value.conforms(plan, declared.ty) {
+                    true => Ok(value),
+                    false => Err(exact_plan::mismatch(plan, &value, declared.ty)),
+                }
+            })?;
             Ok(to_json(&value, &shape)?.to_string())
         };
         fit().map_err(|why: String| failure("shape", format!("{}: {why}", self.source)))
@@ -130,12 +133,6 @@ fn stringify(value: &Value, shape: &Shape, out: &mut String) -> Result<(), Strin
         (shape, value) => out.push_str(&to_json(value, shape)?.to_string()),
     }
     Ok(())
-}
-
-/// Whether a function of the app's own module answers `resource`. The browser can always ask it.
-pub(super) fn app_read(plan: &Plan, resource: &ResourcesRow) -> bool {
-    crate::app_data::esm::resource(plan, resource)
-        && plan.module_named(plan.str(resource.source)).is_none()
 }
 
 /// Checks that each name is a function of `app.ts` that a host can answer with one value.

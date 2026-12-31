@@ -2,7 +2,7 @@
 //! Prepare once alongside the static publication. A `None` answer leaves the
 //! request with the static host, including guards that need browser state.
 use crate::{census::Census, native_route, output, plan::Plan, projection, route_documents};
-use crate::{control_emission::pick, snapshot};
+use crate::{control_emission::pick, request_answers::app_read, snapshot};
 use exact_core_engine::{style_snapshot::RequestPlan, Capability, CoreEngine};
 use exact_core_route::{RouteTables, Routes};
 use exact_diag::Diagnostic;
@@ -24,7 +24,7 @@ mod interactive;
 use interactive::{Answers, Recipe, Shell};
 #[path = "request_public.rs"]
 mod public;
-use public::{app_read, Asked};
+use public::Asked;
 pub use public::{Ask, Resolve};
 pub use transport::{Get, Limits, Upstream};
 
@@ -321,7 +321,7 @@ impl Server {
             engine
                 .open(&canonical)
                 .map_err(|e| Answer::refused(e.to_string()))?;
-            let mut answers = shell.map(|_| Answers::new(&self.recipe));
+            let mut answers = shell.map(|_| Answers::new(&self.recipe, resolve.is_some()));
             settle(
                 &mut engine,
                 &canonical,
@@ -613,9 +613,7 @@ fn settle<R: Read>(
         if let Some(answers) = answers.as_mut() {
             work.retain(|request| !answers.needs_browser(request.target()));
             for call in calls {
-                if budget.resolve.is_none() {
-                    answers.left_out.insert(call.target);
-                } else if !answers.needs_browser(&call.target) {
+                if !answers.needs_browser(&call.target) {
                     let asked = Asked::new(engine.plan(), call).map_err(Answer::refused)?;
                     work.push(Request::Ask(asked));
                 }

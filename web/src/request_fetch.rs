@@ -1,5 +1,5 @@
 //! Single-hop transport and bounded, concurrent reads for a request document.
-use super::{io, public, Answer, Instant, Read, Reply, Request, Resolve};
+use super::{io, public, Answer, CallFailure, Instant, Read, Reply, Request, Resolve};
 use exact_core_engine::{Capability, CoreEngine, HttpOwner};
 use exact_engine_api::{FailureKind, Work};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -118,7 +118,12 @@ impl<'a> Budget<'a> {
                             };
                             self.read(request, response, deadline)?
                         }
-                        Err(error) => Reply::Called(Err(error)),
+                        // The page can show the message of a failure, and this one can name
+                        // parts of the host.
+                        Err(error) => Reply::Called(Err(CallFailure {
+                            message: String::new(),
+                            ..error
+                        })),
                     }
                 }
             };

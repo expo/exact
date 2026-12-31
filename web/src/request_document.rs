@@ -18,8 +18,9 @@ pub(super) struct Recipe {
     title: String,
     /// The resources whose failures the app reads, not only that they failed.
     failure_reads: BTreeSet<usize>,
-    /// The resources that only the browser can ask for.
-    browser_asks: BTreeSet<String>,
+    /// The resources that the browser asks for when no host answers a public source, and when one
+    /// does.
+    browser_asks: [BTreeSet<String>; 2],
     digest: String,
     /// Whether a published script reads answers for this plan, in a document or in a file.
     reads: bool,
@@ -71,12 +72,12 @@ impl Recipe {
             turn_candidate: shared.turn_candidate,
             title: shared.title.into(),
             failure_reads: request_answers::failure_reads(plan),
-            browser_asks: plan
-                .resources
-                .iter()
-                .filter(|row| needs_browser(plan, row, &public))
-                .map(|row| plan.str(row.name).to_owned())
-                .collect(),
+            browser_asks: [BTreeSet::new(), public].map(|public| {
+                let rows = plan.resources.iter();
+                rows.filter(|row| needs_browser(plan, row, &public))
+                    .map(|row| plan.str(row.name).to_owned())
+                    .collect()
+            }),
         }
     }
 
@@ -261,9 +262,9 @@ pub(super) fn sent(plan: &exact_plan::Plan, request: &Request, reply: &Reply) ->
 }
 
 impl Answers {
-    pub(super) fn new(recipe: &Recipe) -> Self {
+    pub(super) fn new(recipe: &Recipe, resolves: bool) -> Self {
         Self {
-            browser_asks: recipe.browser_asks.clone(),
+            browser_asks: recipe.browser_asks[usize::from(resolves)].clone(),
             failure_reads: recipe.failure_reads.clone(),
             ..Self::default()
         }

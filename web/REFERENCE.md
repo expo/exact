@@ -838,11 +838,11 @@ let answer = request::render_public(&server, url, limits, fetch, |ask| {
 ```
 
 - Name only sources whose answer any visitor may read. The server never runs `app.ts`. The browser starts with the answer in the document and calls `app.ts` on a `refresh`, for other arguments and on a later visit.
-- The document holds the declared fields of the answer and drops every other field. An answer of another shape is a failure with code `shape`. To give a failure a code of your own, use `CallFailure::with_source_code`. The page can show its `code`. Its message stays on the server.
+- The document holds the declared fields of the answer and drops every other field. An answer of another shape is a failure with code `shape`. To give a failure a code of your own, use `CallFailure::with_source_code`. The page can show its `code`. Its message stays on the server, so `failure(item).message` is empty. A list marked `skip invalid` leaves out the items that do not match.
 - Each read counts against `Limits` as a GET does. Return before `ask.deadline`: the server waits for the resolver, and a later answer is a failure with code `timeout`. Independent reads can call the resolver on several threads.
 - For an app without HTTP sources, pass a `fetch` that is never called: `|_| Err::<request::Upstream<std::io::Empty>, _>(std::io::ErrorKind::Unsupported.into())`.
 - The browser asks for every `app.ts` source that you do not name, and `answer.left_out` lists those of the first view. `render_interactive` leaves all of them to the browser. A guard that reads `app.ts` keeps the published page (`None`).
-- Preparation refuses a source with `pages`, a source of `dataActor`, a function that can return an iterator, and any source of an app with `app.rs` or `modules/web`. If the app imports local modules, declare the function `async`.
+- Preparation refuses a source with `pages`, a source of `dataActor`, a function that can return an iterator, and any source of an app with `app.rs` or `modules/web`. If `app.ts` imports a stream of the app's own module, declare the function `async`.
 
 ### URL snapshots
 
