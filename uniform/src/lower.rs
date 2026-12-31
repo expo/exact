@@ -42,7 +42,7 @@ pub struct Shape {
 }
 
 /// One fill: `outer` less `hole`.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Quad {
     pub outer: Shape,
     /// The padding box when the fill is a border. Empty for a background.
@@ -106,6 +106,16 @@ pub enum Item {
     Border(u32),
     /// The shadow of a text or of what is in a box, which can be several masks.
     Shade(u32),
+}
+
+impl Item {
+    #[inline]
+    pub(crate) fn letter(&self) -> Option<&Glyph> {
+        match self {
+            Self::Glyph(glyph) => Some(glyph),
+            _ => None,
+        }
+    }
 }
 
 /// What moves together under one clip (LLP 1172.023.007 D6). Positions are those of a page
