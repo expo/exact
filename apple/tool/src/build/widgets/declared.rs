@@ -338,7 +338,8 @@ fn module(
         .any(|entry| exact_core_link::plan_uses_android_progress(&entry.plan));
     if !progress {
         bundle += r#"struct WidgetProgress: Sendable {
-  init(_ value: UInt32) {}
+  var accent: WidgetColour? { nil }
+  init(_ session: UnsafeMutableRawPointer, _ node: UInt32, _ value: UInt32) {}
   func draw(_ item: WidgetItem) -> EmptyView { EmptyView() }
 }
 "#;

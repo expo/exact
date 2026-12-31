@@ -24,6 +24,17 @@ pub(crate) struct Accented {
     ink: [u32; 2],
 }
 
+#[cfg(not(exact_core_product))]
+impl CoreEngine {
+    /// The light and dark accent of a published node, or none for the system tint.
+    pub fn node_accent(&self, node: u32) -> Option<[u32; 2]> {
+        let slot = self.view.numbers.id(node)?;
+        let sites = &self.view.sites;
+        let styles = self.session.as_ref()?.style_reader();
+        sites.nearest_accent(sites.accents.as_ref()?, &styles, slot)
+    }
+}
+
 impl Accents {
     pub(crate) fn new(plan: &exact_plan::Plan, links: exact_core_plan::Links) -> Option<Self> {
         use exact_core_plan::{vocab::StyleId::AccentColor, BindingKey};

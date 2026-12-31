@@ -416,15 +416,15 @@ component FastActivity
     view slot="compactTrailing"
       link `${left} h` href="/fast" font-size=10 line-height=12px
     view slot="minimal"
-      progress value=left max=4 width=58 height=58 border-radius="50%" aria-label="Fast"
+      progress value=left max=4 width=58 height=58 border-radius="50%" aria-label="Fast" accent-color="#9ccc65"
     view slot="expanded"
       view slot="leading"
         button name="stop" value=(note ?? "none") font-size=10 line-height=12px
           text "Stop"
       view slot="trailing"
-        text "t"
-      view slot="center"
-        text "c"
+        progress start=1700000000000 end=(1700000000000 + left * 120000) width=58 height=58 border-radius="50%" accent-color=(left == 1 ? "#9ccc65" : "#66d17a") aria-label="Fast"
+      view slot="center" accent-color="light-dark(#112233, #445566)"
+        progress start=1700000000000 end=1700000120000 format="countdown" width=90 height=4
       view slot="bottom" data-privacy="public" background-color="#405060"
         text "b" font-size=10 line-height=12px
 component App
@@ -617,6 +617,20 @@ import SwiftUI
     if top == 0 || bottom == 0 || pixels[29 * 58 + 29] != 0 {
       print("Expected a ring, saw \(top) and \(bottom) pixels, center \(pixels[29 * 58 + 29])")
     }
+    let start = Date(timeIntervalSince1970: 1_700_000_000)
+    let times = start...start.addingTimeInterval(120)
+    func progress(_ place: Int, left: Int = 1) -> WidgetProgress {
+      let state = #"{"note":"Eat","left":\#(left)}"#
+      return try! widgetFrame(plan: plan, props: state, size: CGSize(width: 140, height: 200),
+        body: 17, date: start.addingTimeInterval(45), place: place).last!.progress!
+    }
+    let elapsed = progress(5)
+    let remaining = progress(6)
+    precondition(elapsed.interval == times && !elapsed.countdown && elapsed.fraction == 0.375)
+    precondition(remaining.interval == times && remaining.countdown && remaining.fraction == 0.625)
+    precondition(elapsed.accent == WidgetColour(light: 0x9ccc65ff, dark: 0x9ccc65ff))
+    precondition(remaining.accent == WidgetColour(light: 0x112233ff, dark: 0x445566ff))
+    precondition(progress(5, left: 0).interval == nil && ring.progress!.interval == nil)
     draw("card", nil, nil)
     var intent = Choices_card()
     intent.choice_note = .v_c2_b0C

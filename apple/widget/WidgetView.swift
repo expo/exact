@@ -169,6 +169,7 @@ struct WidgetItemView: View {
       }
       if let progress = item.progress {
         progress.draw(item)
+          .tint(progress.accent.map { colour($0.light, $0.dark, scheme) })
           .accessibilityLabel(Text(verbatim: item.name))
           .accessibilityHidden(item.hidden)
           .frame(width: item.frame.width, height: item.frame.height)

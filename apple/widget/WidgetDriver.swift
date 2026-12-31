@@ -121,7 +121,7 @@ private func items(
           WidgetGradient.init),
         paragraph: kind == .text ? paragraph(session, snapshot, id, body) : nil,
         picture: picture(snapshot, id),
-        progress: kind == .progress ? WidgetProgress(authored?.value ?? 0) : nil,
+        progress: kind == .progress ? WidgetProgress(session, id, authored?.value ?? 0) : nil,
         target: WidgetTarget(address(snapshot, id)),
         name: string { exact_snapshot_name(snapshot, id, $0) },
         heading: exact_snapshot_role(snapshot, id) == SceneRole.heading.rawValue, hidden: hidden))
