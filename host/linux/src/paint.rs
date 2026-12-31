@@ -752,7 +752,14 @@ fn node<'scene, const HARDWARE: bool>(
     // A sticky box rests at the top of its port while its parent is still there.
     #[cfg(feature = "pointing")]
     let y = match from.edges {
-        (Some(top), bottom) if meta.is_some_and(|m| m.sticky) => top.min(bottom - h).max(y),
+        (Some(top), bottom) if meta.is_some_and(|m| m.sticky) => {
+            let at = top.min(bottom - h).max(y);
+            #[cfg(feature = "drawn-elsewhere")]
+            if at != y {
+                native.sticks(id, y, at);
+            }
+            at
+        }
         _ => y,
     };
     let rect = Rect::snap(x, y, w, h);

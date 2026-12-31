@@ -73,6 +73,7 @@ impl Changes<'_> {
         _: &Turned,
         _: f32,
         _: &HashSet<u32>,
+        _: &[(u32, f64)],
     ) -> Turned {
         Turned::default()
     }
@@ -82,7 +83,8 @@ impl Changes<'_> {
 impl Changes<'_> {
     /// `opacity` gives what the page has as a node's own when nothing plays, and what it has when that is
     /// played. `looks` is what the states of elements change, and `before` what the last frame had. A CSS
-    /// pixel has `scale` of the display's. Each of `layers` is the top of a page.
+    /// pixel has `scale` of the display's. Each of `layers` is the top of a page. `stuck` says how far below
+    /// its place each sticky box is.
     pub fn find<C: Calls>(
         &self,
         host: &Host<C>,
@@ -91,19 +93,20 @@ impl Changes<'_> {
         before: &Turned,
         scale: f32,
         layers: &HashSet<u32>,
+        stuck: &[(u32, f64)],
     ) -> Turned {
-        let Some(effect) = self.effect else {
+        if self.effect.is_none() && stuck.is_empty() {
             return Turned::default();
-        };
+        }
         #[cfg(feature = "motion")]
         let still = self.rests;
         #[cfg(not(feature = "motion"))]
         let still = true;
         let scene = host.snapshot();
         let (mut poses, mut played) = (HashMap::new(), vec![]);
-        for item in (0..scene.node_count()).filter_map(|place| scene.item_at(place)) {
-            let node = item.node.node;
-            let change = effect(node);
+        let items = (0..scene.node_count()).filter_map(|place| scene.item_at(place));
+        let changed = items.filter_map(|item| Some((item.node.node, self.effect?(item.node.node))));
+        for (node, change) in changed {
             if let Some(colour) = change.background {
                 played.push(Look::played(node, Other::Background([colour; 2])));
             }
@@ -134,6 +137,10 @@ impl Changes<'_> {
             };
             poses.extend(pose.map(|pose| (node, pose)));
         }
+        for (node, by) in stuck {
+            let own = poses.remove(node).unwrap_or(Pose::moved([0.; 2]));
+            poses.insert(*node, Pose::moved([0., *by]).after(own));
+        }
         played.sort_by_key(|look| look.node);
         let mut upright = HashMap::new();
         for node in poses.keys() {
@@ -144,7 +151,9 @@ impl Changes<'_> {
             let mut last = (scale, [0.; 2]);
             for node in around.iter().rev() {
                 let pose = poses[node];
+                // What only moves with the scroller around it is drawn once.
                 let rests = still || before.poses.get(node) == Some(&pose);
+                let rests = rests && !stuck.iter().any(|(other, _)| other == node);
                 last = *upright
                     .entry(*node)
                     .or_insert_with(|| stand(pose, last, rests));

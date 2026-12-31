@@ -1184,6 +1184,13 @@ impl Native for Labels {
     }
 
     #[cfg(all(windows, feature = "uniform"))]
+    fn sticks(&mut self, id: u32, from: f32, to: f32) {
+        if let Some(uniform) = &mut self.uniform {
+            uniform.sticks(id, from, to);
+        }
+    }
+
+    #[cfg(all(windows, feature = "uniform"))]
     fn hovers(&self, id: u32) -> bool {
         let uniform = self.uniform.as_ref();
         uniform.is_some_and(|uniform| uniform.hovers(id))

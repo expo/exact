@@ -68,6 +68,9 @@ pub(crate) struct Uniform {
     /// The colours of the node that the walk is at.
     dark: bool,
     links: Vec<Links>,
+    /// The sticky boxes that are not where their scroller has them, and how far below the window's top each
+    /// would be and is.
+    stuck: Vec<(u32, [f32; 2])>,
     presenter: Option<Presenter>,
     /// The pixels of the display that a CSS pixel takes.
     pub scale: f32,
@@ -90,6 +93,7 @@ impl Uniform {
             sheets: Sheets::default(),
             dark: false,
             links: Vec::new(),
+            stuck: Vec::new(),
             presenter: None,
             scale: dpi as f32 / 96.,
             looks: Vec::new(),
@@ -117,6 +121,7 @@ impl Uniform {
     /// Start a walk over the page.
     pub fn begin<C: Calls>(&mut self, host: &Host<C>) {
         self.links.clear();
+        self.stuck.clear();
         self.sheets.begin();
         self.look(host);
     }
@@ -171,6 +176,11 @@ impl Uniform {
     pub fn draws(&mut self, kind: Kind, palette: Palette) -> bool {
         self.dark = palette.dark;
         matches!(kind, Kind::Image | Kind::Svg)
+    }
+
+    /// A sticky box is not where its scroller has it.
+    pub fn sticks(&mut self, id: u32, from: f32, to: f32) {
+        self.stuck.push((id, [from, to]));
     }
 
     /// The next boxes are above all that was drawn so far.
@@ -266,7 +276,16 @@ impl Uniform {
         let boxes = boxes.chain(sidebar.map(|(aside, _)| aside));
         let tops: HashSet<u32> = boxes.clone().collect();
         let before = &self.turned;
-        let mut now = changes.find(host, opacity, &self.looks, before, self.scale, &tops);
+        let stuck = self.stuck(host);
+        let mut now = changes.find(
+            host,
+            opacity,
+            &self.looks,
+            before,
+            self.scale,
+            &tops,
+            &stuck,
+        );
         if palette.contrast().is_some() {
             let coloured = |look: &Look| matches!(look.other, Other::Background(_));
             now.played.retain(|look| !coloured(look));
@@ -276,8 +295,18 @@ impl Uniform {
         turned.sort_unstable();
         let played = self.turned.played.iter();
         let raised = sheets.iter().flat_map(|sheet| &sheet.raised);
-        let mut raised: Vec<u32> = raised.map(|(node, _)| *node).collect();
+        // A sticky box is raised with all that is in it.
+        let whole = |node: u32| {
+            let around = std::iter::successors(Some(node), |node| scene.parent(*node));
+            let around = around.filter(|node| stuck.iter().any(|(other, _)| other == node));
+            match stuck.is_empty() {
+                true => node,
+                false => around.last().unwrap_or(node),
+            }
+        };
+        let mut raised: Vec<u32> = raised.map(|(node, _)| whole(*node)).collect();
         raised.sort_unstable();
+        raised.dedup();
         let mut apart = host.apart();
         apart.sort_unstable();
         let made = Made {
@@ -387,10 +416,16 @@ impl Uniform {
             }
         });
         let storeys = storeys.collect();
+        // The page of a raised box has the box itself too.
+        let inside = uniform::Known {
+            raised: &[],
+            ..known
+        };
         let turned = made.turned.iter().map(|node| {
             let (scale, by) = now.upright[node];
             let same = !again && before.upright.get(node) == Some(&(scale, by));
-            let sheet = (!same).then(|| reader.read_posed(scene, *node, &known, scheme, scale, by));
+            let sheet =
+                (!same).then(|| reader.read_posed(scene, *node, &inside, scheme, scale, by));
             uniform::Turned {
                 node: *node,
                 sheet: sheet.flatten(),
@@ -421,6 +456,29 @@ impl Uniform {
                 states: self.shown.clone(),
             },
         }
+    }
+
+    /// How many CSS pixels below its place each sticky box shows. It ends on the same pixel of the display
+    /// wherever its scroller is, though the scroller moves by whole pixels.
+    fn stuck<C: Calls>(&self, host: &Host<C>) -> Vec<(u32, f64)> {
+        let scene = host.snapshot();
+        let pixels = |by: f32| (by * self.scale).round();
+        let stuck = self.stuck.iter().filter_map(|(node, [from, to])| {
+            let (_, place, ..) = scene.window_frame(*node)?;
+            let around = std::iter::successors(scene.parent(*node), |node| scene.parent(*node));
+            let (mut scrolled, mut shown) = (0., pixels(place));
+            for [_, by] in around.map(|node| host.scrolled(node)) {
+                scrolled += by;
+                shown -= pixels(by);
+            }
+            // The place of the dialog that it is in.
+            shown += pixels(from + scrolled - place);
+            Some((
+                *node,
+                f64::from(pixels(*to) - shown) / f64::from(self.scale),
+            ))
+        });
+        stuck.collect()
     }
 
     /// Give the reader the files of new pictures, and forget those that no image names.
@@ -584,5 +642,41 @@ mod tests {
         assert!(nodes.is_empty());
         let saved = display.host.find("saved").unwrap();
         assert_eq!(apart(&mut display, 1200.), (revision, vec![saved]));
+    }
+
+    #[cfg(feature = "scales")]
+    #[test]
+    fn a_sticky_box_stays_on_one_pixel_while_its_scroller_moves() {
+        let source = r##"component App:
+  view:
+    scroll testId="port" width=200 height=60:
+      box height=11
+      box testId="head" position="sticky" top=0 height=20 background-color="#00ff00"
+      box height=400
+"##;
+        let plan = contract::compile(source).unwrap();
+        let program = crate::Program::admit(plan, "/").unwrap().with_directwrite();
+        let targets = crate::Targets::default();
+        let display = crate::Display::start(&program, (), (300, 150), 144, targets, || {});
+        let mut display = display.unwrap();
+        let [port, head] = ["port", "head"].map(|name| display.host.find(name).unwrap());
+        let mut seen = std::collections::BTreeSet::new();
+        for by in [0., 5., 8., 7., 9.] {
+            let wheel = crate::Input::Wheel(20, 20, by);
+            display.dispatch(wheel, |frame, _| Ok(frame)).unwrap();
+            let [_, scrolled] = display.host.scrolled(port);
+            seen.insert(scrolled as i32);
+            let labels = display.view.labels.as_ref().unwrap();
+            let turned = &labels.uniform.as_ref().unwrap().turned;
+            if scrolled <= 11. {
+                assert!(turned.poses.is_empty());
+                continue;
+            }
+            let [_, by] = turned.poses[&head].at([0.; 2]);
+            let top = (11.0_f32 * 1.5).round() - (scrolled * 1.5).round();
+            assert_eq!(f64::from(top) + by * 1.5, 0., "{scrolled}");
+            assert_eq!(turned.upright[&head], (1.5, [0.; 2]));
+        }
+        assert!(seen.len() > 3, "{seen:?}");
     }
 }
