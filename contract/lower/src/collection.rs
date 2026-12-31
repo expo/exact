@@ -981,6 +981,19 @@ impl Lowerer<'_> {
         self.fold_margin_templates(&mut own);
         self.collection_inset(&own, row, scope)?;
         self.collection_flow(&own, attrs.len(), Some(row), [None; 2])?;
+        // Each call of a shared body checks the rows that it supplies.
+        if self.components.active_def.is_some() && matches!(children, [Node::Children { .. }]) {
+            return Ok(());
+        }
+        self.check_window_rows(children, span)
+    }
+
+    /// Check what a virtualized list draws: one loop of one element in normal flow.
+    pub(super) fn check_window_rows(
+        &self,
+        children: &[Node],
+        span: Span,
+    ) -> Result<(), LowerError> {
         let [Node::Each {
             var, index, body, ..
         }] = children

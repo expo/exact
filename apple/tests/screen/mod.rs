@@ -1,9 +1,19 @@
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    path::Path,
+    process::Command,
+    sync::atomic::{AtomicU32, Ordering},
+};
 
 /// Compile `files` (name and source) with `flags` and run the result.
 pub fn compile_and_run(tag: &str, files: &[(&str, &str)], flags: &[&str]) -> std::process::Output {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let dir = std::env::temp_dir().join(format!("exact-screen-{}-{tag}", std::process::id()));
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "exact-screen-{}-{}-{tag}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let cache = manifest.join("../target/swift-cache");

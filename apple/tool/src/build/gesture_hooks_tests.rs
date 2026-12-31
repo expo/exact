@@ -805,6 +805,22 @@ fn gestures_select_measurement_and_feedback_independently() {
 #[test]
 fn only_a_start_time_links_the_clock_of_animations() {
     use crate::build::{core_product::Selected, swift_link::select_opt_in_hosts, BuildAction};
+    let select = |plan: &exact_plan::Plan, reloadable| {
+        let mut sources = Vec::new();
+        let hooks = select_opt_in_hosts(
+            plan,
+            &crate::root().join("apps/hello"),
+            false,
+            false,
+            reloadable,
+            &mut sources,
+            &Selected::of(&BuildAction::Link),
+        )
+        .unwrap();
+        let linked = |name: &str| sources.iter().any(|path| path.ends_with(name));
+        assert_eq!(linked("AnimationStart.swift"), hooks.animation_start);
+        (hooks, linked("ExitReturn.swift"))
+    };
     let start = " -exact-animation-start-time=500";
     for (animation, style, reloadable, expected) in [
         ("animation", "", false, false),
@@ -817,27 +833,32 @@ fn only_a_start_time_links_the_clock_of_animations() {
         ))
         .unwrap();
         assert_eq!(crate::selection::clock(&plan), animation == "animation");
-        let mut sources = Vec::new();
-        let hooks = select_opt_in_hosts(
-            &plan,
-            &crate::root().join("apps/hello"),
-            false,
-            false,
-            reloadable,
-            &mut sources,
-            &Selected::of(&BuildAction::Link),
-        )
-        .unwrap();
+        let (hooks, exit) = select(&plan, reloadable);
         assert!(hooks.motion);
-        assert_eq!(
-            sources
-                .iter()
-                .any(|path| path.ends_with("ExitReturn.swift")),
-            reloadable || animation == "-exact-exit-animation"
-        );
+        assert_eq!(exit, reloadable || animation == "-exact-exit-animation");
         assert_eq!(hooks.animation_start, expected);
-        let linked = |path: &std::path::PathBuf| path.ends_with("AnimationStart.swift");
-        assert_eq!(sources.iter().any(linked), expected);
+    }
+    for (opacity, play, expected) in [
+        ("", "reverse both", false),
+        (" opacity=0", "reverse both", true),
+        (" opacity=0", "both", false),
+        (" opacity=0", "100ms both", false),
+        (" opacity=0", "100ms forwards", true),
+        (" opacity=0", "backwards", true),
+        (" opacity=0", "2 both", true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"keyframes fadeAway:
+  from visibility="visible"
+  to visibility="hidden"{opacity}
+component App:
+  view:
+    box animation="fadeAway 600ms {play}"
+"#
+        ))
+        .unwrap();
+        let (hooks, _) = select(&plan, false);
+        assert_eq!(hooks.animation_start, expected, "{opacity} {play}");
     }
 }
 

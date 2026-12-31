@@ -44,8 +44,51 @@ struct Fetch {
     #[cfg(feature = "picture-cache")]
     entry: Option<cache::Entry>,
     url: String,
-    headers: Vec<(String, String)>,
-    answer: HttpAnswer,
+    /// None looks for a kept picture and asks no server.
+    headers: Option<Vec<(String, String)>>,
+    answer: Box<dyn Wanted>,
+}
+
+/// The picture that a request waits for. It fails its request when it is dropped unanswered.
+pub(crate) trait Wanted: Send {
+    fn picture(&self) -> Option<&Picture>;
+    fn give(self: Box<Self>, reply: Reply);
+    /// No file has the picture that [`SourcePictures::recall`] looked for.
+    fn missed(self: Box<Self>) {
+        self.give(refused("no picture is kept"));
+    }
+    /// Whether nothing waits for the reply.
+    fn closed(&self) -> bool {
+        self.picture().is_some_and(|picture| !picture.live())
+    }
+    /// The milliseconds the request's source allows it.
+    fn limit(&self) -> Option<u32> {
+        None
+    }
+}
+
+impl Wanted for HttpAnswer {
+    fn picture(&self) -> Option<&Picture> {
+        self.picture()
+    }
+    fn give(self: Box<Self>, reply: Reply) {
+        (*self).give(reply);
+    }
+    fn closed(&self) -> bool {
+        self.closed()
+    }
+    fn limit(&self) -> Option<u32> {
+        self.limit
+    }
+}
+
+/// A checked GET of a picture, for the declared source that names it.
+pub(crate) struct Ask<'a> {
+    pub url: &'a str,
+    pub headers: Vec<(String, String)>,
+    pub source: &'a str,
+    /// The app asks for a new copy.
+    pub forced: bool,
 }
 
 type Forget = Box<dyn Fn(&str) + Send>;
@@ -179,7 +222,7 @@ pub struct SourcePictures {
     pub(crate) cache: Option<Box<cache::Cache>>,
     store: Arc<Store>,
     agent: ureq::Agent,
-    queue: Mutex<Option<mpsc::Sender<Fetch>>>,
+    queue: Arc<Mutex<Option<mpsc::Sender<Fetch>>>>,
 }
 
 impl SourcePictures {
@@ -189,11 +232,25 @@ impl SourcePictures {
             cache: None,
             store: Arc::default(),
             agent,
-            queue: Mutex::default(),
+            queue: Arc::default(),
         };
         #[cfg(all(target_os = "linux", feature = "reads"))]
         pictures.decode_with(Box::new(crate::desktop::heif_size));
         pictures
+    }
+
+    /// The same pictures and workers for one more window. Each window follows its own account.
+    pub(super) fn window(self: &Arc<Self>) -> Arc<Self> {
+        #[cfg(feature = "picture-cache")]
+        if let Some(cache) = &self.cache {
+            return Arc::new(Self {
+                cache: Some(Box::new(cache.window())),
+                store: self.store.clone(),
+                agent: self.agent.clone(),
+                queue: self.queue.clone(),
+            });
+        }
+        self.clone()
     }
 
     /// Read HEIC and AVIF with the `codec` of the computer. Without one they are no pictures.
@@ -241,20 +298,57 @@ impl SourcePictures {
         self.submit_source(work, answer, "");
     }
 
-    pub(crate) fn submit_source(&self, work: &Work<Capability>, answer: HttpAnswer, _source: &str) {
+    pub(crate) fn submit_source(&self, work: &Work<Capability>, answer: HttpAnswer, source: &str) {
         if !sendable(work) {
             return answer.give(refused("a picture needs a GET to its declared address"));
         }
-        let fetch = Fetch {
+        let ask = Ask {
+            url: &work.url,
+            headers: work.headers.clone(),
+            source,
+            forced: work.forced,
+        };
+        self.ask(ask, Box::new(answer));
+    }
+
+    pub(crate) fn ask(&self, ask: Ask<'_>, answer: Box<dyn Wanted>) {
+        #[cfg(not(feature = "picture-cache"))]
+        let _ = (ask.source, ask.forced);
+        self.queue(Fetch {
             #[cfg(feature = "picture-cache")]
             entry: self
                 .cache
                 .as_ref()
-                .and_then(|cache| cache.entry(_source, &work.url, work.forced)),
-            url: work.url.clone(),
-            headers: work.headers.clone(),
+                .and_then(|cache| cache.entry(ask.source, ask.url, ask.forced)),
+            url: ask.url.to_owned(),
+            headers: Some(ask.headers),
             answer,
+        });
+    }
+
+    /// Look for a kept picture of `source` before the request has a credential. False means the
+    /// source keeps none, and `answer` is not made.
+    #[cfg(all(target_os = "linux", feature = "account", feature = "picture-cache"))]
+    pub(crate) fn recall(
+        &self,
+        source: &str,
+        url: &str,
+        answer: impl FnOnce() -> Box<dyn Wanted>,
+    ) -> bool {
+        let cache = self.cache.as_ref();
+        let Some(entry) = cache.and_then(|cache| cache.entry(source, url, false)) else {
+            return false;
         };
+        self.queue(Fetch {
+            entry: Some(entry),
+            url: url.to_owned(),
+            headers: None,
+            answer: answer(),
+        });
+        true
+    }
+
+    fn queue(&self, fetch: Fetch) {
         let mut queue = self.queue.lock().unwrap();
         if queue.is_none() {
             match self.open() {
@@ -277,9 +371,15 @@ impl SourcePictures {
                     let next = receive.lock().unwrap().recv();
                     let Ok(fetch) = next else { break };
                     // The row can have left before its turn came.
-                    if !fetch.answer.closed() {
-                        let reply = store.fetch(&agent, &fetch).unwrap_or_else(failure);
-                        fetch.answer.give(reply);
+                    if fetch.answer.closed() {
+                        continue;
+                    }
+                    match store
+                        .fetch(&agent, &fetch)
+                        .unwrap_or_else(|e| Some(failure(e)))
+                    {
+                        Some(reply) => fetch.answer.give(reply),
+                        None => fetch.answer.missed(),
                     }
                 })?;
         }
@@ -288,49 +388,57 @@ impl SourcePictures {
 }
 
 impl Store {
-    fn fetch(self: &Arc<Self>, agent: &ureq::Agent, fetch: &Fetch) -> Result<Reply, ureq::Error> {
+    /// The reply, or `None` if only a kept picture is wanted and there is none.
+    fn fetch(
+        self: &Arc<Self>,
+        agent: &ureq::Agent,
+        fetch: &Fetch,
+    ) -> Result<Option<Reply>, ureq::Error> {
         let Some(picture) = fetch.answer.picture() else {
-            return Ok(refused("the request wants no picture"));
+            return Ok(Some(refused("the request wants no picture")));
         };
         #[cfg(feature = "picture-cache")]
         if let Some(bytes) = fetch.entry.as_ref().and_then(cache::Entry::load) {
             if let Ok(checked) = self.check(&bytes) {
-                return Ok(self.keep(picture, bytes, checked));
+                return Ok(Some(self.keep(picture, bytes, checked)));
             }
         }
-        let mut request = allow(agent.get(&fetch.url), fetch.answer.limit);
-        for (name, value) in &fetch.headers {
+        let Some(headers) = &fetch.headers else {
+            return Ok(None);
+        };
+        let mut request = allow(agent.get(&fetch.url), fetch.answer.limit());
+        for (name, value) in headers {
             request = request.header(name, value);
         }
         let reply = request.call()?;
         if !reply.status().is_success() {
-            return response(reply);
+            return response(reply).map(Some);
         }
         #[cfg(feature = "picture-cache")]
         let save = fetch.entry.as_ref().filter(|_| cache::permitted(&reply));
-        let Some(bytes) = body(reply, &fetch.answer)? else {
-            return Ok(refused("the picture is larger than 16 MiB"));
+        let Some(bytes) = body(reply, &*fetch.answer)? else {
+            return Ok(Some(refused("the picture is larger than 16 MiB")));
         };
         let checked = match self.check(&bytes) {
             Ok(checked) => checked,
             Err(error) => {
                 eprintln!("A source answered no picture that can be shown: {error}");
-                return Ok(Reply::Failed {
+                return Ok(Some(Reply::Failed {
                     kind: FailureKind::Decode,
                     message: "the reply is no picture".into(),
-                });
+                }));
             }
         };
         #[cfg(feature = "picture-cache")]
         if let Some(entry) = save.filter(|_| !fetch.answer.closed()) {
             entry.save(&bytes);
         }
-        Ok(self.keep(picture, bytes, checked))
+        Ok(Some(self.keep(picture, bytes, checked)))
     }
 }
 
 /// The body, or `None` above the limit. It stops once nobody wants the picture.
-fn body(mut reply: Response, answer: &HttpAnswer) -> Result<Option<Vec<u8>>, ureq::Error> {
+fn body(mut reply: Response, answer: &dyn Wanted) -> Result<Option<Vec<u8>>, ureq::Error> {
     let most = MOST as u64 + 1;
     let mut bytes = room(&reply, most);
     let mut reader = reply

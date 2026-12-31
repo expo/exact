@@ -61,6 +61,7 @@ pub use computed::{
     parse_scalar_open_with_numbers, solvers, themed_line_height, BoundStyle, Declaration, GridLink,
     LineHeights, Mounted, StyleLink, StyleUnit, StyleWrite, SCALAR_STYLES,
 };
+pub use exact_core::scene_delta::has_role_token;
 pub use exact_core::style_ir::{Direction, StyleValue};
 pub use exact_core_data::{
     Capability as WorkCapability, Due, Events as WorkEvents, Failure as WorkFailure,
@@ -270,6 +271,8 @@ pub use state::{
 pub use state::{with_facts, CAPS_LOCK, NUM_LOCK, PLACEMENT_PIXEL, PLACES, POINTER_SCROLL_LOCK};
 #[cfg(not(exact_core_product))]
 pub use state::{DevelopmentLaunch, OwnedState, RowKeys};
+#[cfg(exact_list_text)]
+pub use state::{HeldRows, RowText};
 
 /// Internal command carrying the dialog that follows a committed blur.
 #[cfg(any(exact_modal_blur, not(exact_core_product)))]
@@ -367,13 +370,15 @@ pub use regions::{
     option_groups, option_lines, paragraph_regions, refreshes_leaves, select_mounts,
     DescriptionMargins, RegionLinks, RegionTree,
 };
+#[cfg(not(exact_core_no_std))]
+pub use theme::uses_platform_paint;
 pub use theme::{
     colour_with as theme_colour_with, css_colours as theme_css_colours, designs_accent,
     fixed_literal as theme_fixed_literal, fixed_number as theme_fixed_number,
     fixed_scalar as theme_fixed_scalar, fixed_value as theme_fixed_value, generic_font_stack,
     linked_colour as theme_linked_colour, paint_value as theme_paint_value, platform_fallback,
-    platform_name, scheme_colour, surface_colour, surface_colour_value, surface_colours,
-    surface_role, takes_number as theme_takes_number, SurfaceColour, FULL_THEME,
+    platform_name, platform_paints, scheme_colour, surface_colour, surface_colour_value,
+    surface_colours, surface_role, takes_number as theme_takes_number, SurfaceColour, FULL_THEME,
 };
 mod theme;
 use columns::rule_of;
@@ -1065,6 +1070,10 @@ impl Links {
             if key == "table.time_zones" {
                 return Some(Lower::Metadata);
             }
+            #[cfg(exact_kept_mutations)]
+            if key == "table.kept_mutations" {
+                return Some(Lower::Metadata);
+            }
             #[cfg(exact_restoration_state)]
             if key == "table.restoration_state" {
                 return Some(Lower::Metadata);
@@ -1350,9 +1359,9 @@ pub use style_selection::{
     paragraph_context_menu, paragraph_menu_veto, paragraph_readers, position_choices, reads_runs,
     selectable_group, selectable_text, selection_binding, style_operand, suppress_focus_ring,
     text_context_menu, typography_style, unread_rows, unread_style, unsupported_blocks,
-    uses_appkit_selection_group, uses_focus_ring_override, uses_selectable_paragraph,
-    uses_selection_group, uses_text_selection, OffsetLink, StyleOptOuts, OFFSET_BASES,
-    PARAGRAPH_MENUS, POSITIONED_VIEWPORT_GEOMETRY,
+    uses_appkit_selection_group, uses_focus_ring_override, uses_row_text,
+    uses_selectable_paragraph, uses_selection_group, uses_text_selection, OffsetLink, StyleOptOuts,
+    OFFSET_BASES, PARAGRAPH_MENUS, POSITIONED_VIEWPORT_GEOMETRY,
 };
 pub use translate::{
     linked_declaration, linked_literal, marks_search_tab, names_text_style, opens_browser,

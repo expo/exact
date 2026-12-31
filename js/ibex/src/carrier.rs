@@ -99,7 +99,7 @@ pub struct IbexAppCarrier {
     services: Services,
     arrays: bool,
     /// See [`IbexAppCarrier::with_local_streams`].
-    streams: bool,
+    streams: Option<local::Streams>,
 }
 
 /// A resource can call the same source as a mutation. Match both operands of each
@@ -245,7 +245,7 @@ impl IbexAppCarrier {
             install_http: None,
             services: Services::default(),
             arrays: false,
-            streams: false,
+            streams: None,
         })
     }
 
@@ -263,7 +263,7 @@ impl IbexAppCarrier {
     /// returns, which [`LocalCall::take_value`] gives.
     pub fn with_local_streams(self) -> Self {
         Self {
-            streams: true,
+            streams: Some(local::Streams::new()),
             ..self
         }
     }

@@ -27,6 +27,13 @@ final class Screen: UIResponder, UIWindowSceneDelegate {
   }
 }
 
+private enum Input {
+  case press(ExactSceneTarget)
+  #if GAME
+    case record(String)
+  #endif
+}
+
 private actor Worker {
   private var remote: Remote?
 
@@ -51,10 +58,19 @@ private actor Worker {
     return first
   }
 
-  func press(_ target: ExactSceneTarget) throws -> Panel? {
-    try remote!.press(target)
+  func send(_ input: Input) throws -> Panel? {
+    switch input {
+    case .press(let target): try remote!.press(target)
+    #if GAME
+      case .record(let json): try remote!.record(json)
+    #endif
+    }
     return try remote!.take()
   }
+
+  #if GAME
+    func commands() throws -> [String] { try remote!.commands() }
+  #endif
 
   func presented(_ receipt: ExactSceneAcknowledgement) throws {
     try remote!.presented(receipt)
@@ -63,7 +79,7 @@ private actor Worker {
 
 private final class Board: UIViewController {
   private let worker = Worker()
-  private let inputs = AsyncStream<ExactSceneTarget>.makeStream()
+  private let inputs = AsyncStream<Input>.makeStream()
   private var controls: [Panel.Key: UIView] = [:]
   private var targets: [ObjectIdentifier: ExactSceneTarget] = [:]
   private var play: Task<Void, Never>?
@@ -78,6 +94,7 @@ private final class Board: UIViewController {
         ? Probe(frame: view.bounds) : WorldView(frame: view.bounds)
       world.autoresizingMask = [.flexibleWidth, .flexibleHeight]
       world.surfaceName = "world"
+      world.onRecord = { [inputs] json in inputs.continuation.yield(.record(json)) }
       world.onRefusal = { [weak self] reason in self?.refuse(Refusal(description: reason)) }
       view.insertSubview(world, at: 0)
       guard world.failure == nil else { return }
@@ -88,8 +105,16 @@ private final class Board: UIViewController {
       do {
         let first = try await worker.open(size: size, font: font)
         try await self?.show(first)
-        for await target in inputs.stream {
-          if let next = try await worker.press(target) { try await self?.show(next) }
+        for await input in inputs.stream {
+          let next = try await worker.send(input)
+          #if GAME
+            for command in try await worker.commands() {
+              guard world.postMessage(command) else {
+                throw Refusal(description: "World refused \(command)")
+              }
+            }
+          #endif
+          if let next { try await self?.show(next) }
         }
       } catch {
         self?.refuse(error)
@@ -100,6 +125,7 @@ private final class Board: UIViewController {
   deinit { play?.cancel() }
 
   private func refuse(_ error: Error) {
+    play?.cancel()
     for child in view.subviews { child.removeFromSuperview() }
     let message = UILabel(frame: view.safeAreaLayoutGuide.layoutFrame)
     message.numberOfLines = 0
@@ -157,6 +183,6 @@ private final class Board: UIViewController {
   }
 
   @objc private func selectPoint(_ button: UIButton) {
-    if let target = targets[ObjectIdentifier(button)] { inputs.continuation.yield(target) }
+    if let target = targets[ObjectIdentifier(button)] { inputs.continuation.yield(.press(target)) }
   }
 }

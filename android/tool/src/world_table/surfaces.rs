@@ -171,12 +171,20 @@ fn read_plan(path: &Path) -> Result<Plan> {
 
 /// Writes the crate of the app's surface library, and answers whether the app has any surface.
 pub fn generate(workspace: &Path, app: &Path, plan: &Path, out: &Path) -> Result<bool> {
-    let plan = read_plan(plan)?;
-    let rows = rows(app, &plan)?;
+    generate_from_plan(workspace, app, &read_plan(plan)?, out)
+}
+
+pub(crate) fn generate_from_plan(
+    workspace: &Path,
+    app: &Path,
+    plan: &Plan,
+    out: &Path,
+) -> Result<bool> {
+    let rows = rows(app, plan)?;
     if rows.is_empty() {
         return Ok(false);
     }
-    if let Some((_, why)) = shader_refusals(&plan, app).into_iter().next() {
+    if let Some((_, why)) = shader_refusals(plan, app).into_iter().next() {
         return Err(why);
     }
     let root = valid_workspace(workspace)?;
@@ -204,9 +212,9 @@ pub fn generate(workspace: &Path, app: &Path, plan: &Path, out: &Path) -> Result
     for (package, dir) in &resolved.packages {
         dependencies.insert(package.clone(), shared::path_dependency(dir));
     }
-    let shaders = shaders(&plan);
+    let shaders = shaders(plan);
     if !shaders.is_empty() {
-        Shaders::read(&plan, &resolved.app, |_, _| Ok(()))?.write(&engine, &out.join(SHADERS))?;
+        Shaders::read(plan, &resolved.app, |_, _| Ok(()))?.write(&engine, &out.join(SHADERS))?;
         let dependency = shared::path_dependency(Path::new(SHADERS));
         dependencies.insert(SHADERS_PACKAGE.into(), dependency);
     }

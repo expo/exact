@@ -165,3 +165,31 @@ fn gesture_edges_distinguish_omission_from_an_explicit_empty_set() {
         assert_eq!(mask, edges, "{id}");
     }
 }
+
+#[test]
+fn navigation_icons_are_an_android_window_preference() {
+    let path = std::path::Path::new("app.contract");
+    let name = "-exact-navigation-bar-style";
+    let source = |value: &str| format!("component App:\n  view:\n    main {name}=\"{value}\"\n");
+    let (plan, map) = contract::compile_path_source_mapped(path, &source("light-content")).unwrap();
+    for &host in contract::MODULE_TARGETS {
+        for source_map in [Some(&map), None] {
+            let result = contract::check_plan_target(&plan, host, source_map, path);
+            if host == "android" {
+                result.unwrap();
+            } else {
+                let error = &result.unwrap_err()[0];
+                assert!(
+                    error.message.contains(&format!("Remove `{name}`")),
+                    "{host}: {error:?}"
+                );
+                if source_map.is_some() {
+                    assert_eq!(error.span.line, 3);
+                }
+            }
+        }
+    }
+    let error = contract::compile(&source("light")).unwrap_err();
+    assert_eq!(error.id, "lower-attr-value");
+    assert!(error.message.contains(name) && error.message.contains("light-content"));
+}

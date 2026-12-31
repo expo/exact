@@ -999,6 +999,37 @@ component Feed(messages: string[], height: string = ""):
           text(message, height=44)
 ```
 
+When the feeds show different rows, let each caller write its loop and draw it with `children`. The feeds still share the list, and each keeps its own rows, scroll position and state.
+
+```contract
+component App:
+  view:
+    column height="100dvh":
+      Feed(title="Inbox"):
+        for message in ["Hello", "Lunch?", "See you at two"] key=message:
+          text(message, height=44)
+      Feed(title="Folders"):
+        for count, i in [3, 12, 7] key=i:
+          row(height=44, gap=8):
+            text(`Folder ${i + 1}`)
+            text(`${count}`, font-weight=700)
+
+component Feed(title: string):
+  slot
+  view:
+    column(flex=1, min-height=0):
+      text(title, font-weight=700)
+      list(virtualized=true, flex=1, min-height=0, listStyle="none", estimated-item-height=44):
+        children
+```
+
+The list needs `listStyle="none"` and an `estimated-item-height`, and the component draws `children` once. A list with a `class`, `display`, `scroll-snap-type`, `keep-mounted`, `bind`, `refresh` or a reorder handler is copied for each use, even with `display="block"`. Each use supplies one `for`, whose rows are a box, a text, an image, a link or a button. A use gets a copy of its own in these cases:
+
+- The row has a `position`, an offset, a `transform`, a `max-height`, or a `height` in percent.
+- The row has a computed `height`, and also a margin or a `min-height`, or the list has a border.
+- The row is itself a component with state. Put a `column` around it.
+- The row holds a component with state that is written only once in the app.
+
 ### Let a disclosure decide when to show its body
 
 An exported component in a private package with a design must place its unnamed `children` once, outside branches and other component calls. For content that opens and closes, declare a named view. The caller supplies the content once. The disclosure owns the condition.
@@ -1613,12 +1644,12 @@ component App:
 - Exact does not ask again by itself, except for a [`live`](#keep-a-resource-up-to-date) source.
 - On an `api`, `timeout` applies to every source in it. A source can set its own. Give a large upload or download `timeout none`, which leaves it to the host.
 - An app that comes back from the background after the limit waits one more second for a reply that has already arrived.
-- Native hosts wait as long as `timeout` says, with two exceptions. On iPhone, iPad and Mac a request ends after 120 seconds. In an app with [sign-in](sign-in.md) it also ends after 30 seconds without data there, and after 15 seconds on Linux.
+- Native hosts wait as long as `timeout` says, with two exceptions. On iPhone, iPad and Mac a request ends after 120 seconds. In an app with [sign-in](sign-in.md) it also ends after 30 seconds without data there, and after 15 seconds on Linux, except for a picture.
 - The limit does not apply to an event stream, which uses `idle_ms`, or to a request that a server makes while it renders a page.
 
 ### Show a picture that needs a header
 
-An `image` with an address sends no header of yours. When the picture's server wants one, such as a token, declare a source that answers `Image` and show the resource. This works on the web, iOS, macOS, Android, Windows and Linux. A Linux window that signs in with an [account](sign-in.md) shows no pictures from the network yet.
+An `image` with an address sends no header of yours. When the picture's server wants one, such as a token, declare a source that answers `Image` and show the resource. This works on the web, iOS, macOS, Android, Windows and Linux.
 
 ```contract
 source thumb(id: string, token: string) -> Image:
@@ -1647,14 +1678,14 @@ component App:
 - The picture is decoded away from the thread that draws. On Windows and Linux it can be a PNG, a JPEG or a WebP without animation, and a HEIC or AVIF where the computer has a decoder. On [Linux](platforms/linux.md#show-heic-and-avif-photos), [Windows](platforms/windows.md#use-a-rust-crate) and [the web](../../@main/modules/AUTHORING.md#decode-pictures-on-the-web), a decoder in one of the app's modules reads the formats that the host cannot. Such a picture can have 8 MiB.
 - A reply that is an SVG, or that the device cannot decode, fails the resource with the code `error`, and one over 16 MiB with `refused`. On Windows and Linux a HEIC or AVIF over 8 MiB also fails with `error`. `failed` and `refresh` work as for any resource.
 - If the app passes a token, clear it at sign-out and empty the list or turn off the resource with `when`.
-- On iOS and macOS, an app with an account partition can leave the token to the data layer. Declare `source thumb(id: string) -> Image`, use `header "Authorization" "Bearer {secret:auth.access_token}"` and call `thumb(id)` for the signed-in account. The data layer refreshes once on a 401. Signing out releases the pictures.
+- On iOS, macOS and Linux, an app with an [account partition](sign-in.md) can leave the token to the data layer. Declare `source thumb(id: string) -> Image`, use `header "Authorization" "Bearer {secret:auth.access_token}"` and call `thumb(id)` for the signed-in account. The data layer refreshes once on a 401. Signing out releases the pictures.
 - On [Android](sign-in.md#sign-in-on-android), the same bearer header works for the HTTPS origin of `auth.resource` while the person is signed in. If the provider issued a refresh token, Android renews the access token at most once per request: before sending if the token has expired, or after a 401. After a 401 it asks for the picture once more if it gets a new token. Without a refresh token, sign in again when the access token expires or the activity is recreated.
-- On Windows and Linux, pass the token as a parameter, as in the example. By default the resource asks again when you replace the token. These hosts refuse `{secret:…}` in a picture source.
+- On Windows, and on Linux without an account partition, pass the token as a parameter, as in the example. By default the resource asks again when you replace the token. These apps refuse `{secret:…}` in a picture source.
 - On the web, your server must allow the page's origin and the header ([CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS)). Answer the browser's `OPTIONS` request with `Access-Control-Allow-Origin` and `Access-Control-Allow-Headers: Authorization`. Exact follows no redirect, so the header reaches no other server.
 - A page's script can read every header it sends, so `{secret:…}` is refused on the web, as in any source. If your site signs in with a cookie, a plain `image` with an address on your site already sends it.
 - The source takes no `pointer`, `graphql`, `live`, `next` or `socket` line. A `send` or a `keep` resource cannot use it.
 
-**Reuse pictures after a restart or a token change.** In a Windows app, or in a Linux app with a single window and declared GET sources, add this to `app.json`. A Windows app can also have [code of its own, writes and streams](platforms/windows.md#keep-pictures-that-need-a-token). Give the app its own `app.id`. Each setting applies only to the host that names it. Other hosts keep their usual behavior.
+**Reuse pictures after a restart or a token change.** In a Linux or Windows app, add this to `app.json`. A Windows app can also have [code of its own, writes and streams](platforms/windows.md#keep-pictures-that-need-a-token). Give the app its own `app.id`. Each setting applies only to the host that names it. Other hosts keep their usual behavior.
 
 ```json
 {
@@ -1670,7 +1701,8 @@ component App:
 - List only sources that answer `Image` and send the token in `Authorization` as above. A fixed `Accept` is the only other header allowed. Use a new URL when a picture changes. The key includes the account, source name and full URL. It leaves out the bearer header.
 - Use this only for pictures the account may read offline. The app saves the encoded files without encryption. A hit needs no server check. A `refresh` discards the saved copy and asks again. The app skips replies marked `no-store`, `no-cache` or `max-age=0`, and those that vary on anything except `Accept-Encoding`.
 - The app keeps up to 4,096 pictures or 128 MiB across accounts, whichever comes first. The oldest files go first. Development and installed apps have separate stores. On Linux only the first open copy of the app uses the store. Another copy asks the server for its pictures, and signing out in either copy empties the store.
-- Build the Linux runner with `cargo install --locked --path host/linux --features reads,picture-cache --bin exact-linux-picture-cache`. Add `wall-clock` to its features if the app has [translations](#translated-text), `exactTime()` or a countdown, and `event-streams` or `socket-streams` if it [follows a declared stream](../../@main/web/DATA.md#follow-a-declared-stream). On Windows, see [which apps need the picture cache runner](platforms/windows.md#keep-pictures-that-need-a-token). Run `exact check linux` or `exact check windows` to check the window and sources.
+- On Linux the app can also send with POST and use `contextmenu`, `transition`, `openURL` and `exactViewport()`. [Install the presenters](platforms/linux.md#keep-pictures-between-launches) with the store. On Windows, see [which apps need the picture cache runner](platforms/windows.md#keep-pictures-that-need-a-token). Run `exact check linux` or `exact check windows` to check the window and sources.
+- In a Linux app with an [account partition](sign-in.md), leave out `account`, as in `"pictureCache": { "sources": ["thumb"] }`, and send `{secret:…}` in each source. The app keeps the pictures of the account that signed in and shows them without a connection too. Signing out deletes them.
 
 [Answer a picture](testing.md#answer-a-picture) shows how a test gives the reply.
 

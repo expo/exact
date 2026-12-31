@@ -129,13 +129,25 @@ fn valid(work: &Work<Capability>) -> bool {
 
 impl Service {
     #[cfg(all(target_os = "linux", feature = "sends"))]
-    pub(crate) fn open(path: &std::path::Path, plan: &Plan) -> Result<Self, String> {
+    pub(crate) fn open(
+        path: &std::path::Path,
+        plan: &Plan,
+        reads: reads::Reads,
+    ) -> Result<Self, String> {
         let entry = crate::record::database::Entry::open(path, b"form-notice")?;
-        Self::over(Box::new(entry), plan)
+        Self::with(Box::new(entry), plan, reads)
     }
 
     /// Keep the notice of an unfinished write in `record`.
     pub fn over(record: Box<dyn Record>, plan: &Plan) -> Result<Self, String> {
+        Self::with(record, plan, reads::Reads::open()?)
+    }
+
+    pub(crate) fn with(
+        record: Box<dyn Record>,
+        plan: &Plan,
+        reads: reads::Reads,
+    ) -> Result<Self, String> {
         let mut sources = HashMap::new();
         // A stream carries the messages of its WebSocket.
         let streamed = |origin: &str, method| method == "socket" || origin.starts_with("ws");
@@ -172,7 +184,7 @@ impl Service {
             }
         }
         Ok(Self {
-            reads: reads::Reads::open()?,
+            reads,
             sources: Arc::new(sources),
             writer: Arc::new(Mutex::new(writer)),
         })
@@ -204,7 +216,10 @@ impl Service {
         }
         writer.windows.insert(id, Arc::new(wake));
         Ok(Sends {
-            service: self.clone(),
+            service: Self {
+                reads: self.reads.window(),
+                ..self.clone()
+            },
             id,
             closing,
             notices: Box::new(notices),

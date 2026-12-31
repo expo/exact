@@ -18,17 +18,12 @@ fn appkit_editors_raise_only_the_lines_with_taller_glyphs() {
         "checkEditorLines()\ncheckEditorMarks()",
         &[
             ("ceil(ink.maxY) + headroom", "box.above", "editor ink"),
+            (
+                "editorFallback(textLayoutManager, fallback)",
+                "editorFallback(textLayoutManager, fallback && grows)",
+                "fixed editor lost a tall line at zero",
+            ),
             ("glyphs.length -= 1", "glyphs.length -= 0", "editor fit"),
-            (
-                "available: growsWithText",
-                "available: growsWithText || minSize.height <= 0",
-                "fixed editor raised at zero",
-            ),
-            (
-                "resizeLinesToViewport()\n        enclosingScrollView",
-                "enclosingScrollView",
-                "growing mode kept fixed limit",
-            ),
             (
                 "fixed == nil && (grows || authored == nil)",
                 "fixed == nil",
@@ -43,16 +38,6 @@ fn appkit_editors_raise_only_the_lines_with_taller_glyphs() {
                 "CTTypesetterSuggestLineBreak(typesetter, start, limit)",
                 "text.length - start",
                 "wrapped editor of",
-            ),
-            (
-                "box.above + box.below <= available",
-                "true",
-                "fixed editor raised at zero",
-            ),
-            (
-                " - 2 * textContainerInset.height",
-                "",
-                "fixed editor ignored padding",
             ),
         ],
     );
