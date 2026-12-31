@@ -35,34 +35,14 @@ pub(super) fn collection_inputs(
     Ok((meta, module))
 }
 
-pub(super) fn link_app_code_host(
-    root: &Path,
-    app: &api::App,
+pub(super) fn app_code_host(
+    bound: &api::App,
     plan: &Plan,
-    release: bool,
-    output: &Path,
-    updates: Option<&mut updates::Package>,
-) -> Result<BTreeSet<PathBuf>, String> {
-    let sdk = providers::sdk_root()?;
-    let host = sdk.join("host/linux");
-    let provider = app.provider(plan);
-    let mut bound = app.clone();
-    let lib_path = output.join(api::app_code::FILE);
-    let read = crate::ops::stage::build_app_code(
-        root,
-        &root.join("target/exact-linux/app-code"),
-        exact_library_build::Host::Linux,
-        plan,
-        release,
-        &lib_path,
-    )?;
-    let http = if let Some(code) = &mut bound.app_code {
-        code.seal(&lib_path)?;
-        code.http
-    } else {
-        false
-    };
-    let push_window_parts = |f: &mut Vec<&str>| {
+    signed: bool,
+) -> Result<(Vec<&'static str>, String), String> {
+    let provider = bound.provider(plan);
+    let http = bound.app_code.as_ref().is_some_and(|code| code.http);
+    let push_window_parts = |f: &mut Vec<&'static str>| {
         if api::iframe(plan) {
             f.push("reader");
         }
@@ -78,7 +58,7 @@ pub(super) fn link_app_code_host(
         if api::videos::used(plan) {
             f.push("videos");
         }
-        if api::clock(&bound, plan) {
+        if api::clock(bound, plan) {
             f.push("wall-clock");
         }
         if api::context_menus(plan) {
@@ -92,7 +72,7 @@ pub(super) fn link_app_code_host(
             });
         }
     };
-    let (mut features, entry_call) = if updates.is_some() {
+    let (mut features, entry_call) = if signed {
         let mut f = vec!["signed-network"];
         match provider {
             api::Provider::AppCode => f.push("desktop-app-code"),
@@ -146,10 +126,11 @@ pub(super) fn link_app_code_host(
                 )
             }
             api::Provider::Activities => {
-                let f = match http {
+                let mut f = match http {
                     true => vec!["activities", "app-code-http"],
                     false => vec!["activities", "app-code"],
                 };
+                push_window_parts(&mut f);
                 (
                     f,
                     format!("exact_linux::desktop::activity::installed_app_code::<{http}>()"),
@@ -232,10 +213,10 @@ pub(super) fn link_app_code_host(
                     }
                     _ => unreachable!(),
                 };
-                if api::live::keeps_secrets(&bound) {
+                if api::live::keeps_secrets(bound) {
                     f.push("query-secrets");
                 }
-                if api::live::keeps_files(&bound) {
+                if api::live::keeps_files(bound) {
                     f.push("query-files");
                 }
                 f.push(if http { "app-code-http" } else { "app-code" });
@@ -252,6 +233,33 @@ pub(super) fn link_app_code_host(
     };
     features.sort_unstable();
     features.dedup();
+    Ok((features, entry_call))
+}
+
+pub(super) fn link_app_code_host(
+    root: &Path,
+    app: &api::App,
+    plan: &Plan,
+    release: bool,
+    output: &Path,
+    updates: Option<&mut updates::Package>,
+) -> Result<BTreeSet<PathBuf>, String> {
+    let sdk = providers::sdk_root()?;
+    let host = sdk.join("host/linux");
+    let mut bound = app.clone();
+    let lib_path = output.join(api::app_code::FILE);
+    let read = crate::ops::stage::build_app_code(
+        root,
+        &root.join("target/exact-linux/app-code"),
+        exact_library_build::Host::Linux,
+        plan,
+        release,
+        &lib_path,
+    )?;
+    if let Some(code) = &mut bound.app_code {
+        code.seal(&lib_path)?;
+    }
+    let (features, entry_call) = app_code_host(&bound, plan, updates.is_some())?;
     let feature_list = features
         .iter()
         .map(|f| format!("{f:?}"))

@@ -331,6 +331,10 @@ impl ObjectImpl for ParagraphData {
 
 impl WidgetImpl for ParagraphData {
     fn snapshot(&self, snapshot: &gtk4::Snapshot) {
+        #[cfg(feature = "uniform")]
+        if self.obj().has_css_class(uniform::DRAWN) {
+            return;
+        }
         let Some(label) = self.label.get() else {
             return;
         };

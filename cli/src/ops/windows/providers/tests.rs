@@ -515,6 +515,7 @@ fn reminders_link_with_the_apps_name_and_icon() {
     );
     let source = |name: &str| String::from_utf8_lossy(&stage.files[name]).into_owned();
     assert!(manifest.contains(r#""reminders""#), "{manifest}");
+    assert!(!manifest.contains("taskbar-badge"));
     assert!(source("src/main.rs").contains("reminders::package()?"));
     let module = source("src/reminders/mod.rs");
     for part in [
@@ -542,6 +543,28 @@ fn reminders_link_with_the_apps_name_and_icon() {
     let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);
     let sender = format!("ID: &str = \"{}-dev\"", &long[..124]);
     assert!(module.contains(&sender), "{module}");
+    let badge = guide_block("use setAppBadge, clearAppBadge");
+    fs::write(root.join("app.contract"), badge).unwrap();
+    let (stage, manifest) = link("com.example.notes", "", false);
+    assert!(manifest.contains("taskbar-badge"));
+    assert!(!manifest.contains(r#""reminders""#));
+    let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);
+    assert!(
+        module.contains("badge::Badges(badge::set, None)"),
+        "{module}"
+    );
+
+    let both = badge
+        .replace("use setAppBadge", "use scheduleLocal, setAppBadge")
+        .replace(
+            "    clearAppBadge()",
+            "    clearAppBadge()\n    scheduleLocal(id=\"due\", title=\"Review\")",
+        );
+    fs::write(root.join("app.contract"), both).unwrap();
+    let (stage, manifest) = link("com.example.notes", "", false);
+    assert!(manifest.contains("taskbar-badge") && manifest.contains(r#""reminders""#));
+    let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);
+    assert!(module.contains("Some(Box::new(Reminders("), "{module}");
 }
 
 fn screenshot_program(read: &str) -> super::super::Package {

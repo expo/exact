@@ -1082,6 +1082,7 @@ fn mutation_handler(
     census: &mut crate::census::Census,
     index: usize,
     action: Option<exact_plan::ActionsId>,
+    reply_slot: Option<u32>,
 ) -> String {
     let Some(id) = action else {
         return "null".into();
@@ -1089,6 +1090,7 @@ fn mutation_handler(
     let owner = plan.slot(plan.mutations[index].slot).owner;
     let mut scope = crate::expr::Scope::at_arm(plan, owner);
     scope.instances = owner.is_some();
+    scope.reply_slot = reply_slot;
     // The handler takes the row list of a routed page. No view function binds `v` around it.
     scope.flat = scope.uses_route_frames(plan);
     let body = census.action_expression(plan, id, &scope, &format!("mutation:{index}"));
@@ -1109,6 +1111,64 @@ fn mutation_handler(
         String::new()
     };
     format!("({key}{params})=>{{{body}}}")
+}
+
+/// Compare the complete handlers with only their own result reads marked.
+/// A local mutation still needs the frame of its instance.
+fn reply_callbacks(
+    plan: &Plan,
+    census: &mut crate::census::Census,
+    development: bool,
+    reached: &[u32],
+    route: Option<&RouteRequests>,
+    js: &mut String,
+) -> Result<Vec<String>, String> {
+    let mut callbacks = vec![String::new(); plan.mutations.len()];
+    let mut groups = BTreeMap::<String, Vec<(usize, usize)>>::new();
+    for (index, row) in plan.mutations.iter().enumerate() {
+        if route.is_some_and(|r| !r.mutations.contains(&index)) {
+            continue;
+        }
+        let share = !development && plan.mutations.len() > 1 && plan.slot(row.slot).owner.is_none();
+        let body = mutation_handler(plan, census, index, row.then, share.then_some(row.slot.0));
+        if !share || !body.contains(crate::expr::REPLY_READ) {
+            callbacks[index] = body;
+            continue;
+        }
+        let slot = reached
+            .binary_search(&row.slot.0)
+            .map_err(|_| "mutation slot")?;
+        groups.entry(body).or_default().push((index, slot));
+    }
+    for (body, callers) in groups {
+        let first = callers[0].0;
+        if callers.len() > 1 {
+            // Read at the original point, even in a deferred write. Each
+            // mutation still owns its queue and its result.
+            let name = format!("$a{first}");
+            let declaration = format!(
+                ",{name}=$v=>{}",
+                body.replace(crate::expr::REPLY_READ, "$v()")
+            );
+            let reads = body.matches(crate::expr::REPLY_READ).count();
+            let mut inline = 0;
+            let mut shared = declaration.len();
+            for &(index, slot) in &callers {
+                let binding = format!("s{slot}");
+                inline += body.len() + reads * (binding.len() - 1);
+                callbacks[index] = format!("{name}(()=>{binding})");
+                shared += callbacks[index].len();
+            }
+            if shared < inline {
+                js.push_str(&declaration);
+                continue;
+            }
+        }
+        for (index, slot) in callers {
+            callbacks[index] = body.replace(crate::expr::REPLY_READ, &format!("s{slot}"));
+        }
+    }
+    Ok(callbacks)
 }
 
 /// Emit `const sources=[...],resources=[...],mutations=[...` tables, applying
@@ -1172,8 +1232,17 @@ pub(crate) fn emit_source_tables(
     let emit_mutations =
         !(crate::resource::sources::read_only(plan) && !crate::admission::auth::declared(plan));
     let mut mutation_rows: Vec<String> = Vec::new();
+    let mut shared = String::new();
     if emit_mutations {
         mutation_rows.reserve(plan.mutations.len());
+        let callbacks = reply_callbacks(
+            plan,
+            census,
+            development,
+            reached,
+            route.as_ref(),
+            &mut shared,
+        )?;
         for (mutation_id, row) in plan.mutations.iter().enumerate() {
             let slot = reached
                 .binary_search(&row.slot.0)
@@ -1187,10 +1256,7 @@ pub(crate) fn emit_source_tables(
                 ));
                 continue;
             }
-            let mut handlers = format!(
-                "then:{}",
-                mutation_handler(plan, census, mutation_id, row.then)
-            );
+            let mut handlers = format!("then:{}", callbacks[mutation_id]);
             if let Some([pending, failure]) = plan.mutation_status(mutation_id) {
                 let at = |id| reached.binary_search(&id).map_or(-1, |i| i as i64);
                 handlers.push_str(&format!(
@@ -1202,7 +1268,7 @@ pub(crate) fn emit_source_tables(
             handlers.push_if(plan.receives_replies(mutation_id), ",takes:true");
             let failure = plan.failure_action(mutation_id);
             if failure.is_some() || plan.receives_replies(mutation_id) {
-                let failed = mutation_handler(plan, census, mutation_id, failure);
+                let failed = mutation_handler(plan, census, mutation_id, failure, None);
                 handlers.push_str(&format!(",completed:[],failed:{failed}"));
             }
             let id = exact_plan::MutationsId(mutation_id as u32);
@@ -1226,7 +1292,9 @@ pub(crate) fn emit_source_tables(
         js.push(',');
     }
     if emit_mutations {
-        js.push_str("],mutations=[");
+        js.push(']');
+        js.push_str(&shared);
+        js.push_str(",mutations=[");
         for row in &mutation_rows {
             js.push_str(row);
             js.push(',');
@@ -1377,7 +1445,7 @@ pub(crate) fn emit_sibling_mutation_registration(
     for m in route.mutations {
         let row = &plan.mutations[m];
         let dec = mutation_decoder(plan, m)?;
-        let then_fn = mutation_handler(plan, census, m, row.then);
+        let then_fn = mutation_handler(plan, census, m, row.then, None);
         muts.push(format!("[{m},{dec},{then_fn}]"));
     }
     let mut registration = format!(

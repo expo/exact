@@ -116,6 +116,16 @@ fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
             "0",
             "--cfg exact_app_direct --cfg exact_app_code_dev --cfg exact_app_library",
         ),
+        // Each service of compiled code that the app uses.
+        (
+            "rust timers life files background secrets",
+            "0",
+            "0",
+            "0",
+            "0",
+            "--cfg exact_app_background --cfg exact_app_files --cfg exact_app_library_secrets \
+             --cfg exact_app_life --cfg exact_app_timers --cfg exact_app_library",
+        ),
     ] {
         let has = |part| if code.contains(part) { "1" } else { "0" };
         let output = std::process::Command::new("/bin/sh")
@@ -126,6 +136,11 @@ fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
                 ("has_app_code", has("rust")),
                 ("app_code_dev", has("dev")),
                 ("dev_host", has("host")),
+                ("app_code_timers", has("timers")),
+                ("app_code_life", has("life")),
+                ("app_code_secrets", has("secrets")),
+                ("app_code_files", has("files")),
+                ("app_code_background", has("background")),
                 ("has_app_direct", has("direct")),
                 ("has_app_http", http),
                 ("has_app_upload", upload),

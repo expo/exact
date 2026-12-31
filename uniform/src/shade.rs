@@ -1,12 +1,13 @@
-//! The shadow of a text, and that of all that a box shows (LLP 1172.023.007 D14): what they cover
-//! together, moved, blurred and in one colour.
+//! The shadow of a text, that of all that a box shows, and a blur of what an element shows (LLP
+//! 1172.023.007 D14).
 use crate::{
-    BorderPart, Image, Item, Manner, Outline, Page, Shape,
+    BorderPart, Image, Item, Manner, Outline, Page, Quad, Shadow, Shape, Use, Wash,
     atlas::MaskKey,
     blur::{blur, reach},
     lower::{Fade, Group},
     render::cuts,
 };
+use exact_painted::Faded;
 use exact_uniform_text::Mask;
 use std::{ops::Range, sync::Arc};
 
@@ -328,18 +329,23 @@ pub(crate) fn cast_text(
     page.put(at, shade);
 }
 
-/// The same for a box's `casts`, whose items are from `at` on, and all that is after them.
+/// The same for the shadows of all that a box shows, whose items are from `at` on, and all that is after them.
 pub(crate) fn cast_content(
     page: &mut Page,
     at: usize,
-    casts: &[exact_painted::Cast],
+    Faded { node, casts, .. }: &Faded,
     (groups, fades, group): (&[Group], &[Fade], usize),
     manner: Manner,
 ) {
     let end = page.items.len();
     // The last one is under the others.
     for (nth, shadow) in casts.iter().rev().enumerate() {
-        let Some(cast) = Cast::new(shadow, manner) else {
+        let own = manner.colours.pair(*node, Use::Own, 0, shadow.colours);
+        let shadow = exact_painted::Cast {
+            colours: own.unwrap_or(shadow.colours),
+            ..*shadow
+        };
+        let Some(cast) = Cast::new(&shadow, manner) else {
             continue;
         };
         let casting = Casting {
@@ -369,6 +375,96 @@ pub(crate) fn cast_content(
     }
 }
 
+/// Blurs the items of a page from `first` on, which are all that one node draws, or says what of them it does
+/// not blur. Of an image with a border, only the picture is blurred.
+pub(crate) fn soften(
+    page: &mut Page,
+    first: usize,
+    deviation: f64,
+    is_image: bool,
+) -> Result<(), String> {
+    let items = page.items.split_off(first);
+    let is_framed = is_image
+        && items.iter().any(|item| match item {
+            Item::Quad(index) => !page.quads[*index as usize].hole.is_empty(),
+            Item::Border(_) => true,
+            _ => false,
+        });
+    let mut under = [0; 4];
+    let mut at = 0;
+    while let [item, after @ ..] = &items[at..] {
+        at += 1;
+        match item {
+            Item::Quad(_) | Item::Border(_) if is_framed => page.items.push(item.clone()),
+            Item::Quad(index) => {
+                let quad = page.quads[*index as usize];
+                if !quad.hole.is_empty() {
+                    return Err("a blur of a border".into());
+                }
+                // Blurred apart, the box would show through the edges of a picture that is over all of it. A
+                // tinted one is a mask, which holds one colour.
+                let has_picture = whole_picture(page, after)
+                    .is_some_and(|(image, _)| image.tint.is_none() && image.shape == quad.outer);
+                if has_picture {
+                    under = quad.colour;
+                } else if quad.colour[3] > 0 {
+                    let Quad { outer, group, .. } = quad;
+                    page.push_shadow(Shadow::blurred(outer, deviation, group, quad.colour));
+                }
+            }
+            Item::Image(index) if page.wash(&page.images[*index as usize]).is_some() => {
+                return Err("a blur of a gradient".into());
+            }
+            Item::Image(index) => {
+                let Some((image, parts)) = whole_picture(page, &items[at - 1..]) else {
+                    continue;
+                };
+                at += parts - 1;
+                let under = (!is_framed).then(|| std::mem::take(&mut under));
+                let soft = image.blurred(deviation, under);
+                page.images[*index as usize] = soft.ok_or("a blur of so large a picture")?;
+                page.items.push(item.clone());
+            }
+            Item::Glyph(_) | Item::Outlined(_) => {
+                let look = |item: &Item| match item {
+                    Item::Glyph(it) => Some((it.group, it.colour)),
+                    Item::Outlined(it) => Some((it.group, it.colour)),
+                    _ => None,
+                };
+                let same = after.iter().take_while(|next| look(next) == look(item));
+                let run = &items[at - 1..at + same.count()];
+                at += run.len() - 1;
+                let mut parts: Vec<_> = run.iter().flat_map(|item| parts_of(page, item)).collect();
+                parts.iter_mut().for_each(|part| part.opacity = 255);
+                let (group, colour) = look(item).unwrap_or_default();
+                page.push_shade(Shade {
+                    masks: blurred(parts, deviation),
+                    images: vec![],
+                    group,
+                    colour,
+                });
+            }
+            Item::Gradient(_) => return Err("a blur of a gradient".into()),
+            Item::Border(_) => return Err("a blur of a border".into()),
+            Item::Shadow(_) | Item::Shade(_) => return Err("a blur of a shadow".into()),
+        }
+    }
+    Ok(())
+}
+
+/// The picture that the first of these items are parts of, and how many are.
+fn whole_picture(page: &Page, items: &[Item]) -> Option<(Image, usize)> {
+    let mut images = items.iter().map_while(|item| match item {
+        Item::Image(index) => Some(page.images[*index as usize]),
+        _ => None,
+    });
+    let (mut all, mut parts) = (images.next()?, 1);
+    while let Some(both) = images.next().and_then(|next| all.with(&next)) {
+        (all, parts) = (both, parts + 1);
+    }
+    Some((all, parts))
+}
+
 /// Items of a page while it is lowered, which cast a shadow together.
 struct Casting<'a> {
     page: &'a Page,
@@ -377,6 +473,59 @@ struct Casting<'a> {
     items: Range<usize>,
     /// The index of the group that the shadow is in.
     group: usize,
+}
+
+/// What an item covers.
+fn parts_of(page: &Page, item: &Item) -> Vec<Part> {
+    let none = Shape::default();
+    let mask = |mask, at, opacity| vec![Part { mask, at, opacity }];
+    match item {
+        Item::Quad(index) => {
+            let quad = &page.quads[*index as usize];
+            vec![Part::of(&quad.outer, &quad.hole, quad.colour[3])]
+        }
+        Item::Glyph(it) => mask(MaskKey::Glyph(it.key), it.origin, it.colour[3]),
+        Item::Outlined(it) => mask(
+            MaskKey::Outline(it.outline.clone()),
+            it.origin,
+            it.colour[3],
+        ),
+        Item::Border(index) => {
+            let parts = page.borders[*index as usize].parts().into_iter();
+            let part = |part| match part {
+                BorderPart::Box(quad) => Part::of(&quad.outer, &quad.hole, quad.colour[3]),
+                BorderPart::Mask(at, colour, covering) => Part {
+                    mask: MaskKey::Border(covering),
+                    at,
+                    opacity: colour[3],
+                },
+            };
+            parts.map(part).collect()
+        }
+        Item::Image(index) => {
+            let image = &page.images[*index as usize];
+            let opacity = page.wash(image).map_or(255, Wash::opacity);
+            vec![Part::of(&image.shape, &none, opacity)]
+        }
+        Item::Gradient(index) => {
+            let gradient = &page.gradients[*index as usize];
+            vec![Part::of(&gradient.shape, &none, gradient.ramp.opacity())]
+        }
+        Item::Shadow(index) => match &page.shadows[*index as usize] {
+            shadow if shadow.inset => vec![],
+            shadow => of_shadow(shadow),
+        },
+        Item::Shade(index) => {
+            let shade = &page.shades[*index as usize];
+            let masks = shade.masks.iter().cloned();
+            let part = |(mask, at)| Part {
+                mask,
+                at,
+                opacity: shade.colour[3],
+            };
+            masks.map(part).collect()
+        }
+    }
 }
 
 impl Casting<'_> {
@@ -458,75 +607,23 @@ impl Casting<'_> {
             let Some(clips) = self.clips(group, edges) else {
                 continue;
             };
-            if let (Item::Image(index), []) = (item, &clips[..]) {
-                let image = self.page.images[*index as usize];
+            if let (Item::Image(index), []) = (item, &clips[..])
+                && let image = self.page.images[*index as usize]
+                && self.page.wash(&image).is_none()
+            {
                 match images.last_mut().map(|(last, _)| (last.with(&image), last)) {
                     Some((Some(both), last)) => *last = both,
                     _ => images.push((image, opacity)),
                 }
                 continue;
             }
-            let parts = self.parts_of(item);
+            let parts = parts_of(self.page, item);
             match clips.is_empty() {
                 true => out.extend(parts),
                 false => out.extend(Part::together(parts, &clips, 255)),
             }
         }
         out
-    }
-
-    fn parts_of(&self, item: &Item) -> Vec<Part> {
-        let none = Shape::default();
-        let mask = |mask, at, opacity| vec![Part { mask, at, opacity }];
-        match item {
-            Item::Quad(index) => {
-                let quad = &self.page.quads[*index as usize];
-                vec![Part::of(&quad.outer, &quad.hole, quad.colour[3])]
-            }
-            Item::Glyph(it) => mask(MaskKey::Glyph(it.key), it.origin, it.colour[3]),
-            Item::Outlined(it) => mask(
-                MaskKey::Outline(it.outline.clone()),
-                it.origin,
-                it.colour[3],
-            ),
-            Item::Border(index) => {
-                let parts = self.page.borders[*index as usize].parts().into_iter();
-                let part = |part| match part {
-                    BorderPart::Box(quad) => Part::of(&quad.outer, &quad.hole, quad.colour[3]),
-                    BorderPart::Mask(at, colour, covering) => Part {
-                        mask: MaskKey::Border(covering),
-                        at,
-                        opacity: colour[3],
-                    },
-                };
-                parts.map(part).collect()
-            }
-            Item::Image(index) => {
-                vec![Part::of(
-                    &self.page.images[*index as usize].shape,
-                    &none,
-                    255,
-                )]
-            }
-            Item::Gradient(index) => {
-                let gradient = &self.page.gradients[*index as usize];
-                vec![Part::of(&gradient.shape, &none, gradient.ramp.opacity())]
-            }
-            Item::Shadow(index) => match &self.page.shadows[*index as usize] {
-                shadow if shadow.inset => vec![],
-                shadow => of_shadow(shadow),
-            },
-            Item::Shade(index) => {
-                let shade = &self.page.shades[*index as usize];
-                let masks = shade.masks.iter().cloned();
-                let part = |(mask, at)| Part {
-                    mask,
-                    at,
-                    opacity: shade.colour[3],
-                };
-                masks.map(part).collect()
-            }
-        }
     }
 
     /// The box that an item shows in. None for one that does not show.

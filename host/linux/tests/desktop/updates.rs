@@ -16,7 +16,12 @@ fn bytes(id: &str, text: &str, dev: bool) -> Vec<u8> {
     )
 }
 
-fn bytes_from_source(id: &str, text: &str, dev: bool, source: &str) -> Vec<u8> {
+pub(in crate::desktop) fn bytes_from_source(
+    id: &str,
+    text: &str,
+    dev: bool,
+    source: &str,
+) -> Vec<u8> {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path();
     std::fs::write(
@@ -43,7 +48,10 @@ pub(super) fn bootstrap(f: &Fixture) -> Vec<u8> {
     .unwrap()
 }
 
-pub(super) fn app(provider: api::Provider, contents: Vec<u8>) -> (Fixture, Installation) {
+pub(in crate::desktop) fn app(
+    provider: api::Provider,
+    contents: Vec<u8>,
+) -> (Fixture, Installation) {
     let mut f = Fixture::new();
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(f.dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -76,7 +84,7 @@ fn signed(f: &Fixture, seq: u64, data: &[u8]) -> Vec<u8> {
     metadata(f, seq, &[("app.exact", data)])
 }
 
-fn metadata(f: &Fixture, seq: u64, assets: &[(&str, &[u8])]) -> Vec<u8> {
+pub(super) fn metadata(f: &Fixture, seq: u64, assets: &[(&str, &[u8])]) -> Vec<u8> {
     let signed = f.signed(seq, &f.manifest(assets));
     serde_json::to_vec(&SignedUpdateMetadata {
         root_chain: Vec::new(),
@@ -288,7 +296,7 @@ fn seeded_signed_gtk_reserves_zero_for_embedded_and_requires_the_installed_signe
 
 #[cfg(feature = "signed-live")]
 #[path = "handoff.rs"]
-pub(super) mod handoff;
+pub(in crate::desktop) mod handoff;
 
 #[cfg(feature = "signed-network")]
 mod discovery;

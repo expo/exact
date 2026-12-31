@@ -2,8 +2,12 @@
 //! node shows in place of what the scene says.
 #[cfg(feature = "scales")]
 use super::uniform::Other;
+#[cfg(feature = "motion")]
+use super::uniform::State;
 use super::uniform::{Look, Pose};
 use crate::Host;
+#[cfg(feature = "motion")]
+use display::host::motion::Stated;
 use display::{paint::Effect, Calls};
 use std::collections::{HashMap, HashSet};
 
@@ -30,12 +34,42 @@ pub(crate) struct Changes<'a> {
     pub rests: bool,
 }
 
+/// What the states of elements make of each box while they are in them, for what plays to come from or go
+/// to. `looks` are of `states`, in which a later one covers an earlier one, and `dark` says which colours a
+/// node has.
+#[cfg(feature = "motion")]
+pub(super) fn stated(
+    looks: &[Look],
+    states: &[(State, u32)],
+    dark: impl Fn(u32) -> bool,
+) -> HashMap<u32, Stated> {
+    let mut stated: HashMap<u32, Stated> = HashMap::new();
+    for state in states {
+        let on = looks
+            .iter()
+            .filter(|look| (look.state, look.element) == *state);
+        for look in on {
+            let shows = stated.entry(look.node).or_default();
+            match look.other {
+                Other::Background(colours) => {
+                    shows.background = Some(colours[usize::from(dark(look.node))]);
+                }
+                Other::Opacity(opacity) => shows.opacity = Some(opacity),
+                Other::Scale(scale) => shows.scale = Some(scale),
+                _ => {}
+            }
+        }
+    }
+    stated
+}
+
 #[cfg(not(feature = "scales"))]
 impl Changes<'_> {
     pub fn find<C: Calls>(
         &self,
         _: &Host<C>,
         _: impl Fn(u32, Option<f32>) -> f32,
+        _: &[Look],
         _: &Turned,
         _: f32,
         _: &HashSet<u32>,
@@ -47,12 +81,13 @@ impl Changes<'_> {
 #[cfg(feature = "scales")]
 impl Changes<'_> {
     /// `opacity` gives what the page has as a node's own when nothing plays, and what it has when that is
-    /// played. `before` is what the last frame had. A CSS pixel has `scale` of the display's. Each of
-    /// `layers` is the top of a page.
+    /// played. `looks` is what the states of elements change, and `before` what the last frame had. A CSS
+    /// pixel has `scale` of the display's. Each of `layers` is the top of a page.
     pub fn find<C: Calls>(
         &self,
         host: &Host<C>,
         opacity: impl Fn(u32, Option<f32>) -> f32,
+        looks: &[Look],
         before: &Turned,
         scale: f32,
         layers: &HashSet<u32>,
@@ -74,10 +109,13 @@ impl Changes<'_> {
             }
             let rest = opacity(node, None);
             #[cfg(feature = "motion")]
-            let shown = change.opacity.map_or(rest, |own| opacity(node, Some(own)));
+            let own = change.opacity;
             #[cfg(not(feature = "motion"))]
-            let shown = rest;
-            if shown != rest {
+            let own = None;
+            let shown = own.map_or(rest, |own| opacity(node, Some(own)));
+            // The page shows what a state says at once, unless what plays is on its way there.
+            let fades = || looks.iter().any(|look| look.fades() == Some(node));
+            if shown != rest || own.is_some() && fades() {
                 played.push(Look::played(node, Other::Opacity(shown)));
             }
             let pose = match (change.pose, [change.dx, change.dy]) {

@@ -37,7 +37,9 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
         };
         // The middle of the card, a corner that its clip cuts, the rows, beside them all, a
         // gradient, a picture and a tinted one, the second item of a loop in a drawing, in a colour of
-        // the system's, two letters of the platform's fonts, and where a box moves to and from.
+        // the system's, two letters of the platform's fonts, where a box moves to and from, and a part that
+        // is always dark: its ground, a text and a border in it, and a light part in that. The last is over
+        // the scroller.
         let (red, green, blue) = ([0, 0, 255], [0, 255, 0], [255, 0, 0]);
         let page = |card, row| {
             let points = [
@@ -53,6 +55,11 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
                 (260, 190),
                 (150, 200),
                 (150, 150),
+                (145, 25),
+                (115, 25),
+                (114, 60),
+                (130, 100),
+                (80, 100),
             ];
             let colours = [
                 card,
@@ -67,10 +74,20 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
                 green,
                 blue,
                 paper,
+                green,
+                [255; 3],
+                [0, 255, 255],
+                [0; 3],
+                green,
             ];
             points.into_iter().zip(colours).collect::<Vec<_>>()
         };
         shows("at launch", &page(ink, red));
+        // A colour of the system's is AppKit's. `windowBackgroundColor` is a dark grey where UIKit's is black.
+        let picture = Picture::read(&out.path().join("page.png"));
+        let scale = picture.width / 320;
+        let own = picture.pixel(130 * scale, 130 * scale);
+        assert!(own.iter().all(|part| (20..45).contains(part)), "{own:?}");
         window.send(r#"{"op":"scroll","testId":"rows","offset":100}"#);
         shows("scrolled", &page(ink, ink));
         window.send(r#"{"op":"press","testId":"card"}"#);
@@ -195,6 +212,25 @@ fn the_uniform_renderer_gives_a_text_a_view_when_one_is_asked_for() {
     let out = snapshot_target().join("macos-drawn-texts");
     let exercise = include_str!("UniformTexts.swift");
     crate::exercise_window(app.path(), &out, "Texts", exercise, false);
+}
+
+#[test]
+#[ignore = "builds a release app and presses a link in its window"]
+fn the_uniform_renderer_shows_links_that_appkit_follows() {
+    let page = r#"component Page:
+  view:
+    column width=200 padding=20 background-color="canvas":
+      text "Walk with **all** of us to [the lake](https://example.org/lake) and back" markup="markdown" user-select="text" data-markdown-links="true" testId="links"
+"#;
+    let app = tempfile::tempdir().unwrap();
+    let id = json!({"id": "com.example.walks", "name": "Walks"});
+    let manifest =
+        json!({"name": "Walks", "app": id, "data": ["markdown-links"], "renderer": "uniform"});
+    std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    std::fs::write(app.path().join("app.contract"), page).unwrap();
+    let out = workspace_root().join("target/macos-drawn-links");
+    let exercise = include_str!("DrawnLinks.swift");
+    crate::exercise_window(app.path(), &out, "Walks", exercise, false);
 }
 
 #[test]

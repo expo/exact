@@ -1287,7 +1287,7 @@ In an app with `dataActor`, the other functions keep running. While `await fetch
 
 In `exact test`, a [`pick` step](testing.md#steps) supplies the file, and `expect request` can compare the bytes that went out. `exact open` has no app files to send. On the web, [trusted TypeScript sources](../../@main/web/DATA.md) can save a picked `File` with `await import.meta.storage.fs.writeFile(path, file)` and use `await fetch(url, { method: "PUT", exactBodyFrom: { path, start, end } })` from `exact:http`. The web import returns a browser `Response`. It uploads files from `app:/data` and `app:/cache`. `uploadProgress()` counts the bytes there too, but `loaded` leaves out a file for the page’s own origin. A page that imports it asks the server with a preflight request before each upload. In the same app, [a Rust source can send the part](../../@main/web/DATA.md#send-the-parts-from-rust) on the web.
 
-On iOS, macOS and the web, [crop a visitor photo](../../@main/modules/PACKAGES.md#accept-only-a-photo-of-a-whole-face) with `cropImage` from `@exact/vision`. Grant `fs.read app:/tmp/picked` in `app.ts` and pass the returned path to `exactBodyFrom` to send just the PNG crop.
+On iOS, macOS and the web, [crop a visitor photo](../../@main/modules/PACKAGES.md#accept-only-a-photo-of-a-whole-face) with `cropImage` from `@exact/vision`. Grant `fs.read app:/tmp/picked` in `app.ts` and pass the returned path to `exactBodyFrom` to send just the PNG crop. To meet an upload limit or remove the location from a whole photo, [resize it](../../@main/modules/PACKAGES.md#make-a-photo-small-enough-to-upload) with `resizeImage`.
 
 ### Save a reply to an app file
 

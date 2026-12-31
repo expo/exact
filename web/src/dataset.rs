@@ -277,20 +277,36 @@ fn native_json(schema: &serde_json::Value, value: &str) -> Checked<String> {
 
 // If every value is required, a single object literal replaces a spread per
 // live field. Keep the original omission rules for the entire object otherwise.
-fn required_props(plan: &Plan, inputs: &[Instruction]) -> bool {
+fn required_props(plan: &Plan, scope: &super::Scope, inputs: &[Instruction]) -> bool {
     use exact_plan::TypeKind;
+    let declared = |op: &Instruction| {
+        let id = op.args[0] as usize;
+        match op.op {
+            Opcode::LoadDerive => Some(plan.derives[id].ty),
+            Opcode::LoadSlot => Some(plan.slots[id].ty),
+            _ => None,
+        }
+    };
+    let item = |depth| {
+        let region = plan.region(scope.frame_region(depth)?);
+        if region.kind != exact_plan::RegionKind::Each {
+            return None;
+        }
+        let subject = crate::plan::direct(plan, region.subject)?;
+        let list = plan.type_(declared(&subject)?);
+        (list.kind == TypeKind::List).then_some(list.elem)?
+    };
     let mut ops = inputs.iter().peekable();
     while let Some(key) = ops.next() {
         let Some(value) = ops.next().filter(|_| key.op == Opcode::Str) else {
             return false;
         };
-        let id = value.args[0] as usize;
-        let mut ty = match value.op {
+        let ty = match value.op {
             Opcode::Str | Opcode::Bool | Opcode::Number => continue,
-            Opcode::LoadDerive => plan.derives[id].ty,
-            Opcode::LoadSlot => plan.slots[id].ty,
-            _ => return false,
+            Opcode::LoadItem => item(value.args[0]),
+            _ => declared(value),
         };
+        let Some(mut ty) = ty else { return false };
         while let Some(field) = ops.next_if(|i| i.op == Opcode::Field) {
             let Some(next) = plan.field_type(ty, field.args[0] as usize) else {
                 return false;
@@ -394,7 +410,9 @@ impl Scope {
     pub(super) fn group(&self, ops: &[Instruction], at: usize) -> bool {
         self.enabled() && at + 2 == ops.len() && ops[at + 1].op == Opcode::Return
     }
+}
 
+impl super::Scope {
     pub(super) fn lower_group(
         &self,
         plan: &Plan,
@@ -407,8 +425,8 @@ impl Scope {
             .checked_sub(count as usize * 2)
             .ok_or("dataset word and value arguments")?;
         let pairs = stack.split_off(start);
-        if matches!(self, Self::NativeView) {
-            lower_native(plan, pairs, required_props(plan, inputs))
+        if matches!(self.authored_data, Scope::NativeView) {
+            lower_native(plan, pairs, required_props(plan, self, inputs))
         } else {
             lower(plan, pairs)
         }

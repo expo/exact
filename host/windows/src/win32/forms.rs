@@ -2,7 +2,7 @@
 //!
 //! The painter draws every field. This thread covers the focused field's text
 //! with an editor, and keeps the draft and undo history of the others.
-use super::{entry::INSTALL, keys, modifiers, Display, Message, Port};
+use super::{entry::INSTALL, keys, message_keys, Display, Message, Port};
 use crate::{
     field::{Control, Face, FieldHost},
     forms::{append, Active, Commands, Shown, MOST},
@@ -332,7 +332,8 @@ impl Editor {
             ..Default::default()
         };
         // A text area with nothing to submit leaves Ctrl+Enter to the page.
-        let held = modifiers();
+        let sample = message_keys();
+        let held = crate::Held { locks: 0, ..sample };
         let enter = msg.wParam == usize::from(VK_RETURN.0) && held.control && !held.alt;
         let chord = down && enter && !composing && {
             let face = &open.active.borrow().face;
@@ -360,7 +361,7 @@ impl Editor {
         control.finish_input(&window)?;
         let repeat = msg.lParam & (1 << 30) != 0;
         #[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
-        let mut message = port.targets.field_key(control.id, name, held, repeat);
+        let mut message = port.targets.field_key(control.id, name, sample, repeat);
         // A shortcut presses its button, which can save a file or copy text.
         #[cfg(feature = "copy-text")]
         if !repeat {
@@ -874,6 +875,7 @@ impl FieldHost for Window<'_> {
         };
         let held = crate::Held {
             shift,
+            locks: message_keys().locks,
             ..Default::default()
         };
         let key = self

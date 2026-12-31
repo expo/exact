@@ -418,6 +418,10 @@ impl Modules {
                     } else if pkg == photos::PACKAGE_ID {
                         select_template(std::str::from_utf8(bytes).unwrap(), "crop", crop)
                             .into_bytes()
+                    } else if pkg == vision::PACKAGE_ID {
+                        let source = std::str::from_utf8(bytes).unwrap();
+                        let source = select_template(source, "cut", calls("cropImage"));
+                        select_template(&source, "resize", calls("resizeImage")).into_bytes()
                     } else if pkg == CLIPBOARD {
                         let (html, link) = (calls(WRITE_HTML), calls(WRITE_URL));
                         let source = std::str::from_utf8(bytes).unwrap();

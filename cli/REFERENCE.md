@@ -1314,20 +1314,21 @@ exact module: Manage modules.
 
 Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
-`new NAME` adds modules/NAME and edits app.json.
-`test NAME` runs Swift tests in modules/NAME/tests on Mac.
+`new NAME` adds modules/NAME to app.json.
+`test NAME` runs modules/NAME/tests on Mac.
 `install NAME`
 Apple contacts, fit-actions, group-storage, live-text, reading-editor, reminders, scanner, window-resize
-iOS alarms, face-tracking, scenes, watch-pulse
+iOS alarms, scenes, watch-pulse
 watchOS watch-workout
-iOS/Android gallery
+iOS/Android face-tracking, gallery
 Web maps
 Windows global-shortcuts, screen-capture, screenshots
 Mac/Linux process
-Mac desktop-accessibility, shortcut-holds, system-audio
-Mac/Windows desktop-window, global-pointer, login-item, window-capture
-Apple/Android documents, speech, storage
-Apple/Android/web audio, camera, kv-storage, microphone, midi, speech-synthesis
+Mac desktop-accessibility, process-speech, shortcut-holds, system-audio
+Mac/Windows desktop-window, global-pointer, window-capture
+Desktop login-item
+Apple/Android documents, storage
+Apple/Android/web audio, camera, kv-storage, microphone, midi, speech, speech-synthesis
 Apple/web gamepad, reading-text
 `inspect HOST` lists members and grants.
 

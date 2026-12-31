@@ -87,6 +87,8 @@ a host that cannot link these providers.
 - On Linux, ordinary apps and device-local collections can call
   `scheduleLocal` and `cancelLocal` with or without `app.ts`. Omit `host.linux.updates`
   and `host.linux.drawing`.
+- Linux apps without collections can [open at login](#exactlogin-item) with
+  `@exact/login-item`.
 - On Windows, Contract and `app.ts` can call `scheduleLocal` and `cancelLocal`.
   Use Contract for buttons and text replies.
 
@@ -109,7 +111,8 @@ and standalone apps without collections can [open at login](#exactlogin-item) wi
 `appIcon()` reports that the app keeps its original icon. A call to
 `setAppIcon` fails because Windows keeps the icon fixed.
 `scheduleLocal` and `cancelLocal` [show and remove a reminder](../docs/site/pages/platforms/windows.md#show-a-reminder)
-while the app runs.
+while the app runs. A Contract action can also
+[show a number on the taskbar button](#show-a-number-on-the-apps-icon).
 
 For other device features, check the [built-ins](BUILTINS.md) or supply
 an [app-owned module](AUTHORING.md) for each target. The built-ins table
@@ -131,7 +134,7 @@ Check each package's entry for browser requirements.
 | [`@exact/app-icon`](#exactapp-icon) | Let a person choose the app's icon on standalone iOS or Android | `appIcon()` reports `available = false`. `setAppIcon` fails. |
 | [`@exact/auth-session`](#exactauth-session) | Sign in through the system browser | `openAuthSession` |
 | [`@exact/background`](#exactbackground) | Recurring and one-shot background sync on iOS | Refused |
-| [`@exact/vision`](#exactvision) | Crop a picture, read barcodes and text, or find faces | `cropImage` |
+| [`@exact/vision`](#exactvision) | Crop or resize a picture, read barcodes and text, or find faces | `cropImage`, `resizeImage` |
 | [`@exact/barcode-scanner`](#exactbarcode-scanner) | Show the camera and report barcodes and QR codes | `barcode-scanner`, `getSupportedFormats` |
 | [`@exact/bluetooth`](#exactbluetooth) | Find nearby Bluetooth LE devices and exchange packets | Refused |
 | [`@exact/calls`](#exactcalls) | Receive calls on iOS even when the app is closed | Refused |
@@ -143,7 +146,7 @@ Check each package's entry for browser requirements.
 | [`@exact/keyboard`](#exactkeyboard) | Hide the software keyboard | `dismiss` |
 | [`@exact/language-model`](#exactlanguage-model) | Stream text from the on-device model | Refused |
 | [`@exact/local-auth`](#exactlocal-auth) | Biometric or passcode check | Refused |
-| [`@exact/login-item`](#exactlogin-item) | Open a Mac or Windows app at login | Refused |
+| [`@exact/login-item`](#exactlogin-item) | Open a Mac, Windows or Linux app at login | Refused |
 | [`@exact/local-network`](#exactlocal-network) | Find devices on the local network | Refused |
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
@@ -173,7 +176,7 @@ the iOS, macOS and Android `exitReasons` stream from `@exact/device`, the
 `scan` and `notifications` streams from `@exact/bluetooth`, the iOS
 `callEvents` stream from `@exact/calls`, the `clipboardKinds` stream from
 `@exact/clipboard`, the `nearbyServices` stream from `@exact/local-network`,
-the macOS and Windows `loginItem` stream from `@exact/login-item`, the iOS, macOS and
+the macOS, Windows and Linux `loginItem` stream from `@exact/login-item`, the iOS, macOS and
 Android `promptStreaming` stream from `@exact/language-model`, the iOS, macOS
 and web event `notificationshow`, the iOS, macOS, Android, Linux, Windows and web event
 `notificationclick`, the iOS event `pushmessage` and the Android and web
@@ -211,8 +214,8 @@ one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
 `contract-ts-press`. Use a Contract resource for streams and reads such as
 `getSupportedFormats`, `exitReasons` and `hasDefinition`. Importing one in
 `app.ts` reports `contract-module-kind`. Views also stay in Contract. On iOS,
-Android, macOS, Linux and Windows, call `writeText` in Contract. On Linux, set the
-number on the icon in Contract. On iOS and macOS, start an audio recording
+Android, macOS, Linux and Windows, call `writeText` in Contract. On Linux and
+Windows, set the number on the icon in Contract. On iOS and macOS, start an audio recording
 there. Ask for permission to notify in Contract too: `scheduleLocal` with
 `requestPermission: true` needs a press. `tapUrl`, `at`, `daily`, `actions`,
 `sensitive`, `expiresIn` and `localOnly` are Contract options.
@@ -523,8 +526,8 @@ scope a standard package grant to an origin.
 ### `@exact/vision`
 
 Add `"packages": ["@exact/vision"]` to `app.json`. iOS and macOS support all
-four calls. The web supports `cropImage`. Android supports `cropImage` and
-`detectFaces`. Only `detectFaces` bundles the offline ML Kit detector.
+five calls. The web supports `cropImage` and `resizeImage`. Android supports
+those two and `detectFaces`. Only `detectFaces` bundles the offline ML Kit detector.
 Grant read access to the file or its folder, for example
 `"grants": ["fs.read app:/data/visitor.jpg"]` or `"grants": ["fs.read app:/data"]`.
 On iOS, macOS and the web you can also pass the `id` from `pickMedia`.
@@ -539,6 +542,7 @@ requires a new binary.
 | `detectBarcodes` | `image: string`, optional `formats: string[]` | `DetectedBarcodes` |
 | `detectFaces` | `image: string`, optional `maxDetectedFaces: int` | `DetectedFaces` |
 | `detectText` | `image: string` | `DetectedText` |
+| `resizeImage` | `image: string`, optional `crop: VisionBox`, `maxSide: int`, `maxBytes: int`, `quality: number` | `ResizedImage` |
 
 ```contract
 use detectBarcodes, DetectedBarcodes, detectText, DetectedText from "@exact/vision"
@@ -572,6 +576,42 @@ one that cannot be decoded gives `InvalidStateError`. Android also gives
 `InvalidStateError` for pictures over 128 megapixels. A path outside the
 read grants gives `NotAllowedError`. Omit `maxDetectedFaces` or pass a positive
 count. Zero and negative counts give `invalidArgument`.
+
+#### Make a photo small enough to upload
+
+`resizeImage` writes a JPEG copy of a picture and returns its `path`, `size` in bytes,
+`width` and `height`. Use it for every photo that leaves the device, even a
+small one: a phone photo can hold the place where it was taken, and the copy
+holds none of the original's metadata.
+
+```contract
+use resizeImage, ResizedImage from "@exact/vision"
+
+component SendPhoto(photo: string):
+  mutation small as shape ResizedImage then upload
+  mutation status as shape number
+
+  action prepare:
+    send small = resizeImage(image=photo, maxSide=2048, maxBytes=2000000)
+  action upload:
+    send status = sendPhoto(small?.path ?? "")
+
+  view:
+    button "Send photo" press=prepare
+```
+
+Write `sendPhoto` as [for a crop](#accept-only-a-photo-of-a-whole-face), with
+`"Content-Type": "image/jpeg"`. The copy lasts as long as the session.
+
+The copy is upright, in sRGB, with white behind transparent parts. It is never larger
+than the original picture in pixels. `maxSide` limits its longer side: 2048 if you omit it, and at
+most 4096. `quality` goes from 0 to 1 and is 0.9 if you omit it. With `maxBytes`, the call lowers
+the quality to 0.75 and then the size until the file fits, and gives
+`OperationError` if it cannot. To send part of a photo, pass a `crop`
+measured like the boxes of the detectors. A number out of range gives `invalidArgument`.
+
+The web refuses pictures over 64 megapixels with `InvalidStateError`, and HEIC
+photos in a browser that cannot show them.
 
 #### Accept only a photo of a whole face
 
@@ -2254,7 +2294,10 @@ Run `exact module install login-item` to add `"@exact/login-item"` to
 `packages` in `app.json`. On macOS 13 and later, `loginItem()` reports
 the app's registration at launch, after a change and whenever the app
 becomes active. On Windows it reports the current user's registration when
-the stream opens and after a change in the app. Other hosts refuse the import.
+the stream opens and after a change in the app. On Linux it follows the
+[autostart entry](../docs/site/pages/platforms/linux.md#open-at-login) of the
+app, also when the person changes it in the desktop's settings. Other hosts
+refuse the import.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -2265,7 +2308,7 @@ The [Mac example](../docs/site/pages/platforms/macos.md#add-commands-to-the-menu
 uses two actions that need a press. `setLoginItem(enabled=true)` registers
 the main app and `setLoginItem(enabled=false)` unregisters it. Both return
 a fresh `LoginItem`. A failed request sets the mutation's error.
-`openLoginItemSettings()` opens Login Items in System Settings or Startup apps on Windows.
+`openLoginItemSettings()` opens Login Items in System Settings, Startup apps on Windows or the startup apps of a Linux desktop.
 
 - `status` is `"enabled"`, `"notRegistered"`, `"requiresApproval"` or `"notFound"`.
 - `enabled` is true only for `"enabled"`. A request can succeed and still need approval.
@@ -3284,8 +3327,8 @@ what Windows needs and what a click does after the app ends.
 | `subscribePush` | none | `PushSubscription` | `notifications.push` |
 | `unsubscribePush` | none | none | `notifications.push` |
 | `notificationSettings` | none (iOS, macOS and Android) | `NotificationSettings` | `notifications.deliver` |
-| `setAppBadge` | `count: int` (iOS, macOS, Linux and the web) | none | `notifications.deliver` |
-| `clearAppBadge` | none (iOS, macOS, Linux and the web) | none | `notifications.deliver` |
+| `setAppBadge` | `count: int` (iOS, macOS, Linux, Windows and the web) | none | `notifications.deliver` |
+| `clearAppBadge` | none (iOS, macOS, Linux, Windows and the web) | none | `notifications.deliver` |
 
 Read `notificationStatus()` without a prompt. Its `state` is `"prompt"` before a
 decision, `"granted"` when the app may notify and `"denied"` when it may not.
@@ -3738,10 +3781,11 @@ component App:
 | iOS | The first call with a count above zero asks for permission to notify, so make it after a press. The system asks once for alerts, sounds and badges together. The number stays when the app ends. |
 | macOS | The Dock shows the number while the app runs. No permission is needed. |
 | Linux | The number shows while the app runs, and no permission is needed. An [icon in the panel](../docs/site/pages/platforms/linux.md#put-an-icon-in-the-panel) asks for attention, carries a digit or, from 10, a dot, and adds the number to its title. The task bar of KDE Plasma and the docks that read the [launcher API](https://wiki.ubuntu.com/Unity/LauncherAPI), such as that of Ubuntu, show the number on an app that is installed with its desktop file. Elsewhere the call succeeds and nothing shows. |
+| Windows | A Contract action sets the number on the taskbar button while the app runs. Above 99 the button shows `99+` and the screen reader description keeps the full count. Windows hides [overlays](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-itaskbarlist3-setoverlayicon) on small taskbar buttons. |
 | Web | An installed app shows the number where the browser has the [Badging API](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/setAppBadge#browser_compatibility): Chrome and Edge on macOS and Windows, and Safari on macOS and iOS. Safari on iOS needs permission to notify. Elsewhere, as in Firefox, a call from Contract does nothing, and one from `app.ts` fails with `Unavailable`. |
 
 `exact check` refuses both calls on Android, where a launcher shows a
-[badge for active notifications](https://developer.android.com/develop/ui/views/notifications/badges), and on Windows. An app that also ships there
+[badge for active notifications](https://developer.android.com/develop/ui/views/notifications/badges). An app that also ships there
 makes them [on the other platforms only](#call-a-package-on-some-platforms-only).
 
 A refused permission fails the call with `PermissionDenied`. `app.ts` can catch
