@@ -358,7 +358,7 @@ small events such as a new title or an ended session.
 
 ### Pass a colour of the design
 
-On the web, Android, iOS, macOS and Linux a canvas can pass a colour with `color("…")`, which takes a token of
+On the web, Android, iOS, macOS, Linux and Windows a canvas can pass a colour with `color("…")`, which takes a token of
 `app.forma`, a colour role such as `-exact-label`, or a CSS colour:
 
 ```text
@@ -382,9 +382,10 @@ once with the new values and the surface draws once. It stays mounted.
 A colour outside sRGB is clipped to it. `AccentColor` is the nearest `accent-color`, else the
 design's colour for it, else the system's. On macOS a surface reads the system accent from `NSColor.controlAccentColor`. A box can show the fallback
 blue instead. Give both an explicit token to match them. On Linux a surface and a box take the
-desktop's accent only inside `accent-color="auto"`, and elsewhere show the fallback blue. On Android
-and Linux, a box whose design sets `AccentColor` keeps that colour inside an `accent-color`, while
-the surface takes the nearest `accent-color`.
+desktop's accent only inside `accent-color="auto"`, and elsewhere show the fallback blue. On Android,
+Linux and Windows, a box whose design sets `AccentColor` keeps that colour inside an `accent-color`.
+The surface takes the nearest `accent-color`. An inner `accent-color="auto"` restores the design’s
+colour for the surface.
 
 A chart then needs no colour of its own for dark mode or for another look. The design has them all:
 
@@ -415,8 +416,11 @@ component App:
 runs, pass each colour and a boolean that says which one to draw. An app's own `fn color` keeps its
 meaning.
 
-`exact check` refuses `color(…)` for Windows. Keep the colours in the crate there, and pass a boolean
-that picks one. For the other native hosts it refuses a token with a `-exact-platform-color()`.
+On Windows a contrast theme gives each visible colour the window background, just as it does
+for a box. Transparent colours stay transparent. Two different inputs can therefore give the
+same colour. Use a shape or a label as well as colour to distinguish them.
+
+On every native host `exact check` refuses a token with a `-exact-platform-color()`.
 
 ## Hear fingers, the mouse and keys
 
@@ -803,7 +807,6 @@ that `device` makes everything again.
 | `surface terminal takes frame and font, not fnt.` | Correct the name, or declare it in `ARGS`. |
 | `surface terminal takes font as a number, not a string.` | Pass a number, or declare `Arg::string`. |
 | ``color("board.dt")`: `board.dt` is no colour token …` | Correct the name. The message ends with the nearest one. |
-| ``dot=color(…)` passes a colour to a surface, which windows does not do yet. …` | Pass a boolean or a number for that host. |
 | `surface "garden" takes no color(…). …` | Only a type under `surfaces` gets a colour, not a game, a shader or a 2D drawer. |
 | `terminal_view must also build on this machine, which bakes its shaders. …` | Move device-only dependencies under `[target.…dependencies]`. |
 | `terminal_view PIPELINES[0], cells.wgsl:14: …` | Fix the shader at that line. |

@@ -22,6 +22,9 @@ pub use facts::*;
 #[cfg(feature = "gtk-video")]
 pub use video::VideoFacts;
 
+/// An element that hears a key, the event and its action.
+type KeyListener = (SlotId, EventKind, exact_plan::ActionsId);
+
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
@@ -385,7 +388,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             let control = self.view.sites.control(site);
             let colour = paint.as_ref().and_then(|p| p.placeholder);
-            if self.field_preferences(row, control, colour) != prev.preferences
+            if (kind == exact_scene::Kind::Field
+                && carried::control_is(Some(&row.properties), control, "password") != prev.secure)
+                || self.field_preferences(row, control, colour) != prev.preferences
                 || carried::markdown_in(columns) != prev.markup_markdown
                 || navigation(row) != prev.navigation
                 || widget(columns) != prev.widget
@@ -595,7 +600,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// states, and a repeat flag. A terminal supplies one encoded chord. `locks` has the bits
     /// `CAPS_LOCK` and `NUM_LOCK`.
     ///
-    /// The key goes from the focused element out, as on macOS (`dispatch_routed_key`).
+    /// As on macOS (`dispatch_routed_key`), `keycapture` runs from the outside in, and then the
+    /// key goes from the focused element out.
     pub fn dispatch_display_key(
         &mut self,
         node: Option<u32>,
@@ -610,31 +616,95 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let reader = session.reader();
         let resolve = |n| self.view.numbers.resolve(&reader, n);
         let modal = modal_node.and_then(resolve);
-        let handler = |slot| Some((slot, session.handler(slot, EventKind::Key)?));
-        let target = node.and_then(resolve);
-        let mut route = Vec::new();
+        let handler = |slot, event| {
+            let action = session.handler(slot, event)?;
+            self.takes_event(&reader, slot)
+                .then_some((slot, event, action))
+        };
+        let mut target = node.and_then(resolve);
+        let mut path = Vec::new();
         if let Some(id) = target {
             let dialog = reader.ancestor(id, |slot| {
-                route.extend(handler(slot).filter(|_| !self.view.slot_disabled(&reader, slot)));
+                path.push(slot);
                 Some(slot) == modal
             });
             // The focus can still be in the page when a dialog opens over it.
             if modal.is_some() && dialog.is_none() {
-                route.clear();
+                path.clear();
+                target = None;
             }
         }
         // A modal bounds the search and takes keys when it has no focused child.
-        if route.is_empty() {
+        let outermost = |event| {
             let mut roots = self.view.sites.roots.iter().copied();
-            let outermost = match modal {
-                Some(id) => handler(id),
-                None => roots.find_map(handler),
-            };
-            route.extend(outermost.filter(|&(slot, _)| self.takes_event(&reader, slot)));
+            match modal {
+                Some(id) => handler(id, event),
+                None => roots.find_map(|id| handler(id, event)),
+            }
+        };
+        let on = |event| move |slot| handler(slot, event);
+        let inward = path.iter().rev().copied();
+        let mut route: Vec<_> = inward.filter_map(on(EventKind::Keycapture)).collect();
+        if path.is_empty() {
+            route.extend(outermost(EventKind::Keycapture));
         }
-        if route.is_empty() {
+        let outward = path.iter().copied();
+        let mut bubble: Vec<_> = outward.filter_map(on(EventKind::Key)).collect();
+        if bubble.is_empty() {
+            bubble.extend(outermost(EventKind::Key));
+        }
+        self.keep_key(&mut bubble);
+        route.extend(bubble);
+        self.run_key(target, route, key, stroke, locks)
+    }
+
+    /// A key came up. Its release starts at the element that heard the press, also when that is
+    /// disabled or covered by now. With no focus, only the dialog or page that heard the press
+    /// receives its release, and the event target stays empty.
+    pub fn dispatch_display_release(
+        &mut self,
+        focus: Option<(u32, u32)>,
+        dialog: Option<(u32, u32)>,
+        key: &str,
+        held: [bool; 4],
+        locks: u8,
+    ) -> Result<bool, String> {
+        let Some(session) = self.session.as_ref() else {
             return Ok(false);
-        }
+        };
+        let reader = session.reader();
+        let handler = |slot| {
+            let event = EventKind::Keyup;
+            Some((slot, event, session.handler(slot, event)?))
+        };
+        let mut route = Vec::new();
+        let target = match focus.or(dialog) {
+            Some((node, generation)) => {
+                let mounted = self.mounted_node(node).map(|(_, id)| id);
+                let Some(id) = mounted.filter(|&id| self.slot_generation(id) == Some(generation))
+                else {
+                    return Ok(false);
+                };
+                reader.ancestor(id, |slot| {
+                    use exact_core::scene_delta::StringProperty::SemanticTag;
+                    route.extend(handler(slot));
+                    let row = reader.get(slot);
+                    row.and_then(|row| row.properties.string(SemanticTag))
+                        .is_some_and(|tag| tag == "dialog")
+                });
+                focus.map(|_| id)
+            }
+            None => {
+                route.extend(self.view.sites.roots.iter().copied().find_map(handler));
+                None
+            }
+        };
+        self.keep_key(&mut route);
+        self.run_key(target, route, key, Some((held, false)), locks)
+    }
+
+    /// Ends the way out at the first action that keeps the key (`bubbling_keys`).
+    fn keep_key(&self, route: &mut Vec<KeyListener>) {
         if route.len() > 1 {
             #[cfg(any(not(exact_core_product), exact_host_appkit, exact_key_routes))]
             let passes = exact_core_plan::bubbling_keys(&self.plan);
@@ -642,8 +712,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let passes = alloc::collections::BTreeSet::<exact_plan::ActionsId>::new();
             let last = route
                 .iter()
-                .position(|(_, action)| !passes.contains(action));
+                .position(|(.., action)| !passes.contains(action));
             route.truncate(last.map_or(route.len(), |at| at + 1));
+        }
+    }
+
+    fn run_key(
+        &mut self,
+        target: Option<SlotId>,
+        route: Vec<KeyListener>,
+        key: &str,
+        stroke: Option<([bool; 4], bool)>,
+        locks: u8,
+    ) -> Result<bool, String> {
+        if route.is_empty() {
+            return Ok(false);
         }
         // The answer to an earlier key says nothing about this one.
         let session = self.session.as_mut().expect("a session delivers the key");
@@ -653,14 +736,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let modals_before = session.open_modals().map(<[String]>::to_vec);
         let work_before = session.queued_terminal_work_count();
         let mut changed = Vec::new();
-        for (at, (slot, _)) in route.into_iter().enumerate() {
-            if at > 0 && !self.event_goes_on(target, slot, modals_before.as_deref()) {
+        for (at, (slot, event, _)) in route.into_iter().enumerate() {
+            let goes_on = || match event {
+                EventKind::Keyup => self.release_goes_on(target, slot),
+                _ => self.event_goes_on(target, slot, modals_before.as_deref()),
+            };
+            if at > 0 && !goes_on() {
                 break;
             }
             let session = self.session.as_mut().expect("a session delivers the key");
             let facts = session.key_facts(target, locks);
             let turn = session
-                .dispatch_terminal_key(slot, key, || {
+                .dispatch_terminal_key(slot, event, key, || {
                     let record = match stroke {
                         Some((held, repeat)) => {
                             crate::carried::keyboard_record(key, held, ("", repeat, false))
@@ -692,16 +779,30 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         next: SlotId,
         modals: Option<&[String]>,
     ) -> bool {
-        let Some(session) = self.session.as_ref() else {
+        let Some(session) = self.session.as_ref().filter(|_| !self.event_stopped()) else {
             return false;
         };
-        #[cfg(any(not(exact_core_product), exact_host_appkit, exact_key_routes))]
-        if session.stopped_key() {
-            return false;
-        }
         let reader = session.reader();
         let takes = |id| reader.get(id).is_some() && self.takes_event(&reader, id);
         session.open_modals() == modals && takes(next) && target.is_none_or(takes)
+    }
+
+    /// A release ends what its press began, so a dialog that opens on the way does not keep it.
+    fn release_goes_on(&self, target: Option<SlotId>, next: SlotId) -> bool {
+        let Some(session) = self.session.as_ref().filter(|_| !self.event_stopped()) else {
+            return false;
+        };
+        let reader = session.reader();
+        let mut ends = target.into_iter().chain([next]);
+        ends.all(|id| reader.get(id).is_some())
+    }
+
+    /// Whether the last action called `stopPropagation()`.
+    fn event_stopped(&self) -> bool {
+        #[cfg(any(not(exact_core_product), exact_host_appkit, exact_key_routes))]
+        return self.session.as_ref().is_some_and(|s| s.stopped_key());
+        #[cfg(not(any(not(exact_core_product), exact_host_appkit, exact_key_routes)))]
+        false
     }
 
     pub(super) fn takes_event(
@@ -1148,7 +1249,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 || row.properties.has_role_token("log");
             if let Some((_, site)) = site_info {
                 let ctrl = self.view.sites.control(site);
-                meta.secure = ctrl.is_some_and(|t| t.eq_ignore_ascii_case("password"));
+                meta.secure = item.node.kind == Kind::Field as u32
+                    && carried::control_is(Some(&row.properties), ctrl, "password");
                 if site.declaration != exact_core_plan::lists::VIEW {
                     let declaration = self.plan.node(exact_plan::NodesId(site.declaration));
                     if carried {

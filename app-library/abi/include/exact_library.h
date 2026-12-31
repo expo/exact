@@ -8,6 +8,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef struct {
     const uint8_t *data;
     size_t length;
@@ -54,6 +58,17 @@ typedef struct {
 
 /* The one function that a library exports, as exact_library_<name>. */
 typedef const exact_library *exact_library_entry(const exact_platform *platform);
+
+/* One argument slot passed by address to a synchronous direct function (LLP 1279 D1). */
+typedef union {
+    exact_view view;
+    exact_bytes bytes;
+    double number;
+    uint8_t boolean;
+} exact_direct_arg;
+
+/* Calling convention of build-generated direct functions (0 = ok, non-zero = exception). */
+typedef int32_t (*exact_direct_fn)(const exact_direct_arg *args, void *out);
 
 /* BEGIN GENERATED FROM app-library/tables/capabilities.toml (P15) */
 #define EXACT_LIBRARY_VERSION 1
@@ -102,5 +117,9 @@ enum {
     EXACT_RECORD = 7 /* u32 count, values */
 };
 /* END GENERATED */
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
