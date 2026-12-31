@@ -11515,7 +11515,6 @@ This plan is for another platform. Rebuild it for ….
 
 ```text
 For `requestPermission("accelerometer", …)`, declare the canvas name under `worlds` in app.json with the game's package.
-`…` does not answer `requestPermission("accelerometer", …)`. Use the `platform` field of `exactPage()` to call it only on `"web"`, `"ios"` or `"android"`.
 ```
 
 ### `screenshot-target`

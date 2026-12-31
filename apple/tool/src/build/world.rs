@@ -119,7 +119,7 @@ pub(super) fn motion_stub(worlds: &BTreeMap<String, String>) -> &'static str {
     }
 }
 
-pub(super) fn motion_header(prefix: &str) -> String {
+pub fn motion_header(prefix: &str) -> String {
     format!("bool {prefix}motion_target(void *, uint32_t *);\nbool {prefix}answer_motion(void *, bool, bool);\n")
 }
 

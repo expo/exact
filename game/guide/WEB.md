@@ -255,9 +255,15 @@ listener. It answers `"granted"` if the device has one
 and `"unavailable"` otherwise. Only a browser can answer `"denied"`. Keep the
 Roll button available in all three cases.
 
+macOS and Linux always answer `"unavailable"`, so the call needs no test of the
+platform. Their hosts refuse the `Shake` binding itself:
+[add it only for the targets that take it](../GUIDE.md#4-input). On Linux, a
+game fills the window, so put the buttons inside its canvas. Windows does not
+show games. In an app for Windows as well, put the canvas and its buttons under
+one `if page.platform != "windows":`, where `page` is `exactPage()`.
+
 The mutation fails if the game is not ready or its canvas leaves before the
-answer. For desktop builds, use the `platform` field of `exactPage()` to
-limit the call to `"web"`, `"ios"` and `"android"`.
+answer.
 
 If `app.ts` exports a function named `requestPermission`, rename it. A `send`
 with `"accelerometer"` first uses the built-in operation.

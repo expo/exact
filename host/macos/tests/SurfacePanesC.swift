@@ -12,6 +12,7 @@ struct Heard {
   var accent: UInt64 = 0
   var shaderArgs = [UInt8]()
   var posts: [(String, String)] = []
+  var asks = 0
   var sent: [OpaquePointer: [String]] = [:]
   var args: [OpaquePointer: String] = [:]
 }
@@ -83,6 +84,14 @@ func exact_session_take_surface_message(
   name.pointee = post.0.withUnsafeBufferPointer { $0.baseAddress }
   text.pointee = post.1.withUnsafeBufferPointer { $0.baseAddress }
   (nameLength.pointee, textLength.pointee) = (post.0.count, post.1.count)
+  return true
+}
+
+func exact_session_answer_motion(_ session: OpaquePointer, _ ready: Bool, _ available: Bool)
+  -> Bool
+{
+  guard heard.asks > 0, !available else { return false }
+  heard.asks -= 1
   return true
 }
 

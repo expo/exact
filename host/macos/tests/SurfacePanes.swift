@@ -61,6 +61,8 @@ final class SessionView: NSView {
   let snapshot: Snapshot? = Snapshot()
   var views: [UInt32: NSView] = [:]
   var takesSurfaceEvents = true
+  var takes = 0
+  func take() { takes += 1 }
   var events: [String] = []
   func postSurfaceEvent(_ id: UInt32, _ value: String, failed: Bool = false) {
     let kind = failed ? "imageerror" : "message"
@@ -241,7 +243,12 @@ final class SessionView: NSView {
   heard.sent[second.handle!] = ["title"]
   second.drainWorldOutputs()
   heard.posts = [("terminal", "newest")]
+  heard.asks = 2
   drainMacWorldCommands(host)
+  let limit = Date(timeIntervalSinceNow: 1)
+  while host.takes == 0, limit.timeIntervalSinceNow > 0 {
+    RunLoop.main.run(mode: .default, before: limit)
+  }
   _ = forwardMacWorldKey(host, event: NSEvent(), down: true)
 
   let (fourth, fifth) = (add(4), add(5))
@@ -254,6 +261,7 @@ final class SessionView: NSView {
     && [first, second, log].map(\.keys) == [1, 0, 0]
     && [second, log, fourth, sixth].allSatisfy { $0.handle != nil && $0.failure == nil }
     && fifth.handle == nil
+    && heard.asks == 0 && host.takes == 1
     && host.events == [
       "2 message title",
       "5 imageerror At most 4 app surfaces can be mounted at a time. "

@@ -97,6 +97,12 @@ fn canvases_of_one_name_are_apart_and_a_fifth_is_refused() {
             "wv.sendCommand(msg); break",
         ),
         (
+            "AnswersOneAsk",
+            "while exact_session_answer_motion",
+            "if exact_session_answer_motion",
+        ),
+        ("KeepsTheAnswer", "host?.take()", "_ = host"),
+        (
             "AnyNumber",
             "running < Self.most",
             "running < Self.most + 1",
