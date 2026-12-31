@@ -814,7 +814,7 @@ fn enter_arm(
             inner.enclosing_kept = region.inputs.as_ref().map(|inputs| inputs.rows.clone());
         }
     }
-    let body = census.preemitted_arms.remove(&arm);
+    let body = census.take_view_part(arm);
     let pending = body.is_none();
     arms.push((body, inner));
     pending

@@ -5,6 +5,7 @@ pub(super) mod clipboard;
 mod dialog;
 mod disclosure;
 mod double_click;
+mod drawn_pictures;
 mod exercise;
 mod file_drop;
 mod fonts;

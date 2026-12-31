@@ -49,7 +49,7 @@ export async function lookup():Promise<
 "#,
     )
     .unwrap();
-    let plan = contract::compile_path(&root.join("app.contract")).unwrap();
+    let (plan, source_map) = contract::compile_path_mapped(&root.join("app.contract")).unwrap();
     let (_, m) = prepare_with_direct(
         &root,
         &app,
@@ -57,6 +57,7 @@ export async function lookup():Promise<
         &["lookup".into()],
         None,
         &plan,
+        &source_map,
         &mut |p| p.canonicalize(),
         None,
         None,
@@ -71,6 +72,7 @@ export async function lookup():Promise<
         &["lookup".into()],
         None,
         &plan,
+        &source_map,
         &mut |p| p.canonicalize(),
         Some(&mut maps),
         None,
@@ -177,6 +179,7 @@ if(imports!==1)throw Error('Share one import: '+imports);"#
         &["lookup".into()],
         None,
         &plan,
+        &source_map,
         &mut |p| p.canonicalize(),
         None,
         None,
@@ -207,7 +210,7 @@ export async function lookup(): Promise<string> {
     ] {
         std::fs::write(root.join(name), text).unwrap();
     }
-    let plan = contract::compile_path(&root.join("app.contract")).unwrap();
+    let (plan, source_map) = contract::compile_path_mapped(&root.join("app.contract")).unwrap();
     let (_, module) = prepare_with_direct(
         &root,
         &root.join("app.ts"),
@@ -215,6 +218,7 @@ export async function lookup(): Promise<string> {
         &["lookup".into()],
         None,
         &plan,
+        &source_map,
         &mut |p| p.canonicalize(),
         None,
         None,
@@ -258,7 +262,7 @@ export async function near():Promise<string> {
     text "Demo"
 "#,
     );
-    let plan = contract::compile_path(&root.join("app.contract")).unwrap();
+    let (plan, source_map) = contract::compile_path_mapped(&root.join("app.contract")).unwrap();
     let (_, m) = prepare_with_direct(
         &root,
         &root.join("app.ts"),
@@ -266,6 +270,7 @@ export async function near():Promise<string> {
         &["near".into()],
         None,
         &plan,
+        &source_map,
         &mut |p| p.canonicalize(),
         None,
         None,
@@ -402,7 +407,7 @@ fn seeded_grants_take_the_same_expressions_as_every_other_host() {
         "app.contract",
         "component App:\n  resource at = now() as shape number\n  view:\n    text \"Demo\"\n",
     );
-    let plan = contract::compile_path(&root.join("app.contract")).unwrap();
+    let (plan, source_map) = contract::compile_path_mapped(&root.join("app.contract")).unwrap();
     let admit = |constants: &str| {
         let source =
             format!("{constants}\nexport function now(): number {{ return Date.now(); }}\n");
@@ -414,6 +419,7 @@ fn seeded_grants_take_the_same_expressions_as_every_other_host() {
             &["now".into()],
             None,
             &plan,
+            &source_map,
             &mut |p| p.canonicalize(),
             None,
             None,

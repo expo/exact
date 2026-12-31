@@ -220,7 +220,7 @@ impl<W: Shows> App<W> {
             #[cfg(feature = "account-sockets")]
             let login = Arc::new(());
             #[cfg(feature = "account-sockets")]
-            let sockets = sockets::Connections::new(Arc::downgrade(&login));
+            let owner = Arc::downgrade(&login);
             let (plan, script) = (self.plan.clone(), self.script.clone());
             let _ = std::thread::Builder::new().spawn(move || {
                 let carrier = IbexAppCarrier::from_plan(
@@ -237,7 +237,10 @@ impl<W: Shows> App<W> {
                 let mut actor = actor::Actor::default();
                 #[cfg(feature = "account-sockets")]
                 {
-                    actor.sockets = sockets;
+                    carrier = carrier.and_then(|app| {
+                        actor.sockets = sockets::Connections::new(owner, &script)?;
+                        Ok(app)
+                    });
                 }
                 loop {
                     #[cfg(feature = "account-actor")]

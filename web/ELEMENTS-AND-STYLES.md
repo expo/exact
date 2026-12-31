@@ -157,7 +157,7 @@ To set the accent for the whole page, declare `AccentColor` in the [`theme` bloc
 
 A page follows the reader’s light or dark mode if one of its colors has a value for each, such as `light-dark(#fff, #111)` or `-exact-background`. It also does if it uses system colors such as `Canvas`, `-exact-link`, `-exact-symbol` or a material such as `glass`, and no fixed color. Any other page stays light. Set `userInterfaceStyle` in `app.json` to fix one scheme.
 
-To change the accent for a group of controls, set `accent-color="#224466"` on their container. If `app.forma` declares `AccentColor`, text and fills that use `AccentColor` in that group also take the local color. The default link color stays the same.
+To change the accent for a group of controls, set `accent-color="#224466"` on their container. Text and fills that use `AccentColor` in that group also take the local color. The default link color stays the same.
 
 `background-color` can read a string from a state or a record, as in `background-color=row.fill`. The app can write any colour there, and `exact check web` refuses a literal that is not one. A string from a server must be `#RRGGBB`. Any other string throws, and the page undoes the action that would show it. `color` and `border-color` need their choices in the view, as in `color=(row.late ? "#b00020" : "#1c1c1e")`.
 

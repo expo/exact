@@ -594,6 +594,28 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.data()?.host_facts()
     }
 
+    /// A pane change refreshes just the subscribed surfaces. Roll back on refusal.
+    #[cfg(exact_visible_visits)]
+    pub fn set_presented_visits(
+        &mut self,
+        next: alloc::vec::Vec<crate::host_facts::RouteAllocation>,
+    ) -> Result<bool, super::ActionError> {
+        use crate::host_facts::{is_surface, NAVIGATION_SURFACE};
+        let Some(facts) = self.host_facts() else {
+            return Ok(false);
+        };
+        if facts.navigation.as_deref() == Some(&next[..]) {
+            return Ok(false);
+        }
+        self.update_host_value(
+            ActionIntents::default(),
+            false,
+            Some(next.into()),
+            |plan, row| is_surface(plan, row, NAVIGATION_SURFACE),
+            |facts, next| core::mem::replace(&mut facts.navigation, next),
+        )
+    }
+
     /// Change only the subscribed page rows. Large surface answers stay in place.
     pub fn set_window_page(
         &mut self,

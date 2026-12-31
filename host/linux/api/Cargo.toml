@@ -43,6 +43,8 @@ wall-clock = ["facts", "dep:exact-origin-state"]
 query-clock = ["queries", "wall-clock"]
 # Admit transitions, animations, transforms and gestures in a window with Rust queries.
 query-motion = ["query-clock"]
+# Admit the same in every window, because its program is linked for one app.
+uniform = []
 documents = []
 script = ["dep:exact-js-ibex", "documents"]
 # Admit an app.ts whose `dataActor` keeps a client.
