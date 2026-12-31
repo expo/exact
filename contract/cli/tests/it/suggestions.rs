@@ -365,6 +365,9 @@ fn a_sticky_box_that_scrolls_away_is_named_on_each_host() {
     };
     assert_eq!(warned(&nested("left=0")), hosts);
     assert_eq!(warned(&nested("top=0")), native[..2]);
+    let own = "      scroll height=300:\n        column position=\"sticky\" top=0 height=80 overflow-y=\"scroll\":\n          view height=400\n";
+    assert_eq!(warned(own), native[..2]);
+    assert_eq!(warned(&own.replace("column", "scroll")), native[..3]);
     // UIKit and AppKit put a search field in the bar.
     let field = "      input type=\"search\" aria-label=\"Find\" position=\"sticky\" top=0\n";
     assert!(warned(field).is_empty());

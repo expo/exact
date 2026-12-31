@@ -104,6 +104,22 @@ internal fun testPackedPositionsAndSimpleLeaf() {
     requireHybridEquals(100f, header.y, "pinning preserves the layout box")
     port.scrollY = 80f
     requireHybridEquals(0f, pinned.transforms.dy(header), "release before the natural top")
+    port.contentHeight = 1000f
+    port.scrollY = 700f
+    val picture = SceneNode(15).apply {
+        parentId = header.id
+        kind = KIND_IMAGE
+        width = 16f
+        height = 16f
+        imageUrl = "assets/icon.png"
+    }
+    pinned.nodes[picture.id] = picture
+    pinned.imageNodesByUrl[picture.imageUrl] = hashSetOf(picture.id)
+    val boxes = PictureBoxes(1, 1f, 200f, 200f)
+    boxes.collect(pinned, { false }, { false })
+    boxes.look(pinned)
+    check(boxes.specs.single().isNear) { "a pinned picture stays in demand beyond two screens" }
+
     port.scrollY = 160f
     val section = pinned.nodes.getValue(2)
     section.parentId = port.id
@@ -111,6 +127,15 @@ internal fun testPackedPositionsAndSimpleLeaf() {
     section.height = 150f
     header.parentId = section.id
     requireHybridEquals(30f, pinned.transforms.dy(header), "the section bottom pushes the header away")
+
+    section.children = intArrayOf(header.id)
+    section.width = header.width
+    section.height = header.height + 0.4f
+    header.x = 0f
+    header.y = 0f
+    check(!isNodeOccludedByOpaqueChild(pinned, section, false, 0, false) { null }) {
+        "a sticky child can uncover its parent's last fraction of a pixel"
+    }
 
     val scene = SceneState()
     scene.applyDelta(buildInitDelta())

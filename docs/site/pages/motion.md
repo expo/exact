@@ -580,6 +580,8 @@ What a reader sees:
 | Linux and Windows | With `top=0`, no other inset and no vertical margin |
 | Android | With `top=0`, no other inset and no vertical margin, on a box that does not itself scroll |
 
+On Android a header stays at the top until the bottom of its parent pushes it away. Give the parent enough height for the header to travel. A transform on a parent moves the pinned header with it. A parent with `overflow="hidden"` can still clip the header.
+
 ### Follow a drag
 
 On iOS, Android, macOS, Linux and the web, an animation can follow an element that a [gesture](#gestures) moves. Name the drag with `-exact-drag-timeline` on that element. As this card moves right, "Good" fades in with it, half visible at 32 points and fully visible at 64:

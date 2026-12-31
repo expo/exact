@@ -3,7 +3,7 @@ package exact.android
 import java.nio.ByteBuffer
 
 /**
- * Zero-cost `Table::Transform` (`EXTF`) stub compiled into Android APKs with no translation or rotation
+ * Zero-cost `Table::Transform` (`EXTF`) stub compiled into Android APKs with no translation, rotation or sticky
  * bindings (`P9`). Replaced by `transforms/ExactTransforms.kt` when `--has-transforms` is `1`.
  */
 internal class ExactTransforms {
@@ -16,9 +16,14 @@ internal class ExactTransforms {
         @Suppress("UNUSED_PARAMETER") buf: ByteBuffer,
         @Suppress("UNUSED_PARAMETER") scene: SceneState,
     ): Boolean = false
+    fun hasAuthoredTransform(@Suppress("UNUSED_PARAMETER") id: Int): Boolean = false
+    fun addStickyTo(@Suppress("UNUSED_PARAMETER") ids: MutableSet<Int>) {}
     fun hasTransform(@Suppress("UNUSED_PARAMETER") id: Int): Boolean = false
     fun visual(@Suppress("UNUSED_PARAMETER") id: Int, base: GestureController.TransformState?) = base
     fun dx(@Suppress("UNUSED_PARAMETER") node: SceneNode): Float = 0f
+    fun authoredDy(@Suppress("UNUSED_PARAMETER") node: SceneNode): Float = 0f
+    @Suppress("UNUSED_PARAMETER")
+    fun dy(node: SceneNode, density: Float): Float = 0f
     fun dy(@Suppress("UNUSED_PARAMETER") node: SceneNode): Float = 0f
     fun txPct(@Suppress("UNUSED_PARAMETER") id: Int): Float = 0f
     fun tyPct(@Suppress("UNUSED_PARAMETER") id: Int): Float = 0f
