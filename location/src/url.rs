@@ -132,14 +132,12 @@ pub(crate) fn push_literal(part: &str, out: &mut String) {
     encode_into(out, part, path_escape);
 }
 
+pub const PATH_PARAMETER_ERROR: &str = r"a path parameter cannot be empty, `.` or `..`, or contain `/`, `\` or NUL. Use two path parameters or `?id: string identity`";
+
 /// Encode a route parameter that survives standard URL canonicalization.
 pub fn encode_route_segment(value: &str) -> Result<String, Refusal> {
-    if matches!(value, "" | "." | "..") {
-        return Err(refuse(
-            Reason::Type,
-            "path segment",
-            "a path parameter cannot be empty, `.` or `..`",
-        ));
+    if !crate::model::valid_path_text(value) {
+        return Err(refuse(Reason::Type, "path segment", PATH_PARAMETER_ERROR));
     }
     Ok(encode_uri_component(value))
 }

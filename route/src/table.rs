@@ -11,8 +11,18 @@ use alloc::collections::BTreeSet;
 use exact_sort::SmallSort;
 
 use crate::location::decode;
+pub use exact_location::url::PATH_PARAMETER_ERROR;
+
 use crate::{canonical, CheckError, Destination, Match, Params, PathError, Route, Table};
 use alloc::{borrow::ToOwned, boxed::Box, format, string::String, vec, vec::Vec};
+
+fn valid_capture(segment: &str) -> bool {
+    if segment.contains('%') {
+        exact_location::valid_path_text(&decode(segment, false))
+    } else {
+        exact_location::valid_path_text(segment)
+    }
+}
 
 impl Route {
     /// Path captures in argument order, before checking for duplicate names.
@@ -261,7 +271,7 @@ impl Table {
                 pat_parts.len() == parts.len()
                     && pat_parts.iter().zip(parts).all(|(segment, value)| {
                         if segment.starts_with(':') {
-                            if value.is_empty() {
+                            if !valid_capture(value) {
                                 return false;
                             }
                             match &route.allowed_values {
@@ -340,7 +350,7 @@ impl Table {
     }
 
     /// Format a named route with encodeURIComponent on each supplied segment.
-    /// Unknown names, notfound, wrong arity, and empty/dot-only parameters
+    /// Unknown names, notfound, wrong arity, and invalid parameters
     /// report `route-unknown`; every parameter must survive canonicalization.
     pub fn path(&self, name: &str, params: &[&str]) -> Result<String, PathError> {
         let route = self
@@ -1080,7 +1090,7 @@ impl Patterns {
             visit();
             let node = &self.nodes[current];
             if let Some(&head) = parts.get(depth) {
-                let param = node.parameter.filter(|_| !head.is_empty());
+                let param = node.parameter.filter(|_| valid_capture(head));
                 let lit = node.get_literal(head);
                 match (lit, param) {
                     (Some(lit_child), Some(param_child)) => {
@@ -1140,7 +1150,7 @@ impl Patterns {
             if let Some(&head) = parts.get(depth) {
                 let param = node
                     .parameter
-                    .filter(|_| !head.is_empty())
+                    .filter(|_| valid_capture(head))
                     .map(|c| c as usize);
                 let lit = node.get_literal(head);
                 match (lit, param) {
@@ -1206,9 +1216,9 @@ impl Patterns {
 /// Empty and dot-only segments have no representable parameter location:
 /// even percent-encoded dots are removed by WHATWG URL parsing.
 pub fn encode_route_segment(value: &str) -> Result<String, PathError> {
-    exact_location::encode_route_segment(value).map_err(|_| PathError {
+    exact_location::encode_route_segment(value).map_err(|error| PathError {
         code: "route-unknown".into(),
-        message: "a path parameter cannot be empty, `.` or `..`".into(),
+        message: error.fix.into(),
     })
 }
 

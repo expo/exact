@@ -284,6 +284,12 @@ def paramNames (t : Table) : List String :=
 
 def emptyParams (t : Table) : Params := (paramNames t).map (·, "")
 
+def validPathText (value : String) : Bool :=
+  value != "" && value != "." && value != ".." &&
+    !value.toList.any (fun c => c == '/' || c == '\\' || c.toNat == 0)
+
+def pathParameterError := "a path parameter cannot be empty, `.` or `..`, or contain `/`, `\\` or NUL. Use two path parameters or `?id: string identity`"
+
 /-- The first declared pattern that matches a canonical URL, with the
 decoded parameters. A trailing slash (but `/`) matches none. -/
 def matchPatternIndex (t : Table) (url : String) : Option (Nat × Params) :=
@@ -299,7 +305,8 @@ def matchPatternIndex (t : Table) (url : String) : Option (Nat × Params) :=
         let bound : Option Params := (pattern.zip parts).foldlM (m := Option) (fun (ps : Params) (seg, value) =>
           match paramName? seg with
           | Option.some name =>
-            if value.isEmpty then Option.none else Option.some (Params.insert ps name (decode value false))
+            let text := decode value false
+            if validPathText text then Option.some (Params.insert ps name text) else Option.none
           | Option.none => if seg == value then Option.some ps else Option.none) (emptyParams t)
         match bound with
         | .some ps => .some (i, ps)
@@ -316,9 +323,8 @@ def matchIndex (t : Table) (url : String) : Option (Nat × Params) :=
 def matchName (t : Table) (location : String) : Option (String × Params) :=
   (matchIndex t (canonical location)).map fun (i, ps) => ((t[i]?.map (·.name)).getD "", ps)
 
-/-- A path parameter: not empty, `.` or `..`, then `encodeURIComponent`. -/
 def encodeRouteSegment (value : String) : Option String :=
-  if value == "" || value == "." || value == ".." then .none else .some (encodeURIComponent value)
+  if validPathText value then .some (encodeURIComponent value) else .none
 
 /-- `Table::path`: a named route formatted with its parameters. -/
 def path (t : Table) (name : String) (params : List String) : Option String := do
@@ -845,7 +851,7 @@ def pathValue (t : Table) (name : String) (args : List Value) : Result Value := 
           match vs with
           | v :: vs => match encodeRouteSegment v with
             | .some e => pure (e, vs)
-            | .none => .error (.refused "a path parameter cannot be empty, `.` or `..`")
+            | .none => .error (.refused pathParameterError)
           | [] => .error (.type "`path` with too few parameters")
         else pure (seg, vs)
       pure (sep ++ piece ++ (← go false segs vs))
