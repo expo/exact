@@ -9,6 +9,7 @@ package = "exact-android"
 
 paths = [
     "android/hybrid",
+    "js/ts-build/src/exact-actor.mjs",
     "apple/glass/ButtonConfiguration.swift",
     "apple/glass/GlassHost.swift",
     "apple/tool/tests/navigation/visit_picker.contract",
