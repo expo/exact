@@ -1,10 +1,13 @@
-//! Real JVM verification of `LibraryHttp.kt` + `LibraryHttpEngine.kt` compilation and runtime
-//! invariants (200 concurrent requests, connection reuse, no redirect following, write
-//! at-most-once on closed keep-alive connections, Idle vs LimitMs vs None timeouts, >16 MiB body).
+//! Real JVM verification of `LibraryHttp.kt`, `LibraryHttpEngine.kt`, `LibraryTransferService.kt`,
+//! and `LibrarySockets.kt` compilation and runtime invariants (200 concurrent requests, connection
+//! reuse, no redirect following, write at-most-once on closed keep-alive connections, Idle vs
+//! LimitMs vs None timeouts, >16 MiB body, streaming replies + slow-reader backpressure, streaming
+//! request bodies, direct file upload & download, >300 response headers, background transfer
+//! persistence across relaunch, and NIO WebSockets with 100 concurrent sockets & backpressure).
 use super::*;
 
 #[test]
-#[ignore = "compiles LibraryHttp.kt and LibraryHttpEngine.kt with kotlinc and runs LibraryHttpTest on the JVM"]
+#[ignore = "compiles LibraryHttp.kt, LibraryHttpEngine.kt, LibraryTransferService.kt, LibrarySockets.kt with kotlinc and runs LibraryHttpTest on the JVM"]
 fn library_http_pool_verifies_reuse_redirects_writes_and_timeouts() {
     let jdk = tools::Jdk::resolve(&["java"]);
     let (kotlinc, stdlib) = tools::kotlin(&jdk);
@@ -24,10 +27,12 @@ fn library_http_pool_verifies_reuse_redirects_writes_and_timeouts() {
             .arg(std::env::join_paths([&stdlib, &android_jar]).unwrap())
             .arg(host.join("appcode/LibraryHttp.kt"))
             .arg(host.join("appcode/LibraryHttpEngine.kt"))
+            .arg(host.join("appcode/LibraryTransferService.kt"))
+            .arg(host.join("appcode/LibrarySockets.kt"))
             .arg(root.join("tests/jvm/LibraryHttpTest.kt"))
             .arg("-d")
             .arg(&jar),
-        "kotlinc LibraryHttp",
+        "kotlinc LibraryHttp + LibrarySockets",
     );
     let stdout = run_checked(
         jdk.command("java")

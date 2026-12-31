@@ -465,9 +465,11 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         let queries = self.rust_queries || (self.app_code && !self.ibex_carrier);
         let ibex_http = self.app_http && (self.ibex_carrier || !self.app_code);
         let library_http = self.app_http && self.app_code;
+        let library_sockets = self.app_library_sockets && self.app_code;
         let library_services = self.app_code && self.app_services;
         out.when(worker && !ibex_http, crate::build::APP_HTTP_STUB);
         out.when(worker && !library_http, crate::build::LIBRARY_HTTP_STUB);
+        out.when(worker && !library_sockets, crate::build::LIBRARY_SOCKETS_STUB);
         out.when(
             worker && !library_services,
             crate::build::LIBRARY_SERVICES_STUB,

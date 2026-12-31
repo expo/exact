@@ -153,7 +153,7 @@ pub fn check_desktop(
     }
     let direct = language == Language::Rust && uses_direct(app);
     let used = !owned.is_empty() || (!app_plan_sources.is_empty() && direct);
-    let sends_http = sends(manifest);
+    let sends_http = sends(manifest) || crate::opens_sockets(manifest);
     let sends_plain_http = plain_http(manifest)? != exact_grants::PlainHttp::NONE;
     Ok(Some(DesktopAppCode {
         language,

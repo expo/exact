@@ -137,6 +137,78 @@ c_name = "EXACT_BG_RESULT"
 value = 27
 doc = "request, ok, value, error code, error message"
 
+[[abi.event]]
+name = "HTTP_HEAD"
+c_name = "EXACT_HTTP_HEAD"
+value = 30
+doc = "request, status, headers (list of [name, value])"
+
+[[abi.event]]
+name = "HTTP_CHUNK"
+c_name = "EXACT_HTTP_CHUNK"
+value = 31
+doc = "request, optional chunk view place, done (bool)"
+
+[[abi.event]]
+name = "HTTP_BODY_WANT"
+c_name = "EXACT_HTTP_BODY_WANT"
+value = 32
+doc = "request, max_bytes"
+
+[[abi.event]]
+name = "HTTP_FAILED"
+c_name = "EXACT_HTTP_FAILED"
+value = 33
+doc = "request, reason"
+
+[[abi.event]]
+name = "HTTP_FILE_DONE"
+c_name = "EXACT_HTTP_FILE_DONE"
+value = 34
+doc = "request, bytes_written"
+
+[[abi.event]]
+name = "TRANSFER_RESULT"
+c_name = "EXACT_TRANSFER_RESULT"
+value = 35
+doc = "request, ok, value, error code, error message"
+
+[[abi.event]]
+name = "TRANSFER_EVENT"
+c_name = "EXACT_TRANSFER_EVENT"
+value = 36
+doc = "transfer_id, event kind (EXACT_TRANSFER_EVENT_*), bytes_done, optional bytes_total, optional status, optional error"
+
+[[abi.event]]
+name = "WS_OPENED"
+c_name = "EXACT_WS_OPENED"
+value = 40
+doc = "socket, protocol, headers (list of [name, value])"
+
+[[abi.event]]
+name = "WS_MESSAGE"
+c_name = "EXACT_WS_MESSAGE"
+value = 41
+doc = "socket, kind (EXACT_WS_*), optional payload view place"
+
+[[abi.event]]
+name = "WS_SENT"
+c_name = "EXACT_WS_SENT"
+value = 42
+doc = "socket, seq, ok, reason"
+
+[[abi.event]]
+name = "WS_CLOSED"
+c_name = "EXACT_WS_CLOSED"
+value = 43
+doc = "socket, code, reason, clean"
+
+[[abi.event]]
+name = "WS_FAILED"
+c_name = "EXACT_WS_FAILED"
+value = 44
+doc = "socket, reason"
+
 [[abi.work]]
 name = "ANSWER"
 c_name = "EXACT_ANSWER"
@@ -232,6 +304,60 @@ name = "BG"
 c_name = "EXACT_BG"
 value = 27
 doc = "call (or EXACT_SESSION), request, action (EXACT_BG_*), task id, extra value"
+
+[[abi.work]]
+name = "HTTP_OPEN"
+c_name = "EXACT_HTTP_OPEN"
+value = 30
+doc = "call (or EXACT_SESSION), request, method, url, headers (list of [name, value]), body_spec, response_spec, timeout in ms or none (0 means no limit)"
+
+[[abi.work]]
+name = "HTTP_READ"
+c_name = "EXACT_HTTP_READ"
+value = 31
+doc = "request to pull the next response chunk"
+
+[[abi.work]]
+name = "HTTP_BODY_CHUNK"
+c_name = "EXACT_HTTP_BODY_CHUNK"
+value = 32
+doc = "request, optional chunk view place, eof (bool)"
+
+[[abi.work]]
+name = "HTTP_CANCEL"
+c_name = "EXACT_HTTP_CANCEL"
+value = 33
+doc = "request to cancel"
+
+[[abi.work]]
+name = "TRANSFER"
+c_name = "EXACT_TRANSFER"
+value = 34
+doc = "call (or EXACT_SESSION), request, action (EXACT_TRANSFER_*), transfer id, extra value"
+
+[[abi.work]]
+name = "WS_CONNECT"
+c_name = "EXACT_WS_CONNECT"
+value = 40
+doc = "call (or EXACT_SESSION), socket, url, headers (list of [name, value]), protocols (list of text)"
+
+[[abi.work]]
+name = "WS_SEND"
+c_name = "EXACT_WS_SEND"
+value = 41
+doc = "socket, seq, kind (EXACT_WS_*), optional payload view place"
+
+[[abi.work]]
+name = "WS_READ"
+c_name = "EXACT_WS_READ"
+value = 42
+doc = "socket, credits (number of incoming messages the library will take)"
+
+[[abi.work]]
+name = "WS_CLOSE"
+c_name = "EXACT_WS_CLOSE"
+value = 43
+doc = "socket, code, reason"
 
 [[abi.value_tag]]
 name = "NUMBER"
@@ -574,6 +700,145 @@ c_name = "EXACT_BG_UNREGISTER"
 value = 4
 doc = "cancel and unregister a scheduled background task"
 
+[[abi.sub_enum]]
+rust_mod = "http_body_kind"
+js_prefix = "HTTP_BODY"
+kt_prefix = "HTTP_BODY"
+
+[[abi.sub_enum.item]]
+name = "NONE"
+c_name = "EXACT_HTTP_BODY_NONE"
+value = 0
+doc = "no request body"
+
+[[abi.sub_enum.item]]
+name = "BYTES"
+c_name = "EXACT_HTTP_BODY_BYTES"
+value = 1
+doc = "single in-memory view body"
+
+[[abi.sub_enum.item]]
+name = "STREAM"
+c_name = "EXACT_HTTP_BODY_STREAM"
+value = 2
+doc = "incremental body pushed with EXACT_HTTP_BODY_CHUNK"
+
+[[abi.sub_enum.item]]
+name = "FILE"
+c_name = "EXACT_HTTP_BODY_FILE"
+value = 3
+doc = "direct upload from a file path and byte range"
+
+[[abi.sub_enum]]
+rust_mod = "http_response_kind"
+js_prefix = "HTTP_RESPONSE"
+kt_prefix = "HTTP_RESPONSE"
+
+[[abi.sub_enum.item]]
+name = "STREAM"
+c_name = "EXACT_HTTP_RESPONSE_STREAM"
+value = 0
+doc = "deliver response body chunks to the library on demand"
+
+[[abi.sub_enum.item]]
+name = "FILE"
+c_name = "EXACT_HTTP_RESPONSE_FILE"
+value = 1
+doc = "write 2xx response body straight to a staged file path"
+
+[[abi.sub_enum]]
+rust_mod = "transfer_action"
+js_prefix = "TRANSFER"
+kt_prefix = "TRANSFER"
+
+[[abi.sub_enum.item]]
+name = "START_DOWNLOAD"
+c_name = "EXACT_TRANSFER_START_DOWNLOAD"
+value = 1
+doc = "start a background download to a file path"
+
+[[abi.sub_enum.item]]
+name = "START_UPLOAD"
+c_name = "EXACT_TRANSFER_START_UPLOAD"
+value = 2
+doc = "start a background upload from a file path"
+
+[[abi.sub_enum.item]]
+name = "LIST"
+c_name = "EXACT_TRANSFER_LIST"
+value = 3
+doc = "list active and recently finished background transfers"
+
+[[abi.sub_enum.item]]
+name = "CANCEL"
+c_name = "EXACT_TRANSFER_CANCEL"
+value = 4
+doc = "cancel an active background transfer"
+
+[[abi.sub_enum.item]]
+name = "STATUS"
+c_name = "EXACT_TRANSFER_STATUS"
+value = 5
+doc = "query the current status of one background transfer"
+
+[[abi.sub_enum]]
+rust_mod = "transfer_event"
+js_prefix = "TRANSFER_EVENT"
+kt_prefix = "TRANSFER_EVENT"
+
+[[abi.sub_enum.item]]
+name = "PROGRESS"
+c_name = "EXACT_TRANSFER_EVENT_PROGRESS"
+value = 1
+doc = "bytes transferred updated"
+
+[[abi.sub_enum.item]]
+name = "COMPLETED"
+c_name = "EXACT_TRANSFER_EVENT_COMPLETED"
+value = 2
+doc = "transfer finished with an HTTP status"
+
+[[abi.sub_enum.item]]
+name = "FAILED"
+c_name = "EXACT_TRANSFER_EVENT_FAILED"
+value = 3
+doc = "transfer failed"
+
+[[abi.sub_enum.item]]
+name = "CANCELLED"
+c_name = "EXACT_TRANSFER_EVENT_CANCELLED"
+value = 4
+doc = "transfer was cancelled"
+
+[[abi.sub_enum]]
+rust_mod = "ws_kind"
+js_prefix = "WS"
+kt_prefix = "WS"
+
+[[abi.sub_enum.item]]
+name = "TEXT"
+c_name = "EXACT_WS_TEXT"
+value = 1
+doc = "UTF-8 text WebSocket message"
+
+[[abi.sub_enum.item]]
+name = "BINARY"
+c_name = "EXACT_WS_BINARY"
+value = 2
+doc = "binary WebSocket message"
+
+[[abi.sub_enum.item]]
+name = "PING"
+c_name = "EXACT_WS_PING"
+value = 3
+doc = "WebSocket ping frame"
+
+[[abi.sub_enum.item]]
+name = "PONG"
+c_name = "EXACT_WS_PONG"
+value = 4
+doc = "WebSocket pong frame"
+
 # Hosts. Adding a host here adds its enum variant, refusal lookup, and matrix column.
 [[host]]
 id = "hostless"
@@ -698,6 +963,36 @@ id = "web_background"
 capability = "background"
 host = "web"
 sentence = "A web page cannot wake an app in the background after the tab closes."
+
+[[host_refusal]]
+id = "web_background_transfer"
+capability = "http_transfer"
+host = "web"
+sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host."
+
+[[host_refusal]]
+id = "web_tcp_udp"
+capability = "tcp_udp"
+host = "web"
+sentence = "A web page cannot open raw TCP or UDP sockets; use WebSockets or HTTP on the web, or run raw sockets on a native host."
+
+[[host_refusal]]
+id = "web_ws_local_network"
+capability = "websocket"
+host = "web"
+sentence = "A web page cannot tell which hosts are on the local network; replace `net.websocket local-network` in app.json with the origin of each server."
+
+[[host_refusal]]
+id = "web_ws_headers"
+capability = "websocket"
+host = "web"
+sentence = "Browser WebSocket does not accept custom handshake headers; pass credentials via subprotocols, cookies, or the query string on the web."
+
+[[host_refusal]]
+id = "web_ws_ping"
+capability = "websocket"
+host = "web"
+sentence = "Browser WebSocket handles ping and pong frames internally and does not expose application ping frames; send an application heartbeat message on the web."
 
 # ---------------------------------------------------------------------------
 # Capabilities
@@ -880,11 +1175,11 @@ suite = true
 
 [[capability.limit]]
 name = "Concurrent requests"
-reason = "On native hosts no limit of Exact's own; up to 100 connections per host to an HTTP/1.1 server on Apple, Linux, Windows and older Android (API 29–30), and the browser's connection pool on the web."
+reason = "On native hosts no limit of Exact's own; up to 100 connections per host to HTTP/1.1 servers on Apple, Android, Linux and Windows (HTTP/2 and HTTP/3 multiplex on pooled connections), and the browser's connection pool on the web."
 
 [[capability.limit]]
-name = "16 MiB per reply on the web"
-reason = "On native hosts request and reply bodies have no limit of Exact's own (bounded only by host memory); web caps turn batches and replies at 16 MiB for WebAssembly memory until step 5 streams bodies in parts."
+name = "Streamed replies on the web"
+reason = "Replies of any length stream across WebAssembly linear memory in chunks under the 16 MiB turn-batch cap, so web replies have no 16 MiB ceiling."
 
 [[capability.limit]]
 name = "No redirects on the web"
@@ -1480,5 +1775,313 @@ macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove 
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::kotlin_dispatcher_stays_on_turn_thread_and_wakes_from_other_threads"] }
 web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
+linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+
+[[capability]]
+id = "http_stream"
+name = "HTTP replies in parts"
+summary = "Read HTTP status and headers as they arrive and pull response bodies chunk by chunk with slow-reader backpressure."
+grant = "net.fetch <origin>"
+suite = true
+
+[[capability.limit]]
+name = "Pull-based backpressure"
+reason = "Each host pauses reading from the socket until the library asks for the next chunk, keeping memory bounded when the reader is slower than the sender."
+
+[[capability.limit]]
+name = "WebAssembly chunk size"
+reason = "Each streamed chunk crossing WebAssembly linear memory stays under the 16 MiB batch limit, lifting the 16 MiB cap on web replies."
+
+[capability.cells.ts]
+hostless = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts returns whole HTTP replies outside dataActor." }
+macos = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts returns whole HTTP replies outside dataActor." }
+ios = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts returns whole HTTP replies outside dataActor." }
+android = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts returns whole HTTP replies outside dataActor." }
+web = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts returns whole HTTP replies outside dataActor." }
+linux = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts returns whole HTTP replies outside dataActor." }
+windows = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts returns whole HTTP replies outside dataActor." }
+
+[capability.cells.rust]
+hostless = { status = "works" }
+macos = { status = "gap", date = "2026-12-30", reason = "Apple streaming HTTP test pending." }
+ios = { status = "gap", date = "2026-12-30", reason = "iOS streaming HTTP test pending." }
+android = { status = "gap", date = "2026-12-30", reason = "Android streaming HTTP test pending." }
+web = { status = "works" }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux streaming HTTP test pending." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows streaming HTTP test pending." }
+
+[capability.cells.c]
+hostless = { status = "works" }
+macos = { status = "gap", date = "2026-12-30", reason = "Apple streaming HTTP test pending." }
+ios = { status = "gap", date = "2026-12-30", reason = "iOS streaming HTTP test pending." }
+android = { status = "gap", date = "2026-12-30", reason = "Android streaming HTTP test pending." }
+web = { status = "works" }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux streaming HTTP test pending." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows streaming HTTP test pending." }
+
+[capability.cells.swift]
+hostless = { status = "gap", date = "2026-12-30", reason = "Swift helper for streaming HTTP replies is not written yet; use the C ABI records directly or app.rs." }
+macos = { status = "gap", date = "2026-12-30", reason = "Swift helper for streaming HTTP replies is not written yet; use the C ABI records directly or app.rs." }
+ios = { status = "gap", date = "2026-12-30", reason = "Swift helper for streaming HTTP replies is not written yet; use the C ABI records directly or app.rs." }
+android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
+linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+
+[capability.cells.kotlin]
+hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
+macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
+ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+android = { status = "gap", date = "2026-12-30", reason = "Kotlin helper for streaming HTTP replies is not written yet; use the C ABI records directly or app.rs." }
+web = { status = "gap", date = "2026-12-30", reason = "Kotlin helper for streaming HTTP replies is not written yet; use the C ABI records directly or app.rs." }
+linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+
+[[capability]]
+id = "http_upload"
+name = "HTTP request bodies in parts and file transfers"
+summary = "Stream request bodies incrementally (known or unknown length, full-duplex where supported) and upload/download straight from and to files without copying bytes through the library."
+grant = "net.fetch <origin>"
+suite = true
+
+[[capability.limit]]
+name = "Half-duplex streaming uploads on the web"
+reason = "Browser fetch requires `duplex: \"half\"` and HTTP/2 or HTTP/3 for streaming request bodies, and waits for the request body to finish before returning the response."
+
+[[capability.limit]]
+name = "HTTP/1.1 full-duplex on native hosts"
+reason = "Native hosts support full-duplex request and response streaming on HTTP/2 and HTTP/1.1 servers that answer while reading; HTTP/1.1 streaming uploads with unknown length use chunked transfer encoding."
+
+[[capability.limit]]
+name = "OPFS paths on the web"
+reason = "File uploads and downloads on the web read and write OPFS private files directly rather than native filesystem paths."
+
+[capability.cells.ts]
+hostless = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not expose streaming request bodies or direct file HTTP transfers." }
+macos = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not expose streaming request bodies or direct file HTTP transfers." }
+ios = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not expose streaming request bodies or direct file HTTP transfers." }
+android = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not expose streaming request bodies or direct file HTTP transfers." }
+web = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not expose streaming request bodies or direct file HTTP transfers." }
+linux = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not expose streaming request bodies or direct file HTTP transfers." }
+windows = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not expose streaming request bodies or direct file HTTP transfers." }
+
+[capability.cells.rust]
+hostless = { status = "works" }
+macos = { status = "gap", date = "2026-12-30", reason = "Apple streaming upload and file transfer test pending." }
+ios = { status = "gap", date = "2026-12-30", reason = "iOS streaming upload and file transfer test pending." }
+android = { status = "gap", date = "2026-12-30", reason = "Android streaming upload and file transfer test pending." }
+web = { status = "works" }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux streaming upload and file transfer test pending." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows streaming upload and file transfer test pending." }
+
+[capability.cells.c]
+hostless = { status = "works" }
+macos = { status = "gap", date = "2026-12-30", reason = "Apple streaming upload and file transfer test pending." }
+ios = { status = "gap", date = "2026-12-30", reason = "iOS streaming upload and file transfer test pending." }
+android = { status = "gap", date = "2026-12-30", reason = "Android streaming upload and file transfer test pending." }
+web = { status = "works" }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux streaming upload and file transfer test pending." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows streaming upload and file transfer test pending." }
+
+[capability.cells.swift]
+hostless = { status = "gap", date = "2026-12-30", reason = "Swift helper for streaming uploads and file transfers is not written yet; use the C ABI records directly or app.rs." }
+macos = { status = "gap", date = "2026-12-30", reason = "Swift helper for streaming uploads and file transfers is not written yet; use the C ABI records directly or app.rs." }
+ios = { status = "gap", date = "2026-12-30", reason = "Swift helper for streaming uploads and file transfers is not written yet; use the C ABI records directly or app.rs." }
+android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
+linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+
+[capability.cells.kotlin]
+hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
+macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
+ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+android = { status = "gap", date = "2026-12-30", reason = "Kotlin helper for streaming uploads and file transfers is not written yet; use the C ABI records directly or app.rs." }
+web = { status = "gap", date = "2026-12-30", reason = "Kotlin helper for streaming uploads and file transfers is not written yet; use the C ABI records directly or app.rs." }
+linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+
+[[capability]]
+id = "http_transfer"
+name = "Background HTTP transfers"
+summary = "Start file downloads and uploads that survive suspension, find them again on a new launch, watch progress, and cancel or finish them."
+grant = "net.fetch <origin>"
+suite = true
+
+[[capability.limit]]
+name = "System background transfer daemons"
+reason = "Apple uses URLSession background configurations (nsurlsessiond); Android uses JobScheduler/JobService; Linux and Windows persist transfer records and resume when the app runs again."
+
+[[capability.limit]]
+name = "Refused on the web"
+reason = "Browsers terminate page fetch transfers when a tab closes; background transfers are refused on the web."
+
+[capability.cells.ts]
+hostless = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not expose background HTTP transfers." }
+macos = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not expose background HTTP transfers." }
+ios = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not expose background HTTP transfers." }
+android = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not expose background HTTP transfers." }
+web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
+linux = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not expose background HTTP transfers." }
+windows = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not expose background HTTP transfers." }
+
+[capability.cells.rust]
+hostless = { status = "works" }
+macos = { status = "gap", date = "2026-12-30", reason = "Apple background transfer test pending." }
+ios = { status = "gap", date = "2026-12-30", reason = "iOS background transfer test pending." }
+android = { status = "gap", date = "2026-12-30", reason = "Android background transfer test pending." }
+web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux background transfer test pending." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows background transfer test pending." }
+
+[capability.cells.c]
+hostless = { status = "works" }
+macos = { status = "gap", date = "2026-12-30", reason = "Apple background transfer test pending." }
+ios = { status = "gap", date = "2026-12-30", reason = "iOS background transfer test pending." }
+android = { status = "gap", date = "2026-12-30", reason = "Android background transfer test pending." }
+web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux background transfer test pending." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows background transfer test pending." }
+
+[capability.cells.swift]
+hostless = { status = "gap", date = "2026-12-30", reason = "Swift helper for background HTTP transfers is not written yet; use the C ABI records directly or app.rs." }
+macos = { status = "gap", date = "2026-12-30", reason = "Swift helper for background HTTP transfers is not written yet; use the C ABI records directly or app.rs." }
+ios = { status = "gap", date = "2026-12-30", reason = "Swift helper for background HTTP transfers is not written yet; use the C ABI records directly or app.rs." }
+android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
+linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+
+[capability.cells.kotlin]
+hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
+macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
+ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+android = { status = "gap", date = "2026-12-30", reason = "Kotlin helper for background HTTP transfers is not written yet; use the C ABI records directly or app.rs." }
+web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
+linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+
+[[capability]]
+id = "websocket"
+name = "WebSockets"
+summary = "Open library-owned WebSockets under net.websocket grants with custom headers, subprotocols, text and binary messages, pings, close codes and reasons, and slow-reader backpressure."
+grant = "net.websocket <origin>"
+suite = true
+
+[[capability.limit]]
+name = "Unlimited simultaneous sockets"
+reason = "Compiled app libraries impose no fixed socket count cap; sockets belong to the library opening and outlive the call that opened them until closed or the library closes."
+
+[[capability.limit]]
+name = "Browser WebSocket limits on the web"
+reason = "Browser WebSocket refuses custom handshake headers, handles ping/pong frames internally without exposing application pings, and provides TCP receive backpressure only where the browser exposes WebSocketStream."
+
+[[capability.limit]]
+name = "No net.websocket local-network on the web"
+reason = "A web page cannot resolve addresses to identify hosts on the local network."
+
+[capability.cells.ts]
+hostless = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts exposes WebSockets only inside dataActor, capped at 8 sockets and 1 MiB messages." }
+macos = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts exposes WebSockets only inside dataActor, capped at 8 sockets and 1 MiB messages." }
+ios = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts exposes WebSockets only inside dataActor, capped at 8 sockets and 1 MiB messages." }
+android = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts exposes WebSockets only inside dataActor, capped at 8 sockets and 1 MiB messages." }
+web = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts exposes WebSockets only inside dataActor, capped at 8 sockets and 1 MiB messages." }
+linux = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts exposes WebSockets only inside dataActor, capped at 8 sockets and 1 MiB messages." }
+windows = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts exposes WebSockets only inside dataActor, capped at 8 sockets and 1 MiB messages." }
+
+[capability.cells.rust]
+hostless = { status = "works" }
+macos = { status = "gap", date = "2026-12-30", reason = "Apple WebSocket test pending." }
+ios = { status = "gap", date = "2026-12-30", reason = "iOS WebSocket test pending." }
+android = { status = "gap", date = "2026-12-30", reason = "Android WebSocket test pending." }
+web = { status = "works" }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux WebSocket test pending." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows WebSocket test pending." }
+
+[capability.cells.c]
+hostless = { status = "works" }
+macos = { status = "gap", date = "2026-12-30", reason = "Apple WebSocket test pending." }
+ios = { status = "gap", date = "2026-12-30", reason = "iOS WebSocket test pending." }
+android = { status = "gap", date = "2026-12-30", reason = "Android WebSocket test pending." }
+web = { status = "works" }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux WebSocket test pending." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows WebSocket test pending." }
+
+[capability.cells.swift]
+hostless = { status = "gap", date = "2026-12-30", reason = "Swift helper for WebSockets is not written yet; use the C ABI records directly or app.rs." }
+macos = { status = "gap", date = "2026-12-30", reason = "Swift helper for WebSockets is not written yet; use the C ABI records directly or app.rs." }
+ios = { status = "gap", date = "2026-12-30", reason = "Swift helper for WebSockets is not written yet; use the C ABI records directly or app.rs." }
+android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
+linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+
+[capability.cells.kotlin]
+hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
+macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
+ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+android = { status = "gap", date = "2026-12-30", reason = "Kotlin helper for WebSockets is not written yet; use the C ABI records directly or app.rs." }
+web = { status = "gap", date = "2026-12-30", reason = "Kotlin helper for WebSockets is not written yet; use the C ABI records directly or app.rs." }
+linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+
+[[capability]]
+id = "tcp_udp"
+name = "TCP and UDP sockets"
+summary = "Use standard-library TCP and UDP clients and servers (and author-chosen async runtimes such as tokio) from compiled app code alongside blocking, channels, wake, and life events."
+grant = "none"
+suite = true
+
+[[capability.limit]]
+name = "OS sandbox"
+reason = "Raw TCP and UDP sockets run directly through the language standard library under the host OS sandbox rather than Exact's HTTP carrier."
+
+[[capability.limit]]
+name = "Refused on the web"
+reason = "Browsers do not expose raw TCP or UDP sockets to web pages."
+
+[capability.cells.ts]
+hostless = { status = "gap", date = "2026-12-30", reason = "app.ts has no raw TCP or UDP socket API." }
+macos = { status = "gap", date = "2026-12-30", reason = "app.ts has no raw TCP or UDP socket API." }
+ios = { status = "gap", date = "2026-12-30", reason = "app.ts has no raw TCP or UDP socket API." }
+android = { status = "gap", date = "2026-12-30", reason = "app.ts has no raw TCP or UDP socket API." }
+web = { status = "refused", sentence = "A web page cannot open raw TCP or UDP sockets; use WebSockets or HTTP on the web, or run raw sockets on a native host." }
+linux = { status = "gap", date = "2026-12-30", reason = "app.ts has no raw TCP or UDP socket API." }
+windows = { status = "gap", date = "2026-12-30", reason = "app.ts has no raw TCP or UDP socket API." }
+
+[capability.cells.rust]
+hostless = { status = "works" }
+macos = { status = "gap", date = "2026-12-30", reason = "macOS TCP/UDP test pending." }
+ios = { status = "gap", date = "2026-12-30", reason = "iOS TCP/UDP test pending." }
+android = { status = "gap", date = "2026-12-30", reason = "Android TCP/UDP test pending." }
+web = { status = "refused", sentence = "A web page cannot open raw TCP or UDP sockets; use WebSockets or HTTP on the web, or run raw sockets on a native host." }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux TCP/UDP test pending." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows TCP/UDP test pending." }
+
+[capability.cells.c]
+hostless = { status = "works" }
+macos = { status = "gap", date = "2026-12-30", reason = "macOS TCP/UDP test pending." }
+ios = { status = "gap", date = "2026-12-30", reason = "iOS TCP/UDP test pending." }
+android = { status = "gap", date = "2026-12-30", reason = "Android TCP/UDP test pending." }
+web = { status = "refused", sentence = "A web page cannot open raw TCP or UDP sockets; use WebSockets or HTTP on the web, or run raw sockets on a native host." }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux TCP/UDP test pending." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows TCP/UDP test pending." }
+
+[capability.cells.swift]
+hostless = { status = "gap", date = "2026-12-30", reason = "Swift TCP/UDP suite program is not added yet; Swift code can use Network.framework or POSIX sockets directly." }
+macos = { status = "gap", date = "2026-12-30", reason = "Swift TCP/UDP suite program is not added yet; Swift code can use Network.framework or POSIX sockets directly." }
+ios = { status = "gap", date = "2026-12-30", reason = "Swift TCP/UDP suite program is not added yet; Swift code can use Network.framework or POSIX sockets directly." }
+android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
+linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+
+[capability.cells.kotlin]
+hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
+macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
+ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+android = { status = "gap", date = "2026-12-30", reason = "Kotlin TCP/UDP suite program is not added yet; Kotlin code can use java.net directly on Android." }
+web = { status = "refused", sentence = "A web page cannot open raw TCP or UDP sockets; use WebSockets or HTTP on the web, or run raw sockets on a native host." }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }

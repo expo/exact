@@ -151,11 +151,14 @@ fn build_at(
         || app_code_present && app_code::sends(&manifest.json);
     let app_upload = live || app_http && app_upload(app_bytecode.as_deref());
     let app_download = live || app_http && app_download(app_bytecode.as_deref());
-    let app_services = if app_code_present {
+    let mut app_services = if app_code_present {
         exact_library_build::services_need(app_dir, &manifest.json)
     } else {
         Default::default()
     };
+    if app_code_present && exact_library_build::opens_sockets(&manifest.json) {
+        app_services.sockets = true;
+    }
     own.config.app_code = app_code;
     own.config.app_services = app_services;
     own.config.app_direct = app_direct;

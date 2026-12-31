@@ -14,8 +14,10 @@ mod random;
 mod runtime;
 pub mod secrets;
 pub mod slab;
+pub mod socket;
 mod spawn;
 mod state;
+mod sync;
 mod table;
 mod time;
 mod timeout;
@@ -31,6 +33,7 @@ pub use runtime::thread;
 pub use slab::{Row, Rows};
 pub use spawn::spawn;
 pub use state::State;
+pub use sync::{Receiver, Sender, TryRecvError, TrySendError, channel};
 pub use table::{Table, TableBuilder, TableEditor};
 pub use time::{
     Elapsed, Instant, Interval, Sleep, interval, now, now_duration, now_ms, sleep, timeout,
@@ -64,6 +67,12 @@ impl std::error::Error for Error {}
 
 impl From<http::Error> for Error {
     fn from(err: http::Error) -> Self {
+        Self::code(err.code, err.message)
+    }
+}
+
+impl From<socket::Error> for Error {
+    fn from(err: socket::Error) -> Self {
         Self::code(err.code, err.message)
     }
 }

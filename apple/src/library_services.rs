@@ -470,15 +470,17 @@ pub unsafe extern "C" fn exact_library_background_run(
     let outcome = {
         let http_opt = http_hooks.as_ref().copied();
         if let Some(h) = http_opt {
-            let hooks = crate::library_http::Hooks {
+            let hooks = crate::library_http::ExactLibraryHttpHooks {
                 open: h.open,
                 start: h.start,
+                read_next: h.read_next,
+                push_body: h.push_body,
                 cancel: h.cancel,
                 close: h.close,
             };
             match exact_library_session::network::Network::new(
                 grants,
-                Arc::new(move || hooks.open_client()),
+                Arc::new(move || crate::library_http::open_client_from_hooks(hooks)),
             ) {
                 Ok((make_http, _closes)) => {
                     let grants_owned = grants.to_owned();

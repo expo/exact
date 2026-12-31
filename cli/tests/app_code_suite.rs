@@ -266,16 +266,16 @@ fn unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails() {
     }
 
     assert_eq!(
-        works_ran, 50,
-        "expected 50 passing works cells across 12 rows x 3 langs x 2 hosts"
+        works_ran, 66,
+        "expected 66 passing works cells across 17 rows x 3 langs x 2 hosts"
     );
     assert_eq!(
-        gaps_checked, 14,
-        "expected 14 verified app.ts gap cells across hostless & web"
+        gaps_checked, 22,
+        "expected 22 verified app.ts gap cells across hostless & web"
     );
     assert_eq!(
-        refused_checked, 8,
-        "expected 8 verified refused cells (large_table, secrets, and background on web)"
+        refused_checked, 14,
+        "expected 14 verified refused cells across web-unsupported rows"
     );
 }
 
@@ -346,6 +346,16 @@ fn seeded_mistakes_fail_each_suite_row() {
         ("files", "c", "\"from-files\"", "\"wrong-data\""),
         ("background", "rust", "b\"bg-done\"", "b\"bg-wrong\""),
         ("background", "c", "\"bg-done\"", "\"bg-wrong\""),
+        ("http_stream", "rust", "{out}:eof", "{out}:bad"),
+        ("http_stream", "c", "\":eof\"", "\":bad\""),
+        ("http_upload", "rust", "b\"{\\\"part\\\":\\\"A-\"", "b\"{\\\"part\\\":\\\"X-\""),
+        ("http_upload", "c", "\"{\\\"part\\\":\\\"A-\"", "\"{\\\"part\\\":\\\"X-\""),
+        ("http_transfer", "rust", "found:{state}:{body}", "wrong:{state}:{body}"),
+        ("http_transfer", "c", "\"found:\"", "\"wrong:\""),
+        ("websocket", "rust", "\"ping-from-app\"", "\"wrong-from-app\""),
+        ("websocket", "c", "\"ping-from-app\"", "\"wrong-from-app\""),
+        ("tcp_udp", "rust", "b\"hello-tcp\"", "b\"wrong-tcp\""),
+        ("tcp_udp", "c", "\"hello-tcp\"", "\"wrong-tcp\""),
     ];
     for &(cap, lang, from, to) in cases {
         let staged = stage_cell(cap, lang);
@@ -1307,4 +1317,130 @@ impl App {
     }
     let web_phone_check = exact(&["check", "web"], &phone_check);
     assert_ne!(web_phone_check.exit_code, 0);
+}
+
+#[test]
+fn step5b_suite_rows_pass_hostless_and_tokio_tcp_udp_works_with_cargo_toml() {
+    for cap in ["http_stream", "http_upload", "http_transfer", "websocket", "tcp_udp"] {
+        for lang in ["rust", "c"] {
+            let staged = stage_cell(cap, lang);
+            let env = run_cell(staged.path(), "hostless");
+            assert_all_tests_passed(&env, &format!("{cap}/{lang}/hostless"));
+        }
+    }
+
+    // Author-chosen async runtime (`tokio`) in a real app with `Cargo.toml` running TCP & UDP
+    // servers and clients alongside `exact_app::channel` / `wake` and `life::state()`.
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{ "app": { "id": "dev.exact.test.tokio-net", "name": "TokioNet" } }"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[dependencies]\ntokio = { version = \"1\", features = [\"rt-multi-thread\", \"net\", \"io-util\", \"sync\"] }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.contract"),
+        r#"component App:
+  mutation step as shape string
+  action run(op: string):
+    send step = tokioNet(op)
+  view:
+    column:
+      text match step { case some(v) => v, case none => "none" } testId="step"
+      button "Run" press=run("both") testId="run"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.test.contract"),
+        r#"test "runs tokio TCP and UDP server and client bridged into Exact":
+  tap "run"
+  expect text "step" == "tokio-tcp:hi|tokio-udp:hi|foreground"
+  expect no failures
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.rs"),
+        r#"use exact_app::{channel, life, Error};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream, UdpSocket};
+
+struct TokioApp {
+    rt: tokio::runtime::Runtime,
+}
+
+impl Default for TokioApp {
+    fn default() -> Self {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        Self { rt }
+    }
+}
+
+exact_app::export!(TokioApp: tokioNet);
+
+impl TokioApp {
+    async fn tokio_net(&self, _op: String) -> Result<String, Error> {
+        let (tx, mut rx) = channel::<Result<String, String>>(1);
+        self.rt.spawn(async move {
+            let outcome = async {
+                let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
+                let addr = listener.local_addr().map_err(|e| e.to_string())?;
+                let srv = tokio::spawn(async move {
+                    let (mut sock, _) = listener.accept().await.map_err(|e| e.to_string())?;
+                    let mut buf = [0u8; 32];
+                    let n = sock.read(&mut buf).await.map_err(|e| e.to_string())?;
+                    let mut out = b"tokio-tcp:".to_vec();
+                    out.extend_from_slice(&buf[..n]);
+                    sock.write_all(&out).await.map_err(|e| e.to_string())?;
+                    Ok::<(), String>(())
+                });
+                let mut cli = TcpStream::connect(addr).await.map_err(|e| e.to_string())?;
+                cli.write_all(b"hi").await.map_err(|e| e.to_string())?;
+                let mut buf = [0u8; 64];
+                let n = cli.read(&mut buf).await.map_err(|e| e.to_string())?;
+                srv.await.map_err(|e| e.to_string())??;
+                let tcp = String::from_utf8_lossy(&buf[..n]).into_owned();
+
+                let usrv = UdpSocket::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
+                let uaddr = usrv.local_addr().map_err(|e| e.to_string())?;
+                let ucli = UdpSocket::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
+                ucli.send_to(b"hi", uaddr).await.map_err(|e| e.to_string())?;
+                let (un, peer) = usrv.recv_from(&mut buf).await.map_err(|e| e.to_string())?;
+                let mut uout = b"tokio-udp:".to_vec();
+                uout.extend_from_slice(&buf[..un]);
+                usrv.send_to(&uout, peer).await.map_err(|e| e.to_string())?;
+                let (rn, _) = ucli.recv_from(&mut buf).await.map_err(|e| e.to_string())?;
+                let udp = String::from_utf8_lossy(&buf[..rn]).into_owned();
+
+                Ok::<String, String>(format!("{tcp}|{udp}"))
+            }
+            .await;
+            let _ = tx.try_send(outcome);
+        });
+        let net = rx
+            .recv()
+            .await
+            .ok_or_else(|| Error::code("E_TOKIO", "channel closed"))?
+            .map_err(|e| Error::code("E_TOKIO", e))?;
+        let phase = match life::state() {
+            life::State::Foreground => "foreground",
+            life::State::Background => "background",
+        };
+        Ok(format!("{net}|{phase}"))
+    }
+}
+"#,
+    )
+    .unwrap();
+    let env = exact(&["test"], dir.path());
+    assert_all_tests_passed(&env, "tokio_tcp_udp_with_cargo_toml");
 }

@@ -135,15 +135,44 @@ impl TestServices {
         })
     }
 
-    /// Attaches Step 5a test services around `http` for the main compiled library carrier.
-    pub fn wrap<H: Services>(&self, http: H, replies: Replies) -> Result<ServiceBundle<H>, String> {
+    /// Root folder matching `files::private` (`data/private`) for relative `body_file` /
+    /// `save_to_file` / background transfer paths.
+    pub fn private_root(&self) -> PathBuf {
+        self.folders.data.join("private")
+    }
+
+    /// Cache folder persisted across `reload` within one test for background transfer journals.
+    pub fn transfer_store_dir(&self) -> PathBuf {
+        self.folders.caches.join("transfers")
+    }
+
+    /// Attaches Step 5a & 5b test services around `http` for the main compiled library carrier.
+    pub fn wrap<H: Services>(
+        &self,
+        http: H,
+        replies: Replies,
+        ws_hub: Arc<Mutex<crate::libraries_net::TestWsHub>>,
+    ) -> Result<(ServiceBundle<H>, exact_library_session::sockets::SocketCloses), String> {
         {
             let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
             hub.replies = Some(replies.clone());
         }
         let granted = self.make_granted_secrets()?;
         let assets = Arc::new(DirAssetBackend::new(self.assets_dir.clone()));
-        Ok(ServiceBundle::new(http, replies.clone())
+        let wake = self.wake.clone();
+        let make_ws: Arc<exact_library_session::sockets::MakeSocketClient> = Arc::new(move || {
+            Ok(Arc::new(crate::libraries_net::TestWsClient {
+                hub: ws_hub.clone(),
+                owned: Mutex::default(),
+                wake: wake.clone(),
+            }))
+        });
+        let (ws_backend, ws_closes) = exact_library_session::sockets::SocketsBackend::new(
+            &self.grants,
+            make_ws,
+            replies.clone(),
+        )?;
+        let bundle = ServiceBundle::new(http, replies.clone())
             .with_timers(TestTimerBackend {
                 hub: self.hub.clone(),
                 wake: self.wake.clone(),
@@ -160,7 +189,9 @@ impl TestServices {
                 &self.grants,
                 self.hub.clone(),
                 self.wake.clone(),
-            )))
+            ))
+            .with_sockets(ws_backend);
+        Ok((bundle, ws_closes))
     }
 
     fn make_granted_secrets(&self) -> Result<Arc<GrantedSecrets>, String> {

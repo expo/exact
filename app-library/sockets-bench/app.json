@@ -1,0 +1,26 @@
+{
+  "name": "Sockets Bench",
+  "app": {
+    "id": "dev.exact.socketsbench",
+    "name": "Sockets Bench"
+  },
+  "host": {
+    "ios": {
+      "minimumOS": "18.0",
+      "localNetworking": "Connect to a local benchmark server for HTTP and WebSocket measurements."
+    },
+    "macos": {
+      "minimumOS": "15.0",
+      "appTransportSecurity": { "allowsLocalNetworking": true }
+    },
+    "android": { "minSdkVersion": 29 }
+  },
+  "grants": [
+    "net.fetch http://127.0.0.1:18440",
+    "net.websocket ws://127.0.0.1:18440",
+    "net.fetch local-network",
+    "net.websocket local-network",
+    "net.fetch https:",
+    "net.websocket wss:"
+  ]
+}

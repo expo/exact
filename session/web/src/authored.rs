@@ -75,6 +75,7 @@ impl Browser for Web {
         Ok(Some(PageRequest {
             live: request["live"] == true,
             stream: (request.get("stream")).map(|index| index.as_u64().map(|i| i as usize)),
+            socket: request["socket"] == true,
             imported: request["imported"] == true,
             awaited: request["awaited"].as_bool(),
             work,

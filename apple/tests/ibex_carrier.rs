@@ -244,6 +244,7 @@ void exact_mac_calls_close(void *);\n",
             "import Foundation\n\
 func installIbexHTTP(_ worker: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? { worker }\n\
 func installLibraryHTTP(_ worker: UnsafeMutableRawPointer) -> Bool { true }\n\
+func installLibrarySockets(_ worker: UnsafeMutableRawPointer) -> Bool { true }\n\
 func installLibraryServices(_ worker: UnsafeMutableRawPointer, _ presenter: AnyObject?) -> AnyObject? { NSNull() }\n\
 func closeLibraryServices(_ services: AnyObject?) {}\n\
 func installIbexSockets(_ worker: UnsafeMutableRawPointer) {}\n\

@@ -638,6 +638,18 @@ pub fn sends(manifest: &serde_json::Value) -> bool {
     })
 }
 
+/// Whether the app declares any `net.websocket` grant so the host links its native WebSocket client.
+pub fn opens_sockets(manifest: &serde_json::Value) -> bool {
+    manifest["grants"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|line| {
+            line.as_str()
+                .is_some_and(|line| capability(line) == "net.websocket")
+        })
+}
+
 /// Whether the app declares any `secret.keep` grant so the host links its native secret store.
 pub fn keeps_secrets(manifest: &serde_json::Value) -> bool {
     manifest["grants"]

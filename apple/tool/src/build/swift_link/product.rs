@@ -283,6 +283,7 @@ pub(super) fn link_and_finalize(
         hooks.resident, "the development host", "LiveReload.swift" => ["LiveDevReloader"];
         hooks.app_http && !hooks.background_tasks.is_empty() && hooks.ibex_carrier, "background_tasks and `exact:http`", "WakeHTTP.swift" => ["WakeHTTP", "exact_wake_http_install", "exact_wake_http_cancel", "exact_wake_http_free"];
         hooks.app_code && hooks.app_services, "compiled app services", "LibraryServices.swift" => ["ExactLibraryServicesHost", "exact_library_services_install"];
+        hooks.app_code && hooks.app_library_sockets, "compiled app WebSockets", "LibrarySockets.swift" => ["LibrarySocketsPool", "exact_library_sockets_install"];
         hooks.app_upload, "an uploaded app file", "HttpUpload.swift" => ["HttpUpload"];
         hooks.app_download, "a reply saved to an app file", "HttpDownload.swift" => ["exact_http_download_install"];
         hooks.app_socket, "a WebSocket in `dataActor`", "ActorSocket.swift" => ["ActorSocket", "exact_actor_socket_install"];

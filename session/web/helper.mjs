@@ -1383,6 +1383,19 @@ try{
         emit({played:true});
         continue;
       }
+      if(authored&&record.stream_fetch){
+        emit({answered:await evaluate(`exactRequests.streamFetch(${JSON.stringify(record.stream_fetch)})`)});
+        continue;
+      }
+      if(authored&&record.open_socket){
+        await evaluate(`exactRequests.openSocket(${JSON.stringify(record.open_socket)})`);
+        emit({opened:true});
+        continue;
+      }
+      if(authored&&record.drain_socket_sent){
+        emit({sent:await evaluate('exactRequests.drainSocketSent()')});
+        continue;
+      }
       if(authored&&record.skip_request){
         await evaluate(`exactRequests.skip(${record.skip_request})`);
         emit({skipped:true});

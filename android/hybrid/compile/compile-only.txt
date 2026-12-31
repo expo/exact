@@ -78,6 +78,7 @@ LayerPlacesStubKt.class
 LayoutPanStubKt.class
 LibraryHttpStubKt.class
 LibraryServicesStubKt.class
+LibrarySocketsStubKt.class
 LineRoomStubKt.class
 LinkRoleStubKt.class
 ListRevealsStubKt.class

@@ -1,14 +1,15 @@
-//! Event-driven HTTP exchange state machine and pooled asynchronous client trait for compiled app
-//! code (LLP 1279, LLP 1279.000 D4). Shares header validation, grant admission, literal private-IP
-//! blocking, cross-origin credential stripping, and manual redirect rules with
-//! [`crate::ExactHttpCarrier`] (P11).
+//! Event-driven streaming HTTP exchange state machine and pooled asynchronous client trait for
+//! compiled app code (LLP 1279, LLP 1279.000 D4). Shares header validation, grant admission,
+//! literal private-IP blocking, cross-origin credential stripping, method-override write rules,
+//! and manual redirect rules with [`crate::ExactHttpCarrier`] (P11).
 
 use crate::{
     address::check_host_without_dns, apply_redirect, check_request_headers, header_bytes,
-    prepare_hop_admission, reply_too_large, CarrierError, HttpResponse,
+    is_write_request, prepare_hop_admission, reply_too_large, CarrierError,
 };
 use exact_grants::{HttpMethod, Origin};
 use exact_service_authority::{BudgetLease, CapSecSession};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// How long one HTTP hop may wait.
@@ -23,6 +24,82 @@ pub enum HopTimeout {
     LimitMs(u64),
 }
 
+/// How the request body of one HTTP hop is supplied to an [`AsyncHttpClient`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HopBody {
+    Empty,
+    /// Complete in-memory body shared across hops without cloning bytes.
+    Bytes(Arc<[u8]>),
+    /// Incremental request body pushed via [`AsyncHttpClient::push_body`].
+    /// `length` is `Some(n)` for a known-length stream, or `None` for chunked / HTTP/2 streaming.
+    Stream { length: Option<u64> },
+    /// Direct upload from a local file path (`[start, start + length)` or to EOF when `None`).
+    File {
+        path: String,
+        start: u64,
+        length: Option<u64>,
+    },
+}
+
+impl HopBody {
+    pub fn from_bytes(bytes: Vec<u8>) -> Self {
+        if bytes.is_empty() {
+            Self::Empty
+        } else {
+            Self::Bytes(Arc::from(bytes))
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Self::Empty => true,
+            Self::Bytes(b) => b.is_empty(),
+            Self::Stream { length: Some(0) } => true,
+            Self::Stream { .. } => false,
+            Self::File {
+                length: Some(0), ..
+            } => true,
+            Self::File { .. } => false,
+        }
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        match self {
+            Self::Bytes(b) => b,
+            _ => &[],
+        }
+    }
+
+    pub fn in_memory_len(&self) -> usize {
+        match self {
+            Self::Bytes(b) => b.len(),
+            _ => 0,
+        }
+    }
+
+    pub fn file_len(&self) -> u64 {
+        match self {
+            Self::File {
+                length: Some(n), ..
+            } => *n,
+            _ => 0,
+        }
+    }
+}
+
+/// Where the response body of one HTTP hop goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HopDest {
+    /// Pull-based chunks via [`HopEvent::Chunk`]. The hop starts with credit for one response
+    /// chunk so small replies finish without an extra round trip; further chunks wait for
+    /// [`AsyncHttpClient::read_next`].
+    Stream,
+    /// Write a 2xx response body straight to a staged file published at `path` on EOF.
+    /// Non-2xx responses deliver `Head` followed by `FileDone { bytes_written: 0 }` without
+    /// modifying `path`.
+    File { path: String },
+}
+
 /// One non-redirecting HTTP hop handed to an [`AsyncHttpClient`].
 #[derive(Clone, Debug)]
 pub struct HopRequest {
@@ -30,49 +107,73 @@ pub struct HopRequest {
     pub origin: Origin,
     pub method: HttpMethod,
     pub headers: Vec<(String, String)>,
-    pub body: Vec<u8>,
+    pub body: HopBody,
+    pub dest: HopDest,
     pub timeout: HopTimeout,
-    /// True for every method other than `GET` and `HEAD`; the client must send it at most once and
-    /// must not automatically retry after a dropped connection.
+    /// True when the request is a write (any method other than GET/HEAD, or a method-override
+    /// header asking for a write); the client must send it at most once and must not retry after
+    /// a dropped connection.
     pub writes: bool,
     /// Caller-chosen tag passed through untouched across every hop, including redirects.
     pub tag: u64,
 }
 
-/// Raw non-redirected HTTP response delivered by an [`AsyncHttpClient`].
+/// Incremental events delivered by an [`AsyncHttpClient`] for one hop.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HopReply {
-    pub status: u16,
-    pub headers: Vec<(String, String)>,
-    pub body: Vec<u8>,
+pub enum HopEvent {
+    /// Response status and headers arrived (delivered at most once before any `Chunk`/`FileDone`).
+    Head {
+        status: u16,
+        headers: Vec<(String, String)>,
+    },
+    /// Next response chunk for [`HopDest::Stream`]. `done == true` ends the hop.
+    Chunk { bytes: Vec<u8>, done: bool },
+    /// Transport is ready for up to `max_bytes` of request body for [`HopBody::Stream`].
+    BodyWant { max_bytes: usize },
+    /// Final completion of [`HopDest::File`].
+    FileDone { bytes_written: u64 },
+    /// Terminal failure of the hop (no further events arrive after this).
+    Failed(String),
 }
 
-/// Completion callback invoked at most once when a hop finishes or fails.
-pub type OnHopDone = Box<dyn FnOnce(Result<HopReply, String>) + Send>;
+/// Event callback invoked from any transport thread for one hop.
+pub type OnHopEvent = Arc<dyn Fn(HopEvent) + Send + Sync>;
 
-/// One library opening's pooled asynchronous HTTP client (P12: no process-wide state).
+/// One library opening's pooled asynchronous streaming HTTP client (P12: no process-wide state).
 ///
 /// Dropping the client cancels all in-flight hops and closes its connection pool. Implementations
 /// must not follow HTTP redirects internally and must not retry a write (`req.writes`) after a
 /// dropped connection.
 pub trait AsyncHttpClient: Send + Sync {
     /// Start one non-redirecting hop identified by `id` (unique within this client) without
-    /// blocking on network I/O. Calls `done` at most once from any thread unless cancelled first.
-    fn start(&self, id: u64, req: HopRequest, done: OnHopDone);
+    /// blocking on network I/O. Calls `on_event` from any thread until `Chunk { done: true }`,
+    /// `FileDone`, `Failed`, or [`Self::cancel`].
+    fn start(&self, id: u64, req: HopRequest, on_event: OnHopEvent);
+
+    /// Pull the next response chunk for an in-flight [`HopDest::Stream`] hop.
+    fn read_next(&self, id: u64);
+
+    /// Push the next request body chunk (and/or `eof`) for an in-flight [`HopBody::Stream`] hop.
+    fn push_body(&self, id: u64, bytes: Vec<u8>, eof: bool);
 
     /// Cancel an in-flight hop previously started with `id`. Safe if `id` already finished.
     fn cancel(&self, id: u64);
 }
 
-/// One admitted hop awaiting its transport reply while holding its budget lease.
+/// One admitted hop awaiting its transport events while holding its budget lease.
 pub struct AdmittedHop {
     pub request: HopRequest,
     lease: BudgetLease,
+    response_bytes: usize,
 }
 
-/// Result of feeding a hop's raw response back into [`HttpExchange`].
-pub enum HopOutcome {
-    Complete(HttpResponse),
+/// Decision after inspecting a hop's response head (`status` and `headers`).
+#[derive(Debug, PartialEq, Eq)]
+pub enum HeadOutcome {
+    Final {
+        status: u16,
+        headers: Vec<(String, String)>,
+    },
     Redirect,
 }
 
@@ -84,7 +185,8 @@ pub struct HttpExchange {
     url: String,
     method: HttpMethod,
     headers: Vec<(String, String)>,
-    body: Vec<u8>,
+    body: HopBody,
+    dest: HopDest,
     max_bytes: Option<usize>,
     timeout: HopTimeout,
     deadline: Option<Instant>,
@@ -101,7 +203,8 @@ impl HttpExchange {
         url: impl Into<String>,
         method_str: &str,
         headers: Vec<(String, String)>,
-        body: Vec<u8>,
+        body: HopBody,
+        dest: HopDest,
         max_bytes: Option<usize>,
         timeout: HopTimeout,
     ) -> Result<Self, CarrierError> {
@@ -122,6 +225,7 @@ impl HttpExchange {
             method,
             headers,
             body,
+            dest,
             max_bytes,
             timeout,
             deadline,
@@ -138,7 +242,7 @@ impl HttpExchange {
     }
 
     /// Admit the next hop against grants, cross-origin credential stripping, local-network
-    /// redirect boundaries, and zero-relay private/metadata literal-IP checks.
+    /// redirect boundaries, method-override checks, and zero-relay private/metadata IP checks.
     pub fn next_hop(&mut self) -> Result<AdmittedHop, CarrierError> {
         let timeout = match self.deadline {
             Some(_) if self.hop == 0 => self.timeout,
@@ -159,66 +263,85 @@ impl HttpExchange {
             &self.url,
             self.method,
             &mut self.headers,
-            self.body.len(),
-            0,
+            self.body.in_memory_len(),
+            self.body.file_len(),
             self.max_bytes,
             self.prev_origin.as_ref(),
         )?;
         check_host_without_dns(&self.session, &self.principal, &origin, self.method)?;
-        let writes = !matches!(self.method, HttpMethod::Get | HttpMethod::Head);
+        let writes = is_write_request(self.method.as_str(), &self.headers);
         let request = HopRequest {
             url: normalized_url,
             origin,
             method: self.method,
             headers: self.headers.clone(),
             body: self.body.clone(),
+            dest: self.dest.clone(),
             timeout,
             writes,
             tag: self.tag,
         };
-        Ok(AdmittedHop { request, lease })
+        Ok(AdmittedHop {
+            request,
+            lease,
+            response_bytes: 0,
+        })
     }
 
-    /// Account for a completed hop reply and decide whether to finish or follow a redirect.
-    pub fn finish_hop(
+    /// Account for a hop's response head and decide whether it is final or a redirect.
+    pub fn accept_head(
         &mut self,
-        admitted: AdmittedHop,
-        reply: HopReply,
-    ) -> Result<HopOutcome, CarrierError> {
-        let total = header_bytes(&reply.headers)
-            .saturating_add(3)
-            .saturating_add(reply.body.len());
-        if let Some(max) = self.max_bytes {
-            if total > max {
-                return Err(CarrierError::HeapBudgetExceeded(reply_too_large(max)));
-            }
-        }
-        self.session
-            .debit_response_bytes(&admitted.lease, total as u64)
-            .map_err(CarrierError::Denied)?;
-        if let Some((next_url, _)) = apply_redirect(
+        admitted: &mut AdmittedHop,
+        status: u16,
+        headers: Vec<(String, String)>,
+    ) -> Result<HeadOutcome, CarrierError> {
+        let head_size = header_bytes(&headers).saturating_add(3);
+        self.debit_response(admitted, head_size)?;
+        let mut dummy_body = Vec::new();
+        if let Some((next_url, body_cleared)) = apply_redirect(
             self.hop,
-            reply.status,
-            &reply.headers,
+            status,
+            &headers,
             &admitted.request.url,
             &mut self.method,
             &mut self.headers,
-            &mut self.body,
+            &mut dummy_body,
         )? {
+            if body_cleared {
+                self.body = HopBody::Empty;
+            } else if matches!(self.body, HopBody::Stream { .. }) {
+                return Err(CarrierError::Transport(
+                    "cannot follow redirect for a streaming request body".into(),
+                ));
+            }
             self.hop += 1;
-            self.prev_origin = Some(admitted.request.origin);
+            self.prev_origin = Some(admitted.request.origin.clone());
             self.url = next_url;
-            return Ok(HopOutcome::Redirect);
+            return Ok(HeadOutcome::Redirect);
         }
-        Ok(HopOutcome::Complete(HttpResponse {
-            status: reply.status,
-            headers: reply.headers,
-            body: reply.body,
-        }))
+        Ok(HeadOutcome::Final { status, headers })
+    }
+
+    /// Debit incremental response bytes against the hop's budget lease and `max_bytes`.
+    pub fn debit_response(
+        &self,
+        admitted: &mut AdmittedHop,
+        byte_count: usize,
+    ) -> Result<(), CarrierError> {
+        let next_total = admitted.response_bytes.saturating_add(byte_count);
+        if let Some(max) = self.max_bytes {
+            if next_total > max {
+                return Err(CarrierError::HeapBudgetExceeded(reply_too_large(max)));
+            }
+        }
+        admitted.response_bytes = next_total;
+        self.session
+            .debit_response_bytes(&admitted.lease, byte_count as u64)
+            .map_err(CarrierError::Denied)
     }
 
     /// Map a transport failure while still reporting session revocation first.
-    pub fn fail_hop(&self, admitted: AdmittedHop, error: String) -> CarrierError {
+    pub fn fail_hop(&self, admitted: &AdmittedHop, error: String) -> CarrierError {
         if let Err(denial) = self.session.debit_response_bytes(&admitted.lease, 0) {
             return CarrierError::Denied(denial);
         }

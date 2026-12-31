@@ -698,6 +698,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             app_code,
             app_code_loaded: app_code && simulator && development,
             app_services: own.config.app_services.any(),
+            app_library_sockets: own.config.app_services.sockets,
             app_group: manifest
                 .json
                 .pointer("/host/ios/appGroups/0")

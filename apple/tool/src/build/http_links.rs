@@ -4,7 +4,37 @@ pub const APP_HTTP_STUB: &str = "@inline(__always) func installIbexHTTP(_ worker
 pub const APP_HTTP_HEADER: &str = "bool exact_http_sender_install(void *, void *(*)(const uint8_t *, size_t, const uint8_t *, size_t, const void *, bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)), void (*)(void *, bool));\n";
 
 pub const LIBRARY_HTTP_STUB: &str = "@inline(__always) func installLibraryHTTP(_ worker: UnsafeMutableRawPointer) -> Bool { true }\n";
-pub const LIBRARY_HTTP_HEADER: &str = "bool exact_library_http_install(void *, void *(*)(void *, void (*)(void *, uint64_t, bool, uint16_t, const uint8_t *, size_t, const uint8_t *, size_t), void (*)(void *)), void (*)(void *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t, uint8_t, uint64_t), void (*)(void *, uint64_t), void (*)(void *));\n";
+pub const LIBRARY_HTTP_HEADER: &str = "\
+typedef struct ExactLibraryHttpHooks {\n\
+  void *(*open)(void *, void (*)(void *, uint64_t, uint8_t, uint16_t, const uint8_t *, size_t, uint64_t), void (*)(void *));\n\
+  void (*start)(void *, uint64_t, const uint8_t *, size_t, uint8_t, const uint8_t *, size_t, uint64_t, int64_t, uint8_t, const uint8_t *, size_t, uint8_t, uint64_t);\n\
+  void (*read_next)(void *, uint64_t);\n\
+  void (*push_body)(void *, uint64_t, const uint8_t *, size_t, bool);\n\
+  void (*cancel)(void *, uint64_t);\n\
+  void (*close)(void *);\n\
+} ExactLibraryHttpHooks;\n\
+typedef struct ExactLibraryTransferHooks {\n\
+  void *(*open)(const uint8_t *, size_t, const uint8_t *, size_t, void *, void (*)(void *, const uint8_t *, size_t), void (*)(void *));\n\
+  void (*start)(void *, const uint8_t *, size_t, void *, void (*)(void *, bool, const uint8_t *, size_t));\n\
+  void (*list)(void *, void *, void (*)(void *, bool, const uint8_t *, size_t));\n\
+  void (*status)(void *, const uint8_t *, size_t, void *, void (*)(void *, bool, const uint8_t *, size_t));\n\
+  bool (*cancel)(void *, const uint8_t *, size_t);\n\
+  void (*close)(void *);\n\
+} ExactLibraryTransferHooks;\n\
+bool exact_library_http_install(void *, const ExactLibraryHttpHooks *, const ExactLibraryTransferHooks *, const uint8_t *, size_t, const uint8_t *, size_t);\n";
+
+pub const LIBRARY_SOCKETS_STUB: &str = "@inline(__always) func installLibrarySockets(_ worker: UnsafeMutableRawPointer) -> Bool { true }\n";
+pub const LIBRARY_SOCKETS_HEADER: &str = "\
+typedef struct ExactLibrarySocketsHooks {\n\
+  void *(*open)(void *, void (*)(void *, uint64_t, uint8_t, uint64_t, uint16_t, const uint8_t *, size_t, const uint8_t *, size_t), void (*)(void *));\n\
+  void (*connect)(void *, uint64_t, const uint8_t *, size_t);\n\
+  void (*send)(void *, uint64_t, uint64_t, uint8_t, const uint8_t *, size_t);\n\
+  void (*read)(void *, uint64_t, uint32_t);\n\
+  void (*close_socket)(void *, uint64_t, uint16_t, const uint8_t *, size_t);\n\
+  void (*drop_socket)(void *, uint64_t);\n\
+  void (*close_pool)(void *);\n\
+} ExactLibrarySocketsHooks;\n\
+bool exact_library_sockets_install(void *, const ExactLibrarySocketsHooks *);\n";
 
 pub const LIBRARY_SERVICES_STUB: &str = "\
 @inline(__always) func installLibraryServices(_ worker: UnsafeMutableRawPointer, _ presenter: AnyObject?) -> AnyObject? { NSNull() }\n\
@@ -34,8 +64,10 @@ typedef struct ExactAppleFolders {\n\
   const uint8_t *assets; size_t assets_len;\n\
 } ExactAppleFolders;\n\
 typedef struct ExactAppleHttpHooks {\n\
-  void *(*open)(void *, void (*)(void *, uint64_t, bool, uint16_t, const uint8_t *, size_t, const uint8_t *, size_t), void (*)(void *));\n\
-  void (*start)(void *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t, uint8_t, uint64_t);\n\
+  void *(*open)(void *, void (*)(void *, uint64_t, uint8_t, uint16_t, const uint8_t *, size_t, uint64_t), void (*)(void *));\n\
+  void (*start)(void *, uint64_t, const uint8_t *, size_t, uint8_t, const uint8_t *, size_t, uint64_t, int64_t, uint8_t, const uint8_t *, size_t, uint8_t, uint64_t);\n\
+  void (*read_next)(void *, uint64_t);\n\
+  void (*push_body)(void *, uint64_t, const uint8_t *, size_t, bool);\n\
   void (*cancel)(void *, uint64_t);\n\
   void (*close)(void *);\n\
 } ExactAppleHttpHooks;\n\

@@ -37,8 +37,9 @@ use crate::{Result, TARGET_SDK};
 use exact_module_schema::{local, GrantSpec, Target};
 use manifest::playback_tree;
 pub(crate) use manifest::{
-    check_cleartext, check_vulkan, component_tree, library_background_tree, rtl_locale, rtl_tree,
-    television_tree, xml_file, PLAYBACK_PERMISSIONS, TV_BANNER, WINDOW_EXTENSIONS,
+    check_cleartext, check_vulkan, component_tree, library_background_tree, library_transfer_tree,
+    rtl_locale, rtl_tree, television_tree, xml_file, PLAYBACK_PERMISSIONS, TV_BANNER,
+    WINDOW_EXTENSIONS,
 };
 pub(crate) use options::{app_config, app_manifest, resolve_expectations, HybridExpectation};
 pub use options::{minimum_sdk, parse_verify_hybrid_args, HybridVerifyOptions};
@@ -1400,6 +1401,18 @@ fn verify_folder(
     }
     let tree = if lib_bg {
         library_background_tree(&tree)?
+    } else {
+        tree
+    };
+    let lib_transfer = dex_classes.contains("exact.android.LibraryTransferService");
+    if let (Some(manifest), Some(app)) = (&expected.manifest, &options.app_dir) {
+        let expected_transfer = crate::app_code::uses_any(app, &decoded_plan)
+            && crate::app_code::sends_http(app, &manifest.json);
+        reject_if!(lib_transfer != expected_transfer =>
+            "LibraryTransferService in DEX disagrees with compiled app-code HTTP grants. Rebuild the APK.");
+    }
+    let tree = if lib_transfer {
+        library_transfer_tree(&tree)?
     } else {
         tree
     };

@@ -25,6 +25,18 @@ internal object Abi {
     const val EVENT_FILE_RESULT = 25
     const val EVENT_FILE_CHANGED = 26
     const val EVENT_BG_RESULT = 27
+    const val EVENT_HTTP_HEAD = 30
+    const val EVENT_HTTP_CHUNK = 31
+    const val EVENT_HTTP_BODY_WANT = 32
+    const val EVENT_HTTP_FAILED = 33
+    const val EVENT_HTTP_FILE_DONE = 34
+    const val EVENT_TRANSFER_RESULT = 35
+    const val EVENT_TRANSFER_EVENT = 36
+    const val EVENT_WS_OPENED = 40
+    const val EVENT_WS_MESSAGE = 41
+    const val EVENT_WS_SENT = 42
+    const val EVENT_WS_CLOSED = 43
+    const val EVENT_WS_FAILED = 44
 
     const val WORK_ANSWER = 1
     const val WORK_FAIL = 2
@@ -42,6 +54,15 @@ internal object Abi {
     const val WORK_SECRET = 24
     const val WORK_FILE = 25
     const val WORK_BG = 27
+    const val WORK_HTTP_OPEN = 30
+    const val WORK_HTTP_READ = 31
+    const val WORK_HTTP_BODY_CHUNK = 32
+    const val WORK_HTTP_CANCEL = 33
+    const val WORK_TRANSFER = 34
+    const val WORK_WS_CONNECT = 40
+    const val WORK_WS_SEND = 41
+    const val WORK_WS_READ = 42
+    const val WORK_WS_CLOSE = 43
 
     const val TAG_NUMBER = 0
     const val TAG_BOOL = 1
@@ -101,4 +122,28 @@ internal object Abi {
     const val BG_REGISTER = 2
     const val BG_REQUEST = 3
     const val BG_UNREGISTER = 4
+
+    const val HTTP_BODY_NONE = 0
+    const val HTTP_BODY_BYTES = 1
+    const val HTTP_BODY_STREAM = 2
+    const val HTTP_BODY_FILE = 3
+
+    const val HTTP_RESPONSE_STREAM = 0
+    const val HTTP_RESPONSE_FILE = 1
+
+    const val TRANSFER_START_DOWNLOAD = 1
+    const val TRANSFER_START_UPLOAD = 2
+    const val TRANSFER_LIST = 3
+    const val TRANSFER_CANCEL = 4
+    const val TRANSFER_STATUS = 5
+
+    const val TRANSFER_EVENT_PROGRESS = 1
+    const val TRANSFER_EVENT_COMPLETED = 2
+    const val TRANSFER_EVENT_FAILED = 3
+    const val TRANSFER_EVENT_CANCELLED = 4
+
+    const val WS_TEXT = 1
+    const val WS_BINARY = 2
+    const val WS_PING = 3
+    const val WS_PONG = 4
 }

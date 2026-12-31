@@ -1400,6 +1400,8 @@ pub mod ibex_carrier;
 pub mod kept_secrets;
 #[cfg(all(exact_app_library, exact_app_http))]
 mod library_http;
+#[cfg(all(exact_app_library, exact_app_sockets))]
+mod library_sockets;
 #[cfg(any(
     test,
     all(

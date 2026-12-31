@@ -197,10 +197,48 @@ impl AppCode {
             {
                 let make_client: Arc<exact_library_session::network::MakeClient> =
                     Arc::new(crate::library_http::open_client);
+                let make_ws: Arc<exact_library_session::sockets::MakeSocketClient> =
+                    Arc::new(crate::library_http::open_ws_client);
+                let transfers = crate::library_http::open_transfers(
+                    crate::library_http::default_transfer_dir(),
+                )
+                .ok();
                 // SAFETY: `app` points to static storage from `entry.c` or `AppLibraries::linked`.
                 unsafe {
                     libraries.install(app, &abi::Platform::NONE, |grants| {
-                        exact_library_session::network::Network::new(grants, make_client.clone())
+                        let (make_http, http_closes) =
+                            exact_library_session::network::Network::new_with_options(
+                                grants,
+                                make_client.clone(),
+                                None,
+                                transfers.clone(),
+                            )?;
+                        let grants_owned = grants.to_owned();
+                        let ws_maker = make_ws.clone();
+                        let ws_closes_slot: Arc<
+                            Mutex<Option<exact_library_session::sockets::SocketCloses>>,
+                        > = Arc::default();
+                        let ws_closes_keep = ws_closes_slot.clone();
+                        let make = move |replies: exact_library_session::Replies| {
+                            let base = make_http(replies.clone());
+                            let mut bundle = exact_library_session::services::ServiceBundle::new(
+                                base,
+                                replies.clone(),
+                            );
+                            if let Ok((backend, ws_closes)) =
+                                exact_library_session::sockets::SocketsBackend::new(
+                                    &grants_owned,
+                                    ws_maker,
+                                    replies,
+                                )
+                            {
+                                *ws_closes_keep.lock().unwrap_or_else(|e| e.into_inner()) =
+                                    Some(ws_closes);
+                                bundle = bundle.with_sockets(backend);
+                            }
+                            bundle
+                        };
+                        Ok((make, (http_closes, ws_closes_slot)))
                     })?;
                 }
             }

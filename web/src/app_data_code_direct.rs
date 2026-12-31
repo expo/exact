@@ -1,4 +1,4 @@
-use super::{CARRIER_JS, SERVICES_JS, direct_runtime_js, hash12, quote, verify_esm};
+use super::{CARRIER_JS, NET_JS, SERVICES_JS, direct_runtime_js, hash12, quote, verify_esm};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
@@ -17,7 +17,14 @@ pub(crate) fn build_direct_module(
     let services_hash = hash12(SERVICES_JS);
     let services_file = format!("exact-services.{services_hash}.mjs");
     let services_path = format!("assets/{services_file}");
-    let carrier_src = CARRIER_JS.replace("'./services.mjs'", &quote(&format!("./{services_file}")));
+    let net_src = NET_JS.replace("'./services.mjs'", &quote(&format!("./{services_file}")));
+    let net_bytes = net_src.into_bytes();
+    let net_hash = hash12(&net_bytes);
+    let net_file = format!("exact-net.{net_hash}.mjs");
+    let net_path = format!("assets/{net_file}");
+    let carrier_src = CARRIER_JS
+        .replace("'./services.mjs'", &quote(&format!("./{services_file}")))
+        .replace("'./net.mjs'", &quote(&format!("./{net_file}")));
     let carrier_bytes = carrier_src.into_bytes();
     let carrier_hash = hash12(&carrier_bytes);
     let carrier_file = format!("exact-library.{carrier_hash}.mjs");
@@ -141,6 +148,7 @@ pub(crate) fn build_direct_module(
     assets.insert(direct_path, js.into_bytes());
     assets.insert(runtime_path, runtime_js.into_bytes());
     assets.insert(services_path, SERVICES_JS.to_vec());
+    assets.insert(net_path, net_bytes);
     assets.insert(carrier_path, carrier_bytes);
     assets.insert(wasm_path.clone(), wasm_bytes.to_vec());
     Ok((direct_file, assets, wasm_path))

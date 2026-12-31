@@ -7,18 +7,24 @@
 mod address;
 pub mod download;
 mod exchange;
+pub mod transfer;
 pub mod upload;
 
 pub use address::check_resolved_ips;
 use address::crosses_local_network;
 use download::{Download, StagedFile, Written};
-use exact_grants::{origin_of, HttpMethod, Operation, Origin};
+pub use exact_grants::{HttpMethod, Origin};
+use exact_grants::{origin_of, Operation};
 use exact_service_authority::{
     BudgetDebit, BudgetLease, CapSecSession, DenialReason, DenialRecord,
 };
 pub use exchange::{
-    AdmittedHop, AsyncHttpClient, HopOutcome, HopReply, HopRequest, HopTimeout, HttpExchange,
-    OnHopDone,
+    AdmittedHop, AsyncHttpClient, HeadOutcome, HopBody, HopDest, HopEvent, HopRequest, HopTimeout,
+    HttpExchange, OnHopEvent,
+};
+pub use transfer::{
+    admit_transfer, BackgroundTransferBackend, OnTransferUpdate, TransferDirection,
+    TransferEventKind, TransferInfo, TransferSpec, TransferState, TransferUpdate,
 };
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -63,6 +69,31 @@ fn header_bytes(headers: &[(String, String)]) -> usize {
     })
 }
 
+/// Whether `name` is an HTTP method-override header.
+pub fn is_method_override_header(name: &str) -> bool {
+    name.eq_ignore_ascii_case("x-http-method")
+        || name.eq_ignore_ascii_case("x-http-method-override")
+        || name.eq_ignore_ascii_case("x-method-override")
+}
+
+/// True when an HTTP request must be treated as a write: either `method` is not `GET`/`HEAD`, or
+/// a method-override header (`X-HTTP-Method`, `X-HTTP-Method-Override`, `X-Method-Override`) asks
+/// for a method other than `GET`/`HEAD`.
+pub fn is_write_request(method: &str, headers: &[(String, String)]) -> bool {
+    if !method.eq_ignore_ascii_case("GET") && !method.eq_ignore_ascii_case("HEAD") {
+        return true;
+    }
+    headers.iter().any(|(name, value)| {
+        is_method_override_header(name)
+            && value.split(',').any(|part| {
+                let tok = part.trim();
+                !tok.is_empty()
+                    && !tok.eq_ignore_ascii_case("GET")
+                    && !tok.eq_ignore_ascii_case("HEAD")
+            })
+    })
+}
+
 /// RFC 9110 §5.1 and §5.5.
 fn check_request_headers(headers: &[(String, String)]) -> Result<(), CarrierError> {
     for (name, value) in headers {
@@ -80,6 +111,19 @@ fn check_request_headers(headers: &[(String, String)]) -> Result<(), CarrierErro
             return Err(CarrierError::InvalidInput(format!(
                 "the transport sets the `{lower}` header"
             )));
+        }
+        if is_method_override_header(&lower) {
+            for part in value.split(',') {
+                let tok = part.trim();
+                if tok.eq_ignore_ascii_case("CONNECT")
+                    || tok.eq_ignore_ascii_case("TRACE")
+                    || tok.eq_ignore_ascii_case("TRACK")
+                {
+                    return Err(CarrierError::InvalidInput(format!(
+                        "forbidden HTTP method override `{tok}` in `{name}`"
+                    )));
+                }
+            }
         }
     }
     Ok(())
@@ -767,6 +811,33 @@ pub(crate) fn prepare_hop_admission(
     let lease = session
         .authorize_at_epoch(principal, &op, debit, Some(epoch))
         .map_err(CarrierError::Denied)?;
+    // Authorize every method requested via method-override headers under the same origin so
+    // a read-only grant (e.g. `net.fetch <origin> GET`) cannot be bypassed with an override.
+    for (name, value) in headers.iter() {
+        if !is_method_override_header(name) {
+            continue;
+        }
+        for part in value.split(',') {
+            let tok = part.trim();
+            if tok.is_empty() {
+                continue;
+            }
+            let override_method = HttpMethod::parse(tok).ok_or_else(|| {
+                CarrierError::InvalidInput(format!(
+                    "unsupported HTTP method `{tok}` in `{name}` header"
+                ))
+            })?;
+            if override_method != method {
+                let ov_op = Operation::FetchMethod {
+                    origin: origin.clone(),
+                    method: override_method,
+                };
+                session
+                    .authorize_at_epoch(principal, &ov_op, BudgetDebit::default(), Some(epoch))
+                    .map_err(CarrierError::Denied)?;
+            }
+        }
+    }
     Ok((origin, url, lease))
 }
 

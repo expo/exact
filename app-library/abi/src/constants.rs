@@ -50,6 +50,30 @@ pub mod event {
     pub const FILE_CHANGED: u8 = 26;
     /// request, ok, value, error code, error message
     pub const BG_RESULT: u8 = 27;
+    /// request, status, headers (list of [name, value])
+    pub const HTTP_HEAD: u8 = 30;
+    /// request, optional chunk view place, done (bool)
+    pub const HTTP_CHUNK: u8 = 31;
+    /// request, max_bytes
+    pub const HTTP_BODY_WANT: u8 = 32;
+    /// request, reason
+    pub const HTTP_FAILED: u8 = 33;
+    /// request, bytes_written
+    pub const HTTP_FILE_DONE: u8 = 34;
+    /// request, ok, value, error code, error message
+    pub const TRANSFER_RESULT: u8 = 35;
+    /// transfer_id, event kind (EXACT_TRANSFER_EVENT_*), bytes_done, optional bytes_total, optional status, optional error
+    pub const TRANSFER_EVENT: u8 = 36;
+    /// socket, protocol, headers (list of [name, value])
+    pub const WS_OPENED: u8 = 40;
+    /// socket, kind (EXACT_WS_*), optional payload view place
+    pub const WS_MESSAGE: u8 = 41;
+    /// socket, seq, ok, reason
+    pub const WS_SENT: u8 = 42;
+    /// socket, code, reason, clean
+    pub const WS_CLOSED: u8 = 43;
+    /// socket, reason
+    pub const WS_FAILED: u8 = 44;
 }
 
 pub mod work {
@@ -85,6 +109,24 @@ pub mod work {
     pub const FILE: u8 = 25;
     /// call (or EXACT_SESSION), request, action (EXACT_BG_*), task id, extra value
     pub const BG: u8 = 27;
+    /// call (or EXACT_SESSION), request, method, url, headers (list of [name, value]), body_spec, response_spec, timeout in ms or none (0 means no limit)
+    pub const HTTP_OPEN: u8 = 30;
+    /// request to pull the next response chunk
+    pub const HTTP_READ: u8 = 31;
+    /// request, optional chunk view place, eof (bool)
+    pub const HTTP_BODY_CHUNK: u8 = 32;
+    /// request to cancel
+    pub const HTTP_CANCEL: u8 = 33;
+    /// call (or EXACT_SESSION), request, action (EXACT_TRANSFER_*), transfer id, extra value
+    pub const TRANSFER: u8 = 34;
+    /// call (or EXACT_SESSION), socket, url, headers (list of [name, value]), protocols (list of text)
+    pub const WS_CONNECT: u8 = 40;
+    /// socket, seq, kind (EXACT_WS_*), optional payload view place
+    pub const WS_SEND: u8 = 41;
+    /// socket, credits (number of incoming messages the library will take)
+    pub const WS_READ: u8 = 42;
+    /// socket, code, reason
+    pub const WS_CLOSE: u8 = 43;
 }
 
 pub mod tag {
@@ -209,4 +251,57 @@ pub mod bg_action {
     pub const REQUEST: u8 = 3;
     /// cancel and unregister a scheduled background task
     pub const UNREGISTER: u8 = 4;
+}
+
+pub mod http_body_kind {
+    /// no request body
+    pub const NONE: u8 = 0;
+    /// single in-memory view body
+    pub const BYTES: u8 = 1;
+    /// incremental body pushed with EXACT_HTTP_BODY_CHUNK
+    pub const STREAM: u8 = 2;
+    /// direct upload from a file path and byte range
+    pub const FILE: u8 = 3;
+}
+
+pub mod http_response_kind {
+    /// deliver response body chunks to the library on demand
+    pub const STREAM: u8 = 0;
+    /// write 2xx response body straight to a staged file path
+    pub const FILE: u8 = 1;
+}
+
+pub mod transfer_action {
+    /// start a background download to a file path
+    pub const START_DOWNLOAD: u8 = 1;
+    /// start a background upload from a file path
+    pub const START_UPLOAD: u8 = 2;
+    /// list active and recently finished background transfers
+    pub const LIST: u8 = 3;
+    /// cancel an active background transfer
+    pub const CANCEL: u8 = 4;
+    /// query the current status of one background transfer
+    pub const STATUS: u8 = 5;
+}
+
+pub mod transfer_event {
+    /// bytes transferred updated
+    pub const PROGRESS: u8 = 1;
+    /// transfer finished with an HTTP status
+    pub const COMPLETED: u8 = 2;
+    /// transfer failed
+    pub const FAILED: u8 = 3;
+    /// transfer was cancelled
+    pub const CANCELLED: u8 = 4;
+}
+
+pub mod ws_kind {
+    /// UTF-8 text WebSocket message
+    pub const TEXT: u8 = 1;
+    /// binary WebSocket message
+    pub const BINARY: u8 = 2;
+    /// WebSocket ping frame
+    pub const PING: u8 = 3;
+    /// WebSocket pong frame
+    pub const PONG: u8 = 4;
 }

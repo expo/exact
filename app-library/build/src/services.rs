@@ -1,10 +1,10 @@
 //! Service usage detection and pre-build grant/setting checks for compiled app code
 //! (`app.rs`, `app.c`, `app.swift`, `app.kt`) (`LLP 1279 step 5`, `P9`).
 
-use crate::{capabilities, detect, keeps_secrets, sends, sources, Host, Language};
+use crate::{capabilities, detect, keeps_secrets, opens_sockets, sends, sources, Host, Language};
 use std::{fs, path::Path};
 
-/// Which Step 5a host services compiled app code uses, so apps without them link zero bytes (P9).
+/// Which Step 5 host services compiled app code uses, so apps without them link zero bytes (P9).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ServicesNeed {
     pub timers: bool,
@@ -12,9 +12,13 @@ pub struct ServicesNeed {
     pub secrets: bool,
     pub files: bool,
     pub background: bool,
+    pub sockets: bool,
 }
 
 impl ServicesNeed {
+    /// True when any Step 5a host service (`LibraryServices`) is needed.
+    /// WebSockets (`sockets`) are gated independently so WebSocket-only apps do not link
+    /// timers/secrets/files/background host code (P9).
     pub const fn any(self) -> bool {
         self.timers || self.life || self.secrets || self.files || self.background
     }
@@ -205,7 +209,15 @@ fn uses_http_code(code: &str) -> bool {
             "http::delete(",
             "http::request(",
             "http::send(",
+            "http::background_download(",
+            "http::background_upload(",
+            "http::background_transfers(",
+            "http::background_transfer(",
+            "http::cancel_background_transfer(",
+            "http::transfer_events(",
             "EXACT_SEND",
+            "EXACT_HTTP_OPEN",
+            "EXACT_TRANSFER",
             "Http.get(",
             "Http.post(",
             "Http.put(",
@@ -216,6 +228,68 @@ fn uses_http_code(code: &str) -> bool {
             "Abi.SEND",
         ],
     )
+}
+
+fn uses_sockets_code(code: &str) -> bool {
+    has_any(
+        code,
+        &[
+            "exact_app::socket",
+            "socket::connect(",
+            "EXACT_WS_CONNECT",
+            "EXACT_WS_SEND",
+            "EXACT_WS_READ",
+            "EXACT_WS_CLOSE",
+            "WS_CONNECT",
+        ],
+    )
+}
+
+fn uses_background_transfer_code(code: &str) -> bool {
+    has_any(
+        code,
+        &[
+            "http::background_download(",
+            "http::background_upload(",
+            "http::background_transfers(",
+            "http::background_transfer(",
+            "http::cancel_background_transfer(",
+            "http::transfer_events(",
+            "EXACT_TRANSFER",
+            "EXACT_TRANSFER_START_DOWNLOAD",
+            "EXACT_TRANSFER_START_UPLOAD",
+        ],
+    )
+}
+
+fn uses_tcp_udp_code(code: &str) -> bool {
+    has_any(
+        code,
+        &[
+            "std::net::TcpListener",
+            "std::net::TcpStream",
+            "std::net::UdpSocket",
+            "TcpListener::",
+            "TcpStream::",
+            "UdpSocket::",
+            "AF_INET",
+            "SOCK_STREAM",
+            "SOCK_DGRAM",
+        ],
+    )
+}
+
+fn has_ws_local_network_grant(manifest: &serde_json::Value) -> bool {
+    manifest["grants"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|line| {
+            line.as_str().is_some_and(|s| {
+                let mut parts = s.split_whitespace();
+                parts.next() == Some("net.websocket") && parts.next() == Some("local-network")
+            })
+        })
 }
 
 fn uses_timers_code(code: &str) -> bool {
@@ -413,6 +487,7 @@ pub fn services_need(app: &Path, manifest: &serde_json::Value) -> ServicesNeed {
         secrets: uses_secrets_code(&code),
         files: uses_files_code(&code),
         background,
+        sockets: uses_sockets_code(&code),
     }
 }
 
@@ -432,6 +507,26 @@ pub fn check_service_grants(
             "Compiled app code uses HTTP requests, which require a `net.fetch` grant in app.json (for example, `\"grants\": [\"net.fetch https://api.example.com\"]`)."
                 .into(),
         );
+    }
+
+    if host == Some(Host::Web) && uses_background_transfer_code(&code) {
+        return Err(capabilities::host_refusal("web_background_transfer").into());
+    }
+
+    if host == Some(Host::Web) && uses_tcp_udp_code(&code) {
+        return Err(capabilities::host_refusal("web_tcp_udp").into());
+    }
+
+    if uses_sockets_code(&code) {
+        if !opens_sockets(manifest) {
+            return Err(
+                "Compiled app code uses WebSockets, which require a `net.websocket` grant in app.json (for example, `\"grants\": [\"net.websocket wss://api.example.com\"]`)."
+                    .into(),
+            );
+        }
+        if host == Some(Host::Web) && has_ws_local_network_grant(manifest) {
+            return Err(capabilities::host_refusal("web_ws_local_network").into());
+        }
     }
 
     let uses_secrets = uses_secrets_code(&code);

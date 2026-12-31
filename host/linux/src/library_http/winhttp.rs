@@ -1,19 +1,26 @@
-//! Pooled asynchronous WinHTTP client for compiled app code on Windows (LLP 1279, step 2).
+//! Pooled asynchronous streaming WinHTTP client for compiled app code on Windows (LLP 1279,
+//! step 2 & step 5b).
 //!
 //! Each opened library owns one `HINTERNET` session (`WINHTTP_FLAG_ASYNC`, automatic system proxy,
 //! Windows system certificate store, HTTP/2 and HTTP/3) closed when that opening ends (P12: zero
 //! process-wide mutable state). Redirects are disabled so `services/http` enforces grants and
-//! cross-origin credential stripping on every hop. Writes are aborted before any second send if
-//! WinHTTP attempts to retry after a dropped connection.
+//! cross-origin credential stripping on every hop. Supports pull-based streaming responses with
+//! flow-control backpressure, streaming uploads (known length and chunked), direct whole-file &
+//! byte-range uploads, and atomic staged file downloads.
 
+use super::staging::{declared_length, open_upload_file, write_empty_file, StagingFile};
 use super::winhttp_ca::ExclusiveRoot;
-use exact_service_http::{AsyncHttpClient, HopReply, HopRequest, HopTimeout, OnHopDone};
+use super::winhttp_ffi::*;
+use exact_service_http::{
+    AsyncHttpClient, HopBody, HopDest, HopEvent, HopRequest, HopTimeout, OnHopEvent,
+};
 use std::{
-    cell::UnsafeCell,
     cmp::Reverse,
-    collections::{BTreeMap, BinaryHeap, HashMap},
+    collections::{BTreeMap, BinaryHeap, HashMap, VecDeque},
     ffi::c_void,
-    io, ptr,
+    fs::File,
+    io::Read,
+    ptr,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Condvar, Mutex, Weak,
@@ -22,177 +29,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-type Hinternet = *mut c_void;
-type Bool = i32;
-
-const WINHTTP_ACCESS_TYPE_NO_PROXY: u32 = 1;
-const WINHTTP_ACCESS_TYPE_NAMED_PROXY: u32 = 3;
-const WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY: u32 = 4;
-const WINHTTP_FLAG_ASYNC: u32 = 0x1000_0000;
-const WINHTTP_FLAG_SECURE: u32 = 0x0080_0000;
-
-const WINHTTP_OPTION_SECURITY_FLAGS: u32 = 31;
-const WINHTTP_OPTION_CONTEXT_VALUE: u32 = 45;
-const WINHTTP_OPTION_DISABLE_FEATURE: u32 = 63;
-const WINHTTP_OPTION_MAX_CONNS_PER_SERVER: u32 = 73;
-const WINHTTP_OPTION_MAX_CONNS_PER_1_0_SERVER: u32 = 74;
-const WINHTTP_OPTION_REDIRECT_POLICY: u32 = 88;
-const WINHTTP_OPTION_DECOMPRESSION: u32 = 118;
-const WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL: u32 = 133;
-
-const SECURITY_FLAG_IGNORE_UNKNOWN_CA: u32 = 0x0000_0100;
-const WINHTTP_DISABLE_COOKIES: u32 = 0x0000_0001;
-const WINHTTP_DISABLE_REDIRECTS: u32 = 0x0000_0002;
-const WINHTTP_DISABLE_AUTHENTICATION: u32 = 0x0000_0004;
-const WINHTTP_OPTION_REDIRECT_POLICY_NEVER: u32 = 0;
-const WINHTTP_DECOMPRESSION_FLAG_ALL: u32 = 0x0000_0003;
-const WINHTTP_PROTOCOL_FLAG_HTTP2: u32 = 0x1;
-const WINHTTP_PROTOCOL_FLAG_HTTP3: u32 = 0x2;
-
-const WINHTTP_ADDREQ_FLAG_ADD: u32 = 0x2000_0000;
-const WINHTTP_QUERY_STATUS_CODE: u32 = 19;
-const WINHTTP_QUERY_RAW_HEADERS_CRLF: u32 = 22;
-const WINHTTP_QUERY_FLAG_NUMBER: u32 = 0x2000_0000;
-
-const WINHTTP_CALLBACK_STATUS_CONNECTING_TO_SERVER: u32 = 0x0000_0004;
-const WINHTTP_CALLBACK_STATUS_CONNECTED_TO_SERVER: u32 = 0x0000_0008;
-const WINHTTP_CALLBACK_STATUS_SENDING_REQUEST: u32 = 0x0000_0010;
-const WINHTTP_CALLBACK_STATUS_REQUEST_SENT: u32 = 0x0000_0020;
-const WINHTTP_CALLBACK_STATUS_RESPONSE_RECEIVED: u32 = 0x0000_0080;
-const WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING: u32 = 0x0000_0800;
-const WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE: u32 = 0x0002_0000;
-const WINHTTP_CALLBACK_STATUS_DATA_AVAILABLE: u32 = 0x0004_0000;
-const WINHTTP_CALLBACK_STATUS_READ_COMPLETE: u32 = 0x0008_0000;
-const WINHTTP_CALLBACK_STATUS_REQUEST_ERROR: u32 = 0x0020_0000;
-const WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE: u32 = 0x0040_0000;
-const WINHTTP_CALLBACK_FLAG_ALL_NOTIFICATIONS: u32 = 0xFFFF_FFFF;
-
-const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
-const ERROR_WINHTTP_TIMEOUT: u32 = 12002;
-const ERROR_WINHTTP_OPERATION_CANCELLED: u32 = 12017;
-
 const DEFAULT_IDLE_MS: i32 = 60_000;
 const READ_CHUNK_BYTES: usize = 16 * 1024;
-const LARGE_READ_CHUNK_BYTES: usize = 64 * 1024;
-
-type StatusCallback = unsafe extern "system" fn(Hinternet, usize, u32, *mut c_void, u32);
-
-#[repr(C)]
-struct WinHttpAsyncResult {
-    result: usize,
-    error: u32,
-}
-
-#[repr(C)]
-struct WinHttpCurrentUserIeProxyConfig {
-    f_auto_detect: Bool,
-    lpsz_auto_config_url: *mut u16,
-    lpsz_proxy: *mut u16,
-    lpsz_proxy_bypass: *mut u16,
-}
-
-#[repr(C)]
-struct WinHttpProxyInfo {
-    dw_access_type: u32,
-    lpsz_proxy: *mut u16,
-    lpsz_proxy_bypass: *mut u16,
-}
-
-#[link(name = "winhttp")]
-unsafe extern "system" {
-    fn WinHttpGetIEProxyConfigForCurrentUser(
-        proxy_config: *mut WinHttpCurrentUserIeProxyConfig,
-    ) -> Bool;
-    fn WinHttpGetDefaultProxyConfiguration(proxy_info: *mut WinHttpProxyInfo) -> Bool;
-    fn WinHttpOpen(
-        agent: *const u16,
-        access_type: u32,
-        proxy: *const u16,
-        bypass: *const u16,
-        flags: u32,
-    ) -> Hinternet;
-    fn WinHttpConnect(
-        session: Hinternet,
-        server_name: *const u16,
-        server_port: u16,
-        reserved: u32,
-    ) -> Hinternet;
-    fn WinHttpOpenRequest(
-        connect: Hinternet,
-        verb: *const u16,
-        object_name: *const u16,
-        version: *const u16,
-        referrer: *const u16,
-        accept_types: *const *const u16,
-        flags: u32,
-    ) -> Hinternet;
-    fn WinHttpSetOption(
-        handle: Hinternet,
-        option: u32,
-        buffer: *const c_void,
-        buffer_len: u32,
-    ) -> Bool;
-    fn WinHttpSetTimeouts(
-        handle: Hinternet,
-        resolve_timeout: i32,
-        connect_timeout: i32,
-        send_timeout: i32,
-        receive_timeout: i32,
-    ) -> Bool;
-    fn WinHttpSetStatusCallback(
-        handle: Hinternet,
-        callback: StatusCallback,
-        notification_flags: u32,
-        reserved: usize,
-    ) -> usize;
-    fn WinHttpAddRequestHeaders(
-        request: Hinternet,
-        headers: *const u16,
-        headers_len: u32,
-        modifiers: u32,
-    ) -> Bool;
-    fn WinHttpSendRequest(
-        request: Hinternet,
-        headers: *const u16,
-        headers_len: u32,
-        optional: *const c_void,
-        optional_len: u32,
-        total_len: u32,
-        context: usize,
-    ) -> Bool;
-    fn WinHttpReceiveResponse(request: Hinternet, reserved: *mut c_void) -> Bool;
-    fn WinHttpQueryHeaders(
-        request: Hinternet,
-        info_level: u32,
-        name: *const u16,
-        buffer: *mut c_void,
-        buffer_len: *mut u32,
-        index: *mut u32,
-    ) -> Bool;
-    fn WinHttpQueryDataAvailable(request: Hinternet, bytes_available: *mut u32) -> Bool;
-    fn WinHttpReadData(
-        request: Hinternet,
-        buffer: *mut c_void,
-        bytes_to_read: u32,
-        bytes_read: *mut u32,
-    ) -> Bool;
-    fn WinHttpCloseHandle(handle: Hinternet) -> Bool;
-}
-
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn GetLastError() -> u32;
-    fn GlobalFree(hmem: *mut c_void) -> *mut c_void;
-}
+const STREAM_READ_BYTES: usize = 256 * 1024;
+const UPLOAD_CHUNK_BYTES: usize = 64 * 1024;
+const FILE_UPLOAD_CHUNK_BYTES: usize = 256 * 1024;
 
 struct SendHandle(Hinternet);
-// SAFETY: WinHTTP handles are documented safe across threads when closed once after child handles.
 unsafe impl Send for SendHandle {}
 unsafe impl Sync for SendHandle {}
 
-/// Owns the per-opening `HINTERNET` session and cached `WinHttpConnect` handles. Held by both
-/// `WinHttpClient` and every active `RequestState` so handles close only after the final
-/// `HANDLE_CLOSING` callback (zero callback-thread deadlock).
 struct SessionHandles {
     session: SendHandle,
     connects: Mutex<HashMap<(String, u16), SendHandle>>,
@@ -346,7 +192,6 @@ fn timer_loop(pool: Arc<PoolShared>) {
                             continue;
                         }
                         if cur > now {
-                            // Activity extended an idle deadline; reschedule without waking WinHTTP.
                             ts.deadlines.push(Reverse(DeadlineEntry {
                                 when_ns: cur,
                                 id: entry.id,
@@ -374,12 +219,12 @@ fn timer_loop(pool: Arc<PoolShared>) {
         };
         for req in expired {
             req.timed_out.store(true, Ordering::Release);
-            req.finish(Err("The request timed out.".into()));
+            req.finish_with(HopEvent::Failed("The request timed out.".into()));
         }
     }
 }
 
-/// One opened library's pooled asynchronous WinHTTP client.
+/// One opened library's pooled asynchronous streaming WinHTTP client.
 pub struct WinHttpClient {
     pool: Arc<PoolShared>,
 }
@@ -389,72 +234,7 @@ pub fn open_client() -> Result<Arc<dyn AsyncHttpClient>, String> {
     open_with_options(None, DEFAULT_IDLE_MS).map(|c| c as Arc<dyn AsyncHttpClient>)
 }
 
-/// Resolves the current Windows system proxy configuration once per library opening without
-/// routing direct connections through `WinHttpAutoProxySvc` RPC on every concurrent request.
-enum SystemProxy {
-    NoProxy,
-    Automatic,
-    Named {
-        proxy: Vec<u16>,
-        bypass: Option<Vec<u16>>,
-    },
-}
-
-unsafe fn copy_and_free_wide(ptr: *mut u16) -> Option<Vec<u16>> {
-    if ptr.is_null() {
-        return None;
-    }
-    let mut len = 0usize;
-    while unsafe { *ptr.add(len) } != 0 {
-        len += 1;
-    }
-    let out = if len > 0 {
-        let slice = unsafe { std::slice::from_raw_parts(ptr, len + 1) };
-        Some(slice.to_vec())
-    } else {
-        None
-    };
-    unsafe { GlobalFree(ptr.cast()) };
-    out
-}
-
-fn read_system_proxy() -> SystemProxy {
-    let mut ie = WinHttpCurrentUserIeProxyConfig {
-        f_auto_detect: 0,
-        lpsz_auto_config_url: ptr::null_mut(),
-        lpsz_proxy: ptr::null_mut(),
-        lpsz_proxy_bypass: ptr::null_mut(),
-    };
-    if unsafe { WinHttpGetIEProxyConfigForCurrentUser(&mut ie) } != 0 {
-        let auto_url = unsafe { copy_and_free_wide(ie.lpsz_auto_config_url) };
-        let proxy = unsafe { copy_and_free_wide(ie.lpsz_proxy) };
-        let bypass = unsafe { copy_and_free_wide(ie.lpsz_proxy_bypass) };
-        if ie.f_auto_detect != 0 || auto_url.is_some() {
-            return SystemProxy::Automatic;
-        }
-        if let Some(proxy) = proxy {
-            return SystemProxy::Named { proxy, bypass };
-        }
-    }
-    let mut def = WinHttpProxyInfo {
-        dw_access_type: 0,
-        lpsz_proxy: ptr::null_mut(),
-        lpsz_proxy_bypass: ptr::null_mut(),
-    };
-    if unsafe { WinHttpGetDefaultProxyConfiguration(&mut def) } != 0 {
-        let proxy = unsafe { copy_and_free_wide(def.lpsz_proxy) };
-        let bypass = unsafe { copy_and_free_wide(def.lpsz_proxy_bypass) };
-        if def.dw_access_type == WINHTTP_ACCESS_TYPE_NAMED_PROXY {
-            if let Some(proxy) = proxy {
-                return SystemProxy::Named { proxy, bypass };
-            }
-        }
-    }
-    SystemProxy::NoProxy
-}
-
-/// Opens a pooled asynchronous WinHTTP client with optional exclusive root CA DER (for local HTTPS
-/// tests and benchmarks without touching the system store) and configurable idle silence timeout.
+/// Opens a pooled asynchronous WinHTTP client with optional exclusive root CA DER and idle timeout.
 pub fn open_with_options(
     ca_der: Option<&[u8]>,
     idle_ms: i32,
@@ -462,8 +242,7 @@ pub fn open_with_options(
     open_with_proxy_mode(read_system_proxy(), ca_der, idle_ms)
 }
 
-/// Opens a pooled asynchronous WinHTTP client with an explicit proxy string (for live proxy tests
-/// without mutating Windows system proxy settings).
+/// Opens a pooled asynchronous WinHTTP client with an explicit proxy string.
 pub fn open_with_proxy(
     proxy: &str,
     ca_der: Option<&[u8]>,
@@ -521,7 +300,6 @@ fn open_with_proxy_mode(
             winhttp_error(unsafe { GetLastError() })
         ));
     }
-    // Enable HTTP/2 and HTTP/3 where Windows supports both; fall back to HTTP/2 only if needed.
     let h2_h3: u32 = WINHTTP_PROTOCOL_FLAG_HTTP2 | WINHTTP_PROTOCOL_FLAG_HTTP3;
     let ok = unsafe {
         WinHttpSetOption(
@@ -542,7 +320,6 @@ fn open_with_proxy_mode(
             )
         };
     }
-    // Allow up to 100 concurrent HTTP/1.1 connections per host (matching Apple hosts).
     let max_conns: u32 = 100;
     for opt in [
         WINHTTP_OPTION_MAX_CONNS_PER_SERVER,
@@ -580,6 +357,48 @@ fn open_with_proxy_mode(
     Ok(Arc::new(WinHttpClient { pool }))
 }
 
+enum UploadIo {
+    None,
+    File {
+        file: File,
+        remaining: u64,
+        write_buf: Vec<u8>,
+        write_in_flight: bool,
+    },
+    Stream {
+        chunked: bool,
+        pending: VecDeque<Vec<u8>>,
+        eof: bool,
+        sent_zero: bool,
+        wanted: bool,
+        write_buf: Vec<u8>,
+        write_in_flight: bool,
+    },
+}
+
+enum DestIo {
+    Stream {
+        credits: u32,
+        pending_eof_chunk: Option<Vec<u8>>,
+    },
+    File {
+        path: String,
+        staging: Option<StagingFile>,
+    },
+}
+
+struct TransferIo {
+    send_ready: bool,
+    receive_started: bool,
+    headers_ready: bool,
+    read_in_flight: bool,
+    expected: Option<u64>,
+    received_bytes: u64,
+    read_buf: Vec<u8>,
+    upload: UploadIo,
+    dest: DestIo,
+}
+
 struct RequestState {
     pool: Arc<PoolShared>,
     handles: Arc<SessionHandles>,
@@ -588,35 +407,21 @@ struct RequestState {
     head: bool,
     secure: bool,
     host_wide: Vec<u16>,
-    body: Vec<u8>,
+    inline_body: Arc<[u8]>,
     handle: Mutex<Option<SendHandle>>,
-    done: Mutex<Option<OnHopDone>>,
+    on_event: Mutex<Option<OnHopEvent>>,
+    io: Mutex<TransferIo>,
     idle_ns: u64,
     deadline_ns: AtomicU64,
     cancelled: AtomicBool,
     timed_out: AtomicBool,
+    finished: AtomicBool,
     sent_once: AtomicBool,
-    send_complete: AtomicBool,
+    body_done: AtomicBool,
     retried_write: AtomicBool,
     cert_checked: AtomicBool,
     cert_error: Mutex<Option<String>>,
-    /// Only mutated sequentially between WinHTTP callbacks for this single request handle.
-    reply: UnsafeCell<ReplyBuffer>,
 }
-
-struct ReplyBuffer {
-    status: u16,
-    /// The declared length, which WinHTTP does not hold a reply to.
-    expected: Option<u64>,
-    headers: Vec<(String, String)>,
-    body: Vec<u8>,
-    chunk: Vec<u8>,
-}
-
-// SAFETY: `reply` is only accessed on WinHTTP's serialized async completion sequence for one
-// `hRequest` (`HEADERS_AVAILABLE` -> `WinHttpReadData` -> `READ_COMPLETE` -> ... -> finish).
-unsafe impl Send for RequestState {}
-unsafe impl Sync for RequestState {}
 
 impl RequestState {
     fn touch_idle(&self) {
@@ -626,18 +431,29 @@ impl RequestState {
         }
     }
 
-    /// The reply once WinHTTP has no more bytes, or an error if the connection ended early.
-    fn received(&self) -> Result<HopReply, String> {
-        // SAFETY: Exclusive sequential access for this request handle.
-        let buf = unsafe { &mut *self.reply.get() };
-        if buf.expected.is_some_and(|n| n != buf.body.len() as u64) {
-            return Err("Connection terminated unexpectedly".into());
+    fn resume_idle(self: &Arc<Self>) {
+        if self.idle_ns > 0 {
+            let next = self.pool.now_ns().saturating_add(self.idle_ns);
+            let prev = self.deadline_ns.swap(next, Ordering::AcqRel);
+            if prev == 0 {
+                self.pool
+                    .schedule_deadline(self.id, next, Arc::downgrade(self));
+            }
         }
-        Ok(HopReply {
-            status: buf.status,
-            headers: std::mem::take(&mut buf.headers),
-            body: std::mem::take(&mut buf.body),
-        })
+    }
+
+    fn pause_idle(&self) {
+        if self.idle_ns > 0 {
+            self.deadline_ns.store(0, Ordering::Release);
+        }
+    }
+
+    fn current_handle(&self) -> Option<Hinternet> {
+        self.handle
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|h| h.0)
     }
 
     fn close_handle(&self) {
@@ -647,30 +463,262 @@ impl RequestState {
         }
     }
 
-    fn finish(&self, outcome: Result<HopReply, String>) {
+    fn emit(&self, event: HopEvent) {
+        if self.cancelled.load(Ordering::Acquire) || self.finished.load(Ordering::Acquire) {
+            return;
+        }
+        let cb = self
+            .on_event
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(cb) = cb {
+            cb(event);
+        }
+    }
+
+    fn finish_with(&self, event: HopEvent) {
+        if self.finished.swap(true, Ordering::AcqRel) {
+            return;
+        }
         self.deadline_ns.store(0, Ordering::Release);
         let still_live = {
             let mut active = self.pool.active.lock().unwrap_or_else(|e| e.into_inner());
             let removed = active.by_id.remove(&self.id).is_some();
             !active.closed && removed
         };
-        let done = self.done.lock().unwrap_or_else(|e| e.into_inner()).take();
-        self.close_handle();
-        if still_live && !self.cancelled.load(Ordering::Acquire) {
-            if let Some(done) = done {
-                done(outcome);
+        let cb = self
+            .on_event
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        {
+            let mut io = self.io.lock().unwrap_or_else(|e| e.into_inner());
+            if let DestIo::File { staging, .. } = &mut io.dest {
+                *staging = None;
             }
         }
+        self.close_handle();
+        if still_live && !self.cancelled.load(Ordering::Acquire) {
+            if let Some(cb) = cb {
+                cb(event);
+            }
+        }
+    }
+
+    fn pump_write(&self) {
+        enum NextOp {
+            None,
+            Write(*const u8, u32),
+            Receive,
+            WantBody,
+            Fail(String),
+        }
+
+        let op = {
+            let mut io = self.io.lock().unwrap_or_else(|e| e.into_inner());
+            if !io.send_ready
+                || io.receive_started
+                || self.finished.load(Ordering::Acquire)
+                || self.cancelled.load(Ordering::Acquire)
+                || self.timed_out.load(Ordering::Acquire)
+            {
+                NextOp::None
+            } else {
+                match &mut io.upload {
+                    UploadIo::None => {
+                        io.receive_started = true;
+                        NextOp::Receive
+                    }
+                    UploadIo::File {
+                        file,
+                        remaining,
+                        write_buf,
+                        write_in_flight,
+                    } => {
+                        if *write_in_flight {
+                            NextOp::None
+                        } else if *remaining == 0 {
+                            io.receive_started = true;
+                            NextOp::Receive
+                        } else {
+                            let want = (*remaining).min(FILE_UPLOAD_CHUNK_BYTES as u64) as usize;
+                            write_buf.resize(want, 0);
+                            match file.read(&mut write_buf[..want]) {
+                                Ok(0) => {
+                                    *remaining = 0;
+                                    io.receive_started = true;
+                                    NextOp::Receive
+                                }
+                                Ok(n) => {
+                                    *remaining = remaining.saturating_sub(n as u64);
+                                    *write_in_flight = true;
+                                    NextOp::Write(write_buf.as_ptr(), n as u32)
+                                }
+                                Err(e) => NextOp::Fail(format!("read upload file failed: {e}")),
+                            }
+                        }
+                    }
+                    UploadIo::Stream {
+                        chunked,
+                        pending,
+                        eof,
+                        sent_zero,
+                        wanted,
+                        write_buf,
+                        write_in_flight,
+                    } => {
+                        if *write_in_flight {
+                            NextOp::None
+                        } else {
+                            let mut next_chunk = None;
+                            while let Some(c) = pending.pop_front() {
+                                if !c.is_empty() {
+                                    next_chunk = Some(c);
+                                    break;
+                                }
+                            }
+                            if let Some(chunk) = next_chunk {
+                                if *chunked {
+                                    let head = format!("{:X}\r\n", chunk.len());
+                                    write_buf.clear();
+                                    write_buf.reserve(head.len() + chunk.len() + 2);
+                                    write_buf.extend_from_slice(head.as_bytes());
+                                    write_buf.extend_from_slice(&chunk);
+                                    write_buf.extend_from_slice(b"\r\n");
+                                } else {
+                                    *write_buf = chunk;
+                                }
+                                *write_in_flight = true;
+                                NextOp::Write(write_buf.as_ptr(), write_buf.len() as u32)
+                            } else if *eof {
+                                if *chunked && !*sent_zero {
+                                    *sent_zero = true;
+                                    write_buf.clear();
+                                    write_buf.extend_from_slice(b"0\r\n\r\n");
+                                    *write_in_flight = true;
+                                    NextOp::Write(write_buf.as_ptr(), write_buf.len() as u32)
+                                } else {
+                                    io.receive_started = true;
+                                    NextOp::Receive
+                                }
+                            } else if !*wanted {
+                                *wanted = true;
+                                NextOp::WantBody
+                            } else {
+                                NextOp::None
+                            }
+                        }
+                    }
+                }
+            }
+        };
+
+        match op {
+            NextOp::None => {}
+            NextOp::WantBody => {
+                self.emit(HopEvent::BodyWant {
+                    max_bytes: UPLOAD_CHUNK_BYTES,
+                });
+            }
+            NextOp::Fail(why) => self.finish_with(HopEvent::Failed(why)),
+            NextOp::Write(ptr, len) => {
+                let Some(h_req) = self.current_handle() else {
+                    return;
+                };
+                self.touch_idle();
+                let ok = unsafe { WinHttpWriteData(h_req, ptr.cast(), len, ptr::null_mut()) };
+                if ok == 0 {
+                    let err = unsafe { GetLastError() };
+                    self.finish_with(HopEvent::Failed(map_error(self, err)));
+                }
+            }
+            NextOp::Receive => {
+                self.body_done.store(true, Ordering::Release);
+                let Some(h_req) = self.current_handle() else {
+                    return;
+                };
+                self.touch_idle();
+                let ok = unsafe { WinHttpReceiveResponse(h_req, ptr::null_mut()) };
+                if ok == 0 {
+                    let err = unsafe { GetLastError() };
+                    self.finish_with(HopEvent::Failed(map_error(self, err)));
+                }
+            }
+        }
+    }
+
+    fn pump_read(&self) {
+        let req_args = {
+            let mut io = self.io.lock().unwrap_or_else(|e| e.into_inner());
+            if !io.headers_ready
+                || io.read_in_flight
+                || self.finished.load(Ordering::Acquire)
+                || self.cancelled.load(Ordering::Acquire)
+                || self.timed_out.load(Ordering::Acquire)
+            {
+                None
+            } else {
+                let can_read = match &io.dest {
+                    DestIo::File { .. } => true,
+                    DestIo::Stream {
+                        credits,
+                        pending_eof_chunk,
+                    } => *credits > 0 || pending_eof_chunk.is_some(),
+                };
+                if !can_read {
+                    None
+                } else {
+                    io.read_in_flight = true;
+                    Some(())
+                }
+            }
+        };
+        if req_args.is_none() {
+            return;
+        }
+        let Some(h_req) = self.current_handle() else {
+            return;
+        };
+        let ok = unsafe { WinHttpQueryDataAvailable(h_req, ptr::null_mut()) };
+        if ok == 0 {
+            let err = unsafe { GetLastError() };
+            self.finish_with(HopEvent::Failed(map_error(self, err)));
+        }
+    }
+
+    fn finish_eof(&self) {
+        let final_event = {
+            let mut io = self.io.lock().unwrap_or_else(|e| e.into_inner());
+            io.read_in_flight = false;
+            if io.expected.is_some_and(|exp| exp != io.received_bytes) {
+                HopEvent::Failed("Connection terminated unexpectedly".into())
+            } else {
+                match &mut io.dest {
+                    DestIo::Stream {
+                        pending_eof_chunk, ..
+                    } => HopEvent::Chunk {
+                        bytes: pending_eof_chunk.take().unwrap_or_default(),
+                        done: true,
+                    },
+                    DestIo::File { staging, .. } => match staging.take() {
+                        Some(sf) => match sf.commit() {
+                            Ok(written) => HopEvent::FileDone {
+                                bytes_written: written,
+                            },
+                            Err(why) => HopEvent::Failed(why),
+                        },
+                        None => HopEvent::FileDone { bytes_written: 0 },
+                    },
+                }
+            }
+        };
+        self.finish_with(final_event);
     }
 }
 
 impl AsyncHttpClient for WinHttpClient {
-    fn start(&self, id: u64, req: HopRequest, done: OnHopDone) {
-        // WinHttpSendRequest takes a 32-bit length.
-        let Ok(body_len) = u32::try_from(req.body.len()) else {
-            done(Err("Windows sends at most 4 GiB in one request.".into()));
-            return;
-        };
+    fn start(&self, id: u64, req: HopRequest, on_event: OnHopEvent) {
         let secure = req.origin.scheme.eq_ignore_ascii_case("https");
         let host = req
             .origin
@@ -681,10 +729,119 @@ impl AsyncHttpClient for WinHttpClient {
         let connect = match self.pool.handles.connect(host, req.origin.port) {
             Ok(h) => h,
             Err(why) => {
-                done(Err(why));
+                on_event(HopEvent::Failed(why));
                 return;
             }
         };
+
+        let mut extra_headers: Vec<(String, String)> = Vec::new();
+        let mut force_h1 = false;
+        let inline_body: Arc<[u8]>;
+        let (opt_len, total_len, upload_io) = match &req.body {
+            HopBody::Empty => {
+                inline_body = Arc::from([]);
+                (0u32, 0u32, UploadIo::None)
+            }
+            HopBody::Bytes(bytes) => {
+                let Ok(len) = u32::try_from(bytes.len()) else {
+                    on_event(HopEvent::Failed(
+                        "Windows sends at most 4 GiB inline in one request.".into(),
+                    ));
+                    return;
+                };
+                inline_body = bytes.clone();
+                (len, len, UploadIo::None)
+            }
+            HopBody::File {
+                path,
+                start,
+                length,
+            } => {
+                inline_body = Arc::from([]);
+                match open_upload_file(path, *start, *length) {
+                    Ok((file, upload_len, _)) => {
+                        if upload_len == 0 {
+                            (0u32, 0u32, UploadIo::None)
+                        } else {
+                            let total = match u32::try_from(upload_len) {
+                                Ok(n) => n,
+                                Err(_) => {
+                                    if !has_header(&req.headers, "content-length") {
+                                        extra_headers
+                                            .push(("Content-Length".into(), upload_len.to_string()));
+                                    }
+                                    WINHTTP_IGNORE_REQUEST_TOTAL_LENGTH
+                                }
+                            };
+                            (
+                                0u32,
+                                total,
+                                UploadIo::File {
+                                    file,
+                                    remaining: upload_len,
+                                    write_buf: Vec::new(),
+                                    write_in_flight: false,
+                                },
+                            )
+                        }
+                    }
+                    Err(why) => {
+                        on_event(HopEvent::Failed(why));
+                        return;
+                    }
+                }
+            }
+            HopBody::Stream { length } => {
+                inline_body = Arc::from([]);
+                match *length {
+                    Some(0) => (0u32, 0u32, UploadIo::None),
+                    Some(n) => {
+                        let total = match u32::try_from(n) {
+                            Ok(v) => v,
+                            Err(_) => {
+                                if !has_header(&req.headers, "content-length") {
+                                    extra_headers.push(("Content-Length".into(), n.to_string()));
+                                }
+                                WINHTTP_IGNORE_REQUEST_TOTAL_LENGTH
+                            }
+                        };
+                        (
+                            0u32,
+                            total,
+                            UploadIo::Stream {
+                                chunked: false,
+                                pending: VecDeque::new(),
+                                eof: false,
+                                sent_zero: false,
+                                wanted: false,
+                                write_buf: Vec::new(),
+                                write_in_flight: false,
+                            },
+                        )
+                    }
+                    None => {
+                        force_h1 = true;
+                        if !has_header(&req.headers, "transfer-encoding") {
+                            extra_headers.push(("Transfer-Encoding".into(), "chunked".into()));
+                        }
+                        (
+                            0u32,
+                            WINHTTP_IGNORE_REQUEST_TOTAL_LENGTH,
+                            UploadIo::Stream {
+                                chunked: true,
+                                pending: VecDeque::new(),
+                                eof: false,
+                                sent_zero: false,
+                                wanted: false,
+                                write_buf: Vec::new(),
+                                write_in_flight: false,
+                            },
+                        )
+                    }
+                }
+            }
+        };
+
         let verb = to_wide(req.method.as_str());
         let object = to_wide(&target);
         let flags = if secure { WINHTTP_FLAG_SECURE } else { 0 };
@@ -700,11 +857,21 @@ impl AsyncHttpClient for WinHttpClient {
             )
         };
         if h_req.is_null() {
-            done(Err(winhttp_error(unsafe { GetLastError() })));
+            on_event(HopEvent::Failed(winhttp_error(unsafe { GetLastError() })));
             return;
         }
 
-        // Disable automatic redirects, cookie jar, and ambient authentication.
+        if force_h1 {
+            let h1_only: u32 = 0;
+            let _ = unsafe {
+                WinHttpSetOption(
+                    h_req,
+                    WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL,
+                    (&raw const h1_only).cast(),
+                    std::mem::size_of::<u32>() as u32,
+                )
+            };
+        }
         let disable: u32 =
             WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_AUTHENTICATION;
         let _ = unsafe {
@@ -724,11 +891,7 @@ impl AsyncHttpClient for WinHttpClient {
                 std::mem::size_of::<u32>() as u32,
             )
         };
-        if !req
-            .headers
-            .iter()
-            .any(|(k, _)| k.eq_ignore_ascii_case("accept-encoding"))
-        {
+        if !has_header(&req.headers, "accept-encoding") {
             let decomp: u32 = WINHTTP_DECOMPRESSION_FLAG_ALL;
             let _ = unsafe {
                 WinHttpSetOption(
@@ -750,23 +913,9 @@ impl AsyncHttpClient for WinHttpClient {
                 )
             };
         }
-
-        // Disable WinHTTP's coarse per-op timeouts and enforce exact `Idle` (activity-resetting)
-        // and `LimitMs` (total wall-clock) deadlines through the pool's single timer thread.
         let _ = unsafe { WinHttpSetTimeouts(h_req, 0, 0, 0, 0) };
-        let (idle_ns, initial_deadline_ns) = match req.timeout {
-            HopTimeout::Idle => {
-                let ns = (self.pool.idle_ms.max(1) as u64).saturating_mul(1_000_000);
-                (ns, self.pool.now_ns().saturating_add(ns))
-            }
-            HopTimeout::None => (0, 0),
-            HopTimeout::LimitMs(ms) => {
-                let ns = ms.max(1).saturating_mul(1_000_000);
-                (0, self.pool.now_ns().saturating_add(ns))
-            }
-        };
 
-        for (name, value) in &req.headers {
+        for (name, value) in req.headers.iter().chain(extra_headers.iter()) {
             let line = to_wide(&format!("{name}: {value}\r\n"));
             let ok = unsafe {
                 WinHttpAddRequestHeaders(
@@ -779,10 +928,32 @@ impl AsyncHttpClient for WinHttpClient {
             if ok == 0 {
                 let err = winhttp_error(unsafe { GetLastError() });
                 unsafe { WinHttpCloseHandle(h_req) };
-                done(Err(err));
+                on_event(HopEvent::Failed(err));
                 return;
             }
         }
+
+        let (idle_ns, initial_deadline_ns) = match req.timeout {
+            HopTimeout::Idle => {
+                let ns = (self.pool.idle_ms.max(1) as u64).saturating_mul(1_000_000);
+                (ns, self.pool.now_ns().saturating_add(ns))
+            }
+            HopTimeout::None => (0, 0),
+            HopTimeout::LimitMs(ms) => {
+                let ns = ms.max(1).saturating_mul(1_000_000);
+                (0, self.pool.now_ns().saturating_add(ns))
+            }
+        };
+        let dest_io = match req.dest {
+            HopDest::Stream => DestIo::Stream {
+                credits: 1,
+                pending_eof_chunk: None,
+            },
+            HopDest::File { path } => DestIo::File {
+                path,
+                staging: None,
+            },
+        };
 
         let state = Arc::new(RequestState {
             pool: self.pool.clone(),
@@ -792,25 +963,30 @@ impl AsyncHttpClient for WinHttpClient {
             head: req.method.as_str() == "HEAD",
             secure,
             host_wide: to_wide(host),
-            body: req.body,
+            inline_body,
             handle: Mutex::new(Some(SendHandle(h_req))),
-            done: Mutex::new(Some(done)),
+            on_event: Mutex::new(Some(on_event)),
+            io: Mutex::new(TransferIo {
+                send_ready: false,
+                receive_started: false,
+                headers_ready: false,
+                read_in_flight: false,
+                expected: None,
+                received_bytes: 0,
+                read_buf: Vec::new(),
+                upload: upload_io,
+                dest: dest_io,
+            }),
             idle_ns,
             deadline_ns: AtomicU64::new(initial_deadline_ns),
             cancelled: AtomicBool::new(false),
             timed_out: AtomicBool::new(false),
+            finished: AtomicBool::new(false),
             sent_once: AtomicBool::new(false),
-            send_complete: AtomicBool::new(false),
+            body_done: AtomicBool::new(false),
             retried_write: AtomicBool::new(false),
             cert_checked: AtomicBool::new(false),
             cert_error: Mutex::new(None),
-            reply: UnsafeCell::new(ReplyBuffer {
-                status: 0,
-                expected: None,
-                headers: Vec::new(),
-                body: Vec::new(),
-                chunk: vec![0u8; READ_CHUNK_BYTES],
-            }),
         });
 
         {
@@ -833,7 +1009,7 @@ impl AsyncHttpClient for WinHttpClient {
         };
         if prev == usize::MAX {
             let err = winhttp_error(unsafe { GetLastError() });
-            state.finish(Err(err));
+            state.finish_with(HopEvent::Failed(err));
             return;
         }
 
@@ -848,9 +1024,8 @@ impl AsyncHttpClient for WinHttpClient {
         };
         if opt_ok == 0 {
             let err = winhttp_error(unsafe { GetLastError() });
-            // WinHTTP never took ownership of `ctx_ptr`.
             unsafe { drop(Arc::from_raw(ctx_ptr as *const RequestState)) };
-            state.finish(Err(err));
+            state.finish_with(HopEvent::Failed(err));
             return;
         }
 
@@ -859,18 +1034,73 @@ impl AsyncHttpClient for WinHttpClient {
                 .schedule_deadline(id, initial_deadline_ns, Arc::downgrade(&state));
         }
 
-        let (opt_ptr, opt_len) = if state.body.is_empty() {
-            (ptr::null(), 0u32)
+        let opt_ptr = if opt_len == 0 {
+            ptr::null()
         } else {
-            (state.body.as_ptr().cast(), body_len)
+            state.inline_body.as_ptr().cast()
         };
         let sent = unsafe {
-            WinHttpSendRequest(h_req, ptr::null(), 0, opt_ptr, opt_len, opt_len, ctx_ptr)
+            WinHttpSendRequest(h_req, ptr::null(), 0, opt_ptr, opt_len, total_len, ctx_ptr)
         };
         if sent == 0 {
             let err = unsafe { GetLastError() };
-            state.finish(Err(winhttp_error(err)));
+            state.finish_with(HopEvent::Failed(winhttp_error(err)));
         }
+    }
+
+    fn read_next(&self, id: u64) {
+        let req = self
+            .pool
+            .active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .by_id
+            .get(&id)
+            .cloned();
+        let Some(req) = req else {
+            return;
+        };
+        {
+            let mut io = req.io.lock().unwrap_or_else(|e| e.into_inner());
+            if let DestIo::Stream { credits, .. } = &mut io.dest {
+                *credits = credits.saturating_add(1);
+            }
+        }
+        req.resume_idle();
+        req.pump_read();
+    }
+
+    fn push_body(&self, id: u64, bytes: Vec<u8>, eof: bool) {
+        let req = self
+            .pool
+            .active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .by_id
+            .get(&id)
+            .cloned();
+        let Some(req) = req else {
+            return;
+        };
+        {
+            let mut io = req.io.lock().unwrap_or_else(|e| e.into_inner());
+            if let UploadIo::Stream {
+                pending,
+                eof: stream_eof,
+                wanted,
+                ..
+            } = &mut io.upload
+            {
+                if !bytes.is_empty() {
+                    pending.push_back(bytes);
+                }
+                if eof {
+                    *stream_eof = true;
+                }
+                *wanted = false;
+            }
+        }
+        req.pump_write();
     }
 
     fn cancel(&self, id: u64) {
@@ -884,7 +1114,14 @@ impl AsyncHttpClient for WinHttpClient {
         if let Some(req) = req {
             req.deadline_ns.store(0, Ordering::Release);
             req.cancelled.store(true, Ordering::Release);
-            let _ = req.done.lock().unwrap_or_else(|e| e.into_inner()).take();
+            req.finished.store(true, Ordering::Release);
+            let _ = req.on_event.lock().unwrap_or_else(|e| e.into_inner()).take();
+            {
+                let mut io = req.io.lock().unwrap_or_else(|e| e.into_inner());
+                if let DestIo::File { staging, .. } = &mut io.dest {
+                    *staging = None;
+                }
+            }
             req.close_handle();
         }
     }
@@ -900,7 +1137,8 @@ impl Drop for WinHttpClient {
         for (_, req) in pending {
             req.deadline_ns.store(0, Ordering::Release);
             req.cancelled.store(true, Ordering::Release);
-            let _ = req.done.lock().unwrap_or_else(|e| e.into_inner()).take();
+            req.finished.store(true, Ordering::Release);
+            let _ = req.on_event.lock().unwrap_or_else(|e| e.into_inner()).take();
             req.close_handle();
         }
         {
@@ -937,11 +1175,9 @@ unsafe extern "system" fn status_callback(
         return;
     }
     if status == WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING {
-        // Guaranteed final callback for `h_internet`; ensure any non-cancelled caller receives an
-        // error before releasing WinHTTP's `Arc<RequestState>`.
         let state = unsafe { Arc::from_raw(dw_context as *const RequestState) };
-        if !state.cancelled.load(Ordering::Acquire) {
-            state.finish(Err(map_error(&state, 0)));
+        if !state.cancelled.load(Ordering::Acquire) && !state.finished.load(Ordering::Acquire) {
+            state.finish_with(HopEvent::Failed(map_error(&state, 0)));
         }
         drop(state);
         return;
@@ -953,14 +1189,18 @@ unsafe extern "system" fn status_callback(
         | WINHTTP_CALLBACK_STATUS_CONNECTED_TO_SERVER => {
             if state.writes && state.sent_once.load(Ordering::Acquire) {
                 state.retried_write.store(true, Ordering::Release);
-                state.finish(Err("Connection terminated unexpectedly".into()));
+                state.finish_with(HopEvent::Failed(
+                    "Connection terminated unexpectedly".into(),
+                ));
             }
         }
         WINHTTP_CALLBACK_STATUS_SENDING_REQUEST => {
             state.touch_idle();
-            if state.writes && state.send_complete.load(Ordering::Acquire) {
+            if state.writes && state.body_done.load(Ordering::Acquire) {
                 state.retried_write.store(true, Ordering::Release);
-                state.finish(Err("Connection terminated unexpectedly".into()));
+                state.finish_with(HopEvent::Failed(
+                    "Connection terminated unexpectedly".into(),
+                ));
                 return;
             }
             if state.writes {
@@ -971,7 +1211,7 @@ unsafe extern "system" fn status_callback(
                     if let Err(why) = root.verify_request_cert(h_internet, &state.host_wide) {
                         *state.cert_error.lock().unwrap_or_else(|e| e.into_inner()) =
                             Some(why.clone());
-                        state.finish(Err(why));
+                        state.finish_with(HopEvent::Failed(why));
                     }
                 }
             }
@@ -987,15 +1227,27 @@ unsafe extern "system" fn status_callback(
         }
         WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE => {
             state.touch_idle();
-            state.send_complete.store(true, Ordering::Release);
-            if state.cancelled.load(Ordering::Acquire) || state.timed_out.load(Ordering::Acquire) {
-                return;
+            {
+                let mut io = state.io.lock().unwrap_or_else(|e| e.into_inner());
+                io.send_ready = true;
             }
-            let ok = unsafe { WinHttpReceiveResponse(h_internet, ptr::null_mut()) };
-            if ok == 0 {
-                let err = unsafe { GetLastError() };
-                state.finish(Err(map_error(state, err)));
+            state.pump_write();
+        }
+        WINHTTP_CALLBACK_STATUS_WRITE_COMPLETE => {
+            state.touch_idle();
+            {
+                let mut io = state.io.lock().unwrap_or_else(|e| e.into_inner());
+                match &mut io.upload {
+                    UploadIo::File {
+                        write_in_flight, ..
+                    }
+                    | UploadIo::Stream {
+                        write_in_flight, ..
+                    } => *write_in_flight = false,
+                    UploadIo::None => {}
+                }
             }
+            state.pump_write();
         }
         WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE => {
             state.touch_idle();
@@ -1005,31 +1257,58 @@ unsafe extern "system" fn status_callback(
             let status_code = match query_status_code(h_internet) {
                 Ok(code) => code,
                 Err(why) => {
-                    state.finish(Err(why));
+                    state.finish_with(HopEvent::Failed(why));
                     return;
                 }
             };
             let headers = match query_raw_headers(h_internet) {
                 Ok(h) => h,
                 Err(why) => {
-                    state.finish(Err(why));
+                    state.finish_with(HopEvent::Failed(why));
                     return;
                 }
             };
+            let expected = (!state.head)
+                .then(|| declared_length(status_code, &headers))
+                .flatten();
+            let mut skip_file = false;
+            let mut file_err: Option<String> = None;
             {
-                // SAFETY: Exclusive sequential access for this request handle.
-                let reply = unsafe { &mut *state.reply.get() };
-                reply.status = status_code;
-                reply.expected = (!state.head)
-                    .then(|| declared_length(status_code, &headers))
-                    .flatten();
-                reply.headers = headers;
+                let mut io = state.io.lock().unwrap_or_else(|e| e.into_inner());
+                io.expected = expected;
+                io.headers_ready = true;
+                if let DestIo::File { path, staging } = &mut io.dest {
+                    if !(200..300).contains(&status_code) {
+                        skip_file = true;
+                    } else if state.head || expected == Some(0) {
+                        match write_empty_file(path, state.id) {
+                            Ok(_) => skip_file = true,
+                            Err(why) => file_err = Some(why),
+                        }
+                    } else {
+                        match StagingFile::create(path, state.id) {
+                            Ok(sf) => *staging = Some(sf),
+                            Err(why) => file_err = Some(why),
+                        }
+                    }
+                }
             }
-            let ok = unsafe { WinHttpQueryDataAvailable(h_internet, ptr::null_mut()) };
-            if ok == 0 {
-                let err = unsafe { GetLastError() };
-                state.finish(Err(map_error(state, err)));
+            state.emit(HopEvent::Head {
+                status: status_code,
+                headers,
+            });
+            if state.cancelled.load(Ordering::Acquire) || state.finished.load(Ordering::Acquire) {
+                return;
             }
+            if let Some(why) = file_err {
+                state.finish_with(HopEvent::Failed(why));
+                return;
+            }
+            if skip_file {
+                state.finish_with(HopEvent::FileDone { bytes_written: 0 });
+                return;
+            }
+            state.pump_read();
         }
         WINHTTP_CALLBACK_STATUS_DATA_AVAILABLE => {
             state.touch_idle();
@@ -1037,26 +1316,29 @@ unsafe extern "system" fn status_callback(
                 return;
             }
             let avail = if !status_info.is_null() {
-                unsafe { *status_info.cast::<u32>() as usize }
+                unsafe { *(status_info.cast::<u32>()) }
             } else {
                 0
             };
             if avail == 0 {
-                state.finish(state.received());
+                state.finish_eof();
                 return;
             }
-            let (buf_ptr, to_read) = {
-                let buf = unsafe { &mut *state.reply.get() };
-                let want = avail.min(LARGE_READ_CHUNK_BYTES);
-                if buf.chunk.len() < want {
-                    buf.chunk.resize(want, 0);
+            let want = (avail as usize).min(STREAM_READ_BYTES);
+            let buf_ptr = {
+                let mut io = state.io.lock().unwrap_or_else(|e| e.into_inner());
+                if io.read_buf.len() < want {
+                    io.read_buf.resize(want.max(READ_CHUNK_BYTES), 0);
                 }
-                (buf.chunk.as_mut_ptr().cast(), want as u32)
+                io.read_buf.as_mut_ptr()
             };
-            let ok = unsafe { WinHttpReadData(h_internet, buf_ptr, to_read, ptr::null_mut()) };
+            let Some(h_req) = state.current_handle() else {
+                return;
+            };
+            let ok = unsafe { WinHttpReadData(h_req, buf_ptr.cast(), want as u32, ptr::null_mut()) };
             if ok == 0 {
                 let err = unsafe { GetLastError() };
-                state.finish(Err(map_error(state, err)));
+                state.finish_with(HopEvent::Failed(map_error(state, err)));
             }
         }
         WINHTTP_CALLBACK_STATUS_READ_COMPLETE => {
@@ -1066,17 +1348,85 @@ unsafe extern "system" fn status_callback(
             }
             let read = status_info_len as usize;
             if read == 0 {
-                state.finish(state.received());
+                state.finish_eof();
                 return;
             }
+
+            let mut chunk_to_emit: Option<Vec<u8>> = None;
+            let mut pause_idle = false;
+            let mut write_err: Option<String> = None;
+            let mut keep_reading = false;
             {
-                let buf = unsafe { &mut *state.reply.get() };
-                buf.body.extend_from_slice(&buf.chunk[..read]);
+                let mut io_guard = state.io.lock().unwrap_or_else(|e| e.into_inner());
+                let io = &mut *io_guard;
+                io.read_in_flight = false;
+                io.received_bytes = io.received_bytes.saturating_add(read as u64);
+                let grow = read == io.read_buf.len() && io.read_buf.len() < STREAM_READ_BYTES;
+                let expected = io.expected;
+                let received = io.received_bytes;
+                let read_slice = &io.read_buf[..read];
+                let slice_copy = match &mut io.dest {
+                    DestIo::File { staging, .. } => {
+                        if let Some(sf) = staging.as_mut() {
+                            if let Err(why) = sf.write_chunk(read_slice) {
+                                write_err = Some(why);
+                            } else {
+                                keep_reading = true;
+                            }
+                        }
+                        None
+                    }
+                    DestIo::Stream { .. } => Some(read_slice.to_vec()),
+                };
+                if let Some(mut bytes) = slice_copy {
+                    if let DestIo::Stream {
+                        credits,
+                        pending_eof_chunk,
+                    } = &mut io.dest
+                    {
+                        if let Some(mut prev) = pending_eof_chunk.take() {
+                            prev.extend_from_slice(&bytes);
+                            bytes = prev;
+                        }
+                        if expected == Some(received) {
+                            *pending_eof_chunk = Some(bytes);
+                            keep_reading = true;
+                        } else {
+                            *credits = credits.saturating_sub(1);
+                            pause_idle = *credits == 0;
+                            chunk_to_emit = Some(bytes);
+                        }
+                    }
+                }
+                if grow {
+                    let next = (io.read_buf.len() * 4).min(STREAM_READ_BYTES);
+                    io.read_buf.resize(next, 0);
+                }
             }
-            let ok = unsafe { WinHttpQueryDataAvailable(h_internet, ptr::null_mut()) };
-            if ok == 0 {
-                let err = unsafe { GetLastError() };
-                state.finish(Err(map_error(state, err)));
+
+            if let Some(why) = write_err {
+                state.finish_with(HopEvent::Failed(why));
+                return;
+            }
+            if let Some(bytes) = chunk_to_emit {
+                if pause_idle {
+                    state.pause_idle();
+                }
+                state.emit(HopEvent::Chunk { bytes, done: false });
+                if state.cancelled.load(Ordering::Acquire) || state.finished.load(Ordering::Acquire)
+                {
+                    return;
+                }
+                let has_credits = {
+                    let io = state.io.lock().unwrap_or_else(|e| e.into_inner());
+                    matches!(io.dest, DestIo::Stream { credits, .. } if credits > 0)
+                };
+                if has_credits {
+                    keep_reading = true;
+                }
+            }
+            if keep_reading {
+                state.pump_read();
             }
         }
         WINHTTP_CALLBACK_STATUS_REQUEST_ERROR => {
@@ -1085,7 +1435,7 @@ unsafe extern "system" fn status_callback(
             } else {
                 0
             };
-            state.finish(Err(map_error(state, err)));
+            state.finish_with(HopEvent::Failed(map_error(state, err)));
         }
         _ => {}
     }
@@ -1107,119 +1457,4 @@ fn map_error(state: &RequestState, code: u32) -> String {
         return "Connection terminated unexpectedly".into();
     }
     winhttp_error(code)
-}
-
-fn winhttp_error(code: u32) -> String {
-    match code {
-        ERROR_WINHTTP_TIMEOUT => "The request timed out.".into(),
-        ERROR_WINHTTP_OPERATION_CANCELLED => "The request was cancelled.".into(),
-        0 => "HTTP request failed".into(),
-        other => format!(
-            "WinHTTP error {other}: {}",
-            io::Error::from_raw_os_error(other as i32)
-        ),
-    }
-}
-
-fn query_status_code(h_req: Hinternet) -> Result<u16, String> {
-    let mut code: u32 = 0;
-    let mut size = std::mem::size_of::<u32>() as u32;
-    let ok = unsafe {
-        WinHttpQueryHeaders(
-            h_req,
-            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-            ptr::null(),
-            (&raw mut code).cast(),
-            &mut size,
-            ptr::null_mut(),
-        )
-    };
-    if ok == 0 {
-        return Err(winhttp_error(unsafe { GetLastError() }));
-    }
-    Ok(code as u16)
-}
-
-fn query_raw_headers(h_req: Hinternet) -> Result<Vec<(String, String)>, String> {
-    let mut byte_len: u32 = 0;
-    let _ = unsafe {
-        WinHttpQueryHeaders(
-            h_req,
-            WINHTTP_QUERY_RAW_HEADERS_CRLF,
-            ptr::null(),
-            ptr::null_mut(),
-            &mut byte_len,
-            ptr::null_mut(),
-        )
-    };
-    let err = unsafe { GetLastError() };
-    if err != ERROR_INSUFFICIENT_BUFFER || byte_len == 0 {
-        return if err == 0 {
-            Ok(Vec::new())
-        } else {
-            Err(winhttp_error(err))
-        };
-    }
-    let mut wide = vec![0u16; (byte_len as usize).div_ceil(2)];
-    let ok = unsafe {
-        WinHttpQueryHeaders(
-            h_req,
-            WINHTTP_QUERY_RAW_HEADERS_CRLF,
-            ptr::null(),
-            wide.as_mut_ptr().cast(),
-            &mut byte_len,
-            ptr::null_mut(),
-        )
-    };
-    if ok == 0 {
-        return Err(winhttp_error(unsafe { GetLastError() }));
-    }
-    let len_u16 = (byte_len as usize) / 2;
-    let text = String::from_utf16_lossy(&wide[..len_u16.min(wide.len())]);
-    let mut headers = Vec::new();
-    for (idx, line) in text.split("\r\n").enumerate() {
-        // First line is the HTTP status line (`HTTP/1.1 200 OK`).
-        if idx == 0 || line.is_empty() {
-            continue;
-        }
-        if let Some((name, value)) = line.split_once(':') {
-            headers.push((name.trim().to_owned(), value.trim().to_owned()));
-        }
-    }
-    Ok(headers)
-}
-
-/// The length that the body must have. A decompressed body has another length than declared.
-fn declared_length(status: u16, headers: &[(String, String)]) -> Option<u64> {
-    let value = |name: &str| {
-        let mut found = headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case(name));
-        found.next().map(|(_, v)| v.as_str())
-    };
-    if status == 204 || status == 304 || value("transfer-encoding").is_some() {
-        return None;
-    }
-    match value("content-encoding") {
-        Some(coding) if !coding.eq_ignore_ascii_case("identity") => None,
-        _ => value("content-length")?.parse().ok(),
-    }
-}
-
-fn request_target(url: &str) -> String {
-    let after_scheme = url.split_once("://").map_or(url, |(_, rest)| rest);
-    let no_frag = after_scheme.split('#').next().unwrap_or(after_scheme);
-    match no_frag.find(['/', '?']) {
-        Some(pos) => {
-            let tail = &no_frag[pos..];
-            if tail.starts_with('?') {
-                format!("/{tail}")
-            } else {
-                tail.to_owned()
-            }
-        }
-        None => "/".to_owned(),
-    }
-}
-
-fn to_wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain([0]).collect()
 }

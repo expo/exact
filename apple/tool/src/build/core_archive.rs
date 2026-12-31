@@ -172,6 +172,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
         (plan.app_services.secrets, "exact_app_library_secrets"),
         (plan.app_services.files, "exact_app_files"),
         (plan.app_services.background, "exact_app_background"),
+        (plan.app_services.sockets, "exact_app_sockets"),
         (plan.module_emissions, "exact_module_emissions"),
         (plan.uikit.push_wakes, "exact_push_wakes"),
         (plan.app_upload, "exact_app_upload"),
