@@ -536,7 +536,7 @@ struct Region {
     /// The subject is a row that is already drawn.
     reader: bool,
     joined: bool,
-    inputs: Option<std::rc::Rc<str>>,
+    inputs: Option<crate::viewport_list::Inputs>,
 }
 
 enum Entered {
@@ -709,7 +709,7 @@ fn enter_arm(
     }
     let mut inner = scope.clone().in_arm(plan, arm);
     if scope.flat && !plan.facts.development && scope.uses_route_frames(plan) {
-        inner.enclosing_list = region.inputs.clone();
+        inner.enclosing_list = region.inputs.as_ref().map(|inputs| inputs.list.clone());
         // The list has already compared these inputs. Rows add their
         // own item, except when they omit part of the outer frame.
         let row = RegionsId(region.id as u32);
@@ -717,7 +717,7 @@ fn enter_arm(
             && !(scope.instances && unused_tab(plan, scope, row))
             && group_inputs(plan, scope, row).is_none()
         {
-            inner.enclosing_kept = region.inputs.clone();
+            inner.enclosing_kept = region.inputs.as_ref().map(|inputs| inputs.rows.clone());
         }
     }
     let body = census.preemitted_arms.remove(&arm);
