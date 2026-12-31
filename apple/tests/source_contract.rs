@@ -511,13 +511,13 @@ fn retired_swift_seeds_have_full_out_of_band_parity() {
 #[test]
 fn origin_startup_declares_main_actor_isolation() {
     let owner = include_str!("../swift/OriginStartup.swift");
-    let declaration = "@MainActor\nfinal class OriginStartup";
+    let declaration = "@MainActor\nclass OriginStartup";
     let isolated = |source: &str| source.contains(declaration);
     assert!(
         isolated(owner),
         "the start owner must explicitly declare main-actor isolation"
     );
-    let seed = owner.replacen(declaration, "final class OriginStartup", 1);
+    let seed = owner.replacen(declaration, "class OriginStartup", 1);
     assert!(!isolated(&seed));
 }
 

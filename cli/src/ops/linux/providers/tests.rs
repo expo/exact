@@ -322,6 +322,57 @@ component App:
 }
 
 #[test]
+fn only_an_app_with_a_time_links_the_schedule() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let fixture = contract::root::checkout().join("modules/packages/notifications/tests/status");
+    fs::copy(fixture.join("app.json"), root.join("app.json")).unwrap();
+    let guide = include_str!("../../../../../docs/site/pages/platforms/linux.md");
+    let section = guide.split("## Show a reminder").nth(1).unwrap();
+    let example = section.split("```contract\n").nth(1).unwrap();
+    let example = example.split("```").next().unwrap();
+    let posts = |options: &str| {
+        format!(
+            r#"use scheduleLocal from "@exact/notifications"
+component App:
+  action remind:
+    scheduleLocal(id="42", title="Cards ready"{options})
+  view:
+    button "Remind" press=remind
+"#
+        )
+    };
+    let daily = posts(", daily=\"08:30\"");
+    let once = posts(", at=1");
+    for (source, timed) in [
+        (&*posts(""), false),
+        (&daily, true),
+        (&once, true),
+        (example, true),
+    ] {
+        fs::write(root.join("app.contract"), source).unwrap();
+        let (app, plan, _) = linux::compile(root, false, None).unwrap();
+        linux::tests::open(&app, &plan, root).unwrap();
+        let (mut sources, _) = Sources::verified(root, &plan, &app).unwrap();
+        sources.main(b"");
+        let main = String::from_utf8_lossy(&sources.stage.files["src/main.rs"]);
+        let clock = "exact_linux::providers::schedule::LocalTime";
+        let times = format!("reminders.with_times((), {clock}),");
+        assert_eq!(main.contains(&times), timed, "{main}");
+        assert_eq!(main.contains("schedule"), timed, "{main}");
+        if timed {
+            // The schedule is part of the release too.
+            let host = root.join("linux-sdk/host/linux");
+            let part = host.join("src/providers/schedule.rs");
+            fs::create_dir_all(part.parent().unwrap()).unwrap();
+            fs::write(host.join("src/providers/notifications.rs"), "").unwrap();
+            let missing = sources.bind_standard(&host).unwrap_err();
+            assert!(missing.contains(part.to_str().unwrap()), "{missing}");
+        }
+    }
+}
+
+#[test]
 fn a_refusal_names_the_package_of_an_app_that_only_asks() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

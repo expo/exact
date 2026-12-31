@@ -114,6 +114,13 @@ const TAKES_BYTES: bool = cfg!(feature = "clipboard-image");
 pub trait Service: Send {
     fn invoke(&mut self, context: &Context, operation: &str, args: &Fields)
         -> Result<Json, String>;
+
+    /// Do what is due without a call, and say how long to wait before the next time. This runs at
+    /// the start of an app whose reminders have times, and after each of its calls.
+    #[cfg(feature = "reminders")]
+    fn tick(&mut self, _: &Context) -> Option<std::time::Duration> {
+        None
+    }
 }
 
 pub struct Package {
@@ -162,6 +169,8 @@ mod portal_tests;
 pub(crate) mod reminders;
 #[cfg(feature = "reminder-clicks")]
 pub use reminders::Opener;
+#[cfg(feature = "reminders")]
+pub mod schedule;
 #[cfg(feature = "script-worker")]
 mod script;
 mod stream;
@@ -401,6 +410,9 @@ struct Worker {
     open: Option<Box<dyn FnOnce() -> Box<dyn Service> + Send>>,
     tx: Option<mpsc::Sender<Job>>,
     retired: Arc<AtomicBool>,
+    /// For what the service does without a call.
+    #[cfg(feature = "reminders")]
+    standing: Option<Context>,
 }
 
 impl Worker {
@@ -422,12 +434,22 @@ impl Worker {
         if let Some(open) = self.open.take() {
             let (tx, rx) = mpsc::channel::<Job>();
             let retired = self.retired.clone();
+            #[cfg(feature = "reminders")]
+            let standing = self.standing.take();
             thread::Builder::new()
                 .name("module".into())
                 .spawn(move || {
                     let mut factory = Some(open);
                     let mut service = None;
-                    for mut job in rx {
+                    loop {
+                        #[cfg(feature = "reminders")]
+                        let next = reminders::next(&rx, standing.as_ref(), &retired, |context| {
+                            let open = || factory.take().unwrap()();
+                            service.get_or_insert_with(open).tick(context)
+                        });
+                        #[cfg(not(feature = "reminders"))]
+                        let next = rx.recv().ok();
+                        let Some(mut job) = next else { break };
                         // Calls to one package run in order. The preceding reply or
                         // cancellation grants the next queued request its lease.
                         let leased = !job.queued
@@ -794,6 +816,8 @@ impl Services {
                     open: Some(open),
                     tx: None,
                     retired: Arc::default(),
+                    #[cfg(feature = "reminders")]
+                    standing: None,
                 },
             );
             schemas.push(schema);
@@ -936,7 +960,7 @@ impl Gate {
             job.context.clicks = self.reminders.as_ref().is_some_and(|d| d.clicks);
             #[cfg(feature = "reminder-clicks")]
             {
-                job.context.opener = Some(Opener(Arc::downgrade(answer.mailbox())));
+                job.context.opener = Some(Opener::to(answer.mailbox()));
             }
         }
         job.context.output = line.clone().map(|line| {
@@ -1107,6 +1131,14 @@ impl Calls for Services {
             return;
         }
         self.gate.dispatch(package, job);
+    }
+
+    #[cfg(feature = "reminders")]
+    fn begin(&mut self, #[cfg(feature = "reminder-clicks")] opener: Opener) {
+        self.gate.begin(
+            #[cfg(feature = "reminder-clicks")]
+            opener,
+        );
     }
 
     #[cfg(feature = "reminders")]

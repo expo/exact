@@ -1,5 +1,6 @@
 //! The Linux update runner and publisher share the installed profile (LLP 1231.000 D30).
 use super::*;
+use crate::format::validate_update;
 use exact_delivery::{encode_hex, host::BUNDLE_JSON_LIMIT, Blob, DeliveryBootstrap, Schema};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Seek, SeekFrom};
@@ -103,7 +104,11 @@ pub fn installed_profile(boot: &DeliveryBootstrap, embedded: Blob) -> Result<Pro
 
 pub fn decode(bytes: &[u8], provider: Provider, domain: &str) -> Result<(App, Plan), String> {
     let (app, plan) = match provider {
-        Provider::Plain => decode_desktop::<false, false>(bytes)?,
+        Provider::Plain => {
+            let (header, plan) = unpack_plan(bytes)?;
+            (validate_update::<false, false>(header, &plan)?, plan)
+        }
+        Provider::Facts => decode_status(bytes, provider, validate_update::<false, true>)?,
         #[cfg(feature = "signed-live")]
         Provider::Live => decode_live(bytes)?,
         #[cfg(feature = "app-code")]
