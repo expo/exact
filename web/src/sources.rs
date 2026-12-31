@@ -929,9 +929,12 @@ fn first_values(plan: &Plan) -> Checked<String> {
     Ok(first)
 }
 
-/// Whether this tab drops its answers in the turn of its own `reset`.
+/// Whether this tab drops its answers in the turn of its own `reset`, or a field that takes the
+/// `reset` back has to restore those that the fence dropped.
 pub(crate) fn resets_rows(plan: &Plan) -> Checked<bool> {
-    Ok(crate::app_data::client::resets(plan) && !first_values(plan)?.is_empty())
+    let fenced = |&id: &u32| plan.str(plan.resources[id as usize].source) != "exactAccount";
+    let restores = plan.facts.blur_redirects() && guard_sources(plan).iter().any(fenced);
+    Ok(crate::app_data::client::resets(plan) && (restores || !first_values(plan)?.is_empty()))
 }
 
 /// Whether a `reset` ends answers or the client of `app.ts`, so the page tells one apart from
@@ -980,7 +983,7 @@ fn hear_resets(plan: &Plan, mut runtime: String) -> Checked<String> {
     }
     let first = first_values(plan)?;
     let hears = plan.facts.route_options.fresh.is_some();
-    if !first.is_empty() && (hears || resets_rows(plan)?) {
+    if resets_rows(plan)? || hears && !first.is_empty() {
         let source = include_str!("drop-rows.js").replace("/*first*/", &first);
         let source = source.replace("/*gates*/", gate_call(&runtime));
         code += &select_template(&source, "drops", drops_answers(plan));

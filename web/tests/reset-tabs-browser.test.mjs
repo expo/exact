@@ -167,6 +167,29 @@ component App:
       text \`\${me.name}|\${own.join("")}|\${plain.join("")}|\${each.map(rows => rows.join("")).join(",")}|\${paged.map(rows => rows.join("")).join("")}\` testId="all"
       text \`\${current(own)} \${pending(own)} \${current(plain)} \${pending(plain)}\` testId="flags"
 `;
+// Only the guard reads an answer.
+const onlyGuard=`type Me = { name: string }
+routes nav:
+  tab home "/"
+  tab login "/login"
+    when me.name != "" else redirect home
+source getMe() -> Me:
+  origin serving
+  url "/session?me=1"
+component App:
+  state saved = nav
+  resource me = getMe() as shape Me else empty()
+  action switch:
+    saved = nav
+    nav = reset(nav, "/")
+  action cancel:
+    nav = saved
+  view:
+    column:
+      button "Switch" press=switch
+      input blur=cancel aria-label="Draft"
+      text me.name testId="all"
+`;
 const servers={},answers={'Bearer ann':['Oak']};
 let root,browser,person,held,late;
 beforeAll(async()=>{
@@ -176,6 +199,7 @@ beforeAll(async()=>{
   servers.session=publish('session',session);
   servers.own=publish('own',own(''));
   servers.ownGuarded=publish('ownGuarded',own('\n    when me.name != "" else redirect home'));
+  servers.onlyGuard=publish('onlyGuard',onlyGuard);
   servers.keyed=publish('keyed',gated(true));
   servers.paged=publish('paged',gated(false));
   servers.launched=publish('launched',launched);
@@ -512,3 +536,24 @@ for(const name of ['own','ownGuarded']){
     }
   },30000);
 }
+
+test('a field that takes the reset back keeps the answer of a guard that is the only reader',async()=>{
+  const context=await browser.newContext();
+  person='Oak';
+  try{
+    const page=await context.newPage();
+    await visit(page,servers.onlyGuard);
+    await shows(page,'all','Oak');
+    await page.getByLabel('Draft').focus();
+    late=Promise.withResolvers();
+    const seen=await page.getByRole('button',{name:'Switch'}).evaluate(button=>{
+      button.click();
+      return document.querySelector('[data-testid="all"]').textContent;
+    });
+    expect(seen).toBe('Oak');
+  }finally{
+    late?.resolve();
+    late=undefined;
+    await context.close();
+  }
+},30000);
