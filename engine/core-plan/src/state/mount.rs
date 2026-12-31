@@ -343,10 +343,11 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         ..State::default()
     };
     #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
-    if let Some(columns) = links
-        .selected_columns::<SELECT>()
-        .filter(|c| c.projects_visibility())
-    {
+    if let Some(columns) = links.selected_columns::<SELECT>().filter(|c| {
+        c.projects_visibility()
+            || c.visibility()
+                && links.admission_host().presenter() == crate::AdmissionHost::AndroidCanvas
+    }) {
         if crate::visibility::selected(used) && crate::visibility::timed(p) {
             let times =
                 state.live_times.take().map(|t| *t).unwrap_or_else(|| {

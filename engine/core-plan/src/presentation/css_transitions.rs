@@ -99,6 +99,14 @@ fn is_svg_transition(property: TransitionProperty) -> bool {
 }
 
 pub fn css_declaration(_: &Plan, _: &BindingsRow, value: &Value) -> Option<Declaration> {
+    declaration(value, false)
+}
+
+pub fn canvas_transition(value: &Value) -> Option<Declaration> {
+    declaration(value, true)
+}
+
+fn declaration(value: &Value, canvas: bool) -> Option<Declaration> {
     let list = transitions(transition_text(value)?)?;
     // A final immediate change cancels earlier visibility timings. Every easing
     // must still be supported before the canvas can play the list.
@@ -112,6 +120,27 @@ pub fn css_declaration(_: &Plan, _: &BindingsRow, value: &Value) -> Option<Decla
             continue;
         }
         let timing = Presentation::timing(&row)?;
+        if canvas && row.property == TransitionProperty::All {
+            // A transform list has a separate player. Admission checks it separately.
+            for property in [
+                Property::Scale,
+                Property::Opacity,
+                Property::Translate,
+                Property::Rotate,
+            ] {
+                timings.insert(
+                    box_transition(TransitionProperty::Property(property))?,
+                    timing,
+                );
+            }
+            if !immediate {
+                if !cfg!(exact_visibility_motion) || timing.curve > 4 {
+                    return None;
+                }
+                timings.insert(VISIBILITY, timing);
+            }
+            continue;
+        }
         if immediate && row.property == TransitionProperty::Property(Property::Visibility) {
             continue;
         }

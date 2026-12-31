@@ -374,22 +374,18 @@ fn android_visibility_uses_the_last_matching_time() {
   view:
     column visibility=(open ? "visible" : "hidden") translate=(open ? "0 0" : "100px 0") transition="translate 600ms, {tail}"
 "#)).unwrap();
-        if immediate {
-            crate::emit_android(&plan).unwrap();
-        } else {
-            let refusal = crate::android_presenter_refusals(&plan)
-                .find(|r| r.key == "host.android.transition.visibility")
-                .unwrap();
-            assert!(
-                !refusal.repair.starts_with("Replace `all`"),
-                "{}",
-                refusal.repair
-            );
-            assert!(refusal.repair.contains("after"), "{}", refusal.repair);
-            if tail == "all 600ms" {
-                assert!(refusal.repair.contains("`all`"), "{}", refusal.repair);
-            }
-        }
+        let links = crate::emit_android(&plan).unwrap();
+        assert_eq!(super::answer(&plan, "--has-clock"), Some(true));
+        assert_eq!(
+            links.contains(exact_plan::code_links::LIVE_TIME),
+            !immediate,
+            "{tail}"
+        );
+        assert_eq!(
+            links.contains(exact_plan::code_links::VISIBILITY_MOTION),
+            !immediate,
+            "{tail}"
+        );
     }
 }
 
