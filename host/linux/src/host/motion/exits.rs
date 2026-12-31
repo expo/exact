@@ -408,11 +408,12 @@ component App:
         motion.follow(&host, (1., 1.)).unwrap();
         for _ in 0..2 {
             host.press(host.find("toggle").unwrap()).unwrap();
+            host.frame().unwrap();
         }
         for more in [0., 0.25, 0.5] {
             motion.advance(500. + more * 1000.).unwrap();
             motion.follow(&host, (1., 1.)).unwrap();
-            assert!(motion.leaving().is_empty());
+            assert!(motion.leaving().is_empty(), "{:?}", host.find("box"));
             let shown = motion.effect(host.find("box").unwrap()).opacity;
             let expected = f64::min(start + more, 1.) as f32;
             assert!((shown.unwrap_or(1.) - expected).abs() < 0.01, "{shown:?}");
