@@ -1478,9 +1478,9 @@ component App:
         refused
             .iter()
             .any(|r| r.key.as_deref() == Some("value.style.animation")
-                && r.guidance
-                    .as_deref()
-                    .is_some_and(|g| g.contains("Remove") && g.contains("visibility"))),
+                && r.guidance.as_deref().is_some_and(|g| g.contains("Remove")
+                    && g.contains("visibility")
+                    && g.contains("easing"))),
         "{refused:?}"
     );
 }

@@ -13,6 +13,8 @@ use exact_plan::{NodesId, Plan};
 struct Panel {
     #[cfg(exact_visibility_keyframes)]
     mount: Option<f64>,
+    #[cfg(exact_visibility_keyframes)]
+    projected: Option<bool>,
     choice: Option<u32>,
     target: Option<bool>,
     due: Option<f64>,
@@ -174,11 +176,16 @@ impl Panels {
                 if let Some(at) = due {
                     self.pending.insert((at.to_bits(), id), ());
                 }
-                let text = show
-                    .or(panel.target)
-                    .map(|v| Operand::Text(if v { "visible" } else { "hidden" }));
-                turn.set_column(columns.store, id, VISIBILITY_COLUMN, Kind::Str, text)?;
-                mutated = true;
+                let projected = show.or(panel.target);
+                // A binding write already staged this turn takes precedence over
+                // the previous column when deciding whether to write again.
+                if values.get(&id).copied().or(panel.projected) != projected {
+                    let text =
+                        projected.map(|v| Operand::Text(if v { "visible" } else { "hidden" }));
+                    turn.set_column(columns.store, id, VISIBILITY_COLUMN, Kind::Str, text)?;
+                    mutated = true;
+                }
+                panel.projected = projected;
                 self.active.insert(id, panel);
                 continue;
             }
@@ -248,9 +255,18 @@ fn sample(
     let iteration = if done {
         a.iterations - 1.
     } else {
-        ((now - start) / duration)
+        let index = ((now - start) / duration)
             .floor()
-            .clamp(0., a.iterations - 1.)
+            .clamp(0., a.iterations - 1.);
+        // Subtracting a fractional mount can round across a boundary.
+        // Compare against the same absolute times used to schedule wakes.
+        if index + 1. < a.iterations && now >= start + duration * (index + 1.) {
+            index + 1.
+        } else if index > 0. && now < start + duration * index {
+            index - 1.
+        } else {
+            index
+        }
     };
     let odd = iteration % 2. == 1.;
     let reverse = match a.direction {
