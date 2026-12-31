@@ -190,8 +190,13 @@ impl Http for Reads {
 }
 
 /// A session whose plan declares no reads keeps no workers.
-#[cfg(feature = "web-reads")]
+#[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "account")))]
 impl Http for Option<Reads> {
+    #[cfg(all(target_os = "linux", feature = "reads"))]
+    fn image(&self, url: String, answer: Box<dyn FnOnce(Option<Vec<u8>>) + Send>) -> bool {
+        self.as_ref().is_some_and(|reads| reads.image(url, answer))
+    }
+
     fn pictures(&self) -> Option<&Arc<SourcePictures>> {
         self.as_ref()?.pictures()
     }

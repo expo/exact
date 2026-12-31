@@ -468,10 +468,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
         if app.id == "local.exact.app" {
             return Err("Set a unique app.id in app.json for pictureCache.".into());
         }
-        cache.check(p)?;
-        if !presenter.requests() {
-            return Err(presenter::PICTURES_REFUSAL.into());
-        }
+        app.keeps(cache, p, presenter)?;
     }
     if exact_core_plan::native_tables::root_before_unload(p).map_err(|e| format!("Linux {e}"))? {
         let ordinary = presenter.before_unload();
@@ -632,7 +629,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     let linked = presenter == Provider::Providers;
     #[cfg(not(feature = "providers"))]
     let linked = false;
-    let shows_remote = linked || presenter.query_window();
+    let shows_remote = linked || presenter.query_window() || presenter.signs_in();
     if app.payload.is_some()
         && (app.id != p.app_id || app.binding.is_some() || (!shows_remote && app.images.remote()))
     {

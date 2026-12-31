@@ -43,6 +43,9 @@ pub fn notebook_at(
     let provider = TestIdp::spawn(IdpConfig {
         accounts: vec!["north".into(), "south".into()],
         mount,
+        picture: Some(include_bytes!(
+            "../../../../web/tests/pictures/assets/thumb.png"
+        )),
         api_key: manifest.contains("tokenRequest").then_some("public-key"),
         allowed_callback_schemes: vec!["com.exact.notebookauth".into()],
         ..Default::default()

@@ -1,10 +1,13 @@
 //! Which declared pictures an app keeps between launches (LLP 1162.003 D3).
+use super::{presenter, App, Provider};
 use exact_plan::{Plan, TypeKind};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PictureCache {
+    /// The state that names the signed-in account. A window that signs in itself has none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub account: String,
     pub sources: Vec<String>,
 }
@@ -24,15 +27,7 @@ impl PictureCache {
         }) {
             return Err(format!("Set pictureCache.account to a string state of the root component. Clear it on sign-out. No such state is named `{}`.", self.account));
         }
-        if self.sources.is_empty() {
-            return Err(
-                "List the sources to keep in pictureCache.sources, or remove pictureCache.".into(),
-            );
-        }
-        for source in &self.sources {
-            let Some(fetch) = plan.fetch_named(source).filter(|f| plan.answers_picture(f)) else {
-                return Err(format!("Remove `{source}` from pictureCache.sources. It needs a declared source that answers Image."));
-            };
+        for (source, fetch) in self.fetches(plan)? {
             let headers = plan.fetch_parts(fetch.headers);
             let mut bearer = false;
             for (key, value) in headers {
@@ -58,6 +53,64 @@ impl PictureCache {
             }
         }
         Ok(())
+    }
+
+    /// [`Self::check`] for a window that signs in. [`account::Account::plan`] has read the headers.
+    #[cfg(feature = "account")]
+    pub(super) fn check_signed(&self, plan: &Plan) -> Result<(), String> {
+        if !self.account.is_empty() {
+            return Err("Remove pictureCache.account. An app with `auth` keeps the pictures of the account that signs in.".into());
+        }
+        for (source, fetch) in self.fetches(plan)? {
+            let mut headers = plan.fetch_parts(fetch.headers);
+            if !headers.any(|(_, value)| value.contains("{secret:")) {
+                return Err(format!("In `{source}`, send auth.secret in `Authorization`, or remove it from pictureCache.sources."));
+            }
+        }
+        Ok(())
+    }
+
+    fn fetches<'a>(
+        &'a self,
+        plan: &'a Plan,
+    ) -> Result<Vec<(&'a str, &'a exact_plan::FetchesRow)>, String> {
+        if self.sources.is_empty() {
+            return Err(
+                "List the sources to keep in pictureCache.sources, or remove pictureCache.".into(),
+            );
+        }
+        let named = self.sources.iter().map(|source| {
+            let fetch = plan.fetch_named(source).filter(|f| plan.answers_picture(f));
+            fetch.map(|fetch| (source.as_str(), fetch)).ok_or_else(|| format!("Remove `{source}` from pictureCache.sources. It needs a declared source that answers Image."))
+        });
+        named.collect()
+    }
+}
+
+impl App {
+    /// Whether the window of `presenter` can keep what `cache` names.
+    pub(super) fn keeps(
+        &self,
+        cache: &PictureCache,
+        plan: &Plan,
+        presenter: Provider,
+    ) -> Result<(), String> {
+        #[cfg(feature = "account")]
+        if let Some(super::Payload::Account(account)) = &self.payload {
+            #[cfg(feature = "app-code")]
+            let compiled = self.app_code.is_some();
+            #[cfg(not(feature = "app-code"))]
+            let compiled = false;
+            if compiled || account.is_linked() {
+                return Err(presenter::PICTURES_REFUSAL.into());
+            }
+            return cache.check_signed(plan);
+        }
+        cache.check(plan)?;
+        if presenter.requests() {
+            return Ok(());
+        }
+        Err(presenter::PICTURES_REFUSAL.into())
     }
 }
 

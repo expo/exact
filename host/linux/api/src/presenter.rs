@@ -105,7 +105,7 @@ pub const PICTURES: &str = "+pictures";
 pub const PICTURES_REPAIR: &str = "This presenter was built without `pictureCache`. Install it again with the `picture-cache` Cargo feature.";
 
 #[cfg(feature = "picture-cache")]
-pub(super) const PICTURES_REFUSAL: &str = "This Linux window keeps no pictures. An app keeps none with sample rows, a collection, app.ts, compiled app code, native modules, the clipboard, live activities, build facts, signed updates, server regions or a game. Leave one of them out on Linux, or remove host.linux.pictureCache.";
+pub(super) const PICTURES_REFUSAL: &str = "This Linux window keeps no pictures. An app keeps none with sample rows, a collection or app.ts without `auth`, compiled app code, native modules, the clipboard, live activities, build facts, signed updates, server regions or a game. Leave one of them out on Linux, or remove host.linux.pictureCache.";
 
 /// Whether the app keeps pictures of its sources between launches.
 pub fn keeps_pictures(app: &App) -> bool {
@@ -655,6 +655,14 @@ impl Provider {
         }
     }
 
+    /// Whether the window signs its person in.
+    pub(super) fn signs_in(self) -> bool {
+        #[cfg(feature = "account")]
+        return self.base() == Self::Account;
+        #[cfg(not(feature = "account"))]
+        false
+    }
+
     pub fn collection(self) -> bool {
         match self.base() {
             Self::Origin => true,
@@ -809,11 +817,11 @@ impl Provider {
             Self::OriginScriptHttp => "origin-script-http-v1",
             Self::OriginCommands => "origin-commands-v8",
             #[cfg(feature = "account")]
-            Self::Account => "account-v2",
+            Self::Account => "account-v3",
             #[cfg(all(feature = "account", feature = "script"))]
-            Self::AccountScript => "account-script-v3",
+            Self::AccountScript => "account-script-v4",
             #[cfg(feature = "account")]
-            Self::AccountCommands => "account-commands-v8",
+            Self::AccountCommands => "account-commands-v9",
             #[cfg(feature = "script")]
             Self::Script => "script-v7",
             #[cfg(feature = "script")]
