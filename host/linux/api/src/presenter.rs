@@ -306,6 +306,10 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     }
     if context_menus(plan) {
         protocol.push_str("-context");
+        // An older presenter would run the action without its `PointerEvent`.
+        if plan.takes_event_record(exact_plan::EventKind::Contextmenu, 0) {
+            protocol.push_str("-record");
+        }
     }
     if super::panels(plan) {
         protocol.push_str("-panels");
@@ -328,8 +332,11 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if clock(app, plan) {
         protocol.push_str("-clock");
     }
-    if super::frames::decides(plan) {
-        protocol.push_str("-decides");
+    // A presenter can predate either, and its page would then go anywhere at its site.
+    for (mark, veto) in [("-decides", Some(true)), ("-waits", None)] {
+        if super::frames::answers(plan, veto) {
+            protocol.push_str(mark);
+        }
     }
     if plan
         .nodes

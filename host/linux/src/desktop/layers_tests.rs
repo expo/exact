@@ -1,4 +1,5 @@
 use super::*;
+use crate::host::shortcut::Ask;
 use crate::Host;
 use std::time::Duration;
 
@@ -55,7 +56,9 @@ fn seeded_a_context_menu_opens_for_the_closest_element_that_names_one() {
         ("locked", "outer", true),
     ] {
         let hit_node = host.find(hit).unwrap();
-        let free = host.ask_context(hit_node, [40, 50, 0, 0]).unwrap();
+        let free = host
+            .ask_context(hit_node, &Ask::at([40, 50, 0, 0]))
+            .unwrap();
         assert_eq!(free, !opens, "{hit}: a text can open its own menu instead");
         let stage = host.stage();
         let shown = stage.controls.iter().find(|c| c.node == save);
@@ -76,7 +79,7 @@ fn seeded_a_context_menu_opens_for_the_closest_element_that_names_one() {
 fn seeded_a_context_menu_turns_back_at_the_edge_and_honours_prevent_default() {
     let mut host = menu_host();
     let (row, save) = (host.find("in-A").unwrap(), host.find("save").unwrap());
-    host.ask_context(row, [350, 390, 0, 0]).unwrap();
+    host.ask_context(row, &Ask::at([350, 390, 0, 0])).unwrap();
     let rect = |host: &mut Host| {
         let stage = host.stage();
         let rect = stage.controls.iter().find(|c| c.node == save);
@@ -91,11 +94,48 @@ fn seeded_a_context_menu_turns_back_at_the_edge_and_honours_prevent_default() {
     assert_eq!(rect(&mut host), Some(edge));
     host.key(crate::Key::Named("Escape")).unwrap();
     assert_eq!(rect(&mut host), None);
-    host.ask_context(row, [40, 50, 0, 0]).unwrap();
+    host.ask_context(row, &Ask::at([40, 50, 0, 0])).unwrap();
     assert_eq!(rect(&mut host), None);
     assert_eq!(host.text("target").as_deref(), Some("A"));
     let alone = host.find("alone").unwrap();
-    assert!(!host.ask_context(alone, [40, 50, 0, 0]).unwrap());
+    assert!(!host.ask_context(alone, &Ask::at([40, 50, 0, 0])).unwrap());
+}
+
+#[test]
+fn seeded_the_action_of_a_context_menu_gets_the_pointer() {
+    let source = r#"component App:
+  state log = ""
+  action ask(e: PointerEvent):
+    log = `${e.target} ${e.offsetX},${e.offsetY} ${e.clientX},${e.clientY} ${e.button} ${e.buttons} ${e.pressure} ${e.pointerType} ${e.isPrimary}`
+  view:
+    column id="page" width=300 height=300 border-width=2 border-style="solid" border-color="black" contextmenu=ask:
+      row id="row" width=200 height=40 contextPopover="actions":
+        text "Words" id="words" width=50 height=40
+        button "Go" id="go" width=50 height=40
+      text log testId="log"
+      column id="actions" popover="auto" role="menu" position="absolute":
+        button "Save" role="menuitem"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut host: Host =
+        Host::boot_product(plan, "/", (), (), (360, 400), api::desktop_links()).unwrap();
+    host.frame().unwrap();
+    let [page, row, go] = ["page", "row", "go"].map(|id| host.find(id).unwrap());
+    let mut ask = Ask::at([60, 30, 0, 0]);
+    // The row starts below the page's corner, which GTK scrolled out of the window.
+    ask.corners = vec![(row, [2., 2.]), (page, [0., -10.])];
+    let mut asks = |ask: &Ask| {
+        host.ask_context(row, ask).unwrap();
+        host.frame().unwrap();
+        host.text("log").unwrap()
+    };
+    assert_eq!(asks(&ask), "go 58,38 60,30 2 2 0 mouse false");
+    ask.request.pointer = exact_engine_api::PointerType::Touch;
+    ask.request.buttons = 0;
+    assert_eq!(asks(&ask), "go 58,38 60,30 -1 0 0 touch false");
+    ask.request.pointer = exact_engine_api::PointerType::Mouse;
+    ask.request.focus = Some(go);
+    assert_eq!(asks(&ask), "go 58,38 60,30 -1 0 0 mouse false");
 }
 
 const WINDOW: &str = r#"component App:
@@ -339,7 +379,7 @@ fn seeded_text_offers_its_menu_only_where_the_user_can_reach_it() {
     let hits = ["free", "kept", "named", "gone", "still", "cover", "card"];
     let mut free = hits.to_vec();
     free.retain(|hit| {
-        let free = host.ask_context(host.find(hit).unwrap(), [9, 9, 0, 0]);
+        let free = host.ask_context(host.find(hit).unwrap(), &Ask::at([9, 9, 0, 0]));
         host.frame().unwrap();
         free.unwrap()
     });

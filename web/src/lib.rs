@@ -300,7 +300,7 @@ fn prepare_inner(
         let grouped = grouped::pointer_checks(&compiled);
         let templates =
             (manifest["web_image_templates"].as_object()).is_some_and(|names| !names.is_empty());
-        census.pointer = viewport_pointer::lower(&mut compiled, templates);
+        census.pointer = viewport_pointer::lower(&mut compiled, templates, census.embed.is_some());
         if !options.development && census.embed.is_none() {
             census.pointer.lower_media_styles(&mut compiled, templates);
         }

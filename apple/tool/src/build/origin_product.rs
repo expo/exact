@@ -206,6 +206,9 @@ pub fn build_target_origin_archive_with_options(
         if timer {
             args.extend(strings(&["--features", "timer"]));
         }
+        if plan.app_modules {
+            args.extend(strings(&["--features", "app-modules"]));
+        }
         if plan.app_module_views {
             args.extend(strings(&[
                 "--features",

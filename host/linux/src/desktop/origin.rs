@@ -1243,13 +1243,13 @@ impl Display {
                 return Ok(());
             }
             #[cfg(feature = "context-menus")]
-            Action::Context(t, anchor, text) => {
+            Action::Context(t, ask, text) => {
                 let (action, owner) = self.companion.context_owners(&self.scene, t.node);
                 let _ = engine.take_prevented();
                 let menu = owner.and_then(|node| {
                     let covered = |n| self.nav.covered(&self.scene, n);
                     self.companion
-                        .context_binding(&self.scene, node, anchor, covered)
+                        .context_binding(&self.scene, node, ask.anchor, covered)
                 });
                 self.asked = Some(Asked {
                     menu,
@@ -1259,7 +1259,7 @@ impl Display {
                 let Some(node) = action else { return Ok(()) };
                 let generation = self.scene.item(node).ok_or("Missing element")?;
                 let generation = generation.node.generation;
-                let action = FieldAction::ContextMenu;
+                let action = FieldAction::ContextMenu(Box::new(ask.of(node)));
                 return self.shown(engine, generation, Event::Field { node, action });
             }
             #[cfg(feature = "context-menus")]

@@ -13,6 +13,9 @@ macro_rules! desktop_main {
     ($launch:expr) => {
         #[cfg(target_os = "linux")]
         fn main() -> Result<(), String> {
+            if $crate::desktop::try_headless_background()? {
+                return Ok(());
+            }
             $launch
         }
 
@@ -28,6 +31,8 @@ mod address;
 pub mod answer;
 #[cfg(feature = "app-code")]
 pub mod app_code;
+#[cfg(feature = "app-code")]
+pub mod app_code_services;
 #[cfg(feature = "app-http")]
 pub mod app_files;
 #[cfg(feature = "app-http")]
@@ -130,6 +135,7 @@ pub use exact_core_engine::EditorCommand;
 pub use exact_core_engine::{AudioEvent, AudioTrack, VideoPart};
 #[cfg(any(feature = "native-fields", feature = "range-text"))]
 pub use exact_core_engine::{ReplacementSelection, TextReplacement};
+pub use exact_engine_api::PointerType;
 pub use frame::{Frame, Picture, Rect};
 #[cfg(all(target_os = "linux", feature = "frames"))]
 pub use host::frames;
