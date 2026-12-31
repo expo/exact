@@ -282,3 +282,57 @@ fn a_menus_button_shows_that_it_opens_one() {
     let arrow = Some("symbol:sf/chevron.down");
     assert!(rows.any(|id| plan.binding(id).direct_text(&plan) == arrow));
 }
+
+/// The style of the node `at` with the uniform renderer.
+fn style(page: &str) -> StyleProps {
+    App::new("uniform", page).at().1
+}
+
+#[test]
+fn a_button_that_is_on_looks_so() {
+    let look = |attrs: &str| {
+        let style = style(&button(attrs));
+        (style.background_color, style.text_color)
+    };
+    let filled = look("buttonStyle=\"filled\"");
+    for state in ["aria-pressed", "role=\"radio\" aria-checked"] {
+        let [on, off] = ["true", "false"].map(|is| format!("{state}={is}"));
+        assert_eq!(look(&on), filled, "{on}");
+        assert_eq!(look(&off), look(""), "{off}");
+        assert_eq!(look(&format!("{on} disabled=true")), filled, "{on}");
+        let off = look(&format!("{off} buttonStyle=\"filled\""));
+        assert_ne!(off, filled, "{state}");
+    }
+    assert_ne!(look("destructive=true"), look(""));
+}
+
+#[test]
+fn a_look_is_that_of_its_group_or_of_the_apps_choice() {
+    let save = |attrs: &str| style(&button(attrs));
+    let mini = save("-exact-control-size=\"mini\"");
+    assert_ne!(mini.font_size, save("").font_size);
+    let around = "      row -exact-control-size=\"mini\":\n        button \"Save\" testId=\"at\"\n";
+    assert_eq!(style(around), mini);
+    for (name, word, other) in [
+        ("-exact-control-size", "mini", "medium"),
+        ("-exact-control-size", "extra-large", "medium"),
+        ("-exact-corner-style", "capsule", "dynamic"),
+        ("buttonStyle", "filled", "bordered"),
+        ("buttonStyle", "plain", "bordered"),
+    ] {
+        let choice = |on| save(&format!("{name}=({on} ? \"{word}\" : \"{other}\")"));
+        let said = save(&format!("{name}=\"{word}\""));
+        let paint = |s: StyleProps| {
+            (
+                s.background_color,
+                s.text_color,
+                s.padding_left.clone(),
+                s.font_size,
+                s.border_radius_top_left.clone(),
+            )
+        };
+        assert_ne!(paint(said.clone()), paint(save("")), "{word}");
+        assert_eq!(paint(choice("1 < 2")), paint(said), "{word}");
+        assert_eq!(paint(choice("2 < 1")), paint(save("")), "{word}");
+    }
+}

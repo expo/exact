@@ -2,9 +2,14 @@
 //! The rows go before the author's, so a class or an element's own row wins, and what is written
 //! about a box holds for the control.
 
-use contract_syntax::{Attr, Expr, Span};
+use crate::attrs::{result_arms, sizing};
+use crate::{LowerError, Lowerer};
+use contract_syntax::{Attr, BinOp, Expr, Span};
 
 type Rows = &'static [(&'static str, &'static str)];
+
+/// Rows by a word, the last for any other.
+type Sheet = &'static [(&'static str, Rows)];
 
 /// The app's choice of the renderer that draws the same on every platform.
 pub(crate) fn chosen(manifest: Option<&serde_json::Value>) -> bool {
@@ -21,8 +26,8 @@ const BUTTON: Rows = &[
     ("font-weight", "500"),
 ];
 
-/// By `-exact-control-size`; a button without one is `medium`.
-const SIZES: [(&str, Rows); 4] = [
+/// By `-exact-control-size`.
+const SIZES: Sheet = &[
     (
         "mini",
         &[
@@ -48,6 +53,14 @@ const SIZES: [(&str, Rows); 4] = [
         ],
     ),
     (
+        "extra-large",
+        &[
+            ("font-size", "19px"),
+            ("padding", "18px 24px"),
+            ("border-radius", "16px"),
+        ],
+    ),
+    (
         "medium",
         &[
             ("font-size", "15px"),
@@ -57,8 +70,18 @@ const SIZES: [(&str, Rows); 4] = [
     ),
 ];
 
+/// By `-exact-corner-style`, over the corners of the size.
+const CORNERS: Sheet = &[
+    ("small", &[("border-radius", "6px")]),
+    ("medium", &[("border-radius", "10px")]),
+    ("large", &[("border-radius", "16px")]),
+    ("capsule", &[("border-radius", "999px")]),
+    ("circle", &[("border-radius", "999px")]),
+    ("dynamic", &[]),
+];
+
 /// `buttonStyle` by the look its row in the schema names.
-const LOOKS: [(&str, Rows); 4] = [
+const LOOKS: Sheet = &[
     (
         "text",
         &[
@@ -71,7 +94,7 @@ const LOOKS: [(&str, Rows); 4] = [
     (
         "fill",
         &[
-            ("color", "light-dark(#ffffff, #1b1b1f)"),
+            ("color", PAPER),
             ("background-color", INK),
             (":disabled color", FAINT),
             (":disabled background-color", WASH),
@@ -113,9 +136,32 @@ const LOOKS: [(&str, Rows); 4] = [
     ),
 ];
 
+/// What a press and a pointer change where a state or the app chooses the colours. Both the light
+/// and the dark text can be read on this grey. A host shows `:hover` by itself and takes no choice
+/// there.
+const TOUCHED: Rows = &[
+    (":active background-color", "#8a8a92"),
+    (":hover opacity", "0.85"),
+];
+
+/// A button that is pressed, checked or chosen. It stays so while it is disabled.
+const ON: Rows = &[
+    (":checked color", PAPER),
+    (":checked background-color", INK),
+    (":disabled opacity", "0.4"),
+];
+
+/// A button that deletes or discards, by its look.
+const DESTRUCTIVE: Sheet = &[
+    ("fill", &[(":destructive background-color", RED)]),
+    ("ua", &[(":destructive color", RED)]),
+];
+
 const INK: &str = "light-dark(#1b1b1f, #f4f4f6)";
+const PAPER: &str = "light-dark(#ffffff, #1b1b1f)";
 const FAINT: &str = "light-dark(#1b1b1f66, #f4f4f666)";
 const WASH: &str = "light-dark(#1b1b1f12, #f4f4f61f)";
+const RED: &str = "light-dark(#c2261b, #ff7468)";
 
 /// What an author can say of a platform's button that a box does not take: the look it chooses, and
 /// how its caption fits.
@@ -140,12 +186,12 @@ pub(crate) const CAPTION: [&str; 6] = [
 /// The rows that the texts of a button take where they have none of their own: how it wants its
 /// caption to fit. A box does not pass them on. Such a text is as narrow as its room, and ends with
 /// an ellipsis where it is too long for that.
-pub(crate) fn caption(attrs: &[&Attr], span: Span) -> Vec<Attr> {
+fn caption(attrs: &[&Attr], span: Span) -> Vec<Attr> {
     let said = |name| attrs.iter().rfind(|a| a.name == name).copied().cloned();
     let fits = ["text-fit", "line-clamp", "white-space"].into_iter();
     let mut rows: Vec<_> = fits.filter_map(said).collect();
     if !rows.is_empty() {
-        rows.extend(CUT.iter().map(|(name, value)| fixed_row(name, value, span)));
+        rows.extend(fixed(CUT, span));
     }
     rows
 }
@@ -156,19 +202,111 @@ const CUT: Rows = &[
     ("text-overflow", "ellipsis"),
 ];
 
-fn fixed_row(name: &str, value: &str, span: Span) -> Attr {
+/// What a button whose look is Exact's lowers with.
+pub(crate) struct Drawn {
+    pub rows: Vec<Attr>,
+    /// What its texts take ([`caption`]).
+    pub caption: Vec<Attr>,
+}
+
+fn row(name: &str, value: Expr) -> Attr {
     Attr {
         name: name.into(),
-        value: match value.parse() {
-            Ok(number) => Expr::Number(number, span),
-            Err(_) => Expr::Str(value.into(), span),
-        },
-        span,
+        span: value.span(),
+        value,
         written: crate::IMPLIED,
     }
 }
 
-impl crate::Lowerer<'_> {
+fn literal_value(value: &str, span: Span) -> Expr {
+    match value.parse() {
+        Ok(number) => Expr::Number(number, span),
+        Err(_) => Expr::Str(value.into(), span),
+    }
+}
+
+fn fixed(rows: Rows, span: Span) -> impl Iterator<Item = Attr> {
+    let made = move |(name, value): &(&str, &str)| row(name, literal_value(value, span));
+    rows.iter().map(made)
+}
+
+fn entry(sheet: Sheet, word: Option<&str>) -> Rows {
+    let named = sheet.iter().find(|(name, _)| Some(*name) == word);
+    named.unwrap_or(&sheet[sheet.len() - 1]).1
+}
+
+/// Adds the rows of `sheet` for the word that `said` holds, by its `key`. Where the app chooses the
+/// word while it runs, each row is that choice.
+fn add(
+    out: &mut Vec<Attr>,
+    sheet: Sheet,
+    said: Option<&Attr>,
+    key: fn(&str) -> &str,
+    span: Span,
+) -> Result<(), LowerError> {
+    let said = match said.map(|a| &a.value) {
+        None => return Ok(out.extend(fixed(entry(sheet, None), span))),
+        Some(Expr::Str(word, _)) => {
+            return Ok(out.extend(fixed(entry(sheet, Some(key(word))), span)));
+        }
+        Some(said) => said,
+    };
+    let mut names: Vec<&str> = Vec::new();
+    for (name, _) in sheet.iter().flat_map(|(_, rows)| *rows) {
+        if !names.contains(name) {
+            names.push(name);
+        }
+    }
+    for name in names {
+        // An entry without this row leaves what stands there.
+        let under = out.iter().rfind(|a| a.name == name);
+        let under = under.map_or(Expr::None(span), |a| a.value.clone());
+        let of = |word: Option<&str>| {
+            let found = entry(sheet, word).iter().find(|(n, _)| *n == name);
+            found.map_or_else(|| under.clone(), |(_, value)| literal_value(value, span))
+        };
+        let mut value = said.clone();
+        result_arms(&mut value, true, &mut |arm| {
+            *arm = match &*arm {
+                Expr::Str(word, _) => of(Some(key(word))),
+                Expr::None(_) => of(None),
+                computed => sheet.iter().fold(of(None), |other, (word, _)| {
+                    let same = Expr::Binary(
+                        BinOp::Eq,
+                        Box::new(computed.clone()),
+                        Box::new(Expr::Str((*word).into(), span)),
+                        span,
+                    );
+                    let this = Box::new(of(Some(word)));
+                    Expr::Ternary(Box::new(same), this, Box::new(other), span)
+                }),
+            };
+            Ok(())
+        })?;
+        out.push(row(name, value));
+    }
+    Ok(())
+}
+
+/// The look of a `buttonStyle`. There is no glass here.
+fn look(style: &str) -> &str {
+    let style = exact_kernel_style::generated::button_style(style);
+    match style.map_or("ua", |style| style.look) {
+        "glass" => "ua",
+        "glass-fill" => "fill",
+        look => look,
+    }
+}
+
+/// The look of a button that is filled only while it is on.
+fn look_off(style: &str) -> &str {
+    match look(style) {
+        "fill" => "soft",
+        look => look,
+    }
+}
+
+impl Lowerer<'_> {
     /// Whether the platform presents what stands here, and so draws the buttons in it: an alert, or
     /// a bar of UIKit or AppKit.
     pub(crate) fn platform_presents(&self) -> bool {
@@ -188,42 +326,48 @@ impl crate::Lowerer<'_> {
         };
         bar || self.menu_parent == Some(crate::menu_rows::Parent::Alert)
     }
-}
 
-/// The rows of a button whose look is not the author's own. A list's row keeps its look under a
-/// pointer: that state is the cell's.
-pub(crate) fn button(attrs: &[&Attr], list_row: bool, span: Span) -> Vec<Attr> {
-    let said = |name| {
-        let mut said = attrs.iter().rev().filter(|a| a.name == name);
-        said.find_map(|a| match &a.value {
-            Expr::Str(value, _) => Some(&**value),
-            _ => None,
+    /// A button whose look is not the author's own.
+    pub(crate) fn drawn_button(&self, attrs: &[&Attr], span: Span) -> Result<Drawn, LowerError> {
+        let said = |name: &str| attrs.iter().rfind(|a| a.name == name).copied();
+        let mut rows: Vec<_> = fixed(BUTTON, span).collect();
+        let size = self.resolved_size("button", said(sizing::SIZE), &self.inherited_styles)?;
+        add(&mut rows, SIZES, size.as_ref(), |size| size, span)?;
+        if let Some(corner) = said("-exact-corner-style") {
+            add(&mut rows, CORNERS, Some(corner), |corner| corner, span)?;
+        }
+        let style = said("buttonStyle");
+        // The app has a menu's items drawn by the platform.
+        let item =
+            |a: &Attr| matches!(&a.value, Expr::Str(role, _) if role.starts_with("menuitem"));
+        let mut states = ["aria-pressed", "aria-checked", "aria-selected"].into_iter();
+        let on = states.any(|name| said(name).is_some()) && !said("role").is_some_and(item);
+        let destructive =
+            said("destructive").is_some_and(|a| !matches!(a.value, Expr::Bool(false, _)));
+        let key = if on { look_off } else { look };
+        add(&mut rows, LOOKS, style, key, span)?;
+        if on {
+            rows.retain(|a| !a.name.starts_with(":disabled"));
+            rows.extend(fixed(ON, span));
+        }
+        if destructive {
+            add(&mut rows, DESTRUCTIVE, style, key, span)?;
+        }
+        let filled_or_chosen = style.is_some_and(|a| match &a.value {
+            Expr::Str(style, _) => destructive && key(style) == "fill",
+            _ => true,
+        });
+        if on || filled_or_chosen {
+            rows.retain(|a| !a.name.starts_with(":hover") && !a.name.starts_with(":active"));
+            rows.extend(fixed(TOUCHED, span));
+        }
+        // That state is the cell's.
+        if self.row_depth == 1 {
+            rows.retain(|a| !a.name.starts_with(":hover"));
+        }
+        Ok(Drawn {
+            rows,
+            caption: caption(attrs, span),
         })
-    };
-    let look = said("buttonStyle").and_then(exact_kernel_style::generated::button_style);
-    let look = match look.map_or("ua", |style| style.look) {
-        "glass" => "ua",
-        "glass-fill" => "fill",
-        look => look,
-    };
-    let rows = |sheet: &'static [(&str, Rows)], name| {
-        let named = sheet.iter().find(|(n, _)| Some(*n) == name);
-        named.unwrap_or(&sheet[sheet.len() - 1]).1
-    };
-    let corner = match said("-exact-corner-style") {
-        Some("small") => Some("6px"),
-        Some("medium") => Some("10px"),
-        Some("large") => Some("16px"),
-        Some("capsule" | "circle") => Some("999px"),
-        _ => None,
-    };
-    BUTTON
-        .iter()
-        .chain(rows(&SIZES, said("-exact-control-size")))
-        .chain(rows(&LOOKS, Some(look)))
-        .copied()
-        .filter(|(name, _)| !(list_row && name.starts_with(":hover")))
-        .chain(corner.map(|radius| ("border-radius", radius)))
-        .map(|(name, value)| fixed_row(name, value, span))
-        .collect()
+    }
 }

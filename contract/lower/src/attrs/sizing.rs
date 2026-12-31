@@ -2,7 +2,7 @@ use super::{err, result_arms, Attr, Expr, LowerError};
 use contract_syntax::{BinOp, Node};
 use exact_kernel_style::{ControlSize, NodeType};
 
-const SIZE: &str = "-exact-control-size";
+pub(crate) const SIZE: &str = "-exact-control-size";
 
 fn container(tag: &str) -> bool {
     crate::tags::tag(tag).is_some_and(|t| {
@@ -267,7 +267,7 @@ fn inherited(frames: &[Vec<Attr>]) -> Option<&Attr> {
 }
 
 impl crate::Lowerer<'_> {
-    fn resolved_size(
+    pub(crate) fn resolved_size(
         &self,
         tag: &str,
         local: Option<&Attr>,
