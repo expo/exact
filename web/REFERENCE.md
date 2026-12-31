@@ -685,6 +685,22 @@ no view that a guard refuses. The file of that view stays public. The first
 page of a tab loads when the tab first shows. A list that shows every tab at
 once needs all of them at the start.
 
+A route's file also holds the derives that only its view reads, with the
+derives that only those read. Here both leave the first script:
+
+```text
+derive visible = items.filter(e => e.score >= minScore)
+derive count = visible.length
+# in the view
+if page == "scores":
+  text `${count} matching`
+```
+
+A derive stays in the first script when something else reads it, such as an
+action, another route's view or a derive that stays. One that computes a
+number, such as `count * 2`, also stays, because every update checks that its
+result is finite. State always stays.
+
 A client shell with cookie or browser sign-in can split too. If a guard
 refuses the open page after the login changes, that page closes at once. The
 page that the guard names fills in when its view arrives. Without

@@ -473,6 +473,18 @@ pub(super) fn plan_refusals(
                     r#"Give the row a popovertarget and popovertargetaction="hide", or use an ordinary popover="auto" with role="checkbox" controls."#,
                 )
             }
+            Ok(Some(Role::Combobox))
+                if node.node_type == NodeType::TextInput as u8
+                    && !exact_core_plan::vertical_input(plan, &node)
+                    && last_prop(plan, &node, PropId::SemanticTag)
+                        .is_none_or(|b| literal_string(plan, b.expr) != Some("textarea"))
+                    && last_prop(plan, &node, PropId::Type)
+                        .is_none_or(|b| literal_string(plan, b.expr) == Some("text")) => {}
+            Ok(Some(Role::Combobox)) if role != Some(Role::Combobox) => refuse(
+                "host.macos.unpresented-role.combobox".into(),
+                "AppKit needs a text field for a combobox.".into(),
+                "Put role=\"combobox\" on a single-line input with type=\"text\" or no type.",
+            ),
             Ok(Some(Role::Spinbutton)) if role != Some(Role::Spinbutton) => refuse(
                 "host.macos.unpresented-role.spinbutton".into(),
                 "AppKit cannot adjust this `role=\"spinbutton\"`.".into(),
@@ -787,9 +799,9 @@ pub(super) fn plan_refusals(
     out.extend(why.into_iter().map(|message| keyed("surfaces", message)));
     for (required, key, missing, fix) in [
         (
-            crate::select::mac_access_sets(plan),
+            crate::select::mac_access_sets(plan) || crate::select::mac_combobox(plan),
             "host.macos.access-sets",
-            "This macOS host cannot present tree, treeitem, aria-rowcount, aria-colcount or aria-rowindex",
+            "This macOS host cannot present combobox, tree, treeitem, aria-rowcount, aria-colcount or aria-rowindex",
             "Build a standalone AppKit app without a world or omit these roles and attributes.",
         ),
         (

@@ -178,6 +178,16 @@ impl Service {
         })
     }
 
+    /// Save the pictures of declared sources below `root`.
+    #[cfg(feature = "picture-cache")]
+    pub fn keep_pictures(
+        &mut self,
+        root: std::path::PathBuf,
+        policy: exact_linux_api::PictureCache,
+    ) -> Result<(), String> {
+        self.reads.keep(root, policy)
+    }
+
     pub fn window(
         &self,
         id: u64,
@@ -451,6 +461,12 @@ impl Http for Sends {
             {
                 request.answer.give(reads::refused("unbound HTTP source"));
             } else if (!write || cfg!(feature = "web-writes")) && work.method == "GET" {
+                #[cfg(feature = "picture-cache")]
+                if work.capability.picture.is_some() {
+                    let reads = &mut self.service.reads;
+                    reads.submit_picture(work, request.answer, name);
+                    continue;
+                }
                 self.service.reads.submit(work, request.answer);
             } else if !write && work.method == "POST" {
                 let client = reads::client(work).map(str::to_owned);

@@ -1523,6 +1523,7 @@ dependencies = [
  "exact-js-value",
  "exact-layout",
  "exact-library-abi",
+ "exact-library-build",
  "exact-library-session",
  "exact-loader",
  "exact-markdown",

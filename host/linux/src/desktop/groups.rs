@@ -163,7 +163,7 @@ impl Groups {
                 (left.into(), right.into())
             };
             let group = read(native, &nodes, selected, |t, _| sides(t));
-            let widget = |t: &Target| widgets[t].widget.clone();
+            let widget = |t: &Target| native::front(&widgets[t].widget).clone();
             let before = old.iter().position(|g| node(g.owner) == node(owner));
             let before = before.map(|at| old.swap_remove(at));
             let last = before.as_ref().and_then(|g| g.last);

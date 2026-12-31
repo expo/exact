@@ -866,6 +866,51 @@ unsafe fn decode_direct_return(
                 table_reg.expect("table return reg").clone(),
             )
         }
+        DirectReturn::Unit => Ok(JsValue::UNDEFINED),
+        DirectReturn::String => {
+            struct DropViewGuard(Option<(u64, unsafe extern "C" fn(u64))>);
+            impl Drop for DropViewGuard {
+                fn drop(&mut self) {
+                    if let Some((handle, drop_fn)) = self.0.take() {
+                        // SAFETY: `handle` came from `fn_ptr` and is dropped exactly once here.
+                        unsafe { (drop_fn)(handle) };
+                    }
+                }
+            }
+            // SAFETY: `fn_ptr` wrote an `abi::View` at offset 0 of the 8-byte-aligned buffer.
+            let view = unsafe { out_ptr.cast::<abi::View>().read() };
+            let _guard = if view.handle != 0 {
+                let Some(drop_fn) = drop_view else {
+                    return Err(type_err(
+                        vm,
+                        "direct function returned an owned string without drop_view",
+                    ));
+                };
+                DropViewGuard(Some((view.handle, drop_fn)))
+            } else {
+                DropViewGuard(None)
+            };
+            if view.bytes.length > isize::MAX as usize
+                || (view.bytes.length > 0 && view.bytes.data.is_null())
+            {
+                return Err(type_err(
+                    vm,
+                    "direct function returned an invalid string view",
+                ));
+            }
+            let slice = if view.bytes.length == 0 {
+                &[]
+            } else {
+                // SAFETY: `fn_ptr` returned a valid byte slice kept alive by `_guard`.
+                unsafe { core::slice::from_raw_parts(view.bytes.data, view.bytes.length) }
+            };
+            let text = core::str::from_utf8(slice)
+                .map_err(|_| type_err(vm, "direct function returned invalid UTF-8 string"))?;
+            let js_str = vm
+                .alloc_str(text)
+                .map_err(|_| range_err(vm, "out of memory"))?;
+            Ok(JsValue::from_string(js_str))
+        }
     }
 }
 
@@ -888,3 +933,7 @@ fn direct_call_error(vm: &mut Vm, name: &str, status: i32) -> JsValue {
 #[cfg(test)]
 #[path = "capsec_direct_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "capsec_direct_unit_str_tests.rs"]
+mod unit_str_tests;

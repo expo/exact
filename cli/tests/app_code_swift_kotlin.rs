@@ -88,9 +88,132 @@ fn write_files(dir: &Path, files: &BTreeMap<String, String>, required: &[&str]) 
 }
 
 #[test]
-#[ignore = "compiles app.swift and app.kt across all 7 capability suite rows in hostless and Chrome exact test"]
+#[ignore = "compiles app.swift and app.kt across all capability suite rows in hostless and Chrome exact test"]
 fn swift_and_kotlin_suite_rows_pass_hostless_and_web() {
     crate::app_code_suite::run_suite_for_languages(&["swift", "kotlin"]);
+}
+
+#[test]
+fn swift_and_kotlin_step5bc_suite_rows_pass_hostless_and_web() {
+    let suite_root = repo_root().join("app-library/suite");
+    let rows: &[(&str, bool)] = &[
+        ("http_stream", true),
+        ("http_upload", true),
+        ("http_transfer", false),
+        ("websocket", true),
+        ("tcp_udp", false),
+        ("packages", true),
+        ("platform", false),
+        ("streams", true),
+        ("refresh", true),
+    ];
+    for &(cap, kotlin_web_works) in rows {
+        let src = suite_root.join(cap);
+        for &(lang, run_web, web_works) in &[
+            (Language::Swift, false, false),
+            (Language::Kotlin, true, kotlin_web_works),
+        ] {
+            if !exact_library_build::test_compiler(lang) {
+                continue;
+            }
+            let dir = tempfile::tempdir().unwrap();
+            for shared in ["app.json", "app.contract", "app.test.contract"] {
+                fs::copy(src.join(shared), dir.path().join(shared)).unwrap();
+            }
+            fs::copy(
+                src.join(lang.file_name()),
+                dir.path().join(lang.file_name()),
+            )
+            .unwrap();
+            let hostless = exact(&["test", dir.path().to_str().unwrap()], dir.path());
+            assert_all_tests_passed(&hostless, &format!("{cap}/{}/hostless", lang.file_name()));
+            if run_web {
+                let web = exact(&["test", "web", dir.path().to_str().unwrap()], dir.path());
+                if web_works {
+                    assert_all_tests_passed(&web, &format!("{cap}/{}/web", lang.file_name()));
+                } else {
+                    assert_ne!(
+                        web.exit_code,
+                        0,
+                        "{cap}/{}/web unexpectedly passed (must be refused)",
+                        lang.file_name()
+                    );
+                }
+            }
+        }
+    }
+
+    // W1 seeded-failure checks for Swift and Kotlin across the 5b/5c suite rows.
+    let seeded: &[(&str, Language, &str, &str)] = &[
+        (
+            "websocket",
+            Language::Swift,
+            "\"ping-from-app\"",
+            "\"wrong-from-app\"",
+        ),
+        (
+            "websocket",
+            Language::Kotlin,
+            "\"ping-from-app\"",
+            "\"wrong-from-app\"",
+        ),
+        ("http_stream", Language::Swift, ":eof", ":bad"),
+        ("http_stream", Language::Kotlin, ":eof", ":bad"),
+        (
+            "packages",
+            Language::Swift,
+            "refused:\\(err.code)",
+            "refused:E_WRONG",
+        ),
+        (
+            "packages",
+            Language::Kotlin,
+            "refused:${err.code}",
+            "refused:E_WRONG",
+        ),
+        ("streams", Language::Swift, "amount: 30.0", "amount: 25.0"),
+        (
+            "streams",
+            Language::Kotlin,
+            "amount = 30.0",
+            "amount = 25.0",
+        ),
+        (
+            "refresh",
+            Language::Swift,
+            "try refresh(\"readCounter\")",
+            "",
+        ),
+        ("refresh", Language::Kotlin, "refresh(\"readCounter\")", ""),
+    ];
+    for &(cap, lang, from, to) in seeded {
+        if !exact_library_build::test_compiler(lang) {
+            continue;
+        }
+        let src = suite_root.join(cap);
+        let dir = tempfile::tempdir().unwrap();
+        for shared in ["app.json", "app.contract", "app.test.contract"] {
+            fs::copy(src.join(shared), dir.path().join(shared)).unwrap();
+        }
+        let body = fs::read_to_string(src.join(lang.file_name())).unwrap();
+        assert!(
+            body.contains(from),
+            "seed needle `{from}` missing from {cap}/{}",
+            lang.file_name()
+        );
+        fs::write(
+            dir.path().join(lang.file_name()),
+            body.replacen(from, to, 1),
+        )
+        .unwrap();
+        let env = exact(&["test", dir.path().to_str().unwrap()], dir.path());
+        assert_ne!(
+            env.exit_code,
+            0,
+            "seeded mutation for {cap}/{} unexpectedly passed",
+            lang.file_name()
+        );
+    }
 }
 
 #[test]
@@ -132,6 +255,20 @@ fn swift_guide_examples_compile_and_pass_hostless() {
         orders_dir.path(),
     );
     assert_all_tests_passed(&orders_env, "swift.md Orders direct (hostless)");
+
+    // 3. Checked `LiveFeed` streams + refresh example from `docs/site/pages/swift.md`.
+    let live_files = extract_section_files(&doc, "## Stream values to a screen and wake resources");
+    let live_dir = tempfile::tempdir().unwrap();
+    write_files(
+        live_dir.path(),
+        &live_files,
+        &["app.json", "app.contract", "app.swift", "app.test.contract"],
+    );
+    let live_env = exact(
+        &["test", live_dir.path().to_str().unwrap()],
+        live_dir.path(),
+    );
+    assert_all_tests_passed(&live_env, "swift.md LiveFeed streams+refresh (hostless)");
 
     let picker = extract_section_files(&doc, "## Localize a language picker");
     let dir = tempfile::tempdir().unwrap();
@@ -204,4 +341,156 @@ fn kotlin_guide_examples_compile_and_pass_hostless_and_web() {
         orders_dir.path(),
     );
     assert_all_tests_passed(&orders_web, "kotlin.md Orders direct (web Chrome)");
+
+    // 3. Checked `LiveFeed` streams + refresh example from `docs/site/pages/kotlin.md`.
+    let live_files = extract_section_files(&doc, "## Stream values to a screen and wake resources");
+    let live_dir = tempfile::tempdir().unwrap();
+    write_files(
+        live_dir.path(),
+        &live_files,
+        &["app.json", "app.contract", "app.kt", "app.test.contract"],
+    );
+    let live_hostless = exact(
+        &["test", live_dir.path().to_str().unwrap()],
+        live_dir.path(),
+    );
+    assert_all_tests_passed(
+        &live_hostless,
+        "kotlin.md LiveFeed streams+refresh (hostless JVM)",
+    );
+
+    let live_web = exact(
+        &["test", "web", live_dir.path().to_str().unwrap()],
+        live_dir.path(),
+    );
+    assert_all_tests_passed(&live_web, "kotlin.md LiveFeed streams+refresh (web Chrome)");
+}
+
+#[test]
+fn direct_unit_and_string_returns_work_for_rust_c_swift_kotlin() {
+    let app_json = r#"{"app":{"id":"dev.exact.direct.unitstr","name":"DirectUnitStr"}}"#;
+    let contract = r#"component App:
+  resource report = report() as shape string else empty()
+  view:
+    text report testId="report"
+"#;
+    let app_ts = r#"import { ping, greet, checkErr } from "exact:app";
+
+export function report(): string {
+  const u = ping(3);
+  const g1 = greet("héllo");
+  const g2 = greet("");
+  let caught = false;
+  try {
+    checkErr(-1);
+  } catch {
+    caught = true;
+  }
+  return `${typeof u}|${g1}|${g2.length}|${caught}`;
+}
+"#;
+    let test_contract = r#"test "direct void and string returns":
+  expect text "report" == "undefined|hi:héllo|0|true"
+"#;
+
+    let rust_src = r#"exact_app::export!(direct: ping, greet, checkErr);
+
+fn ping(_n: f64) {}
+
+fn greet(name: &str) -> String {
+    if name.is_empty() {
+        String::new()
+    } else {
+        format!("hi:{name}")
+    }
+}
+
+fn checkErr(x: f64) -> Result<(), i32> {
+    if x < 0.0 { Err(7) } else { Ok(()) }
+}
+"#;
+
+    let c_src = r#"#include "exact_types.h"
+
+static char g_buf[128];
+
+void ping(double n) { (void)n; }
+
+exact_str greet(exact_str name) {
+    if (name.len == 0) {
+        exact_str empty = { "", 0 };
+        return empty;
+    }
+    g_buf[0] = 'h';
+    g_buf[1] = 'i';
+    g_buf[2] = ':';
+    size_t copy = name.len < sizeof(g_buf) - 3 ? name.len : sizeof(g_buf) - 3;
+    for (size_t i = 0; i < copy; i++) {
+        g_buf[3 + i] = name.data[i];
+    }
+    exact_str out = { g_buf, 3 + copy };
+    return out;
+}
+
+int32_t checkErr(double x) {
+    return x < 0.0 ? 7 : 0;
+}
+
+EXACT_EXPORT_DIRECT(ping, greet, checkErr);
+"#;
+
+    let swift_src = r#"import ExactApp
+
+func ping(_ n: Double) {}
+
+func greet(_ name: String) -> String {
+  name.isEmpty ? "" : "hi:\(name)"
+}
+
+func checkErr(_ x: Double) throws {
+  if x < 0.0 { throw DirectError(7) }
+}
+
+let exactApp = exactExport(direct: "ping", "greet", "checkErr")
+"#;
+
+    let kotlin_src = r#"import exact.app.*
+
+fun ping(n: Double) {}
+
+fun greet(name: String): String = if (name.isEmpty()) "" else "hi:$name"
+
+fun checkErr(x: Double) {
+    if (x < 0.0) throw DirectError(7)
+}
+
+val exactApp = exactExport(direct = listOf("ping", "greet", "checkErr"))
+"#;
+
+    let cases: &[(&str, Language, &str, bool)] = &[
+        ("rust", Language::Rust, rust_src, true),
+        ("c", Language::C, c_src, true),
+        ("swift", Language::Swift, swift_src, false),
+        ("kotlin", Language::Kotlin, kotlin_src, true),
+    ];
+
+    for &(label, lang, src, run_web) in cases {
+        if !exact_library_build::test_compiler(lang) {
+            continue;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("app.json"), app_json).unwrap();
+        fs::write(dir.path().join("app.contract"), contract).unwrap();
+        fs::write(dir.path().join("app.ts"), app_ts).unwrap();
+        fs::write(dir.path().join("app.test.contract"), test_contract).unwrap();
+        fs::write(dir.path().join(lang.file_name()), src).unwrap();
+
+        let hostless = exact(&["test", dir.path().to_str().unwrap()], dir.path());
+        assert_all_tests_passed(&hostless, &format!("direct unit/string {label} (hostless)"));
+
+        if run_web {
+            let web = exact(&["test", "web", dir.path().to_str().unwrap()], dir.path());
+            assert_all_tests_passed(&web, &format!("direct unit/string {label} (web)"));
+        }
+    }
 }
