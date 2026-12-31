@@ -231,7 +231,12 @@ impl Page {
                                 *tint = to;
                             }
                         }
-                        Item::Shadow(_) | Item::Shade(_) | Item::Gradient(_) | Item::Border(_) => {}
+                        // What a state changes is not kept as letters.
+                        Item::Shadow(_)
+                        | Item::Shade(_)
+                        | Item::Gradient(_)
+                        | Item::Border(_)
+                        | Item::Letters(_) => {}
                     }
                 }
             }

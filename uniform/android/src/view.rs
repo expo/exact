@@ -344,7 +344,7 @@ impl View {
         if let Some(first) = first {
             (self.scene, self.texts) = (first.scene, first.texts);
             (self.first, self.ahead) = (Some(first.page), first.ahead);
-        } else if let Err(why) = self.scene.apply(revision) {
+        } else if let Err(why) = self.texts.apply(&mut self.scene, revision) {
             self.scene = Snapshot::default();
             self.faded.clear();
             log(&format!(

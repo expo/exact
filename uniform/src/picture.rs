@@ -84,6 +84,7 @@ pub struct Pictures {
     sizes: HashMap<String, Size>,
     next: u32,
     letters: HashMap<LetterKey, Letter>,
+    renewed: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -140,12 +141,19 @@ impl Pictures {
 
     /// Adds what a glyph of one of the platform's fonts draws.
     pub fn letter(&mut self, key: LetterKey, letter: Letter) {
-        self.letters.insert(key, letter);
+        let before = self.letters.insert(key, letter);
+        self.renewed += u32::from(before.is_some());
     }
 
     /// Lets go of the letters, whose faces have other numbers now.
     pub fn forget_letters(&mut self) {
         self.letters.clear();
+        self.renewed += 1;
+    }
+
+    /// How often a letter that a page can have was replaced.
+    pub(crate) fn renewed(&self) -> u32 {
+        self.renewed
     }
 
     pub fn find_letter(&self, key: &LetterKey) -> Option<&Letter> {

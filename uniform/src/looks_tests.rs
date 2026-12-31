@@ -142,7 +142,7 @@ fn a_look_of_some_sides_changes_those() {
 #[test]
 fn a_look_changes_the_letters_that_take_the_colour_of_their_text() {
     let mut text = written("Hi", &FontStyle::default());
-    let whole = page(std::slice::from_ref(&text), &[]).items.len();
+    let whole = page(std::slice::from_ref(&text), &[]).spelled().items.len();
     let looks = [look(text.node, State::Over, 3, Other::Ink([RED, CLEAR]))];
     let inked = page(std::slice::from_ref(&text), &looks);
     let over = inked.while_in(&[(State::Over, 3)]);

@@ -14,7 +14,7 @@ use exact_scene::{
 use exact_uniform::{
     Colours, Face, Letter, LetterKey, Look, Manner, Other, Page, Pictures, RasterKey, RowLine,
     Scheme, State, Texts, Tiles, Use, Vectors, Workers, hovered, in_scene, link_bytes, lower_rest,
-    mark_links, outlined,
+    outlined,
 };
 use exact_vector::shapes;
 use objc2::rc::Retained;
@@ -24,7 +24,7 @@ use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
     ffi::c_void,
-    sync::{Arc, Mutex},
+    sync::Mutex,
     thread::JoinHandle,
 };
 
@@ -459,7 +459,8 @@ impl View {
             .map(|node| (node, self.element(node)))
             .collect();
         drop(course);
-        self.scene.apply(revision).inspect_err(|why| {
+        let applied = self.texts.apply(&mut self.scene, revision);
+        applied.inspect_err(|why| {
             self.scene = Snapshot::default();
             // The host answers any other failure with a whole scene.
             if revision.header.whole != 0 {
@@ -835,12 +836,13 @@ impl View {
     }
 
     /// Gives the links of the texts their look.
-    fn mark(&self, read: &mut Read, scheme: Scheme) {
+    fn mark(&mut self, read: &mut Read, scheme: Scheme) {
         for drawing in &mut read.display {
             let links = self.scene.row::<ParagraphLinks>(drawing.node);
             if let (Some((_, links)), Some(text)) = (links, &mut drawing.glyphs) {
                 let bytes = link_bytes(&text.source_text, links);
-                mark_links(Arc::make_mut(text), &bytes, scheme == Scheme::Dark, None);
+                let is_dark = scheme == Scheme::Dark;
+                self.texts.mark(drawing.node, text, &bytes, is_dark, None);
             }
         }
     }

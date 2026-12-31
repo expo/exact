@@ -487,6 +487,7 @@ impl Tiles {
                 memory.aside(*view);
             }
         }
+        self.renderer.forget_texts();
         self.rests = false;
     }
 
