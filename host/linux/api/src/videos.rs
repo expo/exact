@@ -10,7 +10,7 @@ pub const PART: &str = "+video";
 pub const REPAIR: &str =
     "This presenter was built without the video player. Install it again with the `videos` Cargo feature.";
 
-const WINDOW: &str = "This Linux window plays no video. An app plays none with live activities, signed updates, server regions or a game. Leave the video out of the Linux entry.";
+const WINDOW: &str = "This Linux window plays no video. An app plays none with a drawing of its own Rust or a game. Leave the video out of the Linux entry.";
 const SOURCE: &str = "Linux plays a video from the app's own files or from an https address. Give it a literal `src`, or a choice of literals, such as \"assets/clip.mp4\" or \"https://example.com/clip.m3u8\". A file of the app is an .mp4, .m4v, .mov or .webm.";
 const DATA: &str = "Linux plays an address from data only if it is on a server that the app reads with a `fetch` or a `source`, and this app reads none. Read the list that has the address with a `resource`, or give the video a literal `src`.";
 const START: &str = "Remove `-exact-video-start` from the video. On Linux it chooses the start of an https .m3u8 stream, which this `src` does not name.";
@@ -37,6 +37,12 @@ pub fn files(plan: &Plan) -> BTreeSet<String> {
 pub fn remote(plan: &Plan) -> bool {
     let sources = Sources::read(plan);
     !sources.origins.is_empty() || sources.named.iter().any(|name| read_url(name))
+}
+
+/// Whether a command moves a video.
+#[cfg(any(feature = "activities", feature = "signed-live"))]
+pub(super) fn moves(name: &str, args: u64) -> bool {
+    (name, args) == ("fastSeek", 2)
 }
 
 /// What the videos of an app can play.
@@ -107,7 +113,7 @@ pub(super) fn admit(app: &App, plan: &Plan) -> Result<(), Refusals> {
 }
 
 /// Refuses each video whose file is not in the app's folder.
-pub(super) fn held(root: &Path, plan: &Plan) -> Result<(), Refusals> {
+pub fn held(root: &Path, plan: &Plan) -> Result<(), Refusals> {
     let mut refusals = Refusals::default();
     for (index, row) in plan.nodes.iter().enumerate() {
         let named = node(plan, &row).then(|| sources(plan, &row).ok().flatten());
@@ -193,8 +199,16 @@ fn window(app: &App) -> bool {
     use super::Payload;
     let own = match &app.payload {
         None | Some(Payload::Device(_)) => true,
+        #[cfg(feature = "drawing-activities")]
+        Some(Payload::ActivityQueries(_, receipt)) if receipt.drawing.is_some() => false,
         #[cfg(feature = "facts")]
         Some(Payload::Facts(_)) => true,
+        #[cfg(feature = "signed-live")]
+        Some(Payload::Live(_)) => true,
+        #[cfg(feature = "activities")]
+        Some(Payload::Activities(_)) => true,
+        #[cfg(feature = "activity-queries")]
+        Some(Payload::ActivityQueries(..)) => true,
         #[cfg(feature = "script")]
         Some(Payload::Script(_) | Payload::Documents(..) | Payload::DeviceScript(..)) => true,
         #[cfg(feature = "queries")]
@@ -206,5 +220,5 @@ fn window(app: &App) -> bool {
         #[allow(unreachable_patterns, reason = "a build can link none of the others")]
         Some(_) => false,
     };
-    own && app.world.is_none() && app.regions.is_none()
+    own && app.world.is_none()
 }

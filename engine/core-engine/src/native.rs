@@ -336,19 +336,23 @@ impl<const SELECT: u32> super::publication::Sites<SELECT> {
                 .map_err(|e| format!("{e:?}"))?;
             // Keep named targets above even when the row contributes no dialog properties.
             let press = site.press;
-            if columns.is_some_and(|cols| {
-                press
-                    || entry.root.is_some()
-                    || cols.rows().iter().any(|&(id, _)| {
-                        dialog_prop(id)
-                            || [
-                                PropId::AlertPart as u16,
-                                PropId::Destructive as u16,
-                                PropId::ReturnPresses as u16,
-                            ]
-                            .contains(&id)
-                    })
-            }) {
+            // A plain menuitem can have a press handler and no carried attributes.
+            if columns.map_or_else(
+                || press && props.role() == Some(exact_scene::Role::Menuitem as u32),
+                |cols| {
+                    press
+                        || entry.root.is_some()
+                        || cols.rows().iter().any(|&(id, _)| {
+                            dialog_prop(id)
+                                || [
+                                    PropId::AlertPart as u16,
+                                    PropId::Destructive as u16,
+                                    PropId::ReturnPresses as u16,
+                                ]
+                                .contains(&id)
+                        })
+                },
+            ) {
                 entry.part = Some((props.clone(), press));
             }
         }

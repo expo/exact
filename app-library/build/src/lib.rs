@@ -5,12 +5,16 @@ mod c;
 pub mod capabilities;
 mod cargo_toml;
 pub mod code_config;
+pub use code_config::drawing_only_module;
 pub mod codegen;
 pub mod codegen_blood;
 pub mod codegen_c;
 pub mod codegen_cpp;
+pub mod codegen_kotlin;
+mod codegen_kotlin_jni;
 pub mod codegen_laser;
 mod codegen_schema_c;
+pub mod codegen_swift;
 pub mod codegen_zig;
 mod cpp;
 pub mod desktop;
@@ -18,15 +22,23 @@ pub mod direct;
 mod direct_blood;
 mod direct_c;
 mod direct_cpp;
+mod direct_kotlin;
 mod direct_laser;
+mod direct_swift;
 mod direct_zig;
 mod host_test;
 pub mod ir;
 mod kotlin;
+#[cfg(test)]
+mod kotlin_android_tests;
+mod kotlin_maven;
 mod laser;
 pub mod rust_naming;
 mod services;
 mod swift;
+mod swift_pkg;
+#[cfg(test)]
+mod swift_pkg_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -36,7 +48,13 @@ mod typed_c_tests;
 #[cfg(test)]
 mod typed_cpp_tests;
 #[cfg(test)]
+mod random_tests;
+#[cfg(test)]
+mod typed_kotlin_tests;
+#[cfg(test)]
 mod typed_laser_tests;
+#[cfg(test)]
+mod typed_swift_tests;
 #[cfg(test)]
 mod typed_tests;
 #[cfg(test)]
@@ -52,9 +70,12 @@ pub use desktop::{
     build_shared, check_desktop, library_file, uses_any, DesktopAppCode, EXPORT as DESKTOP_EXPORT,
 };
 pub use host_test::{build_host_libraries, BuiltHostLibrary};
-pub use kotlin::{check_kotlin_tools, check_kotlin_wasm_tools, KotlinDevCompiler};
+pub use kotlin::{
+    check_kotlin_tools, check_kotlin_wasm_tools, kotlin_types_source, KotlinDevCompiler,
+};
 pub use laser::{find_laser, laser_types_source, REQUIRED_LASER_COMMIT, REQUIRED_LASER_SHORT};
 pub use services::{check_service_grants, services_need, ServicesNeed};
+pub use swift::swift_types_source;
 pub use zig::{find_zig, zig_types_source, REQUIRED_ZIG_VERSION};
 
 use oxc_allocator::Allocator;
@@ -95,10 +116,18 @@ struct ExportForm {
 /// test, unless `EXACT_REQUIRE_ALL_LANGS=1`.
 #[doc(hidden)]
 pub fn test_compiler(language: Language) -> bool {
-    let found = match language {
-        Language::Zig => find_zig(&[]),
-        Language::Laser => find_laser(&[]),
-        Language::Blood => find_blood(&[]),
+    let found: Result<(), String> = match language {
+        Language::Zig => find_zig(&[]).map(|_| ()),
+        Language::Laser => find_laser(&[]).map(|_| ()),
+        Language::Blood => find_blood(&[]).map(|_| ()),
+        Language::Swift => {
+            if cfg!(target_os = "macos") {
+                Ok(())
+            } else {
+                Err("Swift compiler requires macOS on this machine".into())
+            }
+        }
+        Language::Kotlin => check_kotlin_tools(),
         _ => return true,
     };
     let Err(why) = found else { return true };
@@ -164,14 +193,28 @@ impl Language {
     pub const fn supports_direct(self) -> bool {
         matches!(
             self,
-            Self::Rust | Self::C | Self::Cpp | Self::Zig | Self::Laser | Self::Blood
+            Self::Rust
+                | Self::C
+                | Self::Cpp
+                | Self::Zig
+                | Self::Laser
+                | Self::Blood
+                | Self::Swift
+                | Self::Kotlin
         )
     }
 
     pub const fn needs_plans(self) -> bool {
         matches!(
             self,
-            Self::Rust | Self::C | Self::Cpp | Self::Zig | Self::Laser | Self::Blood
+            Self::Rust
+                | Self::C
+                | Self::Cpp
+                | Self::Zig
+                | Self::Laser
+                | Self::Blood
+                | Self::Swift
+                | Self::Kotlin
         )
     }
 
@@ -294,6 +337,12 @@ impl Language {
         }
         if self == Self::Blood {
             return Ok(direct_blood::parse_blood_export_header(text)?.sources);
+        }
+        if self == Self::Swift {
+            return Ok(direct_swift::parse_swift_export_header(text)?.sources);
+        }
+        if self == Self::Kotlin {
+            return Ok(direct_kotlin::parse_kotlin_export_header(text)?.sources);
         }
         let form = self.export_form();
         let file = self.file_name();
@@ -682,9 +731,9 @@ fn resolve_local_ts(dir: &Path, spec: &str) -> Option<PathBuf> {
 }
 
 /// Shared source-ownership check for all hosts across every compiled file in `app`: refuses
-/// sibling `.swift`/`.kt` files, refuses `exact:app` / `exact:table` imports when no compiled
-/// language present supports direct functions, refuses duplicate source ownership between two
-/// compiled files or between a compiled file and `app.ts`, and validates direct function uniqueness.
+/// `exact:app` / `exact:table` imports when no compiled language present supports direct
+/// functions, refuses duplicate source ownership between two compiled files or between a compiled
+/// file and `app.ts`, and validates direct function uniqueness.
 pub fn check_all_sources(
     app: &Path,
     plan_sources: &[String],
@@ -692,34 +741,6 @@ pub fn check_all_sources(
     let langs = detect_all(app)?;
     if langs.is_empty() {
         return Ok(Vec::new());
-    }
-    for (lang, _) in &langs {
-        let file = lang.file_name();
-        if matches!(lang, Language::Swift | Language::Kotlin) {
-            let ext = if *lang == Language::Swift {
-                "swift"
-            } else {
-                "kt"
-            };
-            if let Ok(entries) = fs::read_dir(app) {
-                let mut extras: Vec<String> = entries
-                    .flatten()
-                    .filter(|entry| entry.path().is_file())
-                    .filter_map(|entry| {
-                        let name = entry.file_name().to_str()?.to_owned();
-                        (name != file
-                            && Path::new(&name).extension().and_then(|s| s.to_str()) == Some(ext))
-                        .then_some(name)
-                    })
-                    .collect();
-                extras.sort();
-                if let Some(extra) = extras.first() {
-                    return Err(format!(
-                        "Exact compiles only {file} and does not compile {extra}; move its code into {file} or remove {extra}."
-                    ));
-                }
-            }
-        }
     }
     if !langs.iter().any(|(l, _)| l.supports_direct()) && ts_imports_direct(app)? {
         return Err(refuse_non_direct_lang(langs[0].0));
@@ -1260,7 +1281,14 @@ impl Package<'_> {
                 Language::Blood => {
                     self.check_blood(&source)?;
                 }
-                Language::Swift | Language::Kotlin => {}
+                Language::Swift => {
+                    if cfg!(target_os = "macos") && apple_target(self.target).is_ok() {
+                        self.check_swift(&source, release)?;
+                    }
+                }
+                Language::Kotlin => {
+                    self.check_kotlin(&source, release)?;
+                }
             }
         }
         Ok(())
@@ -1454,35 +1482,4 @@ pub fn run(mut command: Command, what: &str) -> Result<(), String> {
         (true, true) => format!("exited with {}", out.status),
     };
     Err(format!("{what}:\n{detail}"))
-}
-
-/// Whether `app/logic/src/lib.rs` declares only `exact_logic_abi::export_draw!` (Canvas 2D
-/// drawing without legacy `exact_logic_abi::export!` data queries), so it can coexist with
-/// compiled app code (`app.rs`, `app.c`, `app.swift`, `app.kt`).
-pub fn drawing_only_module(app: &Path) -> bool {
-    let Ok(text) = fs::read_to_string(app.join("logic/src/lib.rs")) else {
-        return false;
-    };
-    let Ok(file) = syn::parse_file(&text) else {
-        return false;
-    };
-    if file.shebang.is_some() || !file.attrs.iter().all(|a| a.path().is_ident("doc")) {
-        return false;
-    }
-    let mut draws = 0usize;
-    for item in file.items {
-        let syn::Item::Macro(m) = item else {
-            return false;
-        };
-        if !m.attrs.is_empty()
-            || m.ident.is_some()
-            || m.mac.path.segments.len() != 2
-            || m.mac.path.segments[0].ident != "exact_logic_abi"
-            || m.mac.path.segments[1].ident != "export_draw"
-        {
-            return false;
-        }
-        draws += 1;
-    }
-    draws == 1
 }

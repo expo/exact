@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 /// A body in the place where a call left it.
 #[derive(Clone)]
 pub(crate) struct Call {
-    start: usize,
+    pub(super) start: usize,
     pub(super) end: usize,
     /// The local or action parameter that holds each argument.
     args: Vec<(Opcode, u64)>,
@@ -47,7 +47,7 @@ pub(crate) struct Bodies {
 pub(crate) type Printed = BTreeMap<String, Function>;
 
 pub(crate) struct Function {
-    definition: String,
+    pub(super) definition: String,
     effects: Effects,
 }
 
@@ -81,9 +81,8 @@ fn closed(i: &Instruction, push: bool) -> bool {
             true
         }
         Call => Stdlib::from_wire(i.args[0] as u8).is_some_and(|f| {
-            f == Stdlib::EncodeRouteSegment
-                || push
-                    && (matches!(f, Stdlib::Stack | Stdlib::Top) || crate::routes::moves_router(f))
+            matches!(f, Stdlib::EncodeRouteSegment | Stdlib::Stack | Stdlib::Top)
+                || push && crate::routes::moves_router(f)
                 || matches!(super::function(f), super::Disposition::Lowered(_))
         }),
         _ => false,

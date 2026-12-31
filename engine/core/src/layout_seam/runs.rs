@@ -202,10 +202,20 @@ impl LayoutSeam {
         root
     }
 
-    /// The output of a row. A run shrinks by as much as its paragraph.
+    /// The output of a row. A run shrinks by as much as its paragraph, and a version of a
+    /// `-exact-view-that-fits` box that layout did not choose has no display.
     pub(super) fn row_output(&self, row: &LayoutRow, style: &ComputedStyle) -> LayoutOutput {
-        #[cfg_attr(not(exact_text_fit), allow(unused_mut))]
+        #[cfg_attr(not(any(exact_text_fit, exact_view_that_fits)), allow(unused_mut))]
         let mut output = row.output_with_style(style);
+        #[cfg(exact_view_that_fits)]
+        if !row.participates
+            && !row.kind.is_top_layer()
+            && (row.parent)
+                .and_then(|parent| self.rows.get(parent))
+                .is_some_and(|parent| parent.style.get().view_that_fits())
+        {
+            output.display = crate::style_ir::Display::None;
+        }
         #[cfg(exact_text_fit)]
         if let Some(root) = (row.parent)
             .filter(|_| is_text_slot(row.kind))
@@ -218,6 +228,22 @@ impl LayoutSeam {
             output.font_size = points::shrunk_size(own, root.shrunk, from);
         }
         output
+    }
+
+    /// Mark the children of a box that becomes a `-exact-view-that-fits` box or stops being one.
+    /// `row_output` reads that of the box.
+    #[cfg(exact_view_that_fits)]
+    pub(super) fn touch_versions(
+        &mut self,
+        owner: SlotId,
+        j: &mut TxnJournal,
+    ) -> Result<(), CoreFault> {
+        let mut next = self.row(owner)?.first.get();
+        while let Some(id) = next {
+            j.before_layout(id, &mut self.rows)?;
+            next = self.row(id)?.next.get();
+        }
+        Ok(())
     }
 
     /// Mark the runs of a paragraph that shrinks to another size.

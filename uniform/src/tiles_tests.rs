@@ -1067,6 +1067,7 @@ fn a_scroller_in_a_translucent_box_stays_in_the_layer_of_the_box() {
         let faded = std::sync::Arc::new(Faded {
             node: 4,
             opacity,
+            casts: vec![],
             within: None,
             around: None,
         });

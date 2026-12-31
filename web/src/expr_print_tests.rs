@@ -264,7 +264,7 @@ fn a_checked_choice_runs_only_the_selected_initializer_before_writing() {
   action choose:
     name = (names.at(0) ?? (name + "!")).trim()
   action pick:
-    name = first ? name + "!" : (name + "?").trim()
+    name = first ? name + "!" + "é" : (name + "?").trim()
   action repeat:
     name = first ? (name + name) + "!" : (name + name) + "?"
   view:
@@ -296,7 +296,18 @@ fn a_checked_choice_runs_only_the_selected_initializer_before_writing() {
     if (JSON.stringify(trace) !== JSON.stringify(s1 ? [""] : ["!", "item!"])) throw Error(trace);
     trace.length = 0;
     {pick}
-    if (trace.join() !== (s1 ? "!, item!" : "?,item?")) throw Error(trace);
+    if (trace.join() !== (s1 ? "!,é, item!é" : "?,item?")) throw Error(trace);
+    if (first) {{
+        const join = $concat;
+        for (const stop of ["!", "é"]) {{
+            trace.length = 0;
+            $concat = (a,b) => {{ if (b === stop) throw Error(b); return a+b; }};
+            let refusal;
+            try {{ {pick} }} catch (error) {{ refusal = error.message; }}
+            if (refusal !== stop || trace.length) throw Error("wrote before both checks");
+        }}
+        $concat = join;
+    }}
     trace.length = 0;
     s2 = ["a", "b"];
     {tag}

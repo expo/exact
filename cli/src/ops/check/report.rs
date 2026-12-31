@@ -1082,7 +1082,10 @@ fn check_rust_app_code(
         contract::root::checkout()
     };
     let work = exact_library_build::check_work_dir(app);
-    let target = check_rust_target(host);
+    let has_rust = langs
+        .iter()
+        .any(|(l, _)| *l == exact_library_build::Language::Rust);
+    let target = check_rust_target(host, has_rust);
     exact_library_build::Package {
         app,
         root: &root,
@@ -1095,7 +1098,7 @@ fn check_rust_app_code(
     .check_all(release)
 }
 
-fn check_rust_target(host: Option<&str>) -> String {
+fn check_rust_target(host: Option<&str>, has_rust: bool) -> String {
     let native = exact_library_build::host_target();
     let want = match host {
         Some("ios") if cfg!(target_os = "macos") => Some(if cfg!(target_arch = "aarch64") {
@@ -1109,6 +1112,9 @@ fn check_rust_target(host: Option<&str>) -> String {
     let Some(want) = want else {
         return native;
     };
+    if !has_rust {
+        return want.to_owned();
+    }
     static SYSROOT: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
     let sysroot = SYSROOT.get_or_init(|| {
         std::process::Command::new("rustc")

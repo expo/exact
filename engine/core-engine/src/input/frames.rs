@@ -118,7 +118,21 @@ fn report(value: &str) -> Option<(EventKind, &str, Value)> {
         return Some((EventKind::Newwindow, source, Value::record(record)));
     }
     let event = *exact_core_plan::FRAME_EVENTS.get(row)?;
+    let kind = if cfg!(exact_android_frame_forms)
+        && event == EventKind::Navigate
+        && source
+            .get(.."data:text/html".len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:text/html"))
+    {
+        if state & 8 != 0 {
+            "form"
+        } else {
+            "push"
+        }
+    } else {
+        ""
+    };
     let state = [1, 2, 4].map(|bit| state & bit != 0);
-    let record = navigation(0, "", state, [url, destination, title, error, message]);
+    let record = navigation(0, kind, state, [url, destination, title, error, message]);
     Some((event, source, record))
 }
