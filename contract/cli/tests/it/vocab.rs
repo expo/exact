@@ -553,6 +553,7 @@ fn contextual_attributes_are_refused_elsewhere() {
         ("rowspan", "view", "rowspan=2"),
         ("scope", "view", "scope=\"col\""),
         ("partition", "view", "partition=\"persist:work\""),
+        ("-exact-navigation", "view", r#"-exact-navigation="all""#),
         (
             "messageOrigins",
             "view",
