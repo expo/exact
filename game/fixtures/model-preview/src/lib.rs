@@ -70,17 +70,26 @@ fn room() -> LateModels {
     }
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+mod hosted;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub use hosted::{apple_world, hosted, producers};
+
 /// Adds the producer that draws the place, and gives the page its places.
 pub fn places(session: &mut GameSession) -> Result<Uploads, Refusal> {
-    session.reserve(|renderer| {
-        // The game has no models of its own.
-        let own = catalogue::write(0, [0; 2], &[], &[]);
-        let assets = ModelAssets::new(Shelf::default(), &own)?.reserve(room())?;
-        let mut solids = Solids::new();
-        solids.models(assets.clone());
-        renderer.add(solids);
-        Ok(assets)
-    })
+    session.reserve(reserve)
+}
+
+fn reserve(
+    renderer: &mut exact_game_web::Adding<'_>,
+) -> Result<ModelAssets, exact_game_asset::Refused> {
+    // The game has no models of its own.
+    let own = catalogue::write(0, [0; 2], &[], &[]);
+    let assets = ModelAssets::new(Shelf::default(), &own)?.reserve(room())?;
+    let mut solids = Solids::new();
+    solids.models(assets.clone());
+    renderer.add(solids);
+    Ok(assets)
 }
 
 #[cfg(target_arch = "wasm32")]
