@@ -467,6 +467,27 @@ impl NodeCache {
         };
         self.insert_slot(kind, solver, &key, id);
     }
+    /// Keeps the layout `id`, and `observed` as the box's first record, which holds `id` twice.
+    pub(crate) fn store_first(
+        &mut self,
+        solver: crate::Solver,
+        id: FragmentId,
+        observed: crate::incremental::ObservedNode,
+    ) {
+        debug_assert!(self.observed.is_none());
+        self.observed = Some(Box::new(observed));
+        let key = {
+            let mut store = self.arena.store.borrow_mut();
+            let (f, refs) = store.fragments.get_mut(&id).expect("unknown fragment");
+            assert_eq!(f.node, self.node);
+            let kept = f.provisional.is_none();
+            *refs += 2 + u32::from(kept);
+            kept.then_some(f.key)
+        };
+        if let Some(key) = key {
+            self.insert_slot(CacheKind::Layout, solver, &key, id);
+        }
+    }
     /// Verify `(space, epoch)`, read `(proof, provisional)`, retain for the cache when
     /// non-provisional, and release the frame's `space` reference under one arena borrow.
     #[inline]

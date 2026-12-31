@@ -1316,7 +1316,20 @@ A `role` must be an ARIA role: `exact check` refuses a misspelt one, such as `ro
 | `article`, `columnheader`, `complementary`, `main`, `meter`, `navigation`, `note`, `rowheader`, `table` and `tooltip` | iOS |
 | `toolbar`, except with [`toolbarPlacement="bottom"`](navigation.md#put-actions-and-search-at-the-bottom) | iOS |
 | `menu` and `menuitem`, except in a [menu](interactions.md#dialogs-menus-and-sheets) | iOS |
-| `img` and `image`, except on a layout box, `button`, `link` or `image` | macOS |
+| `img` and `image`, except on a button, a link, an `image` or a box that does not scroll | macOS |
+
+To present several texts as one picture, put `role="img"` and an `aria-label` on the box around them:
+
+```contract
+component App:
+  view:
+    row role="img" aria-label="Rated 2 of 3":
+      text "★"
+      text "★"
+      text "☆"
+```
+
+This app passes `exact check` on the web, iOS, macOS, Android, Linux and Windows. On iOS, macOS and Windows, assistive technology gets one image named "Rated 2 of 3" and none of the texts inside. Android exposes the image and also each text. Linux exposes the texts, but does not present the box as an image.
 
 On iOS, put `role="row"` on a layout row and `press` on a button inside it.
 
