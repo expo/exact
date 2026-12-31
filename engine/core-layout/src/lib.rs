@@ -55,7 +55,7 @@ mod versions;
 pub use drivers::*;
 pub use inline::{
     attach_shaper, attach_shaper_with_label_breaks, driver_all_with_inline,
-    driver_block_with_inline, Divide, LabelBreaks, DIVIDES_WORDS,
+    driver_block_with_inline, with_run_fragments, Divide, LabelBreaks, DIVIDES_WORDS,
 };
 use job::DriverJob;
 #[cfg(test)]
@@ -1282,8 +1282,14 @@ impl LayoutDriver for CoreLayoutDriver {
         &self,
         paragraph: SlotId,
         runs: &[(SlotId, core::ops::Range<usize>)],
-    ) -> Option<PlacedRuns> {
-        (self.inline.as_ref()?.run_fragments)(self, paragraph, runs)
+    ) -> Result<PlacedRuns, CoreFault> {
+        let Some(inline) = self.inline.as_ref() else {
+            return Ok(PlacedRuns::new());
+        };
+        let fragments = inline.run_fragments;
+        debug_assert!(fragments.is_some(), "needs `with_run_fragments`");
+        let fragments = fragments.ok_or(CoreFault::InvalidPhase)?;
+        Ok(fragments(self, paragraph, runs).unwrap_or_default())
     }
 
     #[cfg(any(not(exact_core_product), exact_geometry_observers))]

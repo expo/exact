@@ -45,6 +45,11 @@ The aliases start `LauncherActivity`. It shows no window, has no task affinity
 and stays out of Recents. It starts `ExactActivity` in the app's task with the
 launcher's intent and ends. The task therefore never depends on an alias.
 
+On Android 12 and later, Back at the root of a launcher task moves it behind
+other tasks. Because the aliases own the launcher entry, `LauncherActivity`
+marks the launch so `ExactActivity` can preserve that behavior. While the app
+can pop a screen or dismiss a dialog, its own Back handler takes precedence.
+
 A switch enables the new alias, then disables the old one, both with
 `DONT_KILL_APP`, so the launcher has an entry at every moment.
 
