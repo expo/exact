@@ -1362,4 +1362,40 @@ component Pad(paint: string, id: string = ""):
     let single = super::tests::component_page(CALLS, &source.replace("#475569", "#2563eb"));
     assert!(single.contains("fill:#2563eb"));
     assert!(!single.contains(r##"v==="#2563eb""##));
+    let duplicate = source.replace("      Pad(", "      Pad(id=\"dup\", ");
+    let result = crate::tests::build_app(CALLS, &duplicate, false).1;
+    assert!(
+        result.findings.iter().any(|f| f
+            .message
+            .contains(r#"id "dup" matches 2 elements; give each target a distinct id"#)),
+        "{:?}",
+        result.findings
+    );
+}
+
+#[test]
+fn indexed_background_colors_keep_the_lookup_and_hex_check() {
+    for n in [1, 20] {
+        let colors = (0..n)
+            .map(|i| format!(r##""#{i:06x}""##))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let src = format!(
+            r##"component App:
+  state idx = 30
+  action next:
+    idx = idx + 1
+  view:
+    column:
+      button "Next" press=next background-color=([{colors}].at(idx) ?? "#abcdef")
+"##
+        );
+        let page = component_page(CALLS, &src);
+        assert!(
+            page.contains("Expected #RRGGBB for background-color"),
+            "{n} colors"
+        );
+        assert!(!page.contains(r##"v==="#000000""##));
+        assert!(page.contains("#abcdef"));
+    }
 }

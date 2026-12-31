@@ -122,6 +122,7 @@ impl Entry {
         };
         if op.op == O::LoadDerive && self.style_type == Some(StyleType::Text) {
             self.among = passed(plan, id as u32);
+            self.from_prop = self.among.is_some();
         }
     }
 }
@@ -762,19 +763,12 @@ pub(crate) fn finite_lower(
         {
             *cx.traps = true;
             numeric_css(cx.plan, id, value, dimension, cx.scope.block_gutter, map)
-        } else if let (Some(Value::List(items)), false) = (&value.among, value.option) {
-            if items.len() == 1 && !*cx.traps {
-                return map(&items[0]);
-            }
-            // The item is one of the list's, so its CSS is one of theirs.
-            let mut arms = String::new();
-            for item in items.iter() {
-                let key = super::literal(item).ok_or("choose between literal values")?;
-                arms.push_str(&format!("if(v==={key})return {};", map(item)?));
-            }
-            cx.scope.spend(arms.len())?;
-            Ok(format!("(v=>{{{arms}}})({})", value.js))
-        } else if let Some(Swatch { id, reset, arm }) = &cx.scope.swatch {
+        } else if let Some(Swatch { id, reset, arm }) = cx
+            .scope
+            .swatch
+            .as_ref()
+            .filter(|_| !value.from_prop || value.option)
+        {
             *cx.traps = true;
             let name = crate::projection::styles::css_name(*id);
             let row = match id {
@@ -806,6 +800,17 @@ pub(crate) fn finite_lower(
                 "((v)=>{{{arms}if(typeof v!=='string'||!/^#[0-9a-fA-F]{{6}}$/.test(v))throw Error('Expected #RRGGBB for {row}, got '+v);return '{name}:'+v+';{reset}'}})({})",
                 value.js
             ))
+        } else if let (Some(Value::List(items)), false) = (&value.among, value.option) {
+            if value.from_prop && items.len() == 1 && !*cx.traps {
+                return map(&items[0]);
+            }
+            let mut arms = String::new();
+            for item in items.iter() {
+                let key = super::literal(item).ok_or("choose between literal values")?;
+                arms.push_str(&format!("if(v==={key})return {};", map(item)?));
+            }
+            cx.scope.spend(arms.len())?;
+            Ok(format!("(v=>{{{arms}}})({})", value.js))
         } else {
             Err("value needs finite constant alternatives; replace the unbounded result with literal arms".into())
         }

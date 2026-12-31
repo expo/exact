@@ -10,6 +10,7 @@
 
 use crate::components::component_inputs;
 use crate::components_empty::EmptyProps;
+use crate::components_svg_tint as svg;
 use contract_syntax::{Attr, Component, Expanded, Expr, Node, Span, Stmt};
 use contract_types::{ComponentTypes, Ref, Scope, Ty, Types};
 use std::collections::{BTreeMap, BTreeSet};
@@ -317,13 +318,11 @@ pub(crate) fn framed_candidate<'a>(
                     framed_element(tag, attrs, (in_svg, classes, keyed || declared))?;
                 }
                 if tag == "svg" && !in_svg {
-                    if crate::components_svg_tint::is_fixed_drawing(attrs, children) {
+                    if svg::is_fixed_drawing(attrs, children) {
                         continue;
                     }
-                    // A native host bakes a drawing before a call supplies its arguments.
-                    if !options.web_target
-                        || crate::components_svg_tint::has_id(attrs, children, ids)
-                    {
+                    // Native hosts bake the drawing before a call supplies its arguments.
+                    if !options.web_target || svg::has_id(attrs, children, ids) {
                         return Err("computed-svg");
                     }
                     in_svg = true;
@@ -1076,9 +1075,7 @@ pub(crate) fn prune_nested_dag(
                         && (has_children_slot(c)
                             || !inlineable_pure_child(target)
                             || by_name.get(target.as_str()).is_some_and(|child| {
-                                crate::components_svg_tint::has_inline_unproved_svg_tint(
-                                    file, child, args,
-                                )
+                                svg::has_inline_unproved_svg_tint(file, child, args)
                             }))
                 }
                 _ => false,
