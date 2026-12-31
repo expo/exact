@@ -786,6 +786,8 @@ pub enum Step {
         name: String,
         /// None saves the reference. Some compares each channel with this tolerance.
         within: Option<u8>,
+        /// The share of the pixels that may differ by more, in hundredths of a percent.
+        except: u16,
         /// Where.
         span: Span,
     },
