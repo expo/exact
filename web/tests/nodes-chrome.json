@@ -808,6 +808,10 @@
   {
    "property": "videoCuts",
    "reason": "the media controller synchronizes live playback properties"
+  },
+  {
+   "property": "frameNavigation",
+   "reason": "this property needs host behaviour beyond an HTML attribute"
   }
  ],
  "View": {

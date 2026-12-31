@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 #[derive(Default)]
 pub(crate) struct Locals {
     pub parsed: bool,
+    pub confined: bool,
     pub actor: bool,
     pub random_calls: HashSet<usize>,
     pub confined_reads: HashSet<usize>,
@@ -131,6 +132,7 @@ fn build_locals(src: &str, scope: Scope, parsed: &ParserReturn<'_>) -> Locals {
     }
     let mut locals = Locals {
         parsed: true,
+        confined: matches!(scope, Scope::Confined),
         ..Default::default()
     };
     let typescript = parsed.program.source_type.is_typescript();
@@ -199,18 +201,15 @@ fn build_locals(src: &str, scope: Scope, parsed: &ParserReturn<'_>) -> Locals {
     for node in nodes.iter() {
         let span = match node.kind() {
             AstKind::IdentifierReference(id)
-                if matches!(scope, Scope::Confined)
+                if locals.confined
                     && matches!(id.name.as_str(), "Function" | "globalThis")
-                    && built.semantic.is_unresolved_reference(node.id()) =>
+                    && built.semantic.is_unresolved_reference(node.id())
+                    && match id.name.as_str() {
+                        "Function" => compiler_alias(&built.semantic, node.id()).is_some(),
+                        _ => guest_slot(&built.semantic, node.id()).is_some(),
+                    } =>
             {
-                let allowed = if id.name == "Function" {
-                    compiler_alias(&built.semantic, node.id())
-                } else {
-                    guest_slot(&built.semantic, node.id())
-                };
-                if allowed.is_some() {
-                    locals.confined_reads.insert(id.span.start as usize);
-                }
+                locals.confined_reads.insert(id.span.start as usize);
                 continue;
             }
             AstKind::StaticMemberExpression(m) => {
@@ -315,7 +314,7 @@ fn build_locals(src: &str, scope: Scope, parsed: &ParserReturn<'_>) -> Locals {
             }
             AstKind::IdentifierReference(id)
                 if super::is_host_global(&id.name)
-                    || matches!(scope, Scope::Confined) && id.name == "fetch" =>
+                    || locals.confined && matches!(id.name.as_str(), "fetch" | "globalThis") =>
             {
                 let read = id.reference_id.get().is_some_and(|r| {
                     let reference = scoping.get_reference(r);
@@ -1213,6 +1212,29 @@ fn first_own_key(
     Some(())
 }
 
+fn arrow_parameter(nodes: &AstNodes<'_>, param: NodeId) -> Option<(SymbolId, usize)> {
+    let arrow = nodes.parent_id(nodes.parent_id(param));
+    let AstKind::ArrowFunctionExpression(f) = nodes.kind(arrow) else {
+        return None;
+    };
+    let decl = nodes.parent_id(arrow);
+    let AstKind::VariableDeclarator(d) = nodes.kind(decl) else {
+        return None;
+    };
+    if !matches!(
+        nodes.parent_kind(nodes.parent_id(decl)),
+        AstKind::Program(_)
+    ) {
+        return None;
+    }
+    let pos = f
+        .params
+        .items
+        .iter()
+        .position(|p| p.node_id.get() == param)?;
+    Some((d.id.get_binding_identifier()?.symbol_id.get()?, pos))
+}
+
 fn record_lookup(
     sem: &Semantic<'_>,
     member: &ComputedMemberExpression<'_>,
@@ -1225,25 +1247,13 @@ fn record_lookup(
     let AstKind::FormalParameter(p) = nodes.kind(param) else {
         return None;
     };
-    let arrow = nodes.parent_id(nodes.parent_id(param));
-    let AstKind::ArrowFunctionExpression(f) = nodes.kind(arrow) else {
-        return None;
-    };
-    let decl = nodes.parent_id(arrow);
-    let AstKind::VariableDeclarator(d) = nodes.kind(decl) else {
-        return None;
-    };
     if p.initializer.is_some()
         || !matches!(p.pattern, BindingPattern::BindingIdentifier(_))
         || !scopes.symbol_redeclarations(input).is_empty()
-        || !matches!(
-            nodes.parent_kind(nodes.parent_id(decl)),
-            AstKind::Program(_)
-        )
     {
         return None;
     }
-    let helper = d.id.get_binding_identifier()?.symbol_id.get()?;
+    let (helper, pos) = arrow_parameter(nodes, param)?;
     if scopes.symbol_is_unused(helper) || !scopes.symbol_redeclarations(helper).is_empty() {
         return None;
     }
@@ -1253,11 +1263,6 @@ fn record_lookup(
         AstKind::SequenceExpression(_) => first_own_key(sem, member, input)?,
         _ => return None,
     }
-    let pos = f
-        .params
-        .items
-        .iter()
-        .position(|p| p.node_id.get() == param)?;
     for r in scopes.get_resolved_references(helper) {
         let AstKind::CallExpression(call) = nodes.parent_kind(r.node_id()) else {
             return None;
@@ -1281,26 +1286,26 @@ fn record_lookup(
     Some(())
 }
 
-// A private unary function has a closed set of inputs only when every
+// A private function has a closed set of inputs only when every
 // reference calls it directly. Passing the function on loses the proof.
 fn parameter_fact(semantic: &Semantic<'_>, decl: NodeId, known: &[Option<Fact>]) -> Option<Fact> {
     let nodes = semantic.nodes();
     let scopes = semantic.scoping();
-    let params = nodes.parent_id(decl);
-    let id = nodes.parent_id(params);
-    let AstKind::Function(function) = nodes.kind(id) else {
-        return None;
+    let id = nodes.parent_id(nodes.parent_id(decl));
+    let (symbol, position) = match nodes.kind(id) {
+        AstKind::Function(f)
+            if f.is_function_declaration()
+                && f.params.items.len() == 1
+                && matches!(
+                    nodes.parent_kind(id),
+                    AstKind::Program(_) | AstKind::FunctionBody(_)
+                ) =>
+        {
+            (f.id.as_ref()?.symbol_id.get()?, 0)
+        }
+        AstKind::ArrowFunctionExpression(_) => arrow_parameter(nodes, decl)?,
+        _ => return None,
     };
-    if !function.is_function_declaration()
-        || function.params.items.len() != 1
-        || !matches!(
-            nodes.parent_kind(id),
-            AstKind::Program(_) | AstKind::FunctionBody(_)
-        )
-    {
-        return None;
-    }
-    let symbol = function.id.as_ref()?.symbol_id.get()?;
     if !scopes.symbol_redeclarations(symbol).is_empty() {
         return None;
     }
@@ -1312,10 +1317,16 @@ fn parameter_fact(semantic: &Semantic<'_>, decl: NodeId, known: &[Option<Fact>])
         let AstKind::CallExpression(call) = nodes.parent_kind(r.node_id()) else {
             return None;
         };
-        if call.callee.span() != nodes.get_node(r.node_id()).span() {
+        if call.callee.node_id() != r.node_id()
+            || call
+                .arguments
+                .iter()
+                .take(position)
+                .any(|arg| arg.is_spread())
+        {
             return None;
         }
-        let value = classify(call.arguments.first()?.as_expression()?, known, 0)?;
+        let value = classify(call.arguments.get(position)?.as_expression()?, known, 0)?;
         result = Some(match result {
             Some(previous) => previous.join(value)?,
             None => value,

@@ -1,0 +1,11 @@
+--- a/host/macos/src/bundle_plan.rs
++++ b/host/macos/src/bundle_plan.rs
+@@ -134,7 +134,7 @@
+         if !mac {
+             return Err("Cannot read a compressed Mac plan; run this on a Mac.".into());
+         }
+-        return Ok(exact_plan::Plan::decode(&unframe(bytes)?).ok());
++        return decode(bytes).map(Some);
+     }
+     Ok(exact_plan::Plan::decode(bytes).ok())
+ }

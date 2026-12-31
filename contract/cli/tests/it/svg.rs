@@ -1088,8 +1088,8 @@ fn box_transforms_are_refused_inline_and_through_classes() {
             "`translate3d(…)` is a 3D function",
         ),
         (
-            "transform=\"rotateX(10deg)\"",
-            "`rotateX(…)` is a 3D function",
+            "transform=\"rotate3d(1, 0, 0, 10deg)\"",
+            "`rotate3d(…)` is a 3D function",
         ),
         (
             "transform=\"translate(1px, 2px, 3px)\"",
@@ -1129,10 +1129,10 @@ fn box_transforms_are_refused_inline_and_through_classes() {
             "transform=(small ? \"scale(0.8)\" : \"skewZ(1deg)\")",
             "`skewZ(…)` is not a transform function",
         ),
-        ("class=Turned", "`rotateX(…)` is a 3D function"),
+        ("class=Turned", "`rotate3d(…)` is a 3D function"),
         (
             "class=(small ? Scaled : Turned)",
-            "`rotateX(…)` is a 3D function",
+            "`rotate3d(…)` is a 3D function",
         ),
     ];
     for element in [
@@ -1152,7 +1152,7 @@ fn box_transforms_are_refused_inline_and_through_classes() {
                 r#"style Scaled
   transform="scale(0.8)"
 style Turned
-  transform="rotateX(10deg)"
+  transform="rotate3d(1, 0, 0, 10deg)"
 component App
   state matrix = "scale(0.8)"
   state small = true
@@ -1219,8 +1219,8 @@ fn box_transforms_report_independent_attribute_refusals() {
         "button appearance=\"none\" aria-label=\"probe\" width=20 height=20",
     ] {
         for transform in [
-            "transform=\"rotateX(10deg)\"",
-            "transform=(small ? \"scale(1)\" : \"rotateX(10deg)\")",
+            "transform=\"rotate3d(1, 0, 0, 10deg)\"",
+            "transform=(small ? \"scale(1)\" : \"rotate3d(1, 0, 0, 10deg)\")",
         ] {
             let source =
                 |body: &str| format!("component App\n  state small = true\n  view\n    {body}\n");
@@ -1240,7 +1240,7 @@ fn box_transforms_report_independent_attribute_refusals() {
                 ));
             }
             let mut message = format!(
-                "{}; here `rotateX(…)` is a 3D function",
+                "{}; here `rotate3d(…)` is a 3D function",
                 contract_lower::vocab::BOX_TRANSFORM_REFUSAL
             );
             if tag == "step-strip" {

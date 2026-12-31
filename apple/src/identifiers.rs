@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, ffi::c_void, ptr};
+use std::{ffi::c_void, ptr};
 
 /// Literal names on fixed mounts keep both their slot and their host number.
 /// A region can replace a named row even when its name is a literal.
@@ -14,7 +14,8 @@ pub fn fixed(p: &exact_plan::Plan) -> bool {
 #[derive(Default)]
 pub struct Cursor {
     since: Option<(u64, u64)>,
-    names: BTreeMap<u32, (u32, Box<str>, bool)>,
+    /// In the order of the slots, as the engine gives them.
+    names: Vec<(u32, u32, Box<str>)>,
 }
 
 impl Cursor {
@@ -50,31 +51,38 @@ fn publish<const EXCESS: bool>(
     mut query: impl FnMut(Option<(u64, u64)>, &mut dyn FnMut(u32, u32, &str)) -> Option<(u64, u64)>,
     mut emit: impl FnMut(u32, u32, Option<&str>),
 ) {
-    if let Some((incarnation, epoch)) = query(state.since, &mut |slot, id, name| {
+    let mut old = std::mem::take(&mut state.names).into_iter().peekable();
+    let (mut names, mut changed) = (Vec::with_capacity(old.len()), Vec::new());
+    let stamp = query(state.since, &mut |slot, id, name| {
+        while let Some((gone, ..)) = old.next_if(|(last, ..)| *last < slot) {
+            emit(gone, 0, None);
+        }
+        let last = old.next_if(|(last, ..)| *last == slot);
         if name.is_empty() {
-            if state.names.remove(&slot).is_some() {
+            if last.is_some() {
                 emit(slot, id, None);
             }
             return;
         }
-        if let Some((old, text, seen)) = state.names.get_mut(&slot) {
-            if !EXCESS && *old == id && text.as_ref() == name {
-                *seen = true;
-                return;
-            }
+        let same = last.filter(|(_, last, text)| !EXCESS && *last == id && **text == *name);
+        if same.is_none() {
+            changed.push(names.len());
         }
-        state.names.insert(slot, (id, name.into(), true));
-        emit(slot, id, Some(name));
-    }) {
-        // A changed epoch enumerates every live identifier. Clear each mark for the next one.
-        state.names.retain(|&slot, (_, _, seen)| {
-            if !*seen {
-                emit(slot, 0, None);
-            }
-            std::mem::take(seen)
-        });
-        state.since = (incarnation != 0).then_some((incarnation, epoch));
+        names.push(same.unwrap_or_else(|| (slot, id, name.into())));
+    });
+    // Without a new stamp nothing was visited.
+    let Some((incarnation, epoch)) = stamp else {
+        state.names = old.collect();
+        return;
+    };
+    for (gone, ..) in old {
+        emit(gone, 0, None);
     }
+    for (slot, id, name) in changed.into_iter().map(|at| &names[at]) {
+        emit(*slot, *id, Some(name));
+    }
+    state.names = names;
+    state.since = (incarnation != 0).then_some((incarnation, epoch));
 }
 
 /// # Safety

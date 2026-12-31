@@ -74,7 +74,7 @@ impl HttpTransport for Transport {
             capability.clone(),
             Box::new(req.clone()),
             exact_auth_door::ActorFetch {
-                peer: std::net::SocketAddr::new(ip, req.origin.port),
+                peers: req.peers(ip).collect(),
                 answer: send,
                 stream,
                 owner: owner.clone(),

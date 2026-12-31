@@ -38,6 +38,88 @@ import UIKit
   private var count = SidebarCount()
   private var addedTrait = false
 
+  // UIKit asks the ancestor for rotors and may keep one across a navigation.
+  // Resolve both stops again when the user turns it.
+  func connect(_ next: UINavigationController?) {
+    guard #available(iOS 26.0, *), detail !== next else { return }
+    detail?.viewIfLoaded?.accessibilityCustomRotorsBlock = nil
+    detail = next
+    guard let next else {
+      primary?.viewIfLoaded?.accessibilityCustomRotorsBlock = nil
+      return
+    }
+    let rotor = UIAccessibilityCustomRotor(name: "Sidebar and detail") { [weak self] query in
+      guard let (row, control) = self?.stops() else { return nil }
+      let forward = query.searchDirection == .next
+      let item: UIAccessibilityCustomRotorItemResult? = query.currentItem
+      guard item?.targetElement === (forward ? row : control) else { return nil }
+      return UIAccessibilityCustomRotorItemResult(
+        targetElement: forward ? control : row, targetRange: nil)
+    }
+    for nav in [primary, next] {
+      nav?.view.accessibilityCustomRotorsBlock = { [weak self] in
+        self?.stops() == nil ? nil : [rotor]
+      }
+    }
+  }
+
+  @available(iOS 26.0, *)
+  private func stops() -> (UIView, NSObject)? {
+    guard let primary, let detail, let row = highlight?.superview,
+      primary.presentedViewController == nil, detail.presentedViewController == nil,
+      primary.topViewController?.viewIfLoaded === page,
+      row.isAccessibilityElement, !row.accessibilityTraits.contains(.notEnabled),
+      primary.splitViewController?.isCollapsed != true,
+      primary.splitViewController?.isShowing(.primary) != false,
+      primary.splitViewController?.isShowing(.secondary) != false,
+      primary.splitViewController?.displayMode != .oneOverSecondary,
+      !hasModal(primary.topViewController?.viewIfLoaded),
+      let window = row.window, visible(row, in: window),
+      let page = detail.topViewController?.viewIfLoaded, visible(page, in: window), !hasModal(page)
+    else { return nil }
+    guard let control = firstControl(children(of: page), in: window) else { return nil }
+    return (row, control)
+  }
+
+  // Exact scopes a page’s accessibility tree to the open inline dialog.
+  private func hasModal(_ page: UIView?) -> Bool {
+    let first = page?.accessibilityElements?.first as? NSObject
+    return page?.accessibilityViewIsModal == true || first?.accessibilityViewIsModal == true
+  }
+
+  private func children(of element: NSObject) -> [Any] {
+    if let children = element.accessibilityElements { return children }
+    if let table = element as? UITableView { return table.visibleCells }
+    return (element as? UIView)?.subviews ?? []
+  }
+
+  private func visible(_ view: UIView, in window: UIWindow) -> Bool {
+    view.window === window
+      && !sequence(first: view, next: \.superview).contains {
+        $0.isHidden || $0.accessibilityElementsHidden || $0.alpha <= 0.01
+      }
+  }
+
+  private func firstControl(_ elements: [Any], in window: UIWindow) -> NSObject? {
+    for case let element as NSObject in elements {
+      let traits = element.accessibilityTraits
+      if element.accessibilityElementsHidden || traits.contains(.notEnabled) { continue }
+      if let view = element as? UIView, !visible(view, in: window) { continue }
+      if element.isAccessibilityElement {
+        if let control = element as? UIControl {
+          if control.isEnabled && control.isUserInteractionEnabled { return control }
+        } else if let area = element as? UITextView {
+          if area.isEditable && area.isUserInteractionEnabled { return area }
+        } else if !traits.intersection([.button, .link, .adjustable]).isEmpty {
+          return element
+        }
+      } else if let found = firstControl(children(of: element), in: window) {
+        return found
+      }
+    }
+    return nil
+  }
+
   func mount(_ next: UIView?) {
     guard next !== content else { return }
     if let saved {
@@ -142,7 +224,10 @@ import UIKit
     let id = UInt32(exactly: content.tag), let chrome = host.chrome(id), chrome.scroll != 0,
     let site: ExactSceneSite = scene.row(chrome.scroll, .site), site.grouped_edges & (1 << 13) != 0
   else {
-    lists.columns.removeValue(forKey: key)?.display(host, scene, nil, nil, nil)
+    if let column = lists.columns.removeValue(forKey: key) {
+      column.connect(nil)
+      column.display(host, scene, nil, nil, nil)
+    }
     return
   }
   let entry = detail.viewControllers.first?.viewIfLoaded.flatMap { view in
@@ -153,7 +238,7 @@ import UIKit
     column.primary = primary
     lists.columns[key] = column
   }
-  column.detail = detail
+  column.connect(detail)
   if force || column.page !== content || column.scroll != chrome.scroll
     || column.flags != chrome.implicit_backgrounds || column.visit != entry?.visit
   {
