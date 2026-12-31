@@ -291,6 +291,8 @@ Here `ticket.done` is `false`. A field can declare a matching `bool`, finite `nu
 
 Constructors, JSON data files, source answers and bound collections use the default only when the field is missing. An explicit JSON `null` means `none` for `T?` and fails for `T`. The generated TypeScript answer type and JSON Schema allow omission. The resulting record always has the field. Adding a default leaves stored rows subject to the usual migration checks.
 
+A field’s name is also its key in JSON. It can start with `$`, as in `type Reaction = { $type: string, subject: string }`, and you read it as `reaction.$type`. The names of states, parameters and types cannot, and neither can a field in a [native module](../../@main/modules/AUTHORING.md).
+
 Two records are equal when every field is equal. A trailing comma after the last field is optional. The page shows `Fix login` and `Closing changes it` because `closed` and `ticket` differ in `done`.
 
 ### Enums

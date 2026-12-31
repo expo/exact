@@ -1024,7 +1024,7 @@ names: record, struct, interface, typedef, model
 `type Item = { field: type, ... }` declares a record; a type is `number`, `string`, `bool`,
 `T?`, `T[]` or another shape. Build a record with named arguments, `Item(id="1", ...)`,
 and update it with postfix `item with { done: true }`. A resource's `as shape T` and a data
-source's answer are this type.
+source's answer are this type. A field can start with `$`: `item.$type`.
 
 ```contract
 type Item = {
