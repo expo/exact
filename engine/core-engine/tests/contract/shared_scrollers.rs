@@ -407,3 +407,73 @@ fn a_child_with_a_position_is_checked_at_each_place() {
         }
     }
 }
+
+#[test]
+fn shared_virtual_lists_scroll_independently() {
+    let source = r#"component App:
+  state focus = ""
+  action hear(key: string, event: KeyboardEvent):
+    focus = event.target
+  view:
+    column width=300 height=400 testId="page" keydown=hear:
+      text focus testId="focus"
+      Feed(id="a")
+      Feed(id="b")
+component Feed(id: string):
+  state selected = -1
+  action pick(item: number):
+    selected = item
+  view:
+    list testId=id height=90 listStyle="none" virtualized=true estimated-item-height=30:
+      for item in range(100) key=item:
+        button id=`${id}-${item}` press=pick(item) height=30 appearance="none" testId=`${id}-${item}`:
+          text `${item} ${selected}`
+"#;
+    let [shared, copied] = both_forms(source);
+    assert_eq!(missing(&shared), missing(&copied));
+    let [ours, theirs] = [&shared, &copied].map(|plan| {
+        let mut engine = exact_core_engine::CoreEngine::new(plan, 1, host(VIEWPORT)).unwrap();
+        #[cfg(all(exact_native, exact_host_appkit, not(exact_core_no_std)))]
+        engine.install_key_receiver();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        present(&mut engine, &mut scene);
+        let mut seen = vec![shown(&scene)];
+        for (id, offset) in [("a", 900.), ("b", 1500.), ("a-30", 0.), ("b-50", 0.)] {
+            let node = find(&mut engine, id).unwrap_or_else(|| panic!("missing {id}"));
+            let event = if offset == 0. {
+                Event::Press { node }
+            } else {
+                Event::Scroll {
+                    node,
+                    motion: exact_engine_api::ScrollMotion::Offset(offset),
+                    position: None,
+                }
+            };
+            assert_eq!(engine.post(event), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            present(&mut engine, &mut scene);
+            #[cfg(all(exact_native, exact_host_appkit, not(exact_core_no_std)))]
+            if offset == 0. {
+                use exact_scene::{NativeEvent, Target};
+                let page = find(&mut engine, "page").unwrap();
+                let generation = scene.item(page).unwrap().node.generation;
+                let event = Event::Native {
+                    target: Target::new(scene.header.revision, page, generation),
+                    kind: NativeEvent::Key,
+                    request: 0,
+                    value: format!("\n@{node}\na\nKeyA\nfalse\nfalse"),
+                };
+                assert_eq!(engine.post(event), Verdict::Queued);
+                assert_eq!(engine.run(), Verdict::Accepted);
+                present(&mut engine, &mut scene);
+                let focus = find(&mut engine, "focus").unwrap();
+                assert_eq!(scene.row::<Text>(focus).unwrap().1, id);
+            }
+            seen.push(shown(&scene));
+        }
+        seen
+    });
+    assert_eq!(ours, theirs);
+    assert_eq!(shared.component_uses.len(), 2);
+}
