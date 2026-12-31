@@ -86,6 +86,7 @@ impl Observer for () {}
 #[derive(Default)]
 pub(crate) struct List {
     chunks: Vec<Chunk>,
+    prefixes: std::cell::OnceCell<Box<[u32]>>,
     len: u32,
     #[cfg(debug_assertions)]
     span_searches: std::cell::Cell<u64>,
@@ -170,6 +171,7 @@ impl List {
         order: &mut Mirror,
         to_end: bool,
     ) -> u64 {
+        self.prefixes.take();
         self.len += 1;
         if self.chunks.is_empty() {
             let (id, entries) = (chunks.take(order), Vec::new());
@@ -237,6 +239,7 @@ impl List {
             .get(place + 1)
             .or_else(|| self.chunks.get(at + 1).and_then(|c| c.entries.first()));
         if !to_end && previous.is_none_or(|p| p < &entry) && next.is_none_or(|n| &entry < n) {
+            self.prefixes.take();
             self.chunks[at].entries[place].0 .0 = sort;
             edits.touch(self.chunks[at].id, &self.chunks[at].entries);
             return 0;
@@ -270,6 +273,7 @@ impl List {
         order: &mut Mirror,
         to_end: bool,
     ) -> u64 {
+        self.prefixes.take();
         self.chunks[at].entries.remove(place);
         self.len -= 1;
         let mut marked = write(&self.chunks[at], place, order);
@@ -337,15 +341,48 @@ impl List {
     /// Seek past each run with the same two searches that locate a batch.
     pub fn prefixes(list: Option<&Self>) -> impl Iterator<Item = u32> + '_ {
         let mut next = Some(0u32);
+        let mut cached = list
+            .and_then(|list| list.prefixes.get())
+            .map(|keys| keys.iter());
+        // Keep short walks on the stack. Publish only on exhaustion so an
+        // early exit cannot truncate the next pass.
+        let mut first = [0; 4];
+        let mut count = 0;
+        let mut keys = Vec::new();
         std::iter::from_fn(move || {
+            if let Some(iter) = &mut cached {
+                return iter.next().copied();
+            }
             let list = list?;
-            let key = u64::from(next?) << 32;
-            let chunk = list.chunks.get(list.first_chunk(key))?;
-            let entry = &chunk.entries[list.lower_bound(chunk, key)];
-            let prefix = (entry.0 .0 >> 32) as u32;
+            let Some(prefix) = next.and_then(|p| list.prefix_at_or_after(p)) else {
+                if !keys.is_empty() {
+                    let _ = list
+                        .prefixes
+                        .set(std::mem::take(&mut keys).into_boxed_slice());
+                }
+                next = None;
+                return None;
+            };
             next = prefix.checked_add(1);
+            if count < first.len() {
+                first[count] = prefix;
+                count += 1;
+            } else {
+                if keys.is_empty() {
+                    keys.reserve(2 * first.len());
+                    keys.extend(first);
+                }
+                keys.push(prefix);
+            }
             Some(prefix)
         })
+    }
+
+    fn prefix_at_or_after(&self, prefix: u32) -> Option<u32> {
+        let key = u64::from(prefix) << 32;
+        let chunk = self.chunks.get(self.first_chunk(key))?;
+        let entry = &chunk.entries[self.lower_bound(chunk, key)];
+        Some((entry.0 .0 >> 32) as u32)
     }
 
     /// The instances that draw the records whose keys are in `keys`: one span a

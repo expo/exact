@@ -77,6 +77,7 @@ fn prefixes_skip_repeated_records_across_chunks() {
             entry.0 .0 = u64::from(keys[group]) << 32 | u64::from(i);
         }
         assert!(List::prefixes(Some(&list)).eq(keys));
+        assert!(list.prefixes.get().is_none());
         #[cfg(debug_assertions)]
         {
             // One directory search and one in-chunk search per occupied prefix.
@@ -116,4 +117,64 @@ fn seeded_full_chunk_search_is_refused() {
         assert!(error.contains("full chunk searched"));
         eprintln!("refused N={n}: {error}");
     }
+}
+
+#[test]
+fn prefixes_reuse_complete_walks_until_order_edits() {
+    let mut records = List::default();
+    let mut chunks = Chunks::default();
+    let mut order = Mirror::new(&[0; 4]);
+    let entry = |index: u32, prefix: u32| {
+        let owner = Owner::Entity(exact_game_core::Entity {
+            index,
+            generation: 0,
+        });
+        Entry((u64::from(prefix) << 32, owner, 0), index)
+    };
+    let check = |records: &List, expected: &[u32]| {
+        let walk = || List::prefixes(Some(records));
+        assert!(walk().take(5).eq(expected.iter().copied().take(5)));
+        assert!(records.prefixes.get().is_none());
+        assert!(walk().eq(expected.iter().copied()));
+        assert_eq!(records.prefixes.get().unwrap().as_ref(), expected);
+        #[cfg(debug_assertions)]
+        let work = records.planning_work();
+        for _ in 0..2 {
+            assert!(walk().eq(expected.iter().copied()));
+            #[cfg(debug_assertions)]
+            assert_eq!(records.planning_work(), work);
+        }
+    };
+    for (i, key) in [0, 1, 1, 2, 4, 6, u32::MAX].into_iter().enumerate() {
+        records.insert(
+            entry(i as u32, key),
+            &mut chunks,
+            &mut (),
+            &mut order,
+            false,
+        );
+    }
+    check(&records, &[0, 1, 2, 4, 6, u32::MAX]);
+    records.rekey(
+        entry(4, 4),
+        3 << 32,
+        &mut chunks,
+        &mut (),
+        &mut order,
+        false,
+    );
+    check(&records, &[0, 1, 2, 3, 6, u32::MAX]);
+    records.rekey(
+        entry(1, 1),
+        7 << 32,
+        &mut chunks,
+        &mut (),
+        &mut order,
+        false,
+    );
+    check(&records, &[0, 1, 2, 3, 6, 7, u32::MAX]);
+    records.remove(entry(3, 2), &mut chunks, &mut (), &mut order, false);
+    check(&records, &[0, 1, 3, 6, 7, u32::MAX]);
+    records.insert(entry(3, 5), &mut chunks, &mut (), &mut order, false);
+    check(&records, &[0, 1, 3, 5, 6, 7, u32::MAX]);
 }
