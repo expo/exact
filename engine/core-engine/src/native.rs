@@ -967,7 +967,7 @@ fn close_id(props: &Properties) -> Option<Text> {
 }
 
 mod present;
-pub(super) use present::{field, present, press_feedback};
+pub(super) use present::{field, present, press_feedback, transform};
 
 fn record_gesture(
     sides: &mut Sides,

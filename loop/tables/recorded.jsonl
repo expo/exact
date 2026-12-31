@@ -2216,3 +2216,4 @@
 {"command":"cargo test -p exact-service-files","seconds":0.25,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-service-secrets","seconds":0.316,"build_seconds":0.0,"evidence":"apportioned"}
 {"command":"cargo test -p exact-service-timers","seconds":0.268,"build_seconds":0.0,"evidence":"apportioned"}
+{"command":"cargo test -p exact-linux --features frames --lib --test frames","seconds":0.0,"build_seconds":0.0,"evidence":"apportioned"}
