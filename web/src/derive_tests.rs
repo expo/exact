@@ -961,7 +961,11 @@ s1=[2,1];
 const removed={expr};
 if(removed.length!==2||removed[0]!==inserted[1]||removed[1]!==inserted[2])process.exit(4);
 s1=[];
-if({expr}.length)process.exit(5);"#
+if({expr}.length)process.exit(5);
+const old=[[[[1],[2],[3]]]], next=[[[[1],[4],[3]]]];
+const cards=shareFields(old,next,2)[0][0];
+if(cards[0]!==old[0][0][0]||cards[2]!==old[0][0][2]||cards[1][0]!==4)process.exit(6);
+if(old[0][0][1][0]!==2||next[0][0][0]===cards[0])process.exit(7);"#
         ))
     };
     assert!(check(for_page(&plan, false, false, false)));
