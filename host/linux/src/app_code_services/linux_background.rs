@@ -1,7 +1,7 @@
 //! Linux `systemd` user timer backend for compiled app-code background work (LLP 1279 step 5d).
 //!
 //! Creates per-app, dev-isolated user units via [`exact_linux_api::bg_names`] under
-//! `~/.config/systemd/user/` invoking `<exe> --background <source>` without opening any window.
+//! `$XDG_CONFIG_HOME/systemd/user/` invoking `<exe> --background <source>` without opening any window.
 
 use super::{check_no_control_chars, BgTaskSpec, DesktopBgBackend, DesktopBgOps};
 use exact_library_session::ServiceError;

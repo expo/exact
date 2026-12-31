@@ -744,8 +744,8 @@ pub fn run_step5c_desktop_session(build_host: BuildHost, contract_target: &'stat
     }
 }
 
-/// Verifies `app.ts` beside `app.rs` using services (`timers` + `files`) AND a package
-/// (`@exact/clipboard`) through the single desktop opener (`AppCode::open_file`, A.1/A.2/C).
+/// Verifies `app.ts` beside `app.rs` using services (`timers` + `files`) AND the clipboard
+/// package through the single desktop opener (`AppCode::open_file`, A.1/A.2/C).
 #[cfg(feature = "app-code-services")]
 pub fn run_app_ts_and_package_with_services(build_host: BuildHost, contract_target: &'static str) {
     use crate::exact_linux::app_code::{AppIdentity, ScriptWithAppCode};
