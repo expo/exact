@@ -480,6 +480,42 @@ fn what_moves_takes_its_drawing_along() {
     in_moving_window(name, MOVING, hand);
 }
 
+#[cfg(feature = "videos")]
+#[test]
+#[ignore = "requires a Wayland display and a GPU with Vulkan"]
+fn a_video_shows_inside_its_border_and_under_what_covers_it() {
+    let server = crate::desktop::video::stream_tests::Server::with(2, |_, _| None);
+    // The left half of the clip's first frames is black.
+    let source = format!(
+        r##"component App:
+  view:
+    column width="100%" background-color="#ffffff":
+      column position="relative" margin=20 flex-shrink=0:
+        video "{}/a/numbers.mp4" aria-label="Numbers" autoplay=true muted=true object-fit="cover" box-sizing="border-box" width=101 height=51 border="8px solid #5856d6" border-radius=20 background-color="#b4361e"
+        button aria-label="Over" appearance="none" position="absolute" left=45 top=15 width=40 height=20 background-color="#0f766e"
+"##,
+        server.address
+    );
+    let name = "uniform::tests::a_video_shows_inside_its_border_and_under_what_covers_it";
+    in_moving_window(name, &source, async move {
+        let window = window().await;
+        shows(&window, (40, 20), TEAL).await;
+        let video = sized(&window, FIRST).unwrap();
+        let (border, page) = ([0x58, 0x56, 0xd6], [0xff; 3]);
+        for (place, colour) in [
+            ((14., 25.), [0; 3]),
+            ((1., 1.), page),
+            ((50., 3.), border),
+            // The border is wider in its corners than between them.
+            ((10., 10.), border),
+        ] {
+            course(&video, place, colour).await;
+        }
+        drop(server);
+        std::process::exit(0);
+    });
+}
+
 #[test]
 #[ignore = "requires a Wayland display and a GPU with Vulkan"]
 fn a_dialog_gives_its_first_focus_to_a_link() {

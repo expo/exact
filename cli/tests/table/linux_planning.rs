@@ -57,6 +57,8 @@ component App:
             "    openURL(\"https://help.example/\")\n    openWindow(path(\"home\"))\n    send reading",
         );
     let uniform = br#"{"app":{"id":"org.example.live","name":"Live"},"renderer":"uniform","grants":["clipboard.write"],"rust":{"module":{"package":"sample-logic"}}}"#;
+    let drawn = check(copy, &[("app.json", uniform)]);
+    assert_eq!(drawn, (0, String::new()));
     for (source, more, reason) in [
         // Without `openWindow` the app can open its address.
         (&*windows, &[][..], "Linux commands require"),
@@ -65,7 +67,6 @@ component App:
             &[("rust/answers.json", &b"{}"[..])],
             "in place of rust/answers.json",
         ),
-        (copy, &[("app.json", uniform)], "uniform renderer draws no"),
         (
             module,
             &[("app.ts", &b"export const twice = (n: number) => n * 2;"[..])],
@@ -437,26 +438,20 @@ fn a_uniform_linux_app_has_its_own_program_and_asks_for_a_vulkan_driver() {
         assert_eq!(depends.contains(drivers), renderer == "uniform");
     }
 
-    // What the host does not draw this way yet is refused by name.
+    // An app of any kind keeps its own program.
     let app = include_bytes!("../../../host/linux/trials/gtk/departure/app.contract");
     let placement = include_bytes!("../../../host/linux/trials/gtk/departure/activities.contract");
     let json = include_str!("../../../host/linux/trials/gtk/departure/app.json");
     let uniform = json.replacen('{', r#"{"renderer":"uniform","#, 1);
-    for command in ["exact check linux", "exact build linux --plan"] {
-        for (manifest, refused) in [(json, false), (&uniform, true)] {
-            let files: Files = &[
-                ("app.contract", app),
-                ("activities.contract", placement),
-                ("app.json", manifest.as_bytes()),
-            ];
-            let findings = run(command, files).0.findings;
-            let mut named = findings.iter().map(|finding| &finding.message);
-            assert_eq!(
-                named.any(|message| message.contains("uniform renderer draws no")),
-                refused,
-                "{findings:?}"
-            );
-        }
+    for (manifest, mode) in [(json, "local-stamp"), (&uniform, "local-cargo")] {
+        let files: Files = &[
+            ("app.contract", app),
+            ("activities.contract", placement),
+            ("app.json", manifest.as_bytes()),
+        ];
+        let (answer, _) = run("exact build linux --plan", files);
+        assert_eq!(answer.result["build_mode"], mode, "{:?}", answer.findings);
+        assert_eq!(answer.result["host"]["runner"], "exact-linux-activities");
     }
 }
 

@@ -17,10 +17,14 @@ mod fonts;
 mod moving;
 #[cfg(all(test, feature = "context-menus"))]
 mod tests;
+mod views;
 mod words;
 use eased::Eased;
 pub(super) use eased::{End, Plays, SIDES};
 use moving::{Brush, Moves, Moving, Parts};
+#[cfg(any(feature = "videos", feature = "surfaces"))]
+pub(super) use views::redraw;
+use views::{View, Views};
 pub(super) use words::Words;
 
 /// How long nothing is drawn before the memory for the next scroll goes.
@@ -51,6 +55,7 @@ impl uniform::Encoded for File {
 #[derive(Default)]
 pub(super) struct Sheets {
     all: Vec<Sheet>,
+    views: Vec<View>,
     eased: Vec<Eased>,
 }
 
@@ -169,6 +174,17 @@ impl Painter {
         let eased = eased::eased(scene, controls, &mut looks);
         let page = (scene, companion);
         let moving = self.moving(page, (controls, reorder), (&layers, &over), &looks);
+        let views = controls.iter().filter(|c| views::shows(c));
+        let views = views.filter_map(|c| {
+            let node = c.target.node;
+            let (x, y, ..) = scene.window_frame(node)?;
+            Some(View {
+                node,
+                within: layer_of(scene, node, &layers),
+                at: [x, y],
+            })
+        });
+        let views: Vec<_> = views.collect();
         let line = worker::lines::colour(palette);
         let lines = bits.and_then(|bits| Some(RowLine::of_scene(scene, [line?; 2], bits)));
         let known = uniform::Known {
@@ -182,6 +198,7 @@ impl Painter {
             posed: &[],
             raised: &[],
             forced: None,
+            framed: &views.iter().map(|view| view.node).collect::<Vec<_>>(),
         };
         let [red, green, blue, _] = palette.canvas().to_be_bytes();
         let parts = std::iter::once(Part::Page([red, green, blue]))
@@ -197,8 +214,14 @@ impl Painter {
             })
         });
         let all = read.collect();
-        Sheets { all, eased }
+        Sheets { all, views, eased }
     }
+}
+
+/// The dialog or popover that a node is in, if it is not one itself.
+fn layer_of(scene: &exact_scene::Snapshot, node: u32, layers: &[u32]) -> Option<u32> {
+    let mut around = std::iter::successors(scene.parent(node), |node| scene.parent(*node));
+    around.find(|node| layers.contains(node))
 }
 
 /// Each node's colours, as the host has them for the controls.
@@ -280,7 +303,7 @@ pub(super) fn draws(c: &Control) -> bool {
         c.kind,
         Kind::Box | Kind::Text | Kind::Image | Kind::Svg | Kind::Pressable | Kind::Scroll
     );
-    kind && c.symbol.is_none()
+    kind && c.symbol.is_none() || views::shows(c)
 }
 
 glib::wrapper! {
@@ -413,6 +436,7 @@ pub(super) struct StageData {
     eased: RefCell<Rc<Vec<Eased>>>,
     ends: RefCell<Vec<End>>,
     parts: RefCell<Parts>,
+    views: RefCell<Views>,
     /// What looks after each layout whether to draw again, while something can move or change colour.
     follows: Cell<bool>,
     told: RefCell<Option<(gdk::FrameClock, glib::SignalHandlerId)>>,
@@ -500,6 +524,7 @@ impl ObjectSubclass for StageData {
             eased: RefCell::default(),
             ends: RefCell::default(),
             parts: RefCell::default(),
+            views: RefCell::default(),
             follows: Cell::default(),
             told: RefCell::default(),
         }
@@ -624,6 +649,7 @@ impl StageData {
         let mut brush = Brush {
             shared,
             parts: &parts,
+            views: &self.views.borrow(),
             states: &self.states.borrow(),
             played: &self.played.borrow(),
             scale,
@@ -692,6 +718,7 @@ impl StageData {
         let mut brush = Brush {
             shared,
             parts: &parts,
+            views: &self.views.borrow(),
             states: &self.states.borrow(),
             played: &self.played.borrow(),
             scale,
@@ -706,11 +733,7 @@ impl StageData {
 /// and another one has the page behind it.
 pub(super) fn image(widget: &Widget) -> Option<gdk::Paintable> {
     use graphene::{Point, Rect, Size};
-    let mut around = std::iter::successors(widget.parent(), |widget| widget.parent());
-    let stage = around.find_map(|widget| {
-        let mut children = std::iter::successors(widget.first_child(), |w| w.next_sibling());
-        children.find_map(|child| child.downcast::<Stage>().ok())
-    })?;
+    let stage = views::stage(widget)?;
     let native = widget.native()?;
     let scale = native.surface()?.scale() as f32;
     let [wide, high] = [widget.width(), widget.height()].map(|side| side as f32);
@@ -998,7 +1021,11 @@ impl Stages {
     /// dialog.
     pub fn present(
         &self,
-        Sheets { all, eased }: Sheets,
+        Sheets {
+            all,
+            mut views,
+            eased,
+        }: Sheets,
         (dialog, card): (Option<u32>, &native::DialogSlot),
         shown: &HashMap<Target, Native>,
     ) {
@@ -1058,6 +1085,8 @@ impl Stages {
             };
             stage.imp().eased.replace(eased.clone());
             stage.scrollers(ports.clone());
+            let inside = views.extract_if(.., |view| view.within == node);
+            stage.imp().views.borrow_mut().take(inside, widget);
             let inside = moving.extract_if(.., |(it, ..)| it.within == node);
             stage.show(sheet, inside.collect(), widget);
         }
