@@ -1041,6 +1041,10 @@ impl Lowerer<'_> {
                 self.errors.push(e);
                 continue;
             }
+            if let Err(e) = crate::containment::check_view_that_fits(tag, a, expanded) {
+                self.errors.push(e);
+                continue;
+            }
             if (is_module && native::leftover(tag, a))
                 || refused.contains(&a.name.as_str())
                 || a.name == menu_rows::INDICATOR

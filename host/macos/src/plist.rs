@@ -290,16 +290,34 @@ fn render(
     Ok(xml)
 }
 
+#[cfg(test)]
 pub(crate) fn module_entitlements(
     packages: &Packages,
     id: &str,
     development: bool,
     groups: &[&str],
 ) -> String {
+    module_entitlements_with_extra(packages, id, development, groups, &Default::default())
+}
+
+pub(crate) fn module_entitlements_with_extra(
+    packages: &Packages,
+    id: &str,
+    development: bool,
+    groups: &[&str],
+    extra: &std::collections::BTreeMap<String, serde_json::Value>,
+) -> String {
     let keychain = packages
         .declared_widgets()
         .is_some_and(|w| w.requires_secrets());
-    bundle_entitlements(packages, id, development, groups, keychain.then_some(id))
+    bundle_entitlements_with_extra(
+        packages,
+        id,
+        development,
+        groups,
+        keychain.then_some(id),
+        extra,
+    )
 }
 
 pub(crate) fn bundle_entitlements(
@@ -308,6 +326,24 @@ pub(crate) fn bundle_entitlements(
     development: bool,
     groups: &[&str],
     keychain: Option<&str>,
+) -> String {
+    bundle_entitlements_with_extra(
+        packages,
+        id,
+        development,
+        groups,
+        keychain,
+        &Default::default(),
+    )
+}
+
+pub(crate) fn bundle_entitlements_with_extra(
+    packages: &Packages,
+    id: &str,
+    development: bool,
+    groups: &[&str],
+    keychain: Option<&str>,
+    extra: &std::collections::BTreeMap<String, serde_json::Value>,
 ) -> String {
     let mut xml =
         String::from(r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>"#);
@@ -330,6 +366,7 @@ pub(crate) fn bundle_entitlements(
         write!(xml, "<key>{name}</key><true/>").unwrap();
     }
     write_info_keys(&mut xml, &packages.macos_icloud(id, development));
+    write_info_keys(&mut xml, extra);
     if !groups.is_empty() {
         xml.push_str("<key>com.apple.security.application-groups</key><array>");
         for group in groups {

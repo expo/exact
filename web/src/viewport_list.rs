@@ -233,7 +233,13 @@ pub(crate) fn retain_events(plan: &Plan) -> bool {
 
 pub(crate) const TOP: &str = "row.group?row.top:row.attrs['data-route-top']===true";
 
-pub(crate) fn inputs(plan: &Plan, id: usize, scope: &Scope) -> Checked<Option<Rc<str>>> {
+#[derive(Clone)]
+pub(crate) struct Inputs {
+    pub list: Rc<str>,
+    pub rows: Rc<str>,
+}
+
+pub(crate) fn inputs(plan: &Plan, id: usize, scope: &Scope) -> Checked<Option<Inputs>> {
     if !retained(plan, id) {
         return Ok(None);
     }
@@ -251,7 +257,26 @@ pub(crate) fn inputs(plan: &Plan, id: usize, scope: &Scope) -> Checked<Option<Rc
         deps.extend(crate::bindings::split_revision(plan));
         deps.extend(crate::bindings::presented(plan));
     }
-    Ok(Some(crate::shapes::inputs(plan, scope, deps).into()))
+    // A row inside the list still names the shared version. Match it against
+    // the original inputs even when the list can check this instance's value.
+    let mut rows = None;
+    if let Some(arm) = r.arm.filter(|&arm| {
+        scope.instances
+            && scope.visit.is_none()
+            && !plan.facts.development
+            && plan.repeated(r.arm)
+            && !plan.local_slots(arm).is_empty()
+    }) {
+        if scope.uses_route_frames(plan) {
+            rows = Some(crate::shapes::inputs(plan, scope, deps.clone()).into());
+        }
+        crate::binding_elide::compare_own_state(plan, arm, scope, &mut deps);
+    }
+    let list: Rc<str> = crate::shapes::inputs(plan, scope, deps).into();
+    Ok(Some(Inputs {
+        rows: rows.unwrap_or_else(|| list.clone()),
+        list,
+    }))
 }
 
 pub(crate) fn region(
@@ -260,9 +285,9 @@ pub(crate) fn region(
     scope: &Scope,
     value: String,
     census: &mut crate::census::Census,
-    inputs: Option<Rc<str>>,
+    inputs: Option<Inputs>,
 ) -> Checked<String> {
-    let Some(inputs) = inputs else {
+    let Some(Inputs { list: inputs, .. }) = inputs else {
         return Ok(value);
     };
     let rows = value
