@@ -35,8 +35,9 @@ pub trait System: Send {
     fn set(&mut self, ctx: &Context, id: &str, args: &Fields, times: &[i64]) -> Result<(), String>;
 
     /// The time `at`, which the system held, has passed. Take it back, and say whether the app must
-    /// show it. `watched` says that the app was running then.
-    fn take(&mut self, ctx: &Context, id: &str, at: i64, watched: bool) -> bool;
+    /// show it. `watched` says that the app was running then, though the computer can have slept
+    /// until `now`.
+    fn take(&mut self, ctx: &Context, id: &str, at: i64, now: i64, watched: bool) -> bool;
 }
 
 impl System for () {
@@ -48,7 +49,7 @@ impl System for () {
         Ok(())
     }
 
-    fn take(&mut self, _: &Context, _: &str, _: i64, _: bool) -> bool {
+    fn take(&mut self, _: &Context, _: &str, _: i64, _: i64, _: bool) -> bool {
         true
     }
 }
@@ -179,7 +180,10 @@ impl Store {
         let file = Self::path(ctx)?;
         let failed = |e: std::io::Error| format!("Unavailable: {}: {e}", file.display());
         fs::create_dir_all(file.parent().unwrap()).map_err(failed)?;
-        let lock = fs::File::create(file.with_extension("lock")).map_err(failed)?;
+        let mut lock = fs::OpenOptions::new();
+        // Windows can refuse to truncate a file that another process has locked.
+        let lock = lock.create(true).truncate(false).write(true);
+        let lock = lock.open(file.with_extension("lock")).map_err(failed)?;
         lock.lock().map_err(failed)?;
         let rows: Rows = match fs::read(&file) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
@@ -207,6 +211,7 @@ impl Store {
             let mut file = fs::File::create(&new)?;
             file.write_all(&bytes)?;
             file.sync_all()?;
+            drop(file);
             fs::rename(&new, &self.file)
         };
         write().map_err(|e| format!("Unavailable: {}: {e}", self.file.display()))?;
@@ -233,10 +238,17 @@ impl<S: System, C: Clock> Timed<S, C> {
                 "Unavailable: {MAX_WAITING} reminders wait for their time. Cancel one first."
             ));
         }
-        store.rows.insert(id.into(), (args.clone(), now, 0));
-        store.save()?;
+        let mut row = (args.clone(), now, 0);
         self.held.remove(id);
-        Ok(())
+        // The app can close as soon as the call returns, before the worker wakes again.
+        self.hand_over(ctx, id, &mut row, now);
+        store.rows.insert(id.into(), row);
+        store.save().inspect_err(|_| {
+            // The next wake gives the system what the file still has.
+            if self.held.remove(id).is_some() {
+                let _ = self.system.set(ctx, id, args, &[]);
+            }
+        })
     }
 
     fn forget(&mut self, ctx: &Context, id: &str, args: &Fields) -> Result<(), String> {
@@ -284,7 +296,7 @@ impl<S: System, C: Clock> Timed<S, C> {
         let mut failed = Vec::new();
         for (id, at, mut row) in due {
             let held = at <= row.2;
-            if held && !self.system.take(ctx, &id, at, at >= self.started) {
+            if held && !self.system.take(ctx, &id, at, now, at >= self.started) {
                 continue;
             }
             match self.reminders.invoke(ctx, local::SCHEDULE, &row.0) {
@@ -300,7 +312,10 @@ impl<S: System, C: Clock> Timed<S, C> {
         if failed.is_empty() {
             self.reported = None;
         }
-        self.hand_over(ctx, &mut store.rows, &failed, now);
+        self.held.retain(|id, _| store.rows.contains_key(id));
+        for (id, row) in store.rows.iter_mut().filter(|(id, _)| !failed.contains(id)) {
+            self.hand_over(ctx, id, row, now);
+        }
         store.save()?;
         let times = store.rows.values().filter_map(|row| {
             let time = Time::read(&row.0).ok()??;
@@ -311,30 +326,28 @@ impl<S: System, C: Clock> Timed<S, C> {
     }
 
     /// Give the system the next times, for when the app is closed.
-    fn hand_over(&mut self, ctx: &Context, rows: &mut Rows, failed: &[String], now: i64) {
+    fn hand_over(&mut self, ctx: &Context, id: &str, row: &mut Row, now: i64) {
         let ahead = self.system.ahead();
+        let Ok(Some(time)) = Time::read(&row.0) else {
+            return;
+        };
         if ahead == 0 {
             return;
         }
-        self.held.retain(|id, _| rows.contains_key(id));
-        for (id, row) in rows.iter_mut().filter(|(id, _)| !failed.contains(id)) {
-            let Ok(Some(time)) = Time::read(&row.0) else {
-                continue;
-            };
-            let times = time.next(now, ahead, &self.clock);
-            if self.held.get(id) == Some(&times) {
-                continue;
+        let times = time.next(now, ahead, &self.clock);
+        if self.held.get(id) == Some(&times) {
+            return;
+        }
+        match self.system.set(ctx, id, &row.0, &times) {
+            Ok(()) => {
+                row.2 = times.last().copied().unwrap_or(0);
+                self.held.insert(id.into(), times);
             }
-            row.2 = match self.system.set(ctx, id, &row.0, &times) {
-                Ok(()) => times.last().copied().unwrap_or(0),
-                Err(e) => {
-                    self.report(e);
-                    self.held.remove(id);
-                    row.2 = 0;
-                    continue;
-                }
-            };
-            self.held.insert(id.clone(), times);
+            Err(e) => {
+                self.report(e);
+                self.held.remove(id);
+                row.2 = 0;
+            }
         }
     }
 }

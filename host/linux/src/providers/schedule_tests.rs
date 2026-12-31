@@ -138,15 +138,21 @@ impl Service for Desktop {
     }
 }
 
-struct App {
+struct App<S = ()> {
     context: Context,
-    timed: Timed<(), Wall>,
+    timed: Timed<S, Wall>,
     log: Log,
     fault: Arc<Mutex<Option<&'static str>>>,
 }
 
 impl App {
     fn open(folder: &Path, clock: &Wall) -> Self {
+        Self::on((), folder, clock)
+    }
+}
+
+impl<S: System> App<S> {
+    fn on(system: S, folder: &Path, clock: &Wall) -> Self {
         let (log, fault) = (Log::default(), Arc::default());
         let folders = Folders {
             app: folder.into(),
@@ -160,7 +166,7 @@ impl App {
         );
         let timed = Timed {
             reminders: Box::new(Desktop(log.clone(), Arc::clone(&fault))),
-            system: (),
+            system,
             started: clock.now(),
             clock: clock.clone(),
             held: BTreeMap::new(),
@@ -353,6 +359,64 @@ fn a_call_is_refused_when_the_file_is_full_or_missing() {
     assert!(app.post("a", "daily", "09:00".into()).is_err());
     assert_eq!(app.timed.tick(&app.context), None);
     app.cancel("a");
+}
+
+/// Holds two times of each reminder, as a system does that shows them for a closed app.
+struct Holds(Arc<Mutex<BTreeMap<String, Vec<i64>>>>);
+
+impl System for Holds {
+    fn ahead(&self) -> usize {
+        2
+    }
+
+    fn set(&mut self, _: &Context, id: &str, _: &Fields, times: &[i64]) -> Result<(), String> {
+        self.0.lock().unwrap().insert(id.into(), times.into());
+        Ok(())
+    }
+
+    fn take(&mut self, _: &Context, _: &str, _: i64, _: i64, _: bool) -> bool {
+        true
+    }
+}
+
+/// The app can close as soon as the call has its answer.
+#[test]
+fn the_system_holds_a_reminder_when_its_call_returns() {
+    let folder = tempfile::tempdir().unwrap();
+    let clock = Wall::spring("2026-03-01 07:00");
+    let held = Arc::default();
+    let mut app = App::on(Holds(Arc::clone(&held)), folder.path(), &clock);
+    app.post("a", "at", at("2026-03-01 08:00")).unwrap();
+    assert_eq!(held.lock().unwrap()["a"], [ms("2026-03-01 08:00")]);
+    app.post("a", "daily", "10:00".into()).unwrap();
+    let mornings = ["2026-03-01 09:00", "2026-03-02 09:00"].map(ms);
+    assert_eq!(held.lock().unwrap()["a"], mornings);
+    // A call that fails leaves nothing of its own with the system.
+    let blocked = folder.path().join("modules/notifications/reminders.new");
+    fs::create_dir(&blocked).unwrap();
+    app.post("b", "daily", "10:00".into()).unwrap_err();
+    app.post("a", "at", at("2026-03-01 08:00")).unwrap_err();
+    assert!(held.lock().unwrap()["b"].is_empty());
+    fs::remove_dir(&blocked).unwrap();
+    app.wakes();
+    assert_eq!(held.lock().unwrap()["a"], mornings);
+}
+
+#[test]
+fn another_process_waits_until_the_file_is_free() {
+    let folder = tempfile::tempdir().unwrap();
+    let clock = Wall::spring("2026-03-01 07:00");
+    let mut first = App::open(folder.path(), &clock);
+    let mut second = App::open(folder.path(), &clock);
+    first.post("a", "daily", "10:00".into()).unwrap();
+    let store = Store::open(&first.context).unwrap();
+    let posting = std::thread::spawn(move || second.post("b", "daily", "10:00".into()));
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!posting.is_finished());
+    drop(store);
+    posting.join().unwrap().unwrap();
+    let store = Store::open(&first.context).unwrap();
+    assert_eq!(Vec::from_iter(store.rows.keys()), ["a", "b"]);
 }
 
 /// The zone of the desktop, in a process that has another one.

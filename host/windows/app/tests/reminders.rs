@@ -533,6 +533,19 @@ impl Pc {
         });
     }
 
+    /// The computer sleeps until `now` while the app is open. Windows then shows what it holds,
+    /// except what it drops, and the person removes that before the app looks.
+    fn sleep_until(&self, now: i64) {
+        self.get(|pc| {
+            pc.now = now;
+            for (tag, at) in std::mem::take(&mut pc.waiting).into_keys() {
+                if now - at <= 5 * 60 * SECOND {
+                    pc.log.push((tag, at));
+                }
+            }
+        });
+    }
+
     #[track_caller]
     fn until(&self, what: &str, done: impl Fn(&State) -> bool) {
         let start = Instant::now();
@@ -697,4 +710,25 @@ fn windows_shows_reminders_of_a_closed_app_and_the_next_start_repeats_none() {
     pc.rest();
     assert_eq!(pc.get(|pc| (pc.log.len(), pc.waiting.len())), (3, 0));
     drop(page);
+}
+
+#[test]
+fn an_app_that_slept_shows_only_what_windows_dropped() {
+    for (late, shows) in [(30 * SECOND, false), (HOUR, true)] {
+        let data = tempfile::tempdir().unwrap();
+        let pc = Pc::new();
+        let mut page = pc.open(data.path());
+        click(&mut page.display, "once");
+        pc.until("schedule", |pc| pc.waiting.len() == 1);
+        let due = NOW + HOUR;
+        pc.sleep_until(due + late);
+        let expected = if shows {
+            pc.until("dropped reminder", |pc| !pc.log.is_empty());
+            due + late
+        } else {
+            due + 5 * SECOND
+        };
+        pc.rest();
+        assert_eq!(pc.get(|pc| pc.log.clone()), [named("tea", expected)]);
+    }
 }

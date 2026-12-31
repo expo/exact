@@ -60,7 +60,7 @@ impl<S: Scheduler> System for Ahead<S> {
         Ok(())
     }
 
-    fn take(&mut self, _: &Context, id: &str, at: i64, watched: bool) -> bool {
+    fn take(&mut self, _: &Context, id: &str, at: i64, now: i64, watched: bool) -> bool {
         let tag = tag(id);
         let waiting = self.0.clear(&tag).unwrap_or_default();
         if waiting.contains(&(at + LATE)) {
@@ -70,7 +70,8 @@ impl<S: Scheduler> System for Ahead<S> {
         if shown.is_some_and(|xml| xml.contains(&mark(at))) {
             return false;
         }
-        // Windows showed it and the person removed it, unless nobody was signed in.
-        watched || self.0.signed_in() > at + LATE + DROPPED
+        // The person has removed it, unless Windows dropped it before the computer was back.
+        let back = if watched { now } else { self.0.signed_in() };
+        back > at + LATE + DROPPED
     }
 }

@@ -152,8 +152,9 @@ fn epoch_ms(ticks: i64) -> i64 {
     ticks.div_euclid(10_000) - EPOCH
 }
 
+/// A `Date` can be later than Windows can count, and then this is its last instant.
 fn ticks(ms: i64) -> i64 {
-    (ms + EPOCH) * 10_000
+    (ms + EPOCH).saturating_mul(10_000)
 }
 
 fn count(time: FILETIME) -> i64 {
@@ -420,6 +421,7 @@ mod tests {
     #[test]
     fn the_local_time_is_a_whole_number_of_minutes_from_utc() {
         assert_eq!(epoch_ms(ticks(1_767_225_600_123)), 1_767_225_600_123);
+        assert_eq!(ticks(8_640_000_000_000_000), i64::MAX);
         assert!(LocalTime.now() > 1_767_225_600_000);
         // Zones are from 12 hours behind UTC to 14 ahead.
         let offset = LocalTime.offset(1_767_225_600_123);
