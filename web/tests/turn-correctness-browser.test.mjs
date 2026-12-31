@@ -104,7 +104,7 @@ test('stateless cache entries are bounded by mounted rows after eightfold distin
 });
 
 test('unreleased cache entries fail the same mounted-row bound',async()=>{
- const rows=[];for(const n of [8,64])rows.push(await page('lifetime',e=>churn(e,n),s=>cacheProbe(once(s,'.delete(k.slice(2));',';'))));
+ const rows=[];for(const n of [8,64])rows.push(await page('lifetime',e=>churn(e,n),s=>cacheProbe(once(s,".delete(k[0]==='d'?k:k.slice(2));",';'))));
  expect(lifetimeFailures(rows).length).toBe(2);console.info('TURN_SEED_REFUSED=unreleased stateless cache entries');
 });
 

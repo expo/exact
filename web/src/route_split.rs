@@ -1348,6 +1348,10 @@ pub(crate) fn runtime_for(
     }
     let pane_modal = has_route_modal(plan);
     let has_modal = pane_modal || has_presentation(plan);
+    let empty_inert = decl_split
+        && has_modal
+        && (0..plan.nodes.len())
+            .any(|site| is_placeholder(plan, site) && props::has_prop(plan, site, PropId::Inert));
     // `routeSplitAskedModes` reads what each mounted page asks for in place of its declared
     // presentation. `routeSplitUnder` tells whether a visit shows below a modal. Only the commit
     // tells what a page that opens asks for, so with `split-late` the page below one that can ask counts.
@@ -1415,7 +1419,11 @@ pub(crate) fn runtime_for(
         ("split-decl", decl_split),
         ("split-modal", has_modal),
         ("split-scopes", crate::bindings::scoped(plan)),
-        ("split-inert", crate::output::covered_inert(plan)),
+        ("empty-inert", empty_inert),
+        (
+            "split-inert",
+            empty_inert || crate::output::covered_inert(plan),
+        ),
         ("split-embed", embed),
         ("split-control", controls),
         ("split-position", crate::route_scroll::places(plan)),

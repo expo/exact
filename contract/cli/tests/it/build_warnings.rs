@@ -416,6 +416,7 @@ component Item(id: string):
         panic!("{walked:#?}")
     };
     assert!(visits.contains("cap it, for example `stack(nav).slice(-20)`"));
+    assert!(visits.contains("pages in `routes` is no limit, because each `push` adds a visit"));
 }
 
 /// Text says a warning of one style once, with its other places, and JSON has each place.

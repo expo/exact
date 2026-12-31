@@ -1166,7 +1166,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       drawing.tint
       ?? (drawing.appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         ? Self.darkSymbolInk : Self.lightSymbolInk)
-    let tint = icon != nil || drawing.paint == nil ? effectiveTint : nil
+    let tint = icon != nil || symbolIsTemplate(drawing.paint) ? effectiveTint : nil
     if replace, icon == nil,
       macReplacingSymbol(
         self, nil, img, resolved, nodeId, imageGeneration, tint, value: drawing.value)
@@ -1328,6 +1328,7 @@ func mountImageEdges<T: NSView>(_: T, _: UInt32) -> (NSView, NSView)? { nil }
 
 @inline(__always) private func macSVGSize<T>(_: T, _ measured: CGSize) -> CGSize { measured }
 
+@inline(__always) private func symbolIsTemplate<T>(_ paint: T?) -> Bool { paint == nil }
 private func variableSymbol<T>(_: String, _: T, _: String?) -> NSImage? { nil }
 
 func macSymbol(_ name: String, _ value: UInt32, _ label: String?) -> NSImage? {

@@ -818,7 +818,11 @@ impl RouteTree<'_> {
         };
         let is =
             |id: PropId, word| matches!(props.get(id as u16), Some(Value::Str(s)) if *s == word);
-        let stacked = u32::from(is(PropId::SearchBarPlacement, "stacked")) << 16;
+        let placement = match props.get(PropId::SearchBarPlacement as u16) {
+            Some(Value::Str(value)) if *value == "stacked" => 1 << 16,
+            Some(Value::Str(value)) if *value == "button" => 1 << 28,
+            _ => 0,
+        };
         let keep_bar = matches!(
             props.get(PropId::HidesNavigationBar as u16),
             Some(Value::Bool(false))
@@ -827,7 +831,7 @@ impl RouteTree<'_> {
         // from the implicit keyboard of an ordinary search input.
         let authored = |id: PropId| u32::from(matches!(props.get(id as u16), Some(Value::Str(_))));
         let flags = sticky
-            | stacked
+            | placement
             | (u32::from(keep_bar) << 27)
             | (authored(PropId::InputMode) << 3)
             | (authored(PropId::Autocorrect) << 4);
