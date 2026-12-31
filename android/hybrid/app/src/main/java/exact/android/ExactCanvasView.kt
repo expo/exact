@@ -719,7 +719,7 @@ class ExactCanvasView(
         val colEntry = scene.columnOf(node.id)
         val colOffsetXPx = (colEntry?.colX ?: 0f) * density
         val dx = scene.transforms.dx(node)
-        val dy = scene.transforms.dy(node)
+        val dy = scene.transforms.dy(node, density, this)
         val layoutX = (node.shownX + dx) * density + colOffsetXPx
         val layoutY = (node.shownY + dy) * density
         var wPx = node.shownWidth * density

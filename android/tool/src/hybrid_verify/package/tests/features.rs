@@ -610,6 +610,50 @@ fn only_a_hover_that_takes_a_pointer_selects_pointer_input() {
 }
 
 #[test]
+fn pointer_measurements_are_optional_even_in_a_pointer_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (field, selected) in [
+        ("isPrimary", false),
+        ("shiftKey", false),
+        ("width", true),
+        ("target", true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state log = ""
+  action show(e: PointerEvent):
+    log = `${{e.{field}}}`
+  view:
+    box width=40 height=40 pointerdown=show
+"#
+        ))
+        .unwrap();
+        let features = Features::for_plan(&plan);
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        assert!(!sources.contains(&root.join("press/EventFacts.kt")));
+        assert_eq!(
+            features.link_flags.contains(&"--cfg=exact_event_facts"),
+            selected
+        );
+        assert_eq!(
+            features
+                .link_flags
+                .contains(&"--cfg=exact_android_pointer_facts"),
+            selected
+        );
+        assert_eq!(
+            sources.contains(&root.join("press/PointerFacts.kt")),
+            selected
+        );
+        assert_eq!(
+            sources.contains(&root.join("PointerFactsStub.kt")),
+            !selected
+        );
+    }
+}
+
+#[test]
 fn a_pointer_handler_selects_the_hold_and_the_place_it_reports() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);

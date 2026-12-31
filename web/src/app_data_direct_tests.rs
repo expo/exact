@@ -614,29 +614,64 @@ console.log(String(mod.score()));
         "12"
     );
 
-    // Replacing app.rs with app.kt while app.ts imports exact:app is refused naming app.kt.
+    // Direct-only app.kt works on the web identically to app.rs and app.c!
     fs::remove_file(app6.join("app.rs")).unwrap();
-    fs::write(
-        app6.join("app.kt"),
-        "val exactApp = exactExport(::App, \"desktopOnly\")\n",
-    )
-    .unwrap();
-    let refused6 = crate::build(&Build {
-        app: app6.clone(),
-        out: t6.path().join("out-kt"),
-        development: true,
-        fragment: None,
-    });
-    assert_eq!(refused6.verdict, Verdict::Findings);
-    assert!(
-        refused6
-            .findings
-            .iter()
-            .any(|f| f.message.contains("app.kt") && f.message.contains("exact:app")),
-        "{:?}",
-        refused6.findings
-    );
-    fs::remove_file(app6.join("app.kt")).unwrap();
+    if exact_library_build::check_kotlin_wasm_tools().is_ok() {
+        fs::write(
+            app6.join("app.kt"),
+            r#"import exact.app.*
+import exact.types.*
+fun best(orders: Rows<Order>): Double {
+    var sum = 0.0
+    for (r in orders) {
+        if (r.active) sum += r.price
+    }
+    return sum
+}
+val exactApp = exactExport(direct = listOf("best"))
+"#,
+        )
+        .unwrap();
+        let out_kt = t6.path().join("out-kt");
+        let built_kt = crate::build(&Build {
+            app: app6.clone(),
+            out: out_kt.clone(),
+            development: true,
+            fragment: None,
+        });
+        assert_eq!(built_kt.verdict, Verdict::Pass, "{built_kt:?}");
+        let assets_kt = out_kt.join("assets");
+        let entry_kt = fs::read_dir(&assets_kt)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| {
+                let n = p.file_name().unwrap().to_str().unwrap();
+                n.starts_with("app.") && n.ends_with(".mjs")
+            })
+            .unwrap();
+        let wasm_kt = fs::read_dir(&assets_kt)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| p.extension().is_some_and(|e| e == "wasm"))
+            .unwrap();
+        let call_kt = format!(
+            r#"
+import {{ readFileSync }} from 'node:fs';
+import {{ pathToFileURL }} from 'node:url';
+const wasmBytes = readFileSync({wasm_path});
+globalThis.fetch = async () => new Response(wasmBytes, {{ status: 200, headers: {{ 'Content-Type': 'application/wasm' }} }});
+const mod = await import(pathToFileURL({entry_path}).href);
+console.log(String(mod.score()));
+"#,
+            wasm_path = serde_json::to_string(&wasm_kt.to_string_lossy().as_ref()).unwrap(),
+            entry_path = serde_json::to_string(&entry_kt.to_string_lossy().as_ref()).unwrap(),
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&crate::tests::run_js(&call_kt)).trim(),
+            "12"
+        );
+        fs::remove_file(app6.join("app.kt")).unwrap();
+    }
 
     // Direct-only app.c works on the web identically to app.rs!
     fs::write(

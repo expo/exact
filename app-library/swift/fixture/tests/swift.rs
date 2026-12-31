@@ -8,9 +8,10 @@ use exact_library_carrier::{
 };
 use exact_library_fixtures::{Best, BestFunction, SOURCES, TYPES};
 use exact_library_swift_fixture::{
-    exact_library_careless_swift, exact_library_notes_swift, exact_library_waiting_swift,
-    swift_careless_bg_status, swift_careless_deinit_count, swift_careless_reset_close_probes,
-    swift_careless_take_read_at_close, swift_value_encode_sample, swift_value_roundtrip,
+    exact_library_careless_swift, exact_library_notes_serial_swift, exact_library_notes_swift,
+    exact_library_waiting_swift, swift_careless_bg_status, swift_careless_deinit_count,
+    swift_careless_reset_close_probes, swift_careless_take_read_at_close,
+    swift_value_encode_sample, swift_value_roundtrip,
 };
 use exact_plan::Value;
 use std::{
@@ -794,4 +795,39 @@ fn many_calls_at_once_can_each_send_several_requests() {
         assert_eq!(value(call), Ok(Value::Number(5.0)));
     }
     session.carrier.close();
+}
+
+#[test]
+fn serial_executor_fallback_runs_concurrent_fanout_and_keeps_tables() {
+    let library =
+        unsafe { Library::new(exact_library_notes_serial_swift(&abi::Platform::NONE)) }.unwrap();
+    let session = Session::new(library);
+
+    // Concurrent HTTP fan-out through withThrowingTaskGroup + TurnActor hop on macOS 14 / iOS 16–17.
+    let fan = session.ask("fanOut", vec![Value::Number(24.0)]);
+    let mut tokens = Vec::with_capacity(24);
+    for _ in 0..24 {
+        tokens.push(session.sent().0);
+    }
+    for tok in tokens {
+        session.replies.give(tok, ok(200, "ok"));
+    }
+    assert_eq!(value(&fan), Ok(Value::Number(24.0)));
+
+    // Keep table across HTTP wait on serial fallback.
+    let raw = [7u8; 64];
+    let (_, echoed) = session.ask_with(
+        "echoTable",
+        vec![Value::Number(1.0)],
+        vec![Table::new(&raw)],
+    );
+    session.replies.give(session.sent().0, ok(200, "ok"));
+    match echoed.recv().unwrap() {
+        Ok(exact_library_carrier::AnswerValue::Table(got)) => {
+            assert_eq!(got.bytes(), &raw);
+        }
+        other => panic!("expected AnswerValue::Table, got {:?}", other.err()),
+    }
+
+    close_bounded(session.carrier);
 }

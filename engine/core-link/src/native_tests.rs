@@ -803,6 +803,11 @@ component App:
     check(&plan, [0xffffff80, 0x000000ff]);
     update(&mut plan, "rgba(1, 2, 3, .5)");
     check(&plan, [0x01020380; 2]);
+    update(
+        &mut plan,
+        "-exact-platform-color(ios systemTealColor, light-dark(#30b0c7, #40c8e0))",
+    );
+    check(&plan, [0x30b0c7ff, 0x40c8e0ff]);
     // A role has a pair on UIKit. One that follows the tint has none.
     update(&mut plan, "-exact-label");
     let links = emit_uikit(&plan, false, false, true, false).unwrap();
@@ -1029,6 +1034,7 @@ fn only_a_shrinking_text_or_a_replaceable_plan_selects_text_fit() {
         ("", false, false),
         (r#"white-space="nowrap""#, true, false),
         (r#"white-space="nowrap" text-fit="shrink 90%""#, true, true),
+        (r#"text-fit="shrink 90%""#, true, true),
     ] {
         let plan = contract::compile(&format!(
             "component App:\n  view:\n    text \"Wednesday\" {style}\n"

@@ -1,6 +1,6 @@
 use crate::{
-    Border, Change, Gradient, LetterKey, Look, Manner, Other, Outline, Pictures, QuickMap, Shadow,
-    To, Vectors,
+    Border, Change, Gradient, LetterKey, Look, Manner, Other, Outline, Pictures, QuickMap, Shade,
+    Shadow, To, Vectors,
     border::Pattern,
     picture::{Enlarged, Fit, RasterKey},
 };
@@ -107,6 +107,8 @@ pub enum Item {
     Shadow(u32),
     /// Whose sides are not all alike, or not in some state, or not solid.
     Border(u32),
+    /// The shadow of a text or of what is in a box, which can be several masks.
+    Shade(u32),
 }
 
 /// What moves together under one clip (LLP 1172.023.007 D6). Positions are those of a page
@@ -136,6 +138,14 @@ impl Group {
         },
         scrolls: false,
     };
+
+    /// Its clip with the corners of that.
+    pub(crate) fn shape(&self) -> Shape {
+        Shape {
+            edges: self.clip,
+            corners: self.corners,
+        }
+    }
 }
 
 /// Everything a page draws, in paint order, in device pixels.
@@ -147,6 +157,7 @@ pub struct Page {
     pub gradients: Vec<Gradient>,
     pub shadows: Vec<Shadow>,
     pub borders: Vec<Border>,
+    pub shades: Vec<Shade>,
     /// The page's own group, then each group after the one it is within.
     pub groups: Vec<Group>,
     /// Each after the one it is in, and otherwise in paint order.
@@ -256,8 +267,27 @@ impl Page {
         std::mem::replace(image, new) != new
     }
 
+    pub(crate) fn push_shade(&mut self, shade: Shade) {
+        let nth = keep(&mut self.shades, shade);
+        self.items.push(Item::Shade(nth));
+    }
+
+    /// The index of the group that an item is in.
+    pub(crate) fn group_of(&self, item: &Item) -> u32 {
+        match item {
+            Item::Quad(index) => self.quads[*index as usize].group,
+            Item::Glyph(glyph) => glyph.group,
+            Item::Outlined(outlined) => outlined.group,
+            Item::Image(index) => self.images[*index as usize].group,
+            Item::Gradient(index) => self.gradients[*index as usize].group,
+            Item::Shadow(index) => self.shadows[*index as usize].group,
+            Item::Border(index) => self.borders[*index as usize].group,
+            Item::Shade(index) => self.shades[*index as usize].group,
+        }
+    }
+
     /// How long `items` and each table are.
-    fn lengths(&self) -> [usize; 6] {
+    fn lengths(&self) -> [usize; 7] {
         [
             self.items.len(),
             self.quads.len(),
@@ -265,17 +295,19 @@ impl Page {
             self.gradients.len(),
             self.shadows.len(),
             self.borders.len(),
+            self.shades.len(),
         ]
     }
 
     /// Takes out what was added since they were so long.
-    fn shorten(&mut self, [items, quads, images, gradients, shadows, borders]: [usize; 6]) {
+    fn shorten(&mut self, [items, quads, images, gradients, shadows, borders, shades]: [usize; 7]) {
         self.items.truncate(items);
         self.quads.truncate(quads);
         self.images.truncate(images);
         self.gradients.truncate(gradients);
         self.shadows.truncate(shadows);
         self.borders.truncate(borders);
+        self.shades.truncate(shades);
     }
 }
 
@@ -403,7 +435,7 @@ const SYMBOL: u32 = 2;
 
 /// The widest and tallest raster of a picture, in device pixels. A larger one has several. A tinted one's
 /// sides are in one number of 24 bits.
-const WIDEST: u32 = 4095;
+pub(crate) const WIDEST: u32 = 4095;
 
 /// Clips nothing. Finite, so that arithmetic on it is defined on every GPU.
 pub(crate) const UNCLIPPED: [f32; 4] = [-16_777_216., -16_777_216., 16_777_216., 16_777_216.];
@@ -672,8 +704,17 @@ pub fn lower(
     refused.into_iter().next().map_or(Ok(page), Err)
 }
 
+/// A node around what is drawn now that fades it or casts a shadow of it.
+struct Open<'a> {
+    of: &'a Faded,
+    /// Its place in the fades, if it has one.
+    fade: Option<usize>,
+    /// The first item of its shadows. What is in the node is after them.
+    casts: usize,
+}
+
 /// As [`lower`], without the drawings that it refuses, and with why it refused each of them. When
-/// `skip_host` is set, controls, host views and unsupported shadows are left out silently.
+/// `skip_host` is set, controls and host views are left out silently.
 pub(crate) fn lower_some(
     list: &[Drawing],
     clippers: &[Clipper],
@@ -733,8 +774,17 @@ pub(crate) fn lower_some(
     let mut fades: Vec<Fade> = vec![];
     let (mut apart, mut lacks, mut refused) = (vec![], vec![], vec![]);
     let mut changes: Vec<Change> = vec![];
-    // The translucent nodes around what is drawn now, the outermost first, each with its fade.
-    let mut open: Vec<(u32, usize)> = vec![];
+    let close = |ended: Open, out: &mut Page, fades: &mut [Fade]| {
+        if let Some(fade) = ended.fade {
+            fades[fade].items.end = out.items.len();
+        }
+        let of = ended.of;
+        let group = of.within.map_or(0, |node| indices[&node]);
+        let around = (&groups[..], &*fades, group);
+        crate::shade::cast_content(out, ended.casts, &of.casts, around, manner);
+    };
+    // The outermost first.
+    let mut open: Vec<Open> = vec![];
     for drawing in list {
         if skip_host && host_drawn(drawing) {
             continue;
@@ -744,22 +794,36 @@ pub(crate) fn lower_some(
                 .collect();
         around.reverse();
         let kept = open.iter().zip(&around);
-        let kept = kept.take_while(|((node, _), faded)| *node == faded.node);
+        let kept = kept.take_while(|(open, faded)| open.of.node == faded.node);
         let kept = kept.count();
-        for (_, fade) in open.drain(kept..) {
-            fades[fade].items.end = out.items.len();
+        for ended in open.drain(kept..).rev() {
+            close(ended, &mut out, &mut fades);
         }
         let opacity = crate::looks::byte;
         for faded in &around[kept..] {
+            let changed = changes.len();
             for (look, to) in looks_of(looks, faded.node).filter_map(Look::opacity) {
                 changes.push(look.changes(To::Opacity(fades.len(), opacity(to))));
             }
-            open.push((faded.node, fades.len()));
-            fades.push(Fade {
-                items: out.items.len()..out.items.len(),
-                opacity: opacity(faded.opacity),
-                group: faded.within.map_or(0, |node| indices[&node]) as u32,
+            // What only casts a shadow is drawn where it is.
+            let fades_it = faded.opacity < 1. || changes.len() > changed || faded.casts.is_empty();
+            let casts = out.items.len();
+            open.push(Open {
+                of: *faded,
+                fade: fades_it.then_some(fades.len()),
+                casts,
             });
+            if fades_it {
+                fades.push(Fade {
+                    items: casts..casts,
+                    opacity: opacity(faded.opacity),
+                    group: faded.within.map_or(0, |node| indices[&node]) as u32,
+                });
+            }
+            faded
+                .casts
+                .iter()
+                .for_each(|_| out.push_shade(Shade::default()));
         }
         let gone = |faded: &&Faded| {
             let mut looks = looks_of(looks, faded.node).filter_map(Look::opacity);
@@ -771,7 +835,8 @@ pub(crate) fn lower_some(
         let group = drawing.within.map_or(0, |node| indices[&node]);
         if drawing.unread == Some(APART) {
             // What fades together is put together in one place.
-            if open.iter().all(|(_, fade)| fades[*fade].opacity == 255) {
+            let mut fading = open.iter().filter_map(|open| open.fade);
+            if fading.all(|fade| fades[fade].opacity == 255) {
                 apart.push(Apart {
                     node: drawing.node,
                     over: out.items.len(),
@@ -785,7 +850,7 @@ pub(crate) fn lower_some(
             continue;
         }
         let before = (out.lengths(), lacks.len(), changes.len(), fades.len());
-        let look = (pictures, vectors, manner, skip_host);
+        let look = (pictures, vectors, manner);
         let to = (&mut out, &mut lacks, &mut changes, &mut fades);
         if let Err(what) = draw(drawing, look, group as u32, to) {
             out.shorten(before.0);
@@ -799,8 +864,8 @@ pub(crate) fn lower_some(
             ));
         }
     }
-    for (_, fade) in open {
-        fades[fade].items.end = out.items.len();
+    for ended in open.into_iter().rev() {
+        close(ended, &mut out, &mut fades);
     }
     if !changes.is_empty() {
         let mut full = 0;
@@ -849,7 +914,7 @@ fn host_drawn(drawing: &Drawing) -> bool {
 /// Adds what one node draws in a group, or says what of it this renderer does not draw.
 fn draw(
     drawing: &Drawing,
-    (pictures, vectors, manner, skip_host): (&Pictures, &Vectors, Manner, bool),
+    (pictures, vectors, manner): (&Pictures, &Vectors, Manner),
     group: u32,
     (out, lacks, changes, fades): (&mut Page, &mut Vec<Lack>, &mut Vec<Change>, &mut Vec<Fade>),
 ) -> Result<(), String> {
@@ -880,9 +945,7 @@ fn draw(
     if let Some(control) = drawn_by_role {
         return Err(format!("a control ({:?})", control.role));
     }
-    if let Some(what) = unread
-        && !(skip_host && *what == exact_painted::SHADOW)
-    {
+    if let Some(what) = unread {
         return Err((*what).into());
     }
     if *clip == Clip::Unspecified {
@@ -944,11 +1007,20 @@ fn draw(
         }
     };
     let colour = colour.to_be_bytes();
-    glyphs(lines, corner, scale, group, colour, pictures, out, inks)
+    let shadow = decor.as_deref().and_then(|decor| decor.text);
+    let first = out.items.len();
+    if shadow.is_some() {
+        out.push_shade(Shade::default());
+    }
+    glyphs(lines, corner, scale, group, colour, pictures, out, inks)?;
+    if let Some(shadow) = shadow {
+        crate::shade::cast_text(out, first, &shadow, group, manner);
+    }
+    Ok(())
 }
 
 /// The shadow of a box, if it shows: outside its border box, or inside its padding box.
-fn cast(
+pub(crate) fn cast(
     shadow: &exact_painted::Shadow,
     shape: Shape,
     scheme: Scheme,

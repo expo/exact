@@ -104,6 +104,7 @@ PageKeyframesStubKt.class
 PinchesStubKt.class
 PlaybackLevelStubKt.class
 PlayerReportsStubKt.class
+PointerFactsStubKt.class
 PointerInputStubKt.class
 PointersStubKt.class
 PopoverAnchorStubKt.class

@@ -1,5 +1,6 @@
 mod notebook;
 mod reminders;
+mod videos;
 
 use super::Path;
 

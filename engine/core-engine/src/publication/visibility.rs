@@ -22,6 +22,26 @@ pub(crate) fn hidden(reader: &ReaderProjection, id: SlotId) -> bool {
     own == Some(false)
 }
 
+/// The box that keeps the frame of a hidden element. Inertness covers children too, so only a leaf
+/// or a control that owns its caption can take it unconditionally.
+pub(super) fn empty_box(
+    host: &HostRow,
+    site: &Site,
+    generation: u32,
+    [x, y, width, height]: [f32; 4],
+) -> Node {
+    let inert = host.children.is_empty()
+        || site.node_type != NodeType::View as u8
+        || host.row.properties.flag(PropId::Inert as u16) == Some(true);
+    let flags = if inert {
+        exact_scene::flag::AUTHOREDINERT
+    } else {
+        0
+    };
+    let kind = Kind::Box as u32;
+    Node::new(host.node, generation, kind, flags, x, y, width, height)
+}
+
 pub(crate) fn changed(core: &exact_core::CoreSession, id: SlotId) -> bool {
     core.pending_properties_differ(id, |old, new| declared(old) != declared(new))
 }
