@@ -67,8 +67,18 @@ pub(super) fn lower_ops(
     let defer_writes = scope.shared_stores
         || direct
         || action && analysis::defer_writes(plan, code, ops, ordered, transactional);
-    let straight_stores =
-        defer_writes && !scope.shared_stores && !direct && !ops.iter().any(|i| fns::target(i.op));
+    // A forward jump can skip a store before its target. A store at the
+    // join runs once even when a branch chooses its input.
+    let mut end = 0;
+    let straight_stores = defer_writes
+        && !scope.shared_stores
+        && !direct
+        && ops.iter().all(|i| {
+            if fns::target(i.op) {
+                end = end.max(i.args[0] as usize);
+            }
+            i.op != Opcode::StoreSlot || i.pc >= end
+        });
     // The loop that dispatches slot and operation pairs pays for itself
     // only when it replaces several closures. A shared body adds closures.
     let stores = ops.iter().filter(|i| i.op == Opcode::StoreSlot).count();

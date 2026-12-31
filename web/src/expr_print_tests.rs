@@ -324,6 +324,7 @@ fn nested_choices_keep_their_results_until_the_writes_run() {
     let mut scope = Scope::default();
     scope.turns = true;
     let body = crate::expr::lower(&plan, plan.actions[0].body, &scope).unwrap();
+    assert!(!body.contains("$stores"), "{body}");
     // Each choice declares its result in both arms. The label takes one more name.
     assert_eq!(body.matches("var ").count(), 5, "{body}");
     crate::tests::run_js(&format!(

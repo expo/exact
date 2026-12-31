@@ -466,7 +466,8 @@ component App:
         false,
     );
     assert_eq!(page.matches("routeWrite(42,k,").count(), 1);
-    assert!(page.contains(r#"(k,1,"count#1",0);"#) && page.contains(r#"(k,3,"count#2",2);"#));
+    // Both slots are read before the first write checks its number.
+    assert!(page.contains(r#"(k,1,0,"count#1");"#) && page.contains(r#"(k,3,2,"count#2");"#));
 }
 
 #[test]
