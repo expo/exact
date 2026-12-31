@@ -258,6 +258,77 @@ fn parse_ident_list(raw: &str, kind: &str) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
+/// Returns the parameters of the method `<keyword> <method_name>(...)` one brace deep, so in the
+/// body of a type. `clean` has neither comments nor strings.
+pub(crate) fn find_method_params(clean: &str, keyword: &str, method_name: &str) -> Option<String> {
+    let bytes = clean.as_bytes();
+    let mut i = 0usize;
+    let mut brace_depth = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'{' => {
+                brace_depth += 1;
+                i += 1;
+            }
+            b'}' => {
+                brace_depth = brace_depth.saturating_sub(1);
+                i += 1;
+            }
+            _ if brace_depth == 1 && bytes[i..].starts_with(keyword.as_bytes()) => {
+                let before_ok =
+                    i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+                let after = i + keyword.len();
+                let after_ok = after < bytes.len() && bytes[after].is_ascii_whitespace();
+                if before_ok && after_ok {
+                    let mut j = after;
+                    while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                        j += 1;
+                    }
+                    let backtick = j < bytes.len() && bytes[j] == b'`';
+                    if backtick {
+                        j += 1;
+                    }
+                    if bytes[j..].starts_with(method_name.as_bytes()) {
+                        let name_end = j + method_name.len();
+                        let end_ok = if backtick {
+                            name_end < bytes.len() && bytes[name_end] == b'`'
+                        } else {
+                            name_end < bytes.len()
+                                && !(bytes[name_end].is_ascii_alphanumeric()
+                                    || bytes[name_end] == b'_')
+                        };
+                        if end_ok {
+                            let mut k = if backtick { name_end + 1 } else { name_end };
+                            while k < bytes.len() && bytes[k].is_ascii_whitespace() {
+                                k += 1;
+                            }
+                            if k < bytes.len() && bytes[k] == b'(' {
+                                let params_start = k + 1;
+                                let mut depth = 1usize;
+                                k += 1;
+                                while k < bytes.len() && depth > 0 {
+                                    if bytes[k] == b'(' {
+                                        depth += 1;
+                                    } else if bytes[k] == b')' {
+                                        depth -= 1;
+                                    }
+                                    k += 1;
+                                }
+                                if depth == 0 {
+                                    return Some(clean[params_start..k - 1].to_owned());
+                                }
+                            }
+                        }
+                    }
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ContractShapes {
     pub(crate) tables: Vec<TableSchema>,
@@ -1272,5 +1343,40 @@ fun greetQual(): kotlin.String = "ok"
                 DirectReturn::String,
             ]
         );
+    }
+
+    #[test]
+    fn names_in_any_script_do_not_stop_the_search_for_a_function() {
+        let one = |sources: &[&str], direct: &[&str]| ExportDecl {
+            app_type: Some("App".into()),
+            sources: sources.iter().map(|name| (*name).into()).collect(),
+            direct: direct.iter().map(|name| (*name).into()).collect(),
+            ..Default::default()
+        };
+        let shapes = ContractShapes::default();
+        let surface = crate::direct_cpp::inspect_cpp_direct(
+            "int größe = 1;\ndouble half(double x) { return x / 2; }\n",
+            &one(&[], &["half"]),
+            &shapes,
+        )
+        .unwrap();
+        assert_eq!(surface.functions.len(), 1);
+
+        let text = "let größe = 1\nfunc half(_ x: Double) -> Double { x / 2 }\n\
+            final class App {\n  let später = 2\n  func live(_ out: Stream<Double>) {}\n}\n";
+        let (surface, _) =
+            crate::direct_swift::inspect_swift_direct(text, &one(&[], &["half"]), &shapes).unwrap();
+        assert_eq!(surface.functions.len(), 1);
+        let streams =
+            crate::direct_swift::detect_swift_stream_sources(text, Some("App"), &["live".into()]);
+        assert!(streams.contains_key("live"));
+
+        let text = "val größe = 1\nfun half(x: Double): Double = x / 2\n\
+            class App {\n  val später = 2\n  fun live(out: Stream<Double>) {}\n}\n";
+        let mut export = one(&["live"], &["half"]);
+        let surface = crate::direct_kotlin::inspect_kotlin_direct(text, &export, &shapes).unwrap();
+        assert_eq!(surface.functions.len(), 1);
+        crate::direct_kotlin::detect_kotlin_stream_sources(text, &mut export);
+        assert!(export.stream_sources.contains_key("live"));
     }
 }

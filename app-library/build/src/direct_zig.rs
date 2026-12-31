@@ -382,12 +382,12 @@ fn find_zig_fn_signature(clean: &str, fn_name: &str) -> Option<(String, String)>
                 brace_depth = brace_depth.saturating_sub(1);
                 i += 1;
             }
-            _ if brace_depth == 0 && clean[i..].starts_with("pub fn ") => {
+            _ if brace_depth == 0 && bytes[i..].starts_with(b"pub fn ") => {
                 let mut j = i + "pub fn ".len();
                 while j < bytes.len() && bytes[j].is_ascii_whitespace() {
                     j += 1;
                 }
-                if clean[j..].starts_with(fn_name) {
+                if bytes[j..].starts_with(fn_name.as_bytes()) {
                     let after = j + fn_name.len();
                     if after < bytes.len()
                         && !(bytes[after].is_ascii_alphanumeric() || bytes[after] == b'_')

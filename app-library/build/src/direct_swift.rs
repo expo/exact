@@ -2,8 +2,8 @@
 //! (LLP 1279 D1, D4, D6).
 
 use crate::direct::{
-    is_reserved_direct_fn_name, return_record_of, sig_err, AppDirectSurface, ContractShapes,
-    ExportDecl,
+    find_method_params, is_reserved_direct_fn_name, return_record_of, sig_err, AppDirectSurface,
+    ContractShapes, ExportDecl,
 };
 use exact_js_api::direct::{DirectFunction, DirectParam, DirectReturn, MAX_DIRECT_PARAMS};
 
@@ -124,7 +124,7 @@ pub(crate) fn detect_swift_stream_sources(
     }
     let clean = strip_swift_comments_and_strings(text);
     for source_name in sources {
-        if let Some(params_raw) = find_swift_method_params(&clean, source_name) {
+        if let Some(params_raw) = find_method_params(&clean, "func", source_name) {
             let params = split_top_level(&params_raw, ',');
             if let Some(last) = params.last().map(|s| s.trim()).filter(|s| !s.is_empty()) {
                 if let Some((_, ty_part)) = last.split_once(':') {
@@ -162,77 +162,6 @@ fn classify_swift_stream_param(ty_part: &str) -> Option<crate::ir::StreamSourceI
             mode: crate::ir::StreamMode::Latest,
             is_bytes,
         });
-    }
-    None
-}
-
-/// Finds the parameter list of a method `func <name>(...)` at brace depth 1 (inside a class,
-/// struct, or extension body).
-fn find_swift_method_params(clean: &str, method_name: &str) -> Option<String> {
-    let bytes = clean.as_bytes();
-    let mut i = 0usize;
-    let mut brace_depth = 0usize;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'{' => {
-                brace_depth += 1;
-                i += 1;
-            }
-            b'}' => {
-                brace_depth = brace_depth.saturating_sub(1);
-                i += 1;
-            }
-            _ if brace_depth == 1 && clean[i..].starts_with("func") => {
-                let before_ok =
-                    i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
-                let after = i + 4;
-                let after_ok = after < bytes.len() && bytes[after].is_ascii_whitespace();
-                if before_ok && after_ok {
-                    let mut j = after;
-                    while j < bytes.len() && bytes[j].is_ascii_whitespace() {
-                        j += 1;
-                    }
-                    let backtick = j < bytes.len() && bytes[j] == b'`';
-                    if backtick {
-                        j += 1;
-                    }
-                    if clean[j..].starts_with(method_name) {
-                        let name_end = j + method_name.len();
-                        let end_ok = if backtick {
-                            name_end < bytes.len() && bytes[name_end] == b'`'
-                        } else {
-                            name_end < bytes.len()
-                                && !(bytes[name_end].is_ascii_alphanumeric()
-                                    || bytes[name_end] == b'_')
-                        };
-                        if end_ok {
-                            let mut k = if backtick { name_end + 1 } else { name_end };
-                            while k < bytes.len() && bytes[k].is_ascii_whitespace() {
-                                k += 1;
-                            }
-                            if k < bytes.len() && bytes[k] == b'(' {
-                                let params_start = k + 1;
-                                let mut depth = 1usize;
-                                k += 1;
-                                while k < bytes.len() && depth > 0 {
-                                    if bytes[k] == b'(' {
-                                        depth += 1;
-                                    } else if bytes[k] == b')' {
-                                        depth -= 1;
-                                    }
-                                    k += 1;
-                                }
-                                if depth == 0 {
-                                    return Some(clean[params_start..k - 1].to_owned());
-                                }
-                            }
-                        }
-                    }
-                }
-                i += 1;
-            }
-            _ => i += 1,
-        }
     }
     None
 }
@@ -559,7 +488,7 @@ fn find_swift_fn_signature(clean: &str, fn_name: &str) -> Option<SwiftFnSig> {
                 brace_depth = brace_depth.saturating_sub(1);
                 i += 1;
             }
-            _ if brace_depth == 0 && clean[i..].starts_with("func") => {
+            _ if brace_depth == 0 && bytes[i..].starts_with(b"func") => {
                 let before_ok =
                     i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
                 let after = i + 4;
@@ -573,7 +502,7 @@ fn find_swift_fn_signature(clean: &str, fn_name: &str) -> Option<SwiftFnSig> {
                     if backtick {
                         j += 1;
                     }
-                    if clean[j..].starts_with(fn_name) {
+                    if bytes[j..].starts_with(fn_name.as_bytes()) {
                         let name_end = j + fn_name.len();
                         let end_ok = if backtick {
                             name_end < bytes.len() && bytes[name_end] == b'`'
