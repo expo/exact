@@ -364,6 +364,15 @@ pub(super) fn add_event_sources(
 }
 
 impl super::swift_hooks::SwiftHooks {
+    pub(super) fn needs_native_input(&self) -> bool {
+        self.reads_input_rows()
+            || self.gesture_commits
+            || self.paste
+            || self.growing_textarea
+            || self.native_views
+            || self.surface_events
+    }
+
     pub(super) fn layout_sources(&self, keyboard: bool, sources: &mut Vec<PathBuf>) {
         sources.swift(
             keyboard || self.viewport || self.growing_textarea,

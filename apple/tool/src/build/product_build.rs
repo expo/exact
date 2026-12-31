@@ -440,20 +440,15 @@ pub(super) fn link(
             &plan,
             hooks.field && origin.is_none(),
             reloadable || canvas_field_events,
-            hooks.reads_input_rows()
+            hooks.needs_native_input()
                 || own.config.uikit.title_editor
                 || own.config.list_selection
                 || keys
-                || hooks.gesture_commits
                 || search
                 || own.config.uikit.inline_cancel
                 || own.config.composition
-                || hooks.paste
                 || own.config.selection_events
-                || hooks.growing_textarea
                 || canvas_field_events
-                || hooks.native_views
-                || hooks.surface_events
                 || image_events.any()
                 || own.config.playback.reports()
                 || own.config.reader
