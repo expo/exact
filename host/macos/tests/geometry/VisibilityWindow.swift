@@ -43,7 +43,8 @@ extension ExactMacAppDelegate {
     // The active animation may already have retired. Its fill still starts
     // nine seconds after mount, even though the layer appeared five seconds in.
     let fill = layer.animation(forKey: "exact.keyframe.0.opacity.fill")!
-    let zero = layer.convertTime(CACurrentMediaTime(), from: nil)
+    let zero =
+      layer.convertTime(CACurrentMediaTime(), from: nil)
       - (macHostNowMs() - macAnimationOrigin(host.session!)) / 1000
     precondition(abs(fill.beginTime - zero - 9) < 0.05)
     until { view("restored")?.isAccessibilityElement() == true }
