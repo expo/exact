@@ -1574,6 +1574,9 @@ Unrelated sites can stand (`rows_stand_while_a_tab_waits`). When reading
 rendered rows, selection skips those same subtrees. It still visits
 synthetic row wrappers and walks the whole occurrence when a nested
 region fills a hole, since only the render identifies those sites.
+A leaf edit keeps the tab addresses when the selection inputs, rendered
+facts and order at every depth stand. Rendering an owner can replace
+nested rows, so the selection still checks their addresses.
 A panel that starts to wait takes one complete pass first. Each selection
 pass reads the panel order once per navigation root. A panel outside that order opens even
 after the root has made its choice. The selection tree can omit unrelated

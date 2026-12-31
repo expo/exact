@@ -123,7 +123,7 @@ const FNS: rows::Fns = rows::Fns {
     reads_any: |kept, changed| match kept.downcast_ref::<TabRows>() {
         Some(t) => {
             (rows::FNS.reads_any)(t.rows.as_ref(), changed)
-                || (t.waits() && changed.iter().any(|c| t.cells.contains(c)))
+                || (!t.cells.is_disjoint(changed) && t.waits())
         }
         None => (rows::FNS.reads_any)(kept, changed),
     },
@@ -779,7 +779,10 @@ impl TabRows {
         live: &mut Instances<Value>,
         reads: &mut Subscriptions<Value>,
     ) {
-        let patch = *patch.downcast::<TabPatch>().expect("a tab panels' patch");
+        let patch = match patch.downcast::<TabPatch>() {
+            Ok(patch) => *patch,
+            Err(rows) => return (rows::FNS.install)(self.rows.as_mut(), rows, live, reads),
+        };
         (rows::FNS.install)(self.rows.as_mut(), patch.rows, live, reads);
         if let Some(facts) = patch.replacement_facts {
             self.facts = facts;
@@ -892,12 +895,24 @@ fn turn(
         return Ok(None);
     };
     let mut fresh: BTreeMap<String, Facts> = addressed(seen).collect();
+    let read = !tab.cells.is_disjoint(changed);
+    let rendered = fresh.iter().any(|(at, f)| tab.facts.get(at) != Some(f));
+    // An occurrence that renders again can replace its nested rows without an
+    // order edit. Only unchanged leaves can stand for their old facts alone.
+    if !read
+        && !rendered
+        && !patch.changes_order()
+        && !fresh
+            .values()
+            .any(|f| f.nodes.iter().any(|n| n.keyed().is_some()))
+    {
+        rows.prepare_install(&mut patch, previous, true);
+        return Ok(Some(Box::new(patch)));
+    }
     let now = tab.blocks(&fresh, Some(&patch));
     let waits = now.waiting().next().is_some();
     let order = now.order;
     let moved = order != tab.order;
-    let rendered = (fresh.iter()).any(|(at, f)| tab.facts.get(at) != Some(f));
-    let read = changed.iter().any(|c| tab.cells.contains(c));
     let mut cells = None;
     // With windows, the facts kept here hold a window's rows as its last whole render saw
     // them: the windows' own pass selects over the rows as they stand.

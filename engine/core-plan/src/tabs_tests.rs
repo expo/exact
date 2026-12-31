@@ -1087,3 +1087,41 @@ fn scroll_then_pick_rekeyed(seed: bool) -> [bool; 2] {
     assert_eq!(bodies(&cold), [true, true]);
     bodies(&s)
 }
+
+/// After the first edit, changing a label keeps the addresses of all the
+/// panel rows. The other panels still wait until the tab selection changes.
+#[test]
+fn editing_one_label_keeps_the_other_tab_rows() {
+    let edits = |n| {
+        let source = r#"component App:
+  state selected = 0
+  state label = "a"
+  action pick:
+    selected = 1
+  action edit:
+    label = label == "a" ? "b" : "a"
+  view:
+    main navigationKey=`${selected}` navigationBack="back":
+      column role="tablist":
+        for i in range(N) key=i:
+          button role="tab" aria-controls=`p${i}` aria-selected=(selected == i) aria-label="Choose" height=24
+          column role="tabpanel" id=`p${i}` position="static":
+            view navigationKey=`${i}` testId=`body-${i}` height=24
+          text (i == 3 ? label : "other") testId=`row-${i}`
+"#
+        .replace("range(N)", &format!("range({n})"));
+        let plan = contract::compile(&source).unwrap();
+        let mut s = panel_windows(&plan);
+        let row = s.target("row-3").unwrap();
+        let edit = exact_plan::ActionsId(1);
+        s.action(edit, &[]).unwrap();
+        assert_eq!(s.reader().get(row).unwrap().text.try_string().unwrap(), "b");
+        let count = state::work_tests::allocations(|| s.action(edit, &[]).unwrap());
+        assert_eq!(s.reader().get(row).unwrap().text.try_string().unwrap(), "a");
+        assert!(s.target("body-1").is_none());
+        s.action(exact_plan::ActionsId(0), &[]).unwrap();
+        assert!(s.target("body-1").is_some());
+        count
+    };
+    assert_eq!(edits(128), edits(512));
+}
