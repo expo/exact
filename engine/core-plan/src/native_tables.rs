@@ -1035,6 +1035,7 @@ pub(crate) fn sheet_dialog(plan: &Plan, node: &NodesRow) -> bool {
 pub(crate) fn check_dialog_bindings(
     plan: &Plan,
     sheet_host: crate::AdmissionHost,
+    #[cfg(not(exact_core_product))] modals: alloc::collections::BTreeSet<StrId>,
     admission: &mut crate::Admission,
     _site: &mut impl FnMut(crate::AdmissionSite, &str),
 ) {
@@ -1055,20 +1056,37 @@ pub(crate) fn check_dialog_bindings(
     #[cfg(not(exact_core_product))]
     if supports_sheets(sheet_host) && admission.used.contains_key("prop.popover") {
         use crate::sites::{dialog_block, literal_text};
-        let Some(calls) = panel_commands(plan, true).filter(|c| !c.is_empty()) else {
+        // A literal modal target must immediately precede its command. A jump can
+        // bypass that literal, so confirm possible conflicts with the full walk.
+        if modals.is_empty() {
             return;
-        };
-        let names: alloc::collections::BTreeSet<_> = calls.iter().map(|c| c.target).collect();
+        }
+        let possible: alloc::collections::BTreeSet<_> =
+            modals.into_iter().map(|id| plan.str(id)).collect();
+        let mut confirmed = None;
         for (index, node) in plan.nodes.iter().enumerate() {
             let ordinary = |b: BindingsRow| {
                 !b.is_prop(PropId::AccessibilityRole)
                     || crate::code::word_domain::<true>(plan, &b, |s| !is_alertdialog_role(s))
             };
-            if literal_text(plan, &node, PropId::Id).is_some_and(|id| names.contains(id))
-                && !dialog_block(plan, &node)
+            let Some(id) = literal_text(plan, &node, PropId::Id).filter(|id| possible.contains(id))
+            else {
+                continue;
+            };
+            if !dialog_block(plan, &node)
                 && node_bindings(plan, &node).all(ordinary)
                 && node_bindings(plan, &node).any(|b| b.is_prop(PropId::Popover))
             {
+                let targets = confirmed.get_or_insert_with(|| {
+                    panel_commands(plan, true)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|c| c.target)
+                        .collect::<alloc::collections::BTreeSet<_>>()
+                });
+                if !targets.contains(id) {
+                    continue;
+                }
                 let key = "command.showModal.target";
                 admission.count_str(key, 1, false);
                 _site(crate::AdmissionSite::Node(NodesId(index as u32)), key);
