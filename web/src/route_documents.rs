@@ -101,6 +101,7 @@ pub(crate) fn sheets(
     pointer_local_insets: u32,
     control_sides: projection::styles::Sides,
     file: Option<&str>,
+    icons: &BTreeSet<String>,
 ) -> Result<Sheets, Box<Diagnostic>> {
     let root_css = if page.root_height {
         projection::styles::ROOT_CHAIN
@@ -146,7 +147,7 @@ pub(crate) fn sheets(
         !census.sites.is_empty(),
         census.paint.is_some(),
     );
-    plan.facts.replies.style(&mut layout_css);
+    plan.facts.replies.style(plan, icons, &mut layout_css);
     active::events::refresh_style(plan, &mut layout_css);
     // A script can show any other control later: in another arm, or on the next route.
     let scripted = !page.activation.is_empty();
@@ -306,6 +307,7 @@ pub(crate) fn project(
             || json!({"route":url,"nodes":plan.nodes.len()}),
         );
         let projecting = timed();
+        let mut page_icons = None;
         let mut share_url_reader = false;
         let mut undrawn = BTreeSet::new();
         let (mut page, route_proof, route_draws, own_selection, tx_doc) = runner
@@ -370,6 +372,11 @@ pub(crate) fn project(
                                 || regions::continues(plan, &runner)
                                     .map_err(projection::unsupported)?));
                 let route_arms = std::cell::LazyCell::new(|| regions::selection(plan, &runner));
+                if independent && plan.router.is_some() && !plan.facts.replies.icons.is_empty() {
+                    let mut view = plan.selection();
+                    view.facts.route_arms = Some(route_arms.clone()).into();
+                    page_icons = Some(assets::atom_icons(&view));
+                }
                 let tabs = if all_tabs.script.is_some()
                     && plan.router.is_some()
                     && (!can_change_route || shared.tx_split)
@@ -632,6 +639,7 @@ pub(crate) fn project(
             shared.pointer_local_insets,
             shared.control_sides,
             Some(file),
+            page_icons.as_ref().unwrap_or(&plan.facts.replies.icons),
         )?;
         let (_, sizes) = census.pointer.sheets();
         let editable_sheet = census.edit_scripts.is_some() && options.fragment.is_none();

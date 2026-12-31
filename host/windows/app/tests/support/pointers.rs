@@ -91,3 +91,81 @@ fn seeded_a_drag_selects_an_area_and_a_lost_mouse_ends_it_once() -> Result<()> {
     }
     packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
 }
+
+const DIVIDER: &str = r##"component App:
+  state wide = 100
+  state from = 100
+  state drops = 0
+  state undone = 0
+  state quick = "still"
+  action pull(dx: number, dy: number):
+    wide = wide + dx
+  action settle(vx: number, vy: number):
+    from = wide
+    drops = drops + 1
+    quick = vx == 0 ? "still" : "quick"
+  action undo:
+    wide = from
+    undone = undone + 1
+  view:
+    column align-items="start":
+      box role="img" aria-label="Area" width=1 height=1
+      row width=400 height=160:
+        column width=wide flex-shrink=0:
+          text "Files"
+        column width=12 height=160 cursor="ew-resize" background-color="#3366ff" pan=pull panrelease=settle pancancel=undo
+      text `Wide ${wide}`
+      text `Drops ${drops}, undone ${undone}, ${quick}`
+"##;
+
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn seeded_a_divider_follows_the_mouse_until_escape_or_a_lost_mouse() -> Result<()> {
+    const HELD: usize = 1;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let window = Window::open_dev(desktop, program)?;
+        window.shows("Drops 0, undone 0, still");
+        // The app can read these moves as one. Their distances still add up.
+        mouse(&window, WM_LBUTTONDOWN, HELD, 104, 80)?;
+        for step in 1..=20 {
+            mouse(&window, WM_MOUSEMOVE, HELD, 104 + 4 * step, 80)?;
+        }
+        window.shows("Wide 180");
+        // Outside the window, and back to rest there.
+        mouse(&window, WM_MOUSEMOVE, HELD, -40, 80)?;
+        window.shows("Wide -44");
+        mouse(&window, WM_MOUSEMOVE, HELD, 154, 80)?;
+        window.shows("Wide 150");
+        let wait = |time| std::thread::sleep(std::time::Duration::from_millis(time));
+        // A pointer that rests for a tenth of a second has no speed.
+        wait(150);
+        mouse(&window, WM_LBUTTONUP, 0, 154, 80)?;
+        window.shows("Drops 1, undone 0, still");
+
+        mouse(&window, WM_LBUTTONDOWN, HELD, 154, 80)?;
+        mouse(&window, WM_MOUSEMOVE, HELD, 174, 80)?;
+        window.shows("Wide 170");
+        PostMessageW(Some(window.hwnd), WM_KEYDOWN, WPARAM(0x1B), LPARAM(1))?;
+        window.shows("Drops 1, undone 1, still");
+        window.shows("Wide 150");
+        mouse(&window, WM_LBUTTONUP, 0, 184, 80)?;
+
+        mouse(&window, WM_LBUTTONDOWN, HELD, 154, 80)?;
+        mouse(&window, WM_MOUSEMOVE, HELD, 174, 80)?;
+        PostMessageW(Some(window.hwnd), WM_CANCELMODE, WPARAM(0), LPARAM(0))?;
+        window.shows("Drops 1, undone 2, still");
+        window.shows("Wide 150");
+
+        mouse(&window, WM_LBUTTONDOWN, HELD, 154, 80)?;
+        for step in 1..=5 {
+            wait(15);
+            mouse(&window, WM_MOUSEMOVE, HELD, 154 + 10 * step, 80)?;
+        }
+        mouse(&window, WM_LBUTTONUP, 0, 204, 80)?;
+        window.shows("Drops 2, undone 2, quick");
+        window.shows("Wide 200");
+        window.close()
+    }
+    packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), DIVIDER, check)
+}

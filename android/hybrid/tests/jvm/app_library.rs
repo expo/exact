@@ -8,6 +8,7 @@ use super::*;
 fn exact_platform_finds_app_class_from_library_native_thread() {
     let jdk = tools::Jdk::resolve(&["java", "javac"]);
     let (kotlinc, stdlib) = tools::kotlin(&jdk);
+    let sdk = tools::android_jar(29, true);
     let lib = std::env::var_os("EXACT_ANDROID_JNI").expect("set EXACT_ANDROID_JNI");
     let root = repo_root();
     let hybrid = root.join("android/hybrid");
@@ -52,7 +53,6 @@ fn exact_platform_finds_app_class_from_library_native_thread() {
             let folders = fs::read_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
             folders.map(|folder| folder.unwrap().path()).max().unwrap()
         };
-        let sdk = tools::android_jar(29, true);
         let ndk = newest(sdk.ancestors().nth(3).unwrap().join("ndk"));
         let host = newest(ndk.join("toolchains/llvm/prebuilt"));
         jni_include = dir.join("include");
@@ -114,7 +114,7 @@ open class Context(root: File) {
     run_checked(
         kotlinc()
             .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
-            .arg(std::env::join_paths([&stdlib]).unwrap())
+            .arg(std::env::join_paths([&stdlib, &sdk]).unwrap())
             .args(sources)
             .arg("-d")
             .arg(&test_classes),

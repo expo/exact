@@ -546,7 +546,7 @@ function emitted(site, seed, mutate, walk = false, trip = false, authored = fals
     root = document.body = new Pane('body', document);
     document.currentScript = { parentNode: root, parentElement: root, replaceWith() {}, remove() {} };
     const context = vm.createContext({
-      document, location, history, navigation, console, crypto, URL, URLSearchParams, AbortController, DOMException, structuredClone, performance, queueMicrotask, setTimeout: f => timers.push(f), clearTimeout() {},
+      document, navigator: { onLine: true }, location, history, navigation, console, crypto, URL, URLSearchParams, AbortController, DOMException, structuredClone, performance, queueMicrotask, setTimeout: f => timers.push(f), clearTimeout() {},
       Element: RouteNode, CSS: routeCSS, matchMedia: routeMedia,
       requestAnimationFrame() {}, scrollTo() {}, getComputedStyle: () => ({ visibility: 'visible' }), scrollX: 0, scrollY: 0,
       MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } },

@@ -163,6 +163,7 @@ impl Readers {
                 ));
             }
         }
+        replies.icons = crate::assets::atom_icons(plan);
         // Keep baked rows on the parser-free path, even with the opt-in.
         let live = replies.live && !crate::static_pages::has_static_pages(plan);
         for (site, reader) in self
