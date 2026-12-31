@@ -359,6 +359,23 @@ at once and prints `from the last run`. It builds the app behind it and reloads
 the page only if the result differs. After an edit, or with another value for a
 setting in `app.json`, the first page waits for the build.
 
+### Edit a translation while the page runs
+
+To try a translation edit, run `exact dev web` in the [texts
+example](../apps/web-fixture/texts) with German (`de`) first in the browser.
+Press **Mehr** once. In `strings/de.json`, change `"add":"Mehr"` to
+`"add":"Weiter"` and save. The button changes to **Weiter** and the count
+stays at **2 Dinge**.
+
+A page showing English skips the download. The development server can reuse
+the page for a wording change that keeps the same placeholders and needs no
+change to shared strings or generated code. Pages that keep separate copies of
+list rows or individual text nodes reload on save. Changing the base table,
+adding or removing a language, or changing a plural rule runs the full build.
+The same applies if a route selects its language with `lang=`, a module
+imports a translation table or a message could affect the generated code,
+styles or assets. Use `exact check web` to check the whole app.
+
 ### Preview through a reverse proxy
 
 By default, `exact dev web` prints and opens a `http://127.0.0.1:<port>/`
