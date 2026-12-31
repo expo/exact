@@ -119,6 +119,8 @@ export function keptInStorage(name: string): Kept {
             if (stored()[0] !== id) return look()
             spent = stored()[1]
             const next = await auth.refresh(mutate, spent)
+            // Some servers never change the token, so it is not spent.
+            if (next?.refreshToken === spent) spent = undefined
             if (!live()) return
             if (stored()[0] !== id) return look()
             if (next) save(id, next.refreshToken)
