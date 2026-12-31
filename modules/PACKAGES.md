@@ -87,6 +87,8 @@ a host that cannot link these providers.
 - On Linux, ordinary apps and device-local collections can call
   `scheduleLocal` and `cancelLocal` with or without `app.ts`. Omit `host.linux.updates`
   and `host.linux.drawing`.
+- Linux apps without collections can [open at login](#exactlogin-item) with
+  `@exact/login-item`.
 - On Windows, Contract and `app.ts` can call `scheduleLocal` and `cancelLocal`.
   Use Contract for buttons and text replies.
 
@@ -144,7 +146,7 @@ Check each package's entry for browser requirements.
 | [`@exact/keyboard`](#exactkeyboard) | Hide the software keyboard | `dismiss` |
 | [`@exact/language-model`](#exactlanguage-model) | Stream text from the on-device model | Refused |
 | [`@exact/local-auth`](#exactlocal-auth) | Biometric or passcode check | Refused |
-| [`@exact/login-item`](#exactlogin-item) | Open a Mac or Windows app at login | Refused |
+| [`@exact/login-item`](#exactlogin-item) | Open a Mac, Windows or Linux app at login | Refused |
 | [`@exact/local-network`](#exactlocal-network) | Find devices on the local network | Refused |
 | [`@exact/local-server`](#exactlocal-server) | Listen on a local port | Refused |
 | [`@exact/location`](#exactlocation) | Find where the device is | `getCurrentPosition`, `geolocationPermission` |
@@ -174,7 +176,7 @@ the iOS, macOS and Android `exitReasons` stream from `@exact/device`, the
 `scan` and `notifications` streams from `@exact/bluetooth`, the iOS
 `callEvents` stream from `@exact/calls`, the `clipboardKinds` stream from
 `@exact/clipboard`, the `nearbyServices` stream from `@exact/local-network`,
-the macOS and Windows `loginItem` stream from `@exact/login-item`, the iOS, macOS and
+the macOS, Windows and Linux `loginItem` stream from `@exact/login-item`, the iOS, macOS and
 Android `promptStreaming` stream from `@exact/language-model`, the iOS, macOS
 and web event `notificationshow`, the iOS, macOS, Android, Linux, Windows and web event
 `notificationclick`, the iOS event `pushmessage` and the Android and web
@@ -2388,7 +2390,10 @@ Run `exact module install login-item` to add `"@exact/login-item"` to
 `packages` in `app.json`. On macOS 13 and later, `loginItem()` reports
 the app's registration at launch, after a change and whenever the app
 becomes active. On Windows it reports the current user's registration when
-the stream opens and after a change in the app. Other hosts refuse the import.
+the stream opens and after a change in the app. On Linux it follows the
+[autostart entry](../docs/site/pages/platforms/linux.md#open-at-login) of the
+app, also when the person changes it in the desktop's settings. Other hosts
+refuse the import.
 
 | Operation | Options | Result | Grants |
 |---|---|---|---|
@@ -2399,7 +2404,7 @@ The [Mac example](../docs/site/pages/platforms/macos.md#add-commands-to-the-menu
 uses two actions that need a press. `setLoginItem(enabled=true)` registers
 the main app and `setLoginItem(enabled=false)` unregisters it. Both return
 a fresh `LoginItem`. A failed request sets the mutation's error.
-`openLoginItemSettings()` opens Login Items in System Settings or Startup apps on Windows.
+`openLoginItemSettings()` opens Login Items in System Settings, Startup apps on Windows or the startup apps of a Linux desktop.
 
 - `status` is `"enabled"`, `"notRegistered"`, `"requiresApproval"` or `"notFound"`.
 - `enabled` is true only for `"enabled"`. A request can succeed and still need approval.
@@ -2993,17 +2998,19 @@ The web camera stops when another route covers the view, it scrolls off
 screen, has no area, inherits `visibility: hidden`, or the page is hidden.
 A shutter press after a refusal retries the camera.
 
-On Android and the web, set `frameRate` to the preview rate you prefer
-in frames per second. Omit it for the camera default. Android chooses the
-nearest upper limit available at the preview size and prefers the highest
-minimum on a tie. The web asks the browser for an ideal rate. You can
-change the rate while the preview runs. During recording, the recorder
-chooses the rate. The latest preview request takes effect when it stops.
+On iOS, Android and the web, set `frameRate` to the preview rate you prefer
+in frames per second. Omit it for the camera default. On iOS the camera
+keeps the preview size and uses the closest rate its formats support at
+that size. Android chooses the nearest upper limit available at the
+preview size and prefers the highest minimum on a tie. The web asks the
+browser for an ideal rate. You can change the rate while the preview runs.
+During recording, the recorder chooses the rate. The latest preview
+request takes effect when it stops.
 
 `settingschange` reports the picture size and nominal rate when the camera
-opens and when the rate changes. The web also reports video size changes.
-Resizing the view alone crops or scales the same picture. Omit both
-`frameRate` and `settingschange` on iOS.
+opens, when you switch lenses and when the rate changes. On iOS and the
+web it also reports changes in picture size. Resizing the view alone
+crops or scales the same picture.
 
 ```contract
 use Viewfinder as camera-view, CameraReport, CameraFormat from "@exact/media"
@@ -3030,7 +3037,10 @@ component App:
         text `1280 × 720 at ${mode.frameRate.min}–${mode.frameRate.max} fps`
 ```
 
-The example shows zero for an unknown rate. On Android,
+The example shows zero for an unknown rate. On iOS, `settings.frameRate`
+comes from the active camera’s minimum frame duration. The list shows
+the size and rate ranges available for video output. For example, a
+15–60 range at 1280 × 720 includes 24 fps. On Android,
 `settings.frameRate` is the upper limit of the current exposure range,
 or `none` if the camera gives no range. `settings.facingMode` is the
 direction the camera reports. A browser may omit it even when the app
@@ -5149,7 +5159,7 @@ component App:
   view:
     column:
       text "お茶を飲む"
-      button "Open card" press=checkPair
+      button "Translate" press=checkPair
       if status == "supported":
         button "Set up" press=prepare
       text translation
@@ -5163,13 +5173,14 @@ is unavailable for the pair or the OS is too old.
 Call `prepareTranslation` from a press. Only this operation can request
 a download. It returns the current status, which can still be `supported`
 during a download. If setup fails or the reader declines, keep Set up
-available. Check again when the card opens.
+available. Check `translationStatus` again when you show the text.
 
 `translate` uses only installed languages. If a language disappears,
 the mutation fails without a prompt. `TranslatedText` contains the
-supplied `id` and the translated `text`. For a list of cards, use a
-fresh ID per visit, clear the previous translation when switching cards
-and display a reply only if its ID matches the current visit.
+supplied `id` and the translated `text`. The example uses `"tea"` because
+it always translates the same sentence. If the text or language pair can
+change, clear the previous translation and use a fresh ID for each request.
+Display a reply only if its ID matches the current request.
 
 ### `@exact/webview`
 

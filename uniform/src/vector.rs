@@ -1,6 +1,7 @@
 //! The fills and strokes of an `svg` element (SVG 2 §13).
 use crate::{
-    Fade, Manner, Page, Shape,
+    Fade, Manner, Page, Shape, Use,
+    lower::INK,
     outline::{Matrix, Outline},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -11,14 +12,35 @@ use exact_vector::{
 };
 use std::collections::HashMap;
 
-/// The drawings that an app's build made of its `svg` elements, each by the element's place in
-/// the app.
+/// The drawings of an app.
 #[derive(Clone, Debug, Default)]
-pub struct Vectors(HashMap<u32, Drawing>);
+pub struct Vectors {
+    /// What the app's build made of its `svg` elements, each by the element's place in the app.
+    elements: HashMap<u32, Drawing>,
+    /// The symbols that the renderer draws, by name. None is one without a drawing.
+    symbols: HashMap<String, Option<Drawing>>,
+}
 
 impl Vectors {
     pub fn insert(&mut self, site: u32, drawing: Drawing) {
-        self.0.insert(site, drawing);
+        self.elements.insert(site, drawing);
+    }
+
+    /// Takes the drawing of a symbol from `of`, unless it is known. A symbol that no host gives here is
+    /// one that the host shows itself.
+    pub fn symbol(&mut self, name: &str, of: impl FnOnce(&str) -> Option<Drawing>) {
+        if !self.symbols.contains_key(name) {
+            self.symbols.insert(name.into(), of(name));
+        }
+    }
+
+    pub(crate) fn element(&self, site: u32) -> Result<&Drawing, &'static str> {
+        let drawing = self.elements.get(&site);
+        drawing.ok_or("a vector that its host gave no drawing of")
+    }
+
+    pub(crate) fn named(&self, symbol: &str) -> Option<&Drawing> {
+        self.symbols.get(symbol)?.as_ref()
     }
 }
 
@@ -61,26 +83,23 @@ fn placed(record: &Record, [width, height]: [f64; 2]) -> Option<Matrix> {
 /// The colour of a fill or a stroke, whose alpha is still exact.
 struct Ink([u8; 3], f32);
 
-/// Adds what a vector draws in its box. The box is drawn from the whole device pixel nearest each
+/// Adds what the vector of a node draws in its box. The box is drawn from the whole device pixel nearest each
 /// of its edges, as browsers do, so that equal vectors in equal boxes have one mask.
 pub(crate) fn vector(
-    vector: &exact_painted::Vector,
+    (node, parts): (u32, &[VectorPart]),
     shape: Shape,
-    vectors: &Vectors,
+    drawing: &Drawing,
     Manner {
         scheme,
         scale,
-        role,
+        colours,
         ..
     }: Manner,
     group: u32,
     (out, fades): (&mut Page, &mut Vec<Fade>),
 ) -> Result<(), &'static str> {
-    let Some(drawing) = vectors.0.get(&vector.site) else {
-        return Err("a vector that its host gave no drawing of");
-    };
-    let shapes: Vec<_> = vector.parts.iter().map(values).collect::<Result<_, _>>()?;
-    let elements = vector.parts.iter().zip(&shapes);
+    let shapes: Vec<_> = parts.iter().map(values).collect::<Result<_, _>>()?;
+    let elements = parts.iter().zip(&shapes);
     let elements = elements.map(|(part, shape)| Element {
         node: part.node,
         parent: part.parent,
@@ -103,13 +122,13 @@ pub(crate) fn vector(
     let ink = |paint: Paint, opacity: f32| -> Result<Option<Ink>, &'static str> {
         let [set, light, dark] = match paint {
             Paint::None => return Ok(None),
-            Paint::Current => vector.parts.first().map_or([0; 3], |root| root.current),
+            Paint::Current => parts.first().map_or([0; 3], |root| root.current),
             Paint::Color { light, dark } => [1, light, dark],
             Paint::System(role) => [2, role.into(), 0],
             Paint::Row(row) => {
                 let row = usize::from(row);
                 let part = from[row].ok_or("a vector whose part has no colour")?;
-                let part = &vector.parts[part];
+                let part = &parts[part];
                 match record.rows[row].what {
                     Dynamic::Fill => part.fill,
                     Dynamic::Stroke => part.stroke,
@@ -118,12 +137,11 @@ pub(crate) fn vector(
             }
         };
         let colour = match set {
-            0 => scheme.ink(),
-            1 => [light, dark][scheme as usize],
-            _ => role(light).ok_or("a vector in a colour that the platform does not have")?
-                [scheme as usize],
+            0 => colours.pair(node, Use::Ink, 0, INK)?,
+            1 => colours.pair(node, Use::Own, 0, [light, dark])?,
+            _ => colours.pair(node, Use::Own, light, [0; 2])?,
         };
-        let [red, green, blue, alpha] = colour.to_be_bytes();
+        let [red, green, blue, alpha] = colour[scheme as usize].to_be_bytes();
         let alpha = f32::from(alpha) * opacity;
         Ok((alpha > 0.).then_some(Ink([red, green, blue], alpha)))
     };

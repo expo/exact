@@ -809,6 +809,9 @@ func groupedMargin(_ view: SessionView) -> UInt32 {
         live || insets.opening_display => [&inset_reader("readsOpeningDisplay", "opening_display", true)];
         live || insets.keyboard => [&inset_reader("readsKeyboardHeight", "keyboard", true)];
         hooks.snap => [include_str!("../../../swift/SnapAreas.swift")];
+        hooks.snap && hooks.accessibility && (policy.scroll_status || universal) => [
+            include_str!("../../../accessibility/ScrollStatus.swift")
+        ];
         hooks.snap && policy.snap_changes => [
             include_str!("../../../scroll/SnapChanges.swift"),
             r#"@MainActor private func postSnapChange(
@@ -1258,7 +1261,9 @@ pub(crate) fn attach_text_selection(
     sources.swift(vertical, "vertical/ColumnSelection");
     if articles || exact_core_plan::uses_selectable_paragraph(plan, AdmissionHost::UIKit) {
         sources.swift(vertical, "vertical/ColumnReader");
-        sources.swift(hooks.tier2_text, "selection/MeasuredParagraph");
+        if hooks.tier2_text {
+            sources.group("selection", &["MeasuredLines", "MeasuredParagraph"]);
+        }
         let links = reloadable
             || exact_core_plan::presentation::uses_paragraph_links(plan, AdmissionHost::UIKit);
         let file = super::swift(links, "ParagraphLinks", "NoParagraphLinks");

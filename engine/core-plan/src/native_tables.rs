@@ -584,6 +584,8 @@ macro_rules! native_readers {
             pub(crate) style_snapshot: bool,
             /// The Windows display owns link and dialog defaults. Its form runner also owns editors.
             pub(crate) windows_display: Option<bool>,
+            /// The page is drawn by the uniform renderer, which has more styles than some hosts.
+            pub(crate) uniform_renderer: bool,
             pub(crate) preview: bool,
             pub(crate) restart_session: bool,
             record_commands: bool,
@@ -617,6 +619,7 @@ macro_rules! native_readers {
                     sheet_headers: None,
                     style_snapshot: false,
                     windows_display: None,
+                    uniform_renderer: false,
                     preview: false,
                     restart_session: false,
                     record_commands: false,
@@ -692,6 +695,11 @@ native_readers! {
 impl NativeTables {
     pub const fn with_windows_display(mut self, forms: bool) -> Self {
         self.windows_display = Some(forms);
+        self
+    }
+
+    pub const fn with_uniform_renderer(mut self, draws: bool) -> Self {
+        self.uniform_renderer = draws;
         self
     }
 
@@ -815,6 +823,10 @@ impl NativeTables {
             | "handlers.event.pointercancel" => self.pointer_events,
             #[cfg(feature = "intersections")]
             "handlers.event.intersect" | "handlers.event.resize" => self.intersections,
+            #[cfg(feature = "intersections")]
+            "handlers.event.truncationchange" if self.intersections => true,
+            // Every display of the Windows host reports it.
+            "handlers.event.truncationchange" => self.windows_display.is_some(),
             #[cfg(feature = "frame-moves")]
             "command.navigate"
             | "command.traverseHistory"
@@ -941,7 +953,8 @@ impl NativeTables {
         self
     }
 
-    /// A portable presenter that tells an element its size, and when it enters or leaves its viewport.
+    /// A portable presenter that tells an element its size, a text whether it is cut, and an
+    /// element when it enters or leaves its viewport.
     #[cfg(feature = "intersections")]
     pub const fn with_intersections(mut self) -> Self {
         self.intersections = true;

@@ -568,6 +568,7 @@ impl Active {
         }
         const TEXT_WRITER: &str = "function text(n,v){if(n.data!==v)n.data=v}";
         let mut attribute_writer = "";
+        let mut image_writer = "";
         let mut text_writer = "";
         for ((node, id), handler) in &self.handlers {
             let input = handler.event == EventKind::Input;
@@ -775,9 +776,16 @@ impl Active {
                 } else if let Some((name, Printer::Presence)) = attribute {
                     js.push_str(&format!("n{node}.toggleAttribute('{name}',{value});"));
                 } else if *prop == PropId::ImageSource {
-                    js.push_str(&format!(
+                    if plan.facts.asset_urls.is_empty() {
+                        js.push_str(&format!(
                             "if(n{node}.getAttribute('src')!=={value})n{node}.setAttribute('src',$image({value}));"
                         ));
+                    } else {
+                        // A local path can resolve to the file already on the image.
+                        // Keep the browser's retry if the file has not loaded.
+                        image_writer = "function image(n,v){const s=n.getAttribute('src');if(s===v)return;const u=$image(v);if(s!==u||!n.complete||!n.naturalWidth)n.setAttribute('src',u)}";
+                        js.push_str(&format!("image(n{node},{value});"));
+                    }
                 } else if let Some((name, _)) = attribute {
                     let value = if *prop == PropId::AccessibilityExpanded {
                         format!("String({value})")
@@ -826,6 +834,7 @@ impl Active {
             census.record(key, "script");
         }
         js.push_str(attribute_writer);
+        js.push_str(image_writer);
         js.push_str(text_writer);
         if let Some(hooks) = &control_hooks {
             let early = hooks.activates_early();
@@ -906,7 +915,7 @@ pub(crate) fn visit(
     pending: Vec<Code>,
     mut emit: impl FnMut(&[Instruction], &mut Vec<Code>),
 ) {
-    visit_bodies(plan, pending, |ops, inputs, pending| {
+    visit_bodies(plan, pending, |_, ops, inputs, pending| {
         pending.extend_from_slice(inputs);
         emit(ops, pending);
     })
@@ -914,10 +923,10 @@ pub(crate) fn visit(
 
 // Keep decoded bodies and direct edges. A walk owns the cache until it
 // returns, so even a nested walk sees its own marks.
-fn visit_bodies(
+pub(crate) fn visit_bodies(
     plan: &Plan,
     mut pending: Vec<Code>,
-    mut emit: impl FnMut(&[Instruction], &[Code], &mut Vec<Code>),
+    mut emit: impl FnMut(Code, &[Instruction], &[Code], &mut Vec<Code>),
 ) {
     let mut bodies = plan.facts.bodies.take();
     bodies.walk += 1;
@@ -943,7 +952,7 @@ fn visit_bodies(
             continue;
         }
         *seen = bodies.walk;
-        emit(ops, inputs, &mut pending);
+        emit(code, ops, inputs, &mut pending);
     }
     plan.facts.bodies.set(bodies);
 }
@@ -951,7 +960,7 @@ fn visit_bodies(
 /// Whether the evaluation of `root` can run `code`.
 pub(crate) fn walks_through(plan: &Plan, root: Code, code: Code) -> bool {
     let mut found = false;
-    visit_bodies(plan, vec![root], |_, inputs, pending| {
+    visit_bodies(plan, vec![root], |_, _, inputs, pending| {
         found |= inputs.contains(&code);
         pending.extend_from_slice(inputs);
     });
@@ -1215,7 +1224,7 @@ fn changes_regions(plan: &Plan) -> bool {
         .map(|(code, _)| code)
         .collect();
     let mut changes = false;
-    visit_bodies(plan, roots, |ops, _, pending| {
+    visit_bodies(plan, roots, |_, ops, _, pending| {
         changes = ops.iter().any(|op| {
             let id = op.args[0] as u32;
             if op.op == Opcode::LoadDerive {
@@ -1413,4 +1422,31 @@ fn a_reader_shares_the_slots_of_its_only_input() {
     assert_eq!(reads(both), BTreeSet::from([0, 1]));
     assert_eq!(reads(doubled), BTreeSet::from([0]));
     assert_eq!(reads(cost), BTreeSet::from([0]));
+}
+
+#[test]
+fn a_runtime_property_skips_the_body_of_its_derive() {
+    let raw = contract::compile(
+        r#"component App:
+  state query = "ready"
+  derive label = `${query}a`
+  view:
+    text label id=`value-${label}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&raw);
+    let site = (0..plan.nodes.len())
+        .find(|&i| crate::projection::props::binding(&plan, i, PropId::Id).is_some())
+        .unwrap();
+    assert_eq!(
+        crate::projection::props::constant(&plan, site, PropId::Id, false),
+        None
+    );
+    assert!(!plan
+        .facts
+        .bodies
+        .take()
+        .decoded
+        .contains_key(&plan.derives[0].body));
 }

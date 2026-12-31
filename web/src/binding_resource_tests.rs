@@ -118,3 +118,78 @@ component App:
         ));
     }
 }
+
+#[test]
+fn a_count_of_a_reply_is_read_only_by_the_visits_that_show_it() {
+    for (read, input) in [
+        ("next.length", "?undefined:d0('')?.length"),
+        ("next.length > 1", "?undefined:d0('')?.length>1"),
+        ("next.isEmpty()", "?undefined:d0('')?.length>0"),
+    ] {
+        let source = include_str!("../tests/fixtures/reply-visits.contract")
+            .replace(
+                "  state asked",
+                "  derive next = list.rows.map(id => id + 1)\n  state asked",
+            )
+            .replace(
+                "                button press=open",
+                &format!("                text `${{{read}}}`\n                button press=open"),
+            );
+        let (_dir, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = false;
+        let site = crate::prepare(&request).unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(
+            site.files
+                .values()
+                .any(|file| String::from_utf8_lossy(file).contains(input)),
+            "{read}"
+        );
+    }
+}
+
+#[test]
+fn a_view_compares_one_reply_field_until_another_read_needs_the_record() {
+    let compiled = contract::compile(
+        r#"type Product = { title: string, price: number }
+source lookup(category: string) -> Product:
+  url "https://example.org/items/{category}"
+component App:
+  state category = "fruit"
+  resource product = lookup(category) as shape Product
+  derive label = product.title
+  derive price = product.price
+  derive waiting = pending(product)
+  derive complete = product
+  derive group = category
+  derive copied = [1].map(n => product.title)
+  action select:
+    category = "books"
+  view:
+    column:
+      button "Next" press=select
+      for item in [1,2] key=item:
+        text label
+      text `${price} ${waiting} ${complete.title}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let mut scope = Scope::at_arm(&plan, plan.regions[0].arms.iter().next());
+    scope.flat = true;
+    let view = |ids: &[usize]| {
+        let codes = ids.iter().map(|&i| plan.derives[i].body).collect();
+        inputs(&plan, codes, &scope).unwrap()
+    };
+    assert_eq!(
+        view(&[0, 2]),
+        ["resources[0].pending", "resources[0].value?.[0]"]
+    );
+    assert_eq!(view(&[0, 4]), ["resources[0].value?.[0]", "s0"]);
+    assert_eq!(view(&[5]), ["resources[0].value"]);
+    let both = view(&[0, 1]);
+    assert_eq!(both, ["resources[0].value"]);
+    let guard = vec![plan.derives[0].body];
+    let members = version_inputs(&plan, guard, &scope, Version::Membership(&both), false).unwrap();
+    assert_eq!(members.values, ["resources[0].value"]);
+    assert_eq!(view(&[3, 0]), ["resources[0].value"]);
+}

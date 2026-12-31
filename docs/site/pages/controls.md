@@ -289,7 +289,7 @@ A pair gives the smallest and largest sizes that fit. Here Save uses small. If t
 - **The web, Android and Linux** accept the attribute without effect on native controls.
 - **Windows** refuses the attribute. Leave it out there.
 
-Wheel pickers and date pickers ignore inherited sizes. Buttons drawn by the uniform renderer take a single literal size directly on the button. They ignore inherited sizes and ranges.
+Wheel pickers and date pickers ignore inherited sizes. A button that the uniform renderer draws takes every size, also `extra-large`, on iOS, macOS, Android and Linux.
 
 Use a literal or choose between literals. On iOS, macOS, Android and Linux, `exact check` refuses a size from an editable text field. On every host it refuses the attribute directly on a `textarea`, a colour input, a date input or a button drawn as a plain box (`lower-button-style-attr`).
 
@@ -419,6 +419,8 @@ iOS and macOS also add spaces around a pasted word and take the extra space away
 
 Browsers, iOS, macOS and Windows can offer to finish a sentence as a person types. Where the words must be their own, as in an answer to a question, write HTML's [`writingsuggestions=false`](https://html.spec.whatwg.org/multipage/interaction.html#writing-suggestions) on the `input` or `textarea`. It changes that field only and leaves spelling, correction and smart punctuation as they are. On the web, a field without it follows the page around it, and then the browser. On iOS and macOS it turns off inline predictions and Writing Tools, and the words above the iOS keyboard stay. On Windows, it asks the touch keyboard to turn off text prediction. Other keyboards and input methods may ignore the preference. `exact check` refuses it for Android and Linux.
 
+On iOS and macOS, `-exact-writing-tools` overrides just the Writing Tools part of `writingsuggestions`. For example, write `textarea aria-label="Draft" writingsuggestions=false -exact-writing-tools=true` to type without inline predictions and still use Proofread when the system offers it. To leave predictions alone and disable Writing Tools, write `-exact-writing-tools=false` by itself. `exact check` refuses `-exact-writing-tools` on the web, Android, Linux and Windows.
+
 The web, iOS and macOS accept `resize="none"` on a `textarea`. iOS and macOS take only that literal value and refuse any other, including one chosen by a condition such as `resize=(page.platform == "web" ? "none" : "")`. The web also accepts CSS values such as `"vertical"`.
 
 Android, Linux and Windows refuse the `resize` style. For an app that also runs there, write the `textarea` with `resize="none"` under `if page.platform == "web":` and one without it in the `else:`. Declare `type Page = { platform: string }`, and read `page` with `resource page = exactPage() as shape Page`.
@@ -485,7 +487,7 @@ On Android, outside the selected blocks or when the field loses focus:
 - Each level of a quote shows a vertical bar. A horizontal rule shows a line.
 - Footnote labels and ordered list numbers stay visible in a secondary color. Table separators stay visible.
 
-For a Bold button in a standalone Android app, keep the selection in the field with `retainFocus=true`.
+For a Bold button on Windows or in a standalone Android app, keep the selection in the field with `retainFocus=true`.
 
 ```contract
 component App:
@@ -496,10 +498,13 @@ component App:
     column:
       button "Bold" press=bold retainFocus=true
       textarea id="note" bind=note aria-label="Note" markup="markdown"
-      text note markup="markdown"
 ```
 
-Put the caret in **Plan** to see `# Plan`. Move it into **bold** to see `**bold**` and hide the heading marker. Select `Some` and press **Bold**. The field writes `**Some**` into `note`. Press Undo immediately to restore the source and select `Some` again. Once you type or delete text, Android places the caret on Undo and Redo. Selection offsets count UTF-16 units in the source, including hidden marks.
+On Windows, select `Some` and press **Bold**. The source becomes `**Some**` and the word stays selected. Ctrl+Z restores the text and selection together. You can place the caret on each mark. The editor dims marks throughout the draft unless a high contrast theme uses the system text color. While a keyboard composes a word, the editor waits for the composition to finish before applying formatting. Use literal `markup="markdown"` on the textarea. Windows still refuses it on a separate `text` reader.
+
+Windows leaves room for headings by using a line height of at least 2.1 times the font size throughout a Markdown field. At a font size of 16, allow 34 pixels per visible line, plus padding and borders. A field sized with `rows` can show fewer lines than a plain field.
+
+On Android, put the caret in **Plan** to see `# Plan`. Move it into **bold** to see `**bold**` and hide the heading marker. Select `Some` and press **Bold**. The field writes `**Some**` into `note`. Press Undo immediately to restore the source and select `Some` again. Once you type or delete text, Android places the caret on Undo and Redo. Selection offsets count UTF-16 units in the source, including hidden marks.
 
 ### Format a Markdown draft with a toolbar
 
@@ -1316,7 +1321,20 @@ A `role` must be an ARIA role: `exact check` refuses a misspelt one, such as `ro
 | `article`, `columnheader`, `complementary`, `main`, `meter`, `navigation`, `note`, `rowheader`, `table` and `tooltip` | iOS |
 | `toolbar`, except with [`toolbarPlacement="bottom"`](navigation.md#put-actions-and-search-at-the-bottom) | iOS |
 | `menu` and `menuitem`, except in a [menu](interactions.md#dialogs-menus-and-sheets) | iOS |
-| `img` and `image`, except on a layout box, `button`, `link` or `image` | macOS |
+| `img` and `image`, except on a button, a link, an `image` or a box that does not scroll | macOS |
+
+To present several texts as one picture, put `role="img"` and an `aria-label` on the box around them:
+
+```contract
+component App:
+  view:
+    row role="img" aria-label="Rated 2 of 3":
+      text "★"
+      text "★"
+      text "☆"
+```
+
+This app passes `exact check` on the web, iOS, macOS, Android, Linux and Windows. On iOS, macOS and Windows, assistive technology gets one image named "Rated 2 of 3" and none of the texts inside. Android exposes the image and also each text. Linux exposes the texts, but does not present the box as an image.
 
 On iOS, put `role="row"` on a layout row and `press` on a button inside it.
 
@@ -1326,7 +1344,7 @@ These roles pass on every host: `alert`, `dialog`, `grid`, `group`, `heading`, `
 
 An `accent-color` on a control or on an element around it, or an `AccentColor` token in the app's [Forma design](forma.md), sets a control's accent colour. Some hosts keep the platform's accent on some controls, such as macOS on a switch or a slider. Without an accent from the app, Linux and Windows draw a checkbox, a switch, a slider and a progress bar in the platform's blue. The text cursor takes the accent on iOS only; elsewhere, set `caret-color`, described below. `exact check` warns `forma-unreachable` for each, but only for the hosts that the app ships: the keys under `host` in `app.json`. `exact check <host>`, such as `exact check macos`, limits this warning to that host. If the platform's look is fine there, leave the warning. If the warning says to keep the token, controls of the app take it on the hosts that it names, and go back to the platform's colour without it. To colour only your own boxes and text, name the token otherwise in the design, as in `brand.accent`, because only `AccentColor` reaches the controls.
 
-Text, fills, borders, symbols and SVG shapes in the system colour `AccentColor` take the nearest `accent-color` too. `AccentColorText` is then black or white, whichever has more contrast with it.
+Text, fills, borders, symbols and SVG shapes in the system colour `AccentColor` take the nearest `accent-color` too. Without an accent from the app, text, fills, borders and symbols take the desktop's accent on Linux, and change when a person picks another one in the desktop's settings. On Linux and Windows, `exact check` refuses `AccentColor` in an SVG. `AccentColorText` is then black or white, whichever has more contrast with it.
 
 The design's `AccentColor` can [follow a dial](forma.md#let-a-person-change-a-dial), so that a person picks the colour of the controls. In a native app, `accent-color="auto"` inside an element with another accent returns to the design's accent at the current hue. On the web, `auto` asks the browser to choose the accent. On iOS, when the design's accent follows a dial, the window takes the root element's accent. Setting `accent-color` on that element also tints alerts, menus and tab bars.
 

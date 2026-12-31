@@ -163,6 +163,24 @@ On Android, the `column` in this example hears no key. With `tabindex=0` it hear
 - In a Linux app with a `canvas` drawer, only a focused field sends `keydown`, for a key pressed without Control, Alt or Meta. Put the action on the field itself, because `exact check linux` refuses it on another element. It also refuses `keyup` and `keycapture` there. `preventDefault()` does not keep the key from the field. In an app with `worlds`, `exact check linux` refuses all three.
 - Windows sends `keydown` from the focused element out to the page, and to the page when nothing has the focus. A text field keeps the keys that it uses, such as letters, Backspace, Left and Right, and Enter when it has `submit`. Its `keydown` hears the others, such as Up and Down in an `input`, and Escape. A slider and a `select` keep their keys too. After the action, the key does its usual work, unless the action calls `preventDefault()`: Tab moves the focus, Enter and Space press a button, the arrow keys scroll and Escape closes a dialog. Windows sends no key for Shift, Control or Alt alone, for F10, or for a chord with Alt other than Alt with an arrow key. `code` is always empty. Use `stopPropagation()` to keep a key from reaching the page while allowing its usual work. `exact check windows` refuses `keyup` and `keycapture`. An action that takes only the key's name and calls neither command keeps the key from the elements around it.
 
+On Windows a toolbar can read `e.target` to tell which button has focus and
+`e.defaultPrevented` to tell whether it used the key. Focus Save and press Enter.
+The page shows `save Enter true`. Press Down and it shows `save ArrowDown false`.
+
+```contract
+component App:
+  state log = ""
+  action keep(key: string):
+    if key == "Enter":
+      preventDefault()
+  action hear(key: string, e: KeyboardEvent):
+    log = `${e.target} ${key} ${e.defaultPrevented}`
+  view:
+    column keydown=hear:
+      button "Save" id="save" keydown=keep
+      text log
+```
+
 Write `aria-keyshortcuts="Mod+K"` for Command+K on macOS, iOS and iPadOS and Control+K elsewhere. Use spaces to offer alternatives, as in `"Mod+K /"`. The other modifiers are `Control`, `Alt`, `Shift` and `Meta`. Keep `Control` and `Meta` out of a chord that uses `Mod`.
 
 On iPhone, iPad and Mac, leave navigation shortcuts automatic. For a command that moves something in a physical direction, start the chord with `Physical+`. Use the same literal in `formatShortcut`.
@@ -1368,6 +1386,8 @@ component Days:
 
 On the web, iOS, macOS and Android, set `scroll-snap-stop="always"` on each card to advance one card per flick. On macOS, the trackpad can carry the rail past a card during momentum. When momentum ends, the rail settles on the first marked card it crossed. Other hosts refuse the attribute at `exact check`.
 
+On iOS, VoiceOver can announce the month a calendar scrolls to in place of the page number. Put `role="status" aria-live="off"` on the snap target in a `scroll` or `list`. Give it an `aria-label` such as `"March 2027"`, or let a `text` target supply its own words. UIKit asks for the status at the new position, even when a flick skips several months. With `aria-live="off"`, updating the month sends no separate live announcement. Leave off the status to keep the system announcement.
+
 ### Know which card a scroll rests on
 
 On the web, in standalone iOS apps, on macOS and on Android, `scrollsnapchange` runs once when a scroll with `scroll-snap-type` comes to rest on another element. Its action can take a `SnapEvent`, which names that element by its own `id` and by the key of the innermost `for` around it:
@@ -1656,7 +1676,9 @@ On macOS, build a standalone app without an origin. Linux and Windows refuse a v
 
 A strip can also [run from right to left](#run-a-strip-from-right-to-left).
 
-On iOS and macOS, bind a virtualized list to the keys you want to use in a batch action. Keep the keys in an optional list to switch between opening a row and selecting it. With `none`, tapping a card opens it. Assign `some([])` to start selecting and `none` to finish.
+On iOS and macOS, bind a virtualized list to the keys you want to use in a batch action. Keep the keys in an optional list. When its value is `none`, tapping a row runs the row’s own `press` action. Assign `some([])` to start selecting rows with no keys selected. Assign `none` to finish.
+
+In this example, tapping B outside selection mode calls `open("B")`, which stores `"B"` in `opened`. In selection mode, tapping B changes `selected` instead.
 
 ```contract
 component Cards:
@@ -2104,6 +2126,19 @@ component App:
 ### Lay out a row's title and value
 
 A row with a title and a value, each a direct `text` child, gets the platform's layout. The value stands at the far edge. When the two do not fit on one line, it moves below the title. On iOS it is always there at the accessibility text sizes. macOS keeps the two side by side.
+
+The first `text` in the row is the title. It takes the free width, and a later `text` is drawn as a value, in the secondary colour. To put a number before the title, give the number a fixed `flex`, and give the title the free width and the label colour:
+
+```contract
+component App:
+  view:
+    list listStyle="inset-grouped":
+      section:
+        row:
+          text "1" flex="0 0 1.5rem"
+          text "Lighthouse Waltz" flex=1 color="-exact-label"
+          text "3:40"
+```
 
 A symbol or a view of your own without text, such as an icon tile, can stand before the title. Give it a `width`, which it then keeps at every text size:
 
@@ -2822,13 +2857,13 @@ component App:
       text report
 ```
 
-On Windows, `pointerType` is `"mouse"`. Read `clientX` and `clientY` for the position in the window, or `offsetX` and `offsetY` for the position in the item. Both use layout pixels at any display scale. If the mouse leaves the window, the action gets its last position inside. Bind the row’s ID as an argument on Windows because `PointerEvent.target` is unavailable there.
+On Windows, `pointerType` is `"mouse"`. Read `clientX` and `clientY` for the position in the window, or `offsetX` and `offsetY` for the position in the item. Both use layout pixels at any display scale. If the mouse leaves the window, the action gets its last position inside.
 
 On Android, take both arguments on the canvas. A handler that takes only the boolean can receive events from a module’s native view, but the canvas won’t call it. Android refuses the pointer on text fields, `iframe` elements, native views and inline text. For a word in a paragraph, put `hover` on the outer `text`.
 
 A mouse click on the item keeps it hovered. If the item becomes disabled or covered, it gets one leave. A removed item gets no event. If an item moves under a resting pointer, it gets its entry on the next pointer event.
 
-On the web, iOS, macOS and Linux, read `e.target` to identify the row.
+Read `e.target` to identify the row.
 
 ```contract
 component App:

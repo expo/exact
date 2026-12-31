@@ -14,10 +14,7 @@ mod rows;
     not(any(target_os = "android", target_os = "ios", exact_no_scene_colours)),
 )))]
 mod rows {
-    pub fn hovered(
-        _: &exact_scene::Snapshot,
-        _: impl Fn(u32) -> Option<[u32; 2]>,
-    ) -> Vec<super::Look> {
+    pub fn hovered(_: &exact_scene::Snapshot, _: crate::Colours) -> Vec<super::Look> {
         vec![]
     }
 }

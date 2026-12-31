@@ -6,6 +6,8 @@ use super::*;
 use exact_plan::bytecode::CheckedInputs;
 
 /// Calls, callbacks and record construction warrant a lookup on their own.
+/// So does a conditional over two or more at-read derives: each level of a
+/// chain of them would run the levels below it once for every path.
 /// A repeated input can be two adjacent loads or one load bound to a
 /// local. Follow lazy arguments too, as they can refuse navigation.
 fn candidate(plan: &Plan, derive: u32, checked: &mut CheckedInputs) -> bool {
@@ -21,7 +23,19 @@ fn candidate(plan: &Plan, derive: u32, checked: &mut CheckedInputs) -> bool {
             .is_some_and(|row| row.form() != exact_plan::FunctionForm::Arithmetic),
         op => matches!(op, Call | Map | Filter | Record),
     };
-    let direct = instructions(&code).any(|s| s.is_ok_and(works));
+    let branches = |s: &Instruction| {
+        s.op == LoadDerive && {
+            let input = s.args[0] as u32;
+            plan.unsettled_body(input).is_some() && plan.component_prop(input).is_none()
+        }
+    };
+    let direct = instructions(&code).any(|s| s.is_ok_and(works))
+        || instructions(&code).flatten().any(|s| s.op == JumpIfFalse)
+            && instructions(&code)
+                .flatten()
+                .filter(branches)
+                .nth(1)
+                .is_some();
     if !direct {
         let mut head = instructions(&code).flatten();
         let repeated = head.next().is_some_and(|a| {

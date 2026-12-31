@@ -15,6 +15,25 @@ pub mod pasted;
 
 const MIB: usize = 1024 * 1024;
 
+#[cfg(feature = "saved-pictures")]
+/// Files the app can show, and the decoder of each module that owns them.
+#[derive(Clone)]
+pub struct Saved {
+    /// None if the session has no folder for the app's data.
+    pub root: Option<std::path::PathBuf>,
+    /// The window's picture grants when it has a query worker.
+    pub reads: Option<std::sync::Arc<str>>,
+    #[cfg(feature = "providers")]
+    pub decoders: std::collections::BTreeMap<String, providers::Decoder>,
+}
+
+#[cfg(feature = "saved-pictures")]
+impl std::fmt::Debug for Saved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Saved").field(&self.root).finish()
+    }
+}
+
 /// What the address of a picture that a source answered starts with (LLP 1162.003 D3).
 pub const SOURCE_PICTURE: &str = "picture:";
 
@@ -31,10 +50,10 @@ pub struct Images {
     #[cfg(feature = "pasted")]
     #[serde(skip)]
     pub pasted: Option<pasted::Pasted>,
-    /// The app's folder, once a presenter with the app's own modules opens the package.
-    #[cfg(feature = "providers")]
+    /// The data folder opened by the presenter for worker or module pictures.
+    #[cfg(feature = "saved-pictures")]
     #[serde(skip)]
-    pub folder: Option<Box<providers::Saved>>,
+    pub folder: Option<Box<Saved>>,
     /// Installed from the binary section before checking the plan.
     #[serde(skip)]
     pub files: BTreeMap<String, Vec<u8>>,
@@ -214,11 +233,20 @@ pub fn own_file(source: &str) -> bool {
     source.starts_with("app:/data/")
 }
 
+#[cfg(feature = "providers")]
+pub(super) fn saving_modules(plan: &Plan) -> impl Iterator<Item = &str> {
+    use exact_module_schema::local;
+    plan.modules
+        .iter()
+        .map(|m| plan.str(m.package))
+        .filter(|id| local::app_owned(id))
+        .filter_map(|id| local::slug(id).ok())
+}
+
 /// Whether the app has a module of its own, which can save a picture.
 fn saves_files(_plan: &Plan) -> bool {
     #[cfg(feature = "providers")]
-    return (_plan.modules.iter())
-        .any(|m| exact_module_schema::local::app_owned(_plan.str(m.package)));
+    return saving_modules(_plan).next().is_some();
     #[cfg(not(feature = "providers"))]
     false
 }
@@ -328,6 +356,7 @@ impl Images {
     pub fn open_saved(&mut self, plan: &Plan, folder: Option<std::path::PathBuf>) {
         self.folder = saves_files(plan).then(|| {
             Box::new(providers::Saved {
+                reads: None,
                 root: folder,
                 decoders: Default::default(),
             })
@@ -366,9 +395,20 @@ impl Images {
         self.files.is_empty() && self.documents.is_empty() && !self.remote()
     }
 
-    fn required(plan: &Plan, mut first: Option<&mut FirstFrame>) -> Result<Self, String> {
+    fn required(
+        plan: &Plan,
+        payload: Option<&Payload>,
+        mut first: Option<&mut FirstFrame>,
+    ) -> Result<Self, String> {
         let mut images = Self::default();
         let saves = saves_files(plan);
+        let queries = match payload {
+            #[cfg(feature = "queries")]
+            Some(Payload::Queries(_)) => true,
+            #[cfg(feature = "providers")]
+            Some(Payload::Providers(data)) => data.has_queries(),
+            _ => false,
+        };
         let pastes = pastes(plan);
         #[cfg(feature = "pasted")]
         {
@@ -410,8 +450,10 @@ impl Images {
                     if images.origins.is_empty() {
                         images.origins = origins(plan);
                     }
-                    // A module can answer the address of a picture that it saved or read.
-                    if images.origins.is_empty() && !((saves || pastes) && domain.is_none()) {
+                    // A worker or module may return a local picture without authorizing a URL.
+                    if images.origins.is_empty()
+                        && !((queries || saves || pastes) && domain.is_none())
+                    {
                         let reason = "Linux needs a declared data origin for dynamic image URLs";
                         return Err(reason.into());
                     }
@@ -462,8 +504,8 @@ impl Images {
         Ok(())
     }
 
-    fn baked(plan: &Plan) -> Result<Self, String> {
-        let mut images = Self::required(plan, None)?;
+    fn baked(plan: &Plan, payload: Option<&Payload>) -> Result<Self, String> {
+        let mut images = Self::required(plan, payload, None)?;
         let mut remaining = 16 * MIB;
         for (key, data) in &mut images.files {
             if let Some(name) = key.strip_prefix("symbol:") {
@@ -478,26 +520,30 @@ impl Images {
 
     /// Embedded trials supply a plan without a project directory.
     pub fn symbols(plan: &Plan) -> Result<Self, String> {
-        let mut images = Self::baked(plan)?;
+        let mut images = Self::baked(plan, None)?;
         if images.remote() || images.files.keys().any(|key| !key.starts_with("symbol:")) {
             return Err("the world HUD requires self-contained symbols".into());
         }
-        images.check(plan)?;
+        images.check(plan, None)?;
         Ok(images)
     }
 
     /// A source drawing trial reads the same files as the packager.
     pub fn bundled(root: &Path, plan: &Plan) -> Result<Self, String> {
-        let mut images = Self::collect(root, plan)?;
+        let mut images = Self::collect(root, plan, None)?;
         if images.remote() {
             return Err("Use only bundled images in a Linux drawing.".into());
         }
-        images.check(plan)?;
+        images.check(plan, None)?;
         Ok(images)
     }
 
-    pub(super) fn collect(root: &Path, plan: &Plan) -> Result<Self, String> {
-        let mut images = Self::baked(plan)?;
+    pub(super) fn collect(
+        root: &Path,
+        plan: &Plan,
+        payload: Option<&Payload>,
+    ) -> Result<Self, String> {
+        let mut images = Self::baked(plan, payload)?;
         #[cfg(feature = "photos")]
         {
             images.photos = photos::Photos::collect(root, plan)?;
@@ -552,8 +598,8 @@ impl Images {
         Ok(images)
     }
 
-    pub(super) fn check(&mut self, plan: &Plan) -> Result<(), String> {
-        let required = Self::required(plan, self.first.as_deref_mut())?;
+    pub(super) fn check(&mut self, plan: &Plan, payload: Option<&Payload>) -> Result<(), String> {
+        let required = Self::required(plan, payload, self.first.as_deref_mut())?;
         let same_keys = self.files.keys().eq(required.files.keys());
         if !same_keys || self.urls != required.urls || self.origins != required.origins {
             return Err("image catalogue does not match the Linux plan".into());

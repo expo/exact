@@ -1,9 +1,9 @@
 //! Turns each scene of the engine into a page, for a window that knows its scene as the engine has it.
 use crate::{
-    Encoded, Face, Letter, LetterKey, Look, Manner, Page, Picture, Pictures, Scheme, Texts,
-    Vectors, lower_rest, mark_links,
+    Colours, Encoded, Face, Letter, LetterKey, Look, Manner, Page, Picture, Pictures, RowLine,
+    Scheme, Texts, Vectors, lower_rest, mark_links,
 };
-use exact_painted::{APART, Part};
+use exact_painted::{APART, Drawing, Part};
 use exact_scene::{Snapshot, exgl::ExglDocument};
 use exact_vector::record::Seg;
 use std::{collections::HashSet, ops::Range, sync::Arc};
@@ -62,16 +62,22 @@ impl<P> Sheet<P> {
 pub struct Known<'a> {
     /// The dialogs and popovers. The page has none of them, and an open one is a sheet of its own.
     pub layers: &'a [u32],
+    /// The boxes that the host moves or fades, each of which is a sheet of its own too. What they are in
+    /// says where they are, in [`Page::apart`].
+    pub moving: &'a [u32],
     /// The texts with links, each with the bytes of those, and whether it is shown dark.
     pub links: &'a [(u32, Vec<Range<usize>>, bool)],
     /// The translucent nodes in order, each with its opacity, where the scene does not say.
     pub faded: &'a [(u32, f32)],
     /// What states change, in the order of the nodes.
     pub looks: &'a [Look],
-    /// The light and the dark form of a colour of the platform's, by its number in the scene.
-    pub role: &'a dyn Fn(u32) -> Option<[u32; 2]>,
+    /// Those under rows, in the order of the nodes.
+    pub lines: &'a [RowLine],
+    pub colours: Colours<'a>,
     /// The boxes, in order, that transforms turn, scale or move. Each is a sheet of its own.
     pub posed: &'a [u32],
+    /// The colour of a link where the system's colours take the place of the app's.
+    pub forced: Option<u32>,
 }
 
 pub struct Reader<P> {
@@ -131,7 +137,7 @@ impl<P> Reader<P> {
         }
     }
 
-    /// The page of a scene, or of the dialog `top` in it, for a screen that shows a CSS pixel as `scale`
+    /// The page of a scene, or of the box `top` in it, for a screen that shows a CSS pixel as `scale`
     /// of its own. None, and a word on the reason, when the scene cannot be read.
     pub fn read(
         &mut self,
@@ -166,7 +172,7 @@ impl<P> Reader<P> {
         scale: f32,
         by: [f32; 2],
     ) -> Option<Sheet<P>> {
-        let others = known.layers.iter().copied();
+        let others = known.layers.iter().chain(known.moving).copied();
         let apart = &others.filter(|node| Some(*node) != top).collect::<Vec<_>>();
         let mut varied: Vec<_> = known.looks.iter().filter_map(Look::fades).collect();
         varied.dedup();
@@ -180,11 +186,18 @@ impl<P> Reader<P> {
         };
         let read = self.texts.read(scene, part);
         let mut read = read.map_err(|why| self.say(why)).ok()?;
-        read.display.retain(|drawing| drawing.unread != Some(APART));
+        let is_shown = |drawing: &Drawing| {
+            drawing.unread != Some(APART) || known.moving.contains(&drawing.node)
+        };
+        read.display.retain(is_shown);
+        if known.forced.is_some() {
+            let all = read.display.iter_mut();
+            all.for_each(|drawing| crate::forced::forced(scene, drawing));
+        }
         for (node, links, dark) in known.links {
             let mut texts = read.display.iter_mut().filter(|text| text.node == *node);
             if let Some(text) = texts.next().and_then(|text| text.glyphs.as_mut()) {
-                mark_links(Arc::make_mut(text), links, *dark);
+                mark_links(Arc::make_mut(text), links, *dark, known.forced);
             }
         }
         for text in read.display.iter().filter_map(|text| text.glyphs.as_ref()) {
@@ -200,7 +213,8 @@ impl<P> Reader<P> {
             scale,
             by,
             looks: known.looks,
-            role: known.role,
+            lines: known.lines,
+            colours: known.colours,
         };
         let (page, refused) = lower_rest(
             &read.display,

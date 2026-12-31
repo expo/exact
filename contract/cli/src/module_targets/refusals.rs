@@ -511,18 +511,11 @@ pub(crate) fn option_refusals<'a>(
         matches!(target, "ios" | "android") && plan.str(v.package) == local::MEDIA_PROVIDER
     });
     calls.chain(preview.into_iter().flat_map(move |view| {
-        let report = target == "ios" && exact_core_plan::native_tables::handles_view_event(
-            plan, plan.str(view.tag), "settingschange",
-        );
-        let refusal = report.then(|| (local::media::VIEW,
-            "Remove `settingschange` from Viewfinder on iOS. Live camera settings are available on Android and the web.".to_owned()));
-        let rate = (target == "ios" && uses_view_prop(plan, plan.str(view.tag), "frameRate"))
-            .then(|| (local::media::VIEW, format!("Remove `frameRate` from Viewfinder on `{target}`. Choose a preview rate on Android or the web.")));
-        refusal.into_iter().chain(rate).chain(local::media::WEB_VIEW_PROPS.iter().filter_map(move |prop| {
+        local::media::WEB_VIEW_PROPS.iter().filter_map(move |prop| {
             uses_view_prop(plan, plan.str(view.tag), prop).then(|| {
                 (local::media::VIEW, format!("Viewfinder supports `{prop}` only on the web. Remove `{prop}` on `{target}` to use the default framing."))
             })
-        }))
+        })
     }))
 }
 

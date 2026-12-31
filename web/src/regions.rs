@@ -810,6 +810,7 @@ fn pruned(plan: &Plan) -> bool {
 
 fn selected_arm(plan: &Plan, id: ArmsId, region: RegionsId) -> bool {
     plan.baked_arm(id)
+        && !crate::bindings::dead_length_arms(plan).contains(&id)
         && plan
             .route_arm(region.0)
             .is_none_or(|n| plan.region(region).arms.iter().nth(n) == Some(id))
@@ -825,11 +826,10 @@ fn excluded_def_arms(plan: &Plan) -> BTreeSet<ArmsId> {
     let fills = plan.component_use_frames.iter().filter_map(|f| f.slot_arm);
     let mut calls: BTreeMap<_, Vec<_>> = bodies.chain(fills).map(|arm| (arm, Vec::new())).collect();
     let mut pending = Vec::new();
-    let dead = crate::bindings::dead_length_arms(plan);
     let mut link = |site, target| {
         let mut root = None;
         for (arm, region) in plan.arm_path(plan.caller_arm(site)) {
-            if dead.contains(&arm) || !selected_arm(plan, arm, region) {
+            if !selected_arm(plan, arm, region) {
                 return;
             }
             root = Some(arm);
@@ -877,8 +877,7 @@ pub(crate) fn included(
 }
 
 pub(crate) fn emitted_node(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
-    !pruned(plan)
-        || included(plan, node.parent, node.arm) && !crate::bindings::dead_length_site(plan, node)
+    !pruned(plan) || included(plan, node.parent, node.arm)
 }
 
 pub(crate) fn emitted_handlers<'a>(

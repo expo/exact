@@ -283,7 +283,7 @@ impl Board {
         if let Some(lift) = self.session.lifted_visual(&self.engine) {
             if !self.copy.is_visible() {
                 if let Some(row) = self.mounts.get(&lift.origin_row_node) {
-                    let snapshot = gtk4::WidgetPaintable::new(Some(&row.widget)).current_image();
+                    let snapshot = super::native::image(&row.widget);
                     self.copy.set_paintable(Some(&snapshot));
                     self.copy.set_visible(true);
                 }

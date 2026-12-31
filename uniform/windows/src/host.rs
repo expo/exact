@@ -8,7 +8,10 @@ use crate::{
 use exact_gpu_d3d11::{D3d11Device, LayerMemory};
 use exact_gpu_device::*;
 use exact_uniform::{Copier, PAGE_WGSL, POSE_WGSL, Page, Poser, RasterKey, Renderer, Tiles, Whole};
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    collections::{BTreeMap, HashMap},
+    time::{Duration, Instant},
+};
 use windows::Win32::Foundation::HWND;
 
 const SHADERS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shaders.dxbc"));
@@ -18,6 +21,8 @@ const KIT: u32 = 1;
 const FIRST: u32 = 16;
 const RANGE: u32 = 1 << 20;
 const SCREENS: u32 = 0xe << 28;
+/// How long it may take to read a picture of the window.
+const READING: Duration = Duration::from_secs(10);
 /// The first handles of the textures for turned boxes.
 const CANVASES: u32 = 0xf << 28;
 pub(crate) const FORMAT: Format = Format::Rgba8Unorm;
@@ -222,6 +227,54 @@ impl Host {
         Ok(lacks)
     }
 
+    /// The pixels of a frame of this size that [`Self::draw`] made for the texture of `into`, each `[r, g, b, a]`.
+    fn read(&mut self, size: Size, mut frame: Frame, into: u32) -> Result<Vec<u8>, String> {
+        let (texture, view) = (Handle::new(into, 1), Handle::new(into, 1));
+        let desc = TextureDesc {
+            size,
+            format: FORMAT,
+            usage: TextureUsage::RENDER_ATTACHMENT | TextureUsage::COPY_SRC,
+            samples: SampleCount::One,
+            layers: 0,
+        };
+        let made = [
+            Command::CreateTexture(texture, desc),
+            Command::CreateTextureView(view, texture),
+        ];
+        frame.commands.splice(0..0, made);
+        frame.commands.extend([
+            Command::ReadTexture { texture, into: 1 },
+            Command::Destroy(Kind::TextureView, Handle::new(into, 1)),
+            Command::Destroy(Kind::Texture, Handle::new(into, 1)),
+        ]);
+        self.submissions.submit(&mut self.device, &frame);
+        let started = Instant::now();
+        while started.elapsed() < READING {
+            for reply in self.device.poll() {
+                match reply.body {
+                    ReplyBody::Readback { bytes, .. } => return Ok(bytes),
+                    body => done(body)?,
+                }
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Err("The GPU gave no pixels.".into())
+    }
+
+    /// Draws them as [`Self::show`] does, and gives the pixels.
+    pub fn picture(
+        &mut self,
+        of: (Size, f32),
+        stages: &mut [Stage],
+        turned: &mut [Stage],
+        scrolled: &dyn Fn(u32) -> [i32; 2],
+    ) -> Result<(Vec<u8>, Vec<(Level, Vec<RasterKey>)>), String> {
+        self.canvases += 1;
+        let into = self.canvases;
+        let (frame, lacks) = self.draw(of, stages, turned, scrolled, into)?;
+        Ok((self.read(of.0, frame, into)?, lacks))
+    }
+
     /// The frame that draws them into a texture view.
     fn draw(
         &mut self,
@@ -314,13 +367,7 @@ impl Host {
     pub(crate) fn submit(&mut self, frame: &Frame) -> Result<(), String> {
         self.submissions.submit(&mut self.device, frame);
         for reply in self.device.poll() {
-            match reply.body {
-                ReplyBody::Committed
-                | ReplyBody::PassTime { .. }
-                | ReplyBody::PipelineReady(_)
-                | ReplyBody::Presentation(_) => {}
-                other => return Err(format!("{other:?}")),
-            }
+            done(reply.body)?;
         }
         Ok(())
     }
@@ -402,6 +449,17 @@ impl Paper {
 
 fn composition(error: windows::core::Error) -> String {
     format!("DirectComposition: {error}")
+}
+
+/// Whether the GPU did what it was asked for.
+fn done(reply: ReplyBody) -> Result<(), String> {
+    match reply {
+        ReplyBody::Committed
+        | ReplyBody::PassTime { .. }
+        | ReplyBody::PipelineReady(_)
+        | ReplyBody::Presentation(_) => Ok(()),
+        other => Err(format!("{other:?}")),
+    }
 }
 
 fn frame(commands: Vec<Command>) -> Frame {

@@ -191,7 +191,8 @@ pub enum Event {
     DismissModal {
         modal_root_visit: u64,
     },
-    /// Scroll the addressed container; `position` is filled in the turn record.
+    /// Scroll the addressed container. A host that reports its own scrolling sets `position`; a
+    /// command leaves it out. The turn record holds the position that the scroll reached.
     Scroll {
         node: Node,
         motion: ScrollMotion,

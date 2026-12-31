@@ -1065,9 +1065,9 @@ final class SessionView: SessionViewBase {
         content.layer?.backgroundColor = (own ?? .windowBackgroundColor).cgColor
       }
     }
-    let still = stillMacUniform(self, content)
+    let restore = stillMacUniform(self, content)
     cacheMacDisplay(self, content, area, picture)
-    for (layer, contents) in still { layer.contents = contents }
+    restore()
     if bare { content.layer?.backgroundColor = nil }
   }
 
@@ -1124,7 +1124,8 @@ final class SessionView: SessionViewBase {
     else { return false }
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: nodeId, generation: node.generation)
-    guard postAppText(self, target, value, snapshot) else { return false }
+    let text = limitedText(appSearchField(self, nodeId) ?? views[nodeId], value)
+    guard postAppText(self, target, text, snapshot) else { return false }
     take()
     return true
   }
