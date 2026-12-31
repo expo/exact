@@ -4380,6 +4380,7 @@ dependencies = [
  "exact-collection-door",
  "exact-core-engine",
  "exact-core-eval",
+ "exact-core-link",
  "exact-core-plan",
  "exact-core-route",
  "exact-data-seam",

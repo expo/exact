@@ -117,6 +117,8 @@ mod surfaces;
 pub use canvas_capture::CanvasRead;
 #[cfg(all(feature = "appearance", any(windows, test)))]
 mod colours;
+#[cfg(all(feature = "system-theme", any(windows, test)))]
+mod newest;
 mod turns;
 pub use turns::{dispatch, dispatch_composed, dispatch_layers, dispatch_reusing};
 use turns::{dispatch_frame, position};
@@ -966,7 +968,7 @@ pub struct Targets {
     #[cfg(all(windows, feature = "player"))]
     playback: Option<Arc<std::sync::Mutex<win32::playback::Status>>>,
     #[cfg(all(windows, feature = "system-theme"))]
-    dark: Arc<std::sync::atomic::AtomicBool>,
+    dark: Arc<newest::Newest<bool>>,
     #[cfg(all(windows, feature = "appearance"))]
     look: Arc<win32::appearance::Look>,
     #[cfg(windows)]

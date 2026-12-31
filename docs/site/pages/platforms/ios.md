@@ -308,6 +308,24 @@ cargo run --locked -p exact-apple-tool -- build simulator --app ../my-app/app.co
 
 If `apple.environment` reports a missing catalogue or a stale stamp, rerun the prebuild before building again. If the prebuild itself reports the same error, move `target/skelios/published/simulator/<hash>` aside and retry both commands. Use the hash after `inputs` in the message.
 
+For a large app, measure a fresh launch of the standalone build up to the first screen you can use. Record the time to open a second tab separately. Exact checks computed styles even in a closed tab. When the same property uses the same compiled expression many times, Exact can reuse the check during launch. Each view still reads the current value when it appears.
+
+In this example, measure launch up to the “Details” button, then tap it to mount the two bars. You can keep both widths bound to the same state.
+
+```contract
+component App:
+  state open = false
+  state barWidth = 120
+  action show:
+    open = true
+  view:
+    column gap=8:
+      button "Details" press=show
+      if open:
+        view width=barWidth height=12 background-color="#2266aa"
+        view width=barWidth height=12 background-color="#118855"
+```
+
 ## App settings
 
 `app.json` sets the app's identity and its iOS settings.
