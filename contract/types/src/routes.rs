@@ -939,8 +939,39 @@ fn accepts_route_value(kind: &RouteParamKindAst, ty: &Ty) -> bool {
             Ty::Number | Ty::Id(_, contract_syntax::IdCarrier::Number)
         ),
         RouteParamKindAst::Bool => *ty == Ty::Bool,
-        RouteParamKindAst::Enum(_) => ty.is_string(),
+        RouteParamKindAst::Enum(name) => {
+            ty.is_string() || matches!(ty, Ty::TaggedEnum(given) if given == name)
+        }
     }
+}
+
+/// Refuse a literal that names no variant of the enum of a route parameter.
+/// The router judges any other string when it navigates.
+fn check_enum_literal(
+    kind: &RouteParamKindAst,
+    arg: &Expr,
+    param: &str,
+    shapes: &Shapes,
+) -> Result<(), TypeError> {
+    let RouteParamKindAst::Enum(name) = kind else {
+        return Ok(());
+    };
+    let Some(variants) = shapes.tagged_enums.get(name) else {
+        return Ok(());
+    };
+    let variants: Vec<_> = variants.iter().map(|(v, _)| v.clone()).collect();
+    let listed = variants.join(", ");
+    let Some((span, hint)) = crate::enums::rejected(&Ty::Enum(variants), arg) else {
+        return Ok(());
+    };
+    if shapes.defaulted_inputs.contains_key(&span) || shapes.defer_to_authored() {
+        return Ok(());
+    }
+    err(
+        MISTYPED,
+        format!("{param} expects `{name}` (one of: {listed}){hint}"),
+        span,
+    )
 }
 
 /// Text that reads the same written back in a string or a template: no
@@ -1152,6 +1183,8 @@ fn path_parts<'a>(
                 };
                 return err("type-argument", message, arg.span());
             }
+            let param = format!("`path(\"{name}\", ...)` parameter `:{param_name}`");
+            check_enum_literal(kind, arg, &param, shapes)?;
             parts.push(PathPart::Text(std::mem::take(&mut text)));
             parts.push(PathPart::Segment(arg));
         } else {
@@ -1207,6 +1240,8 @@ fn path_parts<'a>(
                         qval.span(),
                     );
                 }
+                let param = format!("`path(\"{}\", ...)` query parameter `{qname}`", route.name);
+                check_enum_literal(declared_kind, qval, &param, shapes)?;
             }
             text.push(if idx == 0 { '?' } else { '&' });
             text.push_str(qname);

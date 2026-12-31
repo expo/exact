@@ -521,3 +521,134 @@ component App:
         );
     }
 }
+
+/// A route that takes an enum in its path and in its query, and a screen that shows `view`.
+fn localized(declarations: &str, view: &str) -> String {
+    format!(
+        r#"enum Locale = Ja | Fr
+enum Sort = New | Old
+routes nav:
+  home "/" Home
+  help "/:lang: Locale/help" ?sort: Sort = New Help
+component App:
+  view:
+    main:
+      outlet
+component Help(lang: string, sort: string):
+  view:
+    text(`${{lang}}/${{sort}}`, testId="visit")
+component Home:
+{declarations}
+  view:
+    column:
+      {view}
+"#
+    )
+}
+
+fn shown(engine: &mut impl exact_engine_api::Engine, test_id: &str) -> String {
+    use exact_engine_api::{Answered, Question};
+    let find = Question::Find {
+        test_id: test_id.into(),
+    };
+    let Answered::Node(Some(node)) = engine.sync(find).unwrap() else {
+        panic!("nothing shown");
+    };
+    let Answered::Texts(texts) = engine.sync(Question::Text { node }).unwrap() else {
+        panic!("no text");
+    };
+    texts.concat()
+}
+
+#[test]
+fn a_path_takes_a_value_of_the_parameters_enum() {
+    use crate::exact_runner::from_plan_viewport;
+    use exact_engine_api::{Engine, DEFAULT_VIEWPORT};
+
+    let state = "  state locale: Locale = Locale.Fr\n  state sort: Sort = Sort.Old";
+    for (args, address, visit) in [
+        ("Locale.Ja", "/Ja/help", "Ja/New"),
+        ("\"Ja\"", "/Ja/help", "Ja/New"),
+        ("locale", "/Fr/help", "Fr/New"),
+        (
+            "locale == Locale.Fr ? Locale.Ja : locale",
+            "/Ja/help",
+            "Ja/New",
+        ),
+        ("locale, sort=Sort.Old", "/Fr/help?sort=Old", "Fr/Old"),
+        ("Locale.Ja, sort=sort", "/Ja/help?sort=Old", "Ja/Old"),
+    ] {
+        let source = localized(
+            state,
+            &format!("text(path(\"help\", {args}), testId=\"address\")"),
+        );
+        let plan = contract::compile(&source).unwrap_or_else(|e| panic!("{args}: {e}"));
+        let open = |url, test_id| {
+            let mut engine = from_plan_viewport(plan.clone(), 1, DEFAULT_VIEWPORT).unwrap();
+            engine.open(url).unwrap();
+            shown(&mut engine, test_id)
+        };
+        assert_eq!(open("/", "address"), address, "{args}");
+        assert_eq!(open(address, "visit"), visit, "{args}");
+    }
+}
+
+#[test]
+fn a_path_refuses_what_its_parameters_enum_does_not_hold() {
+    let state = "  state locale = \"De\"\n  state sort: Sort = Sort.Old";
+    for (args, says) in [
+        (
+            "\"De\"",
+            "`path(\"help\", ...)` parameter `:lang` expects `Locale` (one of: Ja, Fr); \"De\" is not a declared member",
+        ),
+        (
+            "locale == \"\" ? \"Ja\" : \"fr\"",
+            "`path(\"help\", ...)` parameter `:lang` expects `Locale` (one of: Ja, Fr); \"fr\" is not a declared member; did you mean \"Fr\"?",
+        ),
+        (
+            "Locale.Ja, sort=\"Best\"",
+            "`path(\"help\", ...)` query parameter `sort` expects `Sort` (one of: New, Old); \"Best\" is not a declared member",
+        ),
+    ] {
+        let source = localized(state, &format!("text path(\"help\", {args})"));
+        assert_eq!(refused(&source), says);
+    }
+    let other = localized(state, "text path(\"help\", sort)");
+    let [(id, message)] = &refusals(&other)[..] else {
+        panic!("one refusal");
+    };
+    assert_eq!(id, "type-argument");
+    assert!(
+        message.ends_with("expects `Locale`, given `Sort`"),
+        "{message}"
+    );
+    // The router judges text that is known only when the app navigates.
+    let dynamic = localized(state, "text path(\"help\", locale)");
+    assert_eq!(refusals(&dynamic), []);
+}
+
+/// A component can test a text prop before it builds the address, so a use that passes other
+/// text is no fault of the address.
+#[test]
+fn an_enum_literal_passed_as_a_prop_is_judged_where_the_address_is_written() {
+    let go =
+        "component Go(to: string):\n  view:\n    text(to == \"all\" ? \"/\" : path(\"help\", to))\n";
+    let source = localized("", "Go(to=\"all\")") + go;
+    assert_eq!(refusals(&source), [], "{source}");
+    let source = source.replace("path(\"help\", to)", "path(\"help\", \"De\")");
+    assert!(refused(&source).contains("\"De\" is not a declared member"));
+}
+
+#[test]
+fn an_enum_variant_cannot_open_the_page_of_an_earlier_route() {
+    let source = localized("", "text path(\"help\", Locale.Ja)")
+        .replace("  help ", "  japan \"/Ja/help\" Home\n  help ");
+    let [(id, message)] = &refusals(&source)[..] else {
+        panic!("one refusal");
+    };
+    assert_eq!(id, "route-unknown");
+    assert!(
+        message.contains("/Ja/help is reserved for japan"),
+        "{message}"
+    );
+}

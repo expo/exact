@@ -734,11 +734,21 @@ impl Lowerer<'_> {
                     asm.str(self.b.str(s));
                 }
                 PathPart::Segment(arg) | PathPart::Query(arg) => {
-                    let ty = crate::expr::compile(self, asm, arg, scope, locals)?;
-                    if !ty.is_string()
-                        && !matches!(ty, Ty::Id(_, contract_syntax::IdCarrier::String))
-                    {
-                        asm.call(Stdlib::ToString);
+                    if let Expr::EnumVariant { variant, .. } = arg {
+                        asm.str(self.b.str(variant));
+                    } else {
+                        match crate::expr::compile(self, asm, arg, scope, locals)? {
+                            Ty::String
+                            | Ty::Enum(_)
+                            | Ty::Id(_, contract_syntax::IdCarrier::String) => {}
+                            // The tag of a unit enum is the name of its variant.
+                            Ty::TaggedEnum(_) => {
+                                asm.field(0);
+                            }
+                            _ => {
+                                asm.call(Stdlib::ToString);
+                            }
+                        }
                     }
                     if matches!(part, PathPart::Segment(_)) {
                         if !choice.reservations.is_empty() {

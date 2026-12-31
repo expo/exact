@@ -226,10 +226,7 @@ pub(super) fn compare_literal(
         (Ty::Enum(members), Expr::Str(value, span))
             if !members.contains(value) && !shapes.defaulted_inputs.contains_key(span) =>
         {
-            // In the expanded root a child's body reads its props as the
-            // use passed them: the comparison is judged where it was written.
-            if let Some(candidate) = &shapes.expanded_comparison {
-                candidate.store(true, std::sync::atomic::Ordering::Relaxed);
+            if shapes.defer_to_authored() {
                 return Ok(());
             }
             err(
@@ -249,12 +246,25 @@ pub(super) fn compare_literal(
     }
 }
 
+impl Shapes {
+    /// Whether a literal that an enum refuses is judged where it was written.
+    /// In the expanded root a child's body reads its props as the use passed
+    /// them, so the refusal waits for [`check_authored_root`].
+    pub(super) fn defer_to_authored(&self) -> bool {
+        let Some(candidate) = &self.expanded_comparison else {
+            return false;
+        };
+        candidate.store(true, std::sync::atomic::Ordering::Relaxed);
+        true
+    }
+}
+
 /// The expanded root reads each child's body with its uses' arguments in
 /// place of its props, which can turn a string read into a literal or narrow
-/// it to an enum. When it flagged such a comparison, the root is checked
-/// again as written (its actions' parameters as its uses inferred them), and
-/// only a comparison the root itself wrote is refused; each child's own were
-/// judged when it was checked alone.
+/// it to an enum. When it flagged such a comparison or `path()` argument, the
+/// root is checked again as written (its actions' parameters as its uses
+/// inferred them), and only a literal the root itself wrote is refused; each
+/// child's own were judged when it was checked alone.
 pub(super) fn check_authored_root(
     file: &contract_syntax::File,
     expanded: &contract_syntax::Expanded,
@@ -284,7 +294,7 @@ pub(super) fn check_authored_root(
             authored.keep(infer(&b.expr, &scope, &types.shapes));
         }
         for error in authored.errors {
-            if error.id == "type-enum-comparison" {
+            if matches!(error.id, "type-enum-comparison" | super::routes::MISTYPED) {
                 sink.push(error);
             }
         }
