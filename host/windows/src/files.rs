@@ -403,6 +403,54 @@ fn the_file_button_shows_its_selection_without_a_text_editor() {
     assert_eq!(press, Some(17));
 }
 
+#[cfg(feature = "copy-text")]
+#[test]
+fn a_choice_whose_press_expired_still_arrives_and_copies_nothing() {
+    use crate::{Display, Input};
+    struct Writer;
+    impl display::Calls for Writer {
+        fn call(&mut self, _: &str, _: &[exact_plan::Value], _: display::Answer) {
+            panic!("no application calls")
+        }
+    }
+    impl Sources for Writer {
+        const NAMES: &'static [&'static str] = &[];
+        fn output_manifest(&self) -> Option<&str> {
+            Some(r#"{"grants":["clipboard.write"]}"#)
+        }
+    }
+    let plan = contract::compile(
+        "component App:\n  state log = \"\"\n  action picked(files: Picked[]):\n    log = log + \"picked \"\n    copyText(\"name\")\n  view:\n    column:\n      input type=\"file\" change=picked aria-label=\"Open\" testId=\"pick\"\n      text log\n",
+    )
+    .unwrap();
+    let mut display = Display::with_calls(plan, Writer, (320, 200), 96, || {}).unwrap();
+    let copied = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = copied.clone();
+    display.host.on_copy(move |_| count.set(count.get() + 1));
+    let mut files = Files::default();
+    for (active, log, copies) in [(true, "picked ", 1), (false, "picked picked ", 1)] {
+        display
+            .dispatch(Input::Expose, |frame, _| Ok(frame))
+            .unwrap();
+        let node = display.host.find("pick").unwrap();
+        display.host.press(node).unwrap();
+        let dialog = files.take(&mut display.host).unwrap().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        dialog.show_with_press(
+            |_, _, _| Ok(vec![path]),
+            || Some(17),
+            move || tx.send(()).unwrap(),
+        );
+        rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        files
+            .finish_with_press(&mut display.host, |_| active)
+            .unwrap();
+        assert_eq!(display.host.root_string("log"), Some(log));
+        assert_eq!(copied.get(), copies);
+    }
+}
+
 #[test]
 fn a_full_window_still_takes_a_folder_without_a_match() {
     use crate::{Display, Input};

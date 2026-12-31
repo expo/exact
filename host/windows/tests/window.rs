@@ -886,9 +886,17 @@ fn a_chosen_file_is_a_press_until_the_window_loses_the_focus() {
     let sends = |copies: &mut copies::Pending| {
         copies.queue(choice, copies::Output::Copy("name".into()), || true)
     };
+    let (editor, other) = (7, 8);
+    let expires = |message, wparam| copies::expires(message, wparam, |focus| focus == editor);
     assert!(sends(&mut copies));
-    assert!(!copies::expires(WM_ACTIVATE, WA_ACTIVE as usize));
-    if copies::expires(WM_ACTIVATE, WA_INACTIVE as usize) {
+    assert!(!expires(WM_ACTIVATE, WA_ACTIVE as usize));
+    assert!(
+        !expires(WM_KILLFOCUS, editor),
+        "a text field took the focus"
+    );
+    assert!(expires(WM_KILLFOCUS, other));
+    assert!(expires(WM_KILLFOCUS, 0));
+    if expires(WM_ACTIVATE, WA_INACTIVE as usize) {
         copies.cancel();
     }
     assert!(!sends(&mut copies));

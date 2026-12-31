@@ -737,10 +737,13 @@ unsafe fn modifiers() -> Held {
 
 #[cfg(feature = "copy-text")]
 unsafe fn in_foreground(hwnd: HWND) -> bool {
-    let focus = GetFocus();
-    // The text editor is a child that holds the focus while its field does.
-    let focused = focus == hwnd || cfg!(feature = "forms") && IsChild(hwnd, focus) != 0;
-    GetForegroundWindow() == hwnd && focused && IsWindowVisible(hwnd) != 0
+    GetForegroundWindow() == hwnd && holds(hwnd, GetFocus()) && IsWindowVisible(hwnd) != 0
+}
+
+/// The text editor is a child that holds the focus while its field does.
+#[cfg(feature = "copy-text")]
+unsafe fn holds(hwnd: HWND, focus: HWND) -> bool {
+    focus == hwnd || cfg!(feature = "forms") && IsChild(hwnd, focus) != 0
 }
 
 unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -922,7 +925,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     }
     #[cfg(feature = "copy-text")]
     match message {
-        _ if copies::expires(message, wparam) => {
+        _ if copies::expires(message, wparam, |focus| holds(hwnd, focus as HWND)) => {
             let mut pending = targets.copies.lock().unwrap();
             pending.cancel();
             #[cfg(feature = "text-export")]
