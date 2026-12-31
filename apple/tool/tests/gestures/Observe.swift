@@ -493,6 +493,13 @@ final class Observe: XCTestCase {
     checkTotals(taps: 4, holds: 3, swipes: 3)
     app.buttons["Swipe right"].tap()
     checkTotals(taps: 5, holds: 3, swipes: 3)
+    // Each launch can offer the touch to the two gestures of "Both" in the other order.
+    for _ in 0..<4 {
+      app.terminate()
+      app.launch()
+      drag("Both", by: -128)
+      checkTotals(taps: 0, holds: 0, swipes: 1)
+    }
   }
 
   @MainActor
