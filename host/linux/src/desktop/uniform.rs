@@ -225,9 +225,15 @@ impl Painter {
         let (reader, scale) = (&mut self.reader, self.scale);
         let read = parts.filter_map(|shows| {
             let top = shows.node();
+            let sheet = match &shows {
+                Part::Moving(Moving {
+                    node, grows, by, ..
+                }) => reader.read_posed(scene, *node, &known, scheme, scale * grows, *by),
+                _ => reader.read(scene, top, &known, scheme, scale),
+            };
             Some(Sheet {
                 frame: top.map_or(Some(Default::default()), |top| scene.window_frame(top))?,
-                sheet: reader.read(scene, top, &known, scheme, scale)?,
+                sheet: sheet?,
                 shows,
             })
         });
@@ -697,7 +703,9 @@ impl StageData {
             views: &self.views.borrow(),
             states: &self.states.borrow(),
             played: &self.played.borrow(),
+            window: scale,
             scale,
+            by: [0.; 2],
         };
         brush.alone(snapshot, part, native::hollowed(widget));
         true
@@ -716,23 +724,25 @@ impl StageData {
         if size.width == 0 || size.height == 0 {
             return Ok(false);
         }
-        let at = |port: &ScrolledWindow| {
+        let at = |port: &ScrolledWindow, grows: f64| {
             [port.hadjustment(), port.vadjustment()]
-                .map(|axis| (axis.value() * scale).round() as i32)
+                .map(|axis| (axis.value() * scale * grows).round() as i32)
         };
         let mut parts = self.parts.borrow_mut();
         parts.release(&mut shared.view);
-        let surfaces = || std::iter::once(surface).chain(parts.surfaces());
+        let surfaces = || std::iter::once((surface, 1.)).chain(parts.surfaces());
         for (node, port) in &*self.scrollers.borrow() {
             if let Some(port) = port.upgrade() {
-                let by = at(&port).map(|by| -by);
-                surfaces().for_each(|surface| shared.view.scroll(surface, *node, by));
+                for (surface, grows) in surfaces() {
+                    let by = at(&port, grows.into()).map(|by| -by);
+                    shared.view.scroll(surface, *node, by);
+                }
             }
         }
         let played = self.shown();
         if self.turned.take() || *self.played.borrow() != played {
             let states = self.now();
-            for surface in surfaces() {
+            for (surface, _) in surfaces() {
                 shared.view.turn(surface, states.clone(), &played)?;
             }
             self.states.replace(states);
@@ -740,7 +750,7 @@ impl StageData {
         }
         let place = self.place.get();
         let place = place.map(|side| (f64::from(side) * scale).round() as i32);
-        let corner = self.page.upgrade().map_or(place, |page| at(&page));
+        let corner = self.page.upgrade().map_or(place, |page| at(&page, 1.));
         let (ground, scale) = (self.ground.get(), scale as f32);
         let mut sights = vec![Sight {
             of: surface,
@@ -766,7 +776,9 @@ impl StageData {
             views: &self.views.borrow(),
             states: &self.states.borrow(),
             played: &self.played.borrow(),
+            window: scale,
             scale,
+            by: [0.; 2],
         };
         brush.draw(snapshot, surface, false);
         snapshot.restore();

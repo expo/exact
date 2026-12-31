@@ -373,6 +373,47 @@ fn a_symbol_of_the_theme_is_in_the_page_too() {
     });
 }
 
+#[test]
+#[ignore = "requires a Wayland display and a GPU with Vulkan"]
+fn a_box_that_rests_larger_has_sharp_edges() {
+    let page = r##"component App:
+  view:
+    column width="100%" background-color="#ffffff":
+      column width=60 height=22 transform="scale(4)" transform-origin="0 0":
+        button aria-label="Edge" appearance="none" width=23 height=22 margin-left=10.25 border-radius=11 background-color="#0a62d6"
+      button aria-label="First" appearance="none" width=101 height=51 margin-top=78
+      button aria-label="Top" appearance="none" width=120 height=36 margin-top=40 margin-left=40 scale=1.5 background-color="#0a62d6"
+"##;
+    let name = "uniform::tests::a_box_that_rests_larger_has_sharp_edges";
+    let hand = async {
+        let window = window().await;
+        let edge = sized(&window, (23, 22)).unwrap();
+        let place = edge.compute_bounds(&window).unwrap();
+        assert_eq!(place.width(), 92.);
+        let y = (place.y() + 44.) as usize;
+        let top = sized(&window, (120, 36)).unwrap();
+        let top = top.compute_bounds(&window).unwrap();
+        let at = (top.x() + 150.) as usize;
+        let mut counts = [0; 3];
+        for _ in 0..200 {
+            let (all, across) = pixels(&window).unwrap_or_default();
+            let row = all.chunks(4).skip(y * across).take(200);
+            let column = all.chunks(4).skip(at).step_by(across.max(1));
+            let is = |colour: [u8; 3]| move |it: &&[u8]| it[..3] == colour;
+            // The left and the right end of the first each have a pixel between the colours at most.
+            let [blue, white] =
+                [ROW, [0xff; 3]].map(|colour| row.clone().filter(is(colour)).count());
+            counts = [blue, white, column.filter(is(ROW)).count()];
+            if blue >= 90 && white >= 106 && counts[2] == 54 {
+                std::process::exit(0);
+            }
+            glib::timeout_future(Duration::from_millis(25)).await;
+        }
+        panic!("the edges are not sharp: {counts:?}");
+    };
+    in_moving_window(name, page, hand);
+}
+
 const STATES: &str = r##"style key:
   background-color="#5856d6"
   :hover:
