@@ -201,7 +201,9 @@ than the beta still needs that reason answered.
   On every host, two capture patterns may overlap in a table of plain
   literals and untyped captures. The earlier row must hold
   the literal at the first literal versus capture position. It owns the
-  shared URLs. Redirects and static pages remain excluded.
+  shared URLs. The owner waiver of 2026-12-23 also admits static pages
+  alongside these routes when each listed URL opens its declared route.
+  Redirects cannot share a URL with an active page.
 
 - **Web session admission** (LLP 1172.025 A2a). Granted on 2026-12-19
   under the owner's delegation, pending ratification. The CLI and session

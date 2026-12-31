@@ -51,6 +51,16 @@ component App:
     let shape = "/new/x is an address of fresh, but number comes first and has the same shape.";
     assert!(why.starts_with(shape), "{why}");
     assert!(why.ends_with("Declare fresh first."), "{why}");
+    let listed = r#"second "/studio/:slug" render=build pages=["search", "other"]"#;
+    let first = r#"first "/:id: uint/search""#;
+    let why = check(&format!("{first}\n  {listed}")).unwrap().message;
+    assert!(
+        why.starts_with(
+            "/studio/search is an address of second, but first comes first and has the same shape."
+        ),
+        "{why}"
+    );
+    assert_eq!(check(&format!("{listed}\n  {first}")), None);
     // `01` is no `uint`, so neither shape takes an address of the other.
     let zero = "zero \"/:id: uint/01\"\n  fresh \"/new/:n: uint\"";
     assert_eq!(check(zero), None);
@@ -172,6 +182,9 @@ component App:
     let mixed = r#""/:ws/search"
     extra "/a/%2B/:id""#;
     refuse(studio, mixed, plain);
+    let listed = r#""/:username/art"
+    docs "/café/:slug" render=build pages=["intro"]"#;
+    refuse(studio, listed, plain);
     let shared = "/studio/search";
     refuse(page, r#""/:space/studio/:key""#, "/x/studio/x");
     refuse(r#""/:ws/:id""#, r#""/studio/search""#, shared);

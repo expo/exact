@@ -234,9 +234,27 @@ pub(crate) fn eval_route_pages(
             if let Some(i) = index.lookup(&url, || {}) {
                 let first = &table.routes[i].name;
                 if first != owner {
+                    use exact_route::loc::{decode_url, parts};
+                    let matches =
+                        parts(&table.routes[i].pattern)
+                            .zip(parts(&url))
+                            .all(|(part, value)| {
+                                !part.starts_with(':')
+                                    || contract_types::routes::capture_admits(
+                                        file,
+                                        first,
+                                        part,
+                                        &decode_url(value, false),
+                                    )
+                            });
+                    let why = if matches {
+                        format!("{first} and {owner} both match {url}.")
+                    } else {
+                        format!("{url} is an address of {owner}, but {first} comes first and has the same shape. A route is chosen before its parameter types are read.")
+                    };
                     return Err(vec![pages_err(
                         "route-pages-collision",
-                        format!("{first} and {owner} both match {url}. Remove this page from {owner} or declare {owner} first."),
+                        format!("{why} Remove this page from {owner} or declare {owner} first."),
                         span,
                     )]);
                 }
