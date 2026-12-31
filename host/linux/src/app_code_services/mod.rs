@@ -281,6 +281,7 @@ pub fn prepare_desktop_services(
         let folders = app_data_dir(&config.identity);
         let store = Arc::new(linux_secrets::LinuxSecretServiceStore::new(
             config.identity.id.clone(),
+            config.identity.dev,
         ));
         let keys = Arc::new(linux_tpm::LinuxTpmKeyStore::new(
             config.identity.id.clone(),

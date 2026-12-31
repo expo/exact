@@ -986,8 +986,16 @@ fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) ->
     if matches!(app.payload, Some(api::Payload::Account(_))) {
         packages.extend(["libsecret-1-0", "desktop-file-utils", "libglib2.0-bin"]);
     }
-    if api::live::keeps_secrets(app) || app.provider(plan) == api::Provider::ScriptActor {
-        packages.push("libsecret-1-0");
+    if api::live::keeps_secrets(app)
+        || app.provider(plan) == api::Provider::ScriptActor
+        || app
+            .app_code
+            .as_ref()
+            .is_some_and(|code| code.services.iter().any(|s| s == "secrets"))
+    {
+        if !packages.contains(&"libsecret-1-0") {
+            packages.push("libsecret-1-0");
+        }
     }
     if api::live::drawing(app).is_some() {
         packages.extend(["libvulkan1", "libgl1"]);

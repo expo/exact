@@ -372,7 +372,7 @@ fn bench_linux_life(bus_addr: &str, life_built: &BuiltSuiteApp) {
 }
 
 fn bench_linux_secrets() {
-    let store = linux_secrets::LinuxSecretServiceStore::new("dev.exact.bench.sec".into());
+    let store = linux_secrets::LinuxSecretServiceStore::new("dev.exact.bench.sec".into(), false);
     let opts = SecretOptions::default();
     let payload = vec![b'S'; 1024];
     store.write("bench", &payload, &opts).unwrap();
@@ -651,6 +651,95 @@ fn linux_five_services_rust_c_and_benchmarks() {
     mock.enable_secret_service();
     linux_secrets::probe_secret_service().expect("org.freedesktop.secrets now live");
     linux_files::probe_desktop_portal().expect("xdg-desktop-portal now live");
+
+    // 2b. B.10, B.11, B.12: refuse non-None unlock policy; unlock locked keyring; cancel blocking
+    // unlock; isolate dev vs prod on shared exact-secrets client.
+    {
+        use exact_service_secrets::native::{NativeSecretStore, UnlockPolicy};
+        let prod_store =
+            linux_secrets::LinuxSecretServiceStore::new("dev.exact.b11.sec".into(), false);
+        let dev_store =
+            linux_secrets::LinuxSecretServiceStore::new("dev.exact.b11.sec".into(), true);
+        let up_err = prod_store
+            .write(
+                "tok",
+                b"v",
+                &SecretOptions {
+                    unlock: UnlockPolicy::UserPresence,
+                    ..SecretOptions::default()
+                },
+            )
+            .unwrap_err();
+        assert_eq!(up_err.code, "E_UNSUPPORTED");
+
+        prod_store
+            .write("iso", b"prod-val", &SecretOptions::default())
+            .unwrap();
+        dev_store
+            .write("iso", b"dev-val", &SecretOptions::default())
+            .unwrap();
+        assert_eq!(
+            prod_store
+                .read("iso", &SecretOptions::default())
+                .unwrap()
+                .as_deref(),
+            Some(&b"prod-val"[..])
+        );
+        assert_eq!(
+            dev_store
+                .read("iso", &SecretOptions::default())
+                .unwrap()
+                .as_deref(),
+            Some(&b"dev-val"[..])
+        );
+
+        mock.set_collection_locked(true);
+        let before_unlocks = mock.unlock_count();
+        let locked_store =
+            linux_secrets::LinuxSecretServiceStore::new("dev.exact.b11.sec".into(), false);
+        assert_eq!(
+            locked_store
+                .read("iso", &SecretOptions::default())
+                .unwrap()
+                .as_deref(),
+            Some(&b"prod-val"[..])
+        );
+        assert!(
+            mock.unlock_count() > before_unlocks,
+            "locked keyring must invoke Secret Service Unlock"
+        );
+
+        mock.set_collection_locked(true);
+        mock.set_unlock_blocks(true);
+        let cancel_store = std::sync::Arc::new(linux_secrets::LinuxSecretServiceStore::new(
+            "dev.exact.b11.cancel".into(),
+            false,
+        ));
+        let store_w = cancel_store.clone();
+        let (done_tx, done_rx) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let res = store_w.read(
+                "iso",
+                &SecretOptions {
+                    scope: (77, 9),
+                    ..SecretOptions::default()
+                },
+            );
+            let _ = done_tx.send(res);
+        });
+        std::thread::sleep(Duration::from_millis(80));
+        cancel_store.cancel_request(77, 9);
+        let res = done_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("cancelled unlock must return promptly");
+        worker.join().unwrap();
+        let err = res.expect_err("cancelled unlock must fail");
+        assert_eq!(err.code, "E_CANCELLED", "got: {err:?}");
+        mock.set_unlock_blocks(false);
+        mock.set_collection_locked(false);
+        prod_store.delete("iso", &SecretOptions::default()).unwrap();
+        dev_store.delete("iso", &SecretOptions::default()).unwrap();
+    }
 
     let mut rust_life_built = None;
     let mut rust_bg_built = None;

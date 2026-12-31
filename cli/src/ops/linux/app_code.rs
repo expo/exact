@@ -621,4 +621,52 @@ component App:
             }
         }
     }
+
+    #[test]
+    fn b12_linux_deb_includes_libsecret_for_app_code_secrets() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(
+            root.join("app.json"),
+            r#"{"app":{"id":"org.example.secrs","name":"SecRs"},"grants":["secret.keep token"]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("app.contract"),
+            r#"component App:
+  resource g = readTok() as shape string
+  view:
+    text g
+"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("app.rs"),
+            r#"use exact_app::{secrets, Error};
+#[derive(Default)]
+struct App;
+exact_app::export!(App: readTok);
+impl App {
+    async fn read_tok(&self) -> Result<String, Error> {
+        let _ = secrets::read("token").await?;
+        Ok("ok".into())
+    }
+}
+"#,
+        )
+        .unwrap();
+        let (app, plan, _) = super::super::compile(root, false, None).unwrap();
+        assert!(app
+            .app_code
+            .as_ref()
+            .unwrap()
+            .services
+            .iter()
+            .any(|s| s == "secrets"));
+        let deps = super::super::debian_dependencies(&app, &plan, false);
+        assert!(
+            deps.contains("libsecret-1-0"),
+            "app using compiled app-code secrets must declare libsecret-1-0 in deb Depends; got: {deps}"
+        );
+    }
 }

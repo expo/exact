@@ -357,7 +357,7 @@ app-code-http = [
 # Step 5d per-service desktop backends for compiled app code (P9: pay for what you use).
 app-code-timers = ["app-code", "exact-library-session/timers", "dep:exact-service-timers"]
 app-code-life = ["app-code", "exact-library-session/life"]
-app-code-secrets = ["app-code", "exact-library-session/secrets", "dep:exact-service-secrets", "dep:base64", "dep:ring", "dep:sha2"]
+app-code-secrets = ["app-code", "exact-library-session/secrets", "dep:exact-service-secrets", "dep:exact-secrets", "exact-secrets/linux-service", "dep:base64", "dep:ring", "dep:sha2"]
 app-code-files = ["app-code", "exact-library-session/files", "dep:exact-service-files", "dep:base64", "dep:serde_json"]
 app-code-background = ["app-code", "exact-library-session/background"]
 app-code-services = [

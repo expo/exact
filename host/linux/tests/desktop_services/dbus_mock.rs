@@ -382,6 +382,16 @@ const MOCK_XML: &CStr = c"<node>
   <interface name='org.freedesktop.Secret.Session'>
     <method name='Close'/>
   </interface>
+  <interface name='org.freedesktop.Secret.Prompt'>
+    <method name='Prompt'>
+      <arg type='s' name='window_id' direction='in'/>
+    </method>
+    <method name='Dismiss'/>
+    <signal name='Completed'>
+      <arg type='b' name='dismissed'/>
+      <arg type='v' name='result'/>
+    </signal>
+  </interface>
 </node>";
 
 struct SecretEntry {
@@ -403,6 +413,12 @@ struct MockState {
     inhibit_count: usize,
     portal_paths: Vec<PathBuf>,
     portal_cancel: bool,
+    collection_locked: bool,
+    unlock_blocks: bool,
+    unlock_calls: usize,
+    prompt_dismissed: usize,
+    last_portal_parent: String,
+    last_doc_add_flags: u32,
 }
 
 unsafe impl Send for MockState {}
@@ -755,10 +771,55 @@ unsafe extern "C" fn on_method_call(
             }
             ("org.freedesktop.Secret.Service", "Unlock") => {
                 let objs_v = (api.g_variant_get_child_value)(params, 0);
-                let prompt = (api.g_variant_new_object_path)(c"/".as_ptr());
-                let parts = [objs_v, prompt];
-                let ret = (api.g_variant_new_tuple)(parts.as_ptr(), 2);
-                (api.g_dbus_method_invocation_return_value)(invocation, ret);
+                let blocks = {
+                    let mut st = cb.state.lock().unwrap();
+                    st.unlock_calls += 1;
+                    if !st.unlock_blocks {
+                        st.collection_locked = false;
+                    }
+                    st.unlock_blocks
+                };
+                if blocks {
+                    (api.g_variant_unref)(objs_v);
+                    let empty = make_obj_path_array(api, &[]);
+                    let prompt = (api.g_variant_new_object_path)(
+                        c"/org/freedesktop/secrets/prompt/p1".as_ptr(),
+                    );
+                    let parts = [empty, prompt];
+                    let ret = (api.g_variant_new_tuple)(parts.as_ptr(), 2);
+                    (api.g_dbus_method_invocation_return_value)(invocation, ret);
+                } else {
+                    let prompt = (api.g_variant_new_object_path)(c"/".as_ptr());
+                    let parts = [objs_v, prompt];
+                    let ret = (api.g_variant_new_tuple)(parts.as_ptr(), 2);
+                    (api.g_dbus_method_invocation_return_value)(invocation, ret);
+                }
+            }
+            ("org.freedesktop.Secret.Prompt", "Prompt") => {
+                // Leave prompt open until `Dismiss` is called (tests B.11 cancellation).
+                (api.g_dbus_method_invocation_return_value)(invocation, ptr::null_mut());
+            }
+            ("org.freedesktop.Secret.Prompt", "Dismiss") => {
+                cb.state.lock().unwrap().prompt_dismissed += 1;
+                (api.g_dbus_method_invocation_return_value)(invocation, ptr::null_mut());
+                let dismissed = (api.g_variant_new_boolean)(1);
+                let empty = make_obj_path_array(api, &[]);
+                let empty_v = (api.g_variant_new_variant)(empty);
+                let sig_parts = [dismissed, empty_v];
+                let sig_params = (api.g_variant_new_tuple)(sig_parts.as_ptr(), 2);
+                let mut err: *mut GError = ptr::null_mut();
+                let _ = (api.g_dbus_connection_emit_signal)(
+                    conn,
+                    ptr::null(),
+                    c"/org/freedesktop/secrets/prompt/p1".as_ptr(),
+                    c"org.freedesktop.Secret.Prompt".as_ptr(),
+                    c"Completed".as_ptr(),
+                    sig_params,
+                    &mut err,
+                );
+                if !err.is_null() {
+                    (api.g_error_free)(err);
+                }
             }
             ("org.freedesktop.Secret.Collection", "SearchItems") => {
                 let attrs_v = (api.g_variant_get_child_value)(params, 0);
@@ -778,6 +839,14 @@ unsafe extern "C" fn on_method_call(
                 (api.g_dbus_method_invocation_return_value)(invocation, ret);
             }
             ("org.freedesktop.Secret.Collection", "CreateItem") => {
+                if cb.state.lock().unwrap().collection_locked {
+                    (api.g_dbus_method_invocation_return_dbus_error)(
+                        invocation,
+                        c"org.freedesktop.Secret.Error.IsLocked".as_ptr(),
+                        c"collection is locked".as_ptr(),
+                    );
+                    return;
+                }
                 let props_v = (api.g_variant_get_child_value)(params, 0);
                 let sec_v = (api.g_variant_get_child_value)(params, 1);
                 let repl_v = (api.g_variant_get_child_value)(params, 2);
@@ -875,6 +944,14 @@ unsafe extern "C" fn on_method_call(
                 (api.g_dbus_method_invocation_return_value)(invocation, ret);
             }
             ("org.freedesktop.Secret.Item", "GetSecret") => {
+                if cb.state.lock().unwrap().collection_locked {
+                    (api.g_dbus_method_invocation_return_dbus_error)(
+                        invocation,
+                        c"org.freedesktop.Secret.Error.IsLocked".as_ptr(),
+                        c"item is locked".as_ptr(),
+                    );
+                    return;
+                }
                 let entry = cb
                     .state
                     .lock()
@@ -964,7 +1041,10 @@ unsafe extern "C" fn on_get_property(
                 (api.g_variant_new_string)(c"Default".as_ptr())
             }
             ("org.freedesktop.Secret.Collection", "Locked")
-            | ("org.freedesktop.Secret.Item", "Locked") => (api.g_variant_new_boolean)(0),
+            | ("org.freedesktop.Secret.Item", "Locked") => {
+                let locked = cb.state.lock().unwrap().collection_locked;
+                (api.g_variant_new_boolean)(c_int::from(locked))
+            }
             ("org.freedesktop.Secret.Collection", "Created" | "Modified")
             | ("org.freedesktop.Secret.Item", "Created" | "Modified") => {
                 (api.g_variant_new_uint64)(1)
@@ -1111,6 +1191,12 @@ impl PrivateDbusMock {
                 inhibit_count: 0,
                 portal_paths: Vec::new(),
                 portal_cancel: false,
+                collection_locked: false,
+                unlock_blocks: false,
+                unlock_calls: 0,
+                prompt_dismissed: 0,
+                last_portal_parent: String::new(),
+                last_doc_add_flags: 0,
             }));
 
             let cb_ctx = Box::into_raw(Box::new(CallbackCtx {
@@ -1143,6 +1229,10 @@ impl PrivateDbusMock {
                 (
                     c"/org/freedesktop/secrets/session/s1",
                     c"org.freedesktop.Secret.Session",
+                ),
+                (
+                    c"/org/freedesktop/secrets/prompt/p1",
+                    c"org.freedesktop.Secret.Prompt",
                 ),
             ] {
                 let info = (api.g_dbus_node_info_lookup_interface)(node, iface_name.as_ptr());
@@ -1207,6 +1297,32 @@ impl PrivateDbusMock {
         let mut st = self.state.lock().unwrap();
         st.portal_paths = paths;
         st.portal_cancel = cancel;
+    }
+
+    pub fn set_collection_locked(&self, locked: bool) {
+        self.state.lock().unwrap().collection_locked = locked;
+    }
+
+    pub fn set_unlock_blocks(&self, blocks: bool) {
+        self.state.lock().unwrap().unlock_blocks = blocks;
+    }
+
+    pub fn unlock_count(&self) -> usize {
+        self.state.lock().unwrap().unlock_calls
+    }
+
+    pub fn prompt_dismissed_count(&self) -> usize {
+        self.state.lock().unwrap().prompt_dismissed
+    }
+
+    #[allow(dead_code)]
+    pub fn last_portal_parent(&self) -> String {
+        self.state.lock().unwrap().last_portal_parent.clone()
+    }
+
+    #[allow(dead_code)]
+    pub fn last_doc_add_flags(&self) -> u32 {
+        self.state.lock().unwrap().last_doc_add_flags
     }
 
     pub fn inhibit_count(&self) -> usize {

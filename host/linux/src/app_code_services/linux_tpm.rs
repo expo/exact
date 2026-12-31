@@ -9,7 +9,10 @@
 //! `libtss2-tctildr.so.0` is absent, every operation fails cleanly with `E_UNSUPPORTED` and the
 //! exact diagnostic reason.
 
-use super::crypto_util::{ecies_decrypt_with_ecdh, parse_uncompressed_p256};
+use super::crypto_util::{
+    decode_tpm_key_file, ecies_decrypt_with_ecdh, encode_tpm_key_file, parse_uncompressed_p256,
+    write_file_atomic,
+};
 use super::linux_dbus::{load_sym, open_so};
 use super::tpm2_wire::{
     check_tpm2_response, create_child_p256, create_primary, ecdh_zgen,
@@ -195,7 +198,7 @@ impl LinuxTpmKeyStore {
         }
     }
 
-    fn key_paths(&self, name: &str) -> (PathBuf, PathBuf) {
+    fn key_path(&self, name: &str) -> PathBuf {
         let mut h = Sha256::new();
         h.update(self.app_id.as_bytes());
         h.update(b"\0");
@@ -205,10 +208,22 @@ impl LinuxTpmKeyStore {
         for &b in &digest[..16] {
             hex.push_str(&format!("{b:02x}"));
         }
-        (
-            self.key_dir.join(format!("{hex}.tpm2priv")),
-            self.key_dir.join(format!("{hex}.tpm2pub")),
-        )
+        self.key_dir.join(format!("{hex}.tpm2key"))
+    }
+
+    fn read_key_pair(&self, name: &str) -> Result<Option<(Vec<u8>, Vec<u8>)>, SecretError> {
+        let path = self.key_path(name);
+        match fs::read(&path) {
+            Ok(bytes) => {
+                let (_, priv_blob, pub_blob) = decode_tpm_key_file(&bytes)?;
+                Ok(Some((priv_blob, pub_blob)))
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(SecretError::new(
+                "E_IO",
+                format!("read TPM key `{name}`: {e}"),
+            )),
+        }
     }
 
     fn check_unlock(&self, options: &KeyOptions) -> Result<(), SecretError> {
@@ -228,11 +243,12 @@ impl LinuxTpmKeyStore {
     ) -> Result<T, SecretError> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         let conn = TctiConn::open()?;
-        let (priv_path, pub_path) = self.key_paths(name);
-        let priv_blob = fs::read(&priv_path)
-            .map_err(|_| SecretError::new("E_NOT_FOUND", format!("key `{name}` not found")))?;
-        let pub_blob = fs::read(&pub_path)
-            .map_err(|_| SecretError::new("E_NOT_FOUND", format!("key `{name}` not found")))?;
+        let Some((priv_blob, pub_blob)) = self.read_key_pair(name)? else {
+            return Err(SecretError::new(
+                "E_NOT_FOUND",
+                format!("key `{name}` not found"),
+            ));
+        };
         let primary = create_primary(&conn)?;
         let loaded = load_child(&conn, primary, &priv_blob, &pub_blob);
         let res = match loaded {
@@ -258,16 +274,10 @@ impl HardwareKeyStore for LinuxTpmKeyStore {
         flush_context(&conn, primary);
         let (priv_blob, pub_blob) = created?;
         let public_key = extract_p256_public_from_tpm2b(&pub_blob)?;
-        fs::create_dir_all(&self.key_dir).map_err(|e| {
-            SecretError::new("E_UNAVAILABLE", format!("cannot create TPM key dir: {e}"))
-        })?;
-        let (priv_path, pub_path) = self.key_paths(name);
-        fs::write(&priv_path, &priv_blob).map_err(|e| {
-            SecretError::new("E_UNAVAILABLE", format!("cannot save TPM wrapped key: {e}"))
-        })?;
-        fs::write(&pub_path, &pub_blob).map_err(|e| {
-            SecretError::new("E_UNAVAILABLE", format!("cannot save TPM public key: {e}"))
-        })?;
+        let path = self.key_path(name);
+        let encoded = encode_tpm_key_file(UnlockPolicy::None, &priv_blob, &pub_blob);
+        write_file_atomic(&path, &encoded)
+            .map_err(|e| SecretError::new("E_IO", format!("cannot save TPM wrapped key: {e}")))?;
         Ok(KeyInfo {
             public_key,
             hardware_backed: true,
@@ -282,8 +292,7 @@ impl HardwareKeyStore for LinuxTpmKeyStore {
     ) -> Result<Option<KeyInfo>, SecretError> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         probe_tpm().map_err(|why| SecretError::new("E_UNSUPPORTED", why))?;
-        let (_, pub_path) = self.key_paths(name);
-        let Ok(pub_blob) = fs::read(&pub_path) else {
+        let Some((_, pub_blob)) = self.read_key_pair(name)? else {
             return Ok(None);
         };
         let public_key = extract_p256_public_from_tpm2b(&pub_blob)?;
@@ -324,9 +333,14 @@ impl HardwareKeyStore for LinuxTpmKeyStore {
     fn delete(&self, name: &str, _options: &KeyOptions) -> Result<(), SecretError> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         probe_tpm().map_err(|why| SecretError::new("E_UNSUPPORTED", why))?;
-        let (priv_path, pub_path) = self.key_paths(name);
-        let _ = fs::remove_file(priv_path);
-        let _ = fs::remove_file(pub_path);
-        Ok(())
+        let path = self.key_path(name);
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(SecretError::new(
+                "E_IO",
+                format!("cannot delete TPM key `{name}`: {e}"),
+            )),
+        }
     }
 }

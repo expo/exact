@@ -12,7 +12,7 @@ use libsecret::{
 use std::time::Instant;
 use std::{
     cell::Cell,
-    collections::HashMap,
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::Path,
     sync::{Arc, Mutex},
 };
@@ -24,9 +24,17 @@ fn unavailable() -> SecretError {
     SecretError::Unavailable("Desktop credential service unavailable".into())
 }
 
-fn available() -> Result<bool> {
-    let bus =
-        gio::bus_get_sync(gio::BusType::Session, Cancellable::NONE).map_err(|_| unavailable())?;
+fn available_with_cancellable(
+    cancellable: Option<&Cancellable>,
+) -> std::result::Result<bool, LinuxAppSecretError> {
+    let bus = gio::bus_get_sync(gio::BusType::Session, cancellable).map_err(|e| {
+        map_app_glib_err(
+            e,
+            cancellable,
+            "cannot connect to the D-Bus session bus for org.freedesktop.secrets; \
+             Exact refuses to store secrets in plain files",
+        )
+    })?;
     for method in ["ListActivatableNames", "ListNames"] {
         let (names,) = bus
             .call_sync(
@@ -38,16 +46,33 @@ fn available() -> Result<bool> {
                 None,
                 gio::DBusCallFlags::NO_AUTO_START,
                 2000,
-                Cancellable::NONE,
+                cancellable,
             )
-            .map_err(|_| unavailable())?
+            .map_err(|e| {
+                map_app_glib_err(
+                    e,
+                    cancellable,
+                    "cannot query D-Bus for org.freedesktop.secrets; \
+                     Exact refuses to write secrets to plain files",
+                )
+            })?
             .get::<(Vec<String>,)>()
-            .ok_or_else(unavailable)?;
+            .ok_or_else(|| {
+                LinuxAppSecretError::Unavailable(
+                    "unexpected D-Bus response while probing org.freedesktop.secrets; \
+                     Exact refuses to write secrets to plain files"
+                        .into(),
+                )
+            })?;
         if names.iter().any(|s| s == SERVICE) {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+fn available() -> Result<bool> {
+    available_with_cancellable(Cancellable::NONE).map_err(|_| unavailable())
 }
 
 /// The root holds the per-application lease, choice and any journaled fallback.
@@ -372,5 +397,439 @@ impl<'a> Keyring<'a> {
             SecretError::DurabilityUnknown("Desktop credential change unconfirmed".into())
         })?;
         Ok(true)
+    }
+}
+
+/// Error returned by [`LinuxAppSecrets`] (shared Secret Service client for compiled app code).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinuxAppSecretError {
+    Unavailable(String),
+    Locked(String),
+    Cancelled(String),
+    Invalid(String),
+}
+
+fn map_app_glib_err(
+    err: glib::Error,
+    cancellable: Option<&Cancellable>,
+    context: &str,
+) -> LinuxAppSecretError {
+    if err.matches(gio::IOErrorEnum::Cancelled) || cancellable.is_some_and(|c| c.is_cancelled()) {
+        return LinuxAppSecretError::Cancelled(format!("{context}: cancelled"));
+    }
+    let msg = err.message();
+    if msg.contains("IsLocked") || msg.contains("locked") {
+        return LinuxAppSecretError::Locked(format!("{context}: {msg}"));
+    }
+    LinuxAppSecretError::Unavailable(format!("{context}: {msg}"))
+}
+
+/// Checks whether `org.freedesktop.secrets` is running or activatable on the D-Bus session bus.
+pub fn probe_linux_secret_service() -> std::result::Result<(), String> {
+    match available_with_cancellable(Cancellable::NONE) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(
+            "Secret Service (org.freedesktop.secrets) is not running or activatable on the \
+             D-Bus session bus; start a keyring daemon (such as gnome-keyring or KWallet) — \
+             Exact refuses to write secrets to plain files"
+                .into(),
+        ),
+        Err(
+            LinuxAppSecretError::Unavailable(msg)
+            | LinuxAppSecretError::Locked(msg)
+            | LinuxAppSecretError::Cancelled(msg)
+            | LinuxAppSecretError::Invalid(msg),
+        ) => Err(msg),
+    }
+}
+
+fn binary_secret_value(bytes: &[u8]) -> std::result::Result<Value, LinuxAppSecretError> {
+    let len = libc::ssize_t::try_from(bytes.len())
+        .map_err(|_| LinuxAppSecretError::Invalid("secret length exceeds platform limit".into()))?;
+    let ptr = if bytes.is_empty() {
+        c"".as_ptr()
+    } else {
+        bytes.as_ptr().cast()
+    };
+    // SAFETY: `secret_value_new` copies `len` bytes into a freshly allocated `SecretValue`
+    // with `application/octet-stream`; `from_glib_full` assumes ownership of that reference.
+    let raw =
+        unsafe { libsecret::ffi::secret_value_new(ptr, len, c"application/octet-stream".as_ptr()) };
+    if raw.is_null() {
+        return Err(LinuxAppSecretError::Unavailable(
+            "org.freedesktop.secrets failed to allocate SecretValue".into(),
+        ));
+    }
+    Ok(unsafe { glib::translate::from_glib_full(raw) })
+}
+
+fn unlock_dbus_path(
+    service: &Service,
+    path: &str,
+    cancellable: &Cancellable,
+) -> std::result::Result<(), LinuxAppSecretError> {
+    let (_, unlocked) = service
+        .unlock_dbus_paths_sync(&[path], Some(cancellable))
+        .map_err(|e| {
+            map_app_glib_err(
+                e,
+                Some(cancellable),
+                "org.freedesktop.secrets unlock failed",
+            )
+        })?;
+    if cancellable.is_cancelled() {
+        return Err(LinuxAppSecretError::Cancelled(
+            "org.freedesktop.secrets unlock cancelled".into(),
+        ));
+    }
+    if !unlocked.iter().any(|p| p.as_str() == path) {
+        return Err(LinuxAppSecretError::Locked(
+            "org.freedesktop.secrets keyring unlock was dismissed".into(),
+        ));
+    }
+    Ok(())
+}
+
+struct AppSecretSession {
+    service: Service,
+    collection: Collection,
+    schema: Schema,
+}
+
+// SAFETY: `AppSecretSession` is only accessed while holding `LinuxAppSecrets::session`'s mutex,
+// serializing every synchronous `libsecret` / `GDBusProxy` call on that session.
+unsafe impl Send for AppSecretSession {}
+
+impl AppSecretSession {
+    fn open(cancellable: &Cancellable) -> std::result::Result<Self, LinuxAppSecretError> {
+        if !available_with_cancellable(Some(cancellable))? {
+            return Err(LinuxAppSecretError::Unavailable(
+                "Secret Service (org.freedesktop.secrets) is not running or activatable on the \
+                 D-Bus session bus; start a keyring daemon (such as gnome-keyring or KWallet) — \
+                 Exact refuses to write secrets to plain files"
+                    .into(),
+            ));
+        }
+        let service = Service::open_sync(
+            Service::static_type(),
+            None,
+            ServiceFlags::OPEN_SESSION,
+            Some(cancellable),
+        )
+        .map_err(|e| {
+            map_app_glib_err(e, Some(cancellable), "org.freedesktop.secrets unavailable")
+        })?;
+        let collection = Self::fetch_default_collection(&service, cancellable)?;
+        let schema = Schema::new(
+            "org.exact3.AppSecret",
+            SchemaFlags::NONE,
+            HashMap::from(["application", "dev", "name"].map(|k| (k, SchemaAttributeType::String))),
+        );
+        Ok(Self {
+            service,
+            collection,
+            schema,
+        })
+    }
+
+    fn fetch_default_collection(
+        service: &Service,
+        cancellable: &Cancellable,
+    ) -> std::result::Result<Collection, LinuxAppSecretError> {
+        Collection::for_alias_sync(
+            Some(service),
+            "default",
+            CollectionFlags::NONE,
+            Some(cancellable),
+        )
+        .map_err(|e| {
+            map_app_glib_err(
+                e,
+                Some(cancellable),
+                "org.freedesktop.secrets default collection unavailable",
+            )
+        })?
+        .ok_or_else(|| {
+            LinuxAppSecretError::Unavailable(
+                "org.freedesktop.secrets has no default collection".into(),
+            )
+        })
+    }
+
+    fn ensure_unlocked(
+        &mut self,
+        cancellable: &Cancellable,
+    ) -> std::result::Result<(), LinuxAppSecretError> {
+        if !self.collection.is_locked() {
+            return Ok(());
+        }
+        let path = self.collection.object_path();
+        unlock_dbus_path(&self.service, path.as_str(), cancellable)?;
+        self.collection = Self::fetch_default_collection(&self.service, cancellable)?;
+        if self.collection.is_locked() {
+            return Err(LinuxAppSecretError::Locked(
+                "org.freedesktop.secrets default collection remains locked".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn refresh_and_unlock(
+        &mut self,
+        cancellable: &Cancellable,
+    ) -> std::result::Result<(), LinuxAppSecretError> {
+        self.collection = Self::fetch_default_collection(&self.service, cancellable)?;
+        let path = self.collection.object_path();
+        unlock_dbus_path(&self.service, path.as_str(), cancellable)?;
+        self.collection = Self::fetch_default_collection(&self.service, cancellable)?;
+        if self.collection.is_locked() {
+            return Err(LinuxAppSecretError::Locked(
+                "org.freedesktop.secrets default collection remains locked".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn attrs<'a>(app_id: &'a str, dev: bool, name: &'a str) -> HashMap<&'a str, &'a str> {
+        HashMap::from([
+            ("application", app_id),
+            ("dev", if dev { "1" } else { "0" }),
+            ("name", name),
+        ])
+    }
+
+    fn find_item(
+        &mut self,
+        app_id: &str,
+        dev: bool,
+        name: &str,
+        cancellable: &Cancellable,
+    ) -> std::result::Result<Option<Item>, LinuxAppSecretError> {
+        self.ensure_unlocked(cancellable)?;
+        let mut items = self
+            .collection
+            .search_sync(
+                Some(&self.schema),
+                Self::attrs(app_id, dev, name),
+                SearchFlags::ALL,
+                Some(cancellable),
+            )
+            .map_err(|e| {
+                map_app_glib_err(
+                    e,
+                    Some(cancellable),
+                    "org.freedesktop.secrets search failed",
+                )
+            })?;
+        if items.len() > 1 {
+            return Err(LinuxAppSecretError::Invalid(
+                "org.freedesktop.secrets returned ambiguous duplicate secret items".into(),
+            ));
+        }
+        let Some(item) = items.pop() else {
+            return Ok(None);
+        };
+        if item.is_locked() {
+            let path = item.object_path();
+            unlock_dbus_path(&self.service, path.as_str(), cancellable)?;
+        }
+        Ok(Some(item))
+    }
+}
+
+#[derive(Default)]
+struct CancelRegistry {
+    active: BTreeMap<(u64, u64), Cancellable>,
+    pending: BTreeSet<(u64, u64)>,
+}
+
+struct ScopeCancelGuard<'a> {
+    registry: &'a Mutex<CancelRegistry>,
+    scope: (u64, u64),
+}
+
+impl Drop for ScopeCancelGuard<'_> {
+    fn drop(&mut self) {
+        if self.scope != (0, 0) {
+            let mut reg = self.registry.lock().unwrap_or_else(|e| e.into_inner());
+            reg.active.remove(&self.scope);
+            reg.pending.remove(&self.scope);
+        }
+    }
+}
+
+/// Shared Linux Secret Service (`org.freedesktop.secrets`) client for arbitrary binary secrets
+/// (used by compiled app code alongside [`LinuxStore`] in the same `libsecret`/`gio` crate; P12).
+///
+/// Unlocks a locked default collection or item interactively via `secret_service_unlock_dbus_paths_sync`
+/// on the caller's pool thread, aborting the prompt when `cancel_request` or `cancel_opening` fires.
+pub struct LinuxAppSecrets {
+    app_id: String,
+    dev: bool,
+    session: Mutex<Option<AppSecretSession>>,
+    cancels: Mutex<CancelRegistry>,
+}
+
+impl LinuxAppSecrets {
+    pub fn new(app_id: String, dev: bool) -> Self {
+        Self {
+            app_id,
+            dev,
+            session: Mutex::new(None),
+            cancels: Mutex::new(CancelRegistry::default()),
+        }
+    }
+
+    pub fn cancel_request(&self, opening: u64, request: u64) {
+        if (opening, request) == (0, 0) {
+            return;
+        }
+        let to_cancel = {
+            let mut reg = self.cancels.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(c) = reg.active.get(&(opening, request)) {
+                Some(c.clone())
+            } else {
+                reg.pending.insert((opening, request));
+                None
+            }
+        };
+        if let Some(c) = to_cancel {
+            c.cancel();
+        }
+    }
+
+    pub fn cancel_opening(&self, opening: u64) {
+        let to_cancel: Vec<Cancellable> = {
+            let mut reg = self.cancels.lock().unwrap_or_else(|e| e.into_inner());
+            reg.pending.retain(|(op, _)| *op != opening);
+            reg.active
+                .iter()
+                .filter(|((op, _), _)| *op == opening)
+                .map(|(_, c)| c.clone())
+                .collect()
+        };
+        for c in to_cancel {
+            c.cancel();
+        }
+    }
+
+    fn enter_scope(
+        &self,
+        scope: (u64, u64),
+    ) -> std::result::Result<(Cancellable, ScopeCancelGuard<'_>), LinuxAppSecretError> {
+        let cancellable = Cancellable::new();
+        if scope != (0, 0) {
+            let mut reg = self.cancels.lock().unwrap_or_else(|e| e.into_inner());
+            if reg.pending.remove(&scope) {
+                return Err(LinuxAppSecretError::Cancelled(
+                    "secret operation cancelled".into(),
+                ));
+            }
+            reg.active.insert(scope, cancellable.clone());
+        }
+        Ok((
+            cancellable,
+            ScopeCancelGuard {
+                registry: &self.cancels,
+                scope,
+            },
+        ))
+    }
+
+    fn with_session<T>(
+        &self,
+        scope: (u64, u64),
+        mut f: impl FnMut(
+            &mut AppSecretSession,
+            &Cancellable,
+        ) -> std::result::Result<T, LinuxAppSecretError>,
+    ) -> std::result::Result<T, LinuxAppSecretError> {
+        let (cancellable, _guard) = self.enter_scope(scope)?;
+        let mut slot = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.is_none() {
+            *slot = Some(AppSecretSession::open(&cancellable)?);
+        }
+        match f(slot.as_mut().unwrap(), &cancellable) {
+            Ok(val) => Ok(val),
+            Err(LinuxAppSecretError::Locked(_)) => {
+                // Collection or item may have locked after `slot` opened without a running GMainLoop.
+                let sess = slot.as_mut().unwrap();
+                sess.refresh_and_unlock(&cancellable)?;
+                f(sess, &cancellable)
+            }
+            Err(LinuxAppSecretError::Unavailable(_)) => {
+                // Reopen once in case the Secret Service daemon restarted.
+                *slot = None;
+                let fresh = AppSecretSession::open(&cancellable)?;
+                *slot = Some(fresh);
+                f(slot.as_mut().unwrap(), &cancellable)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    pub fn read(
+        &self,
+        name: &str,
+        scope: (u64, u64),
+    ) -> std::result::Result<Option<Vec<u8>>, LinuxAppSecretError> {
+        self.with_session(scope, |sess, cancellable| {
+            let Some(item) = sess.find_item(&self.app_id, self.dev, name, cancellable)? else {
+                return Ok(None);
+            };
+            item.load_secret_sync(Some(cancellable)).map_err(|e| {
+                map_app_glib_err(e, Some(cancellable), "org.freedesktop.secrets load failed")
+            })?;
+            Ok(Some(item.secret().map(|v| v.get()).unwrap_or_default()))
+        })
+    }
+
+    pub fn write(
+        &self,
+        name: &str,
+        value: &[u8],
+        scope: (u64, u64),
+    ) -> std::result::Result<(), LinuxAppSecretError> {
+        let label = if self.dev {
+            format!("{}(dev):{name}", self.app_id)
+        } else {
+            format!("{}:{name}", self.app_id)
+        };
+        self.with_session(scope, |sess, cancellable| {
+            sess.ensure_unlocked(cancellable)?;
+            let sec_val = binary_secret_value(value)?;
+            Item::create_sync(
+                &sess.collection,
+                Some(&sess.schema),
+                AppSecretSession::attrs(&self.app_id, self.dev, name),
+                &label,
+                &sec_val,
+                ItemCreateFlags::REPLACE,
+                Some(cancellable),
+            )
+            .map(|_| ())
+            .map_err(|e| {
+                map_app_glib_err(e, Some(cancellable), "org.freedesktop.secrets write failed")
+            })
+        })
+    }
+
+    pub fn delete(
+        &self,
+        name: &str,
+        scope: (u64, u64),
+    ) -> std::result::Result<(), LinuxAppSecretError> {
+        self.with_session(scope, |sess, cancellable| {
+            let Some(item) = sess.find_item(&self.app_id, self.dev, name, cancellable)? else {
+                return Ok(());
+            };
+            item.delete_sync(Some(cancellable)).map_err(|e| {
+                map_app_glib_err(
+                    e,
+                    Some(cancellable),
+                    "org.freedesktop.secrets delete failed",
+                )
+            })
+        })
     }
 }
