@@ -165,7 +165,7 @@ published('a wheel moves a strip from the right by its whole distance', 'leftwar
   near((await rest(page)).items[key][0], from + 200, 'back');
 }, [], {}, engine);
 
-for (const [name, list, item] of [['plain', plain, unequal], ['snapping', 'scroll-snap-type="x mandatory"', 'view width=96 height=96 scroll-snap-align="start"']])
+for (const [name, list, item] of [['plain', plain, unequal], ['padded', `${plain} padding-left=40`, unequal], ['snapping', 'scroll-snap-type="x mandatory"', 'view width=96 height=96 scroll-snap-align="start"']])
   published(`a change of direction keeps the first item of a ${name} strip`, `leftward-turn-${name}`, app(list, item), '/', async page => {
     await press(page, 'Start');
     near((await rest(page)).items[700][0], 0, 'start');
@@ -188,6 +188,59 @@ for (const [name, list, item] of [['plain', plain, unequal], ['snapping', 'scrol
       near(seen.items[700][0], 0, `leftward ${leftward}`);
       fills(seen, `leftward ${leftward}`);
     }
+  }, [], {}, engine);
+
+published('a strip that follows its end stays there when its direction changes', 'leftward-turn-end',
+  app(`${plain} padding-left=40 scroll-start="end" scrollFollowEnd=true`, unequal).replace('range(1000 - from).map(n => n + from)', 'range(1000 - from)'), '/', async page => {
+    for (const leftward of [true, false, true]) {
+      const seen = await rest(page);
+      expect(seen.leftward).toBe(leftward);
+      near(Math.abs(seen.at), seen.end, `leftward ${leftward}`);
+      // New items follow the last one, and the reader goes on to them.
+      await press(page, 'Before');
+      const next = await rest(page);
+      near(Math.abs(next.at), next.end, `new items, leftward ${leftward}`);
+      expect(next.end - seen.end).toBeGreaterThan(300);
+      // A script that reads the layout lets the browser clamp the offset before the list hears of the turn.
+      await page.getByTestId('strip').evaluate(async (node, wait) => {
+        [...document.querySelectorAll('button')].find(button => button.textContent === 'Turn').click();
+        await Promise.resolve();
+        if (wait) node.scrollLeft;
+      }, leftward);
+    }
+    // A reader who has left the end keeps the first item.
+    await rest(page);
+    await press(page, 'Start');
+    await press(page, 'Turn');
+    near((await rest(page)).items[700][0], 0, 'away from the end');
+  }, [], {}, engine);
+
+published('a change of direction during a smooth scroll leaves the items in place', 'leftward-turn-glide', app(plain, unequal), '/', async page => {
+  for (const leftward of [false, true]) {
+    await press(page, 'Start');
+    await rest(page);
+    await press(page, 'Glide');
+    await page.waitForTimeout(150);
+    const at = await page.getByTestId('strip').evaluate(node => node.scrollLeft);
+    await press(page, 'Turn');
+    expect(Math.abs(at)).toBeGreaterThan(45_000);
+    expect(Math.abs(at)).toBeLessThan(90_000);
+    let seen = await rest(page);
+    expect(seen.leftward).toBe(leftward);
+    fills(seen, 'glide');
+    await scroll(page, leftward ? -1e6 : 1e6);
+    seen = await rest(page);
+    near(Math.abs(seen.at), seen.end, 'the end');
+    near(seen.items[999][1], 390, 'last');
+  }
+}, [], {}, engine);
+
+published('a key keeps the scroll padding clear at both edges', 'leftward-clear',
+  app(`${plain} scroll-padding-right=20 scroll-padding-left=6`, `${unequal} scroll-margin-right=5 scroll-margin-left=3`), '/', async page => {
+    await press(page, 'Start');
+    near((await rest(page)).items[700][0], 25, 'start');
+    await press(page, 'End');
+    near((await rest(page)).items[700][1], 381, 'end');
   }, [], {}, engine);
 
 published('a snapping strip from the right rests on its items', 'leftward-snap',

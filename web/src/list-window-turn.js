@@ -9,7 +9,12 @@ function windowTurn(state){
   // The browser kept the physical offset or clamped it. The item at the start edge stays there.
   state.a=null;
   state.was=undefined;
+  if(state.padded)state.inset=parseFloat(getComputedStyle(node).paddingInlineStart)||0;
   Element.prototype.scrollTo.call(node,{left:turn*(state.offset+(state.inset??0)),behavior:'instant'});
+  /*holds-end{*/
+  // A reader who stays at the end goes to the end in the new direction.
+  if(state.hold){state.seenAt=state.port.scrollTop;state.seenEnd=undefined;}
+  /*}else{*//*}holds-end*/
 }
 // This empty element is as wide as the list from left to right, and has no width from right to left.
 // So its observer hears a change of direction before the page is painted.
