@@ -656,13 +656,20 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
     } else {
         owner.values(plan).join(",")
     };
-    // Equal bytecode can share a reader across component keys. An unsettled
-    // list or record has no declaration-specific check of its fields.
+    // A direct field reader takes the current row from its caller and has
+    // no cache entry. Other shared readers must be independent of the row.
     let kind = plan.type_(d.ty).kind;
+    let label = matches!(kind, TypeKind::Bool | TypeKind::String);
+    let shared =
+        !local && (label || d.unsettled && matches!(kind, TypeKind::List | TypeKind::Record));
     if d.owner.is_some()
-        && !local
-        && (matches!(kind, TypeKind::Bool | TypeKind::String)
-            || d.unsettled && matches!(kind, TypeKind::List | TypeKind::Record))
+        && (shared
+            || label
+                && !plan.facts.development
+                && !plan.facts.test_hooks
+                && crate::routes::joined(plan)
+                && matches!(crate::plan::pair(plan, d.body), Some([item, field])
+                    if item.op == Opcode::LoadItem && item.args[0] == 0 && field.op == Opcode::Field))
     {
         id = *plan
             .facts

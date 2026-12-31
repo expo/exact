@@ -63,3 +63,54 @@ if (values.join() !== 'A,A,B,-,Untitled' || calls !== 4) throw Error([values,cal
         census.view_functions.take(),
     ));
 }
+
+#[test]
+fn joined_rows_share_field_readers_without_sharing_values() {
+    let compiled = contract::compile(
+        r#"type Card = { title: string, detail: string }
+component App:
+  state cards = [Card(title="One", detail="A")]
+  view:
+    column:
+      for a in cards key=a.title:
+        let first = a.title
+        text first
+      for b in cards key=b.detail:
+        let second = b.title
+        let other = b.detail
+        text (second + other)
+"#,
+    )
+    .unwrap();
+    for (dev, hooks, joined) in [
+        (true, false, true),
+        (false, true, true),
+        (false, false, false),
+        (false, false, true),
+    ] {
+        let mut plan = Plan::new(&compiled);
+        plan.facts.development = dev;
+        plan.facts.test_hooks = hooks;
+        plan.facts.derive_cache.set(true);
+        plan.facts.joined.set(joined).unwrap();
+        let [first, second, other] = [0, 1, 2].map(|id| {
+            let scope = Scope::at_arm(&plan, plan.derives[id].owner);
+            call(&plan, id as u32, &scope).unwrap()
+        });
+        if dev || hooks || !joined {
+            assert_ne!(first, second);
+            continue;
+        }
+        assert_eq!(first, second);
+        assert_ne!(first, other);
+        crate::tests::run_js(&format!(
+            r#"{}
+const k = 'row', items = [['One','A']];
+if ({first} !== 'One') throw Error('first row');
+items[0] = ['Two','B'];
+if ({second} !== 'Two' || {other} !== 'B') throw Error('replacement row');
+"#,
+            prelude(&plan)
+        ));
+    }
+}
