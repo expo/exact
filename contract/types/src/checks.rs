@@ -1250,7 +1250,9 @@ pub(super) fn check_attr(a: &Attr, scope: &Scope, shapes: &Shapes) -> Result<(),
         }
         return Ok(());
     }
-    if shapes.style_attr.is_some_and(|style| style(&a.name)) {
+    // A hint can mix lengths and numbers without setting an editor style row.
+    if a.name == "::placeholder font-size" || shapes.style_attr.is_some_and(|style| style(&a.name))
+    {
         return style_value(&a.value, scope, shapes).map(|_| ());
     }
     // @ref LLP 1053.000.000.000 D1 — `glassGroup` alone may put the literal

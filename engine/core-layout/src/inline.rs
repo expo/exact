@@ -1,6 +1,7 @@
 //! Opt-in Tier-2 inline text layout and glyph-line wire encoding for `CoreLayoutDriver`
 //! (`LLP 1186.003` D4). Default Tier-1 drivers leave `CoreLayoutDriver::inline` as `None`
 //! so Tier-1 plans link zero inline shaping or wire-encoding overhead (`P9`).
+use super::convert::split_overflow;
 use super::*;
 use core::ops::Range;
 use exact_core::{
@@ -11,6 +12,12 @@ use exact_core::{
 #[cfg(exact_text_fit)]
 #[path = "inline_fit.rs"]
 mod fit;
+#[path = "inline_hyphens.rs"]
+mod hyphens;
+pub use hyphens::{Divide, LabelBreaks, DIVIDES_WORDS};
+
+mod fragments;
+use exact_core::layout_seam::driver::PlacedRuns;
 
 /// Session-local slot populated once by [`attach_shaper`] before the first layout turn.
 pub(crate) type LateShaperSlot = Rc<RefCell<Option<Rc<RefCell<dyn Shaper>>>>>;
@@ -63,8 +70,7 @@ impl Shaper for LateShaper {
 /// Per-session settled inline line IDs, host shaper, multi-run synthetic
 /// inline children, and environment revision tracked transactionally for Tier-2 text.
 pub(crate) struct InlineState {
-    /// The value of `hyphens` that the host's paragraph is for, where it has some texts of its own.
-    native_hyphens: Option<u16>,
+    label_breaks: Option<LabelBreaks>,
     shows_every_text: bool,
     /// What a text that shrinks is measured by, where the lines of the engine show it.
     #[cfg(exact_text_fit)]
@@ -72,6 +78,8 @@ pub(crate) struct InlineState {
     pub(crate) shaper: Rc<RefCell<dyn Shaper>>,
     // Only drivers with a shaper link the glyph encoder and width search (P9).
     pub(crate) glyph_lines: fn(&CoreLayoutDriver, SlotId, u8) -> Option<String>,
+    pub(crate) run_fragments:
+        fn(&CoreLayoutDriver, SlotId, &[(SlotId, Range<usize>)]) -> Option<PlacedRuns>,
     pub(crate) tight_width: fn(&CoreLayoutDriver, SlotId, i32, i32) -> Option<i32>,
     pub(crate) env_revision: u64,
     inline_box: Rc<BoxStyle>,
@@ -80,15 +88,16 @@ pub(crate) struct InlineState {
 }
 
 impl InlineState {
-    fn new(shaper: Rc<RefCell<dyn Shaper>>) -> Self {
+    fn new(shaper: Rc<RefCell<dyn Shaper>>, label_breaks: Option<LabelBreaks>) -> Self {
         let shows_every_text = shaper.borrow().shows_every_text();
         Self {
             #[cfg(exact_text_fit)]
-            fits_by: shows_every_text.then(|| fit::measurer(&shaper)),
+            fits_by: shows_every_text.then(|| fit::measurer(&shaper, label_breaks)),
             shaper,
             shows_every_text,
-            native_hyphens: None,
+            label_breaks,
             glyph_lines: CoreLayoutDriver::encode_slot_glyph_lines,
+            run_fragments: CoreLayoutDriver::fragments_of_runs,
             tight_width: CoreLayoutDriver::compute_tight_text_width,
             env_revision: 0,
             inline_box: Rc::new(BoxStyle {
@@ -147,11 +156,12 @@ pub fn attach_shaper(
 }
 
 /// Keep paragraphs requesting the host's hyphenation keyword on its measured
-/// label path. Other paragraphs continue to use the attached inline shaper.
+/// label path, or let the host divide their words where the shaper shows every text.
+/// Other paragraphs continue to use the attached inline shaper.
 pub fn attach_shaper_with_label_breaks(
     driver: Box<dyn LayoutDriver>,
     shaper: Rc<RefCell<dyn Shaper>>,
-    native_hyphens: Option<u16>,
+    label_breaks: Option<LabelBreaks>,
 ) -> Result<Box<dyn LayoutDriver>, String> {
     let mut driver = (driver as Box<dyn core::any::Any>)
         .downcast::<CoreLayoutDriver>()
@@ -165,9 +175,7 @@ pub fn attach_shaper_with_label_breaks(
     driver
         .job
         .set_shaper(Some(Box::new(LateShaper(slot.clone()))));
-    let mut inline = InlineState::new(shaper);
-    inline.native_hyphens = native_hyphens;
-    driver.inline = Some(Box::new(inline));
+    driver.inline = Some(Box::new(InlineState::new(shaper, label_breaks)));
     Ok(driver)
 }
 
@@ -231,12 +239,15 @@ fn letter_spacing(px: f32) -> LayoutUnit {
     finite.and_then(px_unit).unwrap_or(LayoutUnit::ZERO)
 }
 
-/// `numeric` is a face's options for digits and capitals, whose first bit is `tabular-nums`.
+/// `numeric` is a face's options for digits and capitals: `tabular-nums`, `small-caps` and
+/// `all-small-caps`.
 fn features(letter_spacing: LayoutUnit, numeric: u8) -> FeatureSetId {
     let spaced = letter_spacing != LayoutUnit::ZERO;
     let asked = [
         (spaced, FeatureSetId::SPACED),
         (numeric & 1 != 0, FeatureSetId::TABULAR),
+        (numeric & 2 != 0, FeatureSetId::SMALL_CAPS),
+        (numeric & 4 != 0, FeatureSetId::ALL_SMALL_CAPS),
     ];
     let asked = asked.into_iter().filter(|(asked, _)| *asked);
     asked.fold(FeatureSetId(0), |all, (_, one)| all.with(one))
@@ -258,27 +269,84 @@ fn language(shaper: &mut dyn Shaper, language: exact_core::style_ir::Language) -
     shaper.language(language.tag())
 }
 
-/// Where the words of a text stand across it when it is a flex container: they are its one item.
-fn item_align(style: &ComputedStyle) -> TextAlign {
+/// Where the words of a text that is a flex or grid container stand across it, from 0 at its start to 2 at
+/// its end. They are its one item, as wide as its longest line. None where the item is as wide as the text.
+fn item_place(style: &ComputedStyle) -> Option<i32> {
     use exact_core::style_ir::{Align, Display, FlexDirection};
+    let main = |code| match code {
+        3 | 7 | 8 => 1,
+        2 | 5 => 2,
+        _ => 0,
+    };
+    let justify = split_overflow(style.justify).0;
     match (style.display, style.flex_direction) {
-        (Display::Flex, FlexDirection::Row) => match style.justify {
-            3 | 7 | 8 => TextAlign::Center,
-            2 | 5 => TextAlign::End,
-            _ => TextAlign::Start,
+        (Display::Flex, FlexDirection::Row) => Some(main(justify)),
+        // The start of the row is at the end of the text, and `start` and `end` are the text's.
+        (Display::Flex, FlexDirection::RowReverse) => Some(match justify {
+            1 | 5 => 0,
+            3 | 7 | 8 => 1,
+            _ => 2,
+        }),
+        (Display::Flex, _) => match style.align {
+            Align::Stretch => None,
+            Align::Center | Align::SafeCenter => Some(1),
+            Align::End | Align::FlexEnd | Align::SafeEnd | Align::SafeFlexEnd => Some(2),
+            _ => Some(0),
         },
-        (Display::Flex, FlexDirection::Column) => match style.align {
-            Align::Center => TextAlign::Center,
-            Align::End | Align::FlexEnd => TextAlign::End,
-            _ => TextAlign::Start,
-        },
-        _ => TextAlign::Start,
+        // Only a grid without `justify-content` has a column as wide as itself.
+        (Display::Grid, _) if matches!(justify, 0 | 9) => {
+            match split_overflow(style.justify_items()?).0 {
+                2 | 5 => Some(0),
+                4 => Some(1),
+                3 | 6 => Some(2),
+                _ => None,
+            }
+        }
+        (Display::Grid, _) => Some(main(justify)),
+        _ => None,
     }
+}
+
+/// How far to the right the lines of such a text are from where the paragraph has them, which aligns each in
+/// the whole width.
+fn item_shift(style: &ComputedStyle, lines: &[LineRecord], end: usize, width: i32) -> i32 {
+    let Some(place) = item_place(style) else {
+        return 0;
+    };
+    // A text that wraps has no room beside its item.
+    let wraps = |line: &LineRecord| !line.forced && line.source.end < end;
+    if lines.iter().any(wraps) {
+        return 0;
+    }
+    let item = lines.iter().map(|line| line.used.raw()).max();
+    let room = (width - item.unwrap_or(0)).max(0);
+    let rtl = style.direction == exact_core::style_ir::Direction::Rtl;
+    let aligned = match style.text.alignment {
+        1 => i32::from(rtl) * 2,
+        2 => 1,
+        3 => i32::from(!rtl) * 2,
+        6 => 2,
+        _ => 0,
+    };
+    let by = (place - aligned) * room / 2;
+    if rtl {
+        -by
+    } else {
+        by
+    }
+}
+
+fn shifted(line: &LineRecord, by: i32) -> LineRecord {
+    let mut line = line.clone();
+    let xs = line.glyphs.iter_mut().map(|glyph| &mut glyph.position.x);
+    for x in xs.chain([&mut line.origin.x]) {
+        *x = LayoutUnit::from_raw(x.raw() + by);
+    }
+    line
 }
 
 fn text_align(style: &ComputedStyle) -> TextAlign {
     match style.text.alignment {
-        0 => item_align(style),
         1 => TextAlign::Left,
         2 => TextAlign::Center,
         3 => TextAlign::Right,
@@ -403,6 +471,52 @@ pub(crate) struct ClampedEllipsis {
     width: f32,
 }
 
+/// Whether the letters of a line that is too wide are moved closer together instead of cut, by the
+/// rule of AppKit's `tighteningFactorForTruncation`.
+pub(crate) fn tightens(style: &ComputedStyle, line: &LineRecord, width: i32) -> bool {
+    let asked = style.text.face.numeric >> 4 & 3 == 2;
+    asked && i64::from(line.used.raw()) * 100 <= i64::from(width) * 105
+}
+
+/// A line whose letters are as much closer together as it is wider than its box. A letter stays with
+/// its marks.
+fn tightened(line: &LineRecord, width: i32, rtl: bool) -> LineRecord {
+    let over = line.used.raw() - width;
+    let mut line = line.clone();
+    let starts = |pair: &[LineGlyph]| pair[0].source != pair[1].source;
+    let gaps = line.glyphs.windows(2).filter(|pair| starts(pair)).count();
+    // The start of a right-to-left line is at its right.
+    let shift = if rtl { over } else { 0 };
+    let (mut gap, mut last) = (0, None);
+    for glyph in &mut line.glyphs {
+        gap += i64::from(last.is_some_and(|last| last != glyph.source));
+        last = Some(glyph.source.clone());
+        let closer = gap * i64::from(over) / gaps.max(1) as i64;
+        let x = glyph.position.x.raw() + shift - closer as i32;
+        glyph.position.x = LayoutUnit::from_raw(x);
+    }
+    line.origin.x = LayoutUnit::from_raw(line.origin.x.raw() + shift);
+    line.used = LayoutUnit::from_raw(width);
+    line
+}
+
+/// The lines where they are drawn, if that is not where the paragraph has them.
+fn moved_lines(
+    style: &ComputedStyle,
+    lines: &[LineRecord],
+    end: usize,
+    width: i32,
+) -> Option<Vec<LineRecord>> {
+    let shift = item_shift(style, lines, end, width);
+    if shift != 0 {
+        return Some(lines.iter().map(|line| shifted(line, shift)).collect());
+    }
+    let [line] = lines else { return None };
+    let wide = cuts_one_line(style) && width > 0 && line.used.raw() > width;
+    let rtl = style.direction == exact_core::style_ir::Direction::Rtl;
+    (wide && tightens(style, line, width)).then(|| vec![tightened(line, width, rtl)])
+}
+
 /// A line without the letters around its middle that have to give way to the ellipsis there. A letter
 /// stays with its marks.
 fn cut_middle(line: &LineRecord, marker: &ClampedEllipsis, rtl: bool) -> LineRecord {
@@ -502,6 +616,12 @@ pub(crate) fn encode_glyph_lines(
         let mut visible = line.glyphs.as_slice();
         let mut shift = 0.;
         let marker = ellipsis.filter(|_| line_idx == last_line_index);
+        let hyphen = visible.last().filter(|it| it.source.is_empty());
+        if let Some(hyphen) = marker.and(hyphen) {
+            // What follows it is cut off, and no part of a word.
+            used = (hyphen.position.x - line.origin.x).raw() as f32 / 64.0;
+            visible = &visible[..visible.len() - 1];
+        }
         let content_left = marker.and_then(|el| el.content_left);
         if let (Some(el), Some(left)) = (marker, content_left) {
             // Keep the glyph at the start edge even when it and the marker need clipping.
@@ -629,6 +749,22 @@ pub(crate) fn encode_glyph_lines(
     exact_scene::exgl::encode_base64(&exact_scene::exgl::encode_v3(&doc))
 }
 
+/// Whether a text that does not break ends in an ellipsis where its line is too wide.
+fn cuts_one_line(style: &ComputedStyle) -> bool {
+    let typo = style.typography();
+    typo.clamp == 0 && typo.whitespace == 2 && style.overflow[0] == 1 && typo.overflow != 0
+}
+
+/// The insets of a text at the left and right, and the width between them.
+fn line_box(meta: &super::NodeMeta) -> ([i32; 2], i32) {
+    let (left, right) = match meta.interior.as_deref() {
+        Some(LayoutInterior::FieldInsets([_, right, _, left])) => (*left, *right),
+        _ => (0, 0),
+    };
+    let width = meta.size.width.raw() - left.saturating_add(right);
+    ([left, right], width.max(0))
+}
+
 /// A full last line need not be the end of the paragraph.
 pub(super) fn clamped(lines: &[LineRecord], limit: usize, end: impl FnOnce() -> usize) -> bool {
     limit > 0 && lines.len() == limit && lines.last().is_some_and(|line| line.source.end < end())
@@ -685,8 +821,8 @@ impl CoreLayoutDriver {
             && !is(P::TEXT_WRAP_STYLE, 1)
             && !is(P::OVERFLOW_WRAP, 2);
         let hyphens = inline
-            .native_hyphens
-            .is_some_and(|value| is(P::HYPHENS, value));
+            .label_breaks
+            .is_some_and(|it| is(P::HYPHENS, it.value));
         // The host's paragraph opens the lines of a font.
         let room = style
             .text
@@ -710,6 +846,10 @@ impl CoreLayoutDriver {
             let meta = self.nodes.find_mut(&slot_key(id)).unwrap();
             meta.leaf_stale = false;
             self.sync_slot_inline_text(id)?;
+            // The text can change back in the turn. Then no layout follows to report its lines.
+            let kept = self.job.accepted_fragment(key);
+            let lines = kept.and_then(|it| self.job.arena().borrow(it).lines);
+            self.record_inline_lines(id, lines);
         } else {
             self.clear_inline_on_kind(id, key, kind, style);
             self.refresh_leaf(id, key);
@@ -721,10 +861,13 @@ impl CoreLayoutDriver {
         !self.is_tier2_text(kind, style) && Self::is_measured_leaf(kind)
     }
 
-    fn set_transformed_text(job: &mut LayoutJob, key: NodeKey, text: &str, transform: u8) {
-        let wanted = exact_core::style_ir::apply_text_transform(text, transform);
-        if job.tree().text(key) != wanted {
-            job.txn_set_text(key, wanted.into_owned());
+    fn set_shown_text(&mut self, key: NodeKey, style: &ComputedStyle, text: &str) {
+        let mut wanted = exact_core::style_ir::apply_text_transform(text, style.text_transform());
+        if let Some(by) = self.dividing(style) {
+            wanted = hyphens::divided_text(&wanted, by).into();
+        }
+        if self.job.tree().text(key) != wanted {
+            self.job.txn_set_text(key, wanted.into_owned());
         }
     }
 
@@ -743,7 +886,7 @@ impl CoreLayoutDriver {
             self.job.txn_set_text_style(key, own);
             self.job
                 .txn_set_paragraph_limit(key, core::num::NonZeroU32::new(style.typography().clamp));
-            Self::set_transformed_text(&mut self.job, key, text, style.text_transform());
+            self.set_shown_text(key, style, text);
         } else {
             self.job.txn_set_paragraph_limit(key, None);
             if !self.job.tree().text(key).is_empty() {
@@ -821,12 +964,7 @@ impl CoreLayoutDriver {
         let Some(runs) = self.text_runs.get(&id).filter(|r| !r.is_empty()) else {
             self.clear_inline_run_children(id);
             if kind == LayoutKind::Text {
-                Self::set_transformed_text(
-                    &mut self.job,
-                    key,
-                    fallback_text,
-                    style.text_transform(),
-                );
+                self.set_shown_text(key, style, fallback_text);
             } else if !self.job.tree().text(key).is_empty() {
                 self.job.txn_set_text(key, String::new());
             }
@@ -836,6 +974,9 @@ impl CoreLayoutDriver {
             self.job.txn_set_text(key, String::new());
         }
         let langs: Vec<_> = runs.iter().map(|run| self.language(run.language)).collect();
+        let divided = self.dividing(style);
+        let divided = divided.map(|(divide, _)| hyphens::divided_runs(runs, divide));
+        let mut divided = divided.map(Vec::into_iter);
         let inline = self.inline.as_mut().unwrap();
         let previous = inline.run_children.get(&id);
         if self.txn_active && previous.map_or(0, Vec::len) != runs.len() {
@@ -857,8 +998,10 @@ impl CoreLayoutDriver {
         for ((&child, run), lang) in children.iter().zip(runs.iter()).zip(langs) {
             self.job
                 .txn_set_text_style(child, run_text_style(&base_ts, run, lang));
-            if self.job.tree().text(child) != run.text {
-                self.job.txn_set_text(child, run.text.clone());
+            let divided = divided.as_mut().and_then(Iterator::next);
+            if self.job.tree().text(child) != divided.as_ref().unwrap_or(&run.text) {
+                let wanted = divided.unwrap_or_else(|| run.text.clone());
+                self.job.txn_set_text(child, wanted);
             }
         }
     }
@@ -962,7 +1105,9 @@ impl CoreLayoutDriver {
         let lang = self.language(meta.style.typography().language);
         let style = text_style(meta.kind, &meta.style, lang);
         let mut shaper = inline.shaper.borrow_mut();
-        let items = exact_text::items::Items::plain(&meta.text);
+        let divided = self.dividing(&meta.style);
+        let divided = divided.map(|by| hyphens::divided_text(&meta.text, by));
+        let items = exact_text::items::Items::plain(divided.as_deref().unwrap_or(&meta.text));
         let settings = exact_text::lines::Settings {
             width: max_w,
             direction,
@@ -989,7 +1134,7 @@ impl CoreLayoutDriver {
         let size = font_size(meta.kind, &meta.style).points();
         #[cfg(exact_text_fit)]
         let fitted = match inline.shows_every_text {
-            true => self.fitted(&inline.shaper, id, meta),
+            true => self.fitted(inline, id, meta),
             false => None,
         };
         #[cfg(exact_text_fit)]
@@ -1028,6 +1173,9 @@ impl CoreLayoutDriver {
             let transform = meta.style.text_transform();
             exact_core::style_ir::apply_text_transform(&meta.text, transform).into_owned()
         };
+        let divided = fitted.is_none() && self.dividing(&meta.style).is_some();
+        let laid = meta.key.filter(|_| divided).map(|key| self.laid(id, key));
+        let added = laid.map(|laid| hyphens::Added::between(laid, &source_text));
         let typo = meta.style.typography();
         // The host cuts a line in its middle, and needs the whole text for that.
         let middle = typo.overflow == 2;
@@ -1035,21 +1183,17 @@ impl CoreLayoutDriver {
             return None;
         }
         let clamp_limit = typo.clamp as usize;
-        let single_line_ellipsis = clamp_limit == 0
-            && typo.whitespace == 2
-            && meta.style.overflow[0] == 1
-            && typo.overflow != 0;
-        let (left, right) = match meta.interior.as_deref() {
-            Some(LayoutInterior::FieldInsets([_, right, _, left])) => (*left, *right),
-            _ => (0, 0),
-        };
+        let ([left, right], width) = line_box(meta);
         let insets = left.saturating_add(right);
-        let width = (meta.size.width.raw() - insets).max(0) as f32 / 64.;
+        let width = width as f32 / 64.;
         let env_rev = inline.env_revision;
         let shaper_rc = &inline.shaper;
         let encode = |records: &[LineRecord]| {
             let clamped_truncated = clamped(records, clamp_limit, || source_text.len());
-            let single_line_overflow = single_line_ellipsis
+            let units = (width * 64.) as i32;
+            let moved = moved_lines(&meta.style, records, source_text.len(), units);
+            let records = moved.as_deref().unwrap_or(records);
+            let single_line_overflow = cuts_one_line(&meta.style)
                 && width > 0.
                 && records.len() == 1
                 && records[0].used.raw() as f32 / 64. > width;
@@ -1091,9 +1235,14 @@ impl CoreLayoutDriver {
                 ellipsis.as_ref(),
             )
         };
-        Some(match fitted {
-            Some(records) => encode(records),
-            None => self.job.with_lines(lines_id?, encode),
+        Some(match (fitted, added) {
+            (Some(records), _) => encode(records),
+            (None, None) => self.job.with_lines(lines_id?, encode),
+            (None, Some(added)) => self.job.with_lines(lines_id?, |records| {
+                let mut records = records.to_vec();
+                added.take_out(&mut records);
+                encode(&records)
+            }),
         })
     }
 }

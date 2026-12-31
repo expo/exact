@@ -94,18 +94,50 @@ impl DesktopLifePusher {
     }
 }
 
+/// Identity of the desktop app opening compiled app code: its `app.id` and whether this is a
+/// development build (`dev`), separating dev data, secrets, and background schedules from
+/// installed apps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppIdentity {
+    pub id: String,
+    pub dev: bool,
+}
+
+impl AppIdentity {
+    pub fn new(id: impl Into<String>, dev: bool) -> Self {
+        Self { id: id.into(), dev }
+    }
+}
+
+/// Canonical per-app data folder using `exact_linux_api::app_dir`, shared by HTTP private files,
+/// transfer journals, secrets/TPM blobs, and `files::dirs()`.
+pub fn app_data_dir(identity: &AppIdentity) -> PathBuf {
+    #[cfg(all(windows, feature = "app-code-files"))]
+    if std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .is_none()
+    {
+        return exact_linux_api::app_dir(
+            &windows_files::known_local_app_data().join("Exact"),
+            &identity.id,
+            identity.dev,
+        );
+    }
+    exact_linux_api::desktop_app_dir(&identity.id, identity.dev)
+}
+
 /// Per-session desktop host configuration for Step 5d services.
 #[derive(Clone, Debug)]
 pub struct DesktopServiceConfig {
-    pub app_id: String,
-    pub dev: bool,
+    pub identity: AppIdentity,
     pub exe_path: Option<PathBuf>,
     pub assets_dir: Option<PathBuf>,
     pub life_pusher: DesktopLifePusher,
 }
 
 impl DesktopServiceConfig {
-    pub fn new(app_id: impl Into<String>, dev: bool) -> Self {
+    pub fn new(identity: AppIdentity) -> Self {
         let exe_path = std::env::current_exe().ok();
         let assets_dir = exe_path
             .as_ref()
@@ -113,12 +145,27 @@ impl DesktopServiceConfig {
             .map(|d| d.join("assets"))
             .filter(|d| d.is_dir());
         Self {
-            app_id: app_id.into(),
-            dev,
+            identity,
             exe_path,
             assets_dir,
             life_pusher: DesktopLifePusher::new(),
         }
+    }
+
+    pub fn with_exe(mut self, exe: PathBuf) -> Self {
+        self.exe_path = Some(exe);
+        self
+    }
+
+    pub fn with_assets(mut self, assets: PathBuf) -> Self {
+        self.assets_dir = Some(assets);
+        self
+    }
+}
+
+impl From<AppIdentity> for DesktopServiceConfig {
+    fn from(identity: AppIdentity) -> Self {
+        Self::new(identity)
     }
 }
 
@@ -138,12 +185,12 @@ pub fn prepare_desktop_services(
 ) -> Result<PreparedDesktopServices, String> {
     #[cfg(all(target_os = "linux", feature = "app-code-secrets"))]
     let granted_secrets = {
-        let folders = linux_files_data_dir(&config.app_id, config.dev);
+        let folders = app_data_dir(&config.identity);
         let store = Arc::new(linux_secrets::LinuxSecretServiceStore::new(
-            config.app_id.clone(),
+            config.identity.id.clone(),
         ));
         let keys = Arc::new(linux_tpm::LinuxTpmKeyStore::new(
-            config.app_id.clone(),
+            config.identity.id.clone(),
             folders.join("tpm2"),
         ));
         Arc::new(exact_service_secrets::native::GrantedSecrets::new(
@@ -155,13 +202,16 @@ pub fn prepare_desktop_services(
     };
     #[cfg(all(windows, feature = "app-code-secrets"))]
     let granted_secrets = {
-        let data_dir = windows_data_dir(&config.app_id, config.dev);
+        let data_dir = app_data_dir(&config.identity);
         let store = Arc::new(windows_secrets::WindowsSecretStore::new(
-            config.app_id.clone(),
+            config.identity.id.clone(),
+            config.identity.dev,
             data_dir.join("dpapi-secrets"),
         ));
-        let keys = Arc::new(windows_secrets::WindowsTpmKeyStore::new(
-            config.app_id.clone(),
+        let keys = Arc::new(windows_secrets::WindowsTpmKeyStore::new_in_dir(
+            config.identity.id.clone(),
+            config.identity.dev,
+            data_dir.join("tpm2"),
         ));
         Arc::new(exact_service_secrets::native::GrantedSecrets::new(
             grants,
@@ -198,14 +248,14 @@ impl PreparedDesktopServices {
         #[cfg(all(target_os = "linux", feature = "app-code-life"))]
         {
             bundle = bundle.with_life(linux_life::LinuxLifeBackend::new(
-                self.config.app_id.clone(),
+                self.config.identity.id.clone(),
                 replies.clone(),
             ));
         }
         #[cfg(all(windows, feature = "app-code-life"))]
         {
             bundle = bundle.with_life(windows_life::WindowsLifeBackend::new(
-                self.config.app_id.clone(),
+                self.config.identity.id.clone(),
                 replies.clone(),
             ));
         }
@@ -220,15 +270,15 @@ impl PreparedDesktopServices {
         #[cfg(all(target_os = "linux", feature = "app-code-files"))]
         {
             let folders = linux_files::xdg_app_folders(
-                &self.config.app_id,
-                self.config.dev,
+                &self.config.identity.id,
+                self.config.identity.dev,
                 self.config.assets_dir.clone(),
             );
             let assets = Arc::new(exact_service_files::DirAssetBackend::new(
                 folders.assets.clone(),
             ));
             let picker = Arc::new(linux_files::LinuxPortalPicker::new(
-                self.config.app_id.clone(),
+                self.config.identity.id.clone(),
                 folders.data.clone(),
             ));
             bundle = bundle.with_files(exact_library_session::services::NativeFileBackend::new(
@@ -241,8 +291,8 @@ impl PreparedDesktopServices {
         #[cfg(all(windows, feature = "app-code-files"))]
         {
             let folders = windows_files::windows_app_folders(
-                &self.config.app_id,
-                self.config.dev,
+                &self.config.identity.id,
+                self.config.identity.dev,
                 self.config.assets_dir.clone(),
             );
             let assets = Arc::new(exact_service_files::DirAssetBackend::new(
@@ -261,7 +311,7 @@ impl PreparedDesktopServices {
         {
             bundle = bundle.with_background(linux_background::LinuxSystemdBackgroundBackend::new(
                 &self.grants,
-                self.config.app_id.clone(),
+                self.config.identity.id.clone(),
                 self.config.exe_path.clone(),
             ));
         }
@@ -269,7 +319,7 @@ impl PreparedDesktopServices {
         {
             bundle = bundle.with_background(windows_background::WindowsTaskSchedulerBackend::new(
                 &self.grants,
-                self.config.app_id.clone(),
+                self.config.identity.id.clone(),
                 self.config.exe_path.clone(),
             ));
         }
@@ -277,32 +327,6 @@ impl PreparedDesktopServices {
         let _ = &self.grants;
         bundle
     }
-}
-
-#[cfg(all(target_os = "linux", feature = "app-code-secrets"))]
-fn linux_files_data_dir(app_id: &str, dev: bool) -> PathBuf {
-    let space = if dev { "dev" } else { "apps" };
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute())
-                .map(|h| h.join(".local").join("share"))
-        })
-        .unwrap_or_else(std::env::temp_dir);
-    base.join("exact").join(space).join(app_id)
-}
-
-#[cfg(all(windows, feature = "app-code-secrets"))]
-fn windows_data_dir(app_id: &str, dev: bool) -> PathBuf {
-    let space = if dev { "dev" } else { "apps" };
-    let base = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(std::env::temp_dir);
-    base.join("Exact").join(space).join(app_id)
 }
 
 /// Removes all persisted background schedules (systemd user units on Linux, scheduled tasks on

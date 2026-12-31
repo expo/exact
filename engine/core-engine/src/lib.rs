@@ -32,6 +32,8 @@ mod covered;
 mod data;
 #[cfg(all(exact_native, any(exact_page_keyframes, not(target_os = "android"))))]
 mod page_motion;
+#[cfg(exact_visible_visits)]
+mod presented;
 #[cfg(any(
     not(exact_core_product),
     exact_mac_key_groups,
@@ -250,7 +252,7 @@ pub use submit::{ends_held_state, ExternalHrefOutcome, GONE};
 #[cfg(not(exact_core_no_std))]
 mod terminal_companion;
 #[cfg(not(exact_core_no_std))]
-pub use carried::WidgetFacts;
+pub use carried::{spin_to, SpinFacts, WidgetFacts};
 #[cfg(not(exact_core_no_std))]
 pub mod terminal_height;
 #[cfg(not(exact_core_no_std))]
@@ -425,6 +427,8 @@ pub struct CoreEngine<
     tests: TestState,
 }
 
+#[cfg(exact_world_models)]
+pub use data::ModelSend;
 pub use data::SurfaceMessage;
 
 /// Opt-in virtualized list row-pair matcher callback (`LLP 1251.000`, P9).

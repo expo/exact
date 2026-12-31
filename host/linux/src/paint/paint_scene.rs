@@ -564,6 +564,8 @@ pub(super) fn draw_exit<const HARDWARE: bool>(
     };
     let mut scratch = Painted::empty(Frame::new(0, 0, 0));
     swap_output(&mut scratch);
+    #[cfg(feature = "drawn-elsewhere")]
+    native.leaves(Some(l));
     node::<HARDWARE>(
         &old,
         &mut scratch,
@@ -578,6 +580,8 @@ pub(super) fn draw_exit<const HARDWARE: bool>(
         &[],
         None,
     );
+    #[cfg(feature = "drawn-elsewhere")]
+    native.leaves(None);
     swap_output(&mut scratch);
 }
 

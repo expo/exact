@@ -3,7 +3,7 @@
 # Edit this table, never the files generated from it:
 #   - app-library/abi/src/constants.rs
 #   - app-library/abi/include/exact_library.h (generated block)
-#   - app-library/web/carrier.mjs (generated block)
+#   - app-library/web/abi.mjs
 #   - app-library/kotlin/src/common/Abi.kt
 #   - app-library/CAPABILITIES.md
 #   - exact-library-build Host, Language refusals, and capability checks ($OUT_DIR/capabilities.rs)
@@ -136,6 +136,30 @@ name = "BG_RESULT"
 c_name = "EXACT_BG_RESULT"
 value = 27
 doc = "request, ok, value, error code, error message"
+
+[[abi.event]]
+name = "PACKAGE_RESULT"
+c_name = "EXACT_PACKAGE_RESULT"
+value = 60
+doc = "request, ok, value, view places, error code, error message"
+
+[[abi.event]]
+name = "PACKAGE_EVENT"
+c_name = "EXACT_PACKAGE_EVENT"
+value = 61
+doc = "sub id, kind (EXACT_PKG_EVENT_*), payload value, view places, error code, error message"
+
+[[abi.event]]
+name = "PLATFORM_MAIN_RESULT"
+c_name = "EXACT_PLATFORM_MAIN_RESULT"
+value = 62
+doc = "request, ok, error code, error message"
+
+[[abi.event]]
+name = "STREAM_DEMAND"
+c_name = "EXACT_STREAM_DEMAND"
+value = 63
+doc = "call, credits granted for an every-value stream"
 
 [[abi.event]]
 name = "HTTP_HEAD"
@@ -310,6 +334,66 @@ name = "BG"
 c_name = "EXACT_BG"
 value = 27
 doc = "call (or EXACT_SESSION), request, action (EXACT_BG_*), task id, extra value"
+
+[[abi.work]]
+name = "PACKAGE_CALL"
+c_name = "EXACT_PACKAGE_CALL"
+value = 60
+doc = "call (or EXACT_SESSION), request, package, operation, args value, view places"
+
+[[abi.work]]
+name = "PACKAGE_SUBSCRIBE"
+c_name = "EXACT_PACKAGE_SUBSCRIBE"
+value = 61
+doc = "call (or EXACT_SESSION), sub id, package, event or stream name, args value, view places"
+
+[[abi.work]]
+name = "PACKAGE_UNSUBSCRIBE"
+c_name = "EXACT_PACKAGE_UNSUBSCRIBE"
+value = 62
+doc = "sub id to cancel"
+
+[[abi.work]]
+name = "PLATFORM_MAIN"
+c_name = "EXACT_PLATFORM_MAIN"
+value = 63
+doc = "call (or EXACT_SESSION), request, closure view place"
+
+[[abi.work]]
+name = "STREAM_OPEN"
+c_name = "EXACT_STREAM_OPEN"
+value = 64
+doc = "call, kind (EXACT_STREAM_*), capacity"
+
+[[abi.work]]
+name = "STREAM_EMIT"
+c_name = "EXACT_STREAM_EMIT"
+value = 65
+doc = "call, value"
+
+[[abi.work]]
+name = "STREAM_EMIT_VIEW"
+c_name = "EXACT_STREAM_EMIT_VIEW"
+value = 66
+doc = "call, view place, is_bytes"
+
+[[abi.work]]
+name = "STREAM_EMIT_HANDLE"
+c_name = "EXACT_STREAM_EMIT_HANDLE"
+value = 67
+doc = "call, kept handle, is_bytes"
+
+[[abi.work]]
+name = "STREAM_END"
+c_name = "EXACT_STREAM_END"
+value = 68
+doc = "call"
+
+[[abi.work]]
+name = "REFRESH"
+c_name = "EXACT_REFRESH"
+value = 69
+doc = "list of resource source names (empty refreshes all sources owned by this library)"
 
 [[abi.work]]
 name = "HTTP_OPEN"
@@ -707,6 +791,99 @@ value = 4
 doc = "cancel and unregister a scheduled background task"
 
 [[abi.sub_enum]]
+rust_mod = "pkg_event"
+js_prefix = "PKG_EVENT"
+kt_prefix = "PKG_EVENT"
+
+[[abi.sub_enum.item]]
+name = "ITEM"
+c_name = "EXACT_PKG_EVENT_ITEM"
+value = 1
+doc = "one package event or stream item arrived"
+
+[[abi.sub_enum.item]]
+name = "END"
+c_name = "EXACT_PKG_EVENT_END"
+value = 2
+doc = "package event or stream ended cleanly"
+
+[[abi.sub_enum.item]]
+name = "ERROR"
+c_name = "EXACT_PKG_EVENT_ERROR"
+value = 3
+doc = "package event or stream ended with an error"
+
+[[abi.sub_enum]]
+rust_mod = "platform_kind"
+js_prefix = "PLATFORM"
+kt_prefix = "PLATFORM"
+
+[[abi.sub_enum.item]]
+name = "HOSTLESS"
+c_name = "EXACT_PLATFORM_HOSTLESS"
+value = 0
+doc = "hostless exact test session"
+
+[[abi.sub_enum.item]]
+name = "IOS"
+c_name = "EXACT_PLATFORM_IOS"
+value = 1
+doc = "iOS UIKit host"
+
+[[abi.sub_enum.item]]
+name = "MACOS"
+c_name = "EXACT_PLATFORM_MACOS"
+value = 2
+doc = "macOS AppKit host"
+
+[[abi.sub_enum.item]]
+name = "ANDROID"
+c_name = "EXACT_PLATFORM_ANDROID"
+value = 3
+doc = "Android Activity or Application host"
+
+[[abi.sub_enum.item]]
+name = "WINDOWS"
+c_name = "EXACT_PLATFORM_WINDOWS"
+value = 4
+doc = "Windows Win32 host"
+
+[[abi.sub_enum.item]]
+name = "LINUX"
+c_name = "EXACT_PLATFORM_LINUX"
+value = 5
+doc = "Linux GTK4 host"
+
+[[abi.sub_enum.item]]
+name = "WEB"
+c_name = "EXACT_PLATFORM_WEB"
+value = 6
+doc = "Web browser host"
+
+[[abi.sub_enum.item]]
+name = "WATCHOS"
+c_name = "EXACT_PLATFORM_WATCHOS"
+value = 7
+doc = "watchOS host"
+
+[[abi.sub_enum]]
+rust_mod = "stream_kind"
+js_prefix = "STREAM"
+kt_prefix = "STREAM"
+
+[[abi.sub_enum.item]]
+name = "LATEST"
+c_name = "EXACT_STREAM_LATEST"
+value = 1
+doc = "latest-value stream coalesced to display frames without backpressure"
+
+[[abi.sub_enum.item]]
+name = "EVERY"
+c_name = "EXACT_STREAM_EVERY"
+value = 2
+doc = "every-value lossless stream with explicit consumer demand"
+
+[[abi.sub_enum]]
 rust_mod = "http_body_kind"
 js_prefix = "HTTP_BODY"
 kt_prefix = "HTTP_BODY"
@@ -1080,6 +1257,12 @@ id = "web_background"
 capability = "background"
 host = "web"
 sentence = "A web page cannot wake an app in the background after the tab closes."
+
+[[host_refusal]]
+id = "web_platform"
+capability = "platform"
+host = "web"
+sentence = "A web page has no native window, activity, or view controller handles; use browser APIs or device packages instead."
 
 [[host_refusal]]
 id = "web_background_transfer"
@@ -3729,5 +3912,413 @@ ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
 web = { status = "gap", date = "2026-12-30", reason = "Kotlin lane adds native build-time evaluation for app.kt on render=build web pages." }
+linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+
+[[capability]]
+id = "packages"
+name = "Device packages and package events"
+summary = "Call every shipped device package operation and receive package events, several at once, through generated typed bindings."
+grant = "package grants declared in app.json"
+suite = true
+
+[[capability.limit]]
+name = "Browser user activation on the web"
+reason = "Each package operation runs through the same host provider, permission checks, and target refusals as app.ts; native hosts run activation-declared operations whenever compiled code calls them, while the web requires browser transient user activation inside a press-started action."
+
+[capability.cells.ts]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/tests/ibex_carrier.rs::mac_worker_wakes_the_owner_and_delivers_a_typed_reply"] }
+ios = { status = "works", tests = ["apple/tests/ibex_carrier.rs::ibex_carrier_pumps_session_app_calls_end_to_end"] }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; use app.rs, app.c or app.swift." }
+android = { status = "works", tests = ["android/hybrid/tests/ibex_carrier.rs::session_drives_precompiled_ibex_calls_on_boot_and_events_end_to_end"] }
+web = { status = "works" }
+linux = { status = "works", tests = ["host/linux/tests/desktop/script_requests.rs::seeded_only_an_app_that_sends_gets_the_presenter_with_a_client"] }
+windows = { status = "works", tests = ["host/windows/app/tests/http.rs::seeded_a_sent_function_puts_bytes_and_reads_the_status_and_headers"] }
+
+[capability.cells.rust]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
+ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
+watchos = { status = "gap", date = "2026-12-31", reason = "watchOS device package dispatch for compiled app code is not wired yet." }
+android = { status = "works", tests = ["android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
+web = { status = "works" }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_step5c_app_rs_and_app_c"] }
+
+[capability.cells.c]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
+ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
+watchos = { status = "gap", date = "2026-12-31", reason = "watchOS device package dispatch for compiled app code is not wired yet." }
+android = { status = "works", tests = ["android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
+web = { status = "works" }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_step5c_app_rs_and_app_c"] }
+
+[capability.cells.cpp]
+hostless = { status = "gap", date = "2026-12-31", reason = "C++ device package bindings are owned by the C++ language lane." }
+macos = { status = "gap", date = "2026-12-31", reason = "C++ device package bindings are owned by the C++ language lane." }
+ios = { status = "gap", date = "2026-12-31", reason = "C++ device package bindings are owned by the C++ language lane." }
+watchos = { status = "gap", date = "2026-12-31", reason = "C++ device package bindings are owned by the C++ language lane." }
+android = { status = "gap", date = "2026-12-31", reason = "C++ device package bindings are owned by the C++ language lane." }
+web = { status = "gap", date = "2026-12-31", reason = "C++ device package bindings are owned by the C++ language lane." }
+linux = { status = "gap", date = "2026-12-31", reason = "C++ device package bindings are owned by the C++ language lane." }
+windows = { status = "gap", date = "2026-12-31", reason = "C++ device package bindings are owned by the C++ language lane." }
+
+[capability.cells.zig]
+hostless = { status = "gap", date = "2026-12-31", reason = "Zig device package bindings are owned by the Zig language lane." }
+macos = { status = "gap", date = "2026-12-31", reason = "Zig device package bindings are owned by the Zig language lane." }
+ios = { status = "gap", date = "2026-12-31", reason = "Zig device package bindings are owned by the Zig language lane." }
+watchos = { status = "gap", date = "2026-12-31", reason = "Zig device package bindings are owned by the Zig language lane." }
+android = { status = "gap", date = "2026-12-31", reason = "Zig device package bindings are owned by the Zig language lane." }
+web = { status = "gap", date = "2026-12-31", reason = "Zig device package bindings are owned by the Zig language lane." }
+linux = { status = "gap", date = "2026-12-31", reason = "Zig device package bindings are owned by the Zig language lane." }
+windows = { status = "gap", date = "2026-12-31", reason = "Zig device package bindings are owned by the Zig language lane." }
+
+[capability.cells.laser]
+hostless = { status = "gap", date = "2026-12-31", reason = "Laser S device package bindings are owned by the Laser S language lane." }
+macos = { status = "gap", date = "2026-12-31", reason = "Laser S device package bindings are owned by the Laser S language lane." }
+ios = { status = "gap", date = "2026-12-31", reason = "Laser S device package bindings are owned by the Laser S language lane." }
+watchos = { status = "gap", date = "2026-12-31", reason = "Laser S device package bindings are owned by the Laser S language lane." }
+android = { status = "gap", date = "2026-12-31", reason = "Laser S device package bindings are owned by the Laser S language lane." }
+web = { status = "gap", date = "2026-12-31", reason = "Laser S device package bindings are owned by the Laser S language lane." }
+linux = { status = "gap", date = "2026-12-31", reason = "Laser S device package bindings are owned by the Laser S language lane." }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "gap", date = "2026-12-31", reason = "Blood device package bindings are owned by the Blood language lane." }
+macos = { status = "gap", date = "2026-12-31", reason = "Blood device package bindings are owned by the Blood language lane." }
+ios = { status = "gap", date = "2026-12-31", reason = "Blood device package bindings are owned by the Blood language lane." }
+watchos = { status = "gap", date = "2026-12-31", reason = "Blood device package bindings are owned by the Blood language lane." }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "gap", date = "2026-12-31", reason = "Blood device package bindings are owned by the Blood language lane." }
+linux = { status = "gap", date = "2026-12-31", reason = "Blood device package bindings are owned by the Blood language lane." }
+windows = { status = "gap", date = "2026-12-31", reason = "Blood device package bindings are owned by the Blood language lane." }
+
+[capability.cells.swift]
+hostless = { status = "gap", date = "2026-12-31", reason = "Swift device package bindings are owned by the Swift language lane." }
+macos = { status = "gap", date = "2026-12-31", reason = "Swift device package bindings are owned by the Swift language lane." }
+ios = { status = "gap", date = "2026-12-31", reason = "Swift device package bindings are owned by the Swift language lane." }
+watchos = { status = "gap", date = "2026-12-31", reason = "Swift device package bindings are owned by the Swift language lane." }
+android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
+linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+
+[capability.cells.kotlin]
+hostless = { status = "gap", date = "2026-12-31", reason = "Kotlin device package bindings are owned by the Kotlin language lane." }
+macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
+ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
+android = { status = "gap", date = "2026-12-31", reason = "Kotlin device package bindings are owned by the Kotlin language lane." }
+web = { status = "gap", date = "2026-12-31", reason = "Kotlin device package bindings are owned by the Kotlin language lane." }
+linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+
+[[capability]]
+id = "platform"
+name = "Platform handles on the main thread"
+summary = "Run a closure on the host main thread with borrowed OS handles (Activity/Application/JavaVM on Android, UIWindowScene/UIWindow/UIViewController on iOS, NSWindow on macOS, HWND on Windows, GtkWindow on Linux)."
+grant = "none"
+suite = true
+
+[[capability.limit]]
+name = "Closure-scoped lifetime"
+reason = "Handles are borrowed strictly for the duration of the main-thread closure (enforced by Rust lifetimes and Swift ~Copyable, and documented for C) so a closed screen or destroyed Activity cannot dangle."
+
+[[capability.limit]]
+name = "Native hosts only"
+reason = "Web pages have no native UI handles and refuse exact_app::platform::main_thread at runtime with E_UNSUPPORTED."
+
+[capability.cells.ts]
+hostless = { status = "refused", sentence = "TypeScript runs in a sandbox without raw native UI handles; use a device package or compiled code." }
+macos = { status = "refused", sentence = "TypeScript runs in a sandbox without raw native UI handles; use a device package or compiled code." }
+ios = { status = "refused", sentence = "TypeScript runs in a sandbox without raw native UI handles; use a device package or compiled code." }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; use app.rs, app.c or app.swift." }
+android = { status = "refused", sentence = "TypeScript runs in a sandbox without raw native UI handles; use a device package or compiled code." }
+web = { status = "refused", sentence = "A web page has no native window, activity, or view controller handles; use browser APIs or device packages instead." }
+linux = { status = "refused", sentence = "TypeScript runs in a sandbox without raw native UI handles; use a device package or compiled code." }
+windows = { status = "refused", sentence = "TypeScript runs in a sandbox without raw native UI handles; use a device package or compiled code." }
+
+[capability.cells.rust]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh", "apple/tool/tests/library_services.rs::library_services_swift_teardown_cancellation_and_zero_deadlock"] }
+ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh", "apple/tool/tests/library_services.rs::library_services_swift_teardown_cancellation_and_zero_deadlock"] }
+watchos = { status = "gap", date = "2026-12-31", reason = "watchOS platform handles for compiled app code are not wired yet." }
+android = { status = "works", tests = ["android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh", "android/hybrid/tests/jvm/library_services.rs::library_services_kotlin_teardown_cancellation_and_rotation"] }
+web = { status = "refused", sentence = "A web page has no native window, activity, or view controller handles; use browser APIs or device packages instead." }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_step5c_app_rs_and_app_c", "host/windows/tests/app_code.rs::windows_platform_handles_windows_rs_compiles_with_cargo_toml"] }
+
+[capability.cells.c]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh", "apple/tool/tests/library_services.rs::library_services_swift_teardown_cancellation_and_zero_deadlock"] }
+ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh", "apple/tool/tests/library_services.rs::library_services_swift_teardown_cancellation_and_zero_deadlock"] }
+watchos = { status = "gap", date = "2026-12-31", reason = "watchOS platform handles for compiled app code are not wired yet." }
+android = { status = "works", tests = ["android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh", "android/hybrid/tests/jvm/library_services.rs::library_services_kotlin_teardown_cancellation_and_rotation"] }
+web = { status = "refused", sentence = "A web page has no native window, activity, or view controller handles; use browser APIs or device packages instead." }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_step5c_app_rs_and_app_c"] }
+
+[capability.cells.cpp]
+hostless = { status = "gap", date = "2026-12-31", reason = "C++ platform handle wrapper is owned by the C++ language lane." }
+macos = { status = "gap", date = "2026-12-31", reason = "C++ platform handle wrapper is owned by the C++ language lane." }
+ios = { status = "gap", date = "2026-12-31", reason = "C++ platform handle wrapper is owned by the C++ language lane." }
+watchos = { status = "gap", date = "2026-12-31", reason = "C++ platform handle wrapper is owned by the C++ language lane." }
+android = { status = "gap", date = "2026-12-31", reason = "C++ platform handle wrapper is owned by the C++ language lane." }
+web = { status = "refused", sentence = "A web page has no native window, activity, or view controller handles; use browser APIs or device packages instead." }
+linux = { status = "gap", date = "2026-12-31", reason = "C++ platform handle wrapper is owned by the C++ language lane." }
+windows = { status = "gap", date = "2026-12-31", reason = "C++ platform handle wrapper is owned by the C++ language lane." }
+
+[capability.cells.zig]
+hostless = { status = "gap", date = "2026-12-31", reason = "Zig platform handle wrapper is owned by the Zig language lane." }
+macos = { status = "gap", date = "2026-12-31", reason = "Zig platform handle wrapper is owned by the Zig language lane." }
+ios = { status = "gap", date = "2026-12-31", reason = "Zig platform handle wrapper is owned by the Zig language lane." }
+watchos = { status = "gap", date = "2026-12-31", reason = "Zig platform handle wrapper is owned by the Zig language lane." }
+android = { status = "gap", date = "2026-12-31", reason = "Zig platform handle wrapper is owned by the Zig language lane." }
+web = { status = "refused", sentence = "A web page has no native window, activity, or view controller handles; use browser APIs or device packages instead." }
+linux = { status = "gap", date = "2026-12-31", reason = "Zig platform handle wrapper is owned by the Zig language lane." }
+windows = { status = "gap", date = "2026-12-31", reason = "Zig platform handle wrapper is owned by the Zig language lane." }
+
+[capability.cells.laser]
+hostless = { status = "gap", date = "2026-12-31", reason = "Laser S platform handle wrapper is owned by the Laser S language lane." }
+macos = { status = "gap", date = "2026-12-31", reason = "Laser S platform handle wrapper is owned by the Laser S language lane." }
+ios = { status = "gap", date = "2026-12-31", reason = "Laser S platform handle wrapper is owned by the Laser S language lane." }
+watchos = { status = "gap", date = "2026-12-31", reason = "Laser S platform handle wrapper is owned by the Laser S language lane." }
+android = { status = "gap", date = "2026-12-31", reason = "Laser S platform handle wrapper is owned by the Laser S language lane." }
+web = { status = "refused", sentence = "A web page has no native window, activity, or view controller handles; use browser APIs or device packages instead." }
+linux = { status = "gap", date = "2026-12-31", reason = "Laser S platform handle wrapper is owned by the Laser S language lane." }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "gap", date = "2026-12-31", reason = "Blood platform handle wrapper is owned by the Blood language lane." }
+macos = { status = "gap", date = "2026-12-31", reason = "Blood platform handle wrapper is owned by the Blood language lane." }
+ios = { status = "gap", date = "2026-12-31", reason = "Blood platform handle wrapper is owned by the Blood language lane." }
+watchos = { status = "gap", date = "2026-12-31", reason = "Blood platform handle wrapper is owned by the Blood language lane." }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "refused", sentence = "A web page has no native window, activity, or view controller handles; use browser APIs or device packages instead." }
+linux = { status = "gap", date = "2026-12-31", reason = "Blood platform handle wrapper is owned by the Blood language lane." }
+windows = { status = "gap", date = "2026-12-31", reason = "Blood platform handle wrapper is owned by the Blood language lane." }
+
+[capability.cells.swift]
+hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_platform_main_thread_borrows_host_handles_on_main_thread"] }
+macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_platform_main_thread_borrows_host_handles_on_main_thread"] }
+ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::swift_platform_main_thread_borrows_host_handles_on_main_thread"] }
+watchos = { status = "gap", date = "2026-12-31", reason = "watchOS platform handles for compiled app code are not wired yet." }
+android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
+linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+
+[capability.cells.kotlin]
+hostless = { status = "works" }
+macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
+ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
+android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::kotlin_platform_main_thread_borrows_android_handles_on_main_thread"] }
+web = { status = "refused", sentence = "A web page has no native window, activity, or view controller handles; use browser APIs or device packages instead." }
+linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+
+[[capability]]
+id = "streams"
+name = "Streams to a screen"
+summary = "Answer a Contract resource as a latest-value or every-value stream from any thread, delivering tables without copying and bytes by borrowed handle into base64 string resources."
+grant = "none"
+suite = true
+
+[[capability.limit]]
+name = "Frame coalescing and backpressure"
+reason = "Latest-value streams overwrite pending values without holding the producer back and commit on each host's display frame source while visible (with a coalesced fallback when hidden or windowless); every-value streams deliver immediately and hold the producer back at the bounded credit window until the screen drains each value."
+
+[capability.cells.ts]
+hostless = { status = "gap", date = "2026-12-31", reason = "Ordinary app.ts without dataActor answers one-shot resources rather than Stream<T> pushes." }
+macos = { status = "gap", date = "2026-12-31", reason = "Ordinary app.ts without dataActor answers one-shot resources rather than Stream<T> pushes." }
+ios = { status = "gap", date = "2026-12-31", reason = "Ordinary app.ts without dataActor answers one-shot resources rather than Stream<T> pushes." }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; use app.rs, app.c or app.swift." }
+android = { status = "gap", date = "2026-12-31", reason = "Ordinary app.ts without dataActor answers one-shot resources rather than Stream<T> pushes." }
+web = { status = "gap", date = "2026-12-31", reason = "Ordinary app.ts without dataActor answers one-shot resources rather than Stream<T> pushes." }
+linux = { status = "gap", date = "2026-12-31", reason = "Ordinary app.ts without dataActor answers one-shot resources rather than Stream<T> pushes." }
+windows = { status = "gap", date = "2026-12-31", reason = "Ordinary app.ts without dataActor answers one-shot resources rather than Stream<T> pushes." }
+
+[capability.cells.rust]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
+ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
+watchos = { status = "gap", date = "2026-12-31", reason = "watchOS compiled streams are not wired yet." }
+android = { status = "works", tests = ["android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
+web = { status = "works" }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_step5c_app_rs_and_app_c"] }
+
+[capability.cells.c]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
+ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
+watchos = { status = "gap", date = "2026-12-31", reason = "watchOS compiled streams are not wired yet." }
+android = { status = "works", tests = ["android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
+web = { status = "works" }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_step5c_app_rs_and_app_c"] }
+
+[capability.cells.cpp]
+hostless = { status = "gap", date = "2026-12-31", reason = "C++ streams SDK is owned by the C++ language lane." }
+macos = { status = "gap", date = "2026-12-31", reason = "C++ streams SDK is owned by the C++ language lane." }
+ios = { status = "gap", date = "2026-12-31", reason = "C++ streams SDK is owned by the C++ language lane." }
+watchos = { status = "gap", date = "2026-12-31", reason = "C++ streams SDK is owned by the C++ language lane." }
+android = { status = "gap", date = "2026-12-31", reason = "C++ streams SDK is owned by the C++ language lane." }
+web = { status = "gap", date = "2026-12-31", reason = "C++ streams SDK is owned by the C++ language lane." }
+linux = { status = "gap", date = "2026-12-31", reason = "C++ streams SDK is owned by the C++ language lane." }
+windows = { status = "gap", date = "2026-12-31", reason = "C++ streams SDK is owned by the C++ language lane." }
+
+[capability.cells.zig]
+hostless = { status = "gap", date = "2026-12-31", reason = "Zig streams SDK is owned by the Zig language lane." }
+macos = { status = "gap", date = "2026-12-31", reason = "Zig streams SDK is owned by the Zig language lane." }
+ios = { status = "gap", date = "2026-12-31", reason = "Zig streams SDK is owned by the Zig language lane." }
+watchos = { status = "gap", date = "2026-12-31", reason = "Zig streams SDK is owned by the Zig language lane." }
+android = { status = "gap", date = "2026-12-31", reason = "Zig streams SDK is owned by the Zig language lane." }
+web = { status = "gap", date = "2026-12-31", reason = "Zig streams SDK is owned by the Zig language lane." }
+linux = { status = "gap", date = "2026-12-31", reason = "Zig streams SDK is owned by the Zig language lane." }
+windows = { status = "gap", date = "2026-12-31", reason = "Zig streams SDK is owned by the Zig language lane." }
+
+[capability.cells.laser]
+hostless = { status = "gap", date = "2026-12-31", reason = "Laser S streams SDK is owned by the Laser S language lane." }
+macos = { status = "gap", date = "2026-12-31", reason = "Laser S streams SDK is owned by the Laser S language lane." }
+ios = { status = "gap", date = "2026-12-31", reason = "Laser S streams SDK is owned by the Laser S language lane." }
+watchos = { status = "gap", date = "2026-12-31", reason = "Laser S streams SDK is owned by the Laser S language lane." }
+android = { status = "gap", date = "2026-12-31", reason = "Laser S streams SDK is owned by the Laser S language lane." }
+web = { status = "gap", date = "2026-12-31", reason = "Laser S streams SDK is owned by the Laser S language lane." }
+linux = { status = "gap", date = "2026-12-31", reason = "Laser S streams SDK is owned by the Laser S language lane." }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "gap", date = "2026-12-31", reason = "Blood streams SDK is owned by the Blood language lane." }
+macos = { status = "gap", date = "2026-12-31", reason = "Blood streams SDK is owned by the Blood language lane." }
+ios = { status = "gap", date = "2026-12-31", reason = "Blood streams SDK is owned by the Blood language lane." }
+watchos = { status = "gap", date = "2026-12-31", reason = "Blood streams SDK is owned by the Blood language lane." }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "gap", date = "2026-12-31", reason = "Blood streams SDK is owned by the Blood language lane." }
+linux = { status = "gap", date = "2026-12-31", reason = "Blood streams SDK is owned by the Blood language lane." }
+windows = { status = "gap", date = "2026-12-31", reason = "Blood streams SDK is owned by the Blood language lane." }
+
+[capability.cells.swift]
+hostless = { status = "gap", date = "2026-12-31", reason = "Swift streams SDK is owned by the Swift language lane." }
+macos = { status = "gap", date = "2026-12-31", reason = "Swift streams SDK is owned by the Swift language lane." }
+ios = { status = "gap", date = "2026-12-31", reason = "Swift streams SDK is owned by the Swift language lane." }
+watchos = { status = "gap", date = "2026-12-31", reason = "Swift streams SDK is owned by the Swift language lane." }
+android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
+linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+
+[capability.cells.kotlin]
+hostless = { status = "gap", date = "2026-12-31", reason = "Kotlin streams SDK is owned by the Kotlin language lane." }
+macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
+ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
+android = { status = "gap", date = "2026-12-31", reason = "Kotlin streams SDK is owned by the Kotlin language lane." }
+web = { status = "gap", date = "2026-12-31", reason = "Kotlin streams SDK is owned by the Kotlin language lane." }
+linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+
+[[capability]]
+id = "refresh"
+name = "Wake and refresh owned resources"
+summary = "Request the host to re-run one or all Contract resources owned by the library, from any thread, on every host and the web."
+grant = "none"
+suite = true
+
+[[capability.limit]]
+name = "Owned sources only"
+reason = "A library can refresh only resources whose source it exports, preventing cross-library interference."
+
+[capability.cells.ts]
+hostless = { status = "gap", date = "2026-12-31", reason = "app.ts relies on Contract mutation refreshes rather than an imperative refresh() push." }
+macos = { status = "gap", date = "2026-12-31", reason = "app.ts relies on Contract mutation refreshes rather than an imperative refresh() push." }
+ios = { status = "gap", date = "2026-12-31", reason = "app.ts relies on Contract mutation refreshes rather than an imperative refresh() push." }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; use app.rs, app.c or app.swift." }
+android = { status = "gap", date = "2026-12-31", reason = "app.ts relies on Contract mutation refreshes rather than an imperative refresh() push." }
+web = { status = "gap", date = "2026-12-31", reason = "app.ts relies on Contract mutation refreshes rather than an imperative refresh() push." }
+linux = { status = "gap", date = "2026-12-31", reason = "app.ts relies on Contract mutation refreshes rather than an imperative refresh() push." }
+windows = { status = "gap", date = "2026-12-31", reason = "app.ts relies on Contract mutation refreshes rather than an imperative refresh() push." }
+
+[capability.cells.rust]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
+ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
+watchos = { status = "gap", date = "2026-12-31", reason = "watchOS resource refresh for compiled app code is not wired yet." }
+android = { status = "works", tests = ["android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
+web = { status = "works" }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_step5c_app_rs_and_app_c"] }
+
+[capability.cells.c]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
+ios = { status = "works", tests = ["apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
+watchos = { status = "gap", date = "2026-12-31", reason = "watchOS resource refresh for compiled app code is not wired yet." }
+android = { status = "works", tests = ["android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
+web = { status = "works" }
+linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_step5c_app_rs_and_app_c"] }
+windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_step5c_app_rs_and_app_c"] }
+
+[capability.cells.cpp]
+hostless = { status = "gap", date = "2026-12-31", reason = "C++ refresh SDK is owned by the C++ language lane." }
+macos = { status = "gap", date = "2026-12-31", reason = "C++ refresh SDK is owned by the C++ language lane." }
+ios = { status = "gap", date = "2026-12-31", reason = "C++ refresh SDK is owned by the C++ language lane." }
+watchos = { status = "gap", date = "2026-12-31", reason = "C++ refresh SDK is owned by the C++ language lane." }
+android = { status = "gap", date = "2026-12-31", reason = "C++ refresh SDK is owned by the C++ language lane." }
+web = { status = "gap", date = "2026-12-31", reason = "C++ refresh SDK is owned by the C++ language lane." }
+linux = { status = "gap", date = "2026-12-31", reason = "C++ refresh SDK is owned by the C++ language lane." }
+windows = { status = "gap", date = "2026-12-31", reason = "C++ refresh SDK is owned by the C++ language lane." }
+
+[capability.cells.zig]
+hostless = { status = "gap", date = "2026-12-31", reason = "Zig refresh SDK is owned by the Zig language lane." }
+macos = { status = "gap", date = "2026-12-31", reason = "Zig refresh SDK is owned by the Zig language lane." }
+ios = { status = "gap", date = "2026-12-31", reason = "Zig refresh SDK is owned by the Zig language lane." }
+watchos = { status = "gap", date = "2026-12-31", reason = "Zig refresh SDK is owned by the Zig language lane." }
+android = { status = "gap", date = "2026-12-31", reason = "Zig refresh SDK is owned by the Zig language lane." }
+web = { status = "gap", date = "2026-12-31", reason = "Zig refresh SDK is owned by the Zig language lane." }
+linux = { status = "gap", date = "2026-12-31", reason = "Zig refresh SDK is owned by the Zig language lane." }
+windows = { status = "gap", date = "2026-12-31", reason = "Zig refresh SDK is owned by the Zig language lane." }
+
+[capability.cells.laser]
+hostless = { status = "gap", date = "2026-12-31", reason = "Laser S refresh SDK is owned by the Laser S language lane." }
+macos = { status = "gap", date = "2026-12-31", reason = "Laser S refresh SDK is owned by the Laser S language lane." }
+ios = { status = "gap", date = "2026-12-31", reason = "Laser S refresh SDK is owned by the Laser S language lane." }
+watchos = { status = "gap", date = "2026-12-31", reason = "Laser S refresh SDK is owned by the Laser S language lane." }
+android = { status = "gap", date = "2026-12-31", reason = "Laser S refresh SDK is owned by the Laser S language lane." }
+web = { status = "gap", date = "2026-12-31", reason = "Laser S refresh SDK is owned by the Laser S language lane." }
+linux = { status = "gap", date = "2026-12-31", reason = "Laser S refresh SDK is owned by the Laser S language lane." }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "gap", date = "2026-12-31", reason = "Blood refresh SDK is owned by the Blood language lane." }
+macos = { status = "gap", date = "2026-12-31", reason = "Blood refresh SDK is owned by the Blood language lane." }
+ios = { status = "gap", date = "2026-12-31", reason = "Blood refresh SDK is owned by the Blood language lane." }
+watchos = { status = "gap", date = "2026-12-31", reason = "Blood refresh SDK is owned by the Blood language lane." }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "gap", date = "2026-12-31", reason = "Blood refresh SDK is owned by the Blood language lane." }
+linux = { status = "gap", date = "2026-12-31", reason = "Blood refresh SDK is owned by the Blood language lane." }
+windows = { status = "gap", date = "2026-12-31", reason = "Blood refresh SDK is owned by the Blood language lane." }
+
+[capability.cells.swift]
+hostless = { status = "gap", date = "2026-12-31", reason = "Swift refresh SDK is owned by the Swift language lane." }
+macos = { status = "gap", date = "2026-12-31", reason = "Swift refresh SDK is owned by the Swift language lane." }
+ios = { status = "gap", date = "2026-12-31", reason = "Swift refresh SDK is owned by the Swift language lane." }
+watchos = { status = "gap", date = "2026-12-31", reason = "Swift refresh SDK is owned by the Swift language lane." }
+android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
+linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+
+[capability.cells.kotlin]
+hostless = { status = "gap", date = "2026-12-31", reason = "Kotlin refresh SDK is owned by the Kotlin language lane." }
+macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
+ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
+android = { status = "gap", date = "2026-12-31", reason = "Kotlin refresh SDK is owned by the Kotlin language lane." }
+web = { status = "gap", date = "2026-12-31", reason = "Kotlin refresh SDK is owned by the Kotlin language lane." }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }

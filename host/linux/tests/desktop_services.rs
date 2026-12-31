@@ -114,11 +114,14 @@ fn build_suite_row(row: &str, lang: &str, release: bool) -> BuiltSuiteApp {
 }
 
 fn open_suite_app(built: &BuiltSuiteApp, exe_path: Option<PathBuf>) -> AppCode {
-    let mut cfg = DesktopServiceConfig::new(built.app_id.clone(), false);
+    let mut cfg = DesktopServiceConfig::new(exact_linux::app_code::AppIdentity::new(
+        built.app_id.clone(),
+        false,
+    ));
     if let Some(exe) = exe_path {
-        cfg.exe_path = Some(exe);
+        cfg = cfg.with_exe(exe);
     }
-    AppCode::open_file_with_config(&built.lib_path, None, &built.plan, false, cfg)
+    AppCode::open_file(&built.lib_path, None, &built.plan, false, cfg)
         .unwrap_or_else(|e| panic!("open {} failed: {e}", built.app_id))
 }
 

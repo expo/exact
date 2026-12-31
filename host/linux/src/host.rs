@@ -44,6 +44,12 @@ mod dialogs;
 mod fields;
 mod focus;
 pub(crate) use focus::displayed;
+#[cfg(all(
+    feature = "status-item",
+    feature = "kept-window",
+    any(feature = "commands", feature = "toggles")
+))]
+pub(crate) use focus::opens_picker;
 mod follow;
 #[cfg(all(target_os = "linux", feature = "frames"))]
 pub mod frames;
@@ -629,6 +635,20 @@ impl<
         exact_core_plan::access_actions(self.engine.plan())
     }
 
+    /// Bring an app's own spinbutton to `to`, or as near as its arrow keys do.
+    #[cfg(feature = "places")]
+    pub fn spin(&mut self, node: u32, to: f64) -> Result<(), String> {
+        let generation = self.live_generation(node);
+        exact_core_engine::spin_to(to, |key| {
+            if let Some(key) = key {
+                self.dispatch_key(Some(node), key, Held::NONE, false, 0)?;
+            }
+            // A frame can wait for the display, so `companion` may be behind.
+            let live = self.engine.node_generation(node) == generation && self.usable(node);
+            Ok(self.engine.spin_value(node).filter(|_| live))
+        })
+    }
+
     /// The node an author named with `id` or `testId`, in the applied revision.
     pub fn find(&self, name: &str) -> Option<u32> {
         self.companion.nodes.iter().find_map(|(&id, m)| {
@@ -824,6 +844,8 @@ impl<
                             self.engine.deliver(&capability, Reply::CalledTable(table));
                         }
                     }
+                    #[cfg(feature = "app-code")]
+                    Mail::Compiled(mail) => self.deliver_compiled(mail),
                     #[cfg(feature = "services")]
                     Mail::Sent(call, line) => self.publish(call, &line),
                     #[cfg(all(feature = "services", feature = "script-worker"))]
@@ -1211,18 +1233,23 @@ impl<
         let sidebar = self.sidebar.as_ref().and(self.companion.custom_sidebar());
         #[cfg(not(feature = "custom-sidebar"))]
         let sidebar = None;
-        let nodes = self.companion.nodes.iter().filter(|(&node, meta)| {
-            // The button of a menu has the facts of a popover too, and belongs to the page.
-            meta.popover.is_some() && self.companion.menu_root(node)
-                || meta.semantic_tag.as_deref() == Some("dialog")
-                || self.hides(node)
-                || sidebar == Some(node)
-        });
-        nodes.map(|(&node, _)| node).collect()
+        apart(&self.companion, &self.navigation, sidebar)
     }
 
     pub(crate) fn inert(&self, node: u32) -> bool {
         self.navigation.covered(&self.snapshot, node)
+            || self.navigation.inert(&self.snapshot, &self.companion, node)
+            || self.menus.hidden(&self.snapshot, &self.companion, node)
+    }
+
+    /// As `inert`, for the picker of a control. The dialog of a file input opens also while its
+    /// `visibility` hides the input.
+    #[cfg(any(feature = "commands", feature = "toggles"))]
+    fn picker_inert(&self, node: u32) -> bool {
+        if self.kind(node) != Some(Kind::File) {
+            return self.inert(node);
+        }
+        self.navigation.buried(&self.snapshot, node)
             || self.navigation.inert(&self.snapshot, &self.companion, node)
             || self.menus.hidden(&self.snapshot, &self.companion, node)
     }
@@ -1357,6 +1384,19 @@ impl<
         self.engine.armed_deadline().map(|arm| arm.time.at_ms)
     }
 
+    /// Whether any compiled `latest-value` stream has a buffered sample waiting for the next frame.
+    #[cfg(feature = "app-code")]
+    pub fn has_pending_latest_streams(&self) -> bool {
+        self.calls.has_pending_latest_streams()
+    }
+
+    /// Flushes coalesced `latest-value` compiled stream samples on a display frame (LLP 1279 step 5c).
+    #[cfg(feature = "app-code")]
+    pub fn flush_latest_streams(&mut self) -> Result<(), String> {
+        self.calls.poll_frame();
+        self.settle()
+    }
+
     /// The lent clock reads `now_ms`: run the timer that is due, if one is.
     pub fn wake(&mut self, now_ms: f64) -> Result<(), String> {
         if let Some(arm) = self
@@ -1369,6 +1409,22 @@ impl<
         }
         Ok(())
     }
+}
+
+/// See [`Host::apart`].
+fn apart(
+    companion: &TerminalCompanion,
+    navigation: &crate::navigation::Navigation,
+    sidebar: Option<u32>,
+) -> Vec<u32> {
+    let nodes = companion.nodes.iter().filter(|(&node, meta)| {
+        // The button of a menu has the facts of a popover too, and belongs to the page.
+        meta.popover.is_some() && companion.menu_root(node)
+            || meta.semantic_tag.as_deref() == Some("dialog")
+            || navigation.hidden.contains(&node)
+            || sidebar == Some(node)
+    });
+    nodes.map(|(&node, _)| node).collect()
 }
 
 pub(crate) fn viewport(size: (u32, u32)) -> Viewport {

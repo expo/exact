@@ -225,6 +225,8 @@ pub(super) fn open_collecting(
         },
     )?;
     engine.engine_mut().deliver_list_seeks();
+    #[cfg(feature = "uniform")]
+    uniform::measure(engine.engine_mut());
     Ok(engine)
 }
 
@@ -728,7 +730,7 @@ impl Display {
             #[cfg(feature = "commands")]
             {
                 let commands = engine.take_host_commands(Some(shown));
-                self.obey(commands);
+                self.obey(engine.engine(), commands);
             }
         }
     }
@@ -752,10 +754,14 @@ impl Display {
         };
         let (placed, hidden) = page.place(commands);
         self.nav.hidden.extend(hidden);
-        self.placed = Some(placed);
+        self.placed.get_or_insert_default().follow(placed);
     }
 
-    fn obey(&mut self, commands: Vec<exact_core_engine::HostCommand>) {
+    fn obey(
+        &mut self,
+        _engine: &exact_core_engine::CoreEngine,
+        commands: Vec<exact_core_engine::HostCommand>,
+    ) {
         for command in commands {
             use exact_core_engine::HostCommand::*;
             match command {
@@ -765,7 +771,30 @@ impl Display {
                 HideWindow => self.asks.push_back(tray::Ask::Hide),
                 Fullscreen(full) => self.fill = Some(full),
                 #[cfg(feature = "commands")]
-                ShowPicker { id, .. } => {
+                ShowPicker {
+                    id,
+                    opener: _opener,
+                    ..
+                } => {
+                    let kind = self.scene.item(id).map(|item| item.node.kind);
+                    // Only a file input opens while the page does not show it.
+                    if kind != Some(exact_scene::Kind::File as u32)
+                        && !crate::host::displayed(&self.scene, id)
+                    {
+                        continue;
+                    }
+                    #[cfg(feature = "tray")]
+                    if self.placed.as_ref().is_some_and(|p| p.pressed(_opener)) {
+                        let (scene, companion) = (&self.scene, &self.companion);
+                        if self.nav.covered(scene, id)
+                            || self.nav.inert(scene, companion, id)
+                            || self.menus.hidden(scene, companion, id)
+                            || !crate::host::opens_picker(scene, companion, _engine, id, true)
+                        {
+                            continue;
+                        }
+                        self.asks.push_back(tray::Ask::Show);
+                    }
                     self.aim.push((id, Aimed::Picker));
                     self.dirty = true;
                 }
@@ -806,7 +835,7 @@ impl Display {
 
     pub(super) fn update(&mut self, engine: &mut Collecting) -> Result<(), String> {
         let commands = engine.take_host_commands(None);
-        self.obey(commands);
+        self.obey(engine.engine(), commands);
         self.closes |= engine.take_window_close();
         if !self.held && self.revision.is_none() {
             #[cfg(feature = "commands")]
@@ -903,7 +932,7 @@ impl Display {
                 #[cfg(feature = "commands")]
                 {
                     let commands = engine.take_host_commands(None);
-                    self.obey(commands);
+                    self.obey(engine.engine(), commands);
                 }
             }
             self.scroll(engine.engine(), scrolls);
@@ -1102,8 +1131,8 @@ impl Display {
             }
             #[cfg(feature = "tray")]
             Action::Status(_, node, generation) => {
-                let mut rows = self.placed.iter().flat_map(|placed| placed.icons());
-                if !rows.any(|row| row.takes(node, generation)) {
+                let placed = self.placed.as_mut();
+                if !placed.is_some_and(|placed| placed.press(node, generation)) {
                     return Ok(());
                 }
                 return self.shown(engine, generation, Event::Press { node });

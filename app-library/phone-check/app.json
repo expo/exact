@@ -4,15 +4,44 @@
     "id": "dev.exact.appcode",
     "name": "Phone Check"
   },
+  "packages": [
+    "@exact/device"
+  ],
+  "permissions": {
+    "android.permission.ACCESS_NETWORK_STATE": "Read network connectivity state for device package checks."
+  },
   "apple": {
     "permissions": {
-      "NSFaceIDUsageDescription": "Confirm your identity to read the Exact phone-check secret."
+      "NSFaceIDUsageDescription": "Confirm your identity to read the Exact phone-check secret.",
+      "NSPhotoLibraryAddUsageDescription": "Save shared items from the Exact system share sheet."
     }
   },
+  "android": {
+    "permissions": [
+      "android.permission.VIBRATE"
+    ]
+  },
   "host": {
-    "ios": { "minimumOS": "18.0" },
-    "macos": { "minimumOS": "15.0" },
-    "android": { "minSdkVersion": 29 }
+    "ios": {
+      "minimumOS": "18.0",
+      "frameworks": ["UIKit", "CoreMotion"],
+      "infoPlist": {
+        "PhoneCheckStep5cMarker": "ios-platform-handles"
+      }
+    },
+    "macos": {
+      "minimumOS": "15.0",
+      "frameworks": ["AppKit", "IOKit"],
+      "infoPlist": {
+        "PhoneCheckStep5cMarker": "macos-platform-handles"
+      }
+    },
+    "android": {
+      "minSdkVersion": 29,
+      "metadata": {
+        "dev.exact.appcode.step5c": "enabled"
+      }
+    }
   },
   "grants": [
     "secret.keep phone_secret",

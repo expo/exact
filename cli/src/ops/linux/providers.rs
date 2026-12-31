@@ -1,6 +1,7 @@
 //! Build an app-specific Linux presenter from the installed SDK (LLP 1231.000 D29).
+use super::programs::Renderer;
 pub(super) use crate::ops::providers::uniform;
-use crate::ops::providers::{quoted, sdk_identity, Sdk, Stage, UNIFORM_FLAGS};
+use crate::ops::providers::{quoted, sdk_identity, Sdk, Stage};
 use exact_linux_api as api;
 use exact_module_schema::{codegen, local, Target};
 use exact_plan::Plan;
@@ -25,6 +26,8 @@ struct Sources {
     paste: bool,
     /// The app reads or requests permission for its reminders.
     permission: bool,
+    /// Some reminders of the app have a time.
+    timed: bool,
     /// The app's id and name.
     app: (String, String),
     stage: Stage,
@@ -34,6 +37,7 @@ impl Sources {
     fn collect(root: &Path, plan: &Plan) -> Result<Self, String> {
         let mut out = Self {
             clipboard: exact_core_link::app_clipboard_writer(plan, &root.join("app.json"))?,
+            timed: local::timed_reminders(plan),
             ..Self::default()
         };
         // Planning works without the SDK. Link binds the installed source.
@@ -82,7 +86,7 @@ impl Sources {
             out.stage
                 .add(root, &schema, Target::Linux, (PACKAGE, api))?;
         }
-        if release.implementations.is_empty() && !out.clipboard && !uniform(root)? {
+        if release.implementations.is_empty() && !out.clipboard {
             return Err("no Linux packages selected".into());
         }
         out.stage.files.insert(
@@ -131,7 +135,8 @@ impl Sources {
                 let paste = (self.paste && file == READER).then_some(PASTE);
                 let portal = (file == LOGIN).then_some(PORTAL);
                 let asks = (self.permission && file == REMINDERS).then_some(PERMISSION);
-                let sources = [Some(source), rich, image, paste, portal, asks];
+                let timed = (self.timed && file == REMINDERS).then_some(SCHEDULE);
+                let sources = [Some(source), rich, image, paste, portal, asks, timed];
                 let sources = sources.into_iter().flatten();
                 self.bind(id, sources.map(|source| host.join(source)))?;
             }
@@ -189,10 +194,14 @@ impl Sources {
             ));
         }
         if reminders {
-            packages.push_str(match self.permission {
-                true => "reminders.with_permission(exact_linux::providers::allowed),",
-                false => "reminders,",
-            });
+            packages.push_str("reminders");
+            if self.timed {
+                packages.push_str(".with_times((), exact_linux::providers::schedule::LocalTime)");
+            }
+            if self.permission {
+                packages.push_str(".with_permission(exact_linux::providers::allowed)");
+            }
+            packages.push(',');
         }
         for name in &self.stage.packages {
             main.push_str(&format!("mod {name};\n"));
@@ -232,6 +241,7 @@ const NEARBY: &str = "src/nearby.json";
 const LOGIN: &str = "src/login.json";
 const PORTAL: &str = "src/portal.rs";
 const PERMISSION: &str = "src/providers/reminders.rs";
+const SCHEDULE: &str = "src/providers/schedule.rs";
 const RICH: &str = "src/desktop/clipboard_read/rich.rs";
 const IMAGE: &str = "src/desktop/clipboard_read/image.rs";
 const PASTE: &str = "src/desktop/clipboard_read/paste.rs";
@@ -329,7 +339,8 @@ pub(super) fn check_settings(plan: &Plan, drawing: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// An app with reminders, or with a collection whose window uses the clipboard.
+/// An app with reminders, or with a collection whose window uses the clipboard or the login
+/// item.
 pub(super) fn window(
     map: &contract::SourceMap,
     plan: &Plan,
@@ -377,7 +388,7 @@ pub(super) fn window(
         queries: None,
         module,
     };
-    if let Some(envelope) = linked.envelope()? {
+    if let Some(envelope) = linked.envelope_for(app_code.is_some())? {
         if envelope.plan() != plan {
             return Err("The Linux collection changed during the build.".into());
         }
@@ -1196,6 +1207,16 @@ pub(super) fn link(
             (false, true) => r#"", "app-code-http"#,
             (false, false) => r#"", "app-code"#,
         });
+        for svc in &code.services {
+            match svc.as_str() {
+                "timers" => features.push_str(r#"", "app-code-timers"#),
+                "life" => features.push_str(r#"", "app-code-life"#),
+                "secrets" => features.push_str(r#"", "app-code-secrets"#),
+                "files" => features.push_str(r#"", "app-code-files"#),
+                "background" => features.push_str(r#"", "app-code-background"#),
+                _ => {}
+            }
+        }
     }
     let manifest = MANIFEST
         .replace("TRANSPORT", &features)
@@ -1225,9 +1246,7 @@ pub(super) fn link(
     api::providers::bind(&mut bound, hash.finalize().into());
     let data = api::encode(&bound, plan)?;
     sources.main(&data);
-    let shaders = sdk.join("uniform/checks/tests/vulkan.sha256");
-    let shaders = uniform.then(|| fs::read_to_string(shaders)).transpose();
-    let shaders = shaders.map_err(io)?;
+    let renderer = uniform.then(|| Renderer::of(&sdk)).transpose()?;
     let sdk = Sdk {
         host: "Linux",
         root: &sdk,
@@ -1246,9 +1265,8 @@ pub(super) fn link(
             if exact_lock {
                 cargo.arg("--locked");
             }
-            if let Some(digest) = shaders {
-                cargo.env("RUSTFLAGS", format!("{UNIFORM_FLAGS} --cfg exact_native"));
-                cargo.env("EXACT_VULKAN_MANIFEST_SHA256", digest.trim());
+            if let Some(renderer) = renderer {
+                renderer.configure(cargo);
             } else if !plan.views.is_empty() {
                 cargo.env("RUSTFLAGS", "--cfg exact_native");
             }

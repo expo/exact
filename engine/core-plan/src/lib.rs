@@ -178,7 +178,7 @@ pub const FORMAT_HOURS: bool = cfg!(exact_format_hours);
 /// Whether the host tells the first day of the week that a person chose.
 pub const FIRST_DAY: bool = cfg!(exact_first_day);
 #[cfg(not(any(exact_core_product, exact_core_no_std)))]
-pub use queries::file_picker_targets;
+pub use queries::picker_targets;
 #[cfg(not(exact_core_no_std))]
 pub use queries::{
     any_command, app_source_names, app_sources, back_guards_required, binds_dialog, calls_command,
@@ -221,9 +221,10 @@ pub use sites::{
     needs_switch, needs_time_picker, needs_toggle, node_bindings, own_spinbutton, permanent_title,
     pinches, plain_line, plan_reads_orientation, pointer_events, popup_button, pressed_look,
     pressed_row, pressed_rows, range_input, range_inputs, reads_orientation, reads_pointers,
-    relative_paths, scales_font, scroll_drags, selection_events, shrinking_titles,
-    shrinks_one_line, sizing_titles, snap_changes, takes_load_size, text_fields, unkept_date_step,
-    uses_display_corner, vertical_input, BindingKey, Site, DATE_STEP_REASON, DATE_STEP_REPAIR,
+    relative_paths, requests_leading, scales_font, scroll_drags, selection_events,
+    shrinking_titles, shrinks_one_line, sizing_titles, snap_changes, takes_load_size, text_fields,
+    unkept_date_step, uses_display_corner, vertical_input, BindingKey, Site, DATE_STEP_REASON,
+    DATE_STEP_REPAIR,
 };
 pub use sites::{
     button, button_metrics_eligible_nodes, button_size, button_size_binding, button_sizes,
@@ -235,6 +236,8 @@ pub use sites::{
     needs_stepper, pushes_select,
 };
 pub use sites::{editor_sizing, literal_text};
+#[cfg(not(exact_core_no_std))]
+pub use sites::{spin_value_refusal, spin_values};
 pub mod visibility;
 
 pub use computed::math_px_sum;
@@ -369,8 +372,8 @@ pub use theme::{
     fixed_literal as theme_fixed_literal, fixed_number as theme_fixed_number,
     fixed_scalar as theme_fixed_scalar, fixed_value as theme_fixed_value, generic_font_stack,
     linked_colour as theme_linked_colour, paint_value as theme_paint_value, platform_fallback,
-    scheme_colour, surface_colour, surface_colour_value, surface_colours, surface_role,
-    takes_number as theme_takes_number, SurfaceColour, FULL_THEME,
+    platform_name, scheme_colour, surface_colour, surface_colour_value, surface_colours,
+    surface_role, takes_number as theme_takes_number, SurfaceColour, FULL_THEME,
 };
 mod theme;
 use columns::rule_of;
@@ -603,7 +606,7 @@ pub fn needs_property_words(p: &Plan) -> bool {
 
 /// Native archives validate sheet words through their dialog table.
 pub fn needs_property_words_for(p: &Plan, native: bool) -> bool {
-    p.bindings.iter().any(|b| word_binding(&b, native))
+    p.bindings.unique_iter().any(|b| word_binding(&b, native))
 }
 
 /// Whether a header button takes its words from the system.
@@ -638,7 +641,7 @@ pub fn accessibility_actions(plan: &Plan) -> bool {
 }
 
 pub fn has_accessibility_action(plan: &Plan, action: exact_schema::AccessibilityAction) -> bool {
-    plan.bindings.iter().any(|b| {
+    plan.bindings.unique_iter().any(|b| {
         b.is_prop(exact_schema::PropId::AccessibilityAction)
             && native_tables::literal_string(plan, b.expr) == Some(action.name())
     })
@@ -682,7 +685,7 @@ fn binds_property(plan: &Plan, prop: crate::vocab::PropId) -> bool {
 /// Whether a node binds the property with this number.
 pub fn binds_column(plan: &Plan, column: u16) -> bool {
     plan.bindings
-        .iter()
+        .unique_iter()
         .any(|b| b.kind == BindingKind::Prop && b.id == column)
 }
 
@@ -966,6 +969,14 @@ impl Links {
             let selected = SELECT & self.property_mask;
             if host == AdmissionHost::Portable && self.windows_display() && key == "style.cursor" {
                 return Some(Lower::Paint(crate::vocab::StyleId::Cursor as u16));
+            }
+            if host == AdmissionHost::Portable
+                && self.windows_display()
+                && key == "style.scroll_snap_stop"
+            {
+                return Some(Lower::Style(
+                    exact_core::style_ir::StylePropId::SCROLL_SNAP_STOP,
+                ));
             }
             let windows_fields = host == AdmissionHost::Portable && self.windows_forms();
             if host == AdmissionHost::Portable
@@ -1321,8 +1332,8 @@ use rows::Sources;
 pub use tags::{fixed_boundary, fixed_transition};
 pub use tags::{needs_conditional_descriptions, FIXED_EFFECTS};
 pub use translate::{
-    fixed_position, href, mount_order, out_of_flow_binding, uses_fixed, uses_safe_alignment,
-    valid_href_scheme,
+    divides_words, fixed_position, href, mount_order, out_of_flow_binding, uses_fixed,
+    uses_safe_alignment, valid_href_scheme,
 };
 
 use exact_plan::{BindingKind, Opcode, Plan, SlotsId, Stdlib, Value};

@@ -21,7 +21,8 @@ typedef void *(*ExactWorkerCtxCreate)(void);\n\
 typedef void (*ExactWorkerCtxDrop)(void *);\n\
 typedef void (*ExactWorkerStyledMeasure)(void *, const ExactSceneMeasureRun *, size_t, const ExactSceneMeasureParagraph *, const uint8_t *, size_t, float, ExactSceneMetrics *);\n\
 void *exact_worker_create_styled_ctx_inputs(const uint8_t *, size_t, uint64_t, float, float, float, ExactWorkerCtxCreate, ExactWorkerCtxDrop, ExactWorkerStyledMeasure, void *);\n\
-void exact_worker_set_wake(void *, void *, void (*)(void *), void (*)(void *));\n";
+void exact_worker_set_wake(void *, void *, void (*)(void *), void (*)(void *));\n\
+void exact_worker_set_ahead(void *, void *, void (*)(void *, const void *), void (*)(void *));\n";
 
 /// Off-main `CoreEngine` worker Swift lifecycle hooks (`LLP 1250.001`, `P9`).
 pub(super) const WORKER_ENGINE_HOOKS: &str = "\
@@ -124,8 +125,11 @@ pub(super) fn emit_row_raster_hooks(out: &mut String, hooks: &SwiftHooks) {
         out.when(hooks.middle_ellipsis, " && !cutsMiddle(row.overflow)");
         // It draws no small capitals and tightens no line.
         out.when(hooks.face_options || hooks.numerals, " && row.numeric <= 1");
-        // It also stacks lines without room between them.
-        out.when(hooks.line_room, " && row.line_height >= 0");
+        // The painter only understands ordinary line heights.
+        out.when(
+            hooks.line_room || hooks.font_leading,
+            " && row.line_height >= 0",
+        );
         out.push_str(
             " else { return nil }\n\
              \x20 let align: UInt8 = row.alignment == 1 ? 4 : (row.alignment == 2 ? 1 : (row.alignment == 3 ? 2 : (row.alignment == 4 ? 3 : 0)))\n\
@@ -314,6 +318,7 @@ impl SwiftHooks {
         let library_transfers = library_http && self.app_services.transfers;
         let library_sockets = self.app_services.sockets && self.app_code;
         let library_services = self.app_code && self.app_services.any();
+        let library_streams = self.app_code && self.app_services.streams;
         header.when(ibex_http, super::super::APP_HTTP_HEADER);
         sources.swift(ibex_http, "native-views/HttpSender");
         header.when(library_http, super::super::LIBRARY_HTTP_HEADER);
@@ -331,6 +336,8 @@ impl SwiftHooks {
         sources.swift(library_sockets, "native-views/LibrarySockets");
         header.when(library_services, super::super::LIBRARY_SERVICES_HEADER);
         sources.swift(library_services, "native-views/LibraryServices");
+        header.when(library_streams, super::super::LIBRARY_STREAMS_HEADER);
+        sources.swift(library_streams, "native-views/StreamFramePacer");
         header.when(self.app_upload, super::super::APP_UPLOAD_HEADER);
         sources.swift(self.app_upload, "native-views/HttpUpload");
         header.when(self.app_download, super::super::APP_DOWNLOAD_HEADER);

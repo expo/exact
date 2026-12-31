@@ -12,6 +12,7 @@ pub(super) fn shown(fit: u32) -> exact_painted::Picture {
         source: "photo".into(),
         fit,
         tint: None,
+        stand_in: None,
     }
 }
 
@@ -163,6 +164,54 @@ fn a_tint_is_drawn_as_opaque_as_the_picture_is() {
         assert_eq!(count(&frame, is_mask), 1);
         assert_eq!(drawn(&frame), [(0, 1)]);
     }
+}
+
+#[test]
+fn a_picture_stands_in_for_another_until_that_is_there_and_has_come() {
+    let drawing = Drawing {
+        node: 7,
+        figure: Some(Box::new(Figure::Picture(exact_painted::Picture {
+            source: "own".into(),
+            stand_in: Some("other".into()),
+            ..shown(1)
+        }))),
+        ..image((4., 4., 3., 1.), 1)
+    };
+    let mut known = Pictures::default();
+    let comes = [Look::played(7, Other::Arrival(1.))];
+    let page = |known: &Pictures, looks: &[Look]| {
+        let manner = Manner {
+            scheme: Scheme::Light,
+            scale: 1.,
+            by: [0.; 2],
+            looks,
+            lines: &[],
+            colours: Default::default(),
+        };
+        let list = std::slice::from_ref(&drawing);
+        crate::lower_rest(list, &[], known, &Vectors::default(), manner).0
+    };
+    let parts = |page: &Page| {
+        let lacks: Vec<_> = page.lacks.iter().map(|lack| lack.source.clone()).collect();
+        let shown: Vec<_> = page.images.iter().map(|image| image.key.picture).collect();
+        (lacks, shown)
+    };
+    let both = vec!["own".to_string(), "other".to_string()];
+    assert_eq!(parts(&page(&known, &[])), (both, vec![]));
+    let other = known.insert("other", [3, 1]);
+    let only = (vec!["own".to_string()], vec![other]);
+    assert_eq!(parts(&page(&known, &[])), only);
+    assert_eq!(parts(&page(&known, &comes)), only);
+    let own = known.insert("own", [3, 1]);
+    assert_eq!(parts(&page(&known, &[])), (vec![], vec![own]));
+    let coming = page(&known, &comes);
+    assert_eq!(parts(&coming), (vec![], vec![other, own]));
+    let fades = |by: f32| coming.clone().turned(|_| by).fades;
+    let [Fade { items, opacity, .. }] = &fades(0.4)[..] else {
+        panic!("the picture does not fade in");
+    };
+    assert_eq!((items.clone(), *opacity), (1..2, 102));
+    assert_eq!(fades(1.), []);
 }
 
 #[test]
@@ -611,6 +660,20 @@ fn enlarged_reduced_provider_raster() {
         [at(49), at(50), at(149), at(150)],
         [CLEAR, RED, BLUE, CLEAR]
     );
+}
+
+#[cfg(feature = "reduced-pictures")]
+#[test]
+fn a_picture_that_the_host_draws_is_never_enlarged() {
+    let mut pictures = Pictures::default();
+    pictures.insert("photo", [100, 50]);
+    pictures.reduced("photo", [i32::MAX as u32; 2]);
+    let shown = image((0., 0., 900., 700.), 1);
+    let light = Scheme::Light;
+    let page = lower(&[shown], &[], &pictures, &Vectors::default(), light, 1.);
+    let drawn = page.unwrap().images[0];
+    assert!(drawn.enlarged.is_none());
+    assert_eq!(drawn.key.picture_size(), [900., 700.]);
 }
 
 #[test]

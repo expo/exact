@@ -542,6 +542,7 @@ public abstract class Context {
     public static final int MODE_PRIVATE = 0;
     public static final String JOB_SCHEDULER_SERVICE = "jobscheduler";
     public abstract Context getApplicationContext();
+    public ClassLoader getClassLoader() { return getClass().getClassLoader(); }
     public abstract File getFilesDir();
     public abstract File getCacheDir();
     public abstract File getNoBackupFilesDir();
@@ -629,6 +630,11 @@ static atomic_int life_uaf = 0;
 static atomic_int bg_uaf = 0;
 static atomic_int bg_double_free = 0;
 static atomic_int bg_live = 0;
+static atomic_int pm_invoked = 0;
+static atomic_int pm_dropped = 0;
+static atomic_int pm_had_app = 0;
+static atomic_int pm_had_act = 0;
+static atomic_int pm_had_loader = 0;
 static atomic_int bg_run_http = 0;
 static atomic_int bg_run_started = 0;
 static atomic_int bg_trigger_count = 0;
@@ -654,6 +660,34 @@ JNIEXPORT jint JNICALL Java_exact_android_ProbeNative_bgDoubleFreeCount(JNIEnv *
 }
 JNIEXPORT jint JNICALL Java_exact_android_ProbeNative_bgLiveCount(JNIEnv *e, jclass c) {
     (void)e; (void)c; return atomic_load(&bg_live);
+}
+JNIEXPORT jint JNICALL Java_exact_android_ProbeNative_pmInvokedCount(JNIEnv *e, jclass c) {
+    (void)e; (void)c; return atomic_load(&pm_invoked);
+}
+JNIEXPORT jint JNICALL Java_exact_android_ProbeNative_pmDroppedCount(JNIEnv *e, jclass c) {
+    (void)e; (void)c; return atomic_load(&pm_dropped);
+}
+JNIEXPORT jint JNICALL Java_exact_android_ProbeNative_pmHandlesMask(JNIEnv *e, jclass c) {
+    (void)e; (void)c;
+    return (atomic_load(&pm_had_app) > 0 ? 1 : 0)
+        | (atomic_load(&pm_had_act) > 0 ? 2 : 0)
+        | (atomic_load(&pm_had_loader) > 0 ? 4 : 0);
+}
+
+JNIEXPORT void JNICALL Java_exact_android_LibraryServicesNative_invokeMainClosure(
+    JNIEnv *e, jclass c, jlong ptr, jobject app, jobject act, jobject loader
+) {
+    (void)e; (void)c; (void)ptr;
+    atomic_fetch_add(&pm_invoked, 1);
+    if (app) atomic_fetch_add(&pm_had_app, 1);
+    if (act) atomic_fetch_add(&pm_had_act, 1);
+    if (loader) atomic_fetch_add(&pm_had_loader, 1);
+}
+JNIEXPORT void JNICALL Java_exact_android_LibraryServicesNative_dropMainClosure(
+    JNIEnv *e, jclass c, jlong ptr, jstring code, jstring msg
+) {
+    (void)e; (void)c; (void)ptr; (void)code; (void)msg;
+    atomic_fetch_add(&pm_dropped, 1);
 }
 JNIEXPORT jint JNICALL Java_exact_android_ProbeNative_bgRunHttpCount(JNIEnv *e, jclass c) {
     (void)e; (void)c; return atomic_load(&bg_run_http);

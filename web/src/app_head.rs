@@ -42,14 +42,13 @@ fn share_target(
             return Err("Use distinct names for the fields in share_target.params".into());
         }
     }
-    if target["method"] == "POST"
+    let reduced = target["method"] == "POST"
         || target["params"].get("files").is_some()
-        || target["enctype"] == "multipart/form-data"
-    {
-        let mut warning = Diagnostic::new(
-            crate::diagnostic::SHARE_TARGET,
-            "The static site receives share_target text fields as GET query parameters. It cannot receive POST requests or files.",
-        );
+        || target["enctype"] == "multipart/form-data";
+    let reduced = reduced.then_some("The static site receives share_target text fields as GET query parameters. It cannot receive POST requests or files.");
+    let unhandled = target.get("handle").map(|_| "share_target.handle has no effect on the web. The browser opens the action route with the shared text.");
+    for why in reduced.into_iter().chain(unhandled) {
+        let mut warning = Diagnostic::new(crate::diagnostic::SHARE_TARGET, why);
         warning.doc = "web/REFERENCE.md#refusals".into();
         warnings.push(warning);
     }
@@ -389,12 +388,6 @@ pub(super) fn emit(
     let target = m.get("share_target");
     if m["share_target"]["claim"] == "acknowledged" {
         return Err("Remove share_target.claim for the web. The browser opens the action route without an inbox.".into());
-    }
-    if m.pointer("/share_target/handle").is_some() {
-        return Err(
-            "Remove share_target.handle for the web. The browser opens the action route directly."
-                .into(),
-        );
     }
     let Some(start) = m["start_url"].as_str().filter(|_| !icons.is_empty()) else {
         site.head.push_str(&entries);

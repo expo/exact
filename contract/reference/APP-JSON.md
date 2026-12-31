@@ -166,13 +166,11 @@ Signed updates also belong to one identity. The app reads `delivery.json`, and t
 
 ### Draw the app with Exact's renderer
 
-Set `"renderer": "uniform"` to let Exact draw the app's boxes, text, pictures and buttons in place of the platform. Text fields stay the platform's. A button without a look of its own gets Exact's one look, which is filled while `aria-pressed`, `aria-checked` or `aria-selected` is true. The buttons in an alert dialog and in a navigation bar or toolbar that iOS or macOS draws stay the platform's. Text without a font of its own is set in [Exact's fonts](../../fonts/README.md): headings and button labels in Extra, code in Exchequer Mono, and the rest in Explain Sans. A text or a button with `text-fit` is in the platform’s font.
+Set `"renderer": "uniform"` to let Exact draw the app's boxes, text, pictures and buttons in place of the platform. Text fields stay the platform's. A button without a look of its own gets Exact's one look, which is filled while `aria-pressed`, `aria-checked` or `aria-selected` is true. On iOS and macOS a `buttonStyle` of glass is the platform's glass in that look. Its words follow the reader's text size on iOS and Android. The buttons in an alert dialog and in a navigation bar or toolbar that iOS or macOS draws stay the platform's. Text without a font of its own is set in [Exact's fonts](../../fonts/README.md): headings and button labels in Extra, code in Exchequer Mono, and the rest in Explain Sans. A text or a button with `text-fit` is in the platform’s font.
 
 On Android devices with certain graphics drivers, including Huawei's, Exact automatically uses Android's drawing code. Leave `"renderer": "uniform"` in place. On Android 10 and 11, this fallback uses the system font for text without a font of its own.
 
-`exact check` refuses `"uniform"` for the web in every app. An app with a canvas, a game or a collection is refused on iOS and Linux (`exact check ios` does not report that build refusal), and on Linux an app with live activities, a query in Rust or signed updates is refused too. On Windows, `exact check` refuses [`-exact-exit-animation`](../../docs/site/pages/platforms/windows.md#move-an-awning) with this renderer.
-
-In an app with this setting, `exact check ios` and `exact check macos` refuse an `image` that has a [`placeholder` or `fadeDuration`](../../docs/site/pages/styles.md#show-something-while-a-picture-loads). Both attributes work there with the default renderer, and on Android with either.
+`exact check` refuses `"uniform"` for the web in every app. An app with a canvas, a game or a collection is refused on iOS (`exact check ios` does not report that build refusal), and on Linux an app with a game or with `host.linux.drawing`.
 
 Leave the key out, or write `"platform"`, for an app that is refused because of this setting. Do the same for an app that needs something that the renderer leaves out:
 
@@ -182,13 +180,9 @@ Leave the key out, or write `"platform"`, for an app that is refused because of 
 The app's log names each of these after `The uniform renderer leaves this out:`. The log does not name these, which are missing too:
 
 - **On iOS and macOS:** the curve of `corner-shape="squircle"` and `"-exact-continuous"`. The corners are round.
-- **On iOS and macOS:** the hyphens that `hyphens="auto"` adds. A soft hyphen in the text works.
-- **On iOS and macOS:** the course of a `transition` of a colour or an opacity that a state such as `:hover` sets. These change at once.
-- **On Android:** the course of a `transition` of `stroke-dashoffset` in an `svg`. The dashes change at once.
+- **On iOS:** the old picture of an `image` with a `fadeDuration` while the picture of its new `src` fades in. The new one fades in over the `placeholder` or the background.
 - **On iOS:** what scrolls, in the shadow of a `drop-shadow()` on an element around it.
 - **On Windows:** the course of a `transition` of `color` or `border-color` that a state such as `:hover` sets.
-- **On Linux:** an `image`'s `placeholder` stand-in.
-- **On Android:** the blur of a `backgroundMaterial` other than `"progressive-blur"`. The box has the translucent colour that the default renderer gives it on most devices.
 
 ## System integration
 
@@ -199,7 +193,7 @@ How the app appears outside its own window: the system's menus, share sheets, li
 | `shortcuts` | list of `{ name, url, short_name, description, icons }` | Menu items for the app icon on iOS and the web. On iOS, set `apple.symbol` to an SF Symbol name for the icon. Each opens its `url` at the navigation root. Set `navigate=` on the root component's outermost node. |
 | `protocol_handlers` | list of `{ protocol, url }` | URL schemes the app opens. A native host delivers the whole incoming URL at the `%s` of `url`, an absolute app path such as `/open?u=%s`. On macOS, the app can [choose the window](#protocol-links-on-macos). `distribution_only: true` registers a handler in Apple bundles only for an archive or `--distribution` build (and skips registering it on local module routes). |
 | `file_handlers` | list of `{ action, accept, name }` | The file types an installed web app can open and the action for each. A standalone Mac app can [register read-only types](#macos-document-type). |
-| `share_target` | `{ action, params, method, enctype, handle, claim }` | Set `action` to the receiving route. On the web, publish a [web app manifest](#identity-and-install) and give at least one of `params.title`, `params.text` and `params.url` a distinct query parameter name. The browser sends these fields by GET. Static sites cannot receive files. A [standalone iOS app](#receiving-a-share-on-ios) receives them too. |
+| `share_target` | `{ action, params, method, enctype, handle, claim }` | Set `action` to the receiving route. On the web, publish a [web app manifest](#identity-and-install) and give at least one of `params.title`, `params.text` and `params.url` a distinct query parameter name. The browser sends these fields by GET. Static sites cannot receive files. A [standalone iOS app](#receiving-a-share-on-ios) and an [Android app](#receiving-a-share-on-android) receive them too. |
 | `launch_handler` | `{ client_mode }` | Where a launch or an opened document lands: `navigate-existing` (default) delivers it to the front window, `navigate-new` opens a window per document, and `focus-existing` brings the front window forward. |
 | `open_url` | `{ schemes }` | URL schemes `openURL` may hand to the system beyond `http`, `https`, `mailto` and `tel`, such as an editor's `vscode`. An undeclared scheme stays refused. |
 | `intents` | `{ entities, tools }` | Describes Contract tools for Apple App Intents, Android AppFunctions and WebMCP. A web page offers its tools to the browser's assistant, and a standalone iOS app runs tools that [meet its requirements](#tool-metadata-on-ios) as App Intents, which the prebuilt iOS host cannot do. |
@@ -777,7 +771,23 @@ component App:
 
 If the user needs to sign in, save the share in persistent app state when the route opens. An app with [records per account](../../docs/site/pages/sign-in.md#keep-records-per-account) keeps that state apart for each login, so what a signed-out person saved is not there after the sign-in. A person who signs in while the share's route is open gets that route again, with the same share. A cancelled sign-in, or one from another route, does not bring the share back.
 
-Use a single-window app without `worlds` or Canvas drawers in `data/`. Its collections, if any, must have `partition account keep-sealed`. Build from source with `exact build ios --sdk simulator`. For a device, [sign the development build](../../modules/AUTHORING.md#sign-a-development-build-for-your-iphone) with two profiles. Enable the same App Group `group.<bundle-id>.share` on the app and the `<bundle-id>.share` extension. Use `host.ios.bundleId` when set, otherwise `app.id`. With `--unsigned`, sign the extension first using `share-entitlements.plist`, then the app using `entitlements.plist`. Release plans report the required archive or catalogue link. Omit `share_target` for Android, macOS, Linux and Windows builds.
+Use a single-window app without `worlds` or Canvas drawers in `data/`. Its collections, if any, must have `partition account keep-sealed`. Build from source with `exact build ios --sdk simulator`. For a device, [sign the development build](../../modules/AUTHORING.md#sign-a-development-build-for-your-iphone) with two profiles. Enable the same App Group `group.<bundle-id>.share` on the app and the `<bundle-id>.share` extension. Use `host.ios.bundleId` when set, otherwise `app.id`. With `--unsigned`, sign the extension first using `share-entitlements.plist`, then the app using `entitlements.plist`. Release plans report the required archive or catalogue link. macOS, Linux and Windows apps receive no shares. `exact check` warns there that `share_target` has no effect, and the build leaves it out.
+
+### Receiving a share on Android
+
+With the same `share_target`, an Android app is in the share sheet for links and text. It cannot receive pictures or other files. Android has no separate field for a link, so a browser puts the page's address in the text. The route gets:
+
+- **`url`**: the shared text, if it is one `http` or `https` address without a user name or password. `text` is then `""`. If other words surround the address, the whole of it goes to `text`. An app that names `url` and not `text` still gets the address, if there is just one.
+- **`title`**: the subject that the sending app gives, such as the title of a browser's page, cut at 4,096 UTF-16 units.
+- **`text`**: any other text. An app that names `text` and not `url` gets addresses here too.
+
+The app opens `action` in its window as it opens a link, whether it was running or not. If the share has nothing that the app names in `params`, or more than 65,536 UTF-8 bytes in all, Android shows a short message and the app does not open.
+
+Each share opens once. Turning the phone or reopening the app from Recents does not open it again. If Android ends the app in the background, the app returns to the page that it showed, with its query parameters. Once the share is saved, leave the page with `replace` so that it cannot be saved twice.
+
+`exact check android` and Android builds refuse `"claim": "acknowledged"`, because the route opens without an inbox. They warn that [`handle`](#handling-text-inside-the-ios-share-sheet) has no effect. The app gets the text at `action` instead.
+
+[Try it with `adb`](../../docs/site/pages/platforms/android.md#receive-a-share).
 
 ### Handling text inside the iOS share sheet
 
@@ -802,7 +812,7 @@ Use one nonempty line up to 1,024 UTF-8 bytes for `done` or `refused`. A throw, 
 
 The handler can import a parser shared with `app.ts` and read public settings as `import.meta.env.NAME`. List the names in `app.json` under `env`. Only use values that can ship in the binary.
 
-Run `exact check ios` with the [TypeScript tools](../../docs/site/pages/start.md#typescript-tools) installed. Only the extension loads this module. It runs the code shipped with the binary. For sign-in, return `open` and finish in the app. Omit `handle` on other hosts.
+Run `exact check ios` with the [TypeScript tools](../../docs/site/pages/start.md#typescript-tools) installed. Only the extension loads this module. It runs the code shipped with the binary. For sign-in, return `open` and finish in the app. The web and Android open the action route with the shared text instead, and `exact check` warns there that `handle` has no effect.
 
 #### Posting the text from the sheet
 
@@ -988,11 +998,48 @@ from compiled app code such as `app.rs`. Both entries can import shared helpers.
 Read a public build setting as `import.meta.env.NAME` and list the name in `app.json` under
 `env`. Its value ships in the binary.
 Keep state in Contract. Each resource or mutation call starts with fresh module state.
-The watch entry can use local functions without host grants. Keep requests, secrets and
-the session data actor on the phone. Use `watch.sync` to send ordinary values to the watch.
+The watch entry can use local functions without host grants. Keep secrets and
+the session data actor on the phone.
 The build ships bytecode and an interpreter only when the watch calls TypeScript.
 To run these calls on a worker, set
 `"typescript": {"platforms": {"watchos": {"placement": "worker"}}}` in `app.json`.
+
+To check whether the workout server is available, add this to `watchos.ts`.
+Replace the origin in both places. The watch uses its own grants.
+
+```ts
+import { fetch } from "exact:http";
+export const grants = "net.fetch https://api.example.test";
+
+export function checkSet(): string {
+  try {
+    return "Status " + fetch("https://api.example.test/set", { method: "GET" }).status;
+  } catch {
+    return "Unavailable";
+  }
+}
+```
+
+Send the request from an action in `watch.contract`. For example, this
+screen shows the HTTP status, including an error such as 503. It shows
+“Unavailable” if the watch cannot reach the server.
+
+```text
+component Workout:
+  mutation note as shape string
+  action load:
+    send note = checkSet()
+  view:
+    column:
+      text note ?? "Ready"
+      button "Check" press=load
+```
+
+Importing `exact:http` moves the watch entry's calls to a worker so the screen
+can respond during the request. Only a non-durable mutation can send one.
+The phone does not retry a failed watch request. For completed sets, keep
+`finished` in `watch.sync.watchState` and let the phone alone save the
+workout to the server.
 
 Build from an Exact checkout on an Apple silicon Mac with Xcode and the
 [TypeScript tools](../../docs/site/pages/start.md#typescript-tools). In your app's directory, run
@@ -1124,12 +1171,12 @@ Contract accepts these standard package streams.
 - [`networkChanges`](../../modules/PACKAGES.md#send-again-after-a-reconnect) from `@exact/device` on the web and in standalone iOS, macOS and Android apps without collections. On iOS, also omit Canvas drawers in `data/`.
 - [`exitReasons`](../../modules/PACKAGES.md#read-how-the-app-ended-before) from `@exact/device` in standalone iOS, macOS and Android apps without collections. On iOS, also omit Canvas drawers in `data/`.
 - [`clipboardKinds`](../../modules/PACKAGES.md#show-paste-only-when-it-can-paste) from `@exact/clipboard` on iOS, macOS, Android, Linux and Windows. On iOS, macOS and Android, build a standalone app without collections, and on iOS also omit Canvas drawers in `data/`.
-- [`loginItem`](../../modules/PACKAGES.md#exactlogin-item) from `@exact/login-item` in standalone macOS, [Windows](../../docs/site/pages/platforms/windows.md#put-an-icon-in-the-notification-area) and [Linux](../../docs/site/pages/platforms/linux.md#open-at-login) apps without collections.
+- [`loginItem`](../../modules/PACKAGES.md#exactlogin-item) from `@exact/login-item` in standalone macOS and [Windows](../../docs/site/pages/platforms/windows.md#put-an-icon-in-the-notification-area) apps without collections, and in [Linux](../../docs/site/pages/platforms/linux.md#open-at-login) apps with or without one.
 - [`nearbyServices`](../../modules/PACKAGES.md#exactlocal-network) from `@exact/local-network` in standalone iOS, macOS, Android and Linux apps without collections. On iOS, also omit Canvas drawers in `data/`.
 - [`promptStreaming`](../../modules/PACKAGES.md#exactlanguage-model) from `@exact/language-model` in standalone iOS, macOS and Android apps without collections. On iOS, also omit Canvas drawers in `data/`.
 - [`hingeChanges`](../../modules/PACKAGES.md#exactsensors) from `@exact/sensors` in standalone iOS and Android apps without collections. On iOS, also omit Canvas drawers in `data/`.
 - [`state`, `scan` and `notifications`](../../modules/PACKAGES.md#exactbluetooth) from `@exact/bluetooth` in standalone iOS and Android apps without collections. On iOS, also omit Canvas drawers in `data/`.
-- [`callEvents`](../../modules/PACKAGES.md#exactcalls) from `@exact/calls` in standalone iOS apps with a [call transport](../../modules/AUTHORING.md#bring-a-call-transport-to-ios). A local collection can keep call history. Omit account collections and Canvas drawers in `data/`.
+- [`callEvents`](../../modules/PACKAGES.md#exactcalls) from `@exact/calls` in standalone iOS apps with a [call transport](../../modules/AUTHORING.md#bring-a-call-transport-to-ios). Local collections and single-window account collections can keep call history. Omit Canvas drawers in `data/`.
 - [`pushEvents`](../../modules/PACKAGES.md#push-on-android) from `@exact/notifications` in standalone Android apps without collections and on the [web](../../modules/PACKAGES.md#web-push).
 - [`notificationshow`](../../modules/PACKAGES.md#hear-that-a-reminder-appeared) from `@exact/notifications` on the web and in standalone iOS and macOS apps without collections. Write it as an attribute of the root component's outermost node. On iOS and macOS, the app must also call `scheduleLocal`. On iOS, also omit Canvas drawers in `data/`.
 - [`notificationclick`](../../modules/PACKAGES.md#hear-a-reminder-tap) from `@exact/notifications` on the web, in Linux and Windows apps, in standalone Android apps and in standalone iOS and macOS apps without collections. Write it as an attribute of the root component's outermost node, and call `scheduleLocal` in the same app. On iOS, also omit Canvas drawers in `data/`.
@@ -1184,9 +1231,9 @@ The manifest cannot scope a standard package grant to a URL origin or path prefi
 
 ### Named TypeScript sources
 
-[`dataActor`](#data-build-and-run) is available on the web, on [Linux](../../docs/site/pages/typescript.md#keep-a-client-on-linux), and in development builds for iOS and macOS. Release builds for iOS and macOS refuse it. For those builds, use the CLI built from source on a Mac with Xcode. Run `exact build ios --sdk simulator` or `exact build macos`. For a device, [sign the development build](../../modules/AUTHORING.md#sign-a-development-build-for-your-iphone) or use `exact build ios --sdk device --unsigned` for separate signing. `exact test` runs it. Shared hosts, `exact open` and `exact verify` refuse the declaration.
+[`dataActor`](#data-build-and-run) is available on the web, on [Linux](../../docs/site/pages/typescript.md#keep-a-client-on-linux), in standalone macOS builds and in iOS development builds. Apple builds require omitting `delivery.json`. Mac releases require `wss://`. For Apple builds, use the CLI built from source on a Mac with Xcode. Run `exact build ios --sdk simulator` or `exact build macos`. For a device, [sign the development build](../../modules/AUTHORING.md#sign-a-development-build-for-your-iphone) or use `exact build ios --sdk device --unsigned` for separate signing. `exact test` runs it. Shared hosts, `exact open` and `exact verify` refuse the declaration.
 
-With a collection, use `dataActor` in a single-window [iOS or macOS account app](../../docs/site/pages/sign-in.md#keep-records-per-account) in development. Test with `exact test --target ios` or `exact test --target macos`. The actor can await `fetch` from `exact:http`, set timers, open WebSockets and return an async iterator to a resource. The host adds the bearer only at the issuer origin. The account actor cannot use `exact:fetch`, `exactBodyFrom`, `exactBodyTo` or `local/storage`.
+With a collection, use an [account app](../../docs/site/pages/sign-in.md#keep-records-per-account). Its actor runs in macOS builds and iOS development builds. Test with `exact test --target ios` or `exact test --target macos`. The actor can await `fetch` from `exact:http`, set timers, open WebSockets and return an async iterator to a resource. The host adds the bearer only at the issuer origin. Each window has its own actor and can read a reply in parts with `exact:fetch`. Sign-out retires every actor. The account actor cannot use `exactBodyFrom`, `exactBodyTo` or `local/storage`.
 
 By default, each native `app.ts` call starts with fresh module state. Grant `clock` for `Date` and `crypto.random` for `crypto.getRandomValues`, `crypto.randomUUID` and `crypto.subtle.digest`. A build reads the grant lines without running the file, so write them as [strings it can join](../../docs/site/pages/typescript.md#what-a-function-can-use).
 
@@ -1203,7 +1250,7 @@ A `net.fetch` grant does not add a global `fetch`. For HTTP reads, declare a [Co
 
 A stateless call can issue a request only for a non-durable mutation sent by an action. The [session actor](../../docs/site/pages/typescript.md#share-typescript-state-across-calls) can request on any one-shot call from its sources, with up to eight requests out at once. With `dataActor`, every function in `app.ts` uses `await fetch(url, options)` from `exact:http`.
 
-To [read a reply as it arrives](../../docs/site/pages/typescript.md#read-a-reply-as-it-arrives), import `fetch` from `exact:fetch` and call it in a source that `dataActor` names. It needs the same `net.fetch` grants and shares the limit of eight requests. `exact test` cannot answer it, so try that source in a Linux app or a standalone iOS or macOS development app.
+To [read a reply as it arrives](../../docs/site/pages/typescript.md#read-a-reply-as-it-arrives), import `fetch` from `exact:fetch` and call it in a source that `dataActor` names. It needs the same `net.fetch` grants and shares the limit of eight requests. `exact test` cannot answer it, so try that source in a Linux app or a standalone macOS app or iOS development app.
 
 To [send an app file](../../docs/site/pages/typescript.md#send-an-app-file) with `exactBodyFrom`, add an `fs.read` grant for its path beside the `net.fetch` grant. To [save a reply to an app file](../../docs/site/pages/typescript.md#save-a-reply-to-an-app-file) with `exactBodyTo`, use a path that starts with `app:/data/` and add an `fs.write` grant that covers it beside the `net.fetch` grant. `exact open` and `exact test` refuse `exactBodyTo`, so read the reply's `body` there.
 
@@ -1334,9 +1381,9 @@ How the app's TypeScript and Rust run, what the build reads and which commands t
 
 | Key | Value | What it does |
 |---|---|---|
-| `env` | list of names or `{ name, launch }` entries | Public settings read as `import.meta.env.NAME` or as the whole base of a Contract `api` group with `url "{env:NAME}"`. A value comes from the process environment, then from the [variant](#install-a-development-build-beside-the-app) being built, then from `.env.local` and `.env` beside `app.json`. API bases require a build value and cannot use `launch: true`. Native TypeScript builds and the trusted web source build check undeclared and unused names across both kinds of reads. Values ship with the app. Keep secrets out of them. |
+| `env` | list of names or `{ name, launch }` entries | Public settings read as `import.meta.env.NAME` or as the whole base of a Contract `api` group with `url "{env:NAME}"`. A value comes from the process environment, then from the [variant](#install-a-development-build-beside-the-app) being built, then from `.env.local` and `.env` beside `app.json`. API bases require a build value and cannot use `launch: true`. Native TypeScript builds and the trusted web source build check undeclared and unused names across both kinds of reads. On every host, a read in `app.ts`, `share.ts` or `watchos.ts` counts as a use. Values ship with the app. Keep secrets out of them. |
 | `strings` | `{ base }` | The string tables in `strings/<locale>.json` beside `app.contract`, read by `t("key")`. `base` (default `en`) is the locale every `t` is checked against and the others fall back to. |
-| `dataActor` | `{ "scope": "session-reset", "sources": ["addNote", "notes"] }` | The web, Linux, and standalone iOS and macOS development builds. Name 1 to 32 distinct `app.ts` sources. They share one set of module state per window, or per page on the web, until a navigation reset, session close or code replacement. Reset on every account change, except in an [iOS or macOS account app](../../docs/site/pages/sign-in.md#keep-records-per-account), which clears the state itself when the login changes. Changing app state alone keeps the client. Unguarded resets are local to the window. Guarded sign-out resets reach sibling windows. Use a separate background handler. |
+| `dataActor` | `{ "scope": "session-reset", "sources": ["addNote", "notes"] }` | The web, Linux, and standalone macOS builds and iOS development builds. Name 1 to 32 distinct `app.ts` sources. They share one set of module state per window, or per page on the web, until a navigation reset, session close or code replacement. Reset on every account change, except in an [iOS or macOS account app](../../docs/site/pages/sign-in.md#keep-records-per-account), which clears the state itself when the login changes. Changing app state alone keeps the client. Unguarded resets are local to the window. Guarded sign-out resets reach sibling windows. Use a separate background handler. |
 | `typescript` | `{ placement, sources, platforms }` | Where `app.ts` runs: `placement` is `main` (default) or `worker`, globally or per platform. `sources` names directories outside the app that its TypeScript imports, as `{ "core": "../../src/core" }`. |
 | `rust` | `true`, `false`, a mode or an object | `module.package` names the app's Rust crate for [Rust data sources](../../docs/site/pages/rust-data.md), Linux drawings and macOS `store.rs`. Rebuild and relaunch after editing app Rust code, and [save fixed answers again](../../docs/site/pages/rust-data.md#save-the-answers). The schema still accepts replacement modes, but Exact 3 does not replace a running app's Rust crate. |
 | `server` | `{ database }` | Server configuration for tests and verification. `database: false` declares a server that keeps no database. |
@@ -1722,7 +1769,7 @@ List a route in `separate` to keep its view out of the pages that do not show it
 
 Use route names from `routes`. Draw each listed route's whole view inside one test of its own, such as `if top(nav).name == "admin"`. A view in an `else` stays in every page.
 
-The release build fails with `web.route-not-separate` if another page still carries the view, and says why. `route_loading` in the build's `--json` result reports every route with a published page, listed or not. For a client shell, the report lists the routes whose views load on first use, or in `blocked_by` every reason that the build kept one script. Development builds and `exact check web` check the names only.
+The release build fails with `web.route-not-separate` if another page still carries the view, and says why. `route_loading` in the build's `--json` result reports every route with a published page, listed or not. For a client shell, the report lists the routes whose views load on first use, or in `blocked_by` every reason that the build kept one script. `exact check web` and development builds check the names only. To load routes in development as the release build does, run `exact dev web --release`.
 
 In a small app, the build may split only because you listed a route. If that route's code then fails to load, the browser opens the route as a new page and unsaved state is lost.
 

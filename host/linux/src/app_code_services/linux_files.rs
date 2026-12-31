@@ -29,26 +29,22 @@ const DOC_BUS: &CStr = c"org.freedesktop.portal.Documents";
 const DOC_PATH: &CStr = c"/org/freedesktop/portal/documents";
 const DOC_IFACE: &CStr = c"org.freedesktop.portal.Documents";
 
-/// Computes XDG-compliant per-app directories (`data`, `caches`, `temp`, `shared`, `assets`).
+/// Computes XDG-compliant per-app directories (`data`, `caches`, `temp`, `shared`, `assets`)
+/// through `exact_linux_api::app_dir`.
 pub fn xdg_app_folders(app_id: &str, dev: bool, assets_dir: Option<PathBuf>) -> AppFolders {
-    let space = if dev { "dev" } else { "apps" };
-    let abs_env = |name: &str| {
-        std::env::var_os(name)
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-    };
-    let home = abs_env("HOME");
-    let data_base = abs_env("XDG_DATA_HOME")
-        .or_else(|| home.as_ref().map(|h| h.join(".local").join("share")))
-        .unwrap_or_else(std::env::temp_dir);
-    let cache_base = abs_env("XDG_CACHE_HOME")
-        .or_else(|| home.as_ref().map(|h| h.join(".cache")))
-        .unwrap_or_else(std::env::temp_dir);
-    let temp_base = abs_env("XDG_RUNTIME_DIR").unwrap_or_else(std::env::temp_dir);
+    let data_root = exact_linux_api::xdg_root("XDG_DATA_HOME", ".local/share")
+        .unwrap_or_else(|_| std::env::temp_dir().join("exact"));
+    let cache_root = exact_linux_api::xdg_root("XDG_CACHE_HOME", ".cache")
+        .unwrap_or_else(|_| std::env::temp_dir().join("exact"));
+    let temp_root = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(std::env::temp_dir)
+        .join("exact");
 
-    let data = data_base.join("exact").join(space).join(app_id);
-    let caches = cache_base.join("exact").join(space).join(app_id);
-    let temp = temp_base.join("exact").join(space).join(app_id);
+    let data = exact_linux_api::app_dir(&data_root, app_id, dev);
+    let caches = exact_linux_api::app_dir(&cache_root, app_id, dev);
+    let temp = exact_linux_api::app_dir(&temp_root, app_id, dev);
     let _ = fs::create_dir_all(&data);
     let _ = fs::create_dir_all(&caches);
     let _ = fs::create_dir_all(&temp);

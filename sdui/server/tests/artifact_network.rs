@@ -13,7 +13,7 @@ sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
 target=arm64-apple-ios16.0-simulator
 swift() { xcrun swiftc -sdk "$sdk" -target $target -parse-as-library -swift-version 5 "$@"; }
 header=$root/sdui/include/exact_sdui.h
-rust=$root/target/sdui-demo-ios/rust-target
+rust=${CARGO_TARGET_DIR:-$root/target}/sdui-demo-ios/rust-target
 (cd "$root" && cargo rustc --locked --release -p exact-sdui-host --lib --crate-type staticlib \
   --target aarch64-apple-ios-sim --target-dir "$rust")
 swift -module-name ExactVectors -emit-library -static -emit-module \
@@ -114,7 +114,7 @@ start="am instrument -w dev.exact.artifactsheet/dev.exact.sdui.SheetInstrumentat
 android_rust() { (cd "$root" && "$@" --target aarch64-linux-android); }
 [ -d "$(android_rust rustc --print target-libdir)" ] \
   || unavailable "it needs the Rust target aarch64-linux-android"
-rust=$root/target/sdui-demo-android/rust-target
+rust=${CARGO_TARGET_DIR:-$root/target}/sdui-demo-android/rust-target
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$clang
 android_rust cargo build --locked --release -p exact-sdui-host --example sdui_android \
   --target-dir "$rust"

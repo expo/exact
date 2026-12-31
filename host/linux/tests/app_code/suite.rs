@@ -699,8 +699,14 @@ fn run_lang_desktop_check(
     )
     .unwrap_or_else(|e| panic!("{lang} compile_with_direct failed: {e}"));
 
-    let app_code = AppCode::open_file(&lib_path, None, &plan, false)
-        .unwrap_or_else(|e| panic!("{lang} desktop open_file failed: {e}"));
+    let app_code = AppCode::open_file(
+        &lib_path,
+        None,
+        &plan,
+        false,
+        exact_linux::app_code::AppIdentity::new(&plan.app_id, false),
+    )
+    .unwrap_or_else(|e| panic!("{lang} desktop open_file failed: {e}"));
     let carrier = ScriptWithAppCode::open(app_code, plan.clone(), ibc, ())
         .unwrap_or_else(|e| panic!("{lang} ScriptWithAppCode::open failed: {e}"));
     let (tx, rx) = mpsc::channel();
@@ -1090,9 +1096,15 @@ pub fn run_desktop_session(
     .unwrap();
 
     let dev_nav = tempfile::tempdir().unwrap();
-    let app_code = AppCode::open_file(&lib_path, None, &plan, true)
-        .unwrap()
-        .with_dev_nav(Some(dev_nav.path().to_path_buf()));
+    let app_code = AppCode::open_file(
+        &lib_path,
+        None,
+        &plan,
+        true,
+        exact_linux::app_code::AppIdentity::new(&plan.app_id, false),
+    )
+    .unwrap()
+    .with_dev_nav(Some(dev_nav.path().to_path_buf()));
     let calls_carrier = ScriptWithAppCode::open(app_code, plan.clone(), ibc.clone(), ()).unwrap();
     admit_hook(&plan, &calls_carrier);
 
@@ -1202,9 +1214,15 @@ pub fn run_desktop_session(
     });
     drop(host);
 
-    let app_code2 = AppCode::open_file(&lib_path, None, &plan, true)
-        .unwrap()
-        .with_dev_nav(Some(dev_nav.path().to_path_buf()));
+    let app_code2 = AppCode::open_file(
+        &lib_path,
+        None,
+        &plan,
+        true,
+        exact_linux::app_code::AppIdentity::new(&plan.app_id, false),
+    )
+    .unwrap()
+    .with_dev_nav(Some(dev_nav.path().to_path_buf()));
     let calls2 = ScriptWithAppCode::open(app_code2, plan.clone(), ibc, ()).unwrap();
     let mut restored = Host::boot(plan, "/", calls2, (), (800, 600)).unwrap();
     restored.frame().unwrap();
@@ -1232,7 +1250,14 @@ pub fn run_desktop_session(
         &c_lib,
     )
     .unwrap();
-    let c_code = AppCode::open_file(&c_lib, None, &c_plan, false).unwrap();
+    let c_code = AppCode::open_file(
+        &c_lib,
+        None,
+        &c_plan,
+        false,
+        exact_linux::app_code::AppIdentity::new(&c_plan.app_id, false),
+    )
+    .unwrap();
     let (c_tx, c_rx) = mpsc::channel();
     let mut c_host = Host::boot(c_plan, "/", c_code, (), (800, 600)).unwrap();
     c_host.wake_with(Box::new(move || {
@@ -1417,7 +1442,14 @@ impl ComboApp {
         &lib_path,
     )
     .unwrap();
-    let app_code = AppCode::open_file(&lib_path, None, &plan, false).unwrap();
+    let app_code = AppCode::open_file(
+        &lib_path,
+        None,
+        &plan,
+        false,
+        exact_linux::app_code::AppIdentity::new(&plan.app_id, false),
+    )
+    .unwrap();
     let (tx, rx) = mpsc::channel();
     let mut host = Host::boot(plan, "/", CombinedCalls { app_code }, (), (800, 600)).unwrap();
     host.wake_with(Box::new(move || {

@@ -225,6 +225,13 @@ impl Calls for Standard {
         }
     }
 
+    #[cfg(feature = "reminders")]
+    fn begin(&mut self, opener: exact_windows::modules::Opener) {
+        if let Some(modules) = &mut self.modules {
+            modules.begin(opener);
+        }
+    }
+
     #[cfg(any(feature = "reminders", feature = "taskbar-badge"))]
     fn flush_reminders(&mut self) {
         if let Some(modules) = &mut self.modules {
@@ -248,6 +255,20 @@ impl Calls for Standard {
     }
 
     #[cfg(feature = "app-code")]
+    fn poll_frame(&mut self) {
+        if let Some(app_code) = &mut self.app_code {
+            app_code.poll_frame();
+        }
+    }
+
+    #[cfg(feature = "app-code")]
+    fn has_pending_latest_streams(&self) -> bool {
+        self.app_code
+            .as_ref()
+            .is_some_and(|c| c.has_pending_latest_streams())
+    }
+
+    #[cfg(feature = "app-code")]
     fn dev_nav_dir(&self) -> Option<&std::path::Path> {
         self.app_code.as_ref().and_then(|c| c.dev_nav_dir())
     }
@@ -256,6 +277,13 @@ impl Calls for Standard {
     fn window_active(&mut self, active: bool) {
         if let Some(app_code) = &mut self.app_code {
             app_code.window_active(active);
+        }
+    }
+
+    #[cfg(feature = "app-code")]
+    fn attach_platform_main(&self, hook: exact_windows::app_code::DesktopPlatformMainHook) {
+        if let Some(app_code) = &self.app_code {
+            app_code.attach_platform_main(hook);
         }
     }
 
@@ -730,32 +758,16 @@ fn check_linked_for(
                 code.check(&path)?;
                 path
             };
-            #[cfg(any(
-                feature = "app-code-timers",
-                feature = "app-code-life",
-                feature = "app-code-secrets",
-                feature = "app-code-files",
-                feature = "app-code-background"
-            ))]
-            let mut app_code = exact_windows::AppCode::open_file_with_config(
+            let mut app_code = exact_windows::AppCode::open_file(
                 &lib_path,
                 Some(digest),
                 &plan,
                 code.http,
-                exact_windows::app_code_services::DesktopServiceConfig::new(
+                exact_windows::app_code::AppIdentity::new(
                     &app.id,
                     matches!(_request, Request::Dev) || app.dev,
                 ),
             )?;
-            #[cfg(not(any(
-                feature = "app-code-timers",
-                feature = "app-code-life",
-                feature = "app-code-secrets",
-                feature = "app-code-files",
-                feature = "app-code-background"
-            )))]
-            let mut app_code =
-                exact_windows::AppCode::open_file(&lib_path, Some(digest), &plan, code.http)?;
             if matches!(_request, Request::Dev) && plan.router.is_some() {
                 app_code = app_code.with_dev_nav(folder(&app).ok());
             }
@@ -777,6 +789,10 @@ fn check_linked_for(
         page.script_files(folder(&app));
     }
     link(&app, &plan, &mut page)?;
+    #[cfg(all(feature = "modules", feature = "app-code"))]
+    if let (Some(app_code), Some(modules)) = (page.app_code.as_ref(), page.modules.as_ref()) {
+        app_code.set_package_host(modules.package_host());
+    }
     #[cfg(all(feature = "modules", feature = "script"))]
     if let Some(modules) = page.modules.as_mut().filter(|_| joined) {
         exact_js_ibex::IbexAppCarrier::verify_partition(&plan, &app.module, &[])?;

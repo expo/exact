@@ -136,6 +136,7 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
     use exact_core_plan::{node_bindings, BindingKey};
     let follows_box = exact_core_plan::follows_box_test(plan);
     let gaps_lines = exact_core_plan::gaps_lines(plan);
+    let requests_leading = exact_core_plan::requests_leading(plan);
     let scales_font = exact_core_plan::scales_font(plan);
     let intervals = matches!(target, "ios" | "macos" | "android");
     let corners = matches!(target, "web" | "terminal");
@@ -166,6 +167,9 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
             }
             if !intervals && b.is_prop(PropId::Start) {
                 return Some((b, crate::terminal::no_interval_progress(target)));
+            }
+            if !matches!(target, "ios" | "macos") && requests_leading(b) {
+                return Some((b, crate::terminal::no_font_leading(target)));
             }
             if !matches!(target, "ios" | "macos") && scales_font(b) {
                 return Some((b, crate::terminal::no_scaled_font(target)));
@@ -836,7 +840,7 @@ pub(crate) fn reorder_refusals(
 
 fn check_tilts(plan: &Plan, target: &str, map: Option<&SourceMap>, errors: &mut Vec<CompileError>) {
     use exact_core_plan::{node_bindings, BindingKey};
-    if target == "web" {
+    if matches!(target, "web" | "macos") {
         return;
     }
     for (index, node) in plan.nodes.iter().enumerate() {
@@ -852,7 +856,7 @@ fn check_tilts(plan: &Plan, target: &str, map: Option<&SourceMap>, errors: &mut 
         errors.push(contract_lower::LowerError {
             id: "lower-attr-value",
             span: source.map_or(Span::default(), |(_, span)| span),
-            message: format!("Only the web draws `rotateY()` with or without `perspective()` in `transform`. For `{target}`, omit the tilt and keep `translate` and `rotate`."),
+            message: format!("The web and macOS draw `rotateY()` with or without `perspective()` in `transform`. For `{target}`, omit the tilt and keep `translate` and `rotate`."),
         }.into());
     }
 }

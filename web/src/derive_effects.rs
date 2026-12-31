@@ -11,6 +11,7 @@ pub(crate) struct Effects {
     pub(super) computed: bool,
     pub(super) refuses: bool,
     pub(super) list_work: bool,
+    list_steps: bool,
     pub arithmetic: bool,
     pub resource: bool,
     pub concat: bool,
@@ -31,6 +32,7 @@ impl Effects {
             computed: before.computed || other.computed,
             refuses: before.refuses || other.refuses,
             list_work: before.list_work || other.list_work,
+            list_steps: before.list_steps || other.list_steps,
             arithmetic: before.arithmetic || other.arithmetic,
             resource: before.resource || other.resource,
             concat: before.concat || other.concat,
@@ -40,6 +42,20 @@ impl Effects {
         };
         *self != before
     }
+}
+
+/// A worker may reach a reader before its inputs. Its counter must include
+/// the list steps of those inputs even when the reader hits the cache.
+pub(crate) fn list_steps(plan: &Plan, body: Code) -> bool {
+    use crate::expr::Helper::ListSteps;
+    if !crate::component_factories::may_split_view(plan) {
+        return ListSteps.needed(plan);
+    }
+    let steps = effects(plan, body).list_steps;
+    if steps {
+        ListSteps.require(plan);
+    }
+    steps
 }
 
 pub(crate) fn effects(plan: &Plan, code: Code) -> Effects {
@@ -94,6 +110,7 @@ fn direct(plan: &Plan, ops: &[Instruction]) -> Effects {
         e.arithmetic |= arithmetic(i);
         match i.op {
             Opcode::Unwrap => e.refuses = true,
+            Opcode::Map | Opcode::Filter => e.list_steps = true,
             // LoadParam in a request reads the request item, never the view row.
             Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound => {
                 e.frames = true;
@@ -114,6 +131,7 @@ fn direct(plan: &Plan, ops: &[Instruction]) -> Effects {
                 let Some(f) = Stdlib::from_wire(i.args[0] as u8) else {
                     continue;
                 };
+                e.list_steps |= f != Stdlib::Range && exact_plan::bytecode::stdlib_list_stepped(f);
                 match crate::expr::call_check(f) {
                     CallCheck::Total => (),
                     CallCheck::Refuses => e.refuses = true,
@@ -149,4 +167,35 @@ pub(crate) fn takes_item(plan: &Plan, d: &exact_plan::DerivesRow) -> bool {
         && e.frames
         && !e.needs_array
         && !e.instance
+}
+
+// When a map rebuilds a record, every row that captures it would otherwise
+// compare its entire nested list again, even if only a label changed.
+pub(super) fn mapped_groups(plan: &Plan, d: &exact_plan::DerivesRow) -> bool {
+    use exact_plan::TypeKind::{List, Record};
+    let ty = plan.type_(d.ty);
+    ty.kind == List
+        && ty.elem.is_some_and(|id| {
+            let record = plan.type_(id);
+            record.kind == Record
+                && record
+                    .fields
+                    .iter()
+                    .any(|f| plan.type_(plan.field(f).ty).kind == List)
+        })
+        && exact_plan::bytecode::instructions(plan.code(d.body))
+            .any(|op| op.unwrap().op == Opcode::Map)
+}
+
+pub(super) fn group_lists(plan: &Plan) -> bool {
+    let eligible = |id: usize| mapped_groups(plan, &plan.derives[id]);
+    if plan.facts.tx_split {
+        (0..plan.derives.len()).any(eligible)
+    } else {
+        plan.facts
+            .derive_functions
+            .borrow()
+            .keys()
+            .any(|&id| eligible(id as usize))
+    }
 }

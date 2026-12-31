@@ -553,6 +553,7 @@ fn contextual_attributes_are_refused_elsewhere() {
         ("rowspan", "view", "rowspan=2"),
         ("scope", "view", "scope=\"col\""),
         ("partition", "view", "partition=\"persist:work\""),
+        ("-exact-navigation", "view", r#"-exact-navigation="all""#),
         (
             "messageOrigins",
             "view",
@@ -1094,6 +1095,7 @@ fn placeholder_answers_with_its_block() {
         let out = stdout(&vocab(&[name]));
         assert!(out.contains("::placeholder (a concept)"), "{name}: {out}");
         assert!(out.contains("font-size=16"), "{name}: {out}");
+        assert!(out.contains("across modes and platforms"), "{name}: {out}");
         assert!(!out.contains("native module"), "{name}: {out}");
     }
     let all: Value = serde_json::from_str(&stdout(&vocab(&["--json"]))).unwrap();
@@ -1117,6 +1119,7 @@ fn transform_vocab_names_the_functions_and_the_individual_properties() {
             "`skewX`",
             "translate=\"0px 25px\"",
             "The web, iOS, macOS, Android canvas boxes and Linux draw",
+            "On the web and macOS, a `row`",
         ] {
             assert!(note.contains(expected), "{expected}: {note}");
         }

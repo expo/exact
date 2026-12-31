@@ -432,25 +432,32 @@ unsafe fn winrt_request_hello_verification(prompt: &str) -> Result<u32, String> 
 /// Per-session Windows Credential Manager (`<= 2560 B`) + DPAPI (`> 2560 B`) secret store (P12).
 pub struct WindowsSecretStore {
     app_id: String,
+    dev: bool,
     dpapi_dir: PathBuf,
     lock: Mutex<()>,
 }
 
 impl WindowsSecretStore {
-    pub fn new(app_id: String, dpapi_dir: PathBuf) -> Self {
+    pub fn new(app_id: String, dev: bool, dpapi_dir: PathBuf) -> Self {
         Self {
             app_id,
+            dev,
             dpapi_dir,
             lock: Mutex::new(()),
         }
     }
 
     fn target_name(&self, name: &str) -> String {
-        format!("exact:{}:{name}", self.app_id)
+        if self.dev {
+            format!("exact:dev:{}:{name}", self.app_id)
+        } else {
+            format!("exact:{}:{name}", self.app_id)
+        }
     }
 
     fn dpapi_path(&self, name: &str) -> PathBuf {
         let mut h = Sha256::new();
+        h.update(if self.dev { b"dev\0" } else { b"app\0" });
         h.update(self.app_id.as_bytes());
         h.update(b"\0");
         h.update(name.as_bytes());
@@ -778,23 +785,22 @@ impl Drop for TbsSession {
 /// ECIES decryption inside the TPM silicon, gated by Windows Hello when `UnlockPolicy != None`.
 pub struct WindowsTpmKeyStore {
     app_id: String,
+    dev: bool,
     key_dir: PathBuf,
     lock: Mutex<()>,
 }
 
 impl WindowsTpmKeyStore {
-    pub fn new(app_id: String) -> Self {
-        let base = std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .unwrap_or_else(std::env::temp_dir);
-        let key_dir = base.join("Exact").join("apps").join(&app_id).join("tpm2");
-        Self::new_in_dir(app_id, key_dir)
+    pub fn new(app_id: String, dev: bool) -> Self {
+        let key_dir =
+            super::app_data_dir(&super::AppIdentity::new(app_id.clone(), dev)).join("tpm2");
+        Self::new_in_dir(app_id, dev, key_dir)
     }
 
-    pub fn new_in_dir(app_id: String, key_dir: PathBuf) -> Self {
+    pub fn new_in_dir(app_id: String, dev: bool, key_dir: PathBuf) -> Self {
         Self {
             app_id,
+            dev,
             key_dir,
             lock: Mutex::new(()),
         }
@@ -802,6 +808,7 @@ impl WindowsTpmKeyStore {
 
     fn key_paths(&self, name: &str) -> (PathBuf, PathBuf) {
         let mut h = Sha256::new();
+        h.update(if self.dev { b"dev\0" } else { b"app\0" });
         h.update(self.app_id.as_bytes());
         h.update(b"\0");
         h.update(name.as_bytes());
@@ -911,5 +918,25 @@ impl HardwareKeyStore for WindowsTpmKeyStore {
         let _ = fs::remove_file(priv_path);
         let _ = fs::remove_file(pub_path);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod dev_isolation_tests {
+    use super::*;
+
+    #[test]
+    fn windows_secret_and_tpm_stores_separate_dev_and_prod() {
+        let prod_s =
+            WindowsSecretStore::new("com.example.win".into(), false, PathBuf::from("C:\\tmp\\p"));
+        let dev_s =
+            WindowsSecretStore::new("com.example.win".into(), true, PathBuf::from("C:\\tmp\\d"));
+        assert_ne!(prod_s.target_name("tok"), dev_s.target_name("tok"));
+        assert_ne!(prod_s.dpapi_path("tok"), dev_s.dpapi_path("tok"));
+
+        let prod_k = WindowsTpmKeyStore::new("com.example.win".into(), false);
+        let dev_k = WindowsTpmKeyStore::new("com.example.win".into(), true);
+        assert_ne!(prod_k.key_dir, dev_k.key_dir);
+        assert_ne!(prod_k.key_paths("sig"), dev_k.key_paths("sig"));
     }
 }

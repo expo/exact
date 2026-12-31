@@ -71,7 +71,15 @@ pub enum PaintValue {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoxList {
     pub text: alloc::borrow::Cow<'static, str>,
-    pub matrix: [u32; 6],
+    pub matrix: BoxMatrix,
+}
+
+#[cfg(any(not(exact_core_product), exact_box_transforms))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoxMatrix {
+    Affine([u32; 6]),
+    /// Degrees and reciprocal camera distance, both stored as float bits.
+    Tilt(u32, u32),
 }
 
 pub use motion::{Rotation, IDENTITY_ROTATION};
@@ -116,7 +124,7 @@ pub use shadows::{ShadowColour, ShadowLayer, ShadowList};
 #[path = "motion.rs"]
 mod motion;
 #[cfg(not(exact_core_no_std))]
-pub use motion::{named_animations, parse_keyframe_animation};
+pub use motion::{named_animations, parse_keyframe_animation, parse_tracks};
 pub use motion::{
     press_opacity_active, press_scale_active, AnimEasing, AnimEntry, AnimList, AnimStop, Timeline,
     TimelineInputs,
@@ -159,8 +167,10 @@ pub struct ColourScope {
 impl PaintInputs<'_> {
     #[cfg(any(not(exact_core_product), exact_box_transforms))]
     pub fn matrix(&self) -> Option<[f32; 6]> {
-        self.transform_list
-            .map(|list| list.matrix.map(f32::from_bits))
+        self.transform_list.and_then(|list| match list.matrix {
+            BoxMatrix::Affine(m) => Some(m.map(f32::from_bits)),
+            BoxMatrix::Tilt(..) => None,
+        })
     }
 
     pub fn colour_scope(&self) -> Option<ColourScope> {

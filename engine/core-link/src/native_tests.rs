@@ -1,6 +1,7 @@
 use super::*;
 
 mod android_media_tests;
+mod apple_visibility_tests;
 mod native_format_tests;
 mod native_frame_tests;
 mod native_grouped_tests;
@@ -463,8 +464,8 @@ fn android_links_refuse_missing_canvas_effects() {
             r#"transform-origin="top left" scale=1.2 transition="translate 1s""#,
             "translate",
         ),
-        (r#"transition="all 1s, translate 0s, rotate 0s""#, "opacity"),
-        (r#"transition="all 1s, translate 0s, opacity 0s""#, "rotate"),
+        (r#"transition="all 1s""#, "visibility"),
+        (r#"transition="rotate 1s steps(2)""#, "rotate"),
         (
             r#"transition=(on ? "opacity 2s steps(2)" : "none")"#,
             "opacity",
@@ -1028,6 +1029,28 @@ fn only_a_declared_language_or_a_replaceable_plan_selects_text_language() {
 }
 
 #[test]
+fn only_automatic_hyphens_or_a_replaceable_plan_select_divided_words() {
+    use exact_plan::code_links::HYPHENS;
+    for (style, divides) in [
+        ("", false),
+        (r#"hyphens="none""#, false),
+        (r#"hyphens="auto""#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    text \"Wednesday\" {style}\n"
+        ))
+        .unwrap();
+        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
+        assert_eq!(links.contains(HYPHENS), divides);
+        // AppKit's own drawing divides no word.
+        let links_of_mac = emit_appkit(&plan, false, false, true, false).unwrap();
+        assert!(!links_of_mac.contains(HYPHENS));
+        enable_plan_updates(&mut links);
+        assert_eq!(links.matches(HYPHENS).count(), 1);
+    }
+}
+
+#[test]
 fn only_a_shrinking_text_or_a_replaceable_plan_selects_text_fit() {
     use exact_plan::code_links::TEXT_FIT;
     for (style, measures, shrinks) in [
@@ -1370,116 +1393,6 @@ fn only_a_bottom_bar_links_the_sibling_lookup() {
             enable_plan_updates(&mut links);
             assert_eq!(links.matches(BOTTOM_BAR).count(), 1);
         }
-    }
-}
-
-#[test]
-fn apple_visibility_selects_only_hosts_that_can_empty_the_whole_box() {
-    for (element, projects) in [
-        (r#"text "Measure" visibility="hidden""#, Some(false)),
-        (
-            r#"text "Label" visibility=(open ? "visible" : "hidden")"#,
-            Some(true),
-        ),
-        (
-            r#"button "Go" visibility=(open ? "visible" : "hidden")"#,
-            Some(true),
-        ),
-        (
-            r#"column visibility=(open ? "visible" : "hidden"):
-      button "Status" press=toggle -exact-menu="status""#,
-            None,
-        ),
-        (
-            r#"column visibility=(open ? "visible" : "hidden"):
-      row role="toolbar" toolbarPlacement="bottom":
-        button "Close" press=toggle"#,
-            None,
-        ),
-        (
-            r#"column visibility=(open ? "visible" : "hidden"):
-      column navigationScroll="content""#,
-            None,
-        ),
-        (
-            r#"row role="toolbar" toolbarPlacement="bottom":
-      button "Close" press=toggle visibility=(open ? "visible" : "hidden")"#,
-            None,
-        ),
-        (
-            r#"button visibility=(open ? "visible" : "hidden"):
-      text "Caption" visibility="visible""#,
-            None,
-        ),
-        (
-            r#"column visibility="hidden":
-      input aria-label="Name""#,
-            None,
-        ),
-        (
-            r#"text:
-      text "Run" visibility=(open ? "visible" : "hidden")"#,
-            None,
-        ),
-    ] {
-        let plan = contract::compile(&format!(
-            "component App:\n  state open = true\n  action toggle:\n    open = !open\n  view:\n    {element}\n"
-        ))
-        .unwrap();
-        for emit in [emit_uikit, emit_appkit] {
-            let result = emit(&plan, false, false, true, false);
-            if let Some(expected) = projects {
-                assert_eq!(
-                    result.unwrap().contains("with_apple_visibility"),
-                    expected,
-                    "{element}"
-                );
-            } else {
-                assert!(result.is_err_and(|e| e.contains("visibility")), "{element}");
-            }
-        }
-    }
-}
-
-#[test]
-fn apple_visibility_keeps_native_tab_items_together() {
-    let source = r#"routes nav:
-  tab inbox "/"
-  tab settings "/settings"
-component App:
-  state open = true
-  action pick(name: string):
-    nav = select(nav, name)
-  view:
-    main navigationKey=`${top(nav).id}`:
-      column flex=1 navigationKey=`${top(nav).id}`:
-        text "Page"
-      row role="tablist":
-        row role="tab" press=pick("inbox"):
-          image "symbol:home"
-          text "Inbox"
-        row role="tab" press=pick("settings"):
-          image "symbol:settings"
-          text "Settings"
-"#;
-    for target in [
-        r#"role="tablist""#,
-        r#"role="tab""#,
-        r#"image "symbol:home""#,
-    ] {
-        let bound = source.replacen(
-            target,
-            &format!(r#"{target} visibility=(open ? "visible" : "hidden")"#),
-            1,
-        );
-        let plan = contract::compile(&bound).unwrap();
-        assert!(crate::plan_uses_native_tab_bar(&plan));
-        let result = emit_uikit(&plan, true, false, true, false);
-        assert!(result.is_err_and(|e| e.contains("visibility")), "{target}");
-        emit_appkit(&plan, true, false, true, false).unwrap();
-        let drawn = bound.replace(r#"role="tablist""#, r#"role="tablist" appearance="none""#);
-        let plan = contract::compile(&drawn).unwrap();
-        emit_uikit(&plan, true, false, true, false).unwrap();
     }
 }
 

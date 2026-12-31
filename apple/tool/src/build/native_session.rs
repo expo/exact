@@ -483,6 +483,7 @@ impl Host {
         hooks.select_typing(plan, false);
         hooks.middle_ellipsis = selection::middle_ellipsis(plan);
         hooks.line_room = selection::line_room(plan);
+        hooks.font_leading = exact_core_plan::font_leading(plan);
         hooks.numerals = selection::numerals(plan);
         hooks.face_options = selection::face_options(plan);
         hooks.scroll_zoom = exact_core_plan::max_zoom(plan);
@@ -669,7 +670,7 @@ impl Host {
         files.swift(hooks.inset_clip, "clip/InsetClip");
         files.swift(hooks.inset_clip && hooks.button, "clip/ButtonClip");
         files.swift(
-            hooks.text_size_limit || selection::grouped_labels(plan),
+            hooks.text_size_limit || hooks.font_leading || selection::grouped_labels(plan),
             "text-size/TextSizeCategory",
         );
         files.swift(hooks.text_size_limit, "text-size/TextSizeLimit");

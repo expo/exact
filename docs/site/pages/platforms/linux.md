@@ -46,6 +46,10 @@ The `linux` profile keeps the presenters small, and compiles for speed what a pa
 
 An app whose TypeScript [shares state across calls](../typescript.md#keep-a-client-on-linux) with `dataActor` needs a presenter that you install by itself.
 
+An app with [`"renderer": "uniform"`](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer) uses no presenter. Each build compiles the app's window with the parts that the app needs, so skip the installs of presenters on this page. Install the development files that they name, such as those of GStreamer for a video.
+
+Such an app can also use styles that `exact check linux` refuses in other apps, on boxes, texts, pictures and buttons: `dashed` and `dotted` borders, `box-shadow`, [`text-shadow` and `drop-shadow()`](../styles.md#cast-a-shadow-from-text-or-artwork), [`blur()`](../styles.md#blur-a-picture) and, on boxes, [gradients](../styles.md#layer-gradients-behind-a-container). GTK draws text fields and other form controls, which refuse them.
+
 An app with [translations](../contract.md#translated-text), `exactTime()` or a countdown needs these two presenters.
 
 ```sh
@@ -134,7 +138,7 @@ component App:
 - `playbackRate` goes from 0.25 to 4, and the sound keeps its pitch. `poster` takes what the `src` of an `image` takes, except a `symbol:`.
 - `exact check linux` refuses `ratechange` and every `controls` value except the literal `false`. Put Play, Pause and the speed on buttons that change `paused` and `playbackRate`.
 - A video hears `play`, `playing`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`. `fastSeek` and `currentTime` move it.
-- An app with a game, a drawing of its own Rust or `"renderer": "uniform"` plays no video.
+- An app with a game or a drawing of its own Rust plays no video.
 
 The app needs presenters with the `videos` feature, which need the development files of GStreamer. Install the core presenters again with it:
 
@@ -316,13 +320,71 @@ component App:
 
 `setLoginItem` needs a press, in the window or in the menu of the icon. It writes `autostart/<app id>.desktop` in `$XDG_CONFIG_HOME`, which is `.config` in the home folder by default. This [XDG Autostart](https://specifications.freedesktop.org/autostart-spec/latest/) entry starts the executable that is running. `login.enabled` follows the file, so it also changes when the person turns the app off in the desktop's settings.
 
-- `login.launchedAtLogin` stays true for as long as an app that the login started runs. The app's window opens at login too.
+- `login.launchedAtLogin` stays true for as long as an app that the login started runs.
 - After the app is removed, the desktop skips its entry. If you move the executable, turn the setting on again.
 - If another copy of the app with the same id opens at login, the stream and `setLoginItem` fail. Turn the setting off in that copy first.
 - `openLoginItemSettings()` opens the list of startup apps on GNOME, KDE Plasma, Cinnamon, MATE and Xfce. It fails if the desktop has no such program, for example on a GNOME without Tweaks.
 - In a Flatpak, `setLoginItem` asks the [Background portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Background.html). It fails if the portal refuses. The sandbox hides the desktop's own settings, so `login.enabled` then shows what the app set last.
 
-An app with a collection cannot use the package on Linux.
+At login, an app with an [icon in the panel](#put-an-icon-in-the-panel) starts without its window. A click on the icon opens it if `press` calls `focus()`, as in the example, and so does opening the app again. Until then, state and timers go on, and `exactPage()` reads `visibilityState` as `"hidden"`. The window opens by itself in two cases:
+
+- The first frame has no icon. Do not put the button in an `if` that waits for data.
+- No panel shows the icon within 10 seconds, for example on a GNOME without the extension.
+
+An app without an icon opens its window at login.
+
+An app with a [collection](../data.md) offers the setting in the same way, also with an account or `app.ts`. The setting belongs to the installed app, so it stays when a person signs out. Beside it, such an app cannot read `exactPage()`, call `openWindow`, show remote images, or use native views and modules other than these:
+
+- With a collection that stays on the device, the clipboard and reminders. The app cannot send network requests.
+- With a collection that belongs to an account, the clipboard without `readImage`. The app can send only the `GET` request that reads the profile of the signed-in person, and follow [declared streams](../../../@main/web/DATA.md#follow-a-declared-stream).
+
+If the collection belongs to an account, the sign-in screen opens at login for a person who is signed out, unless that screen has an icon too.
+
+## Show a reminder
+
+`scheduleLocal` from `@exact/notifications` shows a notification of the desktop. Add the package and its grant to `app.json`:
+
+```json
+{
+  "app": { "id": "com.example.plants", "name": "Plants" },
+  "packages": ["@exact/notifications"],
+  "grants": ["notifications.deliver"]
+}
+```
+
+```contract
+use scheduleLocal, cancelLocal, ReminderAction, notificationclick, NotificationEvent from "@exact/notifications"
+component App:
+  resource time = exactTime()
+  state answer = "No answer yet"
+  action ask:
+    scheduleLocal(id="water", title="Water the plants", actions=[ReminderAction(action="done", title="Done", placeholder=none, textInputButtonTitle=none), ReminderAction(action="later", title="In an hour", placeholder=none, textInputButtonTitle=none)])
+  action everyMorning:
+    scheduleLocal(id="morning", title="Look at the plants", daily="08:30")
+  action stop:
+    cancelLocal(id="morning")
+  action answered(e: NotificationEvent):
+    answer = `${e.id} ${e.action}`
+    if e.action == "later":
+      scheduleLocal(id="water", title="Water the plants", at=time.epochAtZero + performanceNow() + 3600000)
+  view:
+    column gap=8 notificationclick=answered:
+      text answer
+      button "Ask now" press=ask
+      button "Every morning" press=everyMorning
+      button "Stop" press=stop
+```
+
+Press **Ask now**, then **Done** in the notification, and the window shows `water done`. A click beside the buttons leaves `e.action` empty.
+
+No Linux service keeps a schedule for an app. The app keeps its reminders with `at` or `daily` itself, in `modules/notifications/reminders.json` in its data folder:
+
+- While the app runs, also with its window hidden, each reminder shows at its time. After the computer wakes from sleep, it can take a minute.
+- A reminder that came due while the app was closed shows when the app next starts. One with `daily` shows once, however many days have passed.
+- To show reminders without the person opening the app, offer to [open it at login](#open-at-login) and [keep it in the panel](#put-an-icon-in-the-panel).
+- `daily` follows the clock of the computer through daylight saving time and a new time zone. If clocks skip the time, the reminder comes as much later as they go forward.
+
+[Local reminders](../../../@main/modules/PACKAGES.md#remind-at-a-set-time) lists the rules of every host and what a click does [after exit](../../../@main/modules/PACKAGES.md#hear-a-reminder-tap).
 
 ## Show a sidebar
 
@@ -545,7 +607,7 @@ impl Operations for Provider {
         Ok("app:/data/modules/snapshots/blue.dot".into())
     }
 
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    #[cfg(any(target_os = "linux", target_os = "windows", target_family = "wasm"))]
     const IMAGE_DECODER: Option<super::api::picture::ImageDecoder> = Some(|file, (width, height)| {
         use super::api::picture::Srgb;
         if file != b"DOT" {
@@ -559,7 +621,7 @@ impl Operations for Provider {
 }
 ```
 
-Linux and [Windows](windows.md#use-a-rust-crate) have `IMAGE_DECODER` and `api::picture`. The `#[cfg]` lets the same `rust/lib.rs` compile for the app's other platforms. On the web, [a script of the module](../../../@main/modules/AUTHORING.md#decode-pictures-on-the-web) reads such a picture.
+Linux and [Windows](windows.md#use-a-rust-crate) have `IMAGE_DECODER` and `api::picture`. The `#[cfg]` lets the same `rust/lib.rs` compile for the app's other platforms. On the web, [one line in the module's `web` folder](../../../@main/modules/AUTHORING.md#use-the-rust-decoder-on-the-web) uses this decoder.
 
 The first picture that needs the decoder loads the module's library, also before the page has called the module. A file under a module's folder goes only to that module. Return `None` for an unknown signature and `Some(Err(reason))` for a damaged still. The image’s `error` action gets the reason. A panic, a wrong buffer length or a library that does not load also runs the `error` action.
 
@@ -693,6 +755,51 @@ component App:
 ```
 
 Use live mode with `"slots": { "watched": "tour.watched.v1" }`. After the update the videos of the page start from the beginning.
+
+### Decorations beside updates or activities
+
+To colour ranges of a field with [`decorations`](../contract-grammar.md#decorations), install the update presenter with `field-decorations`:
+
+```sh
+cargo install --locked --profile linux --path host/linux --bin exact-linux-updates --features signed-live,signed-network,orientation,field-decorations
+```
+
+An app with live activities opens in `exact-linux-activities`, or in `exact-linux-activity-queries` if it also has queries in Rust. This command installs both:
+
+```sh
+cargo install --locked --profile linux --path host/linux --bin exact-linux-activities --bin exact-linux-activity-queries --features activity-queries,field-decorations
+```
+
+A drawing app builds its own presenter, so it needs no other feature.
+
+This editor keeps its comment green and italic while a person types in front of it, and through an update:
+
+```contract
+type Release = { staged: bool }
+decoration comment color="#15803d" font-style="italic"
+
+component App:
+  resource release = exactDelivery() as shape Release
+  state draft = "let x = 1;\n// note"
+  derive start = draft.indexOf("//")
+  derive marks = TextDecorations(value=draft, spans=start < 0 ? [] : [TextDecorationSpan(name="comment", start=start, end=draft.length)])
+  action edit(value: string):
+    draft = value
+  action check:
+    deliveryCheck()
+  action update:
+    deliveryActivate()
+  view:
+    column gap=12:
+      textarea value=draft input=edit decorations=marks font-family="monospace" height=120 aria-label="Source"
+      button "Check for an update" press=check
+      if release.staged:
+        button "Update now" press=update
+```
+
+Use live mode with `"slots": { "draft": "editor.draft.v1" }`, so that the update keeps the text. An installed app whose presenter lacks the feature keeps its release when an update adds `decorations`. Install a new build first.
+
+### Files that an update brings
 
 An update brings no video files. It can play each clip that the installed app has, and any `https` address. If an update names a clip that is not installed, the app keeps its release and [`exactDelivery()`](../../../@main/modules/BUILTINS.md#read-the-apps-release) reports `incompatible`. To add or change a clip, install a new build, and give a changed clip a new name so that no update expects the old one. In live mode a video has no `poster`, as the page has no pictures.
 

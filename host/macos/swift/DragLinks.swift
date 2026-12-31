@@ -203,7 +203,11 @@ final class LinkDrag: NSPanGestureRecognizer {
     guard hit(origin) != nil else { return }
     let rect = control.visibleContentBounds
     guard !rect.isEmpty, let rep = control.bitmapImageRepForCachingDisplay(in: rect) else { return }
+    let restore = control.enclosingSessionView().map {
+      stillMacUniform($0, control, control.nodeId)
+    }
     control.cacheDisplay(in: rect, to: rep)
+    restore?()
     let image = NSImage(size: rect.size)
     image.addRepresentation(rep)
     // Drawing can run application code. Recheck the original window hit at handoff.

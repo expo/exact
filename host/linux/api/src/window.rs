@@ -55,6 +55,13 @@ pub(super) fn command_control(name: &str) -> bool {
 }
 
 pub(super) fn interactions(plan: &Plan, drawing: bool) -> Interactions {
+    let mut used = beside_decorations(plan, drawing);
+    used.collection_commands |= exact_core_plan::field_decorations(plan);
+    used
+}
+
+/// What an app uses apart from `decorations`, for a window that draws those without the commands.
+pub(super) fn beside_decorations(plan: &Plan, drawing: bool) -> Interactions {
     use exact_core_plan::{native_tables::binding_uses_menu_placement, BindingKey};
     use PropId::*;
     let mut drags = false;
@@ -71,9 +78,7 @@ pub(super) fn interactions(plan: &Plan, drawing: bool) -> Interactions {
             Some(ReorderFor | ReorderGroup | HeightDragFor) => drags = true,
             Some(AccessibilityKeyShortcuts) => collection_commands |= !drawing,
             Some(MenuPlacement | MenuRemove | Title) if cfg!(feature = "tray") => placed = true,
-            Some(MenuPlacement | MenuRemove | MenuKeys | Title | Decorations) => {
-                collection_commands = true
-            }
+            Some(MenuPlacement | MenuRemove | MenuKeys | Title) => collection_commands = true,
             Some(SemanticTag) => collection_commands |= b.direct_text(plan) == Some("label"),
             Some(Type) => {
                 collection_commands |= b
@@ -110,21 +115,23 @@ pub(super) fn interactions(plan: &Plan, drawing: bool) -> Interactions {
     }
 }
 
-const WINDOW: NativeTables = {
+/// The tables of a window. `DRAWN` adds what only the uniform renderer draws.
+const fn tables<const DRAWN: bool>() -> NativeTables {
     let window = NativeTables::GTK
         .with_full_screen()
         .with_intersections()
-        .with_before_unload();
+        .with_before_unload()
+        .with_uniform_renderer(DRAWN);
     #[cfg(feature = "reader")]
     let window = window.with_frame_moves();
     #[cfg(feature = "videos")]
     let window = window.with_gtk_video();
     window
-};
+}
 
 pub fn desktop_links() -> exact_core_plan::Links {
     exact_core_plan::Links {
-        native: Some(&WINDOW),
+        native: Some(const { &tables::<{ cfg!(feature = "uniform") }>() }),
         styles: Some(&motion::STYLES),
         columns: Some(exact_core_link::VISIBILITY_COLUMNS),
         ..exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Neutral, true)
@@ -137,29 +144,28 @@ pub fn status_item(plan: &Plan) -> bool {
 }
 
 /// The commands and controls of the window. `opens` admits `openURL`.
-fn native(plan: &Plan, opens: bool) -> &'static NativeTables {
+fn native<const DRAWN: bool>(plan: &Plan, opens: bool) -> &'static NativeTables {
     #[cfg(feature = "tray")]
     if status_item(plan) {
-        const KEPT: &NativeTables = &WINDOW.with_kept_window();
         #[cfg(feature = "web-links")]
         if opens {
-            return const { &KEPT.with_web_links() };
+            return const { &tables::<DRAWN>().with_kept_window().with_web_links() };
         }
-        return KEPT;
+        return const { &tables::<DRAWN>().with_kept_window() };
     }
     #[cfg(feature = "web-links")]
     if opens {
-        return const { &WINDOW.with_web_links() };
+        return const { &tables::<DRAWN>().with_web_links() };
     }
     let _ = (plan, opens);
-    &WINDOW
+    const { &tables::<DRAWN>() }
 }
 
 /// A status item takes no room in the window, and can bring back a window that the app hides.
 /// The presenter of an `iframe` and the one with the window's commands run `openURL`.
 pub fn window_links(plan: &Plan) -> exact_core_plan::Links {
     let links = exact_core_plan::Links {
-        native: Some(native(plan, true)),
+        native: Some(native::<{ cfg!(feature = "uniform") }>(plan, true)),
         ..desktop_links()
     };
     #[cfg(feature = "tray")]
@@ -172,10 +178,21 @@ pub fn window_links(plan: &Plan) -> exact_core_plan::Links {
     links
 }
 
-/// `links` for a window that runs `openURL` only beside an `iframe`.
-pub fn without_browser(plan: &Plan, links: exact_core_plan::Links) -> exact_core_plan::Links {
+/// `links` for a window that runs `openURL` only beside an `iframe` or if it `opens` pages. `drawn` says
+/// whether the uniform renderer draws the window.
+pub fn opened(
+    plan: &Plan,
+    links: exact_core_plan::Links,
+    opens: bool,
+    drawn: bool,
+) -> exact_core_plan::Links {
+    let opens = opens || iframe(plan);
+    let native = match drawn {
+        true => native::<true>(plan, opens),
+        false => native::<false>(plan, opens),
+    };
     exact_core_plan::Links {
-        native: Some(native(plan, iframe(plan))),
+        native: Some(native),
         ..links
     }
 }

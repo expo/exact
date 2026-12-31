@@ -88,7 +88,7 @@ unsafe extern "system" {
     ) -> i32;
 }
 
-fn known_local_app_data() -> PathBuf {
+pub(super) fn known_local_app_data() -> PathBuf {
     let mut raw: *mut u16 = ptr::null_mut();
     let hr = unsafe { SHGetKnownFolderPath(&FOLDERID_LOCAL_APPDATA, 0, ptr::null_mut(), &mut raw) };
     if hr >= 0 && !raw.is_null() {
@@ -106,22 +106,15 @@ fn known_local_app_data() -> PathBuf {
             return path;
         }
     }
-    std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(std::env::temp_dir)
+    std::env::temp_dir()
 }
 
-/// Resolves Windows per-app known folders (`data`, `caches`, `temp`, `shared`, `assets`).
+/// Resolves Windows per-app folders (`data`, `caches`, `temp`, `shared`, `assets`) through
+/// `exact_linux_api::app_dir`.
 pub fn windows_app_folders(app_id: &str, dev: bool, assets_dir: Option<PathBuf>) -> AppFolders {
-    let space = if dev { "dev" } else { "apps" };
-    let root = known_local_app_data()
-        .join("Exact")
-        .join(space)
-        .join(app_id);
-    let data = root.join("data");
-    let caches = root.join("caches");
-    let temp = std::env::temp_dir().join("Exact").join(space).join(app_id);
+    let data = super::app_data_dir(&super::AppIdentity::new(app_id, dev));
+    let caches = data.join("caches");
+    let temp = exact_linux_api::app_dir(&std::env::temp_dir().join("Exact"), app_id, dev);
     let _ = fs::create_dir_all(&data);
     let _ = fs::create_dir_all(&caches);
     let _ = fs::create_dir_all(&temp);

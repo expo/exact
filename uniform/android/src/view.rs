@@ -13,16 +13,16 @@ use crate::{
 };
 use exact_gpu_device::Size;
 use exact_gpu_vulkan::LayerMemory;
-use exact_painted::{APART, Part, Read};
-use exact_scene::{KeyframeAnim, Kind, Placed, Revision, Snapshot, Transform};
+use exact_painted::{APART, Part, Read, movers};
+use exact_scene::{Kind, Placed, Revision, Snapshot};
 use exact_uniform::{
     Again, Bytes, Encoded, Face, Letter, LetterKey, Picture, Pictures, Port, Pull, QuickMap,
-    QuickSet, RasterKey, Scheme, Stand, Stood, Texts, Tiles, Vectors, Whole, Workers, again,
+    QuickSet, RasterKey, Said, Scheme, Stand, Stood, Texts, Tiles, Vectors, Whole, Workers, again,
 };
 use exact_vector::shapes;
 use std::{
     borrow::Cow,
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     ffi::{CString, c_char, c_int},
     path::PathBuf,
     sync::Arc,
@@ -131,6 +131,11 @@ pub struct View {
     /// The host's palette, if the app has a colour of it.
     palette: Option<colours::Words>,
     vectors: Vectors,
+    /// The time on the host's clock, in seconds, and whether a drawing that changes is at its end at once.
+    /// None in an app whose drawings have no transition.
+    clock: Option<(f64, bool)>,
+    /// Whether the last refresh showed a drawing on its way.
+    moves: bool,
     pictures: Pictures,
     texts: Texts,
     workers: Workers<Kept>,
@@ -176,7 +181,7 @@ pub struct View {
     /// The scroller that it stretched.
     pulled: Option<u32>,
     /// What the view has said that it does not draw.
-    said: HashSet<String>,
+    said: Said,
 }
 
 impl View {
@@ -193,6 +198,8 @@ impl View {
             ahead: None,
             palette: None,
             vectors: Vectors::default(),
+            clock: None,
+            moves: false,
             pictures: Pictures::default(),
             texts: Texts::default(),
             workers: Workers::start(|| ()),
@@ -219,7 +226,7 @@ impl View {
             stands: vec![],
             ground: [0; 3],
             pulled: None,
-            said: HashSet::new(),
+            said: Said::default(),
         })
     }
 
@@ -341,16 +348,22 @@ impl View {
     pub fn apply(&mut self, revision: &Revision, first: Option<First>, letters: Vec<LetterKey>) {
         self.letters(letters);
         (self.first, self.ahead) = (None, None);
+        let course = self.vectors.course.get_mut();
+        let drawn: HashMap<_, _> = course
+            .nodes()
+            .map(|node| (node, element(&self.scene, node)))
+            .collect();
         if let Some(first) = first {
             (self.scene, self.texts) = (first.scene, first.texts);
             (self.first, self.ahead) = (Some(first.page), first.ahead);
-        } else if let Err(why) = self.scene.apply(revision) {
+        } else if let Err(why) = self.texts.apply(&mut self.scene, revision) {
             self.scene = Snapshot::default();
             self.faded.clear();
             log(&format!(
                 "The uniform renderer cannot read the scene: {why}"
             ));
         }
+        course.retain(|node| drawn[&node] == element(&self.scene, node));
         let items = (0..self.scene.node_count()).filter_map(|at| self.scene.item_at(at));
         let views = items.filter(|item| VIEWS.contains(&item.node.kind));
         self.views = views.map(|item| item.node.node).collect();
@@ -369,6 +382,12 @@ impl View {
             (self.first, self.ahead) = (None, None);
             self.changed();
         }
+    }
+
+    /// Says before a refresh what time it is on the host's clock, in seconds, in an app whose drawings can
+    /// have a transition. With `still`, one that changes is at its end at once.
+    pub fn course(&mut self, now: f64, still: bool) {
+        self.clock = Some((now, still));
     }
 
     /// Gives the palette that the platform's colours are from.
@@ -560,6 +579,7 @@ impl View {
         if self.scene.header.revision == 0 {
             return false;
         }
+        self.moves = false;
         if self.roots.insert(top, moves).is_none() {
             self.begin(top);
             self.changed();
@@ -589,7 +609,7 @@ impl View {
             let busy = self.show(top, [0; 2], size, ground, look);
             // Drawing can find a translucent box around one that moves.
             if !self.split() {
-                return busy || !self.wanted.is_empty();
+                return busy || self.moves || !self.wanted.is_empty();
             }
         }
     }
@@ -618,6 +638,7 @@ impl View {
         if due.from != 0 && self.gpu.is_behind() {
             return Some(true);
         }
+        self.moves = false;
         if self.roots.insert(PAGE, moves).is_none() {
             self.begin(PAGE);
             self.changed();
@@ -679,7 +700,7 @@ impl View {
         if self.wholes == SETTLED {
             self.drop_tiles();
         }
-        Some(busy || !self.wanted.is_empty())
+        Some(busy || self.moves || !self.wanted.is_empty())
     }
 
     /// What of the last whole frame is shown again by one that has the surfaces at `stands`.
@@ -897,12 +918,8 @@ impl View {
 
     /// Gives a surface of its own to each box that moves, and to no other. Whether that changed any.
     fn split(&mut self) -> bool {
-        let moved = self.scene.rows::<Transform>().values();
-        let animated = self.scene.rows::<KeyframeAnim>().values();
         let hosts = self.roots.values().flatten().map(|moved| moved.node);
-        let mut parts: QuickSet<u32> = moved
-            .map(|(row, _)| row.node)
-            .chain(animated.map(|(row, _)| row.node))
+        let mut parts: QuickSet<u32> = movers(&self.scene)
             .chain(hosts)
             .chain(self.views.iter().copied())
             .collect();
@@ -970,10 +987,15 @@ impl View {
         self.update(node, &mut surface, look, size, at);
         let scrolled = self.scrolled(look.scale);
         let mut busy = false;
-        if self.roots.contains_key(&node) || reaches(surface.extent, at, size) {
-            if !self.roots.contains_key(&node) {
-                surface.tiles.look_at(window(surface.extent, at, size));
-            }
+        let root = self.roots.contains_key(&node);
+        if root || reaches(surface.extent, at, size) {
+            // The surface of a dialog can have been that of a box that moved, which looks elsewhere.
+            let corner = if root {
+                [0; 2]
+            } else {
+                window(surface.extent, at, size)
+            };
+            surface.tiles.look_at(corner);
             let (wanted, more) = surface.draw(&mut self.gpu, size, ground, scrolled);
             self.ask(&mut surface, wanted);
             busy = more || !surface.asked.is_empty();
@@ -1044,10 +1066,14 @@ impl View {
             let by = self.scrolled.get(&node).copied().unwrap_or_default();
             by.map(|by| -(by * look.scale).round() as i32)
         };
-        if surface.lowered != Some(look) || surface.tiles.lacks(size, at, &self.pictures, scrolled)
+        let is_past = surface.moved.is_some() && surface.moved != self.clock.map(|(now, _)| now);
+        if is_past
+            || surface.lowered != Some(look)
+            || surface.tiles.lacks(size, at, &self.pictures, scrolled)
         {
             self.lower(node, surface, look);
         }
+        self.moves |= surface.moved.is_some();
         self.controls.give(node, to(surface));
     }
 
@@ -1092,8 +1118,13 @@ impl View {
             }
         }
         let given = (self.palette.as_ref(), &self.looks);
+        if let Some((now, still)) = self.clock {
+            vectors.course.borrow_mut().seek(now, still);
+        }
         let (page, refused) =
             look.lower(&self.scene, given, &display, &clippers, pictures, vectors);
+        let moves = vectors.course.borrow().moves();
+        surface.moved = self.clock.map(|(now, _)| now).filter(|_| moves);
         refused.into_iter().for_each(|why| self.say(why));
         if look.fields {
             self.fields.place(node, &page.images);
@@ -1158,9 +1189,8 @@ impl View {
     }
 
     fn say(&mut self, why: String) {
-        if !self.said.contains(&why) {
+        if self.said.is_new(&why) {
             log(&format!("The uniform renderer leaves this out: {why}"));
-            self.said.insert(why);
         }
     }
 }
@@ -1184,6 +1214,11 @@ fn around(extent: [i32; 4], [left, top, right, bottom]: [f32; 4]) -> [i32; 4] {
         }),
         false => edges,
     }
+}
+
+/// Which element has an id, which a new one can take over.
+fn element(scene: &Snapshot, node: u32) -> Option<u32> {
+    scene.item(node).map(|item| item.node.generation)
 }
 
 /// Whether a box that is moved by `at` has a pixel in `clip`.

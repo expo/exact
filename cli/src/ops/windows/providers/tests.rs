@@ -526,6 +526,7 @@ fn reminders_link_with_the_apps_name_and_icon() {
         assert!(module.contains(part), "{part} in {module}");
     }
     assert!(!module.contains("permission"), "{module}");
+    assert!(!module.contains("with_times"), "{module}");
     assert_eq!(stage.files["src/reminders/icon.png"], icon);
     let schema: exact_module_schema::ModuleSchema =
         serde_json::from_slice(&stage.files["src/reminders/schema.json"]).unwrap();
@@ -545,7 +546,7 @@ fn reminders_link_with_the_apps_name_and_icon() {
     let sender = format!("ID: &str = \"{}-dev\"", &long[..124]);
     assert!(module.contains(&sender), "{module}");
     // Only an app that asks links the read of the person's choice.
-    let asking = section.split("```contract\n").nth(2).unwrap();
+    let asking = section.split("```contract\n").nth(3).unwrap();
     let asking = asking.split("```").next().unwrap();
     fs::write(root.join("app.contract"), asking).unwrap();
     let (stage, _) = link("com.example.notes", "", true);
@@ -554,6 +555,22 @@ fn reminders_link_with_the_apps_name_and_icon() {
         module.contains(".map(|package| package.with_permission(|_| allowed(ID)))"),
         "{module}"
     );
+
+    // Only an app with a time links the schedule, also beside a number on its icon.
+    let timed = section.split("```contract\n").nth(2).unwrap();
+    let timed = timed.split("```").next().unwrap();
+    let counts = timed.replacen("use ", "use clearAppBadge, ", 1).replacen(
+        "    cancelLocal(",
+        "    clearAppBadge()\n    cancelLocal(",
+        1,
+    );
+    for source in [timed, &counts] {
+        fs::write(root.join("app.contract"), source).unwrap();
+        let (stage, _) = link("com.example.notes", "", false);
+        let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);
+        let times = "package.with_times(Ahead(Toasts::new(ID, NAME, ICON)), LocalTime)";
+        assert!(module.contains(times), "{module}");
+    }
 
     let badge = guide_block("use setAppBadge, clearAppBadge");
     fs::write(root.join("app.contract"), badge).unwrap();

@@ -143,9 +143,6 @@ fn session(platform: &Platform, product: &Product) -> Result<PathBuf> {
     }
     if product.app_code {
         dir += "-app";
-        if product.app_http {
-            dir += "-http";
-        }
         if product.services.timers {
             dir += "-t";
         }
@@ -164,6 +161,9 @@ fn session(platform: &Platform, product: &Product) -> Result<PathBuf> {
         if product.services.sockets {
             dir += "-w";
         }
+    }
+    if product.app_http {
+        dir += "-http";
     }
     let mut args = rust_archive_in(target, &dir, "exact-apple-session");
     product.features(&mut args);
@@ -233,9 +233,22 @@ fn script(
         &env,
     )
     .map_err(|e| format!("watchos.ts: {e}"))?;
-    if built.needs_host_capabilities() {
-        return Err("watchos.ts supports local calls only. Move calls that need host capabilities to app.ts and send their results through watch.sync.".into());
+    if built.needs_capabilities_beyond_fetch() {
+        return Err("watchos.ts supports local calls and exact:http. Move other host calls to app.ts and send their results through watch.sync.".into());
     }
+    if let Some(lines) = built.fetch_grants() {
+        if lines
+            .iter()
+            .any(|line| line.split_whitespace().next() != Some("net.fetch"))
+        {
+            return Err("watchos.ts cannot transfer files. Use an in-memory body or move the transfer to app.ts.".into());
+        }
+        if lines.is_empty() || exact_grants::GrantSet::parse(&lines.join("\n")).is_err() {
+            return Err("For exact:http in watchos.ts, export const grants = \"net.fetch https://api.example.test\" with your server's origin.".into());
+        }
+    }
+    // Stateless fetch waits for URLSession. Keep the watch session responsive.
+    let worker = worker || built.fetch_grants().is_some();
     let bytes = compile_to_ibc(&built).map_err(|e| format!("watchos.ts: {e}"))?;
     Ok(Script { bytes, worker })
 }
@@ -259,9 +272,6 @@ impl Product {
         let mut flags = Vec::new();
         if self.app_code {
             flags.extend(["--cfg", "exact_app_library"]);
-            if self.app_http {
-                flags.extend(["--cfg", "exact_app_http"]);
-            }
             if self.services.timers {
                 flags.extend(["--cfg", "exact_app_timers"]);
             }
@@ -280,6 +290,9 @@ impl Product {
             if self.services.sockets {
                 flags.extend(["--cfg", "exact_app_sockets"]);
             }
+        }
+        if self.app_http {
+            flags.extend(["--cfg", "exact_app_http"]);
         }
         if self.plan.root_settings_required() {
             flags.extend(["--cfg", "exact_root_settings"]);
@@ -368,6 +381,7 @@ pub fn compile(
                         _ => why,
                     }
                 })?;
+                app_http = http_links::app_http(Some(&built.bytes));
                 script_module = Some(built);
                 return Ok(());
             }
@@ -573,6 +587,26 @@ impl Watch<'_> {
             if app_services {
                 declarations.push_str(http_links::LIBRARY_SERVICES_HEADER);
             }
+        }
+        if product.app_http && product.script.is_some() {
+            declarations.push_str(http_links::APP_HTTP_HEADER);
+            let links = work.join("Links.swift");
+            fs::write(
+                &links,
+                [
+                    http_links::http_reader_link(false),
+                    http_links::APP_UPLOAD_STUB,
+                    http_links::APP_DOWNLOAD_STUB,
+                ]
+                .concat(),
+            )?;
+            args.push(links.display().to_string());
+            args.push(
+                root()
+                    .join("apple/native-views/HttpSender.swift")
+                    .display()
+                    .to_string(),
+            );
         }
         fs::write(&header, declarations)?;
         let mut sources = vec!["WatchApp", "WatchDriver"];

@@ -543,13 +543,13 @@ fn layout_policy(plan: &Plan, binding: &BindingsRow) -> Option<Presentation> {
 /// A layout declaration that can move a box selects the Android presenter.
 pub fn uses_layout_motion(plan: &Plan) -> bool {
     plan.bindings
-        .iter()
+        .unique_iter()
         .any(|b| layout_policy(plan, &b).is_some_and(|p| p.transitions & 16 != 0))
 }
 
 /// A full turn leaves the canvas at identity, even in a computed arm.
 pub fn uses_planar_rotation(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| {
+    plan.bindings.unique_iter().any(|b| {
         b.is_style(StyleId::Rotate)
             && matches!(
                 angles::<ROTATION_GUARDS>(plan, &b, true),
@@ -586,7 +586,7 @@ pub(crate) fn android_motion_refusal(
 
 /// AppKit plays box geometry, height, planar transforms, opacity and background color on native
 /// layers.
-pub(crate) fn transition_supported(
+pub fn transition_supported(
     plan: &Plan,
     binding: &BindingsRow,
     host: AdmissionHost,
@@ -692,13 +692,13 @@ pub fn has_section_disclosures(plan: &Plan) -> bool {
 }
 
 pub fn has_grouped_counts(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| grouped_count(&b))
+    plan.bindings.unique_iter().any(|b| grouped_count(&b))
 }
 
 pub use crate::translate::grouped_margin;
 
 pub fn has_grouped_rows(plan: &Plan) -> bool {
-    plan.bindings.iter().any(|b| grouped_row(&b))
+    plan.bindings.unique_iter().any(|b| grouped_row(&b))
 }
 
 pub fn grouped_row(b: &BindingsRow) -> bool {

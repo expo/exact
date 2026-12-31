@@ -423,6 +423,14 @@ impl<T: LayoutTree> Asking<'_, T> {
         // The runs of the fast run are those after the state's count, which stays where it is.
         let first = work.cold_obs.pass_serial;
         let base = core::mem::replace(&mut self.state.pass_serial, first);
+        // From here on the record of the box is read, and the fast run writes what waits only when
+        // it ends. A write can take a number for a run, which must not be one of the fast run's.
+        // The box was asked by the one around it or by one further out.
+        let mut around = self.tree.parent(node);
+        while let Some(asker) = around.filter(|_| self.state.deferred.waits(node)) {
+            self.write_asked_of(asker);
+            around = self.tree.parent(asker);
+        }
         // General frames take a cached layout as it is, so one that a boundary below has outdated
         // is renewed first. Where the cache is emptied instead, the box's last layout is in the
         // records that wait. Saved rows answer only while the box's record names their layout.

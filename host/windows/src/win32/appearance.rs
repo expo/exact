@@ -2,6 +2,7 @@
 //!
 //! The window's thread writes them. The engine reads them at each turn.
 use super::*;
+use crate::newest::Newest;
 use display::paint::{Contrast, Desktop};
 use std::sync::{
     atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
@@ -16,7 +17,7 @@ pub(super) const RESCALE: u32 = WM_APP + 45;
 pub(crate) struct Look {
     /// The system's text scale in percent. Zero reads as 100.
     text: AtomicU32,
-    colours: Mutex<Desktop>,
+    colours: Newest<Desktop>,
     active: AtomicBool,
     /// The person turned the animations of windows off.
     #[cfg(feature = "motion")]
@@ -173,25 +174,6 @@ fn still() -> bool {
     let target = (&raw mut animates).cast();
     let read = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, target, 0) };
     read != 0 && animates == 0
-}
-
-/// How long the display shows one frame, in milliseconds.
-#[cfg(feature = "motion")]
-pub(super) fn frame_time() -> f64 {
-    use windows_sys::Win32::Graphics::Dwm::{DwmGetCompositionTimingInfo, DWM_TIMING_INFO};
-    let mut timing = DWM_TIMING_INFO {
-        cbSize: size_of::<DWM_TIMING_INFO>() as u32,
-        ..Default::default()
-    };
-    let read = unsafe { DwmGetCompositionTimingInfo(null_mut(), &mut timing) };
-    let rate = timing.rateRefresh;
-    let frame = 1000. * f64::from(rate.uiDenominator) / f64::from(rate.uiNumerator);
-    let sane = read >= 0 && (1. ..=100.).contains(&frame);
-    if sane {
-        frame
-    } else {
-        1000. / 60.
-    }
 }
 
 fn contrast() -> Option<Contrast> {
@@ -380,8 +362,10 @@ impl Look {
         display: &mut Display<C>,
         minimized: bool,
     ) -> Result<(), String> {
-        let colours = *self.colours.lock().unwrap();
+        let colours = self.colours.get();
         display.host.set_desktop(colours);
+        #[cfg(feature = "forms")]
+        display.follow_keyboard(self.active.load(Ordering::Acquire));
         #[cfg(feature = "motion")]
         display.reduce_motion(self.stands_still(), minimized)?;
         if let Some(turn) = self.turn() {

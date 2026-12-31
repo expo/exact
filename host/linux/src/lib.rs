@@ -28,13 +28,7 @@ mod address;
 pub mod answer;
 #[cfg(feature = "app-code")]
 pub mod app_code;
-#[cfg(any(
-    feature = "app-code-timers",
-    feature = "app-code-life",
-    feature = "app-code-secrets",
-    feature = "app-code-files",
-    feature = "app-code-background"
-))]
+#[cfg(feature = "app-code")]
 pub mod app_code_services;
 #[cfg(feature = "app-http")]
 pub mod app_files;
@@ -116,6 +110,8 @@ pub mod place;
 ))]
 pub mod record;
 pub mod remote;
+#[cfg(all(target_os = "linux", feature = "region-provider"))]
+pub mod samples;
 #[cfg(any(feature = "web-writes", all(target_os = "linux", feature = "sends")))]
 pub mod sends;
 #[cfg(all(target_os = "linux", any(test, feature = "desktop")))]

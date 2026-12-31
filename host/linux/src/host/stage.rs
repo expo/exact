@@ -51,6 +51,79 @@ impl<
         self.mailbox.take(streams)
     }
 
+    /// Deliver one compiled-code stream update or `EXACT_REFRESH` wake into the engine.
+    #[cfg(feature = "app-code")]
+    pub(super) fn deliver_compiled(&mut self, mail: crate::app_code::CompiledMail) {
+        use crate::app_code::CompiledMail;
+        use exact_library_session::StreamSampleData;
+        match mail {
+            CompiledMail::StreamOpened { call, lossless } => {
+                if let Some(capability) = self.asked.get(&call).cloned() {
+                    if self.engine.open_stream_read(&capability, lossless)
+                        == exact_engine_api::Verdict::AppRefused
+                    {
+                        self.asked.remove(&call);
+                        self.calls.cancel(call);
+                        let failure = exact_engine_api::CallFailure::new(
+                            exact_engine_api::CallFailureKind::Unavailable,
+                            "compiled source opened a stream, which this caller cannot receive",
+                        );
+                        let _ = self
+                            .engine
+                            .deliver(&capability, exact_engine_api::Reply::Called(Err(failure)));
+                    }
+                }
+            }
+            CompiledMail::StreamSample {
+                call,
+                sequence,
+                sample,
+            } => {
+                let Some(capability) = self.asked.get(&call).cloned() else {
+                    return;
+                };
+                match sample {
+                    StreamSampleData::Bytes(bytes) => {
+                        let _ =
+                            self.engine
+                                .publish_stream_value_bytes(&capability, sequence, &bytes);
+                    }
+                    StreamSampleData::Table(table) => {
+                        let _ = self
+                            .engine
+                            .publish_stream_table(&capability, sequence, &table);
+                    }
+                    StreamSampleData::RawBytes(bytes) => {
+                        let _ = self
+                            .engine
+                            .publish_stream_bytes(&capability, sequence, &bytes);
+                    }
+                }
+                self.drain_input();
+                let due = self.engine.armed_deadline();
+                if let Some(arm) = due.filter(|arm| arm.time.at_ms <= arm.time.now_ms) {
+                    self.engine.post_deadline(arm, arm.time.now_ms);
+                }
+                self.obey();
+            }
+            CompiledMail::StreamEnded { call } => {
+                if let Some(capability) = self.asked.remove(&call) {
+                    let _ = self.engine.finish_actor_read(&capability);
+                }
+            }
+            CompiledMail::StreamFailed { call, failure } => {
+                if let Some(capability) = self.asked.remove(&call) {
+                    self.engine
+                        .deliver(&capability, Reply::Called(Err(failure)));
+                }
+            }
+            CompiledMail::Refresh(names) => {
+                let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+                let _ = self.engine.refresh_terminal_sources(&refs);
+            }
+        }
+    }
+
     /// Show the values that a stream sent, each in a turn of its own. The page ends a stream
     /// whose value it cannot take.
     #[cfg(feature = "services")]
@@ -748,10 +821,33 @@ impl<
                 continue;
             }
             #[cfg(any(feature = "commands", feature = "toggles"))]
-            if let exact_core_engine::HostCommand::ShowPicker { id, .. } = command {
+            if let exact_core_engine::HostCommand::ShowPicker {
+                id,
+                opener: _opener,
+                ..
+            } = command
+            {
+                // Only a file input opens while the page does not show it.
+                if self.kind(id) != Some(Kind::File) && !self.displayed(id) {
+                    continue;
+                }
+                // The panel took the front from the window that the picker belongs to.
+                #[cfg(all(feature = "status-item", feature = "kept-window"))]
+                if self.placed.as_ref().is_some_and(|p| p.pressed(_opener)) {
+                    let (scene, gtk) = (&self.snapshot, self.native_aim.is_some());
+                    if self.picker_inert(id)
+                        || !super::opens_picker(scene, &self.companion, &self.engine, id, gtk)
+                    {
+                        continue;
+                    }
+                    self.asked_window = Some(true);
+                }
                 // The window takes it as a press on the input.
                 #[cfg(feature = "toggles")]
-                if self.native_aim.is_none() && self.kind(id) == Some(Kind::File) {
+                if self.native_aim.is_none()
+                    && !self.picker_inert(id)
+                    && matches!(self.kind(id), Some(Kind::File | Kind::Color | Kind::Select))
+                {
                     self.opened = Some(id);
                 }
                 #[cfg(feature = "commands")]
@@ -1313,7 +1409,11 @@ impl<
         if let Some(revision) = revision {
             let shown = self.acknowledgement(revision);
             self.engine.acknowledge(shown);
-            #[cfg(any(feature = "commands", feature = "surface-snapshots"))]
+            #[cfg(any(
+                feature = "commands",
+                feature = "surface-snapshots",
+                feature = "toggles"
+            ))]
             {
                 let commands = self.engine.take_acknowledged_host_commands(shown);
                 self.resolved_commands(commands);

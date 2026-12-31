@@ -111,11 +111,14 @@ fn build_suite_row(row: &str, lang: &str, release: bool) -> BuiltSuiteApp {
 }
 
 fn open_suite_app(built: &BuiltSuiteApp, exe_path: Option<PathBuf>) -> AppCode {
-    let mut cfg = DesktopServiceConfig::new(built.app_id.clone(), false);
+    let mut cfg = DesktopServiceConfig::new(exact_linux::app_code::AppIdentity::new(
+        built.app_id.clone(),
+        false,
+    ));
     if let Some(exe) = exe_path {
-        cfg.exe_path = Some(exe);
+        cfg = cfg.with_exe(exe);
     }
-    AppCode::open_file_with_config(&built.lib_path, None, &built.plan, false, cfg)
+    AppCode::open_file(&built.lib_path, None, &built.plan, false, cfg)
         .unwrap_or_else(|e| panic!("open {} failed: {e}", built.app_id))
 }
 
@@ -450,6 +453,7 @@ fn bench_windows_secrets(dpapi_dir: &Path) {
 
     let store = windows_secrets::WindowsSecretStore::new(
         "dev.exact.bench.sec".into(),
+        false,
         dpapi_dir.to_path_buf(),
     );
     let opts = SecretOptions::default();
@@ -842,7 +846,7 @@ fn windows_five_services_rust_c_and_benchmarks() {
 
     // 3. Direct TPM 2.0 PCP test (ECDSA + ECDH round-trip) when hardware TPM is present.
     if tpm_probe.is_ok() {
-        let tpm = windows_secrets::WindowsTpmKeyStore::new("dev.exact.win.tpm.direct".into());
+        let tpm = windows_secrets::WindowsTpmKeyStore::new("dev.exact.win.tpm.direct".into(), false);
         let opts = KeyOptions::default();
         let _ = tpm.delete("k1", &opts);
         let _ = tpm.delete("k2", &opts);

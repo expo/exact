@@ -454,6 +454,562 @@ fn edited_equals_fresh(
     work
 }
 
+fn contained(height: f32) -> BoxStyle {
+    let mut style = common::sized(100., height);
+    style.size_containment_mut();
+    style
+}
+
+fn parallel_row_with_a_distant_sibling() -> (SimpleTree, NodeKey, NodeKey) {
+    let mut tree = SimpleTree::default();
+    let mut columns = common::sized(300., 40.);
+    set_count(&mut columns, 2, ColumnFill::Auto);
+    columns.column_style_mut().gap = LengthValue::Px(0.);
+    let root = tree.insert(None, columns);
+    let mut flex = common::sized(150., 60.);
+    flex.display = Display::Flex;
+    let row = tree.insert(Some(root), flex);
+    for _ in 0..2 {
+        tree.insert(Some(row), common::sized(75., 60.));
+    }
+    tree.insert(Some(root), common::sized(150., 60.));
+    let after = tree.insert(Some(root), common::sized(150., 20.));
+    (tree, root, after)
+}
+
+#[test]
+fn resizing_a_distant_empty_sibling_keeps_the_parallel_cut() {
+    let work = edited_equals_fresh(parallel_row_with_a_distant_sibling, |tree, after| {
+        restyle(tree, after, |s| s.size[1] = LengthValue::Px(21.));
+    });
+    if cfg!(debug_assertions) {
+        assert!(work[1] > 0);
+    }
+}
+
+#[test]
+fn a_distant_sibling_can_change_whether_a_parallel_row_may_divide() {
+    edited_equals_fresh(parallel_row_with_a_distant_sibling, |tree, after| {
+        tree.insert(Some(after), block());
+    });
+}
+
+#[test]
+fn a_break_after_a_distant_sibling_can_invalidate_a_parallel_cut() {
+    edited_equals_fresh(parallel_row_with_a_distant_sibling, |tree, after| {
+        restyle(tree, after, |s| set_break(s, 1, ColumnBreak::Force));
+    });
+}
+
+#[test]
+fn a_hidden_sibling_can_change_whether_a_parallel_row_may_divide() {
+    edited_equals_fresh(
+        || {
+            let (tree, root, _) = parallel_row_with_a_distant_sibling();
+            (tree, root, root)
+        },
+        |tree, root| {
+            let mut hidden = block();
+            hidden.display = Display::None;
+            tree.insert(Some(root), hidden);
+        },
+    );
+}
+
+fn columns_with_a_positioned_flex_child(
+    width: f32,
+    fill: ColumnFill,
+    margin: f32,
+) -> (SimpleTree, NodeKey, NodeKey) {
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(None, common::sized(width, 100.));
+    let mut style = block();
+    style.size[1] = LengthValue::Px(50.);
+    let columns = style.column_style_mut();
+    columns.width = Some(px(100));
+    columns.gap = LengthValue::Px(0.);
+    columns.fill = fill;
+    let container = tree.insert(Some(root), style);
+    let mut row = block();
+    row.display = Display::Flex;
+    row.position = Position::Relative;
+    row.margin[0] = LengthValue::Px(margin);
+    let parent = tree.insert(Some(container), row);
+    tree.insert(Some(parent), common::sized(50., 100. - margin));
+    let mut child = common::sized(20., 30.);
+    child.position = Position::Absolute;
+    child.inset[0] = LengthValue::Px(10.);
+    child.inset[3] = LengthValue::Px(0.);
+    tree.insert(Some(parent), child);
+    tree.insert(Some(container), common::sized(100., 20. - margin));
+    (tree, root, container)
+}
+
+#[test]
+fn a_column_edit_that_clips_overflow_keeps_the_positioned_child() {
+    edited_equals_fresh(
+        || columns_with_a_positioned_flex_child(300., ColumnFill::Auto, 0.),
+        |tree, node| restyle(tree, node, |s| s.overflow = [Overflow::Hidden; 2]),
+    );
+}
+
+#[test]
+fn a_rolled_back_column_style_keeps_the_positioned_child() {
+    fn layout(job: &mut LayoutJob, root: NodeKey) {
+        let roots = [(root, space(300), Solver::Block)];
+        let steps = LayoutCheckpoints::default();
+        let mut task = job.txn_revalidate_roots(&roots, &steps);
+        steps
+            .run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+            .unwrap();
+    }
+
+    let (mut tree, root, container) =
+        columns_with_a_positioned_flex_child(300., ColumnFill::Auto, 0.);
+    let row = tree.children(container)[0];
+    let child = tree.children(row)[1];
+    let last = tree.insert(Some(container), common::sized(100., 8.));
+    let visible = tree.style(container).clone();
+    restyle(&mut tree, container, |s| s.overflow = [Overflow::Hidden; 2]);
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry());
+    job.begin_txn();
+    layout(&mut job, root);
+    while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+    assert!(job.accepted_fragment(child).is_some());
+
+    job.begin_txn();
+    job.txn_set_style(container, visible);
+    layout(&mut job, root);
+    while job.rollback_txn(&mut Budget::new(u32::MAX)).is_none() {}
+    assert!(job.accepted_fragment(child).is_some());
+
+    // Reusing the abandoned first column would drop the positioned child.
+    job.begin_txn();
+    job.txn_set_style(last, common::sized(100., 25.));
+    layout(&mut job, root);
+    while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+    assert!(job.accepted_fragment(child).is_some());
+}
+
+#[test]
+fn a_column_edit_that_keeps_the_used_height_can_change_positioning() {
+    edited_equals_fresh(
+        || columns_with_a_positioned_flex_child(300., ColumnFill::Auto, 0.),
+        |tree, node| restyle(tree, node, |s| s.size[1] = LengthValue::Percent(0.5)),
+    );
+}
+
+#[test]
+fn a_column_edit_can_add_a_track_without_changing_track_width() {
+    edited_equals_fresh(
+        || {
+            let (tree, root, _) =
+                columns_with_a_positioned_flex_child(100., ColumnFill::Balance, 10.);
+            (tree, root, root)
+        },
+        |tree, root| restyle(tree, root, |s| s.size[0] = LengthValue::Px(200.)),
+    );
+}
+
+#[test]
+fn a_padded_block_spends_the_same_height_when_an_edit_moves_it_to_the_row_start() {
+    fn make(lead: f32) -> (SimpleTree, NodeKey, NodeKey) {
+        let mut tree = SimpleTree::default();
+        let mut columns = common::sized(600., 22.);
+        set_count(&mut columns, 2, ColumnFill::Balance);
+        columns.column_style_mut().gap = LengthValue::Px(0.);
+        let root = tree.insert(None, columns);
+        let first = tree.insert(Some(root), contained(lead));
+        let mut padded = block();
+        padded.max_size[1] = LengthValue::Px(46.);
+        padded.padding[0] = LengthValue::Px(5.);
+        padded.padding[2] = LengthValue::Px(4.);
+        let parent = tree.insert(Some(root), padded);
+        tree.insert(Some(parent), common::sized(100., 30.));
+        tree.insert(Some(parent), contained(14.));
+        tree.insert(Some(root), common::sized(100., 3.));
+        (tree, root, first)
+    }
+
+    let (tree, root, first) = make(18.);
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry());
+    read(&mut job, root).0.unwrap();
+    for (lead, x) in [(0., 600), (18., 900)] {
+        assert_eq!(
+            job.write(move |t| restyle(t, first, |s| s.size[1] = LengthValue::Px(lead))),
+            WriteDisposition::Applied
+        );
+        let (edited, work) = read(&mut job, root);
+        let (expected, _, _) = make(lead);
+        let (fresh, _) = fresh(expected, root);
+        assert_eq!(edited, fresh);
+        let tree = edited.unwrap();
+        let row = tree.fragments.iter().find(|f| f.node == root).unwrap();
+        let sibling = row.children.get(row.children.len() - 1).unwrap();
+        // Two full columns spend 44 px of the 55 px border-box maximum.
+        assert_eq!((sibling.offset.x, sibling.offset.y), (px(x), px(11)));
+        if cfg!(debug_assertions) {
+            assert!(work[1] > 0);
+        }
+    }
+}
+
+#[test]
+fn adding_a_third_track_reconsiders_the_cut_before_a_whole_child() {
+    fn make(width: f32, following: bool) -> (SimpleTree, NodeKey, NodeKey) {
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(None, common::sized(width, 100.));
+        let mut style = block();
+        let columns = style.column_style_mut();
+        columns.width = Some(px(100));
+        columns.gap = LengthValue::Px(0.);
+        columns.fill = ColumnFill::Balance;
+        let container = tree.insert(Some(root), style);
+        tree.insert(Some(container), contained(6.));
+        let mut capped = block();
+        capped.max_size[1] = LengthValue::Px(31.);
+        capped.padding[2] = LengthValue::Px(2.);
+        let parent = tree.insert(Some(container), capped);
+        tree.insert(Some(parent), common::sized(100., 6.));
+        tree.insert(Some(parent), contained(25.));
+        if following {
+            tree.insert(Some(container), contained(1.));
+        }
+        (tree, root, container)
+    }
+
+    fn columns(tree: &CanonicalTree, node: NodeKey) -> &Fragment {
+        tree.fragments.iter().find(|f| f.node == node).unwrap()
+    }
+    for (width, following) in [(200., true), (200., false), (300., false)] {
+        let (tree, root, container) = make(width, following);
+        let releases = LayoutReleases::default();
+        let mut job = releases.job(1, 1, tree, registry());
+        let (before, _) = read(&mut job, root);
+        let before = before.unwrap();
+        let row = columns(&before, container);
+        assert_eq!(row.size.height, px(25));
+        if following {
+            // The first piece, including the gap, spends 19 px of the 33 px limit.
+            let sibling = row.children.get(row.children.len() - 1).unwrap();
+            assert_eq!((sibling.offset.x, sibling.offset.y), (px(100), px(14)));
+        }
+        let wider = width + 100.;
+        assert_eq!(
+            job.write(move |tree| restyle(tree, root, |s| s.size[0] = LengthValue::Px(wider))),
+            WriteDisposition::Applied
+        );
+        let (edited, work) = read(&mut job, root);
+        let (expected, _, _) = make(wider, following);
+        let (fresh, _) = fresh(expected, root);
+        if following {
+            assert_eq!(
+                fresh,
+                Err(LayoutRefusal::UnsupportedFragmentation(
+                    "overflow across a following column sibling"
+                ))
+            );
+        } else {
+            assert_eq!(
+                columns(fresh.as_ref().unwrap(), container).size.height,
+                px(25)
+            );
+        }
+        assert_eq!(edited, fresh);
+        if cfg!(debug_assertions) {
+            assert_eq!(work[1] > 0, width == 300.);
+        }
+    }
+}
+
+#[test]
+fn a_change_of_fill_reconsiders_an_empty_leading_column() {
+    fn make(fill: ColumnFill) -> (SimpleTree, NodeKey, NodeKey) {
+        let (mut tree, root) = sequential(20.);
+        restyle(&mut tree, root, |s| s.column_style_mut().fill = fill);
+        let mut child = contained(0.);
+        child.margin[0] = LengthValue::Px(30.);
+        let parent = tree.insert(Some(root), child);
+        tree.insert(Some(parent), common::sized(100., 5.));
+        (tree, root, root)
+    }
+    edited_equals_fresh(
+        || make(ColumnFill::Balance),
+        |tree, root| restyle(tree, root, |s| s.column_style_mut().fill = ColumnFill::Auto),
+    );
+    edited_equals_fresh(
+        || make(ColumnFill::Auto),
+        |tree, root| {
+            restyle(tree, root, |s| {
+                s.column_style_mut().fill = ColumnFill::Balance
+            })
+        },
+    );
+}
+
+#[test]
+fn a_forced_break_after_a_lifted_child_moves_the_next_sibling() {
+    edited_equals_fresh(
+        || {
+            let (mut tree, root) = sequential(20.);
+            let mut first = contained(10.);
+            set_break(&mut first, 1, ColumnBreak::Force);
+            tree.insert(Some(root), first);
+            let mut lifted = contained(7.);
+            lifted.margin[0] = LengthValue::Px(-20.);
+            let node = tree.insert(Some(root), lifted);
+            tree.insert(Some(root), contained(8.));
+            (tree, root, node)
+        },
+        |tree, node| restyle(tree, node, |s| set_break(s, 1, ColumnBreak::Force)),
+    );
+}
+
+#[test]
+fn a_forced_break_reads_the_following_margin_beyond_the_column_end() {
+    edited_equals_fresh(
+        || {
+            let (mut tree, root) = sequential(20.);
+            let mut first = contained(21.);
+            first.margin[2] = LengthValue::Px(3.);
+            tree.insert(Some(root), first);
+            let mut second = contained(7.);
+            second.margin[0] = LengthValue::Px(2.);
+            set_break(&mut second, 0, ColumnBreak::Force);
+            let node = tree.insert(Some(root), second);
+            (tree, root, node)
+        },
+        |tree, node| restyle(tree, node, |s| s.margin[0] = LengthValue::Px(31.)),
+    );
+}
+
+#[test]
+fn a_new_sibling_changes_the_resume_offset_of_an_empty_continuation() {
+    edited_equals_fresh(
+        || {
+            let (mut tree, root) = sequential(20.);
+            let parent = tree.insert(
+                Some(root),
+                BoxStyle {
+                    position: Position::Relative,
+                    ..block()
+                },
+            );
+            let mut first = contained(10.);
+            first.margin[2] = LengthValue::Px(26.);
+            set_break(&mut first, 1, ColumnBreak::Force);
+            tree.insert(Some(parent), first);
+            let mut absolute = common::sized(10., 6.);
+            absolute.position = Position::Absolute;
+            tree.insert(Some(parent), absolute);
+            (tree, root, root)
+        },
+        |tree, root| {
+            tree.insert(Some(root), contained(4.));
+        },
+    );
+}
+
+#[test]
+fn a_distant_sibling_changes_the_cut_inside_the_preceding_block() {
+    fn row(column: f32, height: f32) -> (SimpleTree, NodeKey, NodeKey) {
+        let (mut tree, root) = sequential(column);
+        for _ in 0..3 {
+            tree.insert(Some(root), contained(column));
+        }
+        tree.insert(Some(root), contained(10.));
+        let mut relative = common::sized(100., height);
+        relative.position = Position::Relative;
+        let parent = tree.insert(Some(root), relative);
+        let wrapper = tree.insert(Some(parent), block());
+        tree.insert(Some(wrapper), common::sized(100., 10.));
+        let mut child = contained(15.);
+        set_break(&mut child, 1, ColumnBreak::Force);
+        tree.insert(Some(wrapper), child);
+        let mut absolute = common::sized(10., 1.);
+        absolute.position = Position::Absolute;
+        tree.insert(Some(wrapper), absolute);
+        (tree, root, root)
+    }
+
+    fn append_after_break(tree: &mut SimpleTree, root: NodeKey) -> NodeKey {
+        let mut sibling = common::sized(100., 1.);
+        sibling.margin[0] = LengthValue::Px(10.);
+        set_break(&mut sibling, 0, ColumnBreak::Force);
+        tree.insert(Some(root), sibling)
+    }
+
+    let appended = edited_equals_fresh(
+        || row(32., 20.),
+        |tree, root| {
+            append_after_break(tree, root);
+        },
+    );
+    let removed = edited_equals_fresh(
+        || {
+            let (mut tree, root, _) = row(35., 30.);
+            let sibling = append_after_break(&mut tree, root);
+            (tree, root, sibling)
+        },
+        SimpleTree::remove,
+    );
+    if cfg!(debug_assertions) {
+        assert!(appended[1] > 0 && removed[1] > 0);
+    }
+}
+
+#[test]
+fn a_sibling_changes_how_a_margin_at_the_first_column_break_is_cut() {
+    fn after_margin(tree: &mut SimpleTree, root: NodeKey) {
+        let mut child = common::sized(100., 10.);
+        child.margin[0] = LengthValue::Px(30.);
+        tree.insert(Some(root), child);
+    }
+    let single = || {
+        let (mut tree, root) = sequential(20.);
+        after_margin(&mut tree, root);
+        (tree, root, root)
+    };
+    edited_equals_fresh(single, |tree, root| {
+        let first = tree.insert(Some(root), contained(20.));
+        tree.reparent(first, root, 0);
+    });
+    edited_equals_fresh(single, |tree, root| {
+        tree.insert(Some(root), contained(20.));
+    });
+    edited_equals_fresh(
+        || {
+            let (mut tree, root) = sequential(20.);
+            let first = tree.insert(Some(root), contained(20.));
+            after_margin(&mut tree, root);
+            (tree, root, first)
+        },
+        SimpleTree::remove,
+    );
+}
+
+#[test]
+fn a_retained_column_leaves_its_pending_padding_for_the_next_piece() {
+    let work = edited_equals_fresh(
+        || {
+            let (mut tree, root) = sequential(10.);
+            let mut relative = block();
+            relative.position = Position::Relative;
+            relative.padding[2] = LengthValue::Px(6.);
+            let parent = tree.insert(Some(root), relative);
+            let mut first = contained(10.);
+            set_break(&mut first, 1, ColumnBreak::Force);
+            tree.insert(Some(parent), first);
+            let mut absolute = common::sized(10., 6.);
+            absolute.position = Position::Absolute;
+            tree.insert(Some(parent), absolute);
+            tree.insert(Some(root), common::sized(100., 8.));
+            let last = tree.insert(Some(root), contained(1.));
+            (tree, root, last)
+        },
+        |tree, node| restyle(tree, node, |s| s.size[1] = LengthValue::Px(3.)),
+    );
+    if cfg!(debug_assertions) {
+        assert!(work[1] > 0);
+    }
+}
+
+#[test]
+fn a_retained_column_keeps_the_static_position_before_a_lifted_sibling() {
+    let work = edited_equals_fresh(
+        || {
+            let (mut tree, root) = sequential(15.);
+            restyle(&mut tree, root, |s| s.position = Position::Relative);
+            let mut first = contained(13.);
+            first.margin[2] = LengthValue::Px(4.);
+            tree.insert(Some(root), first);
+            let mut absolute = common::sized(10., 2.);
+            absolute.position = Position::Absolute;
+            tree.insert(Some(root), absolute);
+            let mut second = contained(15.);
+            second.margin[0] = LengthValue::Px(-4.);
+            tree.insert(Some(root), second);
+            tree.insert(Some(root), contained(15.));
+            tree.insert(Some(root), contained(15.));
+            let last = tree.insert(Some(root), contained(4.));
+            (tree, root, last)
+        },
+        |tree, node| restyle(tree, node, |s| s.size[1] = LengthValue::Px(6.)),
+    );
+    if cfg!(debug_assertions) {
+        assert!(work[1] >= 2);
+    }
+}
+
+#[test]
+fn a_reused_tail_has_the_same_column_breaks_as_a_fresh_layout() {
+    fn columns(first_height: f32) -> (SimpleTree, NodeKey, NodeKey) {
+        let (mut tree, root) = sequential(20.);
+        let first = tree.insert(Some(root), common::sized(100., first_height));
+        for _ in 0..4 {
+            tree.insert(Some(root), contained(20.));
+        }
+        (tree, root, first)
+    }
+    let breaks = |job: &LayoutJob, root| {
+        job.arena()
+            .column_record(root)
+            .unwrap()
+            .columns
+            .iter()
+            .map(|c| c.next.clone())
+            .collect::<Vec<_>>()
+    };
+    for (before, after) in [(20., 40.), (40., 20.)] {
+        let (tree, root, first) = columns(before);
+        let mut edited = LayoutReleases::default().into_job(1, 1, tree, registry());
+        read(&mut edited, root).0.unwrap();
+        assert_eq!(
+            edited.write(move |t| restyle(t, first, |s| s.size[1] = LengthValue::Px(after))),
+            WriteDisposition::Applied
+        );
+        let (result, work) = read(&mut edited, root);
+        let (tree, fresh_root, _) = columns(after);
+        let mut fresh = LayoutReleases::default().into_job(1, 1, tree, registry());
+        assert_eq!(result.unwrap(), read(&mut fresh, fresh_root).0.unwrap());
+        if cfg!(debug_assertions) {
+            assert!(work[1] > 0);
+        }
+        assert_eq!(breaks(&edited, root), breaks(&fresh, fresh_root));
+    }
+}
+
+#[test]
+fn a_saved_column_keeps_the_remaining_maximum_height() {
+    let work = edited_equals_fresh(
+        || {
+            let (mut tree, root) = sequential(20.);
+            let mut outer = block();
+            outer.max_size[1] = LengthValue::Px(29.);
+            outer.padding[2] = LengthValue::Px(2.);
+            let outer = tree.insert(Some(root), outer);
+            let mut inner = block();
+            inner.padding[2] = LengthValue::Px(8.);
+            inner.margin[2] = LengthValue::Px(-6.);
+            let inner = tree.insert(Some(outer), inner);
+            tree.insert(Some(inner), common::sized(100., 10.));
+            let mut whole = contained(14.);
+            set_break(&mut whole, 1, ColumnBreak::Force);
+            tree.insert(Some(inner), whole);
+            let mut float = common::sized(50., 3.);
+            float.float = FloatSide::Left;
+            tree.insert(Some(outer), float);
+            tree.insert(Some(root), common::sized(100., 8.));
+            let last = tree.insert(Some(root), contained(1.));
+            (tree, root, last)
+        },
+        |tree, node| restyle(tree, node, |s| s.size[1] = LengthValue::Px(4.)),
+    );
+    if cfg!(debug_assertions) {
+        assert!(work[1] > 0);
+    }
+}
+
 /// A tall float first and a block beside it: the block's width changes.
 #[test]
 fn a_block_beside_a_tall_float_is_cut_again() {
@@ -531,5 +1087,112 @@ fn a_divisible_child_that_grows_is_cut_again() {
     // The edit law's count: the eight columns it now fills, none taken back.
     if cfg!(debug_assertions) {
         assert_eq!(work, [8, 0], "columns cut, pieces taken back");
+    }
+}
+
+#[test]
+fn moving_the_second_column_past_zero_rechecks_positioned_overflow() {
+    edited_equals_fresh(
+        || {
+            let (mut tree, root) = sequential(20.);
+            restyle(&mut tree, root, |s| s.overflow = [Overflow::Hidden; 2]);
+            let mut first = contained(10.);
+            first.margin[0] = LengthValue::Px(-10.);
+            set_break(&mut first, 1, ColumnBreak::Force);
+            let first = tree.insert(Some(root), first);
+            let mut row = contained(10.);
+            row.display = Display::Flex;
+            row.position = Position::Relative;
+            let row = tree.insert(Some(root), row);
+            let mut child = common::sized(30., 5.);
+            child.position = Position::Absolute;
+            child.inset[0] = LengthValue::Px(0.);
+            child.inset[3] = LengthValue::Px(90.);
+            let child = tree.insert(Some(row), child);
+            tree.insert(Some(child), common::sized(5., 5.));
+            (tree, root, first)
+        },
+        |tree, first| restyle(tree, first, |s| s.size[1] = LengthValue::Px(15.)),
+    );
+}
+
+fn forced_column_before_a_split(height: f32) -> (SimpleTree, NodeKey, NodeKey) {
+    let (mut tree, root) = sequential(20.);
+    let mut first = contained(height);
+    set_break(&mut first, 1, ColumnBreak::Force);
+    let first = tree.insert(Some(root), first);
+    tree.insert(Some(root), common::sized(100., 30.));
+    (tree, root, first)
+}
+
+#[test]
+fn moving_a_cut_into_saturated_coordinates_rechecks_the_final_column() {
+    edited_equals_fresh(
+        || forced_column_before_a_split(20.),
+        |tree, first| restyle(tree, first, |s| s.size[1] = LengthValue::Px(33_554_420.)),
+    );
+}
+
+#[test]
+fn moving_a_cut_out_of_saturated_coordinates_rechecks_the_final_column() {
+    edited_equals_fresh(
+        || forced_column_before_a_split(33_554_420.),
+        |tree, first| restyle(tree, first, |s| s.size[1] = LengthValue::Px(20.)),
+    );
+}
+
+#[test]
+fn a_cut_below_the_coordinate_limit_still_moves_with_its_column() {
+    let work = edited_equals_fresh(
+        || forced_column_before_a_split(20.),
+        |tree, first| restyle(tree, first, |s| s.size[1] = LengthValue::Px(33_554_350.)),
+    );
+    if cfg!(debug_assertions) {
+        assert!(work[1] > 0);
+    }
+}
+
+#[test]
+fn a_shift_can_clip_a_descendant_outside_scrollable_overflow() {
+    const FIRST: f32 = -33_554_282.;
+    const SECOND: f32 = FIRST - 100.;
+
+    fn row(clipped: bool, margin: f32) -> (SimpleTree, NodeKey, NodeKey) {
+        let (mut tree, root) = sequential(40.);
+        restyle(&mut tree, root, |s| set_count(s, 2, ColumnFill::Auto));
+        tree.insert(Some(root), common::sized(100., 10.));
+        let mut previous = common::sized(100., 10.);
+        previous.margin[0] = LengthValue::Px(margin);
+        set_break(&mut previous, 1, ColumnBreak::Force);
+        let previous = tree.insert(Some(root), previous);
+
+        let mut group = common::sized(100., 10.);
+        group.box_sizing = BoxSizing::BorderBox;
+        group.padding[0] = LengthValue::Px(1.);
+        let mut parent = tree.insert(Some(root), group.clone());
+        if clipped {
+            group.overflow = [Overflow::Clip; 2];
+            parent = tree.insert(Some(parent), group);
+        }
+        let mut leaf = common::sized(if clipped { 100. } else { 0. }, 130.);
+        leaf.margin[0] = LengthValue::Px(-101.);
+        tree.insert(Some(parent), leaf);
+        tree.insert(Some(root), contained(50.));
+        (tree, root, previous)
+    }
+
+    for clipped in [false, true] {
+        let (tree, root, previous) = row(clipped, FIRST);
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, registry());
+        read(&mut job, root).0.unwrap();
+        for margin in [SECOND, FIRST] {
+            let write = job.write(move |tree| {
+                restyle(tree, previous, |s| s.margin[0] = LengthValue::Px(margin))
+            });
+            assert_eq!(write, WriteDisposition::Applied);
+            let edited = read(&mut job, root).0.unwrap();
+            let expected = fresh(row(clipped, margin).0, root).0.unwrap();
+            assert_eq!(edited, expected, "clipped {clipped}, margin {margin}");
+        }
     }
 }

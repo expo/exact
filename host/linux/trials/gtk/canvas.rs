@@ -337,7 +337,7 @@ struct Ready {
     #[cfg(feature = "drawing-activities")]
     commands: Option<commands::Policy>,
     #[cfg(feature = "app-code")]
-    app_code: Option<(PathBuf, [u8; 32], bool)>,
+    app_code: Option<(PathBuf, [u8; 32], bool, crate::app_code::AppIdentity)>,
 }
 
 #[cfg(feature = "drawing-activities")]
@@ -587,8 +587,9 @@ fn installed_with_app_code<D: DrawingSource + Send + 'static, P: Into<Motion> + 
             return Ok(());
         }
         entry.admit(&local.plan)?;
+        let identity = crate::app_code::AppIdentity::new(&local.id, local.dev);
         let mut ready = installed_ready(local, drawing, PathBuf::new(), entry.clone(), dev)?;
-        ready.app_code = Some((lib_path.clone(), digest, http));
+        ready.app_code = Some((lib_path.clone(), digest, http, identity));
         if present(ready, data, scale, painter, hosts)? == Exit::Closed {
             return Ok(());
         }

@@ -7,7 +7,7 @@ use crate::{
 };
 use std::{fs, path::Path};
 
-/// Which Step 5 host services compiled app code uses, so apps without them link zero bytes (P9).
+/// Which host services compiled app code uses, so apps without them link zero bytes (P9).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ServicesNeed {
     pub timers: bool,
@@ -15,6 +15,10 @@ pub struct ServicesNeed {
     pub secrets: bool,
     pub files: bool,
     pub background: bool,
+    pub packages: bool,
+    pub platform: bool,
+    pub streams: bool,
+    pub refresh: bool,
     pub sockets: bool,
     pub transfers: bool,
 }
@@ -24,7 +28,15 @@ impl ServicesNeed {
     /// WebSockets (`sockets`) are gated independently so WebSocket-only apps do not link
     /// timers/secrets/files/background host code (P9).
     pub const fn any(self) -> bool {
-        self.timers || self.life || self.secrets || self.files || self.background
+        self.timers
+            || self.life
+            || self.secrets
+            || self.files
+            || self.background
+            || self.packages
+            || self.platform
+            || self.streams
+            || self.refresh
     }
 
     /// The services needed, as the Mac host's list of linked capabilities names them.
@@ -37,13 +49,17 @@ impl ServicesNeed {
             ("core.app_background", self.background),
             ("core.app_sockets", self.sockets),
             ("core.app_transfers", self.transfers),
+            ("core.app_packages", self.packages),
+            ("core.app_platform", self.platform),
+            ("core.app_streams", self.streams),
+            ("core.app_refresh", self.refresh),
         ]
         .into_iter()
         .filter_map(|(name, needed)| needed.then_some(name))
     }
 }
 
-fn strip_comments_and_strings_for(source: &str, nested_block_comments: bool) -> String {
+pub(crate) fn strip_comments_and_strings_for(source: &str, nested_block_comments: bool) -> String {
     let bytes = source.as_bytes();
     let mut out = String::with_capacity(source.len());
     let mut i = 0;
@@ -196,7 +212,7 @@ fn has_any(haystack: &str, needles: &[&str]) -> bool {
         .any(|needle| has_code_pattern(haystack, needle))
 }
 
-fn collect_rust_sources(dir: &Path, root: &Path, out: &mut String) {
+pub(crate) fn collect_rust_sources(dir: &Path, root: &Path, out: &mut String) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -226,7 +242,7 @@ fn collect_rust_sources(dir: &Path, root: &Path, out: &mut String) {
     }
 }
 
-fn collect_c_sources(dir: &Path, root: &Path, out: &mut String) {
+pub(crate) fn collect_c_sources(dir: &Path, root: &Path, out: &mut String) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -528,6 +544,73 @@ fn uses_background_api(code: &str) -> bool {
     )
 }
 
+fn uses_packages_code(code: &str) -> bool {
+    has_any(
+        code,
+        &[
+            "exact_packages::",
+            "exact_app::packages",
+            "packages::call(",
+            "packages::subscribe(",
+            "exact_pkg_",
+            "exact_package_call(",
+            "exact_package_subscribe(",
+            "EXACT_PACKAGE_CALL",
+            "EXACT_PACKAGE_SUBSCRIBE",
+        ],
+    )
+}
+
+fn uses_platform_code(code: &str) -> bool {
+    has_any(
+        code,
+        &[
+            "exact_app::platform",
+            "platform::main_thread(",
+            "exact_platform_main_thread(",
+            "EXACT_PLATFORM_MAIN",
+            "Platform.mainThread",
+            "WORK_PLATFORM_MAIN",
+        ],
+    )
+}
+
+fn uses_streams_code(code: &str) -> bool {
+    has_any(
+        code,
+        &[
+            "Stream<",
+            "EveryStream<",
+            "exact_app::stream",
+            "exact_stream_open(",
+            "exact_stream_emit",
+            "EXACT_STREAM_OPEN",
+            "EXACT_STREAM_EMIT",
+        ],
+    )
+}
+
+fn uses_refresh_code(code: &str) -> bool {
+    has_any(
+        code,
+        &[
+            "exact_app::refresh",
+            "exact_app::refresh_all",
+            "exact_app::refresh_many",
+            "exact_app::refresher",
+            "exact_app::Refresher",
+            "refresh(",
+            "refresh_all(",
+            "refresh_many(",
+            "refresher(",
+            "exact_refresh(",
+            "exact_refresh_all(",
+            "exact_refresh_many(",
+            "EXACT_REFRESH",
+        ],
+    )
+}
+
 fn schedules_background_tasks(code: &str) -> bool {
     has_any(
         code,
@@ -622,6 +705,10 @@ pub fn services_need(app: &Path, manifest: &serde_json::Value) -> ServicesNeed {
         secrets: uses_secrets_code(&code),
         files: uses_files_code(&code),
         background,
+        packages: uses_packages_code(&code),
+        platform: uses_platform_code(&code),
+        streams: uses_streams_code(&code),
+        refresh: uses_refresh_code(&code),
         sockets: uses_sockets_code(&code),
         transfers: uses_background_transfer_code(&code),
     }
@@ -731,6 +818,10 @@ pub fn check_service_grants(
                     .into(),
             );
         }
+    }
+
+    if uses_platform_code(&code) && host == Some(Host::Web) {
+        return Err(capabilities::host_refusal("web_platform").into());
     }
 
     Ok(())

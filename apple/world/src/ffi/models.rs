@@ -67,6 +67,8 @@ impl ExactWorldModel {
             )
         })?;
         let reply = if load {
+            #[cfg(feature = "glb")]
+            let bytes = model_bundle(bytes)?;
             self.models.load_model(&self.place, bytes)
         } else {
             self.models.unload_model(&self.place)
@@ -76,6 +78,19 @@ impl ExactWorldModel {
             .recv()
             .map_err(|_| "the world closed before drawing the model".to_owned())?
     }
+}
+
+#[cfg(feature = "glb")]
+fn model_bundle(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    if !bytes.starts_with(b"glTF") {
+        return Ok(bytes);
+    }
+    let model = exact_game_glb::convert_with_ktx2(&bytes, "model.glb", 60, &Default::default())
+        .map_err(|why| format!("{} {}", why.message, why.fix))?;
+    drop(bytes);
+    model
+        .bundle()
+        .map_err(|why| format!("{}: {}", why.code(), why.fix()))
 }
 
 /// # Safety

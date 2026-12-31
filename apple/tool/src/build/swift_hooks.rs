@@ -4,6 +4,18 @@ use exact_schema::PropId;
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
+/// The host indexes its native style names with the same row number as the engine.
+pub fn font_leading_swift(ios: bool) -> String {
+    let font = if ios { "UIFont" } else { "NSFont" };
+    let styles = exact_schema::TEXT_STYLES
+        .iter()
+        .map(|row| format!(".{}", if ios { row.ios } else { row.macos }))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let source = include_str!("../../../fonts/FontLeading.swift");
+    format!("{source}\nprivate let leadingStyles: [{font}.TextStyle] = [{styles}]\n")
+}
+
 // A hook has one signature for both implementations. Omit the body when
 // the selected host supplies it. Omit the fallback for a no-op.
 macro_rules! methods {
@@ -147,6 +159,15 @@ func originDeliveryPlan(_ startup: OriginStartup) -> String? { DeliveryHost.orig
 func transferOriginDelivery(_ startup: OriginStartup, to view: SessionView) { DeliveryHost.transfer(from: startup, to: view) }
 func closeOriginDelivery(_ startup: OriginStartup) { DeliveryHost.detach(from: startup) }
 ";
+
+pub(super) const SCENE_DELIVERY_HOOKS: &str = r#"
+func originDeliveryPlan(_ startup: OriginStartup) -> String? { DeliveryHost.originPlanPath(attachedTo: startup) }
+@MainActor func transferOriginDelivery(_: OriginStartup, to view: SessionView) {
+  DeliveryHost.attach(DeliveryHost.attached(to: OriginScenes.shared()), to: view)
+}
+func releaseCollectionDelivery(_ view: SessionView) { DeliveryHost.attach(nil, to: view) }
+func closeCollectionDelivery(_ scenes: OriginScenes) { DeliveryHost.detach(from: scenes) }
+"#;
 
 /// The delivery hooks of an account product's scene (`account_origin.rs`).
 pub(super) fn account_delivery_hooks() -> &'static str {
@@ -421,6 +442,7 @@ pub(super) struct SwiftHooks {
     pub typography: bool,
     pub middle_ellipsis: bool,
     pub line_room: bool,
+    pub font_leading: bool,
     pub inline_controls: bool,
     pub text_controls: bool,
     pub button: bool,
@@ -572,6 +594,7 @@ pub(super) struct SwiftHooks {
     pub keyboard_context: bool,
     pub slider_marks: bool,
     pub suggestions: bool,
+    pub field_suggestions: bool,
     pub date_suggestions: bool,
     pub switch_control: bool,
     pub checkbox: bool,
@@ -673,6 +696,7 @@ pub(super) struct SwiftHooks {
     pub contact_surfaces: Vec<(String, u8)>,
     pub surfaces: bool,
     pub surface_colours: bool,
+    pub surface_platform: bool,
     pub surface_editor: bool,
     pub shaders: bool,
     pub canvas_capture: bool,

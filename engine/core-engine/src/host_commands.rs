@@ -156,7 +156,7 @@ pub enum HostCommand<Id = u32, Target = u32, Element = Id> {
     StillTransitions,
     /// Answer this ticket when the motions that the carrying revision starts on the element have
     /// ended. Node 0 names no element, so nothing moves.
-    #[cfg(exact_motion_results)]
+    #[cfg(any(not(exact_core_product), exact_motion_results))]
     AwaitMotion(u32, Id),
 }
 
@@ -527,6 +527,49 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
+    /// On Linux and Windows a key opens each picker that a press opens.
+    pub(super) fn collect_after_key(&mut self, _listener: exact_core::SlotId) {
+        #[cfg(any(exact_show_picker, not(exact_core_product)))]
+        if self.calls_picker() {
+            self.collect_host_commands(Some((_listener, exact_plan::EventKind::Press)));
+        } else {
+            #[cfg(any(
+                exact_show_picker,
+                all(not(exact_core_product), any(test, target_os = "ios"))
+            ))]
+            {
+                self.window.picker = self.picker_activation(_listener);
+            }
+        }
+    }
+
+    /// Whether an action has called `showPicker` since the last drain. Without one, the commands
+    /// stay in the session, which keeps their order.
+    #[cfg(any(exact_show_picker, not(exact_core_product)))]
+    pub(super) fn calls_picker(&self) -> bool {
+        let commands = self.session.iter().flat_map(|s| s.commands());
+        commands.into_iter().any(|(name, _)| name == "showPicker")
+    }
+
+    /// The person used the element of `slot`, so one `showPicker` can open a picker.
+    #[cfg(any(exact_show_picker, not(exact_core_product)))]
+    fn picker_activation(&self, slot: exact_core::SlotId) -> Option<Box<PickerActivation>> {
+        if !self.admitted.used().contains_key("command.showPicker") {
+            return None;
+        }
+        let session = self.session.as_ref()?;
+        let scene = self.view.scene.snapshot();
+        let number = self.view.numbers.held(slot);
+        let opener = number
+            .or_else(|| session.reader().number(slot))
+            .and_then(|id| Some([id, scene.item(id)?.node.generation]));
+        Some(Box::new(PickerActivation {
+            opener: opener.unwrap_or_default(),
+            time: session.now(),
+            received: std::time::Instant::now(),
+        }))
+    }
+
     /// Drain host commands in order (LLP 1258.001 D3).
     pub(super) fn collect_host_commands(
         &mut self,
@@ -549,6 +592,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else {
             Vec::new()
         };
+        #[cfg(any(exact_show_picker, not(exact_core_product)))]
+        let activated = match input {
+            Some((
+                slot,
+                exact_plan::EventKind::Press
+                | exact_plan::EventKind::Key
+                | exact_plan::EventKind::Keycapture,
+            )) => self.picker_activation(slot),
+            _ => None,
+        };
         let Some(session) = self.session.as_mut() else {
             return;
         };
@@ -566,28 +619,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         ))]
         let picker = &mut None;
         #[cfg(any(exact_show_picker, not(exact_core_product)))]
-        if let Some((
-            slot,
-            exact_plan::EventKind::Press
-            | exact_plan::EventKind::Key
-            | exact_plan::EventKind::Keycapture,
-        )) = input
-        {
-            if self.admitted.used().contains_key("command.showPicker") {
-                let scene = self.view.scene.snapshot();
-                let opener = self
-                    .view
-                    .numbers
-                    .held(slot)
-                    .or_else(|| session.reader().number(slot))
-                    .and_then(|id| Some([id, scene.item(id)?.node.generation]))
-                    .unwrap_or_default();
-                *picker = Some(Box::new(PickerActivation {
-                    opener,
-                    time: session.now(),
-                    received: std::time::Instant::now(),
-                }));
-            }
+        if activated.is_some() {
+            *picker = activated;
         }
         let hostless_lists = reveal_targets && session.hostless_lists();
         let drained = session.drain_command_overloads(|name, n| match name {
@@ -599,7 +632,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             name if exact_core_plan::document_command(name, n) => !authored,
             // The Windows form reads these in order with its field edits from the session.
             #[cfg(any(windows, not(exact_core_product)))]
-            "focus" | "blur" if self.admitted.links().windows_forms() => false,
+            "focus" | "blur" | "hideWindow" if self.admitted.links().windows_forms() => false,
             "setScheme" | "blur" => true,
             // The test viewport moves the focus but cannot present a window or a selection.
             "focus" => n != 0 || !authored,
@@ -1338,6 +1371,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 Fullscreen(on) => Some(Fullscreen(on)),
                 #[cfg(exact_motion_transaction)]
                 StillTransitions => (!cfg!(exact_apple_motion)).then_some(StillTransitions),
+                // A build without the results creates none.
+                #[cfg(not(any(exact_core_product, exact_motion_results)))]
+                AwaitMotion(..) => None,
                 #[cfg(exact_motion_results)]
                 AwaitMotion(ticket, id) => {
                     let node = match target(&id) {
