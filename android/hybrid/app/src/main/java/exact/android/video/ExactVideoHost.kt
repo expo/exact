@@ -69,7 +69,7 @@ internal class ExactVideoHost(
     }
 
     private val specs = HashMap<Int, VideoSpec>(4)
-    private val bindings = HashMap<Int, VideoBinding>(4)
+    private val bindings = VideoBindings<VideoBinding>(4)
     private val savedPositions = VideoPositionStore()
     /** Where `fastSeek` moves videos of this scene. They go there after a bound `currentTime`. */
     private val seeks = if (MEDIA_SEEK) HashMap<Int, Int>(2) else null
@@ -1072,6 +1072,10 @@ internal class ExactVideoHost(
             if (EXACT_VIDEO_CONTROLS_ENABLED) syncControlsAttachment(binding, spec)
         }
         if (prev.fit != spec.fit) updateTransform(binding)
+        if (VIDEO_START && !srcChanged && resizeStart(binding)) {
+            seekToMs?.let { savedPositions.at(binding.nodeId)?.move(it) }
+            return
+        }
         if (forceRebuild || srcChanged) {
             if (surfaceOf(binding) != null) {
                 rebuildPlayer(binding)
@@ -1196,6 +1200,15 @@ internal class ExactVideoHost(
         return savedPositions.consume(binding.nodeId, binding.generation, spec.src, spec.bundled)
     }
 
+    private fun resizeStart(binding: VideoBinding): Boolean {
+        if (!VIDEO_START) return false
+        val player = binding.player ?: return false
+        if (!player.changedBox(binding.widthPx, binding.heightPx, binding.spec.fit) || surfaceOf(binding) == null) return false
+        capturePlaybackPosition(binding)
+        rebuildPlayer(binding)
+        return true
+    }
+
     private fun rebuildPlayer(binding: VideoBinding) {
         releasePlayer(binding)
         val spec = binding.spec
@@ -1203,7 +1216,7 @@ internal class ExactVideoHost(
         if (spec.src.isEmpty()) return
 
         val best = VIDEO_START && spec.flags and VIDEO_BEST != 0 && !spec.bundled && !spec.src.startsWith("app:/")
-        val mp = if (VIDEO_START && best) startPlayer() else MediaPlayer()
+        val mp = if (VIDEO_START && best) startPlayer(bindings) else MediaPlayer()
         try {
             mp.setAudioAttributes(
                 AudioAttributes.Builder()
@@ -1237,6 +1250,7 @@ internal class ExactVideoHost(
             }
             mp.setOnPreparedListener { player ->
                 if (binding.player !== player || destroyed) return@setOnPreparedListener
+                if (VIDEO_START) player.preparedStart()
                 binding.prepared = true
                 binding.completed = false
                 binding.videoWidth = player.videoWidth
@@ -1302,7 +1316,7 @@ internal class ExactVideoHost(
             binding.player = mp
             if (VIDEO_START && best) {
                 mp.startVideo(context, address(spec.src).trim(), binding.widthPx, binding.heightPx, spec.fit) { url ->
-                    if (binding.player !== mp || destroyed) return@startVideo
+                    if (binding.player !== mp || destroyed || resizeStart(binding)) return@startVideo
                     try {
                         mp.setDataSource(context, requireNotNull(webMediaUri(url)))
                         mp.prepareAsync()
