@@ -3872,8 +3872,9 @@ does not run the action.
 
 The app must call `scheduleLocal` and have the `notifications.deliver` grant.
 On the web the page must still be open. The prebuilt iOS hosts cannot run
-the action. Windows delivers clicks on the last 128 toasts while the app
-runs, even when its window is hidden.
+the action. A built Windows app hears clicks on its last 128 toasts.
+A click brings a hidden window forward or starts the app after exit.
+Development builds need the app to be running.
 
 On Android a reminder with a handler stays available after the activity
 finishes. A tap starts the app if needed and runs the action once the root

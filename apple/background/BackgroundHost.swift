@@ -162,6 +162,13 @@ func exactStartBackgroundHost(
   DispatchQueue.global(qos: .utility).async { coordinator.reconcilePendingSlots() }
   return host
 }
+// A widget task links the overload that accepts a handler name of type String.
+func exactFinishBackgroundReply<T>(
+  _ reply: Data, handler: T, plan: Data, authorized: () -> Bool
+) -> ExactBackgroundHandlerOutcome {
+  exactDecodeBackgroundReply(reply)
+}
+
 /// Strictly decodes a canonical `exact_plan::Value` reply (`unit`, `bool`, or `string`)
 /// returned by a background handler. Fails closed to `.retry` for empty,
 /// truncated, trailing-byte, unknown-tag, or non-matching replies.
@@ -249,5 +256,7 @@ func exactRunCompiledBackgroundHandler(
     }
   }
   guard rc == 0, context.isAuthorized else { return .retry }
-  return exactDecodeBackgroundReply(box.reply)
+  return exactFinishBackgroundReply(box.reply, handler: handlerName, plan: plan) {
+    context.isAuthorized
+  }
 }

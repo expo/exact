@@ -213,6 +213,7 @@ impl SwiftHooks {
         }
         if self.test_identifiers {
             view_test! { "isSceneContentPublisher", "{}"; self.scene_content => "view is SceneContent" }
+            view_test! { "givesTestList", "{}"; self.scroll => "(view as? SceneScroll)?.givesList == true" }
             let scroll_only = self.scroll_only_automation_seed;
             swift_sources! { out;
                 scroll_only => ["@available(iOS 17.0, *) extension UIView {\n  func rootAutomationList(_ elements: [Any]) -> [Any] { automationList(elements) }\n}\n@available(iOS 17.0, *) @MainActor @inline(__always) func containerAutomationList(_ view: UIView, _ elements: [Any]) -> [Any] { isSceneContentPublisher(view) ? view.automationList(elements) : elements }\n"]

@@ -507,7 +507,8 @@ fn link_product<const EMIT: bool>(
     {
         out.push_str(exact_plan::code_links::FONT_LEADING);
     }
-    if labels && (reach == Reach::Development || exact_core_plan::pads_runs(p)) {
+    let places = labels || host == AdmissionHost::AndroidCanvas;
+    if labels && reach == Reach::Development || places && exact_core_plan::pads_runs(p) {
         out.push_str(exact_plan::code_links::RUN_ROOM);
     }
     // Rows that no timer moves change once for each event, which a whole render can afford.

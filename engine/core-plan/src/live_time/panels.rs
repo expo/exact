@@ -11,16 +11,19 @@ use exact_plan::{NodesId, Plan};
 
 #[derive(Default, Clone, Copy)]
 struct Panel {
+    #[cfg(exact_visibility_keyframes)]
+    mount: Option<f64>,
+    #[cfg(exact_visibility_keyframes)]
+    projected: Option<bool>,
     choice: Option<u32>,
     target: Option<bool>,
     due: Option<f64>,
 }
 
-#[derive(Clone, Copy)]
 enum Timing {
     Transition([f64; 2]),
     #[cfg(exact_visibility_keyframes)]
-    Fade(f64),
+    Fade(exact_motion::Animation),
 }
 
 #[derive(Clone, Default)]
@@ -44,10 +47,10 @@ impl Panels {
         for (index, node) in p.nodes.iter().enumerate() {
             let declaration = index as u32;
             #[cfg(exact_visibility_keyframes)]
-            if let Some(wait) =
-                crate::node_bindings(p, &node).find_map(|b| crate::visibility::fade(p, &b))
+            if let Some(track) =
+                crate::node_bindings(p, &node).find_map(|b| crate::visibility::track(p, &b))
             {
-                timings.insert((declaration, None), Timing::Fade(wait));
+                timings.insert((declaration, None), Timing::Fade(track));
             }
             if let Some(b) = changing_panel(p, &node) {
                 let fixed = crate::literal_value(p, &b).is_some();
@@ -160,33 +163,47 @@ impl Panels {
             }
             let timing = self.timings.get(&(d, panel.choice));
             let running = timing.is_some() && !self.reduced && !(still && values.contains_key(&id));
-            let wrote = match timing {
-                #[cfg(exact_visibility_keyframes)]
-                Some(Timing::Fade(wait)) => {
-                    // Backwards fill overrides even a hidden ancestor during the delay.
-                    let mounted = panel.target.replace(false).is_none();
-                    if mounted {
-                        panel.due = Some((now + wait).min(crate::MAX_CLOCK));
-                    }
-                    mounted
+            #[cfg(exact_visibility_keyframes)]
+            if let Some(Timing::Fade(track)) = timing {
+                let mount = *panel.mount.get_or_insert(now);
+                if let Some(value) = values.get(&id) {
+                    panel.target = Some(*value);
                 }
-                _ => {
-                    let target = values.get(&id).copied();
-                    if let Some(target) = target {
-                        let before = panel.target.replace(target);
-                        // A reversal returns to the value still on screen.
-                        if before != Some(target) && panel.due.take().is_none() && before.is_some()
-                        {
-                            if let Some(&Timing::Transition([delay, duration])) = timing {
-                                let wait = if target { delay } else { delay + duration };
-                                if wait > 0. {
-                                    panel.due = Some((now + wait).min(crate::MAX_CLOCK));
-                                }
+                let finished =
+                    self.reduced || panel.due.is_none() && self.active.get(&id).is_some();
+                let (show, due) = sample(track, mount, now, finished);
+                panel.due = due;
+                if let Some(at) = due {
+                    self.pending.insert((at.to_bits(), id), ());
+                }
+                let projected = show.or(panel.target);
+                // A binding write already staged this turn takes precedence over
+                // the previous column when deciding whether to write again.
+                if values.get(&id).copied().or(panel.projected) != projected {
+                    let text =
+                        projected.map(|v| Operand::Text(if v { "visible" } else { "hidden" }));
+                    turn.set_column(columns.store, id, VISIBILITY_COLUMN, Kind::Str, text)?;
+                    mutated = true;
+                }
+                panel.projected = projected;
+                self.active.insert(id, panel);
+                continue;
+            }
+            let wrote = {
+                let target = values.get(&id).copied();
+                if let Some(target) = target {
+                    let before = panel.target.replace(target);
+                    // A reversal returns to the value still on screen.
+                    if before != Some(target) && panel.due.take().is_none() && before.is_some() {
+                        if let Some(&Timing::Transition([delay, duration])) = timing {
+                            let wait = if target { delay } else { delay + duration };
+                            if wait > 0. {
+                                panel.due = Some((now + wait).min(crate::MAX_CLOCK));
                             }
                         }
                     }
-                    target.is_some()
                 }
+                target.is_some()
             };
             if let Some(at) = panel.due {
                 let waiting = at > now && running;
@@ -219,4 +236,83 @@ impl Panels {
             .next()
             .map(|&(at, _)| f64::from_bits(at))
     }
+}
+
+#[cfg(exact_visibility_keyframes)]
+fn sample(
+    a: &exact_motion::Animation,
+    mount: f64,
+    now: f64,
+    reduced: bool,
+) -> (Option<bool>, Option<f64>) {
+    use crate::visibility::{ms, shows};
+    use exact_motion::{Direction, FillMode};
+    let start = mount + ms(a.delay);
+    let duration = ms(a.duration);
+    let end = start + duration * a.iterations;
+    let done = reduced || now >= end || now >= crate::MAX_CLOCK;
+    let frames = &a.keyframes.0;
+    let iteration = if done {
+        a.iterations - 1.
+    } else {
+        let index = ((now - start) / duration)
+            .floor()
+            .clamp(0., a.iterations - 1.);
+        // Subtracting a fractional mount can round across a boundary.
+        // Compare against the same absolute times used to schedule wakes.
+        if index + 1. < a.iterations && now >= start + duration * (index + 1.) {
+            index + 1.
+        } else if index > 0. && now < start + duration * index {
+            index - 1.
+        } else {
+            index
+        }
+    };
+    let odd = iteration % 2. == 1.;
+    let reverse = match a.direction {
+        Direction::Normal => false,
+        Direction::Reverse => true,
+        Direction::Alternate => odd,
+        Direction::AlternateReverse => !odd,
+    };
+    let frame = |i: usize| &frames[if reverse { frames.len() - 1 - i } else { i }];
+    let last = frames.len() - 1;
+    if done {
+        return (
+            if matches!(a.fill, FillMode::Both | FillMode::Forwards) {
+                shows(frame(last))
+            } else {
+                None
+            },
+            None,
+        );
+    }
+    let wait = |at: f64| Some(at.min(crate::MAX_CLOCK));
+    if now < start && !matches!(a.fill, FillMode::Both | FillMode::Backwards) {
+        return (None, wait(start));
+    }
+    // The stop itself has its declared value. The open interval between
+    // stops shows if either endpoint shows, in either playback direction.
+    let mut visible = shows(frame(0)).unwrap();
+    for i in 0..last {
+        let left = frame(i);
+        let right = frame(i + 1);
+        let offset =
+            |f: &exact_motion::animation::Keyframe| if reverse { 1. - f.offset } else { f.offset };
+        let at = |t| start + duration * (iteration + t);
+        let next = shows(right).unwrap();
+        if !visible && next {
+            let reveal = at(offset(left)).next_up();
+            if now < reveal {
+                return (Some(false), wait(reveal));
+            }
+            visible = true;
+        }
+        let boundary = at(offset(right));
+        if now < boundary && (visible != next || i + 1 == last) {
+            return (Some(visible), wait(boundary));
+        }
+        visible = next;
+    }
+    (Some(visible), wait(now.next_up()))
 }

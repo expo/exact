@@ -1034,7 +1034,7 @@ impl App {
     }
 
     // All 4 signature errors surface in `exact check`, `exact check web`, `exact build web`, and `exact dev` (DevServer).
-    let mut dev_server = DevServer::bind(app.clone(), Some(0), false).unwrap();
+    let mut dev_server = DevServer::bind(app.clone(), Some(0), false, false).unwrap();
     let initial = dev_server.refresh();
     assert!(initial.passed, "{}", initial.summary);
 

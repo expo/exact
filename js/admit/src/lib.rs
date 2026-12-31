@@ -225,6 +225,7 @@ fn inspect(
 ) -> AdmissionReport {
     let base = range.start;
     let src = &bundle.src[range];
+    let package = origin == ModuleOrigin::NodeModules;
     let whole_module = src.len() == bundle.src.len();
     let mut report = AdmissionReport {
         runtime_keys: Vec::new(),
@@ -401,7 +402,7 @@ fn inspect(
         let in_prop_key_pos =
             i > 0 && matches!(tokens[i - 1].kind, TokKind::LBrace | TokKind::Other(','));
 
-        // Check the key expression even when a package may select the property at run time.
+        // Check the key expression even when the caller may select the property at run time.
         if matches!(tok.kind, TokKind::LBracket) {
             if let Some((eval, close)) = inspect_bracket_key(&tokens, i) {
                 let end = tokens[close].end;
@@ -463,9 +464,7 @@ fn inspect(
                             && !is_provably_numeric_bracket(&tokens, i, close)
                             && !safe()
                         {
-                            if origin == ModuleOrigin::NodeModules
-                                && bundle.locals().runtime_key(base + tok.start, base + end)
-                            {
+                            if bundle.locals().runtime_key(base + tok.start, base + end) {
                                 report.runtime_keys.push(tok.line);
                                 i += 1;
                                 continue;
@@ -512,7 +511,7 @@ fn inspect(
             }
         }
 
-        if origin == ModuleOrigin::NodeModules
+        if package
             && bundle
                 .locals
                 .get()
@@ -814,14 +813,34 @@ fn inspect(
             }
 
             let name_str = name.as_ref();
+            let deferred_browser = |name: &str| {
+                let at = base + tok.start;
+                is_foreign_global(name)
+                    && !matches!(name, "process" | "global")
+                    && !(i > 0 && tokens[i - 1].kind == TokKind::Spread)
+                    && bundle.locals.get().is_some_and(|p| {
+                        p.confined && p.function_reads.contains(&at) && !p.load_reads.contains(&at)
+                    })
+            };
             if name_str == "globalThis" {
-                let (sym, end) = match static_member_after(&tokens, i) {
-                    Some((m, _, e)) => (format!("globalThis.{m}"), e),
-                    None => ("globalThis".into(), tok.end),
+                let (sym, next, end, trap) = match static_member_after(&tokens, i) {
+                    Some((m, next, e)) => (
+                        format!("globalThis.{m}"),
+                        next,
+                        e,
+                        deferred_browser(&m) && !is_assignment_target(&tokens, i, next),
+                    ),
+                    None => ("globalThis".into(), i + 1, tok.end, false),
                 };
                 let probe = sym == "globalThis.crypto"
                     && bundle.locals().crypto_probes.contains(&(base + tok.start));
-                let (entries, disposition, reason) = if probe {
+                let (entries, disposition, reason) = if trap {
+                    (
+                        &mut report.admitted_traps,
+                        Disposition::AdmittedLazyTrap { grant: None },
+                        "replaced by a throw that names the global",
+                    )
+                } else if probe {
                     (
                         &mut report.guarded_probes,
                         Disposition::AdmittedGuardedProbe,
@@ -840,12 +859,12 @@ fn inspect(
                     line: tok.line,
                     byte_start: tok.start,
                     byte_end: end,
-                    in_function: in_fn,
+                    in_function: trap || in_fn,
                     shorthand_key: false,
                     disposition,
                     reason,
                 });
-                i += 1;
+                i = next;
                 continue;
             }
 
@@ -860,7 +879,7 @@ fn inspect(
             // A package may keep an unused HTTP fallback in a method. The actor
             // has no global fetch. Trap only a proven read of the unbound name.
             let actor_fetch = name_str == "fetch"
-                && origin == ModuleOrigin::NodeModules
+                && package
                 && bundle
                     .locals
                     .get()
@@ -881,12 +900,8 @@ fn inspect(
                 );
 
             // The scan above takes the body of a method for a block.
-            // A package gets no trap in a function that runs as the package loads, because the
-            // throw would stop the app before it starts.
+            // A throw in a function that runs at load would stop the app before it starts.
             let in_function = || {
-                if origin == ModuleOrigin::AppAuthored {
-                    return in_fn;
-                }
                 let (at, locals) = (base + tok.start, bundle.locals());
                 (in_fn || locals.function_reads.contains(&at)) && !locals.load_reads.contains(&at)
             };
@@ -946,7 +961,7 @@ fn inspect(
                         tok.line,
                         tok.start,
                         end,
-                        origin,
+                        package,
                         !assign_lhs && in_function(),
                         granted.then_some("crypto.random"),
                         is_shorthand,
@@ -981,7 +996,7 @@ fn inspect(
                         tok.line,
                         tok.start,
                         end,
-                        origin,
+                        package,
                         !assign_lhs && in_function(),
                         Some("clock"),
                         is_shorthand,
@@ -1009,10 +1024,7 @@ fn inspect(
                         continue;
                     }
                     Some((ref prop, ni, end))
-                        if prop == "random"
-                            && origin == ModuleOrigin::NodeModules
-                            && grants.crypto_random
-                            && random_call() =>
+                        if prop == "random" && package && grants.crypto_random && random_call() =>
                     {
                         bridge(
                             "Math.random".into(),
@@ -1040,14 +1052,14 @@ fn inspect(
                     }
                     Some((prop, ni, e)) => {
                         let assign_lhs = is_assignment_target(&tokens, i, ni);
-                        let granted = origin == ModuleOrigin::NodeModules && random_call();
+                        let granted = package && random_call();
                         record_ungranted(
                             &mut report,
                             format!("Math.{prop}"),
                             tok.line,
                             tok.start,
                             e,
-                            origin,
+                            package,
                             !assign_lhs && in_function(),
                             granted.then_some("crypto.random"),
                             false,
@@ -1068,7 +1080,7 @@ fn inspect(
                             tok.line,
                             tok.start,
                             tok.end,
-                            origin,
+                            package,
                             !bare_assign_lhs && in_function(),
                             None,
                             is_shorthand,
@@ -1095,7 +1107,7 @@ fn inspect(
                         tok.line,
                         tok.start,
                         tok.end,
-                        origin,
+                        package,
                         !bare_assign_lhs && (absent_member || in_function()),
                         None,
                         is_shorthand,
@@ -1121,7 +1133,7 @@ fn inspect(
                     tok.line,
                     tok.start,
                     tok.end,
-                    origin,
+                    package || deferred_browser(name_str),
                     !bare_assign_lhs
                         && !(i > 0 && tokens[i - 1].kind == TokKind::Spread)
                         && (absent_member || in_function()),
@@ -1296,37 +1308,34 @@ fn record_ungranted(
     line: usize,
     byte_start: usize,
     byte_end: usize,
-    origin: ModuleOrigin,
-    trappable: bool,
+    may_trap: bool,
+    deferred: bool,
     grant: Option<&'static str>,
     shorthand_key: bool,
     reason: &'static str,
 ) {
-    match (origin, trappable) {
-        (ModuleOrigin::NodeModules, true) => {
-            report.admitted_traps.push(Finding {
-                symbol,
-                line,
-                byte_start,
-                byte_end,
-                in_function: true,
-                shorthand_key,
-                disposition: Disposition::AdmittedLazyTrap { grant },
-                reason: "replaced by a throw that names the global",
-            });
-        }
-        _ => {
-            report.findings.push(Finding {
-                symbol,
-                line,
-                byte_start,
-                byte_end,
-                in_function: trappable,
-                shorthand_key: false,
-                disposition: Disposition::Refused,
-                reason,
-            });
-        }
+    if may_trap && deferred {
+        report.admitted_traps.push(Finding {
+            symbol,
+            line,
+            byte_start,
+            byte_end,
+            in_function: true,
+            shorthand_key,
+            disposition: Disposition::AdmittedLazyTrap { grant },
+            reason: "replaced by a throw that names the global",
+        });
+    } else {
+        report.findings.push(Finding {
+            symbol,
+            line,
+            byte_start,
+            byte_end,
+            in_function: deferred,
+            shorthand_key: false,
+            disposition: Disposition::Refused,
+            reason,
+        });
     }
 }
 
