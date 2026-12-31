@@ -28,7 +28,9 @@ fn omitted(ibc: &[u8]) -> Option<Vec<&'static str>> {
     }
     let global = global || reads_global(&view)?;
     let mut omitted = Vec::new();
-    omitted.extend((!uses_locale(&view)).then_some(exact_plan::code_links::NO_LOCALE));
+    omitted.extend(
+        (!crate::artifact::uses_locale(&view)).then_some(exact_plan::code_links::NO_LOCALE),
+    );
     omitted.extend((!url && !global).then_some(NO_URL));
     omitted.extend((!crypto || !digest && !global).then_some(NO_DIGEST));
     omitted.extend((!normalize).then_some(NO_NORMALIZE));
@@ -58,20 +60,4 @@ fn reads_global(view: &ModuleView<'_>) -> Option<bool> {
         }
     }
     Some(false)
-}
-
-pub(crate) fn uses_locale(view: &ModuleView<'_>) -> bool {
-    let mut intl = false;
-    let mut locale = false;
-    for i in 0..view.header.num_strings {
-        match view.string_entry(i).map(|s| s.raw) {
-            Some(b"Intl") => intl = true,
-            Some(b"Locale") => locale = true,
-            _ => {}
-        }
-        if intl && locale {
-            return true;
-        }
-    }
-    false
 }

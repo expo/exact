@@ -186,7 +186,7 @@ impl Tag {
 
 pub(crate) fn install(vm: &mut Vm, bytes: &[u8]) -> Result<(), VmError> {
     let view = ibex_bc::verify_module_header(bytes).map_err(|e| VmError::Verify(e.to_string()))?;
-    if !crate::links::uses_locale(&view) {
+    if !crate::artifact::uses_locale(&view) {
         return Ok(());
     }
     let mut scope = vm.root_scope();
