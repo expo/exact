@@ -478,6 +478,7 @@ pub(super) struct SwiftHooks {
     pub popover_rect: bool,
     pub popover_range: bool,
     pub box_transforms: bool,
+    pub box_tilts: bool,
     pub list_transitions: bool,
     pub background_layers: bool,
     pub pane_choice: bool,
