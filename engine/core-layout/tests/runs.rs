@@ -641,3 +641,34 @@ fn an_item_that_a_row_stretched_follows_the_next_edit_too() {
         }
     }
 }
+
+/// A later style that changes the case of a text alone gives the letters and the width of a new
+/// page, and so does the one that takes it back.
+#[test]
+fn a_text_gets_new_letters_when_only_its_case_changes() {
+    const UPPER: Style = &[(StylePropId::TEXT_TRANSFORM, StyleValue::Keyword(1))];
+    let shows = |styles: &[Style]| {
+        let mut s = session_with_lines();
+        let text = s.turn(|t| {
+            let page = t.layout_node("", None, LayoutKind::Container, room(320), site(&[FLEX]))?;
+            t.layout_node(
+                "ß b",
+                Some(page),
+                LayoutKind::Text,
+                room(320),
+                site(styles[0]),
+            )
+        });
+        let text = text.unwrap();
+        for style in &styles[1..] {
+            shown(&mut s);
+            s.turn(|t| t.set_layout_style(text, site(style))).unwrap();
+        }
+        let width = s.reader().get(text).unwrap().layout.unwrap().rect.width;
+        (width / EM, s.glyph_lines(text).unwrap())
+    };
+    let [plain, upper] = [&[], UPPER].map(|style| shows(&[style]));
+    assert_eq!([plain.0, upper.0], [3, 4], "ß b, SS B");
+    assert_eq!(shows(&[&[], UPPER]), upper);
+    assert_eq!(shows(&[UPPER, &[]]), plain);
+}

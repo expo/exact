@@ -662,7 +662,9 @@ fn version_inputs(
                 }
                 let row = &plan.derives[id as usize];
                 let effects = crate::derive::effects(plan, row.body);
-                let input = if !crate::derive::validates(plan, id) {
+                let input = if !crate::derive::validates(plan, id)
+                    && !crate::derive::pending_group(plan, id)
+                {
                     if let Some((test, selection, rest)) = row_choice(plan, scope, row, kind) {
                         choices.push((test, selection));
                         pending.push((rest, row.owner));

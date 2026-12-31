@@ -111,6 +111,16 @@ impl Hover {
         self.has(flag::HAS_SCALE)
     }
 
+    /// The opacity and the scale alone, if a state changes one of them.
+    fn pose(&self) -> Option<Self> {
+        const POSE: u32 = flag::HAS_OPACITY | flag::HAS_SCALE;
+        let pose = |look: &Look| Look {
+            flags: look.flags & POSE,
+            ..look.clone()
+        };
+        self.has(POSE).then(|| Self(self.0.each_ref().map(pose)))
+    }
+
     /// The style sheet of a control whose resting look is `rest`.
     fn sheet(&self, c: &Control, mut rest: String, accented: bool) -> String {
         let timing = transitions(c.motion.as_deref());
@@ -343,7 +353,8 @@ pub(super) fn apply(
     mut rest: String,
     accented: bool,
 ) {
-    if let Some(ink) = c.ink.filter(|_| inked(c)) {
+    let drawn = drawn(c);
+    if let Some(ink) = c.ink.filter(|_| inked(c) && !drawn) {
         write!(rest, " color: #{ink:08x};").unwrap();
     }
     let name = class(c.target.node);
@@ -353,6 +364,11 @@ pub(super) fn apply(
         w.remove_css_class(&name);
     }
     match c.hover.as_ref().filter(|h| h.has(!0)) {
+        // The renderer shows the colors, and the widget has the place and what else is in it.
+        Some(hover) if drawn => match hover.pose() {
+            Some(pose) => background.style(w, pose.sheet(c, rest, false)),
+            None => background.apply(w, rest),
+        },
         Some(hover) => background.style(w, hover.sheet(c, rest, accented)),
         None if accented => background.style(w, format!("* {{{rest}}}{ACCENT_STATES}")),
         None => background.apply(w, rest),

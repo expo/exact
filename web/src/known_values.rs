@@ -701,7 +701,19 @@ impl Body {
                 let (taken, leaves) = crate::plan::stack_effect(cx.plan, &i)?;
                 let from = self.stack.len().checked_sub(taken)?;
                 (from >= floor).then_some(())?;
-                if let Some(value) = self.alike(cx.plan, i, from).filter(|_| leaves) {
+                // A record with one short, literal text field cannot refuse.
+                // Keep the constructor in place until a comparison consumes it.
+                if i.op == Opcode::Record && taken == 1 {
+                    if let Entry::Known(text, start) = &self.stack[from] {
+                        if text.is_str() && writable(text) && *start + 1 == self.items.len() {
+                            self.stack[from] = live(*start);
+                            self.push(Item::Op(i));
+                            return Some(());
+                        }
+                    }
+                }
+                let known = self.alike(cx.plan, i, from).filter(|_| leaves);
+                if let Some(value) = known.or_else(|| self.compare_tags(cx.plan, i, from)) {
                     self.changed = true;
                     self.discard(from);
                     self.know(value);
@@ -715,6 +727,31 @@ impl Body {
             }
         }
         Some(())
+    }
+
+    /// A later write can still read a tag through the same local.
+    fn compare_tags(&mut self, plan: &Plan, i: Instruction, from: usize) -> Option<Value> {
+        if !matches!(i.op, Opcode::Eq | Opcode::Ne) {
+            return None;
+        }
+        let [Entry::Live(Some(a)), Entry::Live(Some(b))] = self.stack[from..] else {
+            return None;
+        };
+        let tag = |range: Range<usize>| {
+            let mut items = self.items.get(range)?;
+            if let [Item::Load(id)] = items {
+                items = self.items.get(self.bounds[*id].simple.clone()?)?;
+            }
+            match items {
+                [Item::Known(text), Item::Op(make)] if make.op == Opcode::Record => {
+                    Some(Value::record(vec![text.clone()]))
+                }
+                _ => None,
+            }
+        };
+        let result = value(plan, i, &[tag(a..b)?, tag(b..self.items.len())?])?;
+        self.omit(a..self.items.len());
+        Some(result)
     }
 
     /// What an operation makes of the operands from `from`, when they are known and it makes the
@@ -741,6 +778,14 @@ impl Body {
             .then_some(first)
     }
 
+    fn omit(&mut self, items: impl Iterator<Item = usize>) {
+        for item in items {
+            if let Item::Load(read) = std::mem::replace(&mut self.items[item], Item::Gone) {
+                self.bounds[read].loads -= 1;
+            }
+        }
+    }
+
     /// Leave out each local that no side taken reads. A local's value can read an earlier one.
     fn omit_unread(&mut self) {
         for id in (0..self.bounds.len()).rev() {
@@ -749,11 +794,8 @@ impl Body {
                 continue;
             };
             bound.gone = true;
-            for item in items.chain(std::mem::take(&mut bound.steps)) {
-                if let Item::Load(read) = std::mem::replace(&mut self.items[item], Item::Gone) {
-                    self.bounds[read].loads -= 1;
-                }
-            }
+            let steps = std::mem::take(&mut bound.steps);
+            self.omit(items.chain(steps));
         }
         // Each outer binding precedes its children. Number the remaining
         // locals once instead of walking back to the root at every read.
