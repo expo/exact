@@ -105,6 +105,7 @@ pub(crate) fn runtime(
         );
         source.push_if(selected, &part);
     }
+    source.push_if(selection.leftward, include_str!("../list-window-turn.js"));
     source.push_if(selection.holds_end, include_str!("../list-window-end.js"));
     if selection.lazy {
         source.push_str(include_str!("../list-window-lazy.js"));
@@ -280,6 +281,7 @@ pub(crate) fn runtime(
             &format!("+top+'px'+({down}?';height:'+state.pitch+'px':'');"),
         )?;
     }
+    let source = mirrored(source, selection.leftward);
     if development {
         return Ok(source);
     }

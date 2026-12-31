@@ -426,6 +426,11 @@ fn the_script_of_a_strip_replaces_every_vertical_word() {
         assert!(source.contains(from), "{from}");
     }
     let turned = release(true, across);
+    for leftward in [false, true] {
+        let script = release(true, Selection { leftward, ..across });
+        assert_eq!(script.contains("windowTurn"), leftward);
+        assert_eq!(script == turned, !leftward);
+    }
     for word in [
         "port.scrollTop",
         "port.clientHeight",
@@ -451,6 +456,37 @@ fn a_list_that_opens_at_its_end_carries_no_code_of_a_snapping_one() {
         ..plain
     };
     assert!(!release(true, snaps).contains(write));
+}
+
+#[test]
+fn each_word_that_a_strip_from_the_right_changes_is_in_a_script() {
+    let strip = Selection {
+        element: true,
+        proven: true,
+        estimated: true,
+        across: true,
+        padded: true,
+        scroll: true,
+        holds_end: true,
+        ..Selection::default()
+    };
+    let mut scripts = turned(include_str!("../reveal-row.js").into(), true);
+    for (snaps, glides, document) in [
+        (false, false, true),
+        (false, true, false),
+        (true, false, false),
+    ] {
+        let page = Selection {
+            snaps,
+            glides,
+            document,
+            ..strip
+        };
+        scripts += &release(true, page);
+    }
+    for (from, _) in LEFTWARD {
+        assert!(scripts.contains(from), "{from}");
+    }
 }
 
 #[test]

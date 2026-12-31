@@ -738,6 +738,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     _ => Some(checked.unwrap_or_else(read_lines)),
                 };
                 let observed = watch.hears(surface.engine);
+                let (has_details, has_actions) = *detailed.get_or_insert_with(|| {
+                    let plan = surface.engine.plan();
+                    use exact_core_plan::{access_actions, access_details};
+                    (access_details(plan), access_actions(plan))
+                });
                 let mut fills = Vec::new();
                 let (staged, controls, mut dialog) = project::<MOTION>(
                     &mut fills,
@@ -767,6 +772,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         lines: lines.as_ref(),
                         observed,
                         nests,
+                        acts: has_actions,
                         drawings,
                         photos,
                         #[cfg(feature = "videos")]
@@ -796,11 +802,14 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 let controls = pickers.stage(controls, active);
                 let mut controls = controls;
                 let plan = surface.engine.plan();
-                let details =
-                    match detailed.get_or_insert_with(|| exact_core_plan::access_details(plan)) {
-                        true => details::read(&surface, &mut controls),
-                        false => Default::default(),
-                    };
+                let details = match has_details {
+                    true => details::read(&surface, &mut controls),
+                    false => Default::default(),
+                };
+                let actions = match has_actions {
+                    true => actions::read(&surface, &controls, dialog.is_some()),
+                    false => Default::default(),
+                };
                 #[cfg(feature = "transfers")]
                 transfers.remember_lifts(&controls);
                 let mut lost = Vec::new();
@@ -876,6 +885,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     folded: disclosure::folded(scene),
                     lost,
                     details,
+                    actions,
                     url: surface.engine.url(),
                     visits: [visits.page, active],
                     title: if read_only {

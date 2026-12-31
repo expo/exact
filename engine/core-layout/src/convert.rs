@@ -467,8 +467,8 @@ impl CoreLayoutDriver {
                 out.box_sizing = BoxSizing::BorderBox;
             }
         }
-        // A canvas is 300 by 150. It can hold boxes, so it is a box of that size and ratio and
-        // no leaf: the minimum a row takes from a leaf's natural size is written here.
+        // A canvas with boxes in it is no leaf (`solver_kind`), but a box of 300 by 150 with that
+        // ratio: the minimum a row takes from a leaf's natural size is written here.
         if kind == LayoutKind::Canvas {
             use LengthValue::{Auto, Px};
             if out.size == [Auto; 2] {

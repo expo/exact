@@ -14,6 +14,7 @@
 | `1070/strip-anchor` | On the way back from a jump, measuring an unequal item moves the item under the finger by at most half a point (H3). | `cargo test -p exact-core-plan --lib unequal_items_stay_under_the_finger_on_the_way_back` | holds |
 | `1070/strip-gtk` | In a GTK window, a strip of 2,000 items has widgets for fewer than 20 of them. A scroll, a keyed reveal, an insertion in front and a new item width put each where a strip that builds them all does, and a focused field keeps the focus (H6). | `xvfb-run -a cargo test -p exact-linux --lib --features context-menus scroll::strip_tests -- --ignored --test-threads=1` | holds |
 | `1070/strip-windows` | In the window code of the packaged Windows program, a strip of 1,000 items mounts fewer than 30. The arrow keys reach the last one and return to the first. A measured, inserted or widened item leaves the first visible one in place, and the focused item keeps the focus. A strip that a wider window moved to its end returns when the window shrinks (H6). | `cargo test -p exact-windows-app --features web,modules --test scrollers` | holds |
+| `1070/strip-mirror` | A strip that starts at the right mounts the same items as one that starts at the left, each at the mirrored place, after the same scrolls, keyed reveals, insertions and new item widths. A change of direction keeps the first visible item (H2, H3). | `cargo test -p exact-core-plan --lib across_tests`; `cargo test -p exact-windows-app --features web,modules --test scrollers a_strip_from_the_right`; `bun test --timeout 60000 web/tests/leftward-list-browser.test.mjs` | holds |
 | `1070/strip-snap` | On the web, a snapping strip or pager of 2,000 items mounts fewer than 20 of them. A drag, a fling, a jump, a resize and an insertion leave it on an item (H7). | `bun test --timeout 60000 web/tests/snapping-strip-browser.test.mjs` | holds |
 
 ## H2. A horizontal list is a flex row
@@ -30,10 +31,12 @@ is a number of points, literal or computed: the tallest mounted item cannot give
 it, because the mounted items change with every scroll. `estimated-item-width`
 stands for the width of an item that has not been measured.
 
-A window takes one unwrapped row in key order. A strip with `reorderdrop`
-on iOS and macOS can start at either edge (LLP 1215.004 D4). The window
-measures from the first key. For a strip starting at the right, subtract
-the native clip offset from its maximum and reverse the sign of corrections.
+A window takes one unwrapped row in key order. The row starts at the right
+where the list's computed direction is `rtl`. The window always measures from
+the first key, so one index serves both directions and a change of direction
+keeps the first visible item. A host counts from the left edge: for a strip
+starting at the right, subtract its offset from the maximum and reverse the sign
+of corrections and distances.
 An item can take `100%` of the port width. Other percentages have no fixed
 basis because the wrapper fits the item.
 
@@ -82,6 +85,15 @@ The page's window script reads and writes one axis. A page with a horizontal lis
 gets the same script with each vertical property replaced by the list's own
 (`ACROSS` in `web/src/list_window.rs`). Other pages keep the script they had.
 
+A page where a strip can start at the right also gets the replacements of
+`LEFTWARD`. They read the list's computed direction and measure from its start
+edge. There [`scrollLeft`](https://drafts.csswg.org/cssom-view/#dom-element-scrollleft)
+counts down from 0. An empty element that has a width in one direction only lets a
+`ResizeObserver` hear a change of direction before the page is painted. A script's
+`scrollTo` or `scrollBy` checks for a change first. Chromium moves a running
+smooth scroll by what the content grows at its left, so the content keeps its
+width until `scrollend`. Browsers without that event let it grow at once.
+
 An item stands in an absolutely positioned slot, which is a flex row of its own.
 Some lists keep all their items in the page, where `content-visibility` skips
 those out of view:
@@ -101,6 +113,14 @@ both engine owners in a hidden window. Fewer than 20 of 2,000 fields
 are mounted at the start, middle and end. After a keyed jump, a width
 change and a gap change, inserting a card before the focused field
 preserves its position and its editor.
+
+`lists::can_run_left` tells whether a strip can start at the right: its own
+`direction` or the nearest one around it can be `rtl`, or neither is written and
+the app has a strings table for a right-to-left language. The web, the test
+runner and Windows apps window such a strip, and so do iOS and macOS when it has
+`reorderdrop` (LLP 1215.004 D4). The other hosts report `list.window-axis` for it
+until each has been checked in that direction. A `direction` elsewhere in the app
+counts only if the app uses components, whose content can stand inside it.
 
 The native hosts use the axis of the published scroll extent
 for placement, and UIKit includes the leading and trailing insets. Only list
@@ -130,7 +150,8 @@ offset. The offset then stays at its card, and the strip returns there when the
 window shrinks. The new cards are mounted before the frame is painted, so no card
 is held in place meanwhile. The arrow keys, Tab, Shift with the wheel, a
 horizontal wheel or touchpad and the scroll bar move the strip. A keyed reveal
-reads the axis from `RowAim::across`, as on Linux. Every packaged program except
+reads the axis from `RowAim::across`, as on Linux. The offset across is kept as
+a distance from the start edge, and the reports and `RowAim` count from the left. Every packaged program except
 the plain one links keyed reveals, and an app that uses one gets such a program.
 Snap targets come from the mounted items, and a strip with `reorderdrop` reports
 `list.window-axis`.
