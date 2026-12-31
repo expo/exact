@@ -43,7 +43,9 @@ fn main() {
         .expect("compile the Foundation locale binding");
     assert!(status.success());
     println!("cargo:rustc-link-search=native={out}");
-    println!("cargo:rustc-link-search=native=/usr/lib/swift");
+    if sdk == "macosx" {
+        println!("cargo:rustc-link-search=native=/usr/lib/swift");
+    }
     println!("cargo:rustc-link-lib=static=exact_locale");
     println!("cargo:rustc-cfg=apple_locale");
 }

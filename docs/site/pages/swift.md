@@ -376,6 +376,8 @@ To export both sources and direct functions from one file, write `let exactApp =
 
 On iOS and macOS, use `new Intl.Locale(tag).maximize()` in `app.ts` to fill in a missing script or region. For example, `ja` expands to `ja-Jpan-JP` and `en-GB` keeps its explicit region. Use `minimize()` to remove likely subtags. An invalid tag throws `RangeError`.
 
+The native constructor takes a tag or another `Intl.Locale`. It uses Foundation to canonicalize the tag. Pass an explicit region in the tag, as in `new Intl.Locale("en-GB")`. A second argument other than `undefined` throws `TypeError` because native calls do not support constructor options.
+
 Native `app.ts` still needs a direct Swift function for the localized names that `Intl.DisplayNames` supplies on the web. Pass the currency separately because a language tag does not specify which currency to show. Foundation reads the system's locale data.
 
 Use a one-row table to return strings to TypeScript. Create these files in a new folder.

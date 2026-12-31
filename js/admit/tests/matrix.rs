@@ -1272,5 +1272,12 @@ fn locale_provider_does_not_admit_other_intl_uses() {
         assert_eq!(bundle.intl().1.unwrap().symbol, "Intl.Locale");
         let refusal = bundle.intl_for_host(true).1.unwrap();
         assert_eq!((refusal.symbol.as_str(), refusal.line), (expected, 2));
+
+        let src = format!("{call}\n{picker}");
+        let bundle = Bundle::new(&src);
+        for has_locale in [true, false] {
+            let refusal = bundle.intl_for_host(has_locale).1.unwrap();
+            assert_eq!((refusal.symbol.as_str(), refusal.line), (expected, 1));
+        }
     }
 }

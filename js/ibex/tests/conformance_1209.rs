@@ -1006,6 +1006,8 @@ fn the_realms_have_the_expected_normalize() {
         assert_eq!(call("check").unwrap(), Value::str(&expected));
     });
     if std::env::var_os("EXACT_EXPECTED_NORMALIZE").is_some() {
+        #[cfg(target_os = "macos")]
+        locale::check_fixed_product(expected == "function");
         // Both fixed products use raw bytecode.
         assert!(matches!(
             exact_js_ibex::verify_ibc_bytes(&module.confined_stateless().bytes),
@@ -1021,8 +1023,11 @@ fn a_fixed_build_holds_normalize_only_for_a_program_that_names_it() {
     let target = root.join("target/ibex-links");
     std::fs::create_dir_all(&target).unwrap();
     let path = target.join("links.rs");
-    for (call, expected) in [("trim", "undefined"), ("normalize", "function")] {
-        let source = format!("export function check(text) {{ return text.{call}(); }}");
+    for (call, expected) in [
+        ("text.trim()", "undefined"),
+        ("new Intl.Locale(text.normalize()).language", "function"),
+    ] {
+        let source = format!("export function check(text) {{ return {call}; }}");
         let module = compile_module("use.js", &source).unwrap();
         let selected = exact_js_ibex::links::for_module(&module.bytes);
         // The other tests in this binary need URL and digest bindings.
@@ -1390,55 +1395,8 @@ fn seeded_view_name_reads_and_crypto_probe() {
     assert_eq!(out.entropy_draws, 0);
 }
 
-#[cfg(target_vendor = "apple")]
-#[test]
-fn locale_reaches_every_native_realm() {
-    let module = compile_module(
-        "picker.js",
-        r#"
-        export function check() {
-            const results = ["ja", "en-GB", "zh-Hant", "sr-Latn", "pt"].map(tag => {
-                const l = new Intl.Locale(tag).maximize()
-                return [l.language, l.script, l.region].join("-") + ":" + l.minimize()
-            })
-            const l = new Intl.Locale("EN-lATn-gb")
-            results.push(l.baseName, l.toString(), new Intl.Locale("iw").language)
-            for (const invalid of ["", "en_US", "en--GB", "abcd", "bad-tag", "en-x"]) {
-                try { new Intl.Locale(invalid); return invalid }
-                catch (e) { if (!(e instanceof RangeError)) return "wrong error" }
-            }
-            return results.join("|")
-        }
-        "#,
-    )
-    .unwrap();
-    let expected = Value::str("ja-Jpan-JP:ja|en-Latn-GB:en-GB|zh-Hant-TW:zh-TW|sr-Latn-RS:sr-Latn|pt-Latn-BR:pt|en-Latn-GB|en-Latn-GB|he");
-    each_native_realm(&module, |call| {
-        for _ in 0..2 {
-            assert_eq!(call("check").unwrap(), expected);
-        }
-    });
-    let mut engine = IbexEngine::new(EngineConfig::default()).unwrap();
-    for _ in 0..2 {
-        let outcome = engine.call_stateless(&module, "check", &[], None).unwrap();
-        assert_eq!(Value::from_bytes(&outcome.value_bytes).unwrap(), expected);
-        assert!(engine.release_idle_vm());
-    }
-}
-
-#[test]
-fn locale_links_require_the_global_and_constructor() {
-    let selected = |body| {
-        !fixed_links(body, StatelessGrants::CLOCK).contains(exact_plan::code_links::NO_LOCALE)
-    };
-    assert!(!selected("return text.trim()"));
-    assert!(!selected("return typeof Intl"));
-    assert!(!selected("return text.Locale"));
-    assert!(selected("return new Intl.Locale(text).language"));
-    assert!(selected(
-        "return new Intl['Locale'](text).maximize().region"
-    ));
-}
+#[path = "conformance_1209/locale.rs"]
+mod locale;
 
 #[test]
 fn seeded_confined_app_uses_its_table_without_reading_the_browser() {

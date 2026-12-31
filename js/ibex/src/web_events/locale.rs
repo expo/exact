@@ -1,5 +1,5 @@
-//! The locale record holds the canonical tag. Only likely-subtag
-//! operations consult Foundation about a missing script or region.
+//! Foundation canonicalizes the language, script and region on construction
+//! and resolves likely subtags on maximize and minimize. The realm keeps the tag.
 use super::*;
 use std::ffi::CString;
 
@@ -184,12 +184,28 @@ impl Tag {
     }
 }
 
+// The VM owns the global object's slot and events own Object.prototype's.
+// WeakMap.prototype is a distinct intrinsic that survives template resets.
+fn prototype_key(vm: &Vm) -> Value {
+    Value::from_object(vm.roots.intrinsics.weakmap_proto)
+}
+
 pub(crate) fn install(vm: &mut Vm, bytes: &[u8]) -> Result<(), VmError> {
     let view = ibex_bc::verify_module_header(bytes).map_err(|e| VmError::Verify(e.to_string()))?;
     if !crate::artifact::uses_locale(&view) {
         return Ok(());
     }
     let mut scope = vm.root_scope();
+    let vm = scope.vm();
+    let intl = vm.get_global("Intl");
+    let intl = if intl.is_undefined() {
+        let ptr = alloc_object_with_proto(vm, vm.roots.intrinsics.object_proto, 1)
+            .map_err(|_| VmError::OutOfMemory)?;
+        Value::from_object(ptr)
+    } else {
+        intl
+    };
+    let intl = scope.root(intl);
     let vm = scope.vm();
     let module = register_external_native(vm, dispatch);
     let proto = install_class_with_proto(
@@ -208,19 +224,17 @@ pub(crate) fn install(vm: &mut Vm, bytes: &[u8]) -> Result<(), VmError> {
         &[],
     )
     .map_err(|_| VmError::OutOfMemory)?;
-    set_host_slot(
-        vm,
-        Value::from_object(vm.roots.intrinsics.global_obj),
-        Value::from_object(proto),
-    )
-    .map_err(|_| VmError::OutOfMemory)?;
-    let intl = alloc_object_with_proto(vm, vm.roots.intrinsics.object_proto, 1)
+    set_host_slot(vm, prototype_key(vm), Value::from_object(proto))
         .map_err(|_| VmError::OutOfMemory)?;
-    let name = vm.roots.atoms.intern("Locale");
     let ctor = vm.get_global("Locale");
-    put_own_prop_unchecked(vm, intl, name, ctor).map_err(|_| VmError::OutOfMemory)?;
-    vm.delete_global("Locale");
-    vm.set_global("Intl", Value::from_object(intl))
+    let ctor = scope.root(ctor);
+    scope.vm().delete_global("Locale");
+    let name = scope.vm().roots.atoms.intern("Locale");
+    let target = scope.get_ptr(intl);
+    let ctor = scope.get(ctor);
+    put_own_prop_unchecked(scope.vm(), target, name, ctor).map_err(|_| VmError::OutOfMemory)?;
+    let intl = scope.get(intl);
+    scope.vm().set_global("Intl", intl)
 }
 
 fn dispatch(vm: &mut Vm, this: Value, args: &[Value], op: u16) -> Result<Value, Value> {
@@ -229,6 +243,11 @@ fn dispatch(vm: &mut Vm, this: Value, args: &[Value], op: u16) -> Result<Value, 
     let text = if op == NEW {
         if vm.take_external_new_target().is_none() {
             return Err(vm.make_type_error("Intl.Locale requires new"));
+        }
+        if args.get(1).is_some_and(|options| !options.is_undefined()) {
+            return Err(vm.make_type_error(
+                "Intl.Locale options are unsupported. Specify the subtags in the language tag.",
+            ));
         }
         let arg = args.first().copied().unwrap_or(Value::UNDEFINED);
         if !arg.is_string() && !arg.is_object() {
@@ -255,7 +274,7 @@ fn dispatch(vm: &mut Vm, this: Value, args: &[Value], op: u16) -> Result<Value, 
         _ => {
             tag.resolve(op)
                 .ok_or_else(|| vm.make_range_error("Invalid language tag"))?;
-            let key = Value::from_object(vm.roots.intrinsics.global_obj);
+            let key = prototype_key(vm);
             let proto = map_get(vm, vm.roots.host_slots, key)
                 .and_then(|p| p.as_ptr())
                 .ok_or_else(|| vm.make_type_error("Missing Locale prototype"))?;
@@ -273,4 +292,24 @@ fn dispatch(vm: &mut Vm, this: Value, args: &[Value], op: u16) -> Result<Value, 
             .map_err(|_| oom(vm)),
         None => Ok(Value::UNDEFINED),
     }
+}
+
+#[test]
+fn locale_install_survives_collection_at_every_allocation() {
+    let opts = ibex_compile::CompileOptions {
+        return_module_namespace: true,
+        ..Default::default()
+    };
+    let bytes = ibex_compile::compile_module_with_exports(
+        "export const region = new Intl.Locale('ja').maximize().region",
+        &opts,
+    )
+    .unwrap();
+    let mut vm = Vm::new(Default::default()).unwrap();
+    vm.heap.gc_stress = true;
+    install(&mut vm, &bytes).unwrap();
+    let exports = vm.run_module(bytes).unwrap();
+    let atom = vm.roots.atoms.intern("region");
+    let region = get_prop_result(&mut vm, exports, atom, None).unwrap();
+    assert_eq!(vm.format_value(region), "JP");
 }

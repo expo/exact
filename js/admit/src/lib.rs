@@ -139,12 +139,12 @@ impl<'a> Bundle<'a> {
             .get_or_init(|| locals::analyze(self.src, locals::Scope::Module))
     }
 
-    /// Return the bundle manifest flag and the first use that needs a native formatter.
+    /// Return the manifest flag and the first unsupported use on a host without Intl.
     pub fn intl(&self) -> (bool, Option<&Finding>) {
         self.intl_for_host(false)
     }
 
-    /// Supplying Locale never licenses a later formatter or DisplayNames.
+    /// Skip Locale on hosts that supply it and report the first remaining unsupported use.
     pub fn intl_for_host(&self, locale: bool) -> (bool, Option<&Finding>) {
         if self.locals.get().is_none() && !locals::might_use_intl(self.src) {
             return (false, None);
