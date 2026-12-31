@@ -41,6 +41,8 @@ struct Made {
     revision: u64,
     palette: Palette,
     scale: f32,
+    /// The nodes that the page leaves out, in order. `visibility` changes them between two revisions.
+    apart: Vec<u32>,
     parts: Vec<u32>,
     /// The nodes that are over what the host has painted, in order.
     raised: Vec<u32>,
@@ -276,10 +278,13 @@ impl Uniform {
         let raised = sheets.iter().flat_map(|sheet| &sheet.raised);
         let mut raised: Vec<u32> = raised.map(|(node, _)| *node).collect();
         raised.sort_unstable();
+        let mut apart = host.apart();
+        apart.sort_unstable();
         let made = Made {
             revision: scene.header.revision,
             palette,
             scale: self.scale,
+            apart,
             parts: boxes.collect(),
             raised,
             links: std::mem::take(&mut self.links),
@@ -300,7 +305,7 @@ impl Uniform {
         looks.extend(&self.turned.played);
         looks.sort_by_key(|look| look.node);
         let known = uniform::Known {
-            layers: &host.apart(),
+            layers: &made.apart,
             moving: &[],
             links: &made.links,
             faded: &faded,
@@ -541,5 +546,43 @@ mod tests {
         let (scene, known) = (display.host.snapshot(), uniform::Known::default());
         let sheet = reader.read(scene, None, &known, uniform::Scheme::Light, 1.);
         assert_eq!(sheet.unwrap().page.items.len(), 1);
+    }
+
+    #[cfg(all(feature = "motion", feature = "pointers"))]
+    #[test]
+    fn a_box_leaves_the_page_once_its_visibility_hides_it() {
+        let source = r#"component App:
+  state open = true
+  action close:
+    open = false
+  view:
+    column:
+      button "Close" testId="close" press=close
+      text "Saved" testId="saved" visibility=(open ? "visible" : "hidden") transition="visibility 0s 600ms"
+"#;
+        let plan = contract::compile(source).unwrap();
+        let program = crate::Program::admit(plan, "/").unwrap().with_directwrite();
+        let targets = crate::Targets::default();
+        let display = crate::Display::start(&program, (), (200, 100), 96, targets, || {});
+        let mut display = display.unwrap();
+        let time = Rc::new(std::cell::Cell::new(0.));
+        let clock = time.clone();
+        display.motion_clock(move || clock.get());
+        let mut apart = |display: &mut crate::Display<()>, now| {
+            time.set(now);
+            display
+                .dispatch(crate::Input::Tick, |frame, _| Ok(frame))
+                .unwrap();
+            let labels = display.view.labels.as_ref().unwrap();
+            let made = labels.uniform.as_ref().unwrap().made.as_ref().unwrap();
+            (made.revision, made.apart.clone())
+        };
+        assert!(apart(&mut display, 0.).1.is_empty());
+        let close = display.host.find("close").unwrap();
+        display.host.press(close).unwrap();
+        let (revision, nodes) = apart(&mut display, 599.);
+        assert!(nodes.is_empty());
+        let saved = display.host.find("saved").unwrap();
+        assert_eq!(apart(&mut display, 1200.), (revision, vec![saved]));
     }
 }

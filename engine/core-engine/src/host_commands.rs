@@ -102,6 +102,7 @@ pub enum HostCommand<Id = u32, Target = u32, Element = Id> {
     FocusWindow,
     HideWindow,
     CloseWindow,
+    CancelClose,
     SetWindowOpacity(u32, u32),
     SetWindowAlwaysOnTop(bool),
     SetWindowIgnoreMouseEvents(bool),
@@ -806,6 +807,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 ("blur", args) if args.is_empty() || !cfg!(exact_field_commands) => Blur,
                 ("hideWindow", []) => HideWindow,
                 ("close", []) => CloseWindow,
+                #[cfg(exact_mac_before_unload)]
+                ("cancelClose", []) => CancelClose,
                 ("requestFullscreen", []) => Fullscreen(true),
                 ("exitFullscreen", []) => Fullscreen(false),
                 (exact_core_plan::PAGE_ZOOM_COMMAND, [Value::Number(value)]) => {
@@ -1327,6 +1330,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 FocusWindow => Some(FocusWindow),
                 HideWindow => Some(HideWindow),
                 CloseWindow => Some(CloseWindow),
+                CancelClose => Some(CancelClose),
                 SetPageZoom(bits) => Some(SetPageZoom(bits)),
                 SetWindowOpacity(bits, ms) => Some(SetWindowOpacity(bits, ms)),
                 SetWindowAlwaysOnTop(on) => Some(SetWindowAlwaysOnTop(on)),

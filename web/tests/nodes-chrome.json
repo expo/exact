@@ -790,10 +790,6 @@
    "reason": "Remove `-exact-video-start` on the web. The browser chooses the rendition of a stream."
   },
   {
-   "property": "videoCuts",
-   "reason": "Remove `-exact-video-cuts` or build a standalone iOS or macOS app."
-  },
-  {
    "property": "writingTools",
    "reason": "Only iOS and macOS support Writing Tools. Remove `-exact-writing-tools` on this host."
   },
@@ -804,6 +800,10 @@
   {
    "property": "accessibilityDropPoints",
    "reason": "this property needs host behaviour beyond an HTML attribute"
+  },
+  {
+   "property": "videoCuts",
+   "reason": "Remove `-exact-video-cuts` or build a standalone iOS or macOS app."
   }
  ],
  "View": {

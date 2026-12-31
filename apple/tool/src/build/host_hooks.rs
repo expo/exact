@@ -395,6 +395,9 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             self.symbol_variants => [include_str!("../../../image-pipeline/SymbolVariant.swift")]
                 else include_str!("../../../image-pipeline/SymbolVariantStub.swift");
         }
+        if self.font_leading {
+            out.push_str(&font_leading_swift(true));
+        }
         out.when(
             self.font_lines && self.worker_engine && self.typography,
             include_str!("../../../worker/NormalLine.swift"),
@@ -469,9 +472,23 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         let ibex_http =
             !self.account_view && self.app_http && (self.ibex_carrier || !self.app_code);
         let library_http = self.app_http && self.app_code;
+        let library_transfers = library_http && self.app_services.transfers;
+        let library_sockets = self.app_services.sockets && self.app_code;
         let library_services = self.app_code && self.app_services.any();
         out.when(worker && !ibex_http, crate::build::APP_HTTP_STUB);
         out.when(worker && !library_http, crate::build::LIBRARY_HTTP_STUB);
+        out.when(
+            library_http && !library_transfers,
+            crate::build::LIBRARY_TRANSFERS_STUB,
+        );
+        out.when(
+            library_transfers,
+            crate::build::LIBRARY_TRANSFERS_APP_DELEGATE,
+        );
+        out.when(
+            worker && !library_sockets,
+            crate::build::LIBRARY_SOCKETS_STUB,
+        );
         out.when(
             worker && !library_services,
             crate::build::LIBRARY_SERVICES_STUB,

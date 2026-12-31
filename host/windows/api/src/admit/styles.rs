@@ -630,9 +630,6 @@ impl Report<'_> {
             return;
         }
         self.moves = true;
-        if self.uniform {
-            return self.refuse("The uniform renderer does not hide boxes by visibility. Remove renderer from app.json or remove the box with an if.".into(), None);
-        }
         for id in independent_children(p) {
             self.refuse("Windows hides a panel and its contents together. Write visibility=\"unset\" on the child and remove its delay, or move it beside the panel.".into(), Some(AdmissionSite::Node(id)));
         }

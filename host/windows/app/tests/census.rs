@@ -33,6 +33,7 @@ const ACCEPTED: &[(&str, Runner)] = &[
     ("hello", Runner::Plain),
     ("navigation-forms", Runner::Standard),
     ("notes", Runner::Standard),
+    ("notes/document", Runner::Standard),
     ("product-tabs", Runner::Standard),
     ("studio", Runner::Standard),
     ("tier2-text", Runner::Plain),

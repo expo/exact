@@ -565,6 +565,17 @@ A screen opens as usual when the element is missing or when the person has asked
 
 Back removes the top screen and does nothing on the first one. iOS adds the edge swipe, macOS a toolbar button, Android its system gesture, and Linux the Back key, Alt+Left and Escape.
 
+In a Mac app with a local collection, choose **Window → Back**, press Command-[ or swipe back on a trackpad with page swiping enabled. In a test, use `back`. Keep the library mounted with `stack(nav)` so it keeps its scroll position. Save the selected key in the window's root state before pushing the detail.
+
+```text
+state selection = "" restore
+action show(id: string):
+  selection = id
+  nav = push(nav, path("note"))
+```
+
+Pass `note.id` to `show` from the row. Each window keeps its own selection. With `restore`, the key is part of that window's restoration record.
+
 A screen under another one stays mounted and its values stay up to date. Nobody can press or type there, but a [module's view](../../@main/modules/AUTHORING.md#build-a-widget) on it can still send its events.
 
 `navigationBack="back"` on the root names a control by its `id`. While that control is on screen, Back presses it instead, so Back and Cancel do the same thing in the example's compose screen. The value is an `id`, not the name of an action: `lower-navigation-back-id` warns when nothing has it.

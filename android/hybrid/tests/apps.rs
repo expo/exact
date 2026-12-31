@@ -1108,6 +1108,16 @@ fn android_http_headers_aborts_open_pump_launch_requests_and_body_ceiling_1240_0
     assert_eq!(exact_android::decode_http_headers(&frame).unwrap(), hdrs);
     assert!(exact_android::decode_http_headers(&frame[..frame.len() - 1]).is_err());
 
+    let many_hdrs: Vec<(String, String)> = (0..300)
+        .map(|i| (format!("X-Header-{i}"), format!("value-{i}")))
+        .collect();
+    let many_frame = exact_android::encode_http_headers(&many_hdrs).unwrap();
+    assert_eq!(
+        exact_android::decode_http_headers(&many_frame).unwrap(),
+        many_hdrs,
+        "Android must accept replies with more than 256 headers"
+    );
+
     let routed = contract::compile(
         r#"
 routes nav:

@@ -2,21 +2,6 @@
 
 use super::*;
 
-pub(super) fn menu_shortcuts(plan: &Plan, nav_chrome: bool, bar_placement: bool) -> bool {
-    let command_arrow = |keys: &str| {
-        let keys = keys.to_ascii_lowercase();
-        let modifiers = ["meta+", "cmd+", "command+"];
-        let arrow = keys.contains("arrow")
-            || keys.contains(['\u{f700}', '\u{f701}', '\u{f702}', '\u{f703}']);
-        arrow && modifiers.iter().any(|m| keys.contains(m))
-    };
-    (nav_chrome && (selection::header_shortcuts(plan) || bar_placement))
-        || plan.bindings.iter().any(|b| {
-            b.is_prop(PropId::AccessibilityKeyShortcuts)
-                && b.direct_text(plan).is_none_or(command_arrow)
-        })
-}
-
 // A permanent non-button rules out the whole row. An optional one can disappear.
 pub(super) fn toolbar_groups(plan: &Plan) -> bool {
     use exact_apple_stamp::popovers::last_prop;
@@ -77,6 +62,17 @@ pub(super) fn menu_groups(plan: &Plan, page: bool) -> bool {
         || plan_uses_menu_placement(plan, "status")
         || selection::native_property(plan, &[PropId::ContextPopover]))
         && role_inside(plan, "group", "menu")
+}
+
+pub(super) fn can_have_role(plan: &Plan, node: &exact_plan::NodesRow, role: &str) -> bool {
+    use exact_apple_stamp::popovers::last_prop;
+    last_prop(plan, node, PropId::AccessibilityRole).is_some_and(|binding| {
+        let mut found = false;
+        let closed = exact_core_plan::closed_string_words(plan, &binding, |name| {
+            found |= matches!(Role::authored(name), Ok(Some(r)) if r.name() == role);
+        });
+        found || !closed
+    })
 }
 
 pub(super) fn role_inside(plan: &Plan, child: &str, parent: &str) -> bool {
@@ -201,4 +197,27 @@ pub(super) fn paragraph_menus(plan: &Plan) -> bool {
                             .any(|b| b.is_prop(PropId::ContextPopover))
                 }))
     })
+}
+
+impl SelectedPlan {
+    /// Whether a button of the page can open a pull-down menu.
+    pub(crate) fn opens_page_menus(&self) -> bool {
+        self.page_menus && self.dialogs && self.native_hints
+    }
+
+    pub(crate) fn collects_menu_rows(&self) -> bool {
+        self.native_hints
+            && (self.context_menus
+                || self.page_menus
+                || self.menu_submenus
+                || (self.status_items && self.dialogs))
+    }
+}
+
+pub(super) fn command_arrow(keys: &str) -> bool {
+    let keys = keys.to_ascii_lowercase();
+    let modifiers = ["meta+", "cmd+", "command+"];
+    let arrow =
+        keys.contains("arrow") || keys.contains(['\u{f700}', '\u{f701}', '\u{f702}', '\u{f703}']);
+    arrow && modifiers.iter().any(|m| keys.contains(m))
 }

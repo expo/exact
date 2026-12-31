@@ -611,6 +611,8 @@ pub fn build(request: &Request) -> Outcome {
     if request.host == Some("ios") && request.flag("plan") {
         super::check::show_bundle_requirements(&mut outcome);
     }
+    let entry = request.cwd.join("app.contract");
+    super::check::shapes::explain(&request.cwd, &entry, request.host, &mut outcome.findings);
     // A refused build leaves the earlier app, which is then easily tested by mistake.
     let refused = Verdict::of(&outcome.findings, false) != Verdict::Pass && !request.flag("plan");
     if !refused {
