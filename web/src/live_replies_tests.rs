@@ -251,3 +251,167 @@ fn a_table_beside_another_selection_links_no_cell_separators() {
         assert_eq!(page.contains("cell.prepend("), linked);
     }
 }
+
+#[test]
+fn atom_pictures_use_published_urls_and_only_the_icon_field_selects_art() {
+    for icon in ["", "assets/face.svg"] {
+        let (_temp, mut request) = crate::regressions_tests::fixture(&format!(
+            r#"routes nav:
+  tab home "/" render=build:
+    detail "/detail" render=build
+  notfound render=build
+
+atom mention prefix="@"
+component App:
+  view:
+    column:
+      if top(nav).name == "home":
+        text "Hi @ada there" markup="markdown" atoms="mention" atomFaces=[AtomFace(source="@ada", label="Ada", icon="{icon}", title="symbol:person", color="", backgroundColor="", direction="", ariaLabel="")]
+      if top(nav).name == "detail":
+        text "Detail"
+"#
+        ));
+        request.development = false;
+        let assets = request.app.join("assets");
+        std::fs::create_dir_all(&assets).unwrap();
+        std::fs::write(
+            assets.join("face.svg"),
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><circle r="1"/></svg>"#,
+        )
+        .unwrap();
+        let result = crate::build(&request);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+        let detail = std::fs::read_to_string(request.out.join("detail/index.html")).unwrap();
+        assert!(!detail.contains("data-exact-icon"));
+        assert!(!html.contains("<script"));
+        assert_eq!(html.contains("data-exact-icon"), !icon.is_empty());
+        if !icon.is_empty() {
+            let files = std::fs::read_dir(request.out.join("assets")).unwrap();
+            let file = files.into_iter().next().unwrap().unwrap().file_name();
+            let name = file.to_str().unwrap();
+            assert_ne!(name, "face.svg");
+            assert!(
+                html.contains(&format!(r#"url("/assets/{name}")"#)),
+                "{html}"
+            );
+        }
+    }
+}
+
+#[test]
+fn atom_image_sources_in_a_live_reader() {
+    let icons = [
+        "assets/badge",
+        "assets/a%20 (b).svg",
+        "https://example.com/a.png",
+        "assets/a%20 (b).svg?v=1 2",
+        "assets/a%20 (b).svg?v=1\t2",
+        "https://",
+        "https://a b/x",
+    ];
+    let faces = icons.iter().enumerate().map(|(i, icon)| format!(
+        r#"AtomFace(source="@p{i}", label="Person", icon="{icon}", title="", color="", backgroundColor="", direction="", ariaLabel="")"#
+    )).collect::<Vec<_>>().join(", ");
+    let (_temp, mut request) = crate::regressions_tests::fixture(&format!(
+        r#"atom mention prefix="@"
+component App:
+  state draft = "Hi @p0 @p1 @p2 @p3 @p4 @p5 @p6 there"
+  action clear:
+    draft = ""
+  view:
+    column:
+      text draft markup="markdown" atoms="mention" atomFaces=[{faces}]
+      button "Clear" press=clear
+"#,
+    ));
+    request.development = false;
+    std::fs::write(request.app.join("app.json"), r#"{"app":{"id":"dev.exact.test","name":"Test"},"host":{"web":{"csp":{"img-src":["https://example.com"]}}},"web_live_markdown":true,"web_image_templates":{"assets/badge":"assets/badge.svg"}}"#).unwrap();
+    let assets = request.app.join("assets");
+    std::fs::create_dir_all(&assets).unwrap();
+    for name in ["badge.svg", "a%20 (b).svg"] {
+        std::fs::write(assets.join(name), r#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><circle r="5"/></svg>"#).unwrap();
+    }
+    let result = crate::build(&request);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    assert!(result.result["reader_policies"]["index.html"]
+        .as_str()
+        .unwrap()
+        .contains("img-src 'self' data: https://example.com"));
+    assert!(html.contains("mask:url(/assets/badge."));
+    assert!(!html.contains("var(--exact-mask-size)"));
+    assert!(html.contains(r#"url("/assets/a%2520%20%28b%29."#));
+    assert!(!html.contains(r#".svg?v=1 2")"#));
+    assert!(!html.contains(".svg?v=1\t2\")"));
+    assert!(html.contains(r#"url("https://example.com/a.png")"#));
+    assert!(!html.contains(r#"url("https://")"#));
+    assert!(!html.contains(r#"url("https://a b/x")"#));
+    assert!(!html.contains("function leaves("));
+    assert!(!html.contains("node._ranges"));
+}
+
+#[test]
+fn a_field_uses_the_picture_from_a_build_time_resource() {
+    let (_temp, mut request) = crate::regressions_tests::fixture(
+        r#"routes nav:
+  home "/" render=build
+atom mention prefix="@"
+component App:
+  resource picture = picture() as shape string
+  state draft = "Hi @ada there"
+  view:
+    textarea bind=draft atoms="mention" atomFaces=[AtomFace(source="@ada", label="Ada", icon=picture, title="", color="", backgroundColor="", direction="", ariaLabel="")] aria-label="To"
+"#,
+    );
+    request.development = false;
+    std::fs::write(
+        request.app.join("app.rs"),
+        r#"#[derive(Default)]
+struct App;
+exact_app::export!(App: picture);
+impl App {
+    async fn picture(&self) -> Result<String, exact_app::Error> {
+        Ok("symbol:person".into())
+    }
+}
+"#,
+    )
+    .unwrap();
+    let result = crate::build(&request);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+    assert!(html.contains(r#"[data-exact-icon="symbol:person"]::before"#));
+}
+
+#[test]
+fn embedded_pills_resolve_pictures_beside_the_module() {
+    let (_temp, mut request) = crate::regressions_tests::fixture(
+        r#"atom mention prefix="@"
+component App:
+  view:
+    text "Hi @ada @sam there" markup="markdown" atoms="mention" atomFaces=[AtomFace(source="@ada", label="Ada", icon="assets/face.svg", title="", color="", backgroundColor="", direction="", ariaLabel=""), AtomFace(source="@sam", label="Sam", icon="symbol:person", title="", color="", backgroundColor="", direction="", ariaLabel="")]
+"#,
+    );
+    request.development = false;
+    let build = || crate::build_embed(&request, &Default::default());
+    let missing = build();
+    assert!(
+        format!("{:?}", missing.findings).contains("Cannot open local asset"),
+        "{:?}",
+        missing.findings
+    );
+    let assets = request.app.join("assets");
+    std::fs::create_dir_all(&assets).unwrap();
+    std::fs::write(
+        assets.join("face.svg"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><circle r="5"/></svg>"#,
+    )
+    .unwrap();
+    let result = build();
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let js = std::fs::read_to_string(request.out.join("index.js")).unwrap();
+    assert!(js.contains("mask:url(data:image/svg"));
+    assert!(js.contains("__BESIDE+") && js.contains("assets/face."));
+    assert!(!js.contains("/{beside}/"));
+}
