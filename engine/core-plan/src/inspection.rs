@@ -619,7 +619,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let mut opt_outs = StyleOptOuts::new(mounts, if uikit { UIKit } else { host });
     opt_outs.preview = preview;
     let leaf = |id: NodesId| is_leaf(id.0 as usize);
-    let apple_visibility = opt_outs.mounts.apple_visibility();
+    let apple_visibility = opt_outs.mounts.apple_visibility(uikit);
     let hidden_content = opt_outs.mounts.hidden_content(&leaf);
     let filters =
         filters.filter(|_| (styled || controls()) && matches!(host, UIKit | AndroidCanvas));

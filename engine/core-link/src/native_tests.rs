@@ -1410,3 +1410,45 @@ fn apple_visibility_selects_only_hosts_that_can_empty_the_whole_box() {
         }
     }
 }
+
+#[test]
+fn apple_visibility_keeps_native_tab_items_together() {
+    let source = r#"routes nav:
+  tab inbox "/"
+  tab settings "/settings"
+component App:
+  state open = true
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}`:
+      column flex=1 navigationKey=`${top(nav).id}`:
+        text "Page"
+      row role="tablist":
+        row role="tab" press=pick("inbox"):
+          image "symbol:home"
+          text "Inbox"
+        row role="tab" press=pick("settings"):
+          image "symbol:settings"
+          text "Settings"
+"#;
+    for target in [
+        r#"role="tablist""#,
+        r#"role="tab""#,
+        r#"image "symbol:home""#,
+    ] {
+        let bound = source.replacen(
+            target,
+            &format!(r#"{target} visibility=(open ? "visible" : "hidden")"#),
+            1,
+        );
+        let plan = contract::compile(&bound).unwrap();
+        assert!(crate::plan_uses_native_tab_bar(&plan));
+        let result = emit_uikit(&plan, true, false, true, false);
+        assert!(result.is_err_and(|e| e.contains("visibility")), "{target}");
+        emit_appkit(&plan, true, false, true, false).unwrap();
+        let drawn = bound.replace(r#"role="tablist""#, r#"role="tablist" appearance="none""#);
+        let plan = contract::compile(&drawn).unwrap();
+        emit_uikit(&plan, true, false, true, false).unwrap();
+    }
+}

@@ -139,8 +139,10 @@ fn apple_visibility_follows_the_nearest_declaration_between_revisions() {
     open = !open
   view:
     column:
-      column visibility=(open ? "visible" : "hidden") height=120 background-color="#ff0000":
+      column role="group" aria-label="Panel" visibility=(open ? "visible" : "hidden") height=120 background-color="#ff0000":
         button "Hide" testId="hide" press=toggle
+        column role="button" press=toggle testId="action":
+          text "Action"
         column:
           button "Stay" visibility="visible" testId="stay" press=toggle
       text "x" testId="badge" visibility=(open ? "hidden" : "visible")
@@ -160,15 +162,28 @@ fn apple_visibility_follows_the_nearest_declaration_between_revisions() {
             let root = &scene.item(scene.roots()[0]).unwrap().children;
             let panel = root[0];
             let hide = super::find(&mut engine, "hide").unwrap();
+            let action = super::find(&mut engine, "action").unwrap();
             let stay = super::find(&mut engine, "stay").unwrap();
             let badge = super::find(&mut engine, "badge").unwrap();
             let frame = |id| scene.item(id).unwrap().node;
             let order = scene.reading_order();
+            // The unnamed box stays in the walk so Stay remains reachable.
+            assert!(order.contains(&panel));
+            assert_eq!(scene.row::<exact_scene::Authored>(panel).is_some(), shown);
+            assert_eq!(scene.row::<exact_scene::Label>(panel).is_some(), shown);
+            assert_eq!(scene.row::<exact_scene::Authored>(action).is_some(), shown);
             assert_eq!(order.contains(&hide), shown);
             assert!(order.contains(&stay));
             assert_eq!(scene.row::<Text>(badge).is_none(), shown);
             assert_eq!(frame(hide).flags & (FOCUSABLE | PRESSABLE) != 0, shown);
             assert_eq!(scene.row::<exact_scene::Paint>(panel).is_some(), shown);
+            if !shown {
+                assert_eq!(frame(action).flags, 0);
+                for node in [action, hide] {
+                    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+                    assert_eq!(engine.run(), Verdict::Dropped);
+                }
+            }
             if step < 2 {
                 let node = if shown { hide } else { stay };
                 assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);

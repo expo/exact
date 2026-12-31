@@ -230,7 +230,7 @@ pub fn uikit_style_refusals(plan: &Plan) -> Vec<(u32, &'static str)> {
     let opt_outs = StyleOptOuts::new(Mounts::new(plan, &mut index), AdmissionHost::UIKit);
     let leaf = exact_core_plan::leaf_test(plan);
     let passive = opt_outs.mounts.hidden_content(&leaf);
-    let projected = opt_outs.mounts.apple_visibility();
+    let projected = opt_outs.mounts.apple_visibility(true);
     let hidden = |id| passive(id) || projected(id);
     let anchored = crate::popovers::anchored(&opt_outs.mounts, |_, _| false);
     uikit_style_nodes(plan, authored_vector_sites(plan))

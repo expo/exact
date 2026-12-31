@@ -152,7 +152,7 @@ pub fn passive_hidden_text(p: &Plan, n: &NodesRow) -> bool {
 impl<'p, const SELECT: u32> crate::Mounts<'p, SELECT> {
     /// A hidden box becomes an empty scene box. A platform surface that owns
     /// content outside the box must stay mounted under its own presenter's rules.
-    pub fn apple_visibility(&self) -> impl Fn(NodesId) -> bool + use<'_, 'p, SELECT> {
+    pub fn apple_visibility(&self, uikit: bool) -> impl Fn(NodesId) -> bool + use<'_, 'p, SELECT> {
         let p = self.plan;
         let ancestors =
             |node: &NodesRow| self.ancestors_until(node.parent, node.arm, None, |_, _, _| false);
@@ -171,29 +171,45 @@ impl<'p, const SELECT: u32> crate::Mounts<'p, SELECT> {
                         || b.is_prop(PropId::NavigationKey)
                         || b.is_prop(PropId::NavigationScroll)
                         || b.is_prop(PropId::MenuPlacement)
-                        || bar(&b)
                         || b.is_prop(PropId::SemanticTag) && b.direct_text(p) == Some("dialog")
                 })
         };
-        let blocked = LazyCell::new(move || {
-            let mut blocked = vec![false; p.nodes.len()];
-            for (i, n) in p.nodes.iter().enumerate().filter(|(_, n)| outside(n)) {
-                blocked[i] = true;
-                for id in ancestors(&n) {
-                    blocked[id.0 as usize] = true;
+        #[derive(Clone, Default)]
+        struct Surface {
+            bar: bool,
+            contains_native: bool,
+        }
+        let surfaces = LazyCell::new(move || {
+            let mut sites = vec![Surface::default(); p.nodes.len()];
+            // AppKit only replaces sidebar tabs, already covered by toolbarPlacement.
+            if uikit && SELECT & crate::TABS != 0 {
+                crate::visit_native_tab_bars(
+                    p,
+                    true,
+                    |_| true,
+                    |id, _| sites[id.0 as usize].bar = true,
+                );
+            }
+            for (i, n) in p.nodes.iter().enumerate() {
+                sites[i].bar |= node_bindings(p, &n).any(|b| bar(&b));
+                if sites[i].bar || outside(&n) {
+                    sites[i].contains_native = true;
+                    for id in ancestors(&n) {
+                        sites[id.0 as usize].contains_native = true;
+                    }
                 }
             }
-            blocked
+            sites
         });
         move |id| {
             let node = p.node(id);
-            !blocked[id.0 as usize]
+            !surfaces[id.0 as usize].contains_native
                 && self.independent(&node)
                 && ancestors(&node).into_iter().all(|parent| {
                     let n = p.node(parent);
-                    !crate::sites::button(p, &n)
+                    !surfaces[parent.0 as usize].bar
+                        && !crate::sites::button(p, &n)
                         && n.node_type != NodeType::Pressable as u8
-                        && !node_bindings(p, &n).any(|b| bar(&b))
                 })
         }
     }
