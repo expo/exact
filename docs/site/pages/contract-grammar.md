@@ -2287,7 +2287,7 @@ component App
     iframe src="data:text/html,<a href='https://example.com/'>Read more</a>" sandbox="" height=200 navigate=follow
 ```
 
-On Android, Windows and Linux, the message reports a pressed HTTP or HTTPS link once in `e.destination`, including a link with `target="_blank"`. A link to `#note` stays in the document. An empty link or a relative path has no public destination. The message blocks those links, automatic refreshes, forms and embedded frames, so none of them sends a request. Windows and Linux [report a form](#know-when-a-form-in-a-message-is-sent), and Android does not.
+On Android, Windows and Linux, the message reports a pressed HTTP or HTTPS link once in `e.destination`, including a link with `target="_blank"`. A link to `#note` stays in the document. An empty link or a relative path has no public destination. The message blocks those links, automatic refreshes, forms and embedded frames, so none of them sends a request. All three [report a form](#know-when-a-form-in-a-message-is-sent) without sending it.
 
 No external page loads in the frame, so there is no server redirect to report. Use `openURL` to leave the app or change `src` to show another message. On Android, a `navigate(id, url)` command fails with `NotSupportedError`.
 
@@ -2412,7 +2412,7 @@ component App
 
 #### Know when a form in a message is sent
 
-On iOS, macOS, Windows and Linux, `e.navigationType` is `"push"` for a link and `"form"` for a submitted form. With either sandbox setting, tapping or clicking **Send** below shows `https://example.com/send` and leaves the message in place. The frame sends no request. The action gets the HTTP or HTTPS address of the form or its submit button, without any field values. A form that cancels submission in `onsubmit` gives no report. Check the type before opening a link in the browser.
+On Android, iOS, macOS, Windows and Linux, `e.navigationType` is `"push"` for a link and `"form"` for a submitted form. With either sandbox setting, tapping or clicking **Send** below shows `https://example.com/send` and leaves the message in place. The frame sends no request. The action gets the HTTP or HTTPS address of the form or its submit button, without any field values. A form that cancels submission in `onsubmit` gives no report. Check the type before opening a link in the browser.
 
 ```contract
 component App
@@ -2426,7 +2426,9 @@ component App
       text last
 ```
 
-On iOS and macOS, the form must target the same frame, and with `sandbox="allow-scripts"`, Return alone does not count as a tap or click. On Windows and Linux, a form with `target="_blank"` reports too, and so does Enter in a field. A handler that only stops propagation still allows the report. Use `event.preventDefault()` in the document’s `submit` handler to cancel the submission. In a script, use `requestSubmit()` to run that handler. Calling `form.submit()` skips it.
+On Android, iOS and macOS, the form must target the same frame. With `sandbox="allow-scripts"`, Return alone does not count as a tap or click. On Android, one tap or click can report one form within half a second. With `sandbox=""` on Android, pressing Enter in the reply field or on **Send** also reports the form.
+
+On Windows and Linux, a form with `target="_blank"` reports too, and so does Enter in a field. A handler that only stops propagation still allows the report. Use `event.preventDefault()` in the document’s `submit` handler to cancel the submission. In a script, use `requestSubmit()` to run that handler. Calling `form.submit()` skips it.
 
 #### Link to a place in a message
 
@@ -2990,7 +2992,7 @@ On Android, only a file input opens while it has `display="none"`.
 | --- | --- | --- |
 | `postMessage(text, target)` | Sends text to a `canvas` by surface name or an `iframe` by element `id`. | Android and macOS accept a `canvas`. macOS, Windows and Linux accept an `iframe` with a local HTML file or `data:text/html`, `sandbox="allow-scripts"` and a `message` handler. On Windows and Linux, a `navigate` handler can take the place of `message`. An `iframe` on macOS shows only the app's own documents, so there is no origin to check. iOS refuses `postMessage` to an `iframe` even with `allow-scripts`. Web, iOS and Linux accept a game surface declared in `worlds`. Web, iOS, Linux and Windows also accept a canvas declared in [`surfaces`](../../@main/contract/reference/docs/recipes/gpu-module.md). |
 | `sendGameMessage(surface, topic, payload[, reply])` | Sends a message to a game (`surface` and nonempty `topic` are string literals). | Web, in an app that [mounts a game](../../@main/web/GAME-INPUT.md) |
-| `send answer = requestPermission("accelerometer", surface)` | Asks whether a game may [read a shake of the phone](../../@main/game/guide/WEB.md#ask-from-an-app-written-in-contract). Declare `mutation answer as shape string`, which takes `"granted"`, `"denied"` or `"unavailable"`. Only a browser can answer `"denied"`. | Web, iOS and Android in an app that mounts a game |
+| `send answer = requestPermission("accelerometer", surface)` | Asks whether a game may [read a shake of the phone](../../@main/game/guide/WEB.md#ask-from-an-app-written-in-contract). Declare `mutation answer as shape string`, which takes `"granted"`, `"denied"` or `"unavailable"`. Only a browser can answer `"denied"`. macOS and Linux always answer `"unavailable"`. | Web, iOS, Android, macOS and Linux in an app that mounts a game |
 | `send shown = loadModel(surface, place, url)`, `send shown = unloadModel(surface, place)` | Puts a converted model into a [place that a running game reserves](../../@main/game/guide/WEB.md#load-a-model-into-a-running-world), or empties it (`surface` is a string literal). Declare `mutation shown as shape bool`, which takes `true` once the model is drawn and `false` once the place is empty. | Web, in an app that mounts a game |
 | `reload(id[, ignoreCache=])` | Loads an `iframe` again. | Windows and Linux. iOS and macOS with a local HTML file or `data:text/html`. Android takes `reload(id)` only. |
 | `replyMessage(id, text)` | Answers a [`FrameMessage`](#take-messages-from-a-web-page) by its `id`. | Android |

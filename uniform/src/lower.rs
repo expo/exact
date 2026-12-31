@@ -4,7 +4,7 @@ use crate::{
     border::Pattern,
     picture::{Enlarged, Fit, RasterKey},
 };
-use exact_painted::{APART, Clip, Clipper, Drawing, Faded, Figure};
+use exact_painted::{APART, Clip, Clipper, Drawing, Faded, Figure, POSED};
 use exact_scene::{
     Paint,
     exgl::{ExglDocument, ExglRun},
@@ -153,6 +153,8 @@ pub struct Page {
     pub fades: Vec<Fade>,
     /// The parts of the page that views of their own show, in paint order.
     pub apart: Vec<Apart>,
+    /// The boxes that a transform turns, scales or moves, in paint order. Each is a page of its own.
+    pub posed: Vec<Posed>,
     /// The pictures that are not drawn, as the host did not have them.
     pub lacks: Vec<Lack>,
     /// What is otherwise while an element is in a state. What changes its colour is in `items` even where
@@ -211,6 +213,49 @@ impl Page {
         self.items.push(Item::Border(nth));
     }
 
+    fn push_posed(&mut self, node: u32, group: u32) {
+        let image = self.images.len();
+        self.posed.push(Posed { node, image });
+        self.push_image(Image {
+            key: RasterKey::whole(0, [1; 2]),
+            enlarged: None,
+            tint: None,
+            shape: Shape::default(),
+            group,
+        });
+    }
+
+    /// A page that shows only a box with a page of its own, at an opacity.
+    pub fn of_posed(node: u32, opacity: f32) -> Self {
+        let mut page = Self {
+            groups: vec![Group::PAGE],
+            ..Self::default()
+        };
+        page.push_posed(node, 0);
+        page.fades.push(Fade {
+            items: 0..1,
+            opacity: crate::looks::byte(opacity),
+            group: 0,
+        });
+        page.settled()
+    }
+
+    /// Has the box `nth` of [`Self::posed`] show a picture at a pixel of the page, or nothing. Says
+    /// whether it did not show that before.
+    pub fn set_posed(&mut self, nth: usize, shown: Option<(RasterKey, [i32; 2])>) -> bool {
+        let image = &mut self.images[self.posed[nth].image];
+        let mut new = Image {
+            shape: Shape::default(),
+            ..*image
+        };
+        if let Some((key, [left, top])) = shown {
+            let [right, bottom] = [left + key.size[0] as i32, top + key.size[1] as i32];
+            new.shape.edges = [left, top, right, bottom].map(|edge| edge as f32);
+            new.key = key;
+        }
+        std::mem::replace(image, new) != new
+    }
+
     /// How long `items` and each table are.
     fn lengths(&self) -> [usize; 6] {
         [
@@ -251,6 +296,14 @@ pub struct Apart {
     pub over: usize,
     /// The index of the group that it is in.
     pub group: usize,
+}
+
+/// A box that the page shows as a picture of a page of its own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Posed {
+    pub node: u32,
+    /// Its place in [`Page::images`]. That image is empty until [`Page::set_posed`] says what it shows.
+    pub image: usize,
 }
 
 /// Items that are put together before an opacity applies to them.
@@ -696,7 +749,7 @@ pub(crate) fn lower_some(
         for (_, fade) in open.drain(kept..) {
             fades[fade].items.end = out.items.len();
         }
-        let opacity = |opacity: f32| (opacity.clamp(0., 1.) * 255. + 0.5) as u8;
+        let opacity = crate::looks::byte;
         for faded in &around[kept..] {
             for (look, to) in looks_of(looks, faded.node).filter_map(Look::opacity) {
                 changes.push(look.changes(To::Opacity(fades.len(), opacity(to))));
@@ -725,6 +778,10 @@ pub(crate) fn lower_some(
                     group,
                 });
             }
+            continue;
+        }
+        if drawing.unread == Some(POSED) {
+            out.push_posed(drawing.node, group as u32);
             continue;
         }
         let before = (out.lengths(), lacks.len(), changes.len(), fades.len());

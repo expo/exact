@@ -2,7 +2,7 @@
 mod support;
 #[cfg(exact_vectors)]
 use exact_painted::Figure;
-use exact_painted::{read, read_part, Drawing, Part, Read, APART};
+use exact_painted::{read, read_part, Drawing, Part, Read, APART, POSED};
 
 fn unread(element: &str) -> Vec<&'static str> {
     let page = support::source(&format!(
@@ -143,6 +143,43 @@ fn each_part_of_a_page_is_read_apart_from_the_others() {
     assert_eq!(faces(&part), ["In"]);
     let text = part.display.iter().find(|it| of(it)).unwrap();
     assert!(text.faded.is_none() && text.within.is_none());
+}
+
+/// The page around a turned box shows it, so it clips and fades it, and the box's own page does neither.
+#[test]
+fn a_turned_box_stands_in_its_place_with_its_opacity() {
+    let page = support::source(
+        "component Page:\n  view:\n    column width=200 height=200:\n      text \"Under\"\n      column overflow=\"hidden\" height=20:\n        column:\n          text \"In\"\n      text \"Over\"\n",
+    );
+    let s = page.snapshot();
+    let whole = read(s).unwrap();
+    let of = |drawing: &&Drawing| drawing.text.as_deref() == Some("In");
+    let top = s.parent(whole.display.iter().find(of).unwrap().node);
+    let top = top.unwrap();
+    let (posed, faded) = ([top], [(top, 0.5)]);
+    let around = Part {
+        posed: &posed,
+        faded: &faded,
+        ..Part::default()
+    };
+    let shown = read_part(s, around).unwrap();
+    let stands = shown
+        .display
+        .iter()
+        .filter_map(|d| d.unread.or(d.text.as_deref()));
+    assert_eq!(stands.collect::<Vec<_>>(), ["Under", POSED, "Over"]);
+    let stands = shown.display.iter().find(|d| d.unread == Some(POSED));
+    let stands = stands.unwrap();
+    assert_eq!((stands.node, stands.within), (top, s.parent(top)));
+    assert_eq!(stands.faded.as_ref().map(|faded| faded.opacity), Some(0.5));
+    let own = Part {
+        top: Some(top),
+        ..around
+    };
+    let own = read_part(s, own).unwrap();
+    let text = own.display.iter().find(of).unwrap();
+    assert!(text.faded.is_none() && text.within.is_none());
+    assert!(own.display.iter().all(|d| d.unread.is_none()));
 }
 
 /// A host that paints its own controls has a scene without opacities.

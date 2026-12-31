@@ -1057,6 +1057,7 @@ extension SurfaceView {
       }
     }
   }
+  host.answerMotion()
 }"#];
         @MainActor "closeMacWorldViews(_ host: SessionView)" => [r#"{
   for v in host.views.values {
