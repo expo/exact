@@ -101,6 +101,12 @@ impl Uniform {
         self.presenter = Some(presenter);
     }
 
+    /// What the window shows without its child windows.
+    #[cfg(feature = "authored-tests")]
+    pub fn picture(&self) -> Option<present::Picture> {
+        self.presenter.as_ref()?.picture()
+    }
+
     /// Whether the window shows nothing until it gets all of the page again.
     pub fn is_lost(&self) -> bool {
         self.presenter.as_ref().is_some_and(Presenter::is_lost)

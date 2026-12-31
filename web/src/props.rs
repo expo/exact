@@ -822,13 +822,15 @@ pub(crate) fn constant(plan: &Plan, site: usize, id: PropId, derives: bool) -> O
         return Some(text.to_owned());
     }
     // Calls on literal arguments fold to literals too.
-    for op in crate::active::walk(plan, vec![code]) {
+    if plan.any_instruction(vec![code], |op| {
         use exact_plan::Opcode::*;
         match op.op {
-            Str | Number | Bool | Call | Return | BindLocal | LoadLocal | DropLocal => {}
-            LoadDerive if derives && plan.derives[op.args[0] as usize].owner.is_none() => {}
-            _ => return Option::None,
+            Str | Number | Bool | Call | Return | BindLocal | LoadLocal | DropLocal => false,
+            LoadDerive => !derives || plan.derives[op.args[0] as usize].owner.is_some(),
+            _ => true,
         }
+    }) {
+        return None;
     }
     crate::bindings::constant_value(plan, code)?
         .as_str()
