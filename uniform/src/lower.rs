@@ -1,6 +1,7 @@
 use crate::{
     Border, Change, Gradient, LetterKey, Look, Manner, Other, Outline, Pictures, QuickMap, Shadow,
     To, Vectors,
+    border::Pattern,
     picture::{Enlarged, Fit, RasterKey},
 };
 use exact_painted::{APART, Clip, Clipper, Drawing, Faded, Figure};
@@ -104,7 +105,7 @@ pub enum Item {
     Image(u32),
     Gradient(u32),
     Shadow(u32),
-    /// Whose sides are not all alike, or not in some state.
+    /// Whose sides are not all alike, or not in some state, or not solid.
     Border(u32),
 }
 
@@ -809,7 +810,7 @@ fn draw(
         let paint = &paint.unwrap_or_default();
         let decor = decor.as_deref();
         let of = (*patterns, decor, group);
-        fills(rectangle, paint, of, manner, looks(), out, changes)?;
+        fills(rectangle, paint, of, manner, looks(), out, changes);
     }
     if let Some(figure) = figure {
         let shape = padding_box(rectangle, &paint.unwrap_or_default(), scale);
@@ -986,10 +987,10 @@ fn fills<'a>(
     looks: impl Iterator<Item = &'a Look> + Clone,
     out: &mut Page,
     changes: &mut Vec<Change>,
-) -> Result<(), &'static str> {
+) {
     let outer = Shape::border_box(rectangle, paint, scale);
     if outer.is_empty() {
-        return Ok(());
+        return;
     }
     let (background, sides) = match scheme {
         Scheme::Light => (
@@ -1055,23 +1056,21 @@ fn fills<'a>(
     let widths = [paint.top, paint.right, paint.bottom, paint.left];
     let mut wide = (0..4).filter(|&side| widths[side] > 0.);
     let Some(first) = wide.next() else {
-        return Ok(());
+        return;
     };
-    if patterns != 0 {
-        return Err("a dashed or dotted border");
-    }
     let all = wide.clone().fold(1 << first, |all, side| all | 1 << side);
     let some = |look: &Look| match look.other {
         Other::Border(sides, _) => sides & all,
         _ => 0,
     };
     let whole = |look: &'a Look| [0, all].contains(&some(look));
-    if wide.all(|side| sides[side] == sides[first]) && looks.clone().all(whole) {
+    let alike = wide.all(|side| sides[side] == sides[first]);
+    if patterns == 0 && alike && looks.clone().all(whole) {
         fill(out, inner, sides[first], &|other| match other {
             Other::Border(sides, colours) if sides & all == all => Some(colours),
             _ => None,
         });
-        return Ok(());
+        return;
     }
     let before = changes.len();
     for look in looks {
@@ -1087,8 +1086,8 @@ fn fills<'a>(
             outer,
             inner,
             colours: sides.map(u32::to_be_bytes),
+            patterns: patterns.to_le_bytes().map(Pattern::of),
             group,
         });
     }
-    Ok(())
 }

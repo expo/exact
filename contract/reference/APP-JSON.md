@@ -46,7 +46,15 @@ The current host packs require iOS 17.0 on a device and iOS 16.0 in the Simulato
 
 `exact check ios` refuses a version below `"16.0"`, and warns about one below `"17.0"`, which only a standalone app can use. With `--profile app-drop` it refuses both, as the build does. For glass buttons that use `-exact-control-size` and native measurements, `exact check ios` also requires `"26.0"` or later.
 
-Set `host.android.minSdkVersion` to the oldest Android API level the app supports. Use an integer from 29 through 36 supported by the installed NDK. Write `30` without a decimal point. The default is 29. With an embedded world or app surfaces choose 30 through 36. The default for either is 33. A lower choice reaches older devices with Vulkan 1.1 under the [limits below API 33](../../game/GUIDE.md#android-below-api-33). Without NDK metadata, `exact check` enforces the declared bounds alone. Every selected AAR must support the app's minimum.
+Set `host.android.minSdkVersion` to the oldest Android API level the app supports. Use an integer from 29 through 36 supported by the installed NDK. Write `30` without a decimal point. The default is 29. With an embedded world or app surfaces choose 30 through 36. The default for either is 33. A lower choice reaches older devices under the [limits below API 33](../../game/GUIDE.md#android-below-api-33). Without NDK metadata, `exact check` enforces the declared bounds alone. Every selected AAR must support the app's minimum.
+
+Set `host.android.glesFallback` to `true` for a direct APK with an embedded game that can run on OpenGL ES 3.1. For example, to try [ChronoBounce](../../apps/chronobounce/app.json) on Android 11 or later, use this `host` entry in its `app.json` and run `android/hybrid/build.sh apps/chronobounce --out chrono.apk` from the checkout.
+
+```json
+"host": { "android": { "minSdkVersion": 30, "glesFallback": true } }
+```
+
+The APK includes both shader bundles and makes Vulkan 1.1 optional. The game tries Vulkan first. If it cannot open a device, it checks the OpenGL ES driver limits. Once a device opens, the game keeps that renderer through rotation and recovery. Run `adb logcat -s ExactGame` to see the renderer and any reason for falling back. The game’s `bake_shaders` example must support both `vulkan` and `gles`. Compute shaders, writable storage buffers and more than 16 texture units per stage require a Vulkan-only build. Each read-only storage buffer uses a texture unit. Omit `glesFallback` for Vulkan alone, including for Play builds.
 
 Set `host.android.targetSdkVersion` to `37` to opt into [Android 17 behavior](https://developer.android.com/about/versions/17/behavior-changes-17) without raising the minimum. The default is `36`. Keep `36` if the app uses `@exact/local-network`. The package cannot yet request local network access.
 
@@ -112,7 +120,7 @@ In an app with this setting, `exact check ios`, `exact check macos` and the Andr
 
 Leave the key out, or write `"platform"`, for an app that is refused because of this setting. Do the same for an app that needs something that the renderer leaves out:
 
-- **On iOS, macOS and Android:** a box with a `backgroundMaterial`, a radial gradient, more than one gradient, or a dashed or dotted border (and on iOS and macOS, a conic or repeating linear gradient). Markdown text with links that `data-markdown-links="true"` turns on and an `image` with `-exact-safe-area-extend` are left out too. So is an `svg` that repeats shapes with `for`, or that sets an `opacity` on a group of several shapes or on a shape with both a fill and a stroke.
+- **On iOS, macOS and Android:** a box with a `backgroundMaterial`, a radial gradient, or more than one gradient (and on iOS and macOS, a conic or repeating linear gradient). Markdown text with links that `data-markdown-links="true"` turns on and an `image` with `-exact-safe-area-extend` are left out too. So is an `svg` that repeats shapes with `for`, or that sets an `opacity` on a group of several shapes or on a shape with both a fill and a stroke.
 - **On iOS and Android:** anything with a `filter` blur. Android accepts one only on an `image`, and macOS refuses `filter`.
 - **On macOS and Android:** a symbol.
 - **On Android 10 and 11:** text in a font that the app brings.

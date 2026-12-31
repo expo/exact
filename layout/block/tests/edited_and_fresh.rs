@@ -92,6 +92,8 @@ mod random;
 mod records;
 #[path = "edited_and_fresh/repeated_edits.rs"]
 mod repeated_edits;
+#[path = "edited_and_fresh/root_sizes.rs"]
+mod root_sizes;
 #[path = "edited_and_fresh/scene.rs"]
 mod scene;
 #[path = "edited_and_fresh/shown_again.rs"]
@@ -340,7 +342,7 @@ fn job_after(
         {
             match edit {
                 None => {}
-                Some(Edit::Style(i, s)) => job.txn_set_style(all[*i], s.clone()),
+                Some(Edit::Style(i, s)) => root_sizes::restyle(&mut job, all[*i], s, in_steps),
                 Some(Edit::Text(i, n)) => job.txn_set_leaf(all[*i], words(*n)),
                 Some(Edit::Window(width)) => space = in_width(*width),
                 Some(Edit::Move(i, parent, at)) => {
