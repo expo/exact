@@ -281,6 +281,32 @@ fn only_a_live_resident_with_a_grant_can_copy_text() {
     Resident::preflight("copy", app.path()).unwrap();
 }
 
+#[test]
+fn a_field_with_atom_faces_needs_its_own_ios_host() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"org.example.pills","name":"Pills"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        r#"atom mention prefix="@"
+component App:
+  view:
+    textarea value="hi @ada there" atoms="mention" atomFaces=[] aria-label="To"
+"#,
+    )
+    .unwrap();
+    let error = Resident::preflight("pills", dir).unwrap_err().to_string();
+    assert!(error.contains("atomFaces"), "{error}");
+    if links_whole_apps() {
+        let host = Resident::preflight_interactive("pills", dir).unwrap().host;
+        assert!(matches!(host, InteractiveHost::Standalone(_)), "{host:?}");
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn ios_preview_refuses_a_standalone_style_before_linking() {
