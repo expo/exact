@@ -542,6 +542,9 @@ fn set(
         return Some(Declaration::Shadows(ShadowList::new(layers)));
     }
     if matches!(id, K::Animation | K::ExitAnimation) {
+        if exact_core_plan::visibility::fade(plan, binding).is_some() {
+            return exact_core_plan::paint::parse_tracks(plan, false, value, true);
+        }
         return paint_values::parse_keyframe_anim(plan, id, value);
     }
     #[cfg(any(not(exact_core_product), exact_box_transforms))]

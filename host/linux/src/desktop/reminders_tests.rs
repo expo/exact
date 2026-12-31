@@ -182,6 +182,66 @@ fn seeded_each_activation_keeps_its_own_token() {
     });
 }
 
+/// The arguments of a second copy of the app, in the process that is that copy.
+#[cfg(feature = "login-item")]
+const COPY: &str = "EXACT_REMINDER_COPY";
+
+#[cfg(feature = "login-item")]
+#[test]
+fn seeded_a_second_login_start_leaves_the_running_window() {
+    if !crate::providers::tests::private_session() {
+        return;
+    }
+    const ID: &str = "org.example.again";
+    let root = glib::user_data_dir();
+    let applications = root.join("applications");
+    std::fs::create_dir_all(&applications).unwrap();
+    let program = std::env::current_exe().unwrap();
+    let file = format!(
+        "[Desktop Entry]\nType=Application\nName=Again\nExec={}\nDBusActivatable=true\n",
+        program.display()
+    );
+    std::fs::write(applications.join(format!("{ID}.desktop")), file).unwrap();
+    let plan = contract::compile("component App:\n  view:\n    text \"Home\"\n").unwrap();
+    let mut app = api::describe(&root, &plan, false).unwrap();
+    app.id = ID.into();
+    if let Some(argument) = std::env::var_os(COPY) {
+        let arguments: Vec<_> = Some(argument)
+            .filter(|a| !a.is_empty())
+            .into_iter()
+            .collect();
+        let mut entry = LaunchUrl::split(&arguments).unwrap().0;
+        let copy = Receiver::register(&app, &plan, &mut entry, false).unwrap();
+        assert!(copy.is_none());
+        let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).unwrap();
+        bus.flush_sync(gio::Cancellable::NONE).unwrap();
+        return;
+    }
+    let mut receiver = Receiver::register(&app, &plan, &mut LaunchUrl::default(), false)
+        .unwrap()
+        .unwrap();
+    let name = std::thread::current().name().unwrap().to_owned();
+    glib::MainContext::default().block_on(async {
+        for argument in ["--exact-login", ""] {
+            let mut copy = std::process::Command::new(&program);
+            copy.args(["--nocapture", "--exact", &name])
+                .env(COPY, argument);
+            // The running copy answers the second one meanwhile.
+            let ended = gio::spawn_blocking(move || copy.status()).await.unwrap();
+            assert!(ended.unwrap().success());
+        }
+        let mut next = async |seconds| {
+            let limit = glib::timeout_future(std::time::Duration::from_secs(seconds));
+            match select(Box::pin(receiver.next()), limit).await {
+                Either::Left((request, _)) => request,
+                Either::Right(_) => None,
+            }
+        };
+        assert_eq!(next(10).await, Some((None, None)), "the person's launch");
+        assert_eq!(next(1).await, None, "the login asked for the window");
+    });
+}
+
 fn seed(folder: &std::path::Path, count: usize, age: u64) {
     let posted = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
     for _ in 0..count {

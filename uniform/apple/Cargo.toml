@@ -17,6 +17,7 @@ exact-uniform = { path = ".." }
 exact-gpu-device = { path = "../../gpu/device" }
 exact-gpu-manifest = { path = "../../gpu/manifest" }
 exact-gpu-metal = { path = "../../gpu/metal" }
+exact-motion = { path = "../../motion", default-features = false }
 exact-painted = { path = "../../painted" }
 exact-scene = { path = "../../scene" }
 exact-schema = { path = "../../kernel/schema" }

@@ -737,6 +737,13 @@ fn node<'scene, const HARDWARE: bool>(
     #[cfg(feature = "poses")]
     let layer = (change.pose).map(|pose| {
         finish::<HARDWARE>(&mut out.frame, batch, native);
+        #[cfg(feature = "drawn-elsewhere")]
+        if !from.posed && native.composes() {
+            let seen = posed::seen(pose, &record, &from);
+            if native.shows_posed(id, seen, solid::paints(snapshot, id)) {
+                native.turn(&mut out.frame);
+            }
+        }
         posed::open(pose, &record, &mut from, out, native)
     });
     #[cfg(feature = "motion")]
@@ -752,7 +759,14 @@ fn node<'scene, const HARDWARE: bool>(
     // A sticky box rests at the top of its port while its parent is still there.
     #[cfg(feature = "pointing")]
     let y = match from.edges {
-        (Some(top), bottom) if meta.is_some_and(|m| m.sticky) => top.min(bottom - h).max(y),
+        (Some(top), bottom) if meta.is_some_and(|m| m.sticky) => {
+            let at = top.min(bottom - h).max(y);
+            #[cfg(feature = "drawn-elsewhere")]
+            if at != y {
+                native.sticks(id, y, at);
+            }
+            at
+        }
         _ => y,
     };
     let rect = Rect::snap(x, y, w, h);
@@ -846,7 +860,7 @@ fn node<'scene, const HARDWARE: bool>(
     let own = fill.filter(|_| !navigation.transparent(id) && (!moving || clips));
     #[cfg(feature = "drawn-elsewhere")]
     let (mut box_shows, mut hides) = (false, false);
-    if let Some(p) = own {
+    let own = own.map(|p| {
         let mut paint = palette.resolve(snapshot, id, *p);
         radii = corners(&paint);
         paint.background_light = change.background.unwrap_or(paint.background_light);
@@ -856,6 +870,23 @@ fn node<'scene, const HARDWARE: bool>(
             box_shows = paint.background_light & 255 != 0 || widths != [0; 4];
             hides = alpha == 255 && paint.background_light & 255 == 255;
         }
+        paint
+    });
+    #[cfg(feature = "drawn-elsewhere")]
+    if clips && alpha != 0 {
+        #[cfg(feature = "poses")]
+        let upright = !from.posed;
+        #[cfg(not(feature = "poses"))]
+        let upright = true;
+        // A plain box shows nothing itself.
+        let shows = box_shows || !matches!(kind, Kind::Box | Kind::Pressable | Kind::Scroll);
+        let seen = rect.intersect(from.clip.rect);
+        if upright && shows && native.shows(id, kind, seen, hides) {
+            finish::<HARDWARE>(&mut out.frame, batch, native);
+            native.turn(&mut out.frame);
+        }
+    }
+    if let Some(paint) = own {
         if cfg!(feature = "smooth-pictures") && picture.is_some() && widths == [0; 4] {
             background = paint.background_light;
         } else if moving && !(clips && has_own_box(kind)) {
@@ -873,17 +904,6 @@ fn node<'scene, const HARDWARE: bool>(
                 batch,
                 native,
             );
-        }
-    }
-    #[cfg(feature = "drawn-elsewhere")]
-    if clips && alpha != 0 {
-        #[cfg(feature = "poses")]
-        let upright = !from.posed;
-        #[cfg(not(feature = "poses"))]
-        let upright = true;
-        // A plain box shows nothing itself.
-        if upright && (box_shows || !matches!(kind, Kind::Box | Kind::Pressable | Kind::Scroll)) {
-            native.shows(id, kind, rect.intersect(from.clip.rect), hides);
         }
     }
     if kind == Kind::Box

@@ -240,6 +240,9 @@ pub(super) fn engine<C: crate::Sources>(
         let mut input = targets.capture(Input::Tick);
         let mut pending = None;
         let mut minimized = false;
+        // The window was asked to come back and has not yet.
+        #[cfg(feature = "controls")]
+        let mut returns = false;
         #[cfg(feature = "resident")]
         let mut page = size;
         #[cfg(feature = "post-attention")]
@@ -301,9 +304,7 @@ pub(super) fn engine<C: crate::Sources>(
                 }
             }
             #[cfg(feature = "system-theme")]
-            display
-                .host
-                .set_dark(targets.dark.load(std::sync::atomic::Ordering::Acquire));
+            display.host.set_dark(targets.dark.get());
             #[cfg(feature = "post-attention")]
             if matches!(input.input, Input::Size(..) | Input::Resize(..)) {
                 minimized_at = input.minimized_at;
@@ -423,6 +424,10 @@ pub(super) fn engine<C: crate::Sources>(
             #[cfg(feature = "resident")]
             if let Some(show) = display.host.take_window() {
                 resident::ask(handle, show);
+                #[cfg(feature = "controls")]
+                {
+                    returns = show;
+                }
             }
             #[cfg(feature = "resident")]
             if let Some(full) = display.host.take_screen() {
@@ -464,10 +469,13 @@ pub(super) fn engine<C: crate::Sources>(
             #[cfg(feature = "web")]
             frames::publish(handle, &mut display)?;
             #[cfg(feature = "controls")]
-            if minimized {
-                targets.options.lock().unwrap().hide(&mut display.host);
-            } else {
-                options::queue(handle, &mut display, files.as_deref_mut(), &sender);
+            {
+                let mut pending = targets.options.lock().unwrap();
+                let here = pending.follow(&mut display.host, minimized, &mut returns);
+                drop(pending);
+                if here {
+                    options::queue(handle, &mut display, files.as_deref_mut(), &sender);
+                }
             }
             #[cfg(feature = "tray")]
             popover::publish(handle, &mut display, minimized)?;

@@ -220,6 +220,7 @@ impl Seen<'_> {
                 };
                 self.mask(mask, *origin, *group, size)
             }
+            Item::Letters(_) => unreachable!("`lower` gives each letter by itself"),
             Item::Shade(index) => {
                 let shade = &self.page.shades[*index as usize];
                 let from = |mask| Mask {
@@ -301,6 +302,7 @@ impl Seen<'_> {
             Item::Quad(index) => self.page.quads[*index as usize].colour,
             Item::Glyph(glyph) => glyph.colour,
             Item::Outlined(outlined) => outlined.colour,
+            Item::Letters(_) => unreachable!("`lower` gives each letter by itself"),
             Item::Shadow(index) => self.page.shadows[*index as usize].colour,
             Item::Border(index) => {
                 let border = self.border(&self.page.borders[*index as usize], size);

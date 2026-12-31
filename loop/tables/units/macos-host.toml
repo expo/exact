@@ -249,6 +249,7 @@ paths = [
     "apple/scene/ActionButtons.swift",
     "apple/scene/SpinnerWords.swift",
     "apple/scene/Suggestions.swift",
+    "apple/scene/TokenSuggestions.swift",
     "apple/scene/SliderMarks.swift",
     "apple/scene/ColorChoice.swift",
     "apple/scene/ComposedDraft.swift",

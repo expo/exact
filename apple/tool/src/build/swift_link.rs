@@ -589,14 +589,14 @@ pub(super) fn select_opt_in_hosts(
         hooks.slider && (reloadable || exact_core_plan::slider_thumbless(plan));
     hooks.slider_limits = hooks.slider && (reloadable || exact_core_plan::slider_limits(plan));
     let suggests = |kind| !canvas && (reloadable || exact_core_plan::suggests(plan, kind));
-    let fields = suggests(exact_core_plan::SuggestionKind::Text);
+    hooks.field_suggestions = suggests(exact_core_plan::SuggestionKind::Text);
     sources.swift(hooks.date_picker.multiple, "calendar/MultipleDates");
     hooks.date_suggestions = suggests(exact_core_plan::SuggestionKind::Date);
     hooks.slider_marks = hooks.slider && suggests(exact_core_plan::SuggestionKind::Range);
-    hooks.suggestions = fields || hooks.date_suggestions || hooks.slider_marks;
+    hooks.suggestions = hooks.field_suggestions || hooks.date_suggestions || hooks.slider_marks;
     sources.swift(hooks.slider_marks, "scene/SliderMarks");
     sources.swift(hooks.slider_marks, "controls/SliderTicks");
-    sources.swift(fields, "search/FieldSuggestions");
+    sources.swift(hooks.field_suggestions, "search/FieldSuggestions");
     sources.swift(hooks.date_suggestions, "calendar/DateSuggestions");
     sources.swift(hooks.suggestions, "scene/Suggestions");
     sources.swift(hooks.checkbox, "checkbox/Checkbox");
@@ -1096,6 +1096,9 @@ pub(super) fn compile_and_link(
     }
     if ctx.own.packages.calls {
         bridge.push_str(&native_views::calls::ios_header(ctx.origin.is_some()));
+        if ctx.origin.is_some_and(|o| o.account.is_some()) {
+            bridge.push_str("const uint8_t *exact_account_view_registration(void *, size_t *);\n");
+        }
         if hooks.ibex_carrier {
             bridge.push_str(native_views::calls::WORKER);
             sources.push(root().join("apple/native-views/ModuleCarrier.swift"));
