@@ -1472,6 +1472,8 @@ For an app that also runs where the attribute is refused, put the element in a c
 
 ## Foldables
 
+On an Android device whose two screens differ in density, folding or unfolding [recreates the activity](data.md#keep-a-value-with-its-window). Write `restore` on a root `state` that must stay, such as a search or a selection.
+
 `exactViewport()` reports how a foldable device is held. `devicePosture` is `"folded"` or `"continuous"`, and `horizontalViewportSegments` and `verticalViewportSegments` count the screen's segments on each axis. `env(viewport-segment-<side> x y)` reads an edge of the segment in column `x` and row `y`, counted from 0. `<side>` is `top`, `right`, `bottom`, `left`, `width` or `height`. For the numbers in Contract, declare `segments` as a list of records with `x`, `y`, `width` and `height`. The list is empty while the display is undivided. This app places its pane on the second of two side-by-side segments:
 
 ```contract

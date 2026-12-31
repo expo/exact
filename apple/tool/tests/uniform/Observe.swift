@@ -134,17 +134,23 @@ final class UniformTests: XCTestCase {
     XCTAssertEqual(try below.map { try colour(at: $0, of: screen) }, ["800080", "0000ff"])
   }
 
-  /// The colour of a shape goes through those between.
+  /// The fill passes through purple and ends on the colour of a shape at rest.
   func turns() throws {
     try expect("Turning", "ff0000", "at first")
     try expect("Kept", "804080", "in a picture")
+    let target = try colour(beside: "Target")
+    XCTAssertNotEqual(target, "ffffff", "missing target")
+    let label = app.staticTexts["Turning"].frame
+    let at = CGPoint(x: label.maxX + 12, y: label.midY)
     app.buttons["turn"].tap()
     let end = Date(timeIntervalSinceNow: 10)
     var seen: [String] = []
-    while seen.last != "0000ff", Date() < end { seen.append(try colour(beside: "Turning")) }
-    let between = seen.filter { $0 != "ff0000" && $0 != "0000ff" }
-    XCTAssertFalse(between.isEmpty, "\(seen)")
-    XCTAssertEqual(seen.last, "0000ff", "\(seen)")
+    repeat {
+      seen.append(try colour(at: at, of: XCUIScreen.main.screenshot().image))
+    } while seen.last != target && Date() < end
+    let between = seen.dropLast().contains { !$0.hasPrefix("00") && !$0.hasSuffix("00") }
+    XCTAssertTrue(between, "\(seen)")
+    XCTAssertEqual(seen.last, target, "\(seen)")
     try expect("Kept", "804080", "in a picture whose new source does not load")
   }
 
@@ -202,7 +208,9 @@ final class UniformTests: XCTestCase {
     try expect("Tinted", "008000", "in a picture")
     try expect("Cast", "ff8000", "in the shadow of a picture")
     try expect("Soft", "ff00ff", "in a blurred picture")
-    try expect("Frosted", "004080", "over a material")
+    let plain = try colour(beside: "Plain")
+    XCTAssertNotEqual(plain, "ffffff", "missing plain box")
+    try expect("Frosted", plain, "over a material")
     try expect("Glass", "408000", "over glass")
     try expect("Grouped", "800040", "over glass in a group")
     try expect("Painted", "804000", "in a clipped gradient")

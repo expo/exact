@@ -11,8 +11,10 @@ mod socket;
 pub mod transfer;
 pub mod upload;
 
-pub use address::check_resolved_ips;
 use address::crosses_local_network;
+pub use address::{
+    check_resolved_ips, is_disallowed_metadata_ip, is_globally_routable_ip, is_localhost,
+};
 use download::{Download, StagedFile, Written};
 use exact_grants::{origin_of, Operation};
 pub use exact_grants::{policy::APP_PRINCIPAL, HttpMethod, Origin};

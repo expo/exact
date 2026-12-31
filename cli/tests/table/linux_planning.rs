@@ -877,3 +877,19 @@ component App:
     let (out, _) = run("exact check linux", files);
     assert_eq!(out.exit_code, 0, "{:?}", out.findings);
 }
+
+/// The take of the motion guide (LLP 1055.003).
+#[test]
+fn linux_and_windows_start_a_note_at_a_time_of_the_session() {
+    let guide = include_str!("../../../docs/site/pages/motion.md");
+    let (_, take) = guide.split_once("### Start with a sound").unwrap();
+    let take = take.split("```contract\n").nth(1).unwrap();
+    let take = take.split("```").next().unwrap();
+    assert!(take.contains("-exact-animation-start-time="));
+    let app = br#"{"app":{"id":"org.example.take","name":"Take"}}"#;
+    for command in ["exact check linux", "exact check windows"] {
+        let files: Files = &[("app.contract", take.as_bytes()), ("app.json", app)];
+        let (out, _) = run(command, files);
+        assert!(out.findings.is_empty(), "{command}: {:?}", out.findings);
+    }
+}

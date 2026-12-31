@@ -571,6 +571,83 @@ fn ios_revisions_serve_immutable_paired_plan_and_bytecode_and_refuse_unknown_rev
 }
 
 #[test]
+fn ios_revision_keeps_native_overflow_and_menu_after_a_label_edit() {
+    use exact_schema::{NodeType, PropId};
+
+    let app = tempfile::tempdir().unwrap();
+    let mut compiler = contract::CompileSession::new();
+    for label in ["Before", "After"] {
+        let source = format!(
+            r#"component App:
+  state on = false
+  action turn:
+    on = !on
+  view:
+    main:
+      column overflow="auto" height=120 testId="feed":
+        text "{label}" height=480
+      button "Open" popovertarget="details"
+      column overflow="auto" role="menu" id="details" popover="auto" max-height=300 testId="menu":
+        button "Turn" press=turn popovertarget="details" popovertargetaction="hide"
+"#
+        );
+        fs::write(app.path().join("app.contract"), source).unwrap();
+        let revision = compile_ios_revision(&mut compiler, app.path(), label).unwrap();
+        let plan = exact_plan::Plan::decode(&revision.plan).unwrap();
+        for (id, expected) in [("feed", NodeType::ScrollView), ("menu", NodeType::View)] {
+            let node = plan
+                .nodes
+                .iter()
+                .find(|node| exact_core_plan::literal_text(&plan, node, PropId::TestId) == Some(id))
+                .unwrap();
+            assert_eq!(node.node_type, expected as u8, "{label} {id}");
+        }
+    }
+}
+
+#[test]
+fn ios_revision_refuses_a_manifest_that_requires_a_standalone_host() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        "component App:\n  view:\n    text \"Hello\"\n",
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.exact.health","name":"Health"},
+            "host":{"ios":{"minimumOS":"18.0"}},"frame_health":{"mode":"core"}}"#,
+    )
+    .unwrap();
+    assert!(
+        compile_ios_revision(&mut contract::CompileSession::new(), app.path(), "health").is_none()
+    );
+}
+
+#[test]
+fn ios_revision_matches_the_ordinary_plan_and_sites() {
+    for name in ["hello", "apple-text", "apple-list"] {
+        let app = exact_apple_tool::root().join("apps").join(name);
+        let entry = app.join("app.contract");
+        let contract::PortCompiled::Ordinary(mut plan, map) = contract::CompileSession::new()
+            .compile_path_ported_for_target(&entry, "ios")
+            .unwrap()
+        else {
+            panic!("{name} needs an ordinary plan");
+        };
+        exact_apple_tool::build::admit_ordinary(&mut plan, &map).unwrap();
+        let bytes = plan.encode();
+        let revision =
+            compile_ios_revision(&mut contract::CompileSession::new(), &app, name).unwrap();
+        assert!(revision.plan == bytes, "{name} plan");
+        assert!(
+            revision.sites == map.development_table(&bytes, &app).unwrap(),
+            "{name} sites"
+        );
+    }
+}
+
+#[test]
 fn compile_ios_revision_pairs_plan_and_bytecode_and_refuses_broken_app_ts() {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();

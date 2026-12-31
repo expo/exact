@@ -273,6 +273,8 @@ class HttpReply(
     val failureKind: Int = HTTP_FAIL_NETWORK,
     val failureMessage: String? = null,
     val failureCategory: String? = null,
+    /** Where a refused redirect leads. */
+    val redirect: String? = null,
 ) {
     val ok: Boolean get() = body != null && failureMessage == null
 }
@@ -325,6 +327,19 @@ interface HttpBackend {
     ): HttpCallHandle = execute(method, url, headers, body, maxBytes, priority, onDone)
 
     fun shutdown() {}
+}
+
+// Resolve the header on both backends. HttpEngine can turn a hostless https:///path into https://path/.
+internal fun redirectDestination(code: Int, base: String, location: String?): String? {
+    if (location == null) return null
+    return when (code) {
+        301, 302, 303, 307, 308 -> try {
+            URL(URL(base), location).takeUnless { it.host.isNullOrEmpty() }?.toString()
+        } catch (_: java.net.MalformedURLException) {
+            null
+        }
+        else -> null
+    }
 }
 
 /**
@@ -479,6 +494,7 @@ class PooledUrlConnectionBackend internal constructor(parallelism: Int) : HttpBa
                     HTTP_FAIL_REFUSED,
                     "redirect-admission: the engine must admit the next hop before a redirect; request the destination explicitly",
                     HTTP_FAIL_CATEGORY_REFUSED,
+                    redirectDestination(code, url, conn.getHeaderField("Location")),
                 )
             }
             val respHeaders = ArrayList<Pair<String, String>>()

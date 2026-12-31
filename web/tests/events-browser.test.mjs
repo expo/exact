@@ -1068,7 +1068,7 @@ test('a key, a press and a pointer say what they were meant for and what sent th
     if e.target == "first" && key == "ArrowDown":
       preventDefault()
   action pressed(e: MouseEvent):
-    seen = \`press \${e.target}[\${e.pointerType}]\${e.defaultPrevented ? " prevented" : ""}\${e.getModifierState("NumLock") ? " num" : ""}\`
+    seen = \`press \${e.target}[\${e.pointerType}] \${e.isTrusted}\${e.defaultPrevented ? " prevented" : ""}\${e.getModifierState("NumLock") ? " num" : ""}\`
   action down(e: PointerEvent):
     seen = \`\${seen}|\${e.target} \${e.isPrimary ? "first" : "other"} \${e.width}x\${e.height}\${e.getModifierState("CapsLock") ? " caps" : ""}\`
   action clear:
@@ -1106,11 +1106,11 @@ test('a key, a press and a pointer say what they were meant for and what sent th
     await seen('ArrowDown ');
     await page.getByRole('button', {name: 'Save now'}).focus();
     await page.keyboard.press('Enter');
-    await seen('press save[]');
+    await seen('press save[] true');
     await page.getByText('Save', {exact: true}).click();
-    await seen('press label[mouse]');
+    await seen('press label[mouse] true');
     await page.getByText('now', {exact: true}).click();
-    await seen('press save[mouse]');
+    await seen('press save[mouse] true');
     const touch = (type, points) => client.send('Input.dispatchTouchEvent', {type, touchPoints: points});
     const at = async label => {
       const {x, y} = await page.getByLabel(label).boundingBox();
@@ -1120,7 +1120,7 @@ test('a key, a press and a pointer say what they were meant for and what sent th
     const [lx, ly] = [label.x + label.width / 2, label.y + label.height / 2];
     await touch('touchStart', [{x: lx, y: ly}]);
     await touch('touchEnd', []);
-    await seen('press label[touch]');
+    await seen('press label[touch] true');
     await page.getByRole('button', {name: 'Clear'}).click();
     await seen('');
     const [x, y] = await at('Pad');
@@ -1145,14 +1145,15 @@ test('a key, a press and a pointer say what they were meant for and what sent th
       save.addEventListener('click', e => e.preventDefault(), {capture: true, once: true});
       save.dispatchEvent(new PointerEvent('click', {bubbles: true, cancelable: true, detail: 1, pointerType: 'pen', modifierNumLock: true}));
     });
-    await seen('press save[pen] prevented num');
+    await seen('press save[pen] false prevented num');
     // Other code can also send a click to a text node, which has no `closest`.
     await page.evaluate(() => {
       const text = document.createTreeWalker(document.getElementById('label'), NodeFilter.SHOW_TEXT).nextNode();
       text.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
     });
-    await seen('press []');
+    await seen('press [] false');
   }, undefined, [
+    [',(e._source??e).isTrusted', ',true'],
     ['!!e.isPrimary', 'true'],
     ['if(every&&!e.isPrimary', 'if(false'],
     ["pointerType??(e.detail?'mouse':'')", "pointerType||'mouse'"],
