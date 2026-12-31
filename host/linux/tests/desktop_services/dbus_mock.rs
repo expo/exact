@@ -137,8 +137,8 @@ fn handle_method(
     params: Variant,
     inv: gio::DBusMethodInvocation,
 ) {
-    let ret = |v: Variant| inv.return_value(Some(&v));
-    let err = |n: &str, m: &str| inv.return_dbus_error(n, m);
+    let ret = |inv: gio::DBusMethodInvocation, v: Variant| inv.return_value(Some(&v));
+    let err = |inv: gio::DBusMethodInvocation, n: &str, m: &str| inv.return_dbus_error(n, m);
     match (iface.unwrap_or(""), method) {
         ("org.freedesktop.login1.Manager", "Inhibit") => {
             let mut fds = [0 as c_int; 2];
@@ -179,7 +179,7 @@ fn handle_method(
             if blocks {
                 let _ = register_dispatch(conn, &req_path, &env.request_iface, env.clone());
             }
-            ret((obj(&req_path),).to_variant());
+            ret(inv, (obj(&req_path),).to_variant());
             if !blocks {
                 let c = conn.clone();
                 env.ctx.invoke(move || {
@@ -208,44 +208,60 @@ fn handle_method(
             let id = format!("doc{:x}", st.next_doc_id);
             st.docs.insert(id.clone(), "/mock".into());
             drop(st);
-            ret((vec![id], HashMap::<String, Variant>::new()).to_variant());
+            ret(
+                inv,
+                (vec![id], HashMap::<String, Variant>::new()).to_variant(),
+            );
         }
         ("org.freedesktop.portal.Documents", "Info") => {
             let (id,) = params.get::<(String,)>().unwrap();
             match env.state.lock().unwrap().docs.get(&id).cloned() {
-                Some(p) => ret((p, HashMap::<String, Variant>::new()).to_variant()),
-                None => err("org.freedesktop.portal.Error.NotFound", "unknown doc id"),
+                Some(p) => ret(inv, (p, HashMap::<String, Variant>::new()).to_variant()),
+                None => err(
+                    inv,
+                    "org.freedesktop.portal.Error.NotFound",
+                    "unknown doc id",
+                ),
             }
         }
         ("org.freedesktop.Secret.Service", "OpenSession") => {
             if params.child_value(0).get::<String>().as_deref() != Some("plain") {
-                return err("org.freedesktop.DBus.Error.NotSupported", "use plain");
+                return err(inv, "org.freedesktop.DBus.Error.NotSupported", "use plain");
             }
-            ret(Variant::tuple_from_iter([
-                Variant::from_variant(&"".to_variant()),
-                obj(SESSION_PATH).to_variant(),
-            ]));
+            ret(
+                inv,
+                Variant::tuple_from_iter([
+                    Variant::from_variant(&"".to_variant()),
+                    obj(SESSION_PATH).to_variant(),
+                ]),
+            );
         }
         ("org.freedesktop.Secret.Service", "ReadAlias") => {
             let (name,) = params.get::<(String,)>().unwrap();
-            ret((obj(if name == "default" {
-                COLLECTION_PATH
-            } else {
-                "/"
-            }),)
-                .to_variant());
+            ret(
+                inv,
+                (obj(if name == "default" {
+                    COLLECTION_PATH
+                } else {
+                    "/"
+                }),)
+                    .to_variant(),
+            );
         }
         ("org.freedesktop.Secret.Service", "SearchItems") => {
             let (q,) = params.get::<(HashMap<String, String>,)>().unwrap();
-            ret((
-                env.state.lock().unwrap().search(&q),
-                Vec::<ObjectPath>::new(),
-            )
-                .to_variant());
+            ret(
+                inv,
+                (
+                    env.state.lock().unwrap().search(&q),
+                    Vec::<ObjectPath>::new(),
+                )
+                    .to_variant(),
+            );
         }
         ("org.freedesktop.Secret.Collection", "SearchItems") => {
             let (q,) = params.get::<(HashMap<String, String>,)>().unwrap();
-            ret((env.state.lock().unwrap().search(&q),).to_variant());
+            ret(inv, (env.state.lock().unwrap().search(&q),).to_variant());
         }
         ("org.freedesktop.Secret.Service", "GetSecrets") => {
             let paths = params
@@ -264,9 +280,13 @@ fn handle_method(
                 })
                 .collect();
             drop(st);
-            ret(Variant::tuple_from_iter([
-                Variant::array_from_iter_with_type(VariantTy::new("{o(oayays)}").unwrap(), entries),
-            ]));
+            ret(
+                inv,
+                Variant::tuple_from_iter([Variant::array_from_iter_with_type(
+                    VariantTy::new("{o(oayays)}").unwrap(),
+                    entries,
+                )]),
+            );
         }
         ("org.freedesktop.Secret.Service", "Unlock") => {
             let (objs,) = params.get::<(Vec<ObjectPath>,)>().unwrap();
@@ -278,12 +298,15 @@ fn handle_method(
                 }
                 st.unlock_blocks
             };
-            ret(if blocks {
-                (Vec::new(), obj(PROMPT_PATH))
-            } else {
-                (objs, obj("/"))
-            }
-            .to_variant());
+            ret(
+                inv,
+                if blocks {
+                    (Vec::new(), obj(PROMPT_PATH))
+                } else {
+                    (objs, obj("/"))
+                }
+                .to_variant(),
+            );
         }
         ("org.freedesktop.Secret.Prompt", "Prompt")
         | ("org.freedesktop.Secret.Session", "Close") => inv.return_value(None),
@@ -303,7 +326,7 @@ fn handle_method(
         }
         ("org.freedesktop.Secret.Collection", "CreateItem") => {
             if env.state.lock().unwrap().collection_locked {
-                return err("org.freedesktop.Secret.Error.IsLocked", "locked");
+                return err(inv, "org.freedesktop.Secret.Error.IsLocked", "locked");
             }
             let props = params
                 .child_value(0)
@@ -359,18 +382,18 @@ fn handle_method(
                 env.item_regs.borrow_mut().insert(p.clone(), reg);
                 p
             };
-            ret((obj(&item_path), obj("/")).to_variant());
+            ret(inv, (obj(&item_path), obj("/")).to_variant());
         }
         ("org.freedesktop.Secret.Item", "GetSecret") => {
             let st = env.state.lock().unwrap();
             if st.collection_locked {
-                err("org.freedesktop.Secret.Error.IsLocked", "locked");
+                err(inv, "org.freedesktop.Secret.Error.IsLocked", "locked");
             } else if let Some(e) = st.items.get(path) {
                 let v = Variant::tuple_from_iter([secret_tuple(&e.value, &e.content_type)]);
                 drop(st);
-                ret(v);
+                ret(inv, v);
             } else {
-                err("org.freedesktop.Secret.Error.NoSuchObject", "missing");
+                err(inv, "org.freedesktop.Secret.Error.NoSuchObject", "missing");
             }
         }
         ("org.freedesktop.Secret.Item", "Delete") => {
@@ -378,9 +401,9 @@ fn handle_method(
             if let Some(reg) = env.item_regs.borrow_mut().remove(path) {
                 let _ = conn.unregister_object(reg);
             }
-            ret((obj("/"),).to_variant());
+            ret(inv, (obj("/"),).to_variant());
         }
-        _ => err("org.freedesktop.DBus.Error.UnknownMethod", "unknown"),
+        _ => err(inv, "org.freedesktop.DBus.Error.UnknownMethod", "unknown"),
     }
 }
 
