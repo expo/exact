@@ -50,42 +50,18 @@ fn caption_shadow_on_appkit() {
   action clear:
     lit = false
   view:
-    column:
-      text "78" font-size=32 width=160 color="black" background-color="white" text-shadow=(lit ? "70px 0 6px red" : "none") testId="caption"
+    column background-color="white" width=160 height=410 testId="sheet" box-shadow="0 2px 4px black":
+      text "78" font-size=32 width=160 height=80 color="black" background-color="white" text-shadow=(lit ? "70px 28px 6px red" : "none") testId="caption"
+      text "78" font-size=32 width=160 height=80 color="black" text-box="trim-end text alphabetic" text-shadow="70px 28px 6px red" testId="trim"
+      text "78" font-size=32 width=160 height=80 color="black" user-select="text" text-shadow="70px 28px 6px red" testId="reader"
+      text "78" font-size=32 width=54 height=80 color="black" background-color="white" border-radius="8px 0 8px 0" text-shadow="70px 28px 6px red" testId="corners"
+      text "78" font-size=32 width=160 height=40 color="black" text-shadow="0 1px 3px black" testId="reuse"
       button "Clear" press=clear testId="clear"
 "##;
     super::exercise_list_fixture(
         false,
         "CaptionShadow",
         source,
-        r#"extension ExactMacAppDelegate {
-  @MainActor func exerciseWindow() {
-    applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
-    guard let window, let host = sessionView else { fatalError("missing window") }
-    func id(_ name: String) -> UInt32 { host.testIds.first { $0.value == name }!.key }
-    let caption = host.views[id("caption")]!
-    func check(_ lit: Bool) {
-      window.displayIfNeeded()
-      let image = caption.bitmapImageRepForCachingDisplay(in: caption.bounds)!
-      caption.cacheDisplay(in: caption.bounds, to: image)
-      var red = 0, soft = 0
-      for y in 0..<image.pixelsHigh {
-        for x in (image.pixelsWide * 3 / 8)..<image.pixelsWide {
-          let pixel = image.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
-          let strength = pixel.redComponent - pixel.greenComponent
-          if strength > 0.1 { red += 1 }
-          if strength > 0.1 && strength < 0.5 { soft += 1 }
-        }
-      }
-      if lit ? red < 100 || soft < 80 : red != 0 {
-        fatalError("lit=\(lit), red=\(red), soft=\(soft)")
-      }
-    }
-    check(true)
-    precondition(host.performAccessiblePress(id("clear")))
-    check(false)
-  }
-}
-"#,
+        include_str!("CaptionShadow.swift"),
     );
 }
