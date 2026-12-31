@@ -130,9 +130,9 @@ private final class FaceReader: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         observe(AVCaptureSession.wasInterruptedNotification, on: session)
         observe(AVCaptureSession.didStopRunningNotification, on: session)
         if let duration = durations.min(), (try? device.lockForConfiguration()) != nil {
+          // Keep the lock through startup because macOS can reconfigure the format then.
           defer { device.unlockForConfiguration() }
           device.activeVideoMinFrameDuration = duration
-          device.activeVideoMaxFrameDuration = duration
           session.startRunning()
         } else {
           session.startRunning()

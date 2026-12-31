@@ -259,6 +259,7 @@ call fails or the user declines.
   head. Each quaternion is x, y, z, w.
   No sample passes through Contract.
 - On macOS, Vision tracks the largest face in the default camera feed.
+  Use a camera that delivers an upright picture.
   The provider estimates brow down (0–1), outer brow up (3–4), blink (8–9),
   wide eyes (20–21), jaw opening (24), pucker (37) and mouth stretch (45–46).
   For example, use `values[24]` for jaw opening and `values[8]` for left blink.

@@ -1,4 +1,79 @@
+import AVFoundation
 import CoreImage
+
+private final class AVCaptureDevice: NSObject {
+  static let wasDisconnectedNotification = AVFoundation.AVCaptureDevice.wasDisconnectedNotification
+  static func `default`(for type: AVMediaType) -> AVCaptureDevice? { AVCaptureDevice() }
+  var activeFormat: AVCaptureDevice { self }
+  let minFrameDuration = CMTime(value: 1, timescale: 120)
+  let maxFrameDuration = CMTime(value: 1, timescale: 15)
+  var videoSupportedFrameRateRanges: [AVCaptureDevice] { [self] }
+  var activeVideoMinFrameDuration = CMTime.invalid
+  var activeVideoMaxFrameDuration = CMTime.invalid
+  var locked = false
+  func lockForConfiguration() throws { locked = true }
+  func unlockForConfiguration() { locked = false }
+}
+
+private struct AVCaptureDeviceInput {
+  let device: AVCaptureDevice
+  init(device: AVCaptureDevice) throws { self.device = device }
+}
+
+private final class AVCaptureSession: NSObject {
+  static let runtimeErrorNotification = AVFoundation.AVCaptureSession.runtimeErrorNotification
+  static let wasInterruptedNotification = AVFoundation.AVCaptureSession.wasInterruptedNotification
+  static let didStopRunningNotification = AVFoundation.AVCaptureSession.didStopRunningNotification
+  var sessionPreset = AVFoundation.AVCaptureSession.Preset.high
+  var device: AVCaptureDevice!
+  var registrations = Set<ObjectIdentifier>()
+  func removeObserver(_ observer: NSObjectProtocol) {
+    NotificationCenter.default.removeObserver(observer)
+    precondition(registrations.remove(ObjectIdentifier(observer)) != nil)
+  }
+  var opens = true
+  var isRunning = false
+  func beginConfiguration() {}
+  func commitConfiguration() {}
+  func canSetSessionPreset(_ preset: AVFoundation.AVCaptureSession.Preset) -> Bool { true }
+  func canAddInput(_ input: AVCaptureDeviceInput) -> Bool { true }
+  func addInput(_ input: AVCaptureDeviceInput) { device = input.device }
+  func canAddOutput(_ output: AVCaptureVideoDataOutput) -> Bool { true }
+  func addOutput(_ output: AVCaptureVideoDataOutput) {}
+  func startRunning() {
+    precondition(
+      device.locked && device.activeVideoMinFrameDuration == CMTime(value: 1, timescale: 60))
+    precondition(!device.activeVideoMaxFrameDuration.isValid)
+    isRunning = opens
+  }
+  func stopRunning() { isRunning = false }
+}
+
+extension FaceReader {
+  @MainActor fileprivate func open(_ succeeds: Bool) async -> Bool {
+    session.opens = succeeds
+    let result = await start()
+    queue.sync {
+      for observer in observers { session.registrations.insert(ObjectIdentifier(observer)) }
+      precondition(output.sampleBufferDelegate === self && observers.count == 4)
+      precondition(session.isRunning == succeeds && !session.device.locked)
+    }
+    return result
+  }
+
+  fileprivate func checkStopped() {
+    queue.sync {
+      precondition(!session.isRunning && output.sampleBufferDelegate == nil && observers.isEmpty)
+      precondition(session.registrations.isEmpty)
+    }
+  }
+
+  @MainActor fileprivate func post(_ event: Notification.Name) async {
+    NotificationCenter.default.post(name: event, object: session)
+    await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+    checkStopped()
+  }
+}
 
 extension FaceTrackingModule {
   fileprivate var active: FaceReader? { reader }
@@ -80,6 +155,19 @@ extension FaceTrackingModule {
       let image = CIImage(contentsOf: url)!
       return try FaceFrame.detect(VNImageRequestHandler(url: url), size: image.extent.size)!
     }
+    if let path = CommandLine.arguments.dropFirst().first {
+      let neutral = CIImage(contentsOf: URL(fileURLWithPath: path))!
+      let context = CIContext()
+      for angle in [-0.35, 0.35] {
+        let tilted = neutral.transformed(by: CGAffineTransform(rotationAngle: angle))
+        let image = context.createCGImage(tilted, from: tilted.extent)!
+        let sample = try FaceFrame.detect(
+          VNImageRequestHandler(cgImage: image),
+          size: CGSize(width: image.width, height: image.height))!
+        precondition(sample[54] * Float(angle) < -0.03)
+        precondition(sample[24] < 0.2 && sample[20] < 0.2 && sample[21] < 0.2)
+      }
+    }
     let samples = images.isEmpty ? recorded : images
     let (rest, blink, open, right, left) = (
       samples[0], samples[1], samples[2], samples[3], samples[4]
@@ -104,28 +192,43 @@ extension FaceTrackingModule {
     let started = try await module.startFaceTracking(context: .init(), args: .init())
     precondition(!started)
     module.context.allowed = true
+    var attempted: FaceReader?
+    module.openCamera = { reader in
+      attempted = reader
+      return await reader.open(false)
+    }
+    let unavailable = try await module.start()
+    precondition(!unavailable && module.active == nil)
+    attempted!.checkStopped()
     for duringPermission in [true, false] {
       let cancel: () -> Void = { withUnsafeCurrentTask { $0?.cancel() } }
       module.context.beforeReply = { if duringPermission { cancel() } }
-      module.openCamera = {
+      attempted = nil
+      module.openCamera = { reader in
+        attempted = reader
+        let result = await reader.open(true)
         precondition(!duringPermission)
         cancel()
-        return true
+        return result
       }
       do {
         _ = try await Task { try await module.start() }.value
         preconditionFailure("Cancelled start succeeded")
       } catch is CancellationError {}
-      precondition(module.active == nil)
+      precondition(module.active == nil && (attempted == nil) == duringPermission)
+      attempted?.checkStopped()
     }
     module.context.beforeReply = nil
-    module.openCamera = {
+    module.openCamera = { reader in
+      attempted = reader
+      let result = await reader.open(true)
       try! await module.stopFaceTracking(context: .init(), args: .init())
-      return true
+      return result
     }
     let stopped = try await module.start()
     precondition(!stopped && module.active == nil)
-    module.openCamera = { true }
+    attempted!.checkStopped()
+    module.openCamera = { await $0.open(true) }
     try await module.overlap()
     let first = module.active!
     await module.replay(samples)
@@ -137,6 +240,7 @@ extension FaceTrackingModule {
     module.frame(first, nil, at: 6)
     precondition(module.renderer.resets == 1 && module.latest == nil)
     try await module.stopFaceTracking(context: .init(), args: .init())
+    first.checkStopped()
     let restarted = try await module.start()
     precondition(restarted)
     let second = module.active!
@@ -144,12 +248,18 @@ extension FaceTrackingModule {
     module.frame(first, rest, at: 8)
     module.failed(first)
     precondition(module.renderer.sample == open)
-    module.failed(second)
+    await second.post(AVCaptureSession.runtimeErrorNotification)
     precondition(module.renderer.resets == 2 && module.latest == nil)
+    let resumed = try await module.start()
+    precondition(resumed)
+    await module.active!.post(AVCaptureSession.wasInterruptedNotification)
+    precondition(module.active == nil)
     let live = try await module.start()
     precondition(live)
-    module.frame(module.active!, open, at: 9)
+    let last = module.active!
+    module.frame(last, open, at: 9)
     module.destroy()
+    last.checkStopped()
     precondition(module.renderer.resets == 3 && module.latest == nil)
     let reopened = try await module.start()
     precondition(!reopened && module.active == nil)

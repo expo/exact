@@ -1357,10 +1357,11 @@ fn face_tracking_replays_mac_landmarks() {
         .replace("import ExactModules", "");
     let fixture = format!("{context}\n{replay}");
     let provider = with_avatar_renderer(&provider)
-        .replace("await capture.start()", "await openCamera()")
+        .replace("NotificationCenter.default.removeObserver", "session.removeObserver")
+        .replace("await capture.start()", "await openCamera(capture)")
         .replace(
             "private var closed",
-            "var openCamera: () async -> Bool = { true }\n  private var closed",
+            "fileprivate var openCamera: (FaceReader) async -> Bool = { _ in preconditionFailure() }\n  private var closed",
         );
     run_provider(&fixture, &provider);
     let check = "try Task.checkCancellation()";
