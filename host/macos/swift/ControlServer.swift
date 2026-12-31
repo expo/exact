@@ -419,14 +419,8 @@ final class MacControlServer {
     case "key":
       let chars = (cmd["key"] as? String) ?? (cmd["chars"] as? String) ?? ""
       let code = UInt16((cmd["keyCode"] as? NSNumber)?.intValue ?? 0)
-      guard !chars.isEmpty || code != 0,
-        let ev = NSEvent.keyEvent(
-          with: .keyDown, location: .zero, modifierFlags: [],
-          timestamp: ProcessInfo.processInfo.systemUptime,
-          windowNumber: host.window?.windowNumber ?? 0, context: nil, characters: chars,
-          charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)
-      else { return Self.failure("invalid key") }
-      return show(host.dispatchMacKeyEvent(ev))
+      guard !chars.isEmpty || code != 0 else { return Self.failure("invalid key") }
+      return show(host.pressScriptKey(chars, code))
     case "submit":
       guard let id = target() else { return missing("field") }
       return show(deliverAppFieldSubmit(host, id))
