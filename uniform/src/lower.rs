@@ -684,7 +684,7 @@ pub(crate) fn lower_some(
     // The scene gives a clip's edges. Its corners are those inside the box's border.
     let corners = |drawing: &Drawing| {
         // What cuts a box itself leaves a rectangle of it, without the box's corners.
-        if skip_host && host_drawn(drawing) || drawing.within == Some(drawing.node) {
+        if skip_host && drawing.has_own_view() || drawing.within == Some(drawing.node) {
             return None;
         }
         let paint = drawing.paint.as_ref()?;
@@ -741,7 +741,7 @@ pub(crate) fn lower_some(
     // The outermost first.
     let mut open: Vec<Open> = vec![];
     for drawing in list {
-        if skip_host && host_drawn(drawing) {
+        if skip_host && drawing.has_own_view() {
             continue;
         }
         let mut around: Vec<_> =
@@ -874,13 +874,6 @@ fn looks_of(looks: &[Look], node: u32) -> impl Iterator<Item = &Look> + Clone {
         .take_while(move |look| look.node == node)
 }
 
-fn host_drawn(drawing: &Drawing) -> bool {
-    let own_view = drawing
-        .unread
-        .is_some_and(|what| exact_painted::VIEWS.contains(&what));
-    drawing.drawn_by_role.is_some() || own_view
-}
-
 /// Adds what one node draws in a group, or says what of it this renderer does not draw.
 fn draw(
     drawing: &Drawing,
@@ -962,7 +955,14 @@ fn draw(
                         ..VectorPart::default()
                     }];
                     let of = (*node, &part[..]);
-                    crate::vector::vector(of, shape, drawing, manner, group, (out, fades))?;
+                    crate::vector::vector(
+                        of,
+                        shape,
+                        (drawing, &vectors.course),
+                        manner,
+                        group,
+                        (out, fades),
+                    )?;
                 }
             }
             Figure::Picture(picture) => {
@@ -980,7 +980,14 @@ fn draw(
             Figure::Vector(vector) => {
                 let (drawing, parts) = (vectors.element(vector.site)?, &vector.parts[..]);
                 let of = (*node, parts);
-                crate::vector::vector(of, shape, drawing, manner, group, (out, fades))?;
+                crate::vector::vector(
+                    of,
+                    shape,
+                    (drawing, &vectors.course),
+                    manner,
+                    group,
+                    (out, fades),
+                )?;
             }
         }
         let symbol = matches!(&**figure, Figure::Picture(picture) if picture.kind == SYMBOL);

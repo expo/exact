@@ -8,10 +8,11 @@ use crate::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use exact_painted::VectorPart;
 use exact_vector::{
-    record::{Align, Dynamic, Gradient, Paint, Record, Stop},
+    course::Course,
+    record::{Align, Dynamic, Gradient, Moving, Paint, Record, Stop},
     shapes::{Drawing, Element, Now, ShapeValues},
 };
-use std::{collections::HashMap, sync::Arc};
+use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
 /// The drawings of an app.
 #[derive(Clone, Debug, Default)]
@@ -20,6 +21,8 @@ pub struct Vectors {
     elements: HashMap<u32, Drawing>,
     /// The symbols that the renderer draws, by name. None is one without a drawing.
     symbols: HashMap<String, Option<Drawing>>,
+    /// Where what has a transition is. A host that does not seek it shows the ends.
+    pub course: RefCell<Course>,
 }
 
 impl Vectors {
@@ -91,7 +94,7 @@ enum Ink<'a> {
 pub(crate) fn vector(
     (node, parts): (u32, &[VectorPart]),
     shape: Shape,
-    drawing: &Drawing,
+    (drawing, course): (&Drawing, &RefCell<Course>),
     Manner {
         scheme,
         scale,
@@ -114,7 +117,8 @@ pub(crate) fn vector(
         clips,
         gradients,
         from,
-    } = drawing.now(&elements.collect::<Vec<_>>());
+        motions,
+    } = drawing.on_course(&elements.collect::<Vec<_>>(), &mut course.borrow_mut());
     let whole = shape.edges.map(|edge| (edge + 0.5).floor() as i32);
     let size = [whole[2] - whole[0], whole[3] - whole[1]];
     let exact = [0, 1].map(|i| f64::from((shape.edges[i + 2] - shape.edges[i]) / scale));
@@ -158,10 +162,21 @@ pub(crate) fn vector(
             return Ok([None, None]);
         };
         let gradient = gradients.binary_search_by_key(&index, |gradient| gradient.node.into());
-        let ink = |paint: Paint, opacity: f32| {
+        let ink = |what: Moving, paint: Paint, opacity: f32| {
             let shows = |colour: &Colour| colour.1 > 0.;
             let Ok(gradient) = gradient else {
-                return Ok(colour(paint, opacity)?.filter(shows).map(Ink::One));
+                let mut moved = motions.iter();
+                let moved = moved.find(|(_, it)| (usize::from(it.node), it.what) == (index, what));
+                let mut ink = colour(paint, if moved.is_some() { 1. } else { opacity })?;
+                if let (Some((mover, motion)), Some(Colour(parts, alpha))) = (moved, &mut ink) {
+                    let [red, green, blue] = *parts;
+                    let to = u32::from_be_bytes([red, green, blue, *alpha as u8]);
+                    let mut course = course.borrow_mut();
+                    let [red, green, blue, a] = course.colour(*mover, what, motion.timing, to);
+                    *parts = [red, green, blue].map(|part| (part + 0.5) as u8);
+                    *alpha = a * opacity;
+                }
+                return Ok(ink.filter(shows).map(Ink::One));
             };
             if paint == Paint::None {
                 return Ok(None);
@@ -182,10 +197,11 @@ pub(crate) fn vector(
                 .then_some(Ink::Along(gradient, stops)))
         };
         let stroke = match shape.width > 0. {
-            true => ink(shape.stroke, shape.stroke_opacity)?,
+            true => ink(Moving::Stroke, shape.stroke, shape.stroke_opacity)?,
             false => None,
         };
-        Ok::<_, &'static str>([ink(shape.fill, shape.fill_opacity)?, stroke])
+        let fill = ink(Moving::Fill, shape.fill, shape.fill_opacity)?;
+        Ok::<_, &'static str>([fill, stroke])
     };
     // What each node draws in: its map, the opacity that is left for each fill and stroke, and its clip path.
     let mut nodes: Vec<(Matrix, f32, Option<Arc<Clip>>)> = Vec::with_capacity(record.nodes.len());

@@ -27,7 +27,7 @@ class ProjectedBarButton: UIBarButtonItem {
 
   // A tab can return to the window before the next projection of its navigation item.
   func detachReadout() {
-    guard customView != nil else { return }
+    guard customView != nil, !isBottomAction(self) else { return }
     if let bar = owner?.navigationItem {
       // Readouts occupy singleton groups. Removing the item alone leaves a gap.
       func remaining(_ items: [UIBarButtonItem]) -> [UIBarButtonItem]? {
@@ -57,6 +57,8 @@ class ProjectedBarButton: UIBarButtonItem {
   #endif
 
   final func applyFace(_ id: UInt32, in scene: Snapshot, host: SessionView) {
+    let previous = style
+    defer { refreshBottomAction(self, previous) }
     if !applyBarConfirmation(self, scene, id) {
       applyBarProminence(self, scene, id)
     }
@@ -490,12 +492,12 @@ final class ChromeBarCache {
       if scene.node(id) != nil, let owner = (item as? ProjectedBarButton)?.owner,
         let row: ExactSceneChromeItem = scene.row(id, .chromeitem),
         entries[ObjectIdentifier(owner)]?.signature.route == row.route,
-        item.customView == nil || isBarSpinner(item)
+        item.customView == nil || isBarSpinner(item) || isBottomAction(item)
           || (ui.views[id] === item.customView && chromeReadoutRoute(ui, id, scene) == row.route)
       {
         return true
       }
-      if trackReadouts, item.customView != nil {
+      if trackReadouts, item.customView != nil, !isBottomAction(item) {
         (item as? ProjectedBarButton)?.detachReadout()
         releasedReadouts.append(id)
       }
@@ -860,7 +862,7 @@ extension SessionView {
         if item.flags & barMenuTap == 0 {
           barButton.primaryAction = UIAction { [weak self, weak barButton] _ in
             guard let self, let snap = snapshot, chromeItemRoute(id) == routeNode,
-              let barButton, projectedBarItems[id] === barButton,
+              let barButton, barButton.isEnabled, projectedBarItems[id] === barButton,
               snap.acceptsTarget(id, generation: generation)
             else { return }
             self.dispatchPress(id, generation: generation, snapshot: snap)
@@ -879,7 +881,11 @@ extension SessionView {
           barButton.accessibilityLabel = a11yLabel
         }
         barButton.applyFace(id, in: s, host: self)
-        if let spinner { showBarSpinner(spinner, in: barButton) }
+        if let spinner {
+          showBarSpinner(spinner, in: barButton)
+        } else if item.flags & bottom != 0 {
+          showBottomAction(barButton, title: title)
+        }
         projectChromeBadge(self, id, barButton)
       }
       applyBarPriority(barButton, item.flags)
@@ -1281,6 +1287,13 @@ func arrangementOwnsBar(_: some UIView, _: UIViewController) -> Bool { false }
 @inline(__always) private func nativeViewsShown(_: some UIView) {}
 @MainActor private func nativeRootScrollView(_: some UIView, _: UIView?) -> UIScrollView? { nil }
 private func titleScroll(_: some UIView, _: UInt32, _: UIViewController) -> UIScrollView? { nil }
+
+@MainActor @inline(__always) func refreshBottomAction<T: UIBarButtonItem>(
+  _: T, _: UIBarButtonItem.Style
+) {}
+@MainActor @inline(__always) func isBottomAction<T: UIBarButtonItem>(_: T) -> Bool { false }
+@MainActor @inline(__always) private func showBottomAction<T: UIBarButtonItem>(_: T, title: String)
+{}
 
 /// An app whose buttons can show a spinner links the concrete overloads.
 @MainActor @inline(__always) private func barSpinner<T>(_: T) -> UIButton? { nil }

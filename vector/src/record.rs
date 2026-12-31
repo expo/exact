@@ -298,7 +298,7 @@ pub struct Outline {
 }
 
 /// What a transition moves on one shape layer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 pub enum Moving {
     Fill,
     Stroke,
@@ -746,6 +746,7 @@ pub(crate) struct Baked {
     pub gradients: Vec<Gradient>,
     pub path_lengths: std::collections::BTreeMap<u16, f32>,
     pub parts: Vec<Part>,
+    pub motions: Vec<Motion>,
 }
 
 /// Reads a record of an app's own catalogue, which can bind its shapes.
@@ -1013,15 +1014,23 @@ fn parse_runtime<const BUILD: bool, const SHAPES: bool>(bytes: &[u8]) -> Result<
             gradients.push(Gradient { node, radial, matrix, stops });
         }
     }
+    let mut motions = Vec::new();
     if flags & 64 != 0 {
-        // A renderer of these shows where a transition ends.
         for _ in 0..u16r(&mut at)? {
-            let numbers = match take(bytes, &mut at, 4)?[3] {
-                5 => 5,
-                6 => 6,
-                _ => 2,
-            };
-            take(bytes, &mut at, numbers * 4)?;
+            const MOVING: [Moving; 4] = [Moving::Fill, Moving::Stroke, Moving::Outline, Moving::DashOffset];
+            let node = u16r(&mut at)?;
+            let what = *MOVING.get(usize::from(u8r(&mut at)?)).ok_or("a transition of an unknown value")?;
+            if meta.get(usize::from(node)).is_none_or(|meta| meta & 0x80 == 0) {
+                return Err("a transition for no shape");
+            }
+            let mut timing = exact_motion::NativeTiming { curve: u8r(&mut at)?.into(), ..Default::default() };
+            [timing.duration, timing.delay] = [f32r(&mut at)?, f32r(&mut at)?];
+            match timing.curve {
+                5 => [timing.stiffness, timing.damping, timing.mass] = [f32r(&mut at)?, f32r(&mut at)?, f32r(&mut at)?],
+                6 => timing.points = [f32r(&mut at)?, f32r(&mut at)?, f32r(&mut at)?, f32r(&mut at)?],
+                _ => {}
+            }
+            motions.push(Motion { node, what, timing });
         }
     }
     let mut path_lengths = std::collections::BTreeMap::new();
@@ -1048,7 +1057,7 @@ fn parse_runtime<const BUILD: bool, const SHAPES: bool>(bytes: &[u8]) -> Result<
     if SHAPES && moving != record.live_dashes() {
         return Err("moving dashes need a row of their shape");
     }
-    Ok(BUILD.then_some(Baked { record, clips, gradients, path_lengths, parts }))
+    Ok(BUILD.then_some(Baked { record, clips, gradients, path_lengths, parts, motions }))
 }
 
 /// Each part is a node in a group with the shapes it splits into. Its rows name only those.

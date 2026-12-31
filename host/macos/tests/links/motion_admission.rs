@@ -103,6 +103,14 @@ component App:
         assert_eq!(swift.contains("var factors: CGPoint {"), expected);
         assert!(!swift.contains("var planarAngle: CGFloat"));
     }
+    for attr in ["", " -exact-animation-start-time=250"] {
+        let timed = source.replace("column animation", &format!("column{attr} animation"));
+        let plan = contract::compile(&timed).unwrap();
+        exact_macos::admit::admit_plan(&plan, dir.path(), false).unwrap();
+        let (header, swift) = emit_links(&select_for_plan(&plan, &config, true));
+        assert_eq!(header.contains("clock_origin("), !attr.is_empty());
+        assert_eq!(swift.contains("resumeTimedAnimations"), !attr.is_empty());
+    }
     let bad = contract::compile(
         &source.replace("from opacity=0", "from opacity=0 background-color=\"blue\""),
     )

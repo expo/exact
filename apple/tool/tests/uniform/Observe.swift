@@ -113,6 +113,18 @@ final class UniformTests: XCTestCase {
     XCTAssertEqual(try below.map { try colour(at: $0, of: screen) }, ["800080", "0000ff"])
   }
 
+  /// The colour of a shape goes through those between.
+  func turns() throws {
+    try expect("Turning", "ff0000", "at first")
+    app.buttons["turn"].tap()
+    let end = Date(timeIntervalSinceNow: 10)
+    var seen: [String] = []
+    while seen.last != "0000ff", Date() < end { seen.append(try colour(beside: "Turning")) }
+    let between = seen.filter { $0 != "ff0000" && $0 != "0000ff" }
+    XCTAssertFalse(between.isEmpty, "\(seen)")
+    XCTAssertEqual(seen.last, "0000ff", "\(seen)")
+  }
+
   func testDrawing() throws {
     app.launch()
     try expect("Red", "ff0000", "at first")
@@ -144,6 +156,7 @@ final class UniformTests: XCTestCase {
     try expect("Painted", "804000", "in a clipped gradient")
     try expect("Purple", "800080", "over a pushed page")
     try continues()
+    try turns()
     app.buttons["back"].tap()
     try expect("Green", "00ff00", "after going back")
     app.buttons["titled"].tap()

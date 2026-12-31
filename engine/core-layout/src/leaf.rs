@@ -654,7 +654,7 @@ impl super::NodeMeta {
 
 impl super::CoreLayoutDriver {
     #[cfg(any(exact_text_fit, not(exact_core_product), exact_geometry_observers))]
-    fn content_room(&self, key: NodeKey) -> Option<[LayoutUnit; 2]> {
+    pub(crate) fn content_room(&self, key: NodeKey) -> Option<[LayoutUnit; 2]> {
         let fragment = self.job.accepted_fragment(key)?;
         Some(self.job.arena().with(fragment, |f| {
             let (p, b) = (&f.padding, &f.border);
@@ -818,6 +818,13 @@ impl super::CoreLayoutDriver {
             } else {
                 (kind, text, reservation)
             };
+        let measurer = &self.measurer;
+        #[cfg(exact_text_fit)]
+        let measurer = style
+            .text_fit()
+            .and(self.inline.as_ref())
+            .and_then(|inline| inline.fits_by.as_ref())
+            .unwrap_or(measurer);
         let mut leaf = CoreLeaf::with_natural(
             measured_kind,
             text,
@@ -825,7 +832,7 @@ impl super::CoreLayoutDriver {
             font,
             natural,
             None,
-            self.measurer.clone(),
+            measurer.clone(),
             self.asked.clone(),
         );
         #[cfg(all(exact_button_metrics, exact_select_control))]
