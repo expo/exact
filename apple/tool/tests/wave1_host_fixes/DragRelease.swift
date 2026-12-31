@@ -17,13 +17,23 @@ private final class PagePress: UIPress {
   override var gestureRecognizers: [UIGestureRecognizer]? { gestures }
 }
 private final class IndirectPan: UIPanGestureRecognizer {
+  var phase: UIGestureRecognizer.State = .began
   override var state: UIGestureRecognizer.State {
-    get { .began }
+    get { phase }
     set {}
   }
 }
 
-private final class Probe: DragScroll {
+private final class Probe: CompletionScroll {
+  var invalid = false
+  override var contentOffset: CGPoint {
+    get { invalid ? CGPoint(x: 0, y: CGFloat.nan) : super.contentOffset }
+    set { super.contentOffset = newValue }
+  }
+  var animating = false
+  override var animatingOffset: Bool { animating || super.animatingOffset }
+  var coasting = false
+  override var isDecelerating: Bool { coasting }
   var starts = 0
   var wheel: UIPanGestureRecognizer?
 
@@ -62,6 +72,8 @@ extension SessionView {
   ) -> Bool {
     let view = views[input.target.node] as! Probe
     if event == .scrolldragstart {
+      precondition(
+        reports.pending[input.target.node]?.completed != true, "pending completion at start")
       view.starts += 1
       return view.accepts
     }
@@ -159,6 +171,7 @@ extension SessionView {
     host.scrollViewDidEndDragging(scroll, willDecelerate: false)
     precondition(host.ends.count == 2)
     indirectInput()
+    keyboardCompletion()
     print("drag releases passed")
   }
 
@@ -188,6 +201,11 @@ extension SessionView {
     host.reports.applying = false
     host.scrollViewDidScroll(scroll)
     scroll.pressesEnded([key], with: nil)
+    scroll.invalid = true
+    scroll.pressesBegan([key], with: nil)
+    scroll.invalid = false
+    host.scrollViewDidScroll(scroll)
+    scroll.pressesEnded([key], with: nil)
     precondition(scroll.starts == 0 && scroll.releases.isEmpty)
     scroll.pressesBegan([key], with: nil)
     scroll.contentOffset.y = 120
@@ -202,6 +220,8 @@ extension SessionView {
     scroll.contentOffset.y = -10
     host.scrollViewDidEndDragging(scroll, willDecelerate: true)
     scroll.contentOffset.y = 0
+    host.scrollViewDidEndDecelerating(scroll)
+    scroll.contentOffset.y = 10
     precondition(scroll.starts == 1 && scroll.releases.count == 1)
     host.scrollViewWillBeginDragging(scroll)
     precondition(scroll.starts == 1)
@@ -222,5 +242,86 @@ extension SessionView {
     scroll.contentOffset.y = 50
     scroll.pressesEnded([key], with: nil)
     precondition(scroll.starts == 3 && scroll.releases.count == 3)
+
+    // A wheel can release before the first in-range sample.
+    host.scrollViewWillBeginDragging(scroll)
+    scroll.coasting = true
+    host.scrollViewDidEndDragging(scroll, willDecelerate: true)
+    scroll.contentOffset.y = 60
+    scroll.contentOffset.y = 80
+    scroll.coasting = false
+    host.scrollViewDidEndDecelerating(scroll)
+    precondition(scroll.starts == 4 && scroll.releases.count == 4, "wheel coast")
+    precondition(scroll.releases.last == [0, 0, 0, 60, 1])
+  }
+
+  @MainActor static func keyboardCompletion() {
+    let host = SessionView()
+    let scroll = Probe(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+    scroll.tag = 1
+    host.views[1] = scroll
+    scroll.contentSize = CGSize(width: 100, height: 500)
+    scroll.delegate = host
+    let gesture = IndirectPan()
+    scroll.addGestureRecognizer(gesture)
+    let first = PagePress()
+    let second = PagePress()
+    first.gestures = [gesture]
+    second.gestures = [gesture]
+
+    scroll.scrollRectToVisible(CGRect(x: 0, y: 130, width: 100, height: 20), animated: false)
+    precondition(host.reports.pending[1]?.completed == true)
+    scroll.pressesBegan([first], with: nil)
+    scroll.contentOffset.y = 80
+    precondition(host.ends == [50] && scroll.starts == 1, "flush the reveal before the key")
+    host.flushReports()
+    precondition(host.ends == [50], "settled before key release")
+    scroll.pressesEnded([first], with: nil)
+    // The last steps of a keyboard animation can be a single display pixel.
+    func nextSample() {
+      let pending = host.reports.settleWork[1]!
+      let limit = Date(timeIntervalSinceNow: 5)
+      while host.reports.settleWork[1] === pending && Date() < limit {
+        RunLoop.main.run(mode: .default, before: limit)
+      }
+    }
+    scroll.contentOffset.y = 80.5
+    nextSample()
+    precondition(host.ends == [50], "settled during key motion")
+    scroll.contentOffset.y = 90
+    nextSample()
+    nextSample()
+    precondition(host.ends == [50, 90] && scroll.releases == [[0, 0, 0, 80, 0]])
+
+    // Focus moved away without sending the press back to the view.
+    scroll.pressesBegan([first], with: nil)
+    gesture.phase = .possible
+    scroll.contentOffset.y = 100
+    precondition(scroll.starts == 1, "stale recognizer")
+    gesture.phase = .began
+    scroll.pressesBegan([first], with: nil)
+    scroll.contentOffset.y = 110
+    gesture.phase = .changed
+    scroll.pressesBegan([second], with: nil)
+    scroll.pressesEnded([first], with: nil)
+    scroll.contentOffset.y = 120
+    scroll.pressesCancelled([second], with: nil)
+    precondition(scroll.starts == 3 && scroll.releases.count == 3, "replacement key")
+    precondition(scroll.releases.suffix(2) == [[0, 0, 0, 110, 0], [0, 0, 0, 120, 0]])
+
+    gesture.phase = .began
+    scroll.pressesBegan([first], with: nil)
+    scroll.animating = true
+    scroll.requestedAnimation = true
+    scroll.contentOffset.y = 130
+    precondition(scroll.starts == 3, "the app's animation is still running")
+    scroll.pressesEnded([first], with: nil)
+    precondition(host.followTarget(scroll) { CGPoint(x: 0, y: 360) })
+    scroll.pressesBegan([first], with: nil)
+    scroll.setContentOffset(CGPoint(x: 0, y: 140), animated: false)
+    precondition(!scroll.revealing && scroll.starts == 4, "keyboard took over a smooth reveal")
+    scroll.pressesCancelled([first], with: nil)
+    precondition(scroll.releases.count == 4)
+    host.reports.cancel()
   }
 }

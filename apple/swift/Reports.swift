@@ -20,6 +20,7 @@ class CompletionScroll: ReportingScroll {
     super.scrollRectToVisible(rect, animated: animated)
     phaseChanged(self)
   }
+  var animatingRequest: Bool { requestedAnimation && animatingOffset }
   var animatingOffset: Bool {
     if #available(iOS 17.4, *) { return isScrollAnimating }
     return requestedAnimation
@@ -211,7 +212,8 @@ extension SessionView: UIScrollViewDelegate {
     guard
       indirectScrollMoved(
         self, id, scroll,
-        animating: endRevealActive(scroll) || (scroll as? CompletionScroll)?.animatingOffset == true
+        animating: endRevealActive(scroll)
+          || (scroll as? CompletionScroll)?.animatingRequest == true
       )
     else { return }
     phaseChanged(scroll)
@@ -256,12 +258,13 @@ extension SessionView: UIScrollViewDelegate {
     let cancelled = scroll.panGestureRecognizer.state == .cancelled
     if cancelled { reports.moved.removeValue(forKey: id) }
     phaseChanged(scroll)
-    resetDragInput(scroll)
+    endWheelPan(scroll, coasting: decelerate && !cancelled)
     scrollDragEndHook(self, scroll, id, cancelled, decelerate)
     if !decelerate { endScroll(scroll, id) }
   }
   func scrollViewDidEndDecelerating(_ scroll: UIScrollView) {
     guard !scroll.isDragging else { return }
+    endWheelPan(scroll, coasting: false)
     endScroll(scroll, UInt32(clamping: scroll.tag))
   }
   private func endScroll(_ scroll: UIScrollView, _ id: UInt32) {
@@ -285,14 +288,15 @@ extension SessionView: UIScrollViewDelegate {
   func enqueueAutoScroll(_ scroll: UIScrollView, interactive: Bool) {
     enqueueScroll(scroll, allowQuiet: interactive, interactive: interactive, ending: !interactive)
   }
-  private func scheduleProgrammaticSettle(_ id: UInt32, _ scroll: UIScrollView) {
+  func scheduleProgrammaticSettle(_ id: UInt32, _ scroll: UIScrollView) {
     // Resetting a timer on every tick at 120 Hz costs about 2.7% of the main thread.
     guard reports.settleWork[id] == nil else { return }
     let target = mainAxis(scroll).offset
     let item = DispatchWorkItem { [weak self, weak scroll] in
       guard let self, let scroll else { return }
       self.reports.settleWork.removeValue(forKey: id)
-      if abs(mainAxis(scroll).offset - target) > 0.5 {
+      let tolerance = keyScrollActive(scroll, ending: false) ? 0.0 : 0.5
+      if abs(mainAxis(scroll).offset - target) > tolerance {
         return self.scheduleProgrammaticSettle(id, scroll)
       }
       self.flushSkipped(scroll)
@@ -305,8 +309,9 @@ extension SessionView: UIScrollViewDelegate {
     written: Bool = false
   ) {
     let id = UInt32(clamping: scroll.tag)
+    let keyMotion = keyScrollActive(scroll, ending: ending || written)
     let active =
-      interactive
+      interactive || keyMotion
       || (!ending && !written
         && (endRevealActive(scroll) || (scroll as? CompletionScroll)?.animatingOffset == true))
     // Flush the prior jump before a new gesture. The flush can replace the snapshot.
@@ -395,7 +400,7 @@ extension SessionView: UIScrollViewDelegate {
       fast && !listGestureHook(self, id, node.generation) ? delta * 1.15 : 0
     let clampedLead = max(-port * 0.85, min(port * 0.85, rawLead))
     let reportOffset = predict ? max(0, min(axis.maximum, offset + clampedLead)) : axis.offset
-    reports.settleWork.removeValue(forKey: id)?.cancel()
+    if !keyMotion { reports.settleWork.removeValue(forKey: id)?.cancel() }
     reports.skipped.remove(id)
     if active || (predict && abs(clampedLead) > 0.5) {
       reports.settle.insert(id)
@@ -518,6 +523,8 @@ private func setScrollDrag(_: some UIView, _: UInt32, _: UInt32?) {}
 private func tracksScrollDrag(_: some UIScrollView) -> Bool { false }
 private func markScrollDragMoved(_: some UIScrollView) {}
 private func resetDragInput(_: some UIScrollView) {}
+private func endWheelPan(_: some UIScrollView, coasting: Bool) {}
+private func keyScrollActive(_: some UIScrollView, ending: Bool) -> Bool { false }
 @inline(__always) private func indirectScrollMoved(
   _: some UIView, _: UInt32, _: UIScrollView, animating: @autoclosure () -> Bool
 ) -> Bool { true }
