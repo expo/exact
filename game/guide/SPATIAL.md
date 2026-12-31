@@ -895,7 +895,7 @@ let made = make("{}", kept, now)?;
 let models = worker.expect("a made world ran its preparation")?;
 ```
 
-Give the worker `models` once the mount is ready. For a converted Fox file, call `let shown = models.read_model("stage", file, 96 << 20)?;` on the worker. This allows a file of up to 96 MiB. Dropping the world stops the stream before the next read. Set a timeout on the source so a read already in progress can finish.
+Give the worker `models` once the mount is ready. The preview game reserves a rigid model. For a skinned model like Fox, use `animated_models` as above and return the animation state from the reservation. To load the converted file, call `let shown = models.read_model("stage", file, 96 << 20)?;` on the worker. This allows a file of up to 96 MiB. Dropping the world stops the stream before the next read. Set a timeout on the source so a read already in progress can finish.
 
 The [Android adapter check](../android/tests/models.rs) encodes frames without opening a display. Run it from the repository root.
 
