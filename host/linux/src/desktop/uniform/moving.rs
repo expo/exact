@@ -62,7 +62,7 @@ impl Painter {
         let drawn = |c: &&Control| draws(c) && !layers.contains(&c.target.node);
         let moving = controls.iter().filter(drawn).filter(moves);
         let mut moving: HashSet<u32> = moving.map(|c| c.target.node).collect();
-        let views = controls.iter().filter(|c| views::shows(c));
+        let views = controls.iter().filter(|c| views::shows(c) || !draws(c));
         let views: Vec<_> = views.map(|c| c.target.node).collect();
         if moving.is_empty() && views.is_empty() {
             return vec![];

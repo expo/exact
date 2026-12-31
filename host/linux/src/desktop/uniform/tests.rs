@@ -1,7 +1,8 @@
 //! What a window of the desktop shows, against its widgets.
 use super::{
     super::{
-        layers::tests::{in_app, in_window, Hand},
+        api,
+        layers::tests::{alone, in_app, in_window, Hand},
         native, start, LaunchUrl,
     },
     Words,
@@ -658,6 +659,79 @@ fn a_dialog_gives_its_first_focus_to_a_link() {
         }
         let focus = gtk4::prelude::GtkWindowExt::focus(&window).unwrap();
         assert!(focus.parent().is_some_and(|w| w.is::<Words>()), "{focus:?}");
+        std::process::exit(0);
+    });
+}
+
+/// How many pixels in the box of a widget are darker than half.
+fn dark(window: &Window, widget: &Widget) -> usize {
+    let bounds = widget.compute_bounds(window).unwrap();
+    let Some((pixels, row)) = pixels(window) else {
+        return 0;
+    };
+    let [left, top] = [bounds.x(), bounds.y()].map(|side| side.max(0.) as usize);
+    let rows = top..top + bounds.height() as usize;
+    let inside = |y| pixels[(y * row + left) * 4..][..bounds.width() as usize * 4].chunks(4);
+    let dark = |pixel: &&[u8]| pixel[..3].iter().all(|part| *part < 128);
+    rows.flat_map(inside).filter(dark).count()
+}
+
+#[test]
+#[ignore = "requires a Wayland display and a GPU with Vulkan"]
+fn what_the_page_has_after_a_field_is_over_it() {
+    let source = r##"component App:
+  view:
+    column width="100%" height=400 position="relative" background-color="#ffffff":
+      input value="" aria-label="Note" color="#000000" position="absolute" left=20 top=20 width=200 height=40
+      button aria-label="Badge" appearance="none" position="absolute" left=150 top=30 width=61 height=20 background-color="#ff00ff"
+      scroll position="absolute" left=20 top=100 width=260 height=150 background-color="#fde68a":
+        column height=60 flex-shrink=0
+        input value="" aria-label="Far" width=201 height=40 flex-shrink=0
+        column height=400 flex-shrink=0
+      column role="group" aria-label="Head" position="absolute" left=0 top=90 width=301 height=51 background-color="#0f766e":
+        input value="" aria-label="Find" width=202 height=36 margin=6
+      column opacity=0.2 position="absolute" left=320 top=20 width=160 height=60:
+        input value="" aria-label="Faded" width=160 height=40
+        button aria-label="Shade" appearance="none" position="absolute" left=40 top=10 width=62 height=20 background-color="#000000"
+      button aria-label="First" appearance="none" width=101 height=51 margin-top=260
+"##;
+    let name = "uniform::tests::what_the_page_has_after_a_field_is_over_it";
+    in_window(name, contract::compile(source).unwrap(), async {
+        let window = window().await;
+        let shade = ([62, 20], [0xcc; 3]);
+        let colours = [([61, 20], [0xff, 0, 0xff]), ([301, 51], TEAL), shade];
+        let covers = async |[wide, high]: [i32; 2], colour| {
+            // The page draws it, so its widget is there without a colour.
+            shows(&window, (wide, high), colour).await
+        };
+        for (size, colour) in colours {
+            covers(size, colour).await;
+        }
+        // It has what the person writes in it at once, and nothing of it is over the box after it.
+        let note = find(window.upcast_ref(), &|w| w.is::<gtk4::Entry>()).unwrap();
+        let before = dark(&window, &note);
+        note.downcast_ref::<gtk4::Entry>()
+            .unwrap()
+            .set_text("MMMMMMMMMMMMMMMMMMMMMMMM");
+        for _ in 0..80 {
+            if dark(&window, &note) > before + 200 {
+                break;
+            }
+            glib::timeout_future(Duration::from_millis(25)).await;
+        }
+        assert!(
+            dark(&window, &note) > before + 200,
+            "the letters are not there"
+        );
+        covers(colours[0].0, colours[0].1).await;
+        // One that scrolls under the head is behind it, and the head's own field is not.
+        let far = find(window.upcast_ref(), &|w| {
+            w.is::<gtk4::Entry>() && *w != note
+        })
+        .unwrap();
+        scroller(&far).unwrap().vadjustment().set_value(55.);
+        glib::timeout_future(Duration::from_millis(200)).await;
+        covers(colours[1].0, colours[1].1).await;
         std::process::exit(0);
     });
 }

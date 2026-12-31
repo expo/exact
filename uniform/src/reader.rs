@@ -78,6 +78,9 @@ pub struct Known<'a> {
     pub posed: &'a [u32],
     /// The nodes that another page has, over what the host draws of this one ([`Reader::read_raised`]).
     pub raised: &'a [u32],
+    /// What the host shows in views of its own over all layers, in order. Where the page has something over
+    /// one of them, [`Page::apart`] has a place for it.
+    pub over: &'a [u32],
     /// The colour of a link where the system's colours take the place of the app's.
     pub forced: Option<u32>,
     /// The videos and canvases that the host shows between what the page has before them and after
@@ -208,6 +211,10 @@ impl<P> Reader<P> {
             let is_shown = drawing.unread != Some(APART) || known.moving.contains(&drawing.node);
             is_shown && known.raised.contains(&drawing.node) == raised
         });
+        if !known.over.is_empty() {
+            let moves = top.is_some_and(|top| known.moving.contains(&top));
+            read.raise_over_all(known.over, moves);
+        }
         for node in known.framed {
             let mut views = read.display.iter_mut();
             let view = views.find(|it| it.node == *node && it.unread != Some(APART));

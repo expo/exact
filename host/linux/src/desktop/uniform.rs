@@ -27,6 +27,7 @@ use moving::{Brush, Moves, Moving, Parts};
 pub(super) use pictures::File;
 #[cfg(any(feature = "videos", feature = "surfaces"))]
 pub(super) use views::redraw;
+pub(super) use views::{paint_others, Board};
 use views::{View, Views};
 pub(super) use words::Words;
 
@@ -180,9 +181,16 @@ impl Painter {
                 node,
                 within: layer_of(scene, node, &layers),
                 at: [x, y],
+                covered: false,
             })
         });
-        let views: Vec<_> = views.collect();
+        let mut views: Vec<_> = views.collect();
+        let mut gtks: Vec<u32> = controls
+            .iter()
+            .filter(|c| !draws(c))
+            .map(|c| c.target.node)
+            .collect();
+        gtks.sort_unstable();
         let line = worker::lines::colour(palette);
         let lines = bits.and_then(|bits| Some(RowLine::of_scene(scene, [line?; 2], bits)));
         let known = uniform::Known {
@@ -195,6 +203,7 @@ impl Painter {
             colours,
             posed: &[],
             raised: &[],
+            over: &gtks,
             forced: None,
             framed: &views.iter().map(|view| view.node).collect::<Vec<_>>(),
         };
@@ -211,7 +220,21 @@ impl Painter {
                 shows,
             })
         });
-        let all = read.collect();
+        let all: Vec<_> = read.collect();
+        let places = all.iter().flat_map(|sheet| &sheet.sheet.page.apart);
+        let covered = |node: &u32| gtks.binary_search(node).is_ok();
+        let covered: HashSet<u32> = places.map(|place| place.node).filter(covered).collect();
+        let covered = controls.iter().filter(|c| covered.contains(&c.target.node));
+        views.extend(covered.filter_map(|c| {
+            let node = c.target.node;
+            let (x, y, ..) = scene.window_frame(node)?;
+            Some(View {
+                node,
+                within: layer_of(scene, node, &layers),
+                at: [x - c.rect.x as f32, y - c.rect.y as f32],
+                covered: true,
+            })
+        }));
         Sheets { all, views, eased }
     }
 }
@@ -441,7 +464,7 @@ pub(super) struct StageData {
     views: RefCell<Views>,
     /// What looks after each layout whether to draw again, while something can move or change colour.
     follows: Cell<bool>,
-    told: RefCell<Option<(gdk::FrameClock, glib::SignalHandlerId)>>,
+    told: RefCell<Option<(gdk::FrameClock, [glib::SignalHandlerId; 2])>>,
 }
 
 /// A widget that has an element's states, and what tells of them.
@@ -616,12 +639,19 @@ impl StageData {
             }
             None
         });
-        self.told.replace(Some((clock, told)));
+        // GTK tells only the widgets around one that it has changed.
+        let weak = stage.downgrade();
+        let paints = clock.connect_before_paint(move |_| {
+            let stage = weak.upgrade();
+            let stage = stage.filter(|it| it.imp().views.borrow().covered().next().is_some());
+            stage.iter().for_each(Stage::queue_draw);
+        });
+        self.told.replace(Some((clock, [told, paints])));
     }
 
     fn unfollow(&self) {
         if let Some((clock, told)) = self.told.take() {
-            clock.disconnect(told);
+            told.into_iter().for_each(|told| clock.disconnect(told));
         }
     }
 
@@ -915,7 +945,10 @@ impl Stage {
         }
         stage.played.replace(played);
         let eases = !stage.ends.borrow().is_empty();
-        stage.follows.set(tints || eases || !parts.is_empty());
+        let covers = stage.views.borrow().covered().next().is_some();
+        stage
+            .follows
+            .set(tints || eases || covers || !parts.is_empty());
         stage.follow();
         self.queue_draw();
     }
@@ -964,6 +997,7 @@ impl Stage {
         for (_, element) in stage.elements.borrow_mut().drain() {
             element.close();
         }
+        stage.views.borrow_mut().take(std::iter::empty(), |_| None);
         stage.eased.take();
         stage.ease();
         if let Ok(shared) = &mut *stage.shared.borrow().borrow_mut() {
