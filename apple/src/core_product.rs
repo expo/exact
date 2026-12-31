@@ -429,8 +429,7 @@ pub(super) fn decode<const TABLES: u128>(
     Ok(input)
 }
 
-/// Inspect the staged plan with the engine's links before starting a worker,
-/// a canvas drawer or a Mac window.
+/// Admit the staged plan with the installed engine's links before selection or launch.
 ///
 /// # Safety
 /// The two inputs are readable for their given lengths and the output can hold `capacity` bytes.
@@ -451,19 +450,16 @@ pub unsafe extern "C" fn exact_apple_check_update(
         let bytes = core::slice::from_raw_parts(bytes, len);
         let input = decode::<INSPECTION_TABLES>(bytes, false)?;
         let links = LINKS.in_column(COLUMN);
-        if cfg!(exact_check_update) {
-            return links
-                .admit_update::<SESSION_DATA, SESSION_SELECTION>(
-                    exact_core_plan::AdmissionHost::AppKit,
-                    input.plan(),
-                )
-                .map(drop);
-        }
-        let admitted = Admission::new(input, links)?;
+        let host = if cfg!(exact_check_update) {
+            exact_core_plan::AdmissionHost::AppKit
+        } else {
+            exact_core_plan::AdmissionHost::UIKit
+        };
+        let admitted = links.admit_update::<SESSION_DATA, SESSION_SELECTION>(host, input.plan())?;
         // A canvas uses the same archive for every plan. Its Swift host selects the views.
-        if count != 0 {
+        if !cfg!(exact_check_update) && count != 0 {
             let own = core::slice::from_raw_parts(kinds, count);
-            for kind in exact_core_plan::kinds(admitted.plan(), admitted.used()) {
+            for kind in exact_core_plan::kinds(input.plan(), &admitted.used) {
                 if !own
                     .split(|&b| b == b' ')
                     .any(|name| name == kind.as_bytes())

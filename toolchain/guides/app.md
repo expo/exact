@@ -161,7 +161,7 @@ before you publish an iOS update. The check covers part of the style system.
 A newly built standalone iOS app also checks the downloaded plan before
 selecting it. For example, if the installed app cannot read
 `padding-top="calc(33.333% + 8px)"`, it keeps the current release and
-reports `incompatible` in `exactDelivery().refusedReason`. Offering the
+reports `incompatible` in the `refusedReason` field of `exactDelivery()`. Offering the
 same release again fetches only the metadata. Publish the correction at
 a higher sequence. The app still checks the plan and any `app.ibc` at
 launch.
@@ -555,7 +555,22 @@ a worker build, use `files["linked-expressions.json"].sha256` from the
 verified `input.json`. Calculating the digest from the record you are
 checking would let edits to the link record pass undetected.
 
-Use the bundled bootstrap, which can differ from the source file.
+To check a standalone app before preparing an update, run this in the
+directory with `app.contract`. Point to the executable inside the archived
+app. Keep the bundled `delivery.json` beside the executable.
+
+```sh
+exact push ios --check --against "$record_sha256:App.app/App"
+```
+
+For example, build the [app with the condition and padding](#let-updates-use-new-expressions)
+with `"expressions": "any"`. The new condition and safe-area inset pass
+together. Try `padding-top="calc(33.333% + 8px)"` instead. The check names
+the element and `padding-top` when the build lacks that calculation.
+
+This command checks the compiled source plan against one build. It neither
+signs nor stages an update. Check the prepared files separately before
+publication. Use the bundled bootstrap, which can differ from the source file.
 
 ```sh
 exact push --check --ios-build "$record_sha256:App.app/App" \
@@ -566,7 +581,8 @@ exact push --check --ios-build "$record_sha256:App.app/App" \
 Run the check for each installed build. When the recorded keys match,
 `result.ios_expressions.status` reads `checked` and `result.ios_styles.status`
 reads `partial`. The check covers generated style cases and selected readers.
-Other readers, including display scope and paint options, can still prevent
+The check also applies UIKit admission. Other readers in the installed build,
+including display scope and paint options, can still prevent
 the app from opening the plan. Test the signed update on each build through
 an isolated feed before rollout.
 
@@ -588,7 +604,7 @@ Omitting the option skips the check and leaves the receipt unchanged.
 
 The check counts missing expression uses and style bindings that need
 a value or reader key absent from the record. It names each missing style
-property with its first offset. For builds with the length reader, the
+property with its first offset and the element when the plan identifies it. For builds with the length reader, the
 check covers
 [literal box lengths and fixed-point sums](#let-updates-use-new-expressions),
 including a change from `padding-top=24` to

@@ -1105,7 +1105,14 @@ component App:
         assert!(refused.iter().any(|t| t == "Successor"));
         assert_eq!(sequence(&journey.record()["a"]), Some(2));
         assert_eq!(journey.record()["q"], 1);
-        if tap == 4 {
+        if tap == 3 {
+            let log = journey.logged(&next, "refused the update");
+            eprintln!("{log}");
+            assert!(
+                log.contains("ScrollView element 0, padding-top at offset"),
+                "{log}"
+            );
+        } else {
             assert_eq!(origin.requests(), ["/metadata.json"]);
         }
     }
