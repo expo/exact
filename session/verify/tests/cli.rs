@@ -474,13 +474,13 @@ fn seeded_lost_clear_replays_each_edit_and_reports_the_missing_patch() {
     let app = Copy::of("../../apps/notes", "lost-clear");
     let tests = authored_tests(&app.0);
     let good = run(&app.0, &["verify"]);
-    // Six of the facts that `verify` checks for every app hold as well.
-    let verdict = format!("incomplete (hostless): {} held, 0 false, 1 unknown", tests.len() + 6);
+    let verdict =
+        format!("verified (hostless): {} held, 0 false, 0 unknown, 1 not proven", tests.len() + 6);
     assert_eq!(good["result"]["verdict"], verdict, "{good:#}");
     assert_eq!(good["result"]["execution"], "zero-defects");
-    assert_eq!(good["result"]["coverage"], "incomplete");
-    assert_eq!(good["exit_code"], 1);
-    assert_eq!(good["findings"][0]["id"], "verify.incomplete");
+    assert_eq!(good["result"]["coverage"], "complete");
+    assert_eq!(good["exit_code"], 0);
+    assert_eq!(good["findings"], serde_json::json!([]));
 
     let bounded = run(&app.0, &["verify", "--depth", "2"]);
     for test in &tests {
@@ -707,7 +707,7 @@ fn request_failures_are_delivered_and_the_declared_failed_state_is_shown() {
     let script = failed["counterexample"]["test_contract"].as_str().unwrap();
     assert!(script.contains("fail fetch \"https://fixture.example/item\" times 1"), "{script}");
     assert!(script.contains("expect tree has \"failure\""), "{script}");
-    assert!(held["detail"].as_str().unwrap().contains("5 failure outcomes"), "{held}");
+    assert!(held["detail"].as_str().unwrap().contains("6 failure outcomes"), "{held}");
     assert_eq!(held["evidence"]["kind"], "tested", "{held}");
 }
 
@@ -728,7 +728,7 @@ fn seeded_request_without_a_presentation_check_is_refused() {
         run_seeded(&app.0, &["verify", "--depth", "0"], Some("request-skips-presentation"));
     let claim = fact(&receipt, "requests");
     let why = request_failure_refuted(claim).unwrap_err();
-    assert!(why.contains("held") && why.contains("5 failure outcomes delivered"), "{why}");
+    assert!(why.contains("held") && why.contains("6 failure outcomes delivered"), "{why}");
     println!("{why}");
 }
 
@@ -1036,7 +1036,7 @@ fn seeded_an_unnamed_failure_cannot_mask_a_replayable_witness() {
     let why = failure_witness(held, shallow, deeper).unwrap_err();
     assert_eq!(deeper["verdict"], "unknown", "{why}");
     assert!(deeper["counterexample"].is_null(), "{why}");
-    assert!(deeper["detail"].as_str().unwrap().contains("10 failure outcomes delivered"), "{why}");
+    assert!(deeper["detail"].as_str().unwrap().contains("12 failure outcomes delivered"), "{why}");
     println!("{why}");
 }
 

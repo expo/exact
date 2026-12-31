@@ -287,10 +287,13 @@ while let Some(chunk) = resp.chunk().await? {
 }
 ```
 
-- **Streaming uploads:** attach `.body_channel()` (chunked transfer encoding on HTTP/1.1, streaming frames on HTTP/2) or `.body_channel_len(total)` to push chunks through `BodySender::send` and `BodySender::close` on demand. On native hosts, request and response streaming run full-duplex when the server answers while reading; on the web, browser `fetch` requires HTTP/2 or HTTP/3 and half-duplex streaming.
+- **Streaming uploads:** `let (tx, body) = http::body_channel();` returns a sender and a stream. Pass the stream to the request with `.body_stream(body)`. In a separate task started with `spawn`, push each chunk with `tx.send(chunk).await` and finish with `tx.close()`. If you know the size in bytes, use `http::body_channel_len(total)` instead.
+  - `tx.send` waits until the request is opened and the host asks for more bytes, so awaiting it before the request's own `.send()` or `.open()` never finishes.
+  - On macOS, iOS and Linux, your code can read the response while the upload is still running, if the server answers that early. On Android this holds for HTTPS and for uploads of unknown length when `HttpEngine` is available.
+  - On Windows, on the web and for other streaming uploads on Android, the upload finishes before the response arrives. On the web, a streaming upload also needs HTTP/2 or HTTP/3.
 - **Direct file uploads and downloads:** `.body_file(path)`, `.body_file_range(path, offset, len)`, and `.save_to_file(path).await?` transfer straight between disk and the network without copying bytes through your library (staging downloads to a temporary file and replacing the destination atomically on 2xx; non-2xx replies leave any existing destination file untouched). On the web, paths name files in `files::private` (OPFS).
 - **Foreground progress:** attach `.on_progress(|p| ...)` on `send()`, `open()`, or `save_to_file()` to receive `http::Progress { upload, bytes_done, bytes_total }` samples as request bytes go out and response bytes arrive.
-- **Structured errors:** `http::Error::kind()` classifies failures across every host (`Timeout`, `NoConnection`, `NameNotFound`, `Tls`, `RefusedByGrant`, `Cancelled`, `HttpStatus`, `InvalidInput`, `Protocol`, `Other`).
+- **Structured errors:** `http::Error::kind()` classifies failures across every host (`Timeout`, `NoConnection`, `NameNotFound`, `Tls`, `RefusedByGrant`, `Cancelled`, `HttpStatus`, `InvalidInput`, `Protocol`, `Other`, `Unsent`).
 - **Background transfers:** `http::background_download(url, dest).id(id).start()`, `http::background_upload(url, src).id(id).start()`, `http::background_transfers()`, `http::background_transfer(id)`, `http::cancel_background_transfer(id)`, `http::forget_background_transfer(id)`, and `http::transfer_events()` continue downloads and uploads while the app is suspended and are refused on the web:
   - **Host daemons:** Apple uses `URLSessionConfiguration.background` (`nsurlsessiond`) wired into `application(_:handleEventsForBackgroundURLSession:completionHandler:)` so finished transfers collect results and wake `onBackgroundTransfer` if exported; Android uses `JobScheduler` (`LibraryTransferService`) resuming interrupted downloads with `Range` and `If-Range`, and supporting `.user_initiated(title)` for API 34+ [user-initiated data transfer jobs](https://developer.android.com/develop/background-work/background-tasks/uidt) with a notification (chosen over `DownloadManager` because `JobScheduler` supports both downloads and uploads into app-private storage, arbitrary headers, upload replies, and per-hop grant checks); Linux and Windows persist journals and resume downloads when the app runs again.
   - **Redirects:** foreground requests and Android/desktop background transfers check `net.fetch` grants and strip cross-origin credentials on every redirect hop. Apple background `URLSession` transfers follow redirects inside `nsurlsessiond` while the app is suspended, so grant checks apply only to the initial request URL on Apple background transfers.
@@ -307,7 +310,7 @@ On the web, the browser sends the request, so your server must [allow the page's
 
 ## WebSockets
 
-Declare each WebSocket origin under `grants` in `app.json` (`"net.websocket wss://chat.example.com"`). Sockets belong to the library opening rather than to one call, carry no fixed socket-count or message-size cap on native hosts, and close automatically when the person signs out or the app reloads:
+Declare each WebSocket origin under `grants` in `app.json` (`"net.websocket wss://chat.example.com"`). Sockets belong to the library opening rather than to one call, close automatically when the person signs out or the app reloads, and have no fixed limit on their number on native hosts. An incoming message has no fixed size limit there either, except 64 MiB on Android:
 
 ```rust
 use exact_app::socket::{self, Message};
@@ -316,14 +319,13 @@ let sock = socket::connect("wss://chat.example.com/live")
     .header("X-Client", "exact")
     .protocol("chat.v1")
     .await?;
-let (tx, mut rx) = sock.split();
+let (tx, rx) = sock.split();
 tx.send_text("hello").await?;
-while let Some(msg) = rx.next().await? {
+while let Some(msg) = rx.recv().await? {
     match msg {
         Message::Text(text) => handle_text(text),
         Message::Binary(bytes) => handle_bytes(bytes),
-        Message::Ping(payload) => tx.send_pong(payload).await?,
-        Message::Pong(_) => {}
+        Message::Ping(_) | Message::Pong(_) => {}
     }
 }
 tx.close(1000, "done").await?;
@@ -337,7 +339,23 @@ tx.close(1000, "done").await?;
 
 On macOS, iOS, Android, Linux, and Windows, `app.rs` can open raw TCP and UDP clients and servers through `std::net` or an async runtime such as `tokio` in `Cargo.toml`, bridging results into turns with `exact_app::blocking`, `exact_app::channel`, `wake`, and `exact_app::life()` to close or reopen sockets across background transitions. Raw TCP and UDP sockets are refused on the web.
 
-In `app.test.contract`, test streaming HTTP replies with `answer fetch ... parts [text "...", delay 50, text "..."]` and WebSockets with `answer socket "wss://..." protocol "..." { send "...", expect "...", close 4001 "..." }`.
+In `app.test.contract`, `answer fetch` can give a reply in `parts`, and `answer socket` plays the server of a WebSocket. Each `at` is a time in milliseconds, counted from the start of the reply or from the opening of the socket. In this test, `load` and `connect` are buttons that call `app.rs`, and `reply` is a text that shows the whole streamed reply:
+
+```contract-test
+answer fetch "https://api.example.com/stream" with 200 parts [at 0 "one-", at 50 "two"]
+answer socket "wss://chat.example.com/live" with [at 0 "hi"] close 1000 at 500
+
+test "The app reads the stream and says hello":
+  tap "load"
+  clock +50
+  expect text "reply" == "one-two"
+  tap "connect"
+  expect sent "wss://chat.example.com/live" == "hello"
+```
+
+`clock +50` delivers the part that is due at 50. If a separate call reads that part, put the `clock` step before the `tap` that starts the call. `expect sent` checks the last message that the app sent to an address with this prefix.
+
+See [Answer a request from compiled app code](testing.md#answer-a-request-from-compiled-app-code) for the other request steps, and [Answer a WebSocket from TypeScript](testing.md#answer-a-websocket-from-typescript) for the other forms of `answer socket` and `expect sent`.
 
 ## Timers, clock and randomness
 
@@ -487,6 +505,165 @@ background::request("sync", &RequestSpec::default()).await?;
 - **Checks:** `exact check` refuses missing `"background.sync"` grants and missing `background_tasks` declarations on iOS and Android before a build starts.
 - **Tests:** `exact test` opens a fresh headless library instance and invokes the declared source whenever `clock +N` crosses a scheduled task's due time.
 
+## Call device packages
+
+Every operation and event stream of a shipped device package in `modules/packages` — including operations declared with `activation: true` such as clipboard reads, pickers, biometric prompts, and passkeys — is callable concurrently from `app.rs` through the generated `exact_packages` crate. Declare the packages and any required grants in `app.json`; Exact generates bindings only for packages the app uses (zero code for unused packages).
+
+```json app.json
+{
+  "packages": ["@exact/device", "@exact/location"],
+  "grants": ["location.when-in-use"]
+}
+```
+
+```rust
+use exact_app::{join, Error};
+
+let (info, net) = join!(
+    exact_packages::device::get_info(),
+    exact_packages::device::get_network(),
+);
+let info = info?;
+let net = net?;
+
+let mut changes = exact_packages::device::network_changes();
+if let Some(next) = changes.next().await {
+    let state = next?;
+    let _ = state.connection;
+}
+// Dropping `changes` unsubscribes on the host.
+```
+
+- **One host implementation:** Calls run through the same host providers, permission prompts, grants, and platform refusals as `app.ts`, without linking the JavaScript engine.
+- **Activation operations:** On native hosts (iOS, macOS, Android, Linux, Windows), none of the shipped packages have an OS-imposed press requirement, so every operation runs whenever compiled code calls it (sheets and pickers still require a foreground window or Activity). On the web, the browser enforces transient user activation (`navigator.userActivation.isActive`), so `activation: true` operations run inside a press-started action and fail with `USER_ACTIVATION_REQUIRED` otherwise.
+- **Tests:** `exact test` and `exact test web` answer package calls and event streams with the same test doubles as `app.ts`.
+
+## Use the platform's own handles
+
+For system APIs that no Exact package wraps, `exact_app::platform::main_thread(|platform| ..).await?` runs a closure on the host's real main UI thread and lends borrowed native handles for the duration of that closure. Dropping the returned future before the closure starts cancels it before it runs. In headless or viewless native runs where no window or Activity exists, the closure still runs on the main thread with `None` for window handles, or fails with `E_UNAVAILABLE` if the host has no main-thread dispatcher; a closure never falls back to the library's turn thread in any release build.
+
+| Host | Borrowed handles on `Platform<'_>` |
+| --- | --- |
+| iOS | `ios_window_scene()` (`UIWindowScene`), `ios_window()` (`UIWindow`), `ios_view_controller()` (`UIViewController`) |
+| macOS | `macos_window()` (`NSWindow`) |
+| Android | `android_application()` (`Application`), `android_activity()` (current `Activity?`), `java_vm()` (`JavaVM`), `class_loader()` (`ClassLoader`) |
+| Windows | `windows_hwnd()` (`HWND`) |
+| Linux | `linux_gtk_window()` (`GtkWindow`) |
+| Web | Refused at runtime with `E_UNSUPPORTED` (browsers have no native UI handles) |
+
+Because `Platform<'_>` carries an invariant closure lifetime, the compiler rejects any attempt to move a handle out of the closure where a screen or Activity could be destroyed. Pair it with `objc2`, `jni`, or `windows` in a sibling `Cargo.toml`, and declare any extra system frameworks, permissions, `Info.plist` keys, or Android manifest entries in `app.json`:
+
+```json app.json
+{
+  "apple": {
+    "permissions": {
+      "NSPhotoLibraryAddUsageDescription": "Save shared items."
+    }
+  },
+  "android": {
+    "permissions": ["android.permission.VIBRATE"]
+  },
+  "host": {
+    "ios": {
+      "frameworks": ["UIKit", "CoreMotion"],
+      "infoPlist": { "MyFeatureFlag": "enabled" }
+    },
+    "android": {
+      "metadata": { "com.example.feature": "enabled" }
+    }
+  }
+}
+```
+
+```rust
+use exact_app::{platform, Error};
+
+let battery: f32 = platform::main_thread(|p| {
+    #[cfg(target_os = "ios")]
+    {
+        use objc2::MainThreadMarker;
+        use objc2_ui_kit::UIDevice;
+        let mtm = unsafe { MainThreadMarker::new_unchecked() };
+        let dev = UIDevice::currentDevice(mtm);
+        dev.setBatteryMonitoringEnabled(true);
+        let _vc = p.ios_view_controller();
+        dev.batteryLevel()
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = p.kind();
+        -1.0
+    }
+})
+.await?;
+```
+
+## Stream values to a screen
+
+A Contract resource can be answered as a live stream from any thread by adding a trailing `Stream<T>` (latest-value) or `EveryStream<T>` (lossless, backpressured) parameter to its `async fn`:
+
+```rust
+use exact_app::{Bytes, Error, EveryStream, Stream, Table, TableBuilder};
+use exact_types::{Price, Row};
+
+impl App {
+    async fn prices(&self, out: Stream<Price>) -> Result<(), Error> {
+        let tx = out.clone();
+        std::thread::spawn(move || {
+            let _ = tx.push(Price { amount: 42.5, currency: "USD".into() });
+            tx.close();
+        });
+        Ok(())
+    }
+
+    async fn ticks(&self, out: EveryStream<f64>) -> Result<(), Error> {
+        for i in 1..=10 {
+            out.send(i as f64).await?;
+        }
+        out.close();
+        Ok(())
+    }
+
+    async fn rows(&self, out: Stream<Table<Row>>) -> Result<(), Error> {
+        let mut b = TableBuilder::<Row>::new();
+        b.push(&Row { id: 1.0, label: "live".into() });
+        out.send(b.finish()).await?;
+        out.close();
+        Ok(())
+    }
+
+    async fn raw(&self, out: Stream<Bytes>) -> Result<(), Error> {
+        out.send(Bytes::from(&b"opaque payload"[..])).await?;
+        out.close();
+        Ok(())
+    }
+}
+```
+
+- **`Stream<T>` (`latest-value`):** Never holds the producer back. `out.push(value)` overwrites any undelivered sample in place from any thread. While the window is visible, each host paces commits to its own display frame source (`CADisplayLink` on iOS and macOS, `Choreographer` on Android, GTK's frame clock on Linux, DWM's frame interval on Windows, `requestAnimationFrame` on the web), committing at most once per display frame. When the app or window is hidden or windowless, hosts flush on a coalesced fallback (50 ms native, 100 ms web) so the newest value still arrives without queuing up.
+- **`EveryStream<T>` (`every-value`):** Delivers every sample in order immediately, holding the producer back when the bounded credit window fills until the screen drains it. Call `send(..).await` on the library's turn thread (`send_blocking` is for background threads and returns an error if called on the turn thread).
+- **Large payloads:** `Stream<Table<Row>>` crosses to Exact by borrowed handle without copying on native hosts (and copies once out of WebAssembly linear memory on the web). `Stream<Bytes>` crosses from the library to the engine by borrowed handle on native hosts and always encodes as standard base64 text into a `string` Contract resource (checked at build time; the form never depends on whether the bytes happen to be valid UTF-8).
+- **The end:** Dropping or closing the stream ends it, and the screen keeps the last value. A stream that ends without a value fails its resource.
+- **Tests:** A stream may stay open. `exact test` goes on once the stream has shown a value and then sent nothing for 100 ms, or has sent nothing for two seconds after it opened. A value that follows a timer or a reply arrives with it.
+
+## Wake your own resources
+
+Call `exact_app::refresh("sourceName")` to re-run one resource owned by this library, `exact_app::refresh_all()` to re-run every resource it owns, or clone `exact_app::refresher()` (`Send + Sync`) to trigger a refresh from a background thread on every host and the web:
+
+```rust
+use exact_app::{refresh, refresh_all, refresher};
+
+refresh("prices");
+refresh_all();
+
+let handle = refresher();
+std::thread::spawn(move || {
+    handle.refresh("prices");
+});
+```
+
+Requests naming a source owned by another library or by `app.ts` are ignored.
+
 ## Report a failure
 
 Return `Err(Error::code("E_EMPTY", "A name is required"))`. Contract reads both parts with `failure(..)`, as in the examples above. `?` turns an error of a request or of JSON into an `Error`.
@@ -621,7 +798,7 @@ Everywhere else, `app.rs` runs on the person's own device, also when its answers
 - **Signed updates:** Use `delivery.json` (and `host.linux.updates` on Linux) beside `app.rs`. Updates replace Contract screens and `app.ts` over the air while keeping the installed compiled library. An installed app refuses an update when the compiled source text, exported types, grants or dependencies differ from those it was built with. A changed comment is enough, so publish updates for an installed version from the commit that version was built from.
 - **Background tasks and live activities:** Declare `background_tasks` and live activity `press` handlers answered directly by `app.rs` on iOS without linking a JavaScript engine. Compiled handlers run through the single windowless runner with arguments, reply bytes, the active plan (including delivered updates when `delivery.json` is present), all app services the app uses (timers, secrets, files, and `net.fetch` HTTP), iOS's task budget, and cancellation when `expirationHandler` runs or authorization is lost.
 - **Modules:** Combine `app.rs` with native `modules/`, `rust.module.package` query crates, web `modules: ["app-sources"]`, and `host.macos.store` (`store.rs`). Each source belongs to one owner.
-- **Data actors:** Use `dataActor` in `app.ts` beside `app.rs` (including direct `exact:app` and `exact:table` calls) on macOS, iOS, the web, and `exact test`.
+- **Data actors:** Use `dataActor` in `app.ts` beside `app.rs` (including direct `exact:app` and `exact:table` calls) on macOS, iOS, Linux, the web, and `exact test`.
 - **Build-time web pages:** Mix `render=build` routes backed by pure `app.rs` sources with `render=client` routes backed by impure `app.rs` sources in the same web app.
 
 ### Publishing to app stores
@@ -633,5 +810,5 @@ Everywhere else, `app.rs` runs on the person's own device, also when its answers
 ### Platform and packaging limits
 
 - Prebuilt host packs (`--host-pack`) on Apple hosts and Windows cannot link compiled app code; omit `--host-pack` to build from source.
-- Features a host does not offer at all remain unavailable on that host (for example, collections on static web and Windows, `dataActor` on Windows, and on Android and Linux beside compiled code, and 2D `export_draw!` canvases on macOS).
+- Features a host does not offer at all remain unavailable on that host (for example, collections on static web and Windows, `dataActor` on Windows, and on Android beside compiled code, and 2D `export_draw!` canvases on macOS).
 - `exact dev` cannot run an app on a physical iPhone (use the Simulator, or build for the phone). `exact dev android` runs from an installed Exact toolchain without a source checkout.

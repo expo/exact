@@ -2,6 +2,8 @@
 //! (`LibrarySocketsFactory` / `LibrarySocketsPool`, LLP 1279 step 5b, P9, P12).
 
 use super::raw::{exception_pending, read_byte_array, throw_refusal};
+#[cfg(feature = "data-actor")]
+use super::window::JniCallback;
 use super::{
     clear_exception, delete_global_ref, delete_local_ref, env_fn, new_global_ref, new_jstring,
     JByteArray, JClass, JInt, JLong, JMethodId, JNIEnv, JObject, JValue, JavaVM, ScopedEnv,
@@ -496,20 +498,18 @@ impl Drop for JniSocketsClient {
     }
 }
 
-/// The factory of an opened library or of `dataActor`. Throws when `factory` is not one.
-unsafe fn socket_factory(env: JNIEnv, factory: JObject) -> Option<JniSocketsFactory> {
-    let refused = |why: &str| {
-        throw_refusal(env, why);
-        None
-    };
+#[cfg(exact_app_library)]
+session_jni!(Java_exact_android_LibrarySocketsNative_install(
+    env, session: &mut Session, factory: JObject,
+) -> (), fallback(()) {
     if factory.is_null() {
-        return refused("provide an Android LibrarySocketsFactory");
+        return throw_refusal(env, "provide an Android LibrarySocketsFactory");
     }
     let mut vm: JavaVM = ptr::null();
     let get_vm: extern "C" fn(JNIEnv, *mut JavaVM) -> JInt =
         std::mem::transmute(env_fn(env, FN_GET_JAVA_VM));
     if get_vm(env, &mut vm) != JNI_OK || vm.is_null() {
-        return refused("could not read JavaVM for LibrarySocketsFactory");
+        return throw_refusal(env, "could not read JavaVM for LibrarySocketsFactory");
     }
     let Some(open_method) = get_method(
         env,
@@ -517,7 +517,7 @@ unsafe fn socket_factory(env: JNIEnv, factory: JObject) -> Option<JniSocketsFact
         b"open\0",
         b"(J)Lexact/android/LibrarySocketsPool;\0",
     ) else {
-        return refused("LibrarySocketsFactory is missing open(long)");
+        return throw_refusal(env, "LibrarySocketsFactory is missing open(long)");
     };
     let factory_ref = new_global_ref(env, factory);
     if factory_ref.is_null() || exception_pending(env) {
@@ -527,34 +527,37 @@ unsafe fn socket_factory(env: JNIEnv, factory: JObject) -> Option<JniSocketsFact
         if !factory_ref.is_null() {
             delete_global_ref(env, factory_ref);
         }
-        return refused("could not retain LibrarySocketsFactory");
+        return throw_refusal(env, "could not retain LibrarySocketsFactory");
     }
-    Some(JniSocketsFactory {
+    let factory = Arc::new(JniSocketsFactory {
         vm,
         factory_ref,
         open_method,
-    })
-}
-
-#[cfg(exact_app_library)]
-session_jni!(Java_exact_android_LibrarySocketsNative_install(
-    env, session: &mut Session, factory: JObject,
-) -> (), fallback(()) {
-    let Some(factory) = socket_factory(env, factory) else {
-        return;
-    };
+    });
     session.install_library_sockets(Arc::new(move || {
         factory.open_client(#[cfg(feature = "data-actor")] None)
     }));
 });
 
-/// Opens a client whose pool asks [`WsPoolState::route`] for the addresses that it may dial.
+/// Opens a client whose pool asks [`WsPoolState::route`] for the addresses that it may dial. Throws
+/// when `factory` is not a `LibrarySocketsFactory`.
 #[cfg(feature = "data-actor")]
 pub(super) unsafe fn routed_sockets(
     env: JNIEnv,
     factory: JObject,
 ) -> Option<impl Fn(ActorRoute) -> Result<Arc<dyn AsyncWebSocketClient>, String> + Send + Sync> {
-    let factory = socket_factory(env, factory)?;
+    let open = b"(J)Lexact/android/LibrarySocketsPool;\0";
+    let Some(held) = JniCallback::new(env, factory, b"open\0", open) else {
+        throw_refusal(env, "provide an Android LibrarySocketsFactory");
+        return None;
+    };
+    // The factory drops the global reference.
+    let held = std::mem::ManuallyDrop::new(held);
+    let factory = JniSocketsFactory {
+        vm: held.vm,
+        factory_ref: held.global_ref,
+        open_method: held.method,
+    };
     Some(move |route| factory.open_client(Some(route)))
 }
 

@@ -522,11 +522,13 @@ pub(super) fn select_opt_in_hosts(
         reader: own.config.reader.then(|| Reader::select(plan)).flatten(),
         playback: own.config.playback,
         apple_backdrop: own.config.apple_backdrop,
+        backdrop_colour: own.config.backdrop_colour,
         popover_side: own.config.popover_side,
         popover_anchor: own.config.popover_anchor,
         popover_rect: own.config.popover_rect,
         popover_range: reloadable || exact_core_plan::native_tables::popover_range(plan),
         box_transforms: own.config.box_transforms,
+        box_tilts: own.config.box_transforms && (reloadable || link::plan_uses_box_tilts(plan)),
         list_transitions: own.config.list_transitions,
         background_layers: own.config.background_layers,
         pane_choice: own.config.pane_choice,
@@ -624,7 +626,8 @@ pub(super) fn select_opt_in_hosts(
         hooks.file_picker && !hooks.file_folders,
         "scene/FileFoldersStub",
     );
-    hooks.file_photos = hooks.file_picker && (reloadable || exact_core_plan::photo_inputs(plan));
+    hooks.file_photos =
+        hooks.file_picker && (reloadable || exact_core_plan::photo_inputs(plan, true));
     sources.swift(hooks.file_photos, "scene/FilePhotos");
     hooks.file_error = file_listener(exact_plan::EventKind::Error);
     sources.swift(hooks.file_picker || hooks.file_drops, "scene/PickedFiles");
@@ -642,6 +645,8 @@ pub(super) fn select_opt_in_hosts(
         "glass/ButtonConfiguration",
     );
     sources.swift(hooks.material, "glass/GlassHost");
+    let unions = reloadable || exact_core_plan::glass_unions(plan);
+    sources.swift(unions, "glass/GlassUnions");
     let progressive = dynamic_core || link::plan_uses_progressive_blur(plan);
     hooks.progressive_blur = host(progressive, "progressive-blur")?;
     sources.swift(hooks.progressive_blur, "glass/ProgressiveBlur");
@@ -822,6 +827,7 @@ pub(super) fn presenter_bridge(
     hooks.link_dialog_fields(&mut bridge, sources);
     if hooks.box_transforms {
         bridge += "#define EXACT_BOX_TRANSFORMS 1\n";
+        sources.swift(hooks.box_tilts, "tilt/BoxTilt");
         if hooks.list_transitions {
             bridge += "#define EXACT_LIST_TRANSITIONS 1\n";
         }
@@ -1103,6 +1109,9 @@ pub(super) fn compile_and_link(
         if hooks.ibex_carrier {
             bridge.push_str(native_views::calls::WORKER);
             sources.push(root().join("apple/native-views/ModuleCarrier.swift"));
+        } else if ctx.own.config.app_services.packages {
+            bridge.push_str("bool exact_mac_calls_transfer(void *, void *);\n");
+            sources.push(root().join("apple/native-views/ModuleCarrier.swift"));
         }
     }
     if ctx.resident.is_some_and(|recipe| recipe.kind.calls()) {
@@ -1337,10 +1346,9 @@ pub(super) fn compile_and_link(
         let geometry =
             ctx.app == "scene-admission" || (ctx.canvas_product.is_some() && development);
         sources.swift(geometry, "tool/tests/scene_admission/ScrollGeometry");
-        sources.swift(
-            hooks.scene_admission_acceptance,
-            "tool/tests/scene_admission/Read",
-        );
+        if hooks.scene_admission_acceptance {
+            sources.group("tool/tests/scene_admission", &["Read", "GlassUnion"]);
+        }
         sources.swift(
             hooks.dialog_access_fixture,
             "tool/tests/dialog_access/Witness",

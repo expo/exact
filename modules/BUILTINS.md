@@ -20,7 +20,7 @@ nothing.
 | [`exactFrames`](#count-late-screen-updates) | 0 | Yes (0 before iOS 18) | Yes (0 before Android 12) | 0 | 0 (not in a game) | 0 |
 | `canOpenURL` | No | Standalone only | No | Standalone only | No | No |
 | `openURL` | Yes | Yes | Standalone only | Yes | [Not with every window](../docs/site/pages/platforms/linux.md#show-a-page-in-an-iframe) | Yes |
-| `share` | Yes | Yes | Standalone only | Yes | No | No |
+| `share` | Yes | Yes | Standalone only | Yes | No | Yes |
 | [`showFile`](#show-a-file) | With an app module | Standalone UIKit | Standalone only | Standalone only | No | From a press |
 | `copyText` | Yes | Not with a canvas drawn in Rust | Yes | Not with a `collection` | [Not with every window](#copy-text) | Yes |
 | [`copyImage`](#copy-a-picture) | No | Not with a `collection` or a canvas drawn in Rust | No | Not with a `collection` | No | No |
@@ -292,8 +292,8 @@ component App:
 | `platform` | `string` | All | |
 | `visibilityState` | `string` | Web, iOS, Android, macOS, Windows, Linux (with [an icon in the panel](../docs/site/pages/platforms/linux.md#put-an-icon-in-the-panel)) | `"visible"` |
 | `hasFocus` | `bool` | Web, iOS, Android, macOS, Linux, Windows | `true` |
-| `canShare` | `bool` | Web | `true` on iOS, on macOS and in an Android app that calls `share`. `false` elsewhere |
-| `canShareFiles` | `bool` | iOS, Android, macOS, Web | `false` |
+| `canShare` | `bool` | Web | `true` on iOS, on macOS and in an Android or Windows app that calls `share`. `false` elsewhere |
+| `canShareFiles` | `bool` | iOS, Android, macOS, Windows, Web | `false` |
 | `canSharePictures` | `bool` | None | `true` on iOS, on macOS and in an Android app that links picture sharing. `false` elsewhere |
 | [`pictureInPictureEnabled`](../web/INTERACTIONS.md#float-a-video) | `bool` | Web | `true` in an iOS, macOS or Android app that can float a video, `false` elsewhere |
 | [`screenCaptured`](#keep-a-screen-out-of-screenshots) | `bool` | iOS 17 and later, in a standalone app | `false`. An iOS app that is not standalone refuses it |
@@ -704,7 +704,7 @@ component App:
 In this example both elements must be on screen. On iOS and macOS, a column can be the
 picture or the preview even without a background. The report includes its
 12 points of transparent padding. The Share button sits outside the report,
-so it stays out of the picture. The web and Android refuse `preview=` in
+so it stays out of the picture. The web, Android and Windows refuse `preview=` in
 a call that can run there.
 
 In a standalone iOS or macOS app without a collection, either ID can name a
@@ -720,7 +720,7 @@ on Android, including inside `if page.canSharePictures`. An app that shares
 only text or links has `canShare` set to true and `canSharePictures` set
 to false.
 
-The web accepts a picture only in a branch that cannot run there, such as
+The web and Windows accept a picture only in a branch that cannot run there, such as
 `if page.canSharePictures`, or a comparison of `page.platform` with a literal
 name.
 
@@ -748,7 +748,7 @@ out of view, or if a text field, video, frame or native view that the canvas
 cannot draw is visible in the picture. The app sends none of the
 accompanying text either.
 
-In an **Android** app, or a standalone **iOS or macOS** app, share an export by its path. Add
+In an **Android** or **Windows** app, or a standalone **iOS or macOS** app, share an export by its path. Add
 `"grants": ["fs.read app:/data/words.csv"]` to `app.json` and finish writing
 the CSV before enabling the button. A grant for `app:/data` covers the whole
 folder.
@@ -770,12 +770,12 @@ component App:
 The receiver gets `words.csv` with the type indicated by `.csv`. Exact
 copies the file before opening the sheet, so edits and replacements leave
 the export intact. On iOS and macOS it keeps the copy until the activity or
-service finishes, fails or is cancelled. Android does not report when the other
-app has finished, so the copy stays for a day or more. A later share or
-`showFile` removes copies older than a day. List up to 20 files totalling at most 16 MiB.
-You can put `"#id"` pictures between them.
+service finishes, fails or is cancelled. Android and Windows do not report when the other
+app has finished, so the copy stays for a day or more. A later share of a file, or
+`showFile` on Android, removes copies older than a day. List up to 20 files totalling at most 16 MiB.
+Except on Windows, you can put `"#id"` pictures between them.
 
-Use regular files under `app:/data/`, `app:/cache/` or `app:/tmp/`. On iOS and macOS a Swift
+Use regular files under `app:/data/`, `app:/cache/` or `app:/tmp/`. Windows reads only `app:/data/`. On iOS and macOS a Swift
 provider can write the export as follows, passing the app's bundle identifier
 on macOS and `nil` on iOS. [`local/storage`](AUTHORING.md#keep-files-between-launches)
 keeps its files in a separate folder. Write the export to the app’s data folder.
@@ -797,25 +797,26 @@ func saveWords(_ csv: String, macBundleID: String?) throws {
 `canShareFiles` is true when the app links file sharing and has an app file
 read grant. On iOS and macOS, apps with a collection cannot share app files. `exact check` checks literal paths.
 Exact checks every file again when you share. A missing file, a link or an
-ungranted path keeps the whole sheet closed, including any text. Linux and Windows have no share sheet.
+ungranted path keeps the whole sheet closed, including any text. Linux has no share sheet.
 
 A browser can lack a share sheet. Show the button where the `canShare` field
 of `exactPage()` is true, and a `copyText` button elsewhere. When a host
 refuses a share, nothing opens and its log says why. Closing the sheet is
 not an error.
 
-On iOS, macOS and the web, declare `mutation outcome as shape string` and
+On iOS, macOS, Windows and the web, declare `mutation outcome as shape string` and
 write `send outcome = share(url=link)` in the action. Leave out `preview=`.
 On iOS and macOS the activity or service reports `"completed"` or
-`"cancelled"`. On the [web](../web/DATA.md#read-how-a-share-ended) the
+`"cancelled"`. [Windows](../docs/site/pages/platforms/windows.md#share-text-a-link-or-a-file)
+also gives `"handoff"` when the chosen app does not say how it ended. On the [web](../web/DATA.md#read-how-a-share-ended) the
 browser reports `"handoff"` or `"cancelled"`. A refusal or error sets
 `failed(outcome)`.
 
-`exact check` refuses this `send` for Android, Linux and Windows, even in
+`exact check` refuses this `send` for Android and Linux, even in
 a platform guard. Choose a file [by platform](../docs/site/pages/contract.md#use-another-file-on-one-platform).
-On Android call `share` without `send`. On Linux and Windows use `copyText`.
+On Android call `share` without `send`. On Linux use `copyText`.
 
-This example runs on the web, iOS, Android and macOS.
+This example runs on the web, iOS, Android, macOS and Windows.
 
 ```contract
 component App:
@@ -1477,10 +1478,10 @@ if the start is negative or the resulting part is empty.
   part is set by then, the video first pauses on the last frame. It goes
   on when you set a new part.
 
-In a standalone iOS or macOS app, use `-exact-video-cuts` when you know
-the cuts before playback starts. The player prepares picture and sound
-together, so it can skip a section without stopping to seek. This preview
-plays seconds 1–5 and 7–10 of a local file.
+If you know the cuts before playback starts, use `-exact-video-cuts`
+on the web, on Android or Linux, or in a standalone iOS or macOS app.
+The player prepares picture and sound together, so it can skip a section
+without stopping to seek. This preview plays seconds 1–5 and 7–10 of a local file.
 
 ```contract
 component App:
@@ -1490,15 +1491,33 @@ component App:
 
 Each pair gives a start and an exclusive end in seconds. Use increasing,
 non-overlapping parts within the file. You can bind the list to a string.
-Changing it starts a new preview. Leave out `startTime`, `endTime`, `loop`,
-`controls`, `metadata` and `-exact-video-start`.
+On iOS, macOS and Linux, changing it starts a new preview at `currentTime`
+or at the first cut if you omit `currentTime`. On Android and the web the video
+keeps its place, or goes to the next cut if that place is now in a gap.
+Leave out `startTime`, `endTime`, `loop`, `controls`, `metadata` and
+`-exact-video-start`.
+
+On Android, use a local MP4 without B-frames. Put a keyframe within
+one microsecond of each start, at 1 and 7 seconds in this example.
+The player copies the selected samples before playback, so allow cache
+space for the preview. If an edit removes everything after the playhead,
+the player stops at the new end and reports it once the seek lands.
 
 Each cut sends `ended`. A join needs no new `playing` or `seeked`.
 `timeupdate`, `playing`, `currentTime` and `fastSeek` use seconds in the
 original file. `durationchange` gives the length of that file. A seek into
 a gap lands at the next cut. A seek to or past the last end reports that
 end and shows the last frame of the cut. A list from data that the player
-cannot use sends `error`.
+cannot use sends `error`. On the web the video then keeps the last list
+that it could use for this file, or stays paused until it gets one.
+
+On the web, one `video` element plays a cut while another one gets ready
+for the next. If the next one is not ready in time, for example in a cut
+shorter than the browser needs to load it, the video seeks and the last
+frame stays until the new one comes. It also seeks where the browser lets
+only an element that a person started play with sound. Such a video cannot
+float above other apps, and `exact check` refuses the picture-in-picture
+actions and events on it.
 
 A person can [float a video](../web/INTERACTIONS.md#float-a-video) above
 other apps on the web, iOS and macOS.

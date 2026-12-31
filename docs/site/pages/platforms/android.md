@@ -53,7 +53,13 @@ exact build android
 adb install -r .exact/build/android/app.apk
 ```
 
-The APK is in `.exact/build/android/` in the app's directory. Pass `--out` to write it elsewhere. A local test key signs it, so it installs on your own phones and emulators but is not for distribution. [Sign with your own key](#sign-with-your-own-key) to give the app to others. Open the app from the launcher, or start it with `adb`, replacing `com.example.myapp` with the [package name](#app-settings) from your build.
+The APK is in `.exact/build/android/` in the app's directory. Pass `--out` to write it elsewhere. By default, Exact signs the APK with a local test key for your own phones and emulators. [Sign with your own key](#sign-with-your-own-key) to give the app to others.
+
+On macOS and Linux, new checkouts share your test key so a build from one can update an app from another without losing its data. Exact keeps `exact/android/debug.keystore` in your cache directory. It uses `$XDG_CACHE_HOME` if set and `$HOME/.cache` otherwise.
+
+A checkout that already has a key keeps it. If the cache is empty, build first from the checkout that signed the installed app. Exact will copy that key into the cache for new checkouts.
+
+Open the app from the launcher, or start it with `adb`, replacing `com.example.myapp` with the [package name](#app-settings) from your build.
 
 ```sh
 adb shell am start -n com.example.myapp/exact.android.ExactActivity
@@ -189,6 +195,16 @@ If your app posts [messaging notifications](https://developer.android.com/traini
 
 Exact writes the service, its filter and the Android Auto descriptor. Leave them out of your manifests. The service returns no binder. Your app still posts `MessagingStyle` notifications and handles their reply and mark-as-read actions. The screen shows messages received during the current drive.
 
+## Receive a share
+
+To take links and text from the share sheet of other apps, declare [`share_target`](../../../@main/contract/reference/APP-JSON.md#receiving-a-share-on-android) in `app.json`. The same declaration serves the web and iOS. To send the app what a browser sends, replace `org.example.shelf` with the app's package:
+
+```sh
+adb shell "am start -a android.intent.action.SEND -t text/plain \
+  -n org.example.shelf/exact.modules.exact_share.ShareTarget \
+  --es android.intent.extra.SUBJECT 'A page' --es android.intent.extra.TEXT 'https://example.org/'"
+```
+
 ## What Android shows
 
 Exact draws most of an Android app itself, on one canvas: boxes, text, buttons, lists, images and vector graphics. These use Android's own views and services:
@@ -250,7 +266,8 @@ A video plays on under an opaque box, so you can show the box until `playing`. A
 `exact check android` refuses these, which other platforms accept:
 
 - A `transition` that animates `opacity` on a box with a `gesture`. Put the `opacity` and its `transition` on a `view` around that box or inside it. The box itself can animate `translate`, `scale` and, where the rotation rules below allow it, `rotate`.
-- A `transition` of `visibility` that takes time or starts after a delay. This includes `transition="all 200ms"`. For `opacity`, `rotate`, `scale`, `transform` and `translate`, one unsupported property or easing in the list stops the whole list. Examples include `color`, `steps()`, `step-start`, `step-end` and `linear()`. See [Transitions](../motion.md#animate-a-change-with-transition).
+- A `transition` that gives `visibility` a duration or a delay, also through `all`, in any of these cases: the box does not set its own `visibility`, that `visibility` can be `"unset"`, the easing for `visibility` is not `linear`, `ease`, `ease-in`, `ease-out` or `ease-in-out`, or the box has an `id` and a `motion(..., then=...)` waits for that `id` or for a computed name. iOS and macOS refuse these cases too. To [hide a panel after it has closed](../motion.md#hide-a-panel-after-it-has-closed), choose between `"visible"` and `"hidden"` on the same box. For an immediate change, append `visibility 0s` to the list.
+- A `transition` list that animates `opacity`, `rotate`, `scale`, `transform`, `translate` or `visibility` and also has a property or easing that Android does not play, such as `color`, `steps()`, `step-start`, `step-end` or `linear()`. See [Transitions](../motion.md#animate-a-change-with-transition).
 - `transform-origin` on a box with a `gesture`. On other boxes, use it for `scale` alone unless the box has a [`transform` list](../motion.md#play-a-sequence-with-keyframes) at rest or in every choice of `animation`. With such a list, you can also use `translate`, `rotate` or `-exact-layout-transition`. Exact keeps `transform="skewX(10deg)"` as a list, but treats `transform="rotate(10deg)"` on its own as `rotate`.
 - A `rotate` that turns outside the display plane, or turns a text field, a control such as a `select`, or a scroller, also inside the box, or turns a `text` with styled parts such as a `strong`. On other boxes, texts, images and buttons, use a number of degrees such as `rotate=(distance * 5)` or choose between literal angles with `rotate=(picked ? "90deg" : "0deg")`.
 - `-exact-layout-transition` on a `scroll`, a box with `overflow="auto"` or `"scroll"`, a field, a video, a native view or a `button` with children. Put it on a `view` around the element. A `dialog` or a popover cannot play one either.

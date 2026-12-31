@@ -5,12 +5,13 @@ use crate::{
         HttpStreamEvent, NetWork, TransferEventWire, WsEventWire,
     },
     service_ops::{
-        decode_service_work, encode_clock_record, encode_service_reply, ClockSample,
-        FileChangeEvent, LifeEvent, ServiceReply, ServiceWork,
+        decode_service_work, encode_clock_record, encode_package_event, encode_service_reply,
+        ClockSample, FileChangeEvent, LifeEvent, PackageEvent, ServiceReply, ServiceWork,
+        StreamKind,
     },
     Reply, Request, Table, Timeout,
 };
-use exact_library_abi::{self as abi, event, work};
+use exact_library_abi::{self as abi, event, stream_kind, work};
 use exact_plan::Value;
 
 /// Value tags in the plan's value encoding.
@@ -150,6 +151,23 @@ impl Events {
         self.text(&change.path);
     }
 
+    pub fn package_event(&mut self, ev: PackageEvent, last_handle: &mut u64) {
+        let mut add_view = |table: Table| {
+            *last_handle += 1;
+            let place = self.views.len() as u64;
+            self.views.push((*last_handle, table));
+            place
+        };
+        let encoded = encode_package_event(ev, &mut add_view);
+        self.push_encoded_record(&encoded);
+    }
+
+    pub fn stream_demand(&mut self, call: u64, credits: u32) {
+        self.begin(event::STREAM_DEMAND, 2);
+        self.whole(call);
+        self.whole(u64::from(credits));
+    }
+
     pub fn service_reply(&mut self, request: u64, reply: ServiceReply, last_handle: &mut u64) {
         let mut add_view = |table: Table| {
             *last_handle += 1;
@@ -258,6 +276,15 @@ pub(crate) enum Work {
     Release(u64),
     Again,
     Reopen,
+    StreamOpen {
+        call: u64,
+        kind: StreamKind,
+    },
+    StreamEmit(u64, Vec<u8>),
+    StreamEmitView(u64, Table, bool),
+    StreamEmitHandle(u64, u64, bool),
+    StreamEnd(u64),
+    Refresh(Vec<String>),
     Service(ServiceWork),
     Net(NetWork),
 }
@@ -439,6 +466,40 @@ fn one(record: &Value, views: &[Table]) -> Option<Work> {
         (work::RELEASE, [handle]) => Work::Release(whole(handle)?),
         (work::AGAIN, []) => Work::Again,
         (work::REOPEN, []) => Work::Reopen,
+        (work::STREAM_OPEN, [call, kind, capacity]) => {
+            let kind_u8 = u8::try_from(whole(kind)?).ok()?;
+            let cap = u32::try_from(whole(capacity)?).ok()?;
+            let kind = match kind_u8 {
+                stream_kind::LATEST => StreamKind::Latest,
+                stream_kind::EVERY => {
+                    if cap == 0 {
+                        return None;
+                    }
+                    StreamKind::Every { capacity: cap }
+                }
+                _ => return None,
+            };
+            Work::StreamOpen {
+                call: whole(call)?,
+                kind,
+            }
+        }
+        (work::STREAM_EMIT, [call, value]) => Work::StreamEmit(whole(call)?, value.to_bytes()),
+        (work::STREAM_EMIT_VIEW, [call, place, Value::Bool(is_bytes)]) => {
+            let table = views.get(usize::try_from(whole(place)?).ok()?)?.clone();
+            Work::StreamEmitView(whole(call)?, table, *is_bytes)
+        }
+        (work::STREAM_EMIT_HANDLE, [call, handle, Value::Bool(is_bytes)]) => {
+            Work::StreamEmitHandle(whole(call)?, whole(handle)?, *is_bytes)
+        }
+        (work::STREAM_END, [call]) => Work::StreamEnd(whole(call)?),
+        (work::REFRESH, [Value::List(names)]) => {
+            let mut list = Vec::with_capacity(names.len());
+            for item in names {
+                list.push(text(item)?);
+            }
+            Work::Refresh(list)
+        }
         (kind, fields) => {
             if let Some(svc) = decode_service_work(kind, fields, views) {
                 Work::Service(svc)

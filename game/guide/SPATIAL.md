@@ -931,6 +931,54 @@ The [Android adapter check](../android/tests/models.rs) encodes frames without o
 cargo test --manifest-path game/Cargo.toml -p exact-game-android --test models
 ```
 
+**A Java worker with an embedded Android world.** For a custom host with one game, enable the `models` feature on `exact-game-android`. In the game's `impl Library`, set `const PLACES: Option<exact_game_android::Places> = Some(places);`. Compile [WorldModels.java](../../android/shell/models/dev/exact/shell/WorldModels.java) with the shell. Keep its class name and native methods when shrinking the app.
+
+After `onReady`, run this on a worker with the mounted `ExactWorldSurface` and the bytes from `Converted::bundle()`. Use one worker per place to keep requests in order.
+
+```java
+import dev.exact.shell.ExactWorldSurface;
+import dev.exact.shell.WorldModels;
+
+class Preview {
+    static boolean show(ExactWorldSurface surface, byte[] bundle) {
+        return WorldModels.send(surface, "stage", bundle);
+    }
+}
+```
+
+Pass `null` to clear the place. The call waits for the frame that encodes the change and returns `true` for a load or `false` for a clear. It throws `IllegalStateException` if the world closes or refuses the operation. Bound the download before reading it into memory. The bridge copies at most 96 MiB from Java. A hidden world may wait for its next visible frame. Contract buttons on Android still need a host adapter.
+
+For downloads, compile [ModelDownloads.java](../../android/shell/models/dev/exact/shell/ModelDownloads.java) alongside the bridge and give the app the Android `INTERNET` permission. Create one controller after `onReady`. A button can replace a preview with a converted bundle at a direct HTTPS URL.
+
+```java
+import dev.exact.shell.ModelDownloads;
+import java.net.URL;
+
+class PreviewButtons {
+    final ModelDownloads requests;
+
+    PreviewButtons(dev.exact.shell.ExactWorldSurface surface) {
+        requests = new ModelDownloads(surface);
+    }
+
+    void show(URL url, ModelDownloads.Reply reply) {
+        requests.send("stage", url, reply);
+    }
+
+    void clear(ModelDownloads.Reply reply) {
+        requests.send("stage", null, reply);
+    }
+}
+```
+
+Each callback receives `(shown, error)` once. Check the error first and post UI changes to the main thread. A second press cancels the previous download for that place. A change already submitted to the world can draw before its replacement. Two places can have pending requests. The worker handles them in order, allowing 30 seconds and 96 MiB per download. Serve the bundle with HTTP 200 and no redirect. Keep the controller across Home and return. Call `requests.close()` when removing the preview, before destroying its surface.
+
+With a JDK installed, check the Java calls and the preview's frame replies from the repository root.
+
+```sh
+cargo test --manifest-path game/Cargo.toml -p exact-android-shell -p exact-game-android --features models --test models
+```
+
 **A Rust app that mounts an Apple world.** Enable the `models` feature of `exact-apple-world`. In the world constructor, call `sides.install_models(&mut world, uploads)?;` before `RenderedWorld::from_hosted(world, sides, kept, at)`. This uses the Apple mount’s own wake. Once the mounted `WorldSession` is ready, give its `models()` handle to a worker. A world without places returns `None`, as does a session before it is ready or after it ends. A hidden preview waits for visibility. If the display goes silent during an upload, the mount requests another frame while a reply is pending.
 
 For example, to preview a converted Fox file on the worker, open it with `let file = std::fs::File::open("fox.model")?;` and call `let shown = models.read_model("stage", file, 96 << 20)?;`. This example allows 96 MiB for the file. The reader stops one byte past the limit and leaves the place alone if the file is too large. The renderer checks the model against its own reservation. A damaged bundle returns `E0533` through `shown.recv()`, and one that needs more room returns `E0532`.

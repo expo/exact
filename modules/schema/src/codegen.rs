@@ -1025,10 +1025,7 @@ pub fn generate_rust_provider_with_programs(
         &[]
     };
     let (id, system) = (&schema.package_id, target.as_str());
-    let sends = matches!(
-        target,
-        Target::Ios | Target::Macos | Target::Android | Target::Linux | Target::Windows
-    );
+    let sends = target != Target::Tvos;
     if let Some(value) = schema.published_values.first() {
         let remedy = match sends {
             true => ". Declare it as a `latest-value` stream",
@@ -1042,7 +1039,7 @@ pub fn generate_rust_provider_with_programs(
     let (schema, streams) = &split_streams(schema);
     if let Some(stream) = streams.first().filter(|_| !sends) {
         return Err(format!(
-            "A provider in Rust sends streams on iOS, macOS, Android, Linux and Windows alone, so {system} refuses `stream {}` of {id}",
+            "A provider in Rust sends streams on iOS, macOS, Android, Linux, Windows and the web alone, so {system} refuses `stream {}` of {id}",
             stream.name
         ));
     }
@@ -1071,18 +1068,18 @@ pub fn generate_rust_provider_with_programs(
     if !streams.is_empty() {
         out.push_str("pub use super::stream::Sender;\n");
     }
-    let desktop = matches!(target, Target::Linux | Target::Windows);
+    let images = matches!(target, Target::Linux | Target::Windows | Target::Web);
     service::operations(
         host,
         &schema.enums,
         &operations,
         streams,
         programs,
-        desktop,
+        images,
         &mut out,
     )?;
-    if desktop {
-        out.push_str("#[allow(unused_imports)] pub mod picture { pub use super::super::library::{ImageDecoder, Srgb}; }\n");
+    if images {
+        out.push_str("#[allow(unused_imports)] pub mod picture { pub use super::super::picture::{ImageDecoder, Srgb}; }\n");
     }
     // The encoding of the plan has the values of a record in the order of their names.
     out.push_str("pub(super) fn arguments(operation: &str) -> &'static [&'static str] {\nmatch operation {\n");

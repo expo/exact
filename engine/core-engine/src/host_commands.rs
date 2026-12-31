@@ -463,6 +463,19 @@ pub(crate) fn reveal<const DATA: bool, const SELECT: u32>(
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    /// A reload replaces the page before the host can resume its suspended request.
+    #[cfg(all(
+        exact_native,
+        exact_document_commands,
+        any(exact_reader_links, exact_reader_lost)
+    ))]
+    pub(super) fn reloads_page(&self, node: u32) -> bool {
+        self.window.pending_host_commands.iter().any(|command| {
+            matches!(command, Frame(id, FrameCommand::Reload)
+                if self.named(id).is_some_and(|target| target.node == node))
+        })
+    }
+
     /// Deliver reveals, focus and frame commands in action order. URLs still
     /// wait for acknowledgement and the account check.
     #[cfg(any(
@@ -527,8 +540,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
-    /// On Linux and Windows a key opens each picker that a press opens
-    /// (https://html.spec.whatwg.org/multipage/interaction.html#activation-triggering-input-event).
+    /// On Linux and Windows a key opens each picker that a press opens.
     pub(super) fn collect_after_key(&mut self, _listener: exact_core::SlotId) {
         #[cfg(any(exact_show_picker, not(exact_core_product)))]
         if self.calls_picker() {
@@ -633,7 +645,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             name if exact_core_plan::document_command(name, n) => !authored,
             // The Windows form reads these in order with its field edits from the session.
             #[cfg(any(windows, not(exact_core_product)))]
-            "focus" | "blur" if self.admitted.links().windows_forms() => false,
+            "focus" | "blur" | "hideWindow" if self.admitted.links().windows_forms() => false,
             "setScheme" | "blur" => true,
             // The test viewport moves the focus but cannot present a window or a selection.
             "focus" => n != 0 || !authored,

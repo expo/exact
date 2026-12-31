@@ -115,11 +115,13 @@ internal class PlatformLibraryHttpEngine(
     private val schedulerLock = Any()
     @Volatile private var scheduler: ScheduledExecutorService? = null
 
-    private val refs = AtomicInteger(1)
+    // The engine and the empty-write pool each retain one reference.
+    private val refs = AtomicInteger(2)
     private val closed = AtomicBoolean(false)
     private val active = ConcurrentHashMap<Long, ActiveRequest>()
     private val readBufPool = ConcurrentLinkedQueue<ByteBuffer>()
     private val readBufPoolSize = AtomicInteger(0)
+    private val emptyWrites = UrlConnectionLibraryHttpPool(poolCtx, onEvent, { releaseRef() }, idleTimeoutMs)
 
     private fun getScheduler(): ScheduledExecutorService? {
         scheduler?.let { return it }
@@ -394,6 +396,13 @@ internal class PlatformLibraryHttpEngine(
             }
         }
 
+        if (writes && ((bodyKind == LIB_HTTP_BODY_STREAM && bodyLength == 0L) || fileProvider?.getLength() == 0L)) {
+            fileProvider?.close()
+            emptyWrites.start(id, head, bodyKind, body, bodyOffset, 0L,
+                destKind, destPath, timeoutKind, timeoutMs, writes)
+            releaseRef()
+            return
+        }
         active[id] = liveEntry
         val readBuf = borrowReadBuf()
         synchronized(liveEntry.readLock) {
@@ -747,6 +756,7 @@ internal class PlatformLibraryHttpEngine(
     }
 
     override fun readNext(id: Long) {
+        emptyWrites.readNext(id)
         val entry = active[id] ?: return
         val bufToRead = synchronized(entry.readLock) {
             if (entry.cancelled.get() || entry.finished.get() || closed.get()) {
@@ -770,6 +780,7 @@ internal class PlatformLibraryHttpEngine(
     }
 
     override fun pushBody(id: Long, data: ByteBuffer, eof: Boolean) {
+        emptyWrites.pushBody(id, data, eof)
         val entry = active[id] ?: return
         val bytes = copyByteBuffer(data)
         entry.streamUpload?.push(bytes, eof)
@@ -787,6 +798,7 @@ internal class PlatformLibraryHttpEngine(
     }
 
     override fun cancel(id: Long) {
+        emptyWrites.cancel(id)
         val entry = active.remove(id) ?: return
         entry.cancelled.set(true)
         entry.cancelTimer()
@@ -796,6 +808,7 @@ internal class PlatformLibraryHttpEngine(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        emptyWrites.close()
         val entries = ArrayList<ActiveRequest>()
         for (entry in active.values) entries.add(entry)
         active.clear()

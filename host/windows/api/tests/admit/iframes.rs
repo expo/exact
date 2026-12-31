@@ -57,7 +57,7 @@ fn seeded_an_iframe_shows_a_passive_document_of_the_app() {
 #[test]
 fn seeded_an_iframe_shows_a_web_page_that_the_app_names() {
     let page = |frame: &str| {
-        let source = format!("component App:\n  state first = true\n  state note = \"\"\n  action hear(data: string):\n    note = data\n    first = false\n  action went(e: FrameNavigation):\n    note = e.url\n  action stays:\n    preventDefault()\n  view:\n    iframe {frame} width=300 height=200\n");
+        let source = format!("component App:\n  state first = true\n  state note = \"\"\n  action hear(data: string):\n    note = data\n    first = false\n  action went(e: FrameNavigation):\n    note = e.url\n  action stays:\n    preventDefault()\n  action late:\n    if first:\n      preventDefault()\n  view:\n    iframe {frame} width=300 height=200\n");
         contract::compile(&source).unwrap()
     };
     let packed = |frame: &str| {
@@ -73,6 +73,7 @@ fn seeded_an_iframe_shows_a_web_page_that_the_app_names() {
         r#""https://example.com/a?b#c" sandbox="allow-scripts" load=hear("loaded")"#,
         r#""https://example.com" sandbox="" navigate=went currententrychange=went navigatesuccess=went navigateerror=went"#,
         r#"src=(first ? "https://example.com/a" : "https://example.com/b") sandbox="""#,
+        r#""https://example.com" sandbox="allow-scripts" navigate=stays"#,
         r#""data:text/html,A" sandbox="" navigate=went"#,
         r#""data:text/html,A" sandbox="" navigate=stays"#,
     ] {
@@ -101,8 +102,8 @@ fn seeded_an_iframe_shows_a_web_page_that_the_app_names() {
             "with a web page needs sandbox",
         ),
         (
-            r#""https://example.com" sandbox="" navigate=stays"#,
-            "Remove `preventDefault()`",
+            r#""https://example.com" sandbox="" navigate=late"#,
+            "Move `preventDefault()` before any branch",
         ),
         (
             r#""data:text/html,A" sandbox="" navigateerror=went"#,

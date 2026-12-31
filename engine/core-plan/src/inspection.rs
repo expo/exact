@@ -158,7 +158,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
     let mut slot_events = Vec::<(usize, String)>::new();
     let mut refused_axes = BTreeMap::new();
     let placed_grid = core::cell::LazyCell::new(|| {
-        p.bindings.iter().any(|b| {
+        p.bindings.unique_iter().any(|b| {
             b.kind == BindingKind::Style
                 && (b.id == StyleId::GridColumn as u16 || b.id == StyleId::GridRow as u16)
         })

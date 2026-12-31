@@ -455,7 +455,14 @@ impl Lowerer<'_> {
             expanded,
             self.animates_transform(expanded),
         ) {
-            Ok(rows) => (rows, class_len),
+            Ok(rows) => {
+                if rows.is_some() {
+                    if let Some(a) = expanded.iter().find(|a| a.name == "transform") {
+                        self.check_slot_transform(a, *span);
+                    }
+                }
+                (rows, class_len)
+            }
             Err(error) => {
                 self.errors.push(native::name_the_fix(n, error));
                 let refused = |a: &Attr| a.name == "transform" && !native::leftover(tag, a);
@@ -470,7 +477,7 @@ impl Lowerer<'_> {
         };
         let expanded = boxed.as_deref().unwrap_or(expanded);
         if let Some(a) = (boxed.iter().flatten()).find(|a| a.name == "transform") {
-            self.note_transform(&a.value, a.span, *span);
+            self.note_transform(&a.value, a.span);
         }
         self.check_svg(tag, parent_tag, expanded)?;
         self.check_video_cuts(tag, positional, expanded)?;
@@ -1158,7 +1165,10 @@ impl Lowerer<'_> {
         }
         checks::check_hit_slop(tag, &t, native_button, expanded)?;
         crate::attrs::check_owner_clearance(expanded)?;
-        crate::attrs::check_layout_pan(expanded)?;
+        crate::attrs::check_layout_pan(
+            expanded,
+            native_button || matches!(t.node_type, NodeType::View | NodeType::Pressable),
+        )?;
         crate::attrs::check_gesture_offset(expanded)?;
         self.check_gesture_handlers(expanded, span, &handlers);
         // @ref LLP 1069.001 D8 — rows a control derives.

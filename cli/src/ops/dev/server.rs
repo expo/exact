@@ -1,6 +1,7 @@
 //! Local HTTP dev server with run-unique generations, `routes.json` resolution,
 //! and response-only reload injection so `exact-static-web` stays untouched (LLP 1199 D4).
 
+use super::runs;
 use exact_op::Verdict;
 use rustix::event::{poll, PollFd, PollFlags};
 use std::{
@@ -14,7 +15,7 @@ use std::{
         Arc, Condvar, Mutex,
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 #[cfg(not(windows))]
@@ -62,13 +63,33 @@ struct IosRevision {
     ibc: Option<Vec<u8>>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct ActiveState {
     revision: String,
     retained: Vec<PathBuf>,
     ios_revisions: Vec<Arc<IosRevision>>,
     routes: Vec<RouteRow>,
     error_html: Option<String>,
+    /// Set when the pages load previews from an origin of their own.
+    previews: Option<PreviewOrigin>,
+}
+
+/// The second origin of the site, for `web_previews.paths`.
+#[derive(Clone, Debug)]
+enum PreviewOrigin {
+    /// On this port of the address that the browser used.
+    Port(u16),
+    /// Behind a reverse proxy.
+    Public(String),
+}
+
+impl PreviewOrigin {
+    fn at(&self, host: &str) -> String {
+        match self {
+            Self::Port(port) => format!("http://{host}:{port}"),
+            Self::Public(origin) => origin.clone(),
+        }
+    }
 }
 
 impl ActiveState {
@@ -104,7 +125,7 @@ pub struct DevServer {
     bound: SocketAddr,
     public_url: String,
     /// Serve the pages of a release build, whose routes load as they do when published.
-    pub release: bool,
+    release: bool,
     generation: u64,
     session: exact_static_web::DevSession,
     ios_compiler: Option<Box<contract::CompileSession>>,
@@ -114,11 +135,21 @@ pub struct DevServer {
     last_app_code_error: Option<String>,
     /// The last build, if it matched the shown one. The next build links its assets from here.
     unshown: Option<PathBuf>,
-    worker: Option<(Wake, JoinHandle<()>)>,
+    workers: Vec<(Wake, JoinHandle<()>)>,
+    /// The port of the preview origin, which stays the same once a page has needed it.
+    preview_port: Option<u16>,
+    preview_origin: Option<String>,
+    /// `EXACT_DEV_PUBLIC_URL` names the page.
+    proxied: bool,
 }
 
 impl DevServer {
-    pub fn bind(app: PathBuf, requested_port: Option<u16>, lan: bool) -> Result<Self, String> {
+    pub fn bind(
+        app: PathBuf,
+        requested_port: Option<u16>,
+        lan: bool,
+        release: bool,
+    ) -> Result<Self, String> {
         let address = if lan {
             Ipv4Addr::UNSPECIFIED
         } else {
@@ -132,44 +163,40 @@ impl DevServer {
         let bound = listener
             .local_addr()
             .map_err(|e| format!("read bound address: {e}"))?;
-        let override_url = match std::env::var("EXACT_DEV_PUBLIC_URL") {
-            Ok(value) => Some(value),
-            Err(std::env::VarError::NotPresent) => None,
-            Err(std::env::VarError::NotUnicode(_)) => {
-                return Err(
-                    "Set EXACT_DEV_PUBLIC_URL to a UTF-8 URL or unset it to use loopback.".into(),
-                );
-            }
-        };
+        let override_url = address_variable("EXACT_DEV_PUBLIC_URL")?;
         let public_url = public_url_for(bound.port(), override_url.as_deref())?;
-        listener
-            .set_nonblocking(true)
-            .map_err(|e| format!("configure listener: {e}"))?;
-        let (stop, wake) = shutdown_pair().map_err(|e| format!("create shutdown pair: {e}"))?;
+        let proxied = public_url != public_url_for(bound.port(), None)?;
+        let preview_url = address_variable("EXACT_DEV_PREVIEW_URL")?;
+        let preview_origin = preview_origin_for(&public_url, preview_url.as_deref())?;
 
-        let run_id = super::run_id();
+        let run_id = runs::run_id();
         let web_root = super::dev_cache(&app, "dev-web");
-        super::prune_stale_runs(&web_root);
         let run_root = web_root.join(format!("run-{run_id}"));
         fs::create_dir_all(&run_root).map_err(|e| format!("create {}: {e}", run_root.display()))?;
+        let ended = runs::ended(&web_root);
+        let kept = runs::take(&app, &ended, &run_root, release);
+        for run in ended {
+            let _ = fs::remove_dir_all(run);
+        }
 
         let state = Arc::new(Publication {
             changed: Condvar::new(),
             active: Mutex::new(Arc::new(ActiveState {
                 revision: format!("{run_id}-0"),
+                routes: kept.as_deref().map(read_routes).unwrap_or_default(),
+                retained: kept.into_iter().collect(),
                 ..ActiveState::default()
             })),
         });
-        let worker_state = Arc::clone(&state);
-        let worker = thread::spawn(move || serve_loop(listener, bound, worker_state, stop));
+        let worker = serve(listener, Arc::clone(&state), false)?;
 
-        Ok(Self {
+        let mut server = Self {
             app,
             run_id,
             run_root,
             bound,
             public_url,
-            release: false,
+            release,
             generation: 0,
             session: exact_static_web::DevSession::with_surfaces(crate::web_surfaces::compile),
             ios_compiler: (std::env::var_os("EXACT_DEV_EMIT_IOS").as_deref() == Some("1".as_ref()))
@@ -178,8 +205,54 @@ impl DevServer {
             warnings: Vec::new(),
             last_app_code_error: None,
             unshown: None,
-            worker: Some((wake, worker)),
-        })
+            workers: vec![worker],
+            preview_port: None,
+            preview_origin,
+            proxied,
+        };
+        let kept = server.state.active.lock().unwrap().retained.last().cloned();
+        if let Some(site) = kept {
+            let previews = server.serve_previews(&site)?;
+            let mut active = server.state.active.lock().unwrap();
+            Arc::make_mut(&mut active).previews = previews;
+        }
+        Ok(server)
+    }
+
+    /// Give `site` a second origin if its pages load previews from one.
+    fn serve_previews(&mut self, site: &Path) -> Result<Option<PreviewOrigin>, String> {
+        if !exact_static_web::needs_dev_origin(site) {
+            return Ok(None);
+        }
+        let port = match self.preview_port {
+            Some(port) => port,
+            None => {
+                let address = if self.bound.ip().is_loopback() {
+                    Ipv4Addr::LOCALHOST
+                } else {
+                    Ipv4Addr::UNSPECIFIED
+                };
+                let next = self.bound.port().saturating_add(1);
+                let listener = bind_range(address, next, next.saturating_add(99))
+                    .or_else(|_| TcpListener::bind((address, 0)))
+                    .map_err(|e| format!("cannot serve previews on {address}: {e}"))?;
+                let port = listener
+                    .local_addr()
+                    .map_err(|e| format!("read bound address: {e}"))?
+                    .port();
+                let worker = serve(listener, Arc::clone(&self.state), true)?;
+                self.workers.push(worker);
+                eprintln!("exact dev: serving previews on port {port}");
+                if self.proxied && self.preview_origin.is_none() {
+                    eprintln!("exact dev: to show them through the proxy, set EXACT_DEV_PREVIEW_URL to the public origin of that port");
+                }
+                *self.preview_port.insert(port)
+            }
+        };
+        Ok(Some(match &self.preview_origin {
+            Some(origin) => PreviewOrigin::Public(origin.clone()),
+            None => PreviewOrigin::Port(port),
+        }))
     }
 
     pub fn url(&self) -> &str {
@@ -188,6 +261,11 @@ impl DevServer {
 
     pub fn port(&self) -> u16 {
         self.bound.port()
+    }
+
+    /// Whether a site is up, which the last run can have left before the first build ends.
+    pub fn serves(&self) -> bool {
+        !self.state.active.lock().unwrap().retained.is_empty()
     }
 
     pub fn rebuilds(&self) -> u64 {
@@ -208,6 +286,7 @@ impl DevServer {
     fn publish(&mut self, force: bool) -> BuildOutcome {
         self.generation += 1;
         let gen = self.generation;
+        let started = SystemTime::now();
         let mut revision = format!("{}-{gen}", self.run_id);
         let out = self.run_root.join(format!("gen-{gen}"));
         let (mut envelope, mut source_paths) =
@@ -293,6 +372,14 @@ impl DevServer {
             !force && next.error_html == active.error_html
         };
         let publish_web = !same;
+        if !publish_web {
+            next.previews.clone_from(&active.previews);
+        } else if passed {
+            match self.serve_previews(&out) {
+                Ok(previews) => next.previews = previews,
+                Err(why) => warnings.push(format!("warning: {why}")),
+            }
+        }
         let repeated = !publish_web && warnings == self.warnings;
         self.warnings.clone_from(&warnings);
         // A refused build leaves the assets of the last good one in use.
@@ -304,6 +391,7 @@ impl DevServer {
         if !publish_web {
             revision.clone_from(&active.revision);
         }
+        let mut shown = active.retained.last().cloned();
         if publish_web || ios_candidate.is_some() {
             next.revision.clone_from(&revision);
             if !publish_web {
@@ -319,11 +407,22 @@ impl DevServer {
                 }
             }
             let expired = (next.retained.len() > 2).then(|| next.retained.remove(0));
+            shown = next.retained.last().cloned();
             *self.state.active.lock().unwrap() = Arc::new(next);
             self.state.changed.notify_all();
             if let Some(dir) = expired {
                 let _ = fs::remove_dir_all(dir);
             }
+        }
+        if let Some(site) = shown.filter(|_| passed) {
+            runs::keep(
+                &self.app,
+                &self.run_root,
+                &site,
+                self.release,
+                &source_paths,
+                started,
+            );
         }
         BuildOutcome {
             source_paths,
@@ -336,7 +435,7 @@ impl DevServer {
     }
 
     pub fn shutdown(&mut self) {
-        if let Some((wake, worker)) = self.worker.take() {
+        for (wake, worker) in self.workers.drain(..) {
             // Closing the write end wakes poll.
             drop(wake);
             let _ = worker.join();
@@ -428,7 +527,29 @@ fn try_acquire_slot(active: &Arc<AtomicUsize>) -> Option<ConnectionGuard> {
     Some(ConnectionGuard(Arc::clone(active)))
 }
 
-fn serve_loop(listener: TcpListener, bound: SocketAddr, state: Arc<Publication>, stop: Stop) {
+fn serve(
+    listener: TcpListener,
+    state: Arc<Publication>,
+    previews: bool,
+) -> Result<(Wake, JoinHandle<()>), String> {
+    let bound = listener
+        .local_addr()
+        .map_err(|e| format!("read bound address: {e}"))?;
+    listener
+        .set_nonblocking(true)
+        .map_err(|e| format!("configure listener: {e}"))?;
+    let (stop, wake) = shutdown_pair().map_err(|e| format!("create shutdown pair: {e}"))?;
+    let worker = thread::spawn(move || serve_loop(listener, bound, state, previews, stop));
+    Ok((wake, worker))
+}
+
+fn serve_loop(
+    listener: TcpListener,
+    bound: SocketAddr,
+    state: Arc<Publication>,
+    previews: bool,
+    stop: Stop,
+) {
     let active = Arc::new(AtomicUsize::new(0));
     let mut fds = [
         PollFd::new(&listener, PollFlags::IN),
@@ -453,7 +574,7 @@ fn serve_loop(listener: TcpListener, bound: SocketAddr, state: Arc<Publication>,
                 let state = Arc::clone(&state);
                 let _ = thread::Builder::new().spawn(move || {
                     let _guard = guard;
-                    handle_connection(stream, bound, &state);
+                    handle_connection(stream, bound, &state, previews);
                 });
             }
             Err(_) => thread::sleep(Duration::from_millis(20)),
@@ -469,12 +590,15 @@ fn accepts_peer(bound: SocketAddr, peer: IpAddr) -> bool {
     bound.ip().is_loopback() || peer.is_loopback() || lan_ip(peer)
 }
 
+fn without_port(authority: &str, port: u16) -> Option<&str> {
+    authority
+        .strip_suffix(&format!(":{port}"))
+        .or_else(|| (port == 80).then_some(authority))
+}
+
 // Keep the loopback aliases interchangeable. A LAN origin must name the same IP as Host.
 fn dev_host(bound: SocketAddr, authority: &str) -> Option<IpAddr> {
-    let port = bound.port();
-    let host = authority
-        .strip_suffix(&format!(":{port}"))
-        .or_else(|| (port == 80).then_some(authority))?;
+    let host = without_port(authority, bound.port())?;
     if host.eq_ignore_ascii_case("localhost") || matches!(host, "127.0.0.1" | "[::1]") {
         return Some(Ipv4Addr::LOCALHOST.into());
     }
@@ -549,6 +673,8 @@ fn read_bounded_line(
 }
 
 struct Request {
+    /// The address in the browser, without its port.
+    host: String,
     target: String,
     head: bool,
     range: Option<String>,
@@ -557,6 +683,7 @@ struct Request {
 fn parse_request(
     stream: &TcpStream,
     bound: SocketAddr,
+    previews: bool,
     deadline: Instant,
 ) -> Result<Request, (u16, &'static str)> {
     let mut reader = BufReader::new(stream);
@@ -586,6 +713,7 @@ fn parse_request(
     let mut host: Option<String> = None;
     let mut origin: Option<String> = None;
     let mut fetch_site: Option<String> = None;
+    let mut framed = false;
     let mut range = None;
     let mut allow_range = method == "GET";
     let mut headers = 0usize;
@@ -626,6 +754,8 @@ fn parse_request(
                 return Err((403, "duplicate Sec-Fetch-Site header"));
             }
             fetch_site = Some(val.to_string());
+        } else if k.eq_ignore_ascii_case("sec-fetch-dest") {
+            framed = val.eq_ignore_ascii_case("iframe");
         } else if k.eq_ignore_ascii_case("range") {
             allow_range &= range.is_none();
             range = Some(val.to_owned());
@@ -638,15 +768,17 @@ fn parse_request(
     let Some(host) = host else {
         return Err((400, "missing Host header"));
     };
-    let Some(host) = dev_host(bound, &host) else {
+    let Some(ip) = dev_host(bound, &host) else {
         return Err((403, "Host must name this dev server"));
     };
-    if origin.is_some_and(|value| origin_host(bound, &value) != Some(host)) {
+    if origin.is_some_and(|value| origin_host(bound, &value) != Some(ip)) {
         return Err((403, "Origin must match this dev server"));
     }
     if let Some(site_val) = fetch_site.as_deref() {
-        let ok =
-            site_val.eq_ignore_ascii_case("same-origin") || site_val.eq_ignore_ascii_case("none");
+        // The page that frames a preview is on another port of the same host.
+        let ok = site_val.eq_ignore_ascii_case("same-origin")
+            || site_val.eq_ignore_ascii_case("none")
+            || previews && framed && site_val.eq_ignore_ascii_case("same-site");
         if !ok {
             return Err((403, "cross-site dev server request refused"));
         }
@@ -655,17 +787,25 @@ fn parse_request(
         return Err((405, reason_phrase(405)));
     }
     Ok(Request {
+        host: without_port(&host, bound.port())
+            .unwrap_or(&host)
+            .to_owned(),
         target: target.to_owned(),
         head: method == "HEAD",
         range: range.filter(|_| allow_range),
     })
 }
 
-fn handle_connection(mut stream: TcpStream, bound: SocketAddr, state: &Publication) {
+fn handle_connection(
+    mut stream: TcpStream,
+    bound: SocketAddr,
+    state: &Publication,
+    previews: bool,
+) {
     let deadline = Instant::now() + IO_TIMEOUT;
     let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
-    let request = match parse_request(&stream, bound, deadline) {
+    let request = match parse_request(&stream, bound, previews, deadline) {
         Ok(parsed) => parsed,
         Err((status, msg)) => return write_text(&mut stream, status, msg, false),
     };
@@ -690,7 +830,11 @@ fn handle_connection(mut stream: TcpStream, bound: SocketAddr, state: &Publicati
         return write_text(&mut stream, 200, state.version(ios), head);
     }
     let revision = &state.revision;
-    let _ = match resolve_request(&state, raw_target) {
+    let mut resolved = resolve_request(&state, raw_target);
+    if let Some(origin) = &state.previews {
+        resolved = resolved.with_previews(&origin.at(&request.host));
+    }
+    let _ = match resolved {
         Resolved::Redirect { status, location } => {
             if location.bytes().any(|b| b < 0x20 || b == 0x7f) {
                 return write_text(&mut stream, 500, "Invalid redirect location", head);
@@ -721,6 +865,22 @@ enum Resolved {
     Inline(u16, &'static str, Vec<u8>),
 }
 
+impl Resolved {
+    fn with_previews(self, origin: &str) -> Self {
+        let Self::File(status, HTML, mut file, _) = self else {
+            return self;
+        };
+        let mut page = String::new();
+        match file.read_to_string(&mut page) {
+            Ok(_) => {
+                let page = page.replace(exact_static_web::DEV_ORIGIN, origin);
+                Self::Inline(status, HTML, page.into_bytes())
+            }
+            Err(error) => Self::Inline(500, TEXT, error.to_string().into_bytes()),
+        }
+    }
+}
+
 fn compile_ios_revision(
     compiler: &mut contract::CompileSession,
     app: &Path,
@@ -730,6 +890,12 @@ fn compile_ios_revision(
     let entry = app_dir.join("app.contract");
     match compiler.compile_path_ported_for_target(&entry, "ios") {
         Ok(contract::PortCompiled::Ordinary(ios_plan, ios_map)) => {
+            let (ios_plan, ios_map) =
+                exact_apple_tool::build::admit_ios_revision(&entry, ios_plan, ios_map)
+                    .inspect_err(|err| {
+                        eprintln!("exact dev: skipped iOS revision {revision} ({err})")
+                    })
+                    .ok()?;
             let plan = ios_plan.encode();
             let sites = ios_map
                 .development_table(&plan, &app_dir)
@@ -1145,6 +1311,36 @@ fn inject_reload(
     stream.write_all(&tail[..at])?;
     stream.write_all(script.as_bytes())?;
     stream.write_all(&tail[at..])
+}
+
+fn address_variable(name: &str) -> Result<Option<String>, String> {
+    match std::env::var(name) {
+        Ok(value) => Ok(Some(value)),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => Err(format!(
+            "Set {name} to a UTF-8 URL or unset it to use loopback."
+        )),
+    }
+}
+
+fn preview_origin_for(public_url: &str, value: Option<&str>) -> Result<Option<String>, String> {
+    let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    let origin = url::Url::parse(value)
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+        .map(|url| (url.origin().ascii_serialization(), url))
+        .filter(|(origin, url)| {
+            url.as_str().strip_suffix('/') == Some(origin) && !value.chars().any(char::is_control)
+        })
+        .map(|(origin, _)| origin)
+        .ok_or("Set EXACT_DEV_PREVIEW_URL to an HTTP or HTTPS origin, such as https://stories.example.com, or unset it.")?;
+    let page = url::Url::parse(public_url).map(|url| url.origin().ascii_serialization());
+    if page.is_ok_and(|page| page == origin) {
+        return Err("Set EXACT_DEV_PREVIEW_URL to an origin other than the page's.".into());
+    }
+    Ok(Some(origin))
 }
 
 fn public_url_for(port: u16, override_url: Option<&str>) -> Result<String, String> {

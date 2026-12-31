@@ -81,12 +81,15 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     };
     let actor = !plan.data_actor.is_empty();
     let streams = !plan.event_streams.is_empty();
-    let modules = plan.app_modules;
+    let modules = plan.app_modules || plan.app_services.packages;
     let mut features = selected([
         (plan.tier2, text),
         (plan.gestures, "gestures"),
         (modules, "app-modules"),
-        (!modules && plan.app_module_views, "app-module-views"),
+        (
+            !modules && (plan.app_module_views || plan.app_services.streams),
+            "app-module-views",
+        ),
         (actor, "data-actor"),
         (plan.ibex_carrier && !actor, "ibex-carrier"),
         (plan.clipboard_writer, "clipboard-writer"),
@@ -122,16 +125,18 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     if streams {
         force(&mut args, "EXACT_EVENT_STREAMS", &plan.event_streams);
     }
-    if plan.worker_haptics {
-        features.push(
-            if query {
-                "exact-apple-inputs/worker-haptics"
-            } else {
-                "worker-haptics"
-            }
-            .to_owned(),
-        );
-    }
+    // The worker is in these archives.
+    let worker = [
+        (plan.worker_haptics, "worker-haptics"),
+        (
+            plan.uniform && matches!(piece, "inputs" | "shown"),
+            "uniform",
+        ),
+    ];
+    features.extend(selected(worker).map(|name| match query {
+        true => format!("exact-apple-{piece}/{name}"),
+        false => name.to_owned(),
+    }));
     if !features.is_empty() {
         args.extend(["--features".into(), features.join(",")]);
     }
@@ -190,6 +195,10 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
         (plan.app_services.secrets, "exact_app_library_secrets"),
         (plan.app_services.files, "exact_app_files"),
         (plan.app_services.background, "exact_app_background"),
+        (plan.app_services.packages, "exact_app_packages"),
+        (plan.app_services.platform, "exact_app_platform"),
+        (plan.app_services.streams, "exact_app_streams"),
+        (plan.app_services.refresh, "exact_app_refresh"),
         (plan.app_services.sockets, "exact_app_sockets"),
         (plan.module_emissions, "exact_module_emissions"),
         (plan.uikit.push_wakes, "exact_push_wakes"),
@@ -199,7 +208,11 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
         (plan.app_secrets, "exact_app_secrets"),
         (plan.worlds, "exact_apple_world"),
         (plan.canvas_capture, "exact_canvas_capture"),
-        (!plan.data_actor.is_empty(), "exact_data_actor"),
+        (
+            // A stream of compiled app code stays open as an iterator of `app.ts` does.
+            !plan.data_actor.is_empty() || plan.app_services.streams,
+            "exact_data_actor",
+        ),
         (!plan.event_streams.is_empty(), "exact_event_streams"),
         (
             super::streams::sockets(&plan.event_streams),
@@ -217,7 +230,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
             "exact_no_shared_streams",
         ),
         (
-            plan.app_modules && !(plan.lossless_changes || can_change),
+            plan.app_modules && !(plan.lossless_changes || plan.app_services.streams || can_change),
             "exact_no_lossless_changes",
         ),
         (plan.date_picker, "exact_date_input"),
@@ -413,6 +426,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_field_graphemes"),
         (true, "exact_editor_find"),
         (true, "exact_apple_backdrop"),
+        (true, "exact_backdrop_colour"),
         (true, "exact_resource_usage"),
         (true, "exact_glass_availability"),
         (true, "exact_screen_turn"),
@@ -482,6 +496,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_pointer_titles"),
         (true, "exact_access_options"),
         (true, "exact_list_rotors"),
+        (true, "exact_glass_unions"),
         (true, "exact_window_rotors"),
         (true, "exact_accessibility_actions"),
         (true, "exact_access_focus"),
@@ -736,6 +751,7 @@ pub struct CoreArchivePlan {
     pub field_graphemes: bool,
     pub editor_find: bool,
     pub apple_backdrop: bool,
+    pub backdrop_colour: bool,
     pub popover_side: bool,
     pub text_popover: bool,
     pub modal_panels: bool,
@@ -838,6 +854,7 @@ pub struct CoreArchivePlan {
     pub slider_neutral: bool,
     pub select_push: bool,
     pub list_rotors: bool,
+    pub glass_unions: bool,
     pub window_rotors: bool,
     pub slider_limits: bool,
     pub suggestions: bool,
@@ -1106,6 +1123,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.uikit.pointer_titles, "exact_pointer_titles"),
         (plan.access_options, "exact_access_options"),
         (plan.list_rotors, "exact_list_rotors"),
+        (plan.glass_unions, "exact_glass_unions"),
         (plan.window_rotors, "exact_window_rotors"),
         (plan.uikit.route_motion, "exact_route_motion"),
         (plan.accessibility_actions, "exact_accessibility_actions"),
@@ -1130,6 +1148,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.frame_counts, "exact_zero_frames"),
         (mac && plan.interest, "exact_interest"),
         (plan.apple_backdrop, "exact_apple_backdrop"),
+        (plan.backdrop_colour, "exact_backdrop_colour"),
         (plan.popover_side, "exact_popover_side"),
         (plan.text_popover, "exact_text_popover"),
         (plan.modal_panels, "exact_popovers"),

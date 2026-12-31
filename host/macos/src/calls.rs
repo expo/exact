@@ -94,6 +94,10 @@ pub(crate) fn compile_mapped(
     widgets: Option<&exact_apple_tool::mac_widgets::MacWidgets>,
 ) -> Result<Provider, MacosAdmissionRefusal> {
     use exact_apple_tool::build::native_views::local;
+    if map.is_some_and(|m| m.preview_launch().is_some()) && !exact_core_plan::has_app_sources(plan)
+    {
+        return Ok(Provider::default());
+    }
     let has_ts = dir.join("app.ts").is_file();
     reject_if!(origin && local::has_browser(plan) =>
         "Use Browser in a standalone app without collections.");
@@ -532,6 +536,12 @@ void exact_mac_calls_close(void *);
     } else {
         swift.push_str(exact_apple_tool::build::LIBRARY_SERVICES_STUB);
     }
+    let library_streams = archive.app_code && archive.app_services.streams;
+    if library_streams {
+        header.push_str(exact_apple_tool::build::LIBRARY_STREAMS_HEADER);
+    } else {
+        swift.push_str(exact_apple_tool::build::LIBRARY_STREAMS_STUB);
+    }
     if archive.app_code {
         header.push_str(app_code::HEADER);
     }
@@ -581,7 +591,7 @@ void exact_mac_calls_close(void *);
     (host.callsStorage as? MacCalls)?.pump(host)
   }
 }
-"#] else "func pumpMacCalls(_ host: SessionView) { (host.callsStorage as? MacCalls)?.pump(host) }\n";
+"#] else "@MainActor func pumpMacCalls(_ host: SessionView) { (host.callsStorage as? MacCalls)?.pump(host) }\n";
     }
 }
 

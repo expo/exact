@@ -169,6 +169,10 @@ public class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
     return policy
   }
 
+  /// Whether the frame shows a web page instead of a document of the app.
+  var showsPage: Bool { false }
+  func pageView(_ source: String) -> WKWebView? { nil }
+
   var scriptedLinks: Bool { false }
   func observeForms(in view: WKWebView) {}
 
@@ -671,8 +675,10 @@ extension WKWebView {
 
   #if os(iOS)
     typealias ExactReaderBase = UIView
+    typealias ExactPageView = ExactWebContentView
   #else
     typealias ExactReaderBase = NSView
+    typealias ExactPageView = WKWebView
   #endif
 
   /// A single local document. The host resolves its declaration in the live session.
@@ -715,6 +721,7 @@ extension WKWebView {
     private var width: Float = 0
     private var height: Float?
     private var gate: ExactWebViewNavigationGate?
+    private var showsPage = false
     private(set) var content: WKWebView?
     private var events: LocalReaderEvents?
     #if os(iOS)
@@ -845,7 +852,10 @@ extension WKWebView {
       gate?.detach()
       events?.detach()
       events = nil
-      let text = "Unable to display this document. Use a local HTML file or UTF-8 HTML data."
+      let text =
+        showsPage
+        ? "Unable to display this page."
+        : "Unable to display this document. Use a local HTML file or UTF-8 HTML data."
       #if os(iOS)
         let label = UILabel()
         (label.text, label.numberOfLines) = (text, 0)
@@ -858,6 +868,28 @@ extension WKWebView {
       refusal = label
       addSubview(label)
       measureRefusal(label, resized)
+    }
+
+    /// Keep the page clear of the safe area and of the controls over its frame.
+    private func followEdges(_ view: WKWebView, _ gate: ExactWebViewNavigationGate) {
+      #if os(iOS)
+        gate.reader = view as? ExactWebContentView
+        view.scrollView.delegate = gate
+      #else
+        safeAreaObservation = observe(\.safeAreaInsets) { [weak view] reader, _ in
+          MainActor.assumeIsolated {
+            guard let view, reader.window != nil else { return }
+            // A surrounding clip can scroll past unchanged edges.
+            if #available(macOS 26.0, *),
+              NSEdgeInsetsEqual(view.obscuredContentInsets, reader.viewportInsets)
+            {
+              return
+            }
+            reader.needsLayout = true
+          }
+        }
+        updateViewport(view)
+      #endif
     }
 
     private var pending: Task<Void, Never>?
@@ -1050,6 +1082,21 @@ extension WKWebView {
         let csp = gate.images?.policy ?? csp
       #endif
       self.gate = gate
+      showsPage = gate.showsPage
+      if showsPage {
+        guard policy() else { return }
+        guard let page = gate.pageView(source) else { return refuse(resized) }
+        page.frame = bounds
+        content = page
+        addSubview(page)
+        #if os(iOS)
+          gate.terminated = { [weak self] in self?.restart(resized) }
+        #else
+          gate.terminated = { [weak self] in self?.lose(resized, nil) }
+        #endif
+        followEdges(page, gate)
+        return
+      }
       let scripts = receive != nil || gate.scriptedLinks
       if let receive {
         events = LocalReaderEvents { [weak self] message in
@@ -1115,8 +1162,6 @@ extension WKWebView {
           self.content = view
           self.addSubview(view)
           #if os(iOS)
-            gate.reader = view as? ExactWebContentView
-            view.scrollView.delegate = gate
             if receive == nil { gate.terminated = { [weak self] in self?.restart(resized) } }
           #else
             if receive == nil {
@@ -1125,20 +1170,8 @@ extension WKWebView {
                 self.lose(resized, lost)
               }
             }
-            self.safeAreaObservation = self.observe(\.safeAreaInsets) { [weak view] reader, _ in
-              MainActor.assumeIsolated {
-                guard let view, reader.window != nil else { return }
-                // A surrounding clip can scroll past unchanged edges.
-                if #available(macOS 26.0, *),
-                  NSEdgeInsetsEqual(view.obscuredContentInsets, reader.viewportInsets)
-                {
-                  return
-                }
-                reader.needsLayout = true
-              }
-            }
-            self.updateViewport(view)
           #endif
+          self.followEdges(view, gate)
           guard scripts else {
             var head = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(csp)\">"
             #if os(iOS)

@@ -2094,6 +2094,7 @@
     {"id": 366, "name": "writingSuggestions", "kind": "str"},
     {"id": 367, "name": "accessibilitySpeakAs", "kind": "str", "_comment": "CSS Speech's `speak-as` on a text."},
     {"id": 368, "name": "accessibilityDetails", "kind": "str"},
+    {"id": 420, "name": "glassUnion", "kind": "str", "_comment": "@ref LLP 1053.000.000 D7: sibling buttons that give the same name are drawn on one glass shape. `none` joins nothing. iOS and macOS."},
     {"id": 409, "name": "preventsAppTermination", "kind": "bool"},
     {"id": 369, "name": "severity", "kind": "str", "_comment": "LLP 1258.001. `-exact-severity` on an alert: `critical`, which macOS shows with its caution symbol."},
     {"id": 370, "name": "scrollClipMargin", "kind": "float", "_comment": "LLP 1172.002 E7. -exact-scroll-clip-margin: the points past the edges beside the scroll axis where a `scroll` still draws its content."},
@@ -2135,7 +2136,8 @@
     {"id": 408, "name": "writingTools", "kind": "bool"},
     {"id": 410, "name": "accessibilityDragPoints", "kind": "str"},
     {"id": 411, "name": "accessibilityDropPoints", "kind": "str"},
-    {"id": 412, "name": "videoCuts", "kind": "str"}
+    {"id": 412, "name": "videoCuts", "kind": "str"},
+    {"id": 413, "name": "frameNavigation", "kind": "str", "_comment": "LLP 1247.000. Report automatic navigation attempts in an Android inline reader."}
   ],
   "_enums": "Wire discriminant is the 0-based index. An unknown discriminant is a typed decode rejection, never a fallback. refused: keywords the wire carries and the compiler refuses an author, because no presenter builds them (LLP 1043.000 §3 D1); `contract vocab` lists the others. No wire reads it, so it is outside the digest.",
   "enums": {

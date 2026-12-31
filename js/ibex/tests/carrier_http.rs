@@ -36,6 +36,9 @@ fn every_byte() -> Vec<u8> {
 impl HttpTransport for Recorded {
     fn resolve_ips(&self, host: &str) -> Result<Vec<IpAddr>, String> {
         self.resolutions.lock().unwrap().push(host.to_owned());
+        if let Ok(ip) = host.trim_matches(['[', ']']).parse() {
+            return Ok(vec![ip]);
+        }
         let home = host.starts_with("speaker.");
         let ip = if home {
             [192, 168, 1, 7]
@@ -254,7 +257,7 @@ fn the_declared_operation_sends_exactly_one_request() {
     let other = Value::str("https://other.example.test/items");
     assert_eq!(
         call(&mut carrier, "saved", "save", vec![other]),
-        "refused:outside_grant"
+        "refused:outside_grant: capability denied. Add `net.fetch https://other.example.test` to `grants`, or `net.fetch https:` for every public HTTPS server"
     );
     let seen = transport.requests.lock().unwrap();
     assert_eq!(seen.len(), 1);
@@ -263,20 +266,133 @@ fn the_declared_operation_sends_exactly_one_request() {
     assert_eq!(seen[0].url, "https://api.example.test/items");
 }
 
+/// An app can admit a whole domain, or every server of a scheme.
+#[test]
+fn one_grant_admits_a_domain_or_every_server() {
+    let item = |host: &str| Value::str(&format!("https://{host}/items"));
+    for (grant, admitted, refused) in [
+        (
+            "net.fetch https://*.example.test",
+            &["a.example.test", "b.c.example.test"][..],
+            &["example.test", "example.test.evil.test"][..],
+        ),
+        (
+            "net.fetch https:",
+            &[
+                "a.example.test:8443",
+                "other.test",
+                "93.184.216.34",
+                "[2606:4700::1]",
+            ],
+            &["100.64.0.1", "[::1]"],
+        ),
+    ] {
+        let (mut carrier, transport) = carrier(&[grant]);
+        for host in admitted {
+            assert_eq!(
+                call(&mut carrier, "saved", "save", vec![item(host)]),
+                "hello",
+                "{grant} {host}"
+            );
+        }
+        for host in refused {
+            let reply = call(&mut carrier, "saved", "save", vec![item(host)]);
+            assert!(reply.starts_with("refused:outside_grant"), "{grant} {host}");
+        }
+        assert_eq!(transport.requests.lock().unwrap().len(), admitted.len());
+    }
+}
+
 /// The app's grant names the device, and the refusal names the grant for the place it is in.
 #[test]
 fn a_refused_local_address_names_the_missing_grant() {
-    let device = "https://speaker.example.test:1400";
+    let speaker = |domain: &str| format!("https://speaker.{domain}:1400");
+    let device = speaker("example.test");
     let (mut carrier, transport) = carrier(&[&format!("net.fetch {device}")]);
     let mut save = |url: &str| call(&mut carrier, "saved", "save", vec![Value::str(url)]);
     assert_eq!(
-        save(device),
+        save(&device),
         "refused:outside_grant: the address is on the local network. Add `net.fetch local-network` to `grants`"
     );
+    assert!(save("https://lamp.example.test:1400")
+        .contains("Add `net.fetch https://lamp.example.test:1400` to `grants`"));
     assert_eq!(
-        save("https://lamp.example.test:1400"),
-        "refused:outside_grant"
+        save(&speaker("local")),
+        "refused:outside_grant: capability denied. Add `net.fetch local-network` to `grants`"
     );
+    assert_eq!(transport.resolutions.lock().unwrap().len(), 1);
+    assert!(transport.requests.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_local_ip_can_be_granted_on_its_own() {
+    let (mut denied, _) = carrier(&["net.fetch https://api.example.test"]);
+    for url in [
+        "http://[fd00::7]:1400",
+        "https://[fd00::7]",
+        "http://169.254.3.4",
+    ] {
+        let grant = format!("net.fetch {url}");
+        let save = |c: &mut IbexAppCarrier| call(c, "saved", "save", vec![Value::str(url)]);
+        assert_eq!(
+            save(&mut denied),
+            format!("refused:outside_grant: capability denied. Add `{grant}` to `grants`, or `net.fetch local-network` for the local network")
+        );
+        let (mut admitted, _) = carrier(&[&grant]);
+        assert_eq!(save(&mut admitted), "hello");
+    }
+}
+
+#[test]
+fn a_public_ip_can_also_use_the_scheme_grant() {
+    let (mut carrier, _) = carrier(&["net.fetch https://api.example.test"]);
+    for url in ["https://93.184.216.34", "https://[2606:4700::1]:8443"] {
+        let reply = call(&mut carrier, "saved", "save", vec![Value::str(url)]);
+        assert_eq!(reply, format!("refused:outside_grant: capability denied. Add `net.fetch {url}` to `grants`, or `net.fetch https:` for every public HTTPS server"));
+    }
+}
+
+/// A refusal suggests no line that would leave the request refused.
+#[test]
+fn a_refusal_suggests_only_lines_that_admit_the_request() {
+    let (mut carrier, transport) = carrier(&["net.fetch https://api.example.test"]);
+    for (url, answer) in [
+        (
+            "http://other.example.test",
+            ": capability denied. Use HTTPS for other.example.test. Plain HTTP needs a local name and a local address",
+        ),
+        (
+            "http://127.0.0.1:8080",
+            ": capability denied. Add `net.fetch http://127.0.0.1:8080` to `grants`",
+        ),
+        (
+            "https://[::1]",
+            ": capability denied. Add `net.fetch https://[::1]` to `grants`",
+        ),
+        (
+            "https://100.64.0.1",
+            ": capability denied. Add `net.fetch https://100.64.0.1` to `grants`",
+        ),
+        (
+            "https://a.localhost",
+            ": capability denied. Use a loopback IP in the URL and grant that origin with `net.fetch`",
+        ),
+        (
+            "http://localhost",
+            ": capability denied. Use a loopback IP in the URL and grant that origin with `net.fetch`",
+        ),
+        ("http://169.254.169.254", ""),
+        ("https://169.254.169.254", ""),
+        ("https://100.100.100.200", ""),
+        ("https://[::ffff:100.100.100.200]", ""),
+        ("https://[::169.254.169.254]", ""),
+    ] {
+        assert_eq!(
+            call(&mut carrier, "saved", "save", vec![Value::str(url)]),
+            format!("refused:outside_grant{answer}"),
+            "{url}"
+        );
+    }
     assert!(transport.requests.lock().unwrap().is_empty());
 }
 
@@ -990,10 +1106,16 @@ fn a_wake_sends_only_from_its_handler_to_a_granted_origin() {
             .take_reply()
             .unwrap()
     };
-    let denied = Reply::Called(Ok(Value::str("refused:outside_grant").to_bytes()));
+    let refused = |why: &str| {
+        let answer = format!("refused:outside_grant{why}");
+        Reply::Called(Ok(Value::str(&answer).to_bytes()))
+    };
     let granted = "https://api.example.test/items";
-    assert_eq!(run("sneak", granted), denied);
-    assert_eq!(run("save", "https://other.example.test/items"), denied);
+    assert_eq!(run("sneak", granted), refused(""));
+    assert_eq!(
+        run("save", "https://other.example.test/items"),
+        refused(": capability denied. Add `net.fetch https://other.example.test` to `grants`, or `net.fetch https:` for every public HTTPS server")
+    );
     assert_eq!(
         run("save", granted),
         Reply::Called(Ok(Value::str("hello").to_bytes()))

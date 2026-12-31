@@ -3,7 +3,7 @@ pub use super::asks::{Ask, Forms, Told};
 use super::Host;
 use crate::{keys::parse_chord, Calls, Http, Rect};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use exact_core_plan::{node_bindings, vocab::PropId, BindingKey, FRAME_EVENTS};
+use exact_core_plan::{frame_veto, node_bindings, vocab::PropId, BindingKey, FRAME_EVENTS};
 use exact_plan::NodesId;
 use exact_scene::{Kind, Target};
 use std::{collections::HashMap, sync::Arc};
@@ -143,10 +143,18 @@ impl<
         nodes.into_iter().map(|node| (node, page(node))).collect()
     }
 
-    /// Whether the page is one of the web and not a document of the app.
-    pub fn web_page(&self, page: &Page) -> bool {
+    /// Whether the source is a web page and whether the app hears every navigation.
+    /// Both depend only on the declaration, so the window asks once when it opens the page.
+    pub fn page_policy(&self, page: &Page) -> (bool, bool) {
         let plan = self.engine.plan();
-        exact_core_link::reader::web_page(plan, &plan.node(NodesId(page.declaration - 1)))
+        let node = plan.node(NodesId(page.declaration - 1));
+        let web = exact_core_link::reader::web_page(plan, &node);
+        let asks = if web {
+            frame_veto(plan, node) == Some(true)
+        } else {
+            exact_core_link::reader::reports_all(plan, &node)
+        };
+        (web, asks)
     }
 
     /// Add each `iframe` shown to the stops of the page.

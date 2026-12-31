@@ -31,6 +31,14 @@ struct Swipe {
     at: Instant,
 }
 
+#[cfg(feature = "scroll-rests")]
+impl Pointing {
+    /// The scroller whose bar the pointer holds.
+    pub(super) fn held_bar(&self) -> Option<u32> {
+        self.grip.map(|(node, ..)| node)
+    }
+}
+
 struct Hover {
     node: u32,
     generation: u32,
@@ -110,6 +118,9 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
 
     /// A repaint can end a hover. Entry waits for the next mouse event.
     pub fn settle_hover(&mut self) -> Result<(), String> {
+        // A timer or an answer can take the element from a pointer that rests.
+        #[cfg(feature = "pointer-events")]
+        self.end_lost_pan()?;
         self.crossings(None)
     }
 

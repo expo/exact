@@ -5,7 +5,7 @@ use crate::ast::{
     Attr, BinOp, Expr, File, IdCarrier, Node, Placeholder, RouteDecl, RoutesDecl, TemplatePart,
     TypeExpr, UnOp,
 };
-use crate::Span;
+use crate::{Span, VisitSpans};
 use std::collections::BTreeSet;
 
 mod refused;
@@ -927,13 +927,21 @@ fn build_route_arms(
     settled_guards: bool,
     stack: &Expr,
 ) -> (Vec<Node>, Option<String>) {
-    let mut children: Vec<Vec<(&RouteDecl, Node)>> = vec![Vec::new(); routes.rows.len()];
+    let parents: Vec<_> = routes
+        .rows
+        .iter()
+        .map(|row| providing_parent(file, routes, row))
+        .collect();
+    let mut drawn = drawn_rows(file, routes, &parents);
+    // The child routes that a provider presents, and their arms.
+    let mut children: Vec<(Vec<&RouteDecl>, Vec<Node>)> = vec![Default::default(); drawn.len()];
     let mut arms = Vec::new();
     let mut index = None;
     for (i, row) in routes.rows.iter().enumerate().rev() {
-        let Some(comp_name) = &row.component else {
+        let mut rows = std::mem::take(&mut drawn[i]);
+        if rows.is_empty() {
             continue;
-        };
+        }
         let span = row.span;
         let when = |cond, page| Node::When {
             tag: 0,
@@ -942,32 +950,18 @@ fn build_route_arms(
             otherwise: Vec::new(),
             span,
         };
-        let mut cond = entry_is(row);
-        let mut entries = std::mem::take(&mut children[i]);
-        let mut page = Node::Use {
-            name: comp_name.clone(),
-            args: route_component_args(file, row, comp_name, &entries),
-            children: Vec::new(),
-            span,
-        };
-        // Each screen asks its guards about its own entry, including inherited guards.
-        if let Some(drawn) = not_refused(file, routes, row, ROUTE_ENTRY_VAR) {
-            page = when(drawn, page);
-        }
+        let mut cond = visits_any(ROUTE_ENTRY_VAR, &rows, span);
+        let (mut entries, mut entry_arms) = std::mem::take(&mut children[i]);
+        let mut page = route_page(file, routes, row, &entries);
         if !entries.is_empty() {
             // Expand each screen once. A parent presents the next visit.
             // A child without its parent presents itself in a fresh scope.
             index = Some(VISIT_INDEX.to_owned());
             entries.reverse();
-            let either = |a, b| Expr::Binary(BinOp::Or, Box::new(a), Box::new(b), span);
-            let child = entries
-                .iter()
-                .map(|(r, _)| entry_is(r))
-                .reduce(either)
-                .unwrap();
+            entry_arms.reverse();
             let detached = Expr::Binary(
                 BinOp::And,
-                Box::new(child),
+                Box::new(visits_any(ROUTE_ENTRY_VAR, &entries, span)),
                 Box::new(detached(row, stack, span)),
                 span,
             );
@@ -988,7 +982,7 @@ fn build_route_arms(
                 index: None,
                 list: Expr::Call("slice".into(), vec![stack.clone(), at(0.), at(1.)], span),
                 key: stack_key_expr(file, routes, span),
-                body: entries.into_iter().map(|(_, arm)| arm).collect(),
+                body: entry_arms,
                 span,
             };
             page = Node::Use {
@@ -997,7 +991,7 @@ fn build_route_arms(
                 children: vec![when(cond.clone(), page), next],
                 span,
             };
-            cond = either(cond, detached);
+            cond = Expr::Binary(BinOp::Or, Box::new(cond), Box::new(detached), span);
         }
         if settled_guards {
             cond = Expr::Binary(
@@ -1008,8 +1002,10 @@ fn build_route_arms(
             );
         }
         let arm = when(cond, page);
-        if let Some(p) = providing_parent(file, routes, row) {
-            children[p].push((row, arm));
+        if let Some(p) = parents[i] {
+            rows.reverse();
+            children[p].0.append(&mut rows);
+            children[p].1.push(arm);
         } else {
             arms.push(arm);
         }
@@ -1018,16 +1014,92 @@ fn build_route_arms(
     (arms, index)
 }
 
-fn entry_is(row: &RouteDecl) -> Expr {
+/// The routes that the arm of each row draws, in table order. Rows that open the same screen in the
+/// same way share the first one's arm, so the screen is expanded once for all of them. The others
+/// have no routes here. A row whose screen reads its own child routes keeps an arm to itself.
+fn drawn_rows<'a>(
+    file: &File,
+    routes: &'a RoutesDecl,
+    parents: &[Option<usize>],
+) -> Vec<Vec<&'a RouteDecl>> {
+    let mut drawn = vec![Vec::new(); routes.rows.len()];
+    let mut firsts: Vec<(usize, _)> = Vec::new();
+    for (i, row) in routes.rows.iter().enumerate() {
+        let Some(component) = &row.component else {
+            continue;
+        };
+        let has_children = parents.contains(&Some(i))
+            || (routes.rows.iter()).any(|r| r.mount.is_some() && r.parent == Some(i));
+        let mut first = i;
+        if !has_children {
+            let mut page = route_page(file, routes, row, &[]);
+            page.visit_spans(&mut |span| *span = Span::default());
+            // Lowering and the lifted requests read these from the route of the arm.
+            let mut fields: Vec<_> = (row.fields.iter())
+                .filter(|f| matches!(f.name.as_str(), "scroll" | "restore"))
+                .cloned()
+                .collect();
+            fields.visit_spans(&mut |span| *span = Span::default());
+            let props = (file.components.iter())
+                .find(|c| c.name == *component)
+                .map_or(&[][..], |c| &c.props);
+            let kinds: Vec<_> = (props.iter())
+                .map(|prop| row.param(&prop.name).map(|p| p.kind))
+                .collect();
+            let opened = (page, fields, kinds, row.split, parents[i]);
+            match firsts.iter().find(|(_, other)| *other == opened) {
+                Some((same, _)) => first = *same,
+                None => firsts.push((i, opened)),
+            }
+        }
+        drawn[first].push(row);
+    }
+    drawn
+}
+
+/// The use of a route's screen. Each screen asks its guards about its own entry, including
+/// inherited guards.
+fn route_page(file: &File, routes: &RoutesDecl, row: &RouteDecl, children: &[&RouteDecl]) -> Node {
     let span = row.span;
-    Expr::Binary(
-        BinOp::Eq,
-        Box::new(Expr::Member(
-            Box::new(Expr::Ident(ROUTE_ENTRY_VAR.into(), span)),
-            "name".into(),
+    let name = row.component.clone().unwrap_or_default();
+    let page = Node::Use {
+        args: route_component_args(file, row, &name, children),
+        name,
+        children: Vec::new(),
+        span,
+    };
+    match not_refused(file, routes, row, ROUTE_ENTRY_VAR) {
+        Some(cond) => Node::When {
+            tag: 0,
+            cond,
+            then: vec![page],
+            otherwise: Vec::new(),
             span,
-        )),
-        Box::new(Expr::Str(row.name.clone(), span)),
+        },
+        None => page,
+    }
+}
+
+/// Whether the visit called `visit` is of one of `rows`. The halves nest, so that the depth of the
+/// condition stays small for a table with hundreds of routes.
+fn visits_any(visit: &str, rows: &[&RouteDecl], span: Span) -> Expr {
+    if let [row] = rows {
+        return Expr::Binary(
+            BinOp::Eq,
+            Box::new(Expr::Member(
+                Box::new(Expr::Ident(visit.into(), span)),
+                "name".into(),
+                span,
+            )),
+            Box::new(Expr::Str(row.name.clone(), span)),
+            span,
+        );
+    }
+    let (left, right) = rows.split_at(rows.len().div_ceil(2));
+    Expr::Binary(
+        BinOp::Or,
+        Box::new(visits_any(visit, left, span)),
+        Box::new(visits_any(visit, right, span)),
         span,
     )
 }
@@ -1162,7 +1234,7 @@ fn route_component_args(
     file: &File,
     row: &RouteDecl,
     comp_name: &str,
-    children: &[(&RouteDecl, Node)],
+    children: &[&RouteDecl],
 ) -> Vec<Attr> {
     let span = row.span;
     let Some(comp) = file.components.iter().find(|c| c.name == comp_name) else {
@@ -1184,21 +1256,16 @@ fn route_component_args(
             };
             // Only matching path captures belong to both routes. The
             // query belongs to the visit that supplied it.
-            let accepts = |child: &&(&RouteDecl, Node)| {
+            let accepts = |child: &&RouteDecl| {
                 !param.is_query
                     && child
-                        .0
                         .param(&prop.name)
                         .is_some_and(|p| p.kind == param.kind)
             };
-            let raw = if children.iter().filter(accepts).count() < children.len() {
-                let allowed =
-                    children
-                        .iter()
-                        .filter(accepts)
-                        .fold(entry_is(row), |cond, (r, _)| {
-                            Expr::Binary(BinOp::Or, Box::new(cond), Box::new(entry_is(r)), span)
-                        });
+            let raw = if !children.iter().all(|r| accepts(&r)) {
+                let mut allowed = vec![row];
+                allowed.extend(children.iter().copied().filter(|r| accepts(r)));
+                let allowed = visits_any(ROUTE_ENTRY_VAR, &allowed, span);
                 Expr::Ternary(
                     Box::new(allowed),
                     Box::new(raw),
@@ -1237,9 +1304,9 @@ fn route_component_args(
     args
 }
 
-/// If `cond` is `<var>.name == "<route>"` (optionally gated by `and not @route_hold`)
-/// for a synthesized outlet entry variable (`@e` or `@e#N`), return `Some((route, var))`.
-pub(super) fn route_arm_match(cond: &Expr) -> Option<(String, String)> {
+/// The routes and the entry variable of an arm that an expanded `outlet` draws, with or without
+/// `and not @route_hold`.
+pub(super) fn route_arm_match(cond: &Expr) -> Option<(Vec<String>, String)> {
     let inner = match cond {
         Expr::Binary(BinOp::And, l, r, _)
             if matches!(
@@ -1252,11 +1319,32 @@ pub(super) fn route_arm_match(cond: &Expr) -> Option<(String, String)> {
         other => other,
     };
     // A group starts with the provider's route and also owns detached children.
-    let inner = match inner {
-        Expr::Binary(BinOp::Or, parent, ..) => parent.as_ref(),
-        other => other,
+    let routes = named_routes(inner).or_else(|| match inner {
+        Expr::Binary(BinOp::Or, parent, ..) => named_routes(parent),
+        _ => None,
+    });
+    routes.filter(|(_, var)| is_outlet_entry(var))
+}
+
+/// The route of an arm that asks for the visits of `entry` on one route. Routes that share an arm of
+/// an `outlet` open its screen alike, so the first stands for all of them. An author's arm for
+/// several routes promises nothing.
+pub fn arm_route(cond: &Expr, entry: &str) -> Option<String> {
+    let (names, var) = named_routes(cond)?;
+    let alike = names.len() == 1 || is_outlet_entry(&var);
+    names.into_iter().next().filter(|_| var == entry && alike)
+}
+
+/// The routes that `cond` names and the entry it asks, when it only asks whether the entry is of
+/// one of those routes.
+pub(super) fn named_routes(cond: &Expr) -> Option<(Vec<String>, String)> {
+    let Expr::Binary(BinOp::Or, l, r, _) = cond else {
+        return entry_route(cond).map(|(name, var)| (vec![name], var));
     };
-    entry_route(inner).filter(|(_, var)| is_outlet_entry(var))
+    let (mut names, var) = named_routes(l)?;
+    let (others, same) = named_routes(r)?;
+    names.extend(others);
+    (same == var).then_some((names, var))
 }
 
 /// Whether `var` is the loop variable of an expanded `outlet`, renamed or not.

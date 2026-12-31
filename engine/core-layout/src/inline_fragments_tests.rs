@@ -5,7 +5,7 @@ use exact_core::{
 };
 
 /// Every character is as wide as its font size. Says whether its glyphs show every text.
-struct Square(bool);
+pub(super) struct Square(pub(super) bool);
 
 impl Shaper for Square {
     fn shape(&mut self, req: &ShapeRequest<'_>) -> ShapedRun {
@@ -246,4 +246,152 @@ fn a_line_that_is_cut_in_its_middle_has_no_parts() {
         let placed = session.run_fragments(text, &|_| true).unwrap();
         assert_eq!(placed.len(), parts, "{words} {every}");
     }
+}
+
+/// Two runs of 64 and 96.
+fn wednesdays(rules: &[(StylePropId, StyleValue)]) -> [(f32, f32); 2] {
+    let (mut session, root) = label_session_with(Square(true));
+    let text = label(&mut session, root, "", rules.iter().copied());
+    label(&mut session, text, "Wedn", []);
+    label(&mut session, text, "esdays", []);
+    let placed = session.run_fragments(text, &|_| true).unwrap();
+    let [first, second] = &placed[..] else {
+        panic!("{placed:?} {rules:?}")
+    };
+    [first, second].map(|(_, parts)| {
+        assert_eq!(parts.len(), 1, "{rules:?}");
+        (parts[0].x, parts[0].x + parts[0].width)
+    })
+}
+
+#[test]
+fn runs_follow_letters_that_are_moved_closer_together() {
+    use exact_core::style_ir::StylePropId as P;
+    let [nowrap, clip, ellipsis] = super::ellipsis::ONE_LINE;
+    let middle = (P::TEXT_OVERFLOW, StyleValue::Keyword(2));
+    let closer = (P::ALLOWS_TIGHTENING, StyleValue::Keyword(2));
+    let width = (P::WIDTH, StyleValue::Length(153 * 64));
+    let rtl = (P::DIRECTION, StyleValue::Direction(Direction::Rtl));
+    for cut in [ellipsis, middle] {
+        for rules in [&[][..], &[rtl]] {
+            let rules = [&[nowrap, clip, cut, closer, width][..], rules].concat();
+            let [first, second] = wednesdays(&rules);
+            // The fifth letter is four of the nine gaps along, which share the 7 that are too much.
+            let between = 64. - 7. * 4. / 9.;
+            let wanted = [(first.0, 0.), (first.1, between), (second.0, between)];
+            for (is, wanted) in wanted.into_iter().chain([(second.1, 153.)]) {
+                assert!((is - wanted).abs() < 0.02, "{is} not {wanted}: {rules:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn runs_follow_the_lines_of_a_text_that_is_a_flex_container() {
+    use exact_core::style_ir::StylePropId as P;
+    let flex = (P::DISPLAY, StyleValue::Display(CoreDisplay::Flex));
+    let width = (P::WIDTH, StyleValue::Length(200 * 64));
+    let justify = (P::JUSTIFY, StyleValue::Keyword(3));
+    let align = (P::TEXT_ALIGN, StyleValue::Keyword(2));
+    assert_eq!(wednesdays(&[width, align]), [(20., 84.), (84., 180.)]);
+    assert_eq!(
+        wednesdays(&[width, flex, justify]),
+        [(20., 84.), (84., 180.)]
+    );
+    assert_eq!(wednesdays(&[width, flex, align]), [(0., 64.), (64., 160.)]);
+}
+
+/// Every letter is 16 wide.
+#[test]
+fn a_run_holds_its_padding_and_what_stands_beside_those_in_it() {
+    use exact_core::style_ir::StylePropId as P;
+    let px = |points: i32| StyleValue::Length(points * 64);
+    let one = StyleValue::Factor(1f32.to_bits());
+    let border = |side, style| [(side, one), (style, StyleValue::Keyword(2))];
+    let left = border(P::BORDER_WIDTH_LEFT, P::BORDER_STYLE_LEFT);
+    let right = border(P::BORDER_WIDTH_RIGHT, P::BORDER_STYLE_RIGHT);
+    let rtl = [(P::DIRECTION, StyleValue::Direction(Direction::Rtl))];
+    let (mut session, root) = label_session_with(Square(true));
+    let mut parts =
+        |rules: &[_], build: &dyn Fn(&mut exact_core::CoreSession, SlotId) -> Vec<SlotId>| {
+            let text = label(&mut session, root, "", rules.iter().copied());
+            let picked = build(&mut session, text);
+            let placed = session
+                .run_fragments(text, &|id| picked.contains(&id))
+                .unwrap();
+            let parts = placed.into_iter().map(|(id, parts)| {
+                let parts = parts.iter().map(|f| (f.x, f.x + f.width, f.start, f.end));
+                (
+                    picked.iter().position(|p| *p == id).unwrap(),
+                    parts.collect::<Vec<_>>(),
+                )
+            });
+            parts.collect::<Vec<_>>()
+        };
+    let pads = [(P::PAD_LEFT, px(8)), (P::PAD_RIGHT, px(4))];
+    let edges = [&pads[..], &left, &right].concat();
+
+    // The border is around it, and the next word after that.
+    let one = parts(&[], &|s, text| {
+        label(s, text, "a", []);
+        let run = label(s, text, "bc", edges.iter().copied());
+        vec![run, label(s, text, "d", [])]
+    });
+    let wanted = [
+        (0, vec![(17., 61., true, true)]),
+        (1, vec![(62., 78., true, true)]),
+    ];
+    assert_eq!(one, wanted);
+
+    // Each end is on one line alone.
+    let two = parts(&[], &|s, text| vec![label(s, text, "ab cde fgh", pads)]);
+    assert_eq!(
+        two,
+        [(0, vec![(0., 104., true, false), (0., 52., false, true)])]
+    );
+
+    // An element that nobody picks is in the one around it, and one around it is not in the element.
+    let nested = parts(&[], &|s, text| {
+        let far = label(s, text, "", pads);
+        let outer = label(s, far, "", edges.iter().copied());
+        label(s, outer, "a", edges.iter().copied());
+        let inner = label(s, outer, "b", edges.iter().copied());
+        vec![outer, inner]
+    });
+    let wanted = [
+        (0, vec![(9., 81., true, true)]),
+        (1, vec![(48., 76., true, true)]),
+    ];
+    assert_eq!(nested, wanted);
+
+    // An image is a run without a part of its own.
+    let image = parts(&[], &|s, text| {
+        let run = label(s, text, "", pads);
+        let site = text_site([]);
+        let made = s.turn(|t| {
+            let id = t.layout_node("", Some(run), LayoutKind::Image, Default::default(), site)?;
+            t.set_style_value(id, P::WIDTH, Some(StyleOperand::Value(px(12))))?;
+            Ok(id)
+        });
+        label(s, run, "a", []);
+        vec![run, made.unwrap()]
+    });
+    assert_eq!(image, [(0, vec![(0., 40., true, true)])]);
+
+    // A run that an ellipsis cuts ends at the edge of the box, and one after it is not shown.
+    let cut = parts(&super::ellipsis::ONE_LINE, &|s, text| {
+        let run = label(s, text, "abcdefghijk", edges.iter().copied());
+        vec![run, label(s, text, "l", pads)]
+    });
+    assert_eq!(cut, [(0, vec![(1., 165., true, false)])]);
+
+    let mirrored = parts(&rtl, &|s, text| {
+        let run = label(s, text, "\u{5d0}\u{5d1}", edges.iter().copied());
+        vec![run, label(s, text, "\u{5d2}", [])]
+    });
+    let wanted = [
+        (0, vec![(120., 164., true, true)]),
+        (1, vec![(103., 119., true, true)]),
+    ];
+    assert_eq!(mirrored, wanted);
 }

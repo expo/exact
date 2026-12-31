@@ -915,10 +915,10 @@ impl<D: Door> Engine for Collected<D> {
 impl<D: Door> Carries for Collected<D> {
     fn test_stream(
         &mut self,
-        _cap: &Self::Capability,
-        _event: &exact_core_engine::StreamTurn,
+        cap: &Self::Capability,
+        event: &exact_core_engine::StreamTurn,
     ) -> Verdict {
-        Verdict::AppRefused
+        self.dispatch(|engine| engine.stream_turn(cap, event))
     }
 
     fn test_clock(&mut self, step: TestClock) -> Result<Option<TestClock>, String> {
@@ -951,6 +951,49 @@ impl<D: Door> Carries for Collected<D> {
 
     fn reread(&mut self) -> bool {
         self.dispatch(|engine| engine.refresh_app_sources())
+    }
+
+    fn refresh_sources(&mut self, sources: &[&str]) -> bool {
+        if sources.is_empty() {
+            self.dispatch(|engine| engine.refresh_app_sources())
+        } else {
+            self.dispatch(|engine| engine.refresh_terminal_sources(sources))
+        }
+    }
+
+    fn open_compiled_stream(&mut self, cap: &Self::Capability, lossless: bool) -> Verdict {
+        self.engine.open_stream_read(cap, lossless)
+    }
+
+    fn publish_compiled_stream_value(
+        &mut self,
+        cap: &Self::Capability,
+        sequence: u64,
+        bytes: &[u8],
+    ) -> Verdict {
+        self.engine.publish_stream_value_bytes(cap, sequence, bytes)
+    }
+
+    fn publish_compiled_stream_table(
+        &mut self,
+        cap: &Self::Capability,
+        sequence: u64,
+        table: &exact_engine_api::SharedBytes,
+    ) -> Verdict {
+        self.engine.publish_stream_table(cap, sequence, table)
+    }
+
+    fn publish_compiled_stream_bytes(
+        &mut self,
+        cap: &Self::Capability,
+        sequence: u64,
+        bytes: &exact_engine_api::SharedBytes,
+    ) -> Verdict {
+        self.engine.publish_stream_bytes(cap, sequence, bytes)
+    }
+
+    fn finish_compiled_stream(&mut self, cap: &Self::Capability) -> Verdict {
+        self.engine.finish_actor_read(cap)
     }
 
     fn keep_settings(&mut self, store: Arc<dyn exact_core_plan::RootSettings>) {

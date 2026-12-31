@@ -70,6 +70,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         mounted.is_some_and(|(session, id)| session.window_position(id).is_some())
     }
 
+    /// Whether a scroller keeps vertical gestures from the scrollers around it
+    /// (`overscroll-behavior-y`).
+    pub fn contains_scroll(&self, node: u32) -> bool {
+        let extended = self
+            .mounted_node(node)
+            .and_then(|(session, id)| session.core().reader_extended(id));
+        extended.is_some_and(|e| e.overscroll_y() != 0)
+    }
+
     /// Safe scroll-offset interval over which active drag/deceleration frames
     /// need not wake the engine.
     pub fn scroll_quiet_interval(&self, node: u32) -> Option<(f64, f64)> {
@@ -603,7 +612,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     }
                     Ok(())
                 };
-                if let Some(id) = self.scrollend_target(node, generation, true) {
+                // A host with `scroll-rests` sends `scrollend` itself, once its movement rests.
+                let rests = cfg!(feature = "scroll-rests") && !command && !self.authored_test();
+                let target = self.scrollend_target(node, generation, true);
+                if let Some(id) = target.filter(|_| !rests) {
                     let verdict = self.deliver_action(id, Scrollend, None, writes);
                     settle(self, verdict, writes)?;
                 }

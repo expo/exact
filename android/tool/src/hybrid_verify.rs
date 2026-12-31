@@ -917,6 +917,9 @@ fn verify_folder(
         ])
     })?;
     let mut recorded = native_views::push::recorded(&decoded_plan);
+    if dex_classes.contains(native_views::sharing::TARGET_CLASS) {
+        recorded.insert(native_views::sharing::TARGET_ID);
+    }
     // Without app.json the APK's release record identifies the optional provider.
     let google = local::uses_sign_in(&decoded_plan, "google");
     if let Some(app) = options.app_dir.as_deref() {

@@ -614,15 +614,19 @@ impl Host {
         settled: JsValue,
         result: Option<&Shape>,
     ) -> Result<Vec<u8>, RuntimeFault> {
-        encode_js_reply_to_plan_bytes(
+        let encoded = encode_js_reply_to_plan_bytes(
             vm,
             settled,
             result,
             config.memory_limit_bytes,
             #[cfg(debug_assertions)]
             None,
-        )
-        .map_err(Self::encode_fault)
+        );
+        #[cfg(exact_skipped_lists)]
+        if let Some(shape) = result {
+            exact_js_value::skipped::log(shape);
+        }
+        encoded.map_err(Self::encode_fault)
     }
 
     pub(crate) fn encode_fault(error: ReplyDecodeErr) -> RuntimeFault {

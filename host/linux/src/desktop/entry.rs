@@ -220,6 +220,12 @@ pub(super) fn linked(protocol: String, provider: Option<api::Provider>) -> Strin
     let sockets = cfg!(feature = "socket-streams").then_some(api::SOCKETS);
     let clock = cfg!(feature = "wall-clock").then_some(api::CLOCK);
     let context = cfg!(feature = "context-menus").then_some(api::CONTEXT);
+    let refuses = matches!(
+        provider,
+        Some(api::Provider::Regions | api::Provider::World(_))
+    );
+    let ranges = cfg!(feature = "field-decorations") && !refuses;
+    let ranges = ranges.then_some(api::DECORATIONS);
     #[cfg(feature = "query-secrets")]
     let secrets = Some(api::live::SECRETS);
     #[cfg(not(feature = "query-secrets"))]
@@ -240,6 +246,7 @@ pub(super) fn linked(protocol: String, provider: Option<api::Provider>) -> Strin
         .chain(clock)
         .chain(secrets)
         .chain(files)
+        .chain(ranges)
         .chain(provider.into_iter().flat_map(beside_queries))
         .collect();
     protocol + &linked

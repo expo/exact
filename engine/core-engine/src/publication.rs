@@ -13,12 +13,14 @@ pub(crate) mod offsets;
 mod project;
 #[cfg(all(exact_native, exact_window_rotors))]
 pub(crate) mod rotors;
+#[cfg(all(exact_tier2_text, feature = "uniform"))]
+mod run_boxes;
 mod sites;
 mod structure;
 mod typeset;
 mod update;
 pub(crate) mod visibility;
-pub(super) use sites::Sites;
+pub(super) use sites::{binds_href, Sites};
 
 impl<const SELECT: u32> Sites<SELECT> {
     fn row_with_site(
@@ -109,6 +111,17 @@ impl<const SELECT: u32> Sites<SELECT> {
                     sides,
                     exact_scene::RouteMotion::new(node),
                     format!("{enter}\n{exit}"),
+                );
+            }
+        }
+        #[cfg(all(exact_native, exact_glass_unions))]
+        if kind == Kind::Button {
+            let name = carried_ref.and_then(|set| carried::column_text(set, PropId::GlassUnion));
+            if let Some(name) = name.filter(|name| name.with_str(|n| !matches!(n, "" | "none"))) {
+                insert(
+                    sides,
+                    exact_scene::GlassUnion::new(node),
+                    name.try_string().map_err(fault)?,
                 );
             }
         }
@@ -710,6 +723,15 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             _ => crate::carried::separator_role(kind, row, core),
         };
+        #[cfg(exact_native)]
+        let unset_href = row.properties.string(StringProperty::Href).is_none()
+            && (kind == Kind::Pressable
+                || row.properties.role() == Some(exact_scene::Role::Link as u32))
+            && binds_href(&self.plan, site.declaration);
+        #[cfg(exact_native)]
+        if unset_href && !site.press {
+            flags &= !(exact_scene::flag::PRESSABLE | exact_scene::flag::FOCUSABLE);
+        }
         #[cfg(exact_canvas_images)]
         let loading = if kind == Kind::Image {
             crate::carried::ImageLoading::read(carried_ref)
@@ -821,6 +843,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                         && exact_core_plan::photo_input(
                             &self.plan,
                             &self.plan.node(exact_plan::NodesId(site.declaration)),
+                            !cfg!(exact_host_appkit),
                         )
                     {
                         fc.flags |= 1 << 10;
@@ -1142,6 +1165,9 @@ impl<const SELECT: u32> Sites<SELECT> {
                     fields.text = Some(text.try_string().map_err(fault)?);
                 }
             }
+            if unset_href && fields.role == Some(exact_scene::Role::Link as u32) {
+                fields.role = (!site.press).then_some(exact_scene::Role::None as u32);
+            }
             fields.role = fields.role.or(implicit_role);
             #[cfg(exact_access_sets)]
             if fields.role.is_none() {
@@ -1415,7 +1441,10 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(exact_tier2_text)]
         if kind == Kind::Text {
-            if let Some(wire) = core.glyph_lines(row.id) {
+            #[cfg_attr(not(feature = "uniform"), allow(unused_mut))]
+            if let Some(mut wire) = core.glyph_lines(row.id) {
+                #[cfg(feature = "uniform")]
+                self.run_boxes(core, row.id, &mut wire)?;
                 insert(sides, exact_scene::GlyphLines::new(node, 0), wire);
             }
         }

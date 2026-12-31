@@ -2,6 +2,9 @@ use super::*;
 use crate::desktop::wait_tests::wait;
 use futures_channel::mpsc::UnboundedReceiver;
 
+#[cfg(feature = "script-actor")]
+#[path = "origin_tests/actor.rs"]
+mod actor;
 #[cfg(all(feature = "clipboard", feature = "clipboard-rich"))]
 #[path = "origin_tests/clipboard.rs"]
 pub(in crate::desktop) mod clipboard;
@@ -97,6 +100,8 @@ pub(in crate::desktop) fn channels(
         commands,
         #[cfg(feature = "commands")]
         port: None,
+        #[cfg(feature = "app-code")]
+        platform_main: None,
         frames,
         input,
         events,

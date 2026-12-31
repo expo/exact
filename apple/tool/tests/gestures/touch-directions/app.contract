@@ -15,6 +15,17 @@ component App:
     kept = true
   action cancel:
     kept = false
+  state locked = true
+  state status = "Idle"
+  action unlock:
+    locked = false
+    status = "Tapped"
+  action reveal:
+    status = "Revealed"
+  action draw(dx: number, dy: number):
+    status = "Dragging"
+  action lift(vx: number, vy: number):
+    status = "Released"
   view:
     column padding-top=80:
       text `Swipes ${swipes}` height=30
@@ -29,3 +40,10 @@ component App:
           column height=900 pointermove=move pointercancel=cancel:
             box height=180
             text "Feed"
+      column position="relative" width=300 height=160 pan=draw panrelease=lift touch-action="pan-y":
+        button "Open" press=unlock width=120 height=50 -exact-pan-start=(locked ? "none" : "auto")
+        button "Under" press=reveal width=120 height=50
+        box position="absolute" top=50 left=0 width=120 height=50 transition="opacity 1s" -exact-pan-start=(locked ? "none" : "auto")
+        button "Disabled" position="absolute" top=0 left=140 width=120 height=50 press=reveal disabled=true -exact-pan-start="none"
+        box position="absolute" top=50 left=140 width=120 height=50 disabled=true -exact-pan-start="none"
+        text status testId="status"

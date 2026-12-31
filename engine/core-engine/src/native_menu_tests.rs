@@ -255,6 +255,24 @@ component App:
               button role="menuitemcheckbox" aria-checked=(saved == aimed) press=save popovertarget=`inner-${e.id}` popovertargetaction="hide" testId="Trip":
                 text "Trip"
 "#;
+    for press in ["", "press=aim(item)"] {
+        let refused = source
+            .replace("  home \"/\"", "  home \"/\"\n  item \"/item/:id\"")
+            .replace("href=\"/\"", &format!("href=path(\"item\", aimed) {press}"));
+        let plan = contract::compile(&refused).unwrap();
+        let mut h = Host::new(&plan);
+        h.apply(&Op::Open("/"));
+        let taken = h.apply(&Op::Present);
+        assert!(taken.starts_with("taken"), "{taken}");
+        let lake = h.node("Lake");
+        assert!(h.scene.row::<ContextMenu>(lake).is_none());
+        if !press.is_empty() {
+            assert!(h.apply(&Op::Press("Lake")).contains("Accepted"));
+            h.apply(&Op::Take);
+            h.apply(&Op::Present);
+            assert!(h.scene.row::<ContextMenu>(lake).is_some());
+        }
+    }
     let preview_row = "            button appearance";
     for mutation in [
         source.replace("testId=\"preview\"", "popovertargetaction=\"hide\""),

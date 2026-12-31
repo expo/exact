@@ -53,6 +53,8 @@ impl Inner {
 #[cfg_attr(test, derive(Default))]
 pub(super) struct Pictures<'a> {
     pub previous: u64,
+    /// Where the session clock reads zero.
+    pub zero: motion::Clock,
     pub palette: paint::Palette,
     /// The presenter composes every box itself, so none is painted into the ground.
     pub whole: bool,
@@ -145,6 +147,7 @@ pub(super) fn project<const MOTION: bool>(
     parts: &HashMap<u32, exact_core_engine::ReorderPart>,
     Pictures {
         previous,
+        zero,
         palette,
         whole,
         #[cfg(feature = "commands")]
@@ -306,7 +309,8 @@ pub(super) fn project<const MOTION: bool>(
             if top == Some(node) {
                 let motion = meta.motion.take().filter(|_| MOTION);
                 let motion = motion.map(|m| {
-                    motion::Motion::read(*m, host.engine.plan(), scene, companion, node, skip)
+                    let plan = host.engine.plan();
+                    motion::Motion::read(*m, plan, scene, companion, node, skip, zero)
                 });
                 dialog = Some(Modal {
                     target: Target {
@@ -736,6 +740,7 @@ pub(super) fn project<const MOTION: bool>(
                     end: End {
                         opens,
                         follows: list.is_some_and(|list| list.end_slack > 0.),
+                        contains: host.engine.contains_scroll(node),
                         page: if across { rect.w } else { rect.h },
                     },
                     joins_press: host.joins_press,
@@ -1030,9 +1035,10 @@ pub(super) fn project<const MOTION: bool>(
             language: spoken.map_or_else(Default::default, |id| text::language(scene, id)),
             style,
             meta,
-            motion: match motion
-                .map(|m| motion::Motion::read(*m, host.engine.plan(), scene, companion, node, skip))
-            {
+            motion: match motion.map(|m| {
+                let plan = host.engine.plan();
+                motion::Motion::read(*m, plan, scene, companion, node, skip, zero)
+            }) {
                 Some(Ok(motion)) => Some(motion.place(scene, companion, node)),
                 Some(Err(why)) => {
                     unread.get_or_insert(why);

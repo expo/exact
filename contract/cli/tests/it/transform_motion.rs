@@ -139,10 +139,12 @@ fn a_saved_plan_is_refused_for_the_looks_its_source_is() {
         ))
     };
     for (source, refused) in [
-        (app(r#"row transform=(on ? "rotateY(0.25turn)" : none)"#), "ios android linux windows"),
+        (app(r#"box transform="perspective(600px) rotateX(60deg)""#), "android linux windows"),
+        (app(r#"row transform=(on ? "rotateX(45deg)" : "perspective(800px) rotateY(-6deg)")"#), "android linux windows"),
+        (app(r#"row transform=(on ? "rotateY(0.25turn)" : none)"#), "android linux windows"),
         (app(r#"box transform=(`${on}` == "rotateY(6deg)" ? "none" : "skewX(5deg)")"#), ""),
-        (app(r#"box transform="rotateY(6deg)""#), "ios android linux windows"),
-        (app(r#"column translate="2px" rotate=1 transform=(on ? "none" : "perspective(800px) rotateY(-6deg)")"#), "ios android linux windows"),
+        (app(r#"box transform="rotateY(6deg)""#), "android linux windows"),
+        (app(r#"column translate="2px" rotate=1 transform=(on ? "none" : "perspective(800px) rotateY(-6deg)")"#), "android linux windows"),
         (sway("transform=\"skewX(5deg)\""), ""),
         (sway("transform=\"scale(2) rotate(5deg)\""), ""),
         (app("box transform=(on ? \"none\" : \"matrix(1, 0, 1, 1, 0, 0)\")"), ""),
@@ -198,8 +200,12 @@ fn a_saved_backdrop_colour_is_not_read_from_the_data_of_the_app() {
 }
 
 #[test]
-fn y_turns_are_literal_box_choices() {
+fn tilts_are_literal_box_choices() {
     for view in [
+        r#"box transform="rotateX(5deg) rotateY(6deg)""#,
+        r#"box transform="rotateX(6deg)" transition="all 1s""#,
+        r#"svg transform="rotateX(6deg)""#,
+        r#"text "Tilt" transform="rotateX(5deg)""#,
         r#"view transform="rotateY(5deg)""#,
         r#"button "Tilt" transform="rotateY(5deg)""#,
         r#"svg transform="rotateY(5deg)""#,
@@ -244,21 +250,21 @@ fn y_turn_keyframes_are_refused() {
 }
 
 #[test]
-fn only_selected_turns_need_web() {
+fn only_selected_turns_need_a_presenter() {
     let path = std::path::Path::new("app.contract");
     let source = r#"type Page = { platform: string }
 component App:
   resource page = exactPage() as shape Page
   view:
     column:
-      if page.platform == "web":
+      if page.platform == "web" || page.platform == "ios" || page.platform == "macos":
         box transform="rotateY(6deg)"
-      box transform=(page.platform == "web" ? "rotateY(6deg)" : "none")
+      box transform=(page.platform == "web" || page.platform == "ios" || page.platform == "macos" ? "rotateY(6deg)" : "none")
 "#;
     let mut session = contract::CompileSession::new();
     session.set_contract_overlay(path, source);
     session
-        .check_target(path, Some("ios"), &mut Default::default())
+        .check_target(path, Some("android"), &mut Default::default())
         .unwrap();
 }
 
@@ -277,6 +283,61 @@ fn a_font_refusal_does_not_hide_the_turn() {
                 errors.iter().any(|e| e.message.contains(name)),
                 "{errors:?}"
             );
+        }
+    }
+}
+
+#[test]
+fn ios_keeps_a_tilt_inside_the_box_a_gesture_moves() {
+    let path = Path::new("app.contract");
+    for (view, owner) in [
+        (
+            r#"column id="photo" width=90 height=90 transform="rotateY(6deg)":
+        column transformDragFor="photo" transformgeometry=drag transformrelease=release"#,
+            Some("transformDragFor"),
+        ),
+        (
+            r#"row gesture="swipe(both, knee=64)" transform="rotateX(6deg)""#,
+            Some("gesture"),
+        ),
+        (
+            r#"row gesture="swipe(both, knee=64)" transform="rotateY(6deg)""#,
+            Some("gesture"),
+        ),
+        (
+            r#"row gesture="swipe(both, knee=64)":
+        column transform="rotateY(6deg)""#,
+            None,
+        ),
+    ] {
+        let source = format!(
+            r#"component App:
+  state on = true
+  action drag(bw: number, bh: number, pw: number, ph: number):
+    on = false
+  action release(x: number, y: number, scale: number, vx: number, vy: number, vs: number):
+    on = true
+  view:
+    column:
+      {view}
+"#
+        );
+        let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+        let saved = Plan::decode(&plan.encode()).unwrap();
+        for source in [Some(&map), None] {
+            let result = contract::check_plan_target(&saved, "ios", source, path);
+            if let Some(owner) = owner {
+                let errors = result.unwrap_err();
+                assert!(
+                    errors.iter().any(|e| e.id == "lower-attr-value"
+                        && ["rotateX", "rotateY", owner, "inside"]
+                            .iter()
+                            .all(|name| e.message.contains(name))),
+                    "{errors:?}"
+                );
+            } else {
+                result.unwrap();
+            }
         }
     }
 }

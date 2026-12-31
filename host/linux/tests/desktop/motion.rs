@@ -7,6 +7,8 @@ use gtk4::{graphene::Point, PickFlags};
 mod drags;
 #[path = "motion_ends.rs"]
 mod ends;
+#[path = "motion_start.rs"]
+mod start;
 #[path = "visibility.rs"]
 mod visibility;
 

@@ -419,6 +419,31 @@ fn a_present_operation_is_called_from_contract_and_not_typescript() {
 }
 
 #[test]
+fn compiled_app_code_admits_activation_package_operations() {
+    let app = crate::diagnostics::App::new();
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"test.clip","name":"Clip"},"packages":["@exact/clipboard"]}"#,
+    );
+    app.write(
+        "app.rs",
+        "use exact_packages::clipboard::read_text;\nasync fn run() { let _ = read_text().await; }\n",
+    );
+    let entry = app.write(
+        "app.contract",
+        "component App:\n  resource val = readClip() as shape string\n  view:\n    text val\n",
+    );
+    let plan = contract::compile_path(&entry)
+        .expect("compiled app code must be allowed to call activation: true operations");
+    assert!(
+        plan.modules.iter().any(
+            |m| plan.str(m.package) == "@exact/clipboard" && plan.str(m.declared) == "readText"
+        ),
+        "readText must be linked into plan.modules for compiled code"
+    );
+}
+
+#[test]
 fn a_saved_read_must_still_select_a_read_before_linking() {
     use exact_module_schema::{local, Target};
     let app = crate::diagnostics::App::new();
@@ -820,6 +845,55 @@ export async function probe() { return await keys.read("totp.entries") ?? ""; }"
             "{e:?}"
         );
         assert_eq!(e.message.contains("HttpOnly"), host == "web", "{e:?}");
+    }
+}
+
+/// Linux refuses `dataActor` beside the collection of an account, so the remedy does not name it.
+#[test]
+fn linux_suggests_a_client_for_a_secret_only_where_it_can_keep_one() {
+    let account = include_str!("../../../tests/fixtures/account/app.contract");
+    let device = r#"type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  resource answer = probe() as shape string else empty()
+  view:
+    list virtualized=true height=384 estimated-item-height=48:
+      for note in notes:
+        row height=48:
+          text answer
+"#;
+    for (contract, manifest, suggests) in [
+        (
+            account,
+            include_str!("../../../tests/fixtures/account/app.json"),
+            false,
+        ),
+        (
+            device,
+            r#"{"app":{"id":"dev.exact.notes","name":"Notes"}}"#,
+            true,
+        ),
+    ] {
+        let app = crate::diagnostics::App::new();
+        let path = app.write("app.contract", contract);
+        app.write("app.json", manifest);
+        app.write(
+            "app.ts",
+            r#"import { read } from "exact:secrets";
+export const grants = "secret.keep totp.entries";
+export async function probe() { return await read("totp.entries") ?? ""; }"#,
+        );
+        let errors = contract::CompileSession::default()
+            .check_target(&path, Some("linux"), &mut Default::default())
+            .err()
+            .unwrap();
+        let message = &errors[0].message;
+        assert!(
+            message.contains("exact:secrets") && message.contains("Remove"),
+            "{message}"
+        );
+        assert_eq!(message.contains("dataActor"), suggests, "{message}");
     }
 }
 

@@ -115,3 +115,25 @@ struct MacRetirePool {
     }
   }
 }
+
+/// Whether VoiceOver and Switch Control run. The system reads its preferences each time it is asked.
+@MainActor final class MacAssistance {
+  private(set) var voiceOver = false
+  private(set) var switchControl = false
+  private var observations: [NSKeyValueObservation] = []
+
+  init() {
+    read()
+    // AppKit does not say which thread delivers these changes.
+    observations = [\NSWorkspace.isVoiceOverEnabled, \.isSwitchControlEnabled].map { key in
+      NSWorkspace.shared.observe(key) { [weak self] _, _ in
+        Task { @MainActor in self?.read() }
+      }
+    }
+  }
+
+  private func read() {
+    voiceOver = NSWorkspace.shared.isVoiceOverEnabled
+    switchControl = NSWorkspace.shared.isSwitchControlEnabled
+  }
+}
