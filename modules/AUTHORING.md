@@ -202,7 +202,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`screen-capture`](https://exact.expo.dev/docs/platforms/windows#take-a-picture-of-every-display) | Windows | `device.screen-capture` | None |
 | [`screenshots`](https://exact.expo.dev/docs/platforms/windows#save-an-existing-screenshot) | Windows | `fs.read` for the source and `fs.write screenshots:/` | None |
 | `shortcut-holds` | macOS | `device.global-shortcuts` | None |
-| `speech` | iOS, macOS, Android | `speech.recognize`, `media.microphone` | `NSSpeechRecognitionUsageDescription`, `NSMicrophoneUsageDescription`, Android `RECORD_AUDIO` |
+| `speech` | iOS, macOS, Android, web | `speech.recognize`, `media.microphone` | `NSSpeechRecognitionUsageDescription`, `NSMicrophoneUsageDescription`, Android `RECORD_AUDIO` |
 | [`speech-synthesis`](#highlight-the-spoken-text) | iOS, macOS, Android, web | None | None |
 | [`group-storage`](#share-files-between-ios-apps) | iOS, macOS | `group:<id>/` | App Group |
 | [`kv-storage`](#keep-drafts-and-preferences) | iOS, macOS, Android, web | `storage.files` | None |
@@ -324,15 +324,47 @@ call fails or the user declines.
   In the [commands example](https://github.com/expo/exact/blob/main/modules/schema/src/local/install/speech/commands.contract),
   press **Listen**, say “play again” and press **Stop**. Call
   `startListening(locale="en-US")` from a press. A refusal of microphone
-  access returns `false`. Apple requires on-device recognition for the
-  locale. Android uses the on-device recognizer when available on Android
-  12 or later. Otherwise the [system recognizer](https://developer.android.com/reference/android/speech/SpeechRecognizer)
-  may send audio to its provider. With no recognizer Android returns `false`.
+  access returns `false`. So does a device or browser with no recognizer,
+  except on Apple hosts, where the call fails.
+
+  To know before the press, read `speechAvailability` into a resource. It
+  asks for no permission. `"unavailable"` means that this device or browser
+  has no recognizer, as in Firefox. On Android, and in a browser without
+  `SpeechRecognition.available()`, `"available"` does not cover the language.
+
+  ```contract
+  use speechAvailability, startListening from "local/speech"
+
+  component App:
+    resource recognizer = speechAvailability(locale="en-US") as shape string else empty()
+    mutation started as shape bool
+    action listen:
+      send started = startListening(locale="en-US")
+    view:
+      button "Listen" press=listen disabled=(recognizer == "unavailable")
+  ```
+
+  Apple hosts recognize speech only on the device. Android uses the
+  on-device recognizer when available on Android 12 or later. Otherwise the
+  [system recognizer](https://developer.android.com/reference/android/speech/SpeechRecognizer)
+  may send audio to its provider. A browser may also
+  [send the sound to a server](https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition).
+  Chrome does so by default, so tell people before they press.
+
+  To keep the sound on the device, pass `processLocally=true` to both calls.
+  Where the device cannot do it, `speechAvailability` answers `"unavailable"`
+  and `startListening` returns `false`. Neither falls back to a server. In a
+  browser the first answer can be `"downloadable"` or `"downloading"`. Then
+  `startListening` first asks the browser to install the language, which can
+  take a while, and returns once it listens.
 
   After a successful start, `stopListening()` waits up to five seconds for
-  the final words. On Android it returns the latest result even if the
-  recognizer stopped early, or an empty string if it heard nothing.
-  Leaving the foreground or closing the Android session ends the take.
+  the final words. On Android and the web the recognizer can stop by itself
+  at the end of a phrase. The call then returns what it heard, or an empty
+  string if it heard nothing. On the web the call fails if the browser's
+  speech service failed before it heard a word.
+  Leaving the foreground or closing the Android session ends the take. On the
+  web, hiding or leaving the page ends it.
   Stop before navigating away from a practice screen.
 
   Use one microphone at a time. Finish `closeMicrophone()` before listening
