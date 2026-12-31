@@ -441,7 +441,8 @@ impl HostFileService {
             let watch_id = self.alloc_watch_id();
             let raw_path = path.to_path_buf();
             let canonical = fs::canonicalize(path).unwrap_or_else(|_| raw_path.clone());
-            let mut hub = self.watches.lock().unwrap_or_else(|e| e.into_inner());
+            let mut hub_guard = self.watches.lock().unwrap_or_else(|e| e.into_inner());
+            let hub = &mut *hub_guard;
             if hub.watcher.is_none() {
                 let (sink, entries_ref) = (self.on_change.clone(), hub.entries.clone());
                 hub.watcher = Some(
@@ -595,13 +596,14 @@ impl HostFileService {
         #[cfg(all(feature = "watch", any(target_os = "linux", target_os = "android")))]
         {
             use notify::Watcher;
-            let mut hub = self.watches.lock().unwrap_or_else(|e| e.into_inner());
+            let mut hub_guard = self.watches.lock().unwrap_or_else(|e| e.into_inner());
+            let hub = &mut *hub_guard;
             let (is_empty, unwatch_path, rewatch) = {
                 let mut entries = hub.entries.lock().unwrap_or_else(|e| e.into_inner());
                 let removed = entries.remove(&watch_id);
                 let empty = entries.is_empty();
                 let (up, rw) = match removed {
-                    Some(e) if empty => {
+                    Some(_) if empty => {
                         hub.planner.applied.clear();
                         (None, Vec::new())
                     }
