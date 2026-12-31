@@ -774,6 +774,12 @@ impl Report<'_> {
             if exact_core_plan::presentation::optional_sidebar(self.plan, node, &binding) {
                 continue;
             }
+            if let Some(why) = exact_core_plan::spin_value_refusal(&binding, "Windows") {
+                if !exact_core_plan::is_own_spinbutton(self.plan, node) {
+                    self.refuse(why, Some(site));
+                }
+                continue;
+            }
             match MENU.iter().any(|p| binding.is_prop(*p)) {
                 true => self.menu(node, &binding, site),
                 false if binding.is_prop(PropId::TabIndex) => {

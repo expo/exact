@@ -394,15 +394,53 @@ component App:
 "#
         );
         let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
-        for host in ["ios", "macos", "android"] {
+        for host in ["ios", "macos", "android", "linux", "windows"] {
             contract::check_plan_target(&plan, host, Some(&map), path).unwrap();
         }
-        for host in ["linux", "windows", "web"] {
-            let errors = contract::check_plan_target(&plan, host, Some(&map), path).unwrap_err();
-            let expected = format!("Remove `{option}` from scheduleLocal on {host}, or");
-            assert!(errors[0].message.starts_with(&expected), "{errors:?}");
-        }
+        let errors = contract::check_plan_target(&plan, "web", Some(&map), path).unwrap_err();
+        let expected = format!("Remove `{option}` from scheduleLocal on web, or");
+        assert!(errors[0].message.starts_with(&expected), "{errors:?}");
     }
+}
+
+#[test]
+fn linux_takes_reminder_buttons_without_a_text_field() {
+    let path = std::path::Path::new("tests/fixtures/standard_modules/reminders.contract");
+    let check = |placeholder: &str, send: &str, host: &str| {
+        let source = format!(
+            r#"use scheduleLocal, ReminderAction, notificationclick, NotificationEvent from "@exact/notifications"
+component App:
+  state heard = ""
+  action receive(e: NotificationEvent):
+    heard = e.action
+  action remind:
+    scheduleLocal(id="one", title="Review", actions=[ReminderAction(action="done", title="Done", placeholder={placeholder}, textInputButtonTitle={send})])
+  view:
+    column notificationclick=receive:
+      button "Remind" press=remind
+      text heard
+"#
+        );
+        let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+        contract::check_plan_target(&plan, host, Some(&map), path)
+    };
+    for host in ["ios", "macos", "linux", "windows"] {
+        check("none", "none", host).unwrap();
+    }
+    let reply = ["some(\"Note\")", "some(\"Send\")"];
+    for host in ["ios", "macos", "windows"] {
+        check(reply[0], reply[1], host).unwrap();
+    }
+    for host in ["android", "web"] {
+        let errors = check("none", "none", host).unwrap_err();
+        let expected = format!("Remove actions from scheduleLocal on {host}.");
+        assert!(errors[0].message.starts_with(&expected), "{errors:?}");
+    }
+    let errors = check(reply[0], reply[1], "linux").unwrap_err();
+    assert!(
+        errors[0].message.starts_with("Set `placeholder=none`"),
+        "{errors:?}"
+    );
 }
 
 #[test]

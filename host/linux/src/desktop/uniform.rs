@@ -27,6 +27,7 @@ use moving::{Brush, Moves, Moving, Parts};
 pub(super) use pictures::File;
 #[cfg(any(feature = "videos", feature = "surfaces"))]
 pub(super) use views::redraw;
+pub(super) use views::{paint_others, Board};
 use views::{View, Views};
 pub(super) use words::Words;
 
@@ -79,10 +80,21 @@ pub(super) struct Painter {
 }
 
 impl Painter {
-    pub fn new(drawings: &vector::Catalogue, scale: i32) -> Self {
+    pub fn new(
+        drawings: &vector::Catalogue,
+        symbols: &HashMap<String, Arc<exact_vector::record::Record>>,
+        scale: i32,
+    ) -> Self {
         let mut vectors = uniform::Vectors::default();
         for (site, drawing) in drawings {
             vectors.insert(*site, drawing.as_ref().clone());
+        }
+        for (source, symbol) in symbols {
+            let name = source.strip_prefix("symbol:").unwrap_or(source);
+            vectors.symbol(name, |_| {
+                let bytes = exact_vector::record::try_encode(symbol).ok()?;
+                exact_vector::shapes::Drawing::read(&bytes).ok()
+            });
         }
         Self {
             reader: uniform::Reader::new(vectors, fonts::letter),
@@ -112,7 +124,8 @@ impl Painter {
         }
         let scene = &*scene;
         let reader = &mut self.reader;
-        let named = |source: &str| rows.iter().any(|row| row.source == source);
+        let sources = || rows.iter().flat_map(|row| pictures::sources(scene, row));
+        let named = |source: &str| sources().any(|named| named == source);
         self.files.retain(|source, _| {
             let named = named(source);
             if !named {
@@ -120,22 +133,28 @@ impl Painter {
             }
             named
         });
-        for row in rows.iter().filter(|row| row.kind != 2) {
-            let Some((file, size)) = cache.file(&row.source, palette.dark) else {
-                continue;
-            };
-            if self
-                .files
-                .get(&row.source)
-                .is_some_and(|known| known.is(&file))
-            {
+        let dark = palette.dark;
+        // The last picture of an image that has nothing to show yet, as if its new source had it.
+        let last = rows.iter().filter_map(|row| {
+            let mut sources = pictures::sources(scene, row).filter(|source| !source.is_empty());
+            let source = sources.next()?;
+            let is_there = |source: &str| cache.file(source, dark).is_some();
+            if self.files.contains_key(source) || is_there(source) || sources.any(is_there) {
+                return None;
+            }
+            Some((source, cache.file(cache.last(scene, row)?, dark)?))
+        });
+        let last: Vec<_> = last.collect();
+        let ready = sources().filter_map(|source| Some((source, cache.file(source, dark)?)));
+        for (source, (file, size)) in ready.chain(last) {
+            if self.files.get(source).is_some_and(|known| known.is(&file)) {
                 continue;
             }
-            self.files.insert(row.source.clone(), file.clone());
+            self.files.insert(source.to_owned(), file.clone());
             match file {
-                File::Still(_) => reader.picture(&row.source, size, file),
+                File::Still(_) => reader.picture(source, size, file),
                 File::Drawing(..) => {
-                    reader.reduced_picture(&row.source, size, [i32::MAX as u32; 2], file)
+                    reader.reduced_picture(source, size, [i32::MAX as u32; 2], file)
                 }
             }
         }
@@ -180,9 +199,16 @@ impl Painter {
                 node,
                 within: layer_of(scene, node, &layers),
                 at: [x, y],
+                covered: false,
             })
         });
-        let views: Vec<_> = views.collect();
+        let mut views: Vec<_> = views.collect();
+        let mut gtks: Vec<u32> = controls
+            .iter()
+            .filter(|c| !draws(c))
+            .map(|c| c.target.node)
+            .collect();
+        gtks.sort_unstable();
         let line = worker::lines::colour(palette);
         let lines = bits.and_then(|bits| Some(RowLine::of_scene(scene, [line?; 2], bits)));
         let known = uniform::Known {
@@ -195,6 +221,7 @@ impl Painter {
             colours,
             posed: &[],
             raised: &[],
+            over: &gtks,
             forced: None,
             framed: &views.iter().map(|view| view.node).collect::<Vec<_>>(),
         };
@@ -205,13 +232,33 @@ impl Painter {
         let (reader, scale) = (&mut self.reader, self.scale);
         let read = parts.filter_map(|shows| {
             let top = shows.node();
+            let sheet = match &shows {
+                Part::Moving(Moving {
+                    node, grows, by, ..
+                }) => reader.read_posed(scene, *node, &known, scheme, scale * grows, *by),
+                _ => reader.read(scene, top, &known, scheme, scale),
+            };
             Some(Sheet {
                 frame: top.map_or(Some(Default::default()), |top| scene.window_frame(top))?,
-                sheet: reader.read(scene, top, &known, scheme, scale)?,
+                sheet: sheet?,
                 shows,
             })
         });
-        let all = read.collect();
+        let all: Vec<_> = read.collect();
+        let places = all.iter().flat_map(|sheet| &sheet.sheet.page.apart);
+        let covered = |node: &u32| gtks.binary_search(node).is_ok();
+        let covered: HashSet<u32> = places.map(|place| place.node).filter(covered).collect();
+        let covered = controls.iter().filter(|c| covered.contains(&c.target.node));
+        views.extend(covered.filter_map(|c| {
+            let node = c.target.node;
+            let (x, y, ..) = scene.window_frame(node)?;
+            Some(View {
+                node,
+                within: layer_of(scene, node, &layers),
+                at: [x - c.rect.x as f32, y - c.rect.y as f32],
+                covered: true,
+            })
+        }));
         Sheets { all, views, eased }
     }
 }
@@ -283,8 +330,10 @@ pub(super) fn lines(scene: &exact_scene::Snapshot, node: u32) -> String {
     lines.map_or_else(String::new, |(_, lines)| lines.clone())
 }
 
-/// Measures the page's text in the fonts that the renderer draws.
+/// Has the page say what the renderer reads: its text is measured in the fonts that are drawn, and a
+/// symbol has the name of its drawing in the package.
 pub(super) fn measure(engine: &mut CoreEngine) {
+    engine.set_portable_symbols(true);
     engine.set_tier2_layout_factory(
         Box::new(|| {
             exact_core_layout::driver_all_with_inline(Rc::new(RefCell::new(fonts::shaper())))
@@ -441,7 +490,7 @@ pub(super) struct StageData {
     views: RefCell<Views>,
     /// What looks after each layout whether to draw again, while something can move or change colour.
     follows: Cell<bool>,
-    told: RefCell<Option<(gdk::FrameClock, glib::SignalHandlerId)>>,
+    told: RefCell<Option<(gdk::FrameClock, [glib::SignalHandlerId; 2])>>,
 }
 
 /// A widget that has an element's states, and what tells of them.
@@ -616,12 +665,19 @@ impl StageData {
             }
             None
         });
-        self.told.replace(Some((clock, told)));
+        // GTK tells only the widgets around one that it has changed.
+        let weak = stage.downgrade();
+        let paints = clock.connect_before_paint(move |_| {
+            let stage = weak.upgrade();
+            let stage = stage.filter(|it| it.imp().views.borrow().covered().next().is_some());
+            stage.iter().for_each(Stage::queue_draw);
+        });
+        self.told.replace(Some((clock, [told, paints])));
     }
 
     fn unfollow(&self) {
         if let Some((clock, told)) = self.told.take() {
-            clock.disconnect(told);
+            told.into_iter().for_each(|told| clock.disconnect(told));
         }
     }
 
@@ -654,7 +710,9 @@ impl StageData {
             views: &self.views.borrow(),
             states: &self.states.borrow(),
             played: &self.played.borrow(),
+            window: scale,
             scale,
+            by: [0.; 2],
         };
         brush.alone(snapshot, part, native::hollowed(widget));
         true
@@ -673,23 +731,25 @@ impl StageData {
         if size.width == 0 || size.height == 0 {
             return Ok(false);
         }
-        let at = |port: &ScrolledWindow| {
+        let at = |port: &ScrolledWindow, grows: f64| {
             [port.hadjustment(), port.vadjustment()]
-                .map(|axis| (axis.value() * scale).round() as i32)
+                .map(|axis| (axis.value() * scale * grows).round() as i32)
         };
         let mut parts = self.parts.borrow_mut();
         parts.release(&mut shared.view);
-        let surfaces = || std::iter::once(surface).chain(parts.surfaces());
+        let surfaces = || std::iter::once((surface, 1.)).chain(parts.surfaces());
         for (node, port) in &*self.scrollers.borrow() {
             if let Some(port) = port.upgrade() {
-                let by = at(&port).map(|by| -by);
-                surfaces().for_each(|surface| shared.view.scroll(surface, *node, by));
+                for (surface, grows) in surfaces() {
+                    let by = at(&port, grows.into()).map(|by| -by);
+                    shared.view.scroll(surface, *node, by);
+                }
             }
         }
         let played = self.shown();
         if self.turned.take() || *self.played.borrow() != played {
             let states = self.now();
-            for surface in surfaces() {
+            for (surface, _) in surfaces() {
                 shared.view.turn(surface, states.clone(), &played)?;
             }
             self.states.replace(states);
@@ -697,7 +757,7 @@ impl StageData {
         }
         let place = self.place.get();
         let place = place.map(|side| (f64::from(side) * scale).round() as i32);
-        let corner = self.page.upgrade().map_or(place, |page| at(&page));
+        let corner = self.page.upgrade().map_or(place, |page| at(&page, 1.));
         let (ground, scale) = (self.ground.get(), scale as f32);
         let mut sights = vec![Sight {
             of: surface,
@@ -723,7 +783,9 @@ impl StageData {
             views: &self.views.borrow(),
             states: &self.states.borrow(),
             played: &self.played.borrow(),
+            window: scale,
             scale,
+            by: [0.; 2],
         };
         brush.draw(snapshot, surface, false);
         snapshot.restore();
@@ -915,7 +977,10 @@ impl Stage {
         }
         stage.played.replace(played);
         let eases = !stage.ends.borrow().is_empty();
-        stage.follows.set(tints || eases || !parts.is_empty());
+        let covers = stage.views.borrow().covered().next().is_some();
+        stage
+            .follows
+            .set(tints || eases || covers || !parts.is_empty());
         stage.follow();
         self.queue_draw();
     }
@@ -964,6 +1029,7 @@ impl Stage {
         for (_, element) in stage.elements.borrow_mut().drain() {
             element.close();
         }
+        stage.views.borrow_mut().take(std::iter::empty(), |_| None);
         stage.eased.take();
         stage.ease();
         if let Ok(shared) = &mut *stage.shared.borrow().borrow_mut() {

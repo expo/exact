@@ -270,3 +270,80 @@ final class SessionView: NSView {
         + "Remove one before showing \"terminal\".",
     ]
 }
+
+// Platform colours
+@MainActor func platformInPane() -> Bool {
+  precondition(
+    NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+      == (CommandLine.arguments.last == "YES"))
+  heard = Heard()
+  let host = SessionView()
+  let window = NSWindow()
+  let view = SurfaceView(frame: NSRect(x: 0, y: 0, width: 40, height: 40))
+  view.attach(to: host, 1)
+  host.views[1] = view
+  window.contentView = view
+  view.mountIfNeeded()
+  func named(_ name: String) -> UInt64 {
+    Array(name.utf8).withUnsafeBufferPointer {
+      host.surfaceColour(view, 1, .max - 1, $0.baseAddress, $0.count)
+    }
+  }
+  func check(_ name: NSAppearance.Name) {
+    let drawing = NSAppearance(named: name)!
+    for (property, colour) in [
+      ("systemMintColor", NSColor.systemMint), ("secondaryLabelColor", .secondaryLabelColor),
+    ] {
+      var expected: UInt64 = 0
+      drawing.performAsCurrentDrawingAppearance {
+        let rgb = colour.usingColorSpace(.sRGB)!
+        for c in [rgb.redComponent, rgb.greenComponent, rgb.blueComponent, rgb.alphaComponent] {
+          expected = expected << 8 | UInt64((min(1, max(0, c)) * 255).rounded())
+        }
+      }
+      precondition(named(property) == expected, property)
+    }
+  }
+  for (light, dark) in [
+    (NSAppearance.Name.aqua, NSAppearance.Name.darkAqua),
+    (.vibrantLight, .vibrantDark),
+  ] {
+    for (base, opposite, scheme) in [(light, dark, SceneScopeScheme.dark), (dark, light, .light)] {
+      view.appearance = NSAppearance(named: base)
+      check(base)
+      host.snapshot?.scope.scheme = scheme.rawValue
+      check(opposite)
+      host.snapshot?.scope.scheme = 0
+    }
+  }
+  precondition(named("named:Cover") == 0xfad9_8cff)
+  precondition(named("named:Missing") == .max)
+  precondition(named("fixtureAccent") == .max)
+  func drain() {
+    var ready = false
+    DispatchQueue.main.async { ready = true }
+    let limit = Date(timeIntervalSinceNow: 2)
+    while !ready && Date() < limit { RunLoop.main.run(mode: .default, before: limit) }
+    precondition(ready)
+  }
+  drain()
+  view.turned()
+  precondition(heard.platform == named("controlAccentColor"))
+  let accent = class_getClassMethod(NSColor.self, #selector(getter: NSColor.controlAccentColor))!
+  let fixture = class_getClassMethod(NSColor.self, #selector(getter: NSColor.fixtureAccent))!
+  method_exchangeImplementations(accent, fixture)
+  defer { method_exchangeImplementations(accent, fixture) }
+  func notify() {
+    NotificationCenter.default.post(name: NSColor.systemColorsDidChangeNotification, object: nil)
+    drain()
+  }
+  let before = heard.reads
+  notify()
+  let refreshed = heard.reads > before && heard.platform == 0xff00_ffff
+  window.contentView = nil
+  drain()
+  let reads = heard.reads
+  notify()
+  precondition(heard.reads == reads)
+  return refreshed
+}

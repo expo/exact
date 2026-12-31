@@ -3,6 +3,15 @@ import Foundation
 func installIbexHTTP(_ worker: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? { worker }
 func installLibraryHTTP(_ worker: UnsafeMutableRawPointer) -> Bool { true }
 func installLibrarySockets(_ worker: UnsafeMutableRawPointer) -> Bool { true }
+func makeLibraryStreamPacer(_ presenter: AnyObject?) -> AnyObject? { nil }
+func scheduleLibraryStreamFrame(
+  _ pacer: AnyObject?, _ worker: UnsafeMutableRawPointer, _ flush: @escaping @MainActor () -> Bool
+) {}
+func cancelLibraryStreamFrame(_ pacer: AnyObject?) {}
+func pumpLibraryStreamFrame(
+  _ worker: UnsafeMutableRawPointer, _ session: UnsafeMutableRawPointer
+) -> Bool { true }
+func hasPendingLibraryLatestStream(_ worker: UnsafeMutableRawPointer) -> Bool { false }
 func installLibraryServices(_ worker: UnsafeMutableRawPointer, _ presenter: AnyObject?)
   -> AnyObject?
 { NSNull() }

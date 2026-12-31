@@ -508,45 +508,39 @@ pub(super) fn show_providers(
         }
     };
     #[cfg(feature = "origin")]
-    if let Some(api::Payload::Providers(data)) = &app.payload {
-        #[cfg(feature = "app-code")]
-        let has_app_code = app.app_code.is_some();
-        #[cfg(not(feature = "app-code"))]
-        let has_app_code = false;
-        if let Some(envelope) = data.envelope_for(has_app_code)? {
-            fonts()?;
-            let mut options = Options::collection(&app.id, commands, &plan, dev);
-            options.entry = entry;
-            options.size = size;
-            options.hint_delays = app.hint_delays;
-            #[cfg(feature = "surfaces")]
-            {
-                options.surfaces = surface::App::new(&app);
-            }
-            options.editors = editors;
-            #[cfg(feature = "notifications")]
-            {
-                options.reminders = receiver;
-            }
-            #[cfg(all(feature = "notifications", feature = "tray"))]
-            {
-                options.badges = badges;
-            }
-            return window(app.name.clone(), options, move |font, channels| {
-                origin::run::<false>(
-                    data_dir(&app)?,
-                    app,
-                    envelope,
-                    catalogue,
-                    font,
-                    channels,
-                    dev,
-                    Some(Box::new(|_, input| {
-                        Ok(script::CollectionCalls::linked(calls, input))
-                    })),
-                )
-            });
+    if let Some(envelope) = api::origin::collection(&app)? {
+        fonts()?;
+        let mut options = Options::collection(&app.id, commands, &plan, dev);
+        options.entry = entry;
+        options.size = size;
+        options.hint_delays = app.hint_delays;
+        #[cfg(feature = "surfaces")]
+        {
+            options.surfaces = surface::App::new(&app);
         }
+        options.editors = editors;
+        #[cfg(feature = "notifications")]
+        {
+            options.reminders = receiver;
+        }
+        #[cfg(all(feature = "notifications", feature = "tray"))]
+        {
+            options.badges = badges;
+        }
+        return window(app.name.clone(), options, move |font, channels| {
+            origin::run::<false>(
+                data_dir(&app)?,
+                app,
+                envelope,
+                catalogue,
+                font,
+                channels,
+                dev,
+                Some(Box::new(|_, input| {
+                    Ok(script::CollectionCalls::linked(calls, input))
+                })),
+            )
+        });
     }
     #[cfg(not(feature = "origin"))]
     if matches!(&app.payload, Some(api::Payload::Providers(data)) if data.collection.is_some()) {

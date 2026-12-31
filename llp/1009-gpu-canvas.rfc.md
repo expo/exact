@@ -139,8 +139,14 @@ keeps the scrollback. Contract passes settings in and hears events.
   takes the explicit colour until an inner `accent-color: auto` restores the design’s colour. A colour is no value of Contract, so it cannot travel through state as
   text. A token that follows a mode or a dial has its value in the modes of the canvas: the engine reads
   what a text there takes from the token, and the web page the variable of a box. A
-  `-exact-platform-color()` is its fallback on every native host, as in a box there, and its `web`
-  colour on the web. Forma checks each Apple class colour in a token or a mode variant against
+  `-exact-platform-color()` token supplies its `web` colour on the web. For a canvas on iOS or
+  macOS, keep the name in the theme and resolve it in the view’s current traits or appearance,
+  including changes of contrast and accent. A local scheme keeps the view’s contrast and
+  vibrancy. A local accent sets UIKit’s `tintColor` even at first binding. Under `auto`,
+  `AccentColor` reads the design again and `tintColor` reads the window’s tint. A missing
+  name or asset takes the fallback, as on Android, Linux and Windows. A native box still uses
+  the fallback on every host.
+  Forma checks each Apple class colour in a token or a mode variant against
   the properties of `UIColor` or `NSColor` for the named platform. Contract uses the same table
   for literal styles. Both suggest the closest spelling and leave asset names to the app.
   On macOS a Forma test compares the table with both SDKs.

@@ -1,5 +1,10 @@
 use super::*;
 
+pub(crate) const COLLECTION_CALL_WINDOW: (&str, &str) = (
+    "A collection with callEvents requires one iOS window.",
+    "Remove openWindow and links that open new windows, or remove callEvents.",
+);
+
 pub(crate) const CONFIRM_LEAVE_REFUSAL: (&str, &str) = (
     "`-exact-confirm-leave` needs a standalone UIKit session.",
     "Keep the pending move in root state and apply it on Discard.",
@@ -232,14 +237,14 @@ pub fn check_ios_bundles(
         check(classify::unlinked_sidebar(plan));
         check(classify::unlinked_reader(plan));
     }
-    if account
+    if is_origin
         && links_incoming_calls(plan)
         && exact_apple_stamp::plist::supports_multiple_scenes(plan)
     {
         refusals.push(app_error(
             Some("modules.send".into()),
-            "Account callEvents requires one iOS window.".into(),
-            Some("Remove openWindow or remove callEvents.".into()),
+            COLLECTION_CALL_WINDOW.0.into(),
+            Some(COLLECTION_CALL_WINDOW.1.into()),
         ));
     }
     if is_origin {
@@ -357,10 +362,14 @@ pub fn check_ios_bundles(
         });
     }
     let mut advice = PurposeAdvice {
-        unused: manifest.json["apple"]["permissions"]
-            .as_object()
-            .map(|entries| entries.keys().cloned().collect())
-            .unwrap_or_default(),
+        unused: if exact_library_build::file(app_dir).is_some() {
+            Vec::new()
+        } else {
+            manifest.json["apple"]["permissions"]
+                .as_object()
+                .map(|entries| entries.keys().cloned().collect())
+                .unwrap_or_default()
+        },
         short: Vec::new(),
     };
     let mut requests = local::legacy_requests(plan, exact_module_schema::Target::Ios);

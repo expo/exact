@@ -1,6 +1,38 @@
 //! The first margin and its border edge when they exhaust a column.
 use super::*;
 
+/// A plain block can split at any height after its start margin.
+pub(super) fn divisible(ctx: &StepContext<'_>, f: &Fragment) -> bool {
+    let s = ctx.tree.style(f.node);
+    s.display == Display::Block
+        && !positioned(s)
+        && s.float == FloatSide::None
+        && !monolithic(ctx.tree, f.node)
+        && !s.establishes_columns()
+        && f.children.is_empty()
+        && f.lines.is_none()
+        && f.border.top == Z
+        && f.border.bottom == Z
+        && f.padding.top == Z
+        && f.padding.bottom == Z
+        && !s.column_style().avoid_inside
+}
+
+/// Each trial that cannot start the box lacks its full height.
+/// Skip equal increments until its border starts inside the column.
+pub(crate) fn fit(margin: U, height: U, limit: U) -> U {
+    if height == Z {
+        return limit.max(margin);
+    }
+    let first = limit.max(height);
+    if first > margin {
+        return first;
+    }
+    let step = i64::from(height.raw());
+    let trials = i64::from((margin - first).raw()) / step + 1;
+    crate::unit(i64::from(first.raw()) + trials * step)
+}
+
 /// A margin before the first border edge can consume a complete track.
 pub(crate) fn leaf(ctx: &StepContext<'_>, content: &Fragment) -> Option<PlacedChild> {
     if content.children.len() != 1 {
@@ -12,20 +44,7 @@ pub(crate) fn leaf(ctx: &StepContext<'_>, content: &Fragment) -> Option<PlacedCh
     }
     let f = ctx.arena.get(child.fragment);
     let s = ctx.tree.style(f.node);
-    (s.display == Display::Block
-        && !positioned(s)
-        && s.float == FloatSide::None
-        && !monolithic(ctx.tree, f.node)
-        && !s.establishes_columns()
-        && f.children.is_empty()
-        && f.lines.is_none()
-        && f.border.top == Z
-        && f.border.bottom == Z
-        && f.padding.top == Z
-        && f.padding.bottom == Z
-        && s.column_style().breaks == [ColumnBreak::Auto; 2]
-        && !s.column_style().avoid_inside)
-        .then_some(*child)
+    (divisible(ctx, &f) && s.column_style().breaks == [ColumnBreak::Auto; 2]).then_some(*child)
 }
 
 /// The browser discards the excess leading margin at the first break. A
@@ -53,6 +72,8 @@ pub(super) fn split(
     };
     let mut column = Column {
         children: Vec::new(),
+        capped_gap: false,
+        tail_only: false,
         next: None,
         shortage: Some((top - limit).max(U::from_raw(1))),
         violates: false,
@@ -62,6 +83,7 @@ pub(super) fn split(
     if resume.column == 0 && resume.after.is_none() {
         column.next = Some(Resume {
             column: 1,
+            used: Z,
             start: top,
             after: Some(boundary),
             open: Vec::new(),
@@ -85,13 +107,20 @@ pub(super) fn split(
         column.inserted.push(id);
         column.next = Some(Resume {
             column: 2,
+            used: Z,
             start: top,
             after: Some(Break {
                 owner: f.node,
                 ordinal: u32::MAX,
                 forced: false,
             }),
-            open: vec![(f.node, 1)],
+            open: vec![OpenBox {
+                node: f.node,
+                index: 1,
+                end: BlockEnd::InFlow,
+                remaining_edges: Z,
+                remaining_max: None,
+            }],
         });
     } else {
         return None;

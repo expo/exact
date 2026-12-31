@@ -519,7 +519,7 @@ component App:
             .unwrap_or_else(|e| panic!("{file} origin: {}", e.message));
         assert!(compiled.uses_app_code && compiled.ibc.is_none(), "{file}");
 
-        // 2. dataActor in app.ts + delivery.json + host.macos.store + compiled file.
+        // 2. dataActor in app.ts + host.macos.store + compiled file.
         let dir2 = tempfile::tempdir().unwrap();
         fs::write(dir2.path().join("app.contract"), actor_contract).unwrap();
         fs::write(
@@ -527,7 +527,6 @@ component App:
             r#"{"app":{"id":"dev.exact.mac.actor","name":"MacActor"},"dataActor":{"scope":"session-reset","sources":["fromActor"]},"host":{"macos":{"store":true,"storeSources":["fromStore"]}}}"#,
         )
         .unwrap();
-        fs::write(dir2.path().join("delivery.json"), "{}").unwrap();
         fs::write(dir2.path().join("store.rs"), "// store\n").unwrap();
         fs::write(dir2.path().join(file), code).unwrap();
         fs::write(

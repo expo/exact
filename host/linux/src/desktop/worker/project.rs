@@ -362,6 +362,8 @@ pub(super) fn project<const MOTION: bool>(
             .flatten();
         let mut photo = photos.remove(&node);
         let mut graphic = drawings.remove(&node);
+        // The uniform renderer draws each symbol that the package has.
+        symbol = symbol.filter(|_| !(cfg!(feature = "uniform") && graphic.is_some()));
         let clips = scene.row::<exact_scene::ClipRect>(node).is_some();
         let row = lines.and_then(|rows| rows.get(&node)).copied();
         let mut group = false;
@@ -663,9 +665,9 @@ pub(super) fn project<const MOTION: bool>(
             }
             Kind::Pressable => {
                 let child = &item.children[0];
-                symbol = icon(*child);
                 photo = photos.remove(child);
                 graphic = drawings.remove(child);
+                symbol = icon(*child).filter(|_| !(cfg!(feature = "uniform") && graphic.is_some()));
                 delegated.insert(*child);
                 if let Some((_, title)) = scene.row::<Text>(*child) {
                     title.clone()

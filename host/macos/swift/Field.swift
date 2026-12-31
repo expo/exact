@@ -1085,8 +1085,8 @@ final class SceneTextAreaScroll: NSScrollView, MacBorderSurface {
     var size = clip.bounds.size
     size.height -= clip.contentInsets.top + clip.contentInsets.bottom
     if size.width > 0 {
-      let minimum = NSSize(width: 0, height: size.height)
-      if size.height > 0, textArea.minSize != minimum { textArea.minSize = minimum }
+      let minimum = NSSize(width: 0, height: max(0, size.height))
+      if textArea.minSize != minimum { textArea.minSize = minimum }
       let target = NSSize(width: size.width, height: max(size.height, textArea.frame.height))
       if textArea.frame.size != target { textArea.setFrameSize(target) }
     }

@@ -419,6 +419,31 @@ fn a_present_operation_is_called_from_contract_and_not_typescript() {
 }
 
 #[test]
+fn compiled_app_code_admits_activation_package_operations() {
+    let app = crate::diagnostics::App::new();
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"test.clip","name":"Clip"},"packages":["@exact/clipboard"]}"#,
+    );
+    app.write(
+        "app.rs",
+        "use exact_packages::clipboard::read_text;\nasync fn run() { let _ = read_text().await; }\n",
+    );
+    let entry = app.write(
+        "app.contract",
+        "component App:\n  resource val = readClip() as shape string\n  view:\n    text val\n",
+    );
+    let plan = contract::compile_path(&entry)
+        .expect("compiled app code must be allowed to call activation: true operations");
+    assert!(
+        plan.modules.iter().any(
+            |m| plan.str(m.package) == "@exact/clipboard" && plan.str(m.declared) == "readText"
+        ),
+        "readText must be linked into plan.modules for compiled code"
+    );
+}
+
+#[test]
 fn a_saved_read_must_still_select_a_read_before_linking() {
     use exact_module_schema::{local, Target};
     let app = crate::diagnostics::App::new();

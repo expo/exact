@@ -54,9 +54,20 @@ entry named `notfound`.
 `--fragment left` writes content for an existing element with `id="left"`.
 Insert `index.html` inside that element and keep the rest of your page outside it:
 the app's script removes other content, such as a loading placeholder. The fragment omits the host element,
-head and document shell. Its host typography is scoped with `@scope (#left)`.
-Authored styles belong to the emitted elements. Build each mount with a
-different root id so generated login form ids stay unique.
+head and document shell. Its style sheet applies only inside the element that holds it.
+Build each mount with a different root id so generated login form ids stay unique.
+
+To keep the styles of the page around it out too, put the fragment in a shadow root. The
+element with the id is its host:
+
+```html
+<div id="left">
+  <template shadowrootmode="open">
+    <!-- index.html of the fragment -->
+  </template>
+</div>
+```
+
 A fragment shows one page at a time, also when its routes declare a `split`.
 Use `--embed` for columns.
 

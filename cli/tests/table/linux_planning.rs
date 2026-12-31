@@ -809,6 +809,44 @@ style Dashed:
     }
 }
 
+/// LLP 1172.023.007 D10 and D18.
+#[test]
+fn the_uniform_renderer_brings_linux_what_a_box_shows_beside_its_colours() {
+    let says = |renderer: &str, body: &str| {
+        let source = format!("component App:\n  view:\n    {body}\n");
+        let app = format!(
+            r#"{{"app":{{"id":"org.example.board","name":"Board"}},"renderer":"{renderer}"}}"#
+        );
+        let files: Files = &[
+            ("app.contract", source.as_bytes()),
+            ("app.json", app.as_bytes()),
+        ];
+        let (out, _) = run("exact check linux", files);
+        let messages = out.findings.iter().map(|found| found.message.clone());
+        messages.collect::<String>()
+    };
+    for style in [
+        r##"background-image="linear-gradient(90deg, #112233, light-dark(#445566, #778899))""##,
+        r##"box-shadow="0 1px 2px #000000, inset 0 0 4px 1px light-dark(#000000, #ffffff)""##,
+        r##"filter="drop-shadow(0 2px 4px #00000066)""##,
+        r##"border="2px dashed -exact-separator""##,
+        r##"border-top-width=1 border-top-color="-exact-separator" border-top-style="dotted""##,
+    ] {
+        let body = format!("column width=40 height=20 {style}");
+        assert_eq!(says("uniform", &body), "", "{body}");
+        assert_ne!(says("platform", &body), "", "{body}");
+        if !style.starts_with("filter") {
+            // GTK draws this box.
+            let field = format!("input aria-label=\"a\" {style}");
+            assert_ne!(says("uniform", &field), "", "{field}");
+        }
+    }
+    let label = r##"text "a" text-shadow="0 1px 2px #000000""##;
+    assert_eq!(says("uniform", label), "");
+    assert_ne!(says("platform", label), "");
+    assert_eq!(says("uniform", r#"text "a" filter="blur(2px)""#), "");
+}
+
 #[test]
 fn linux_takes_solid_border_choices_and_words_that_ask_for_the_default() {
     let source = r#"routes nav:

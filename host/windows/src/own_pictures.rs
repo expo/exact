@@ -292,24 +292,37 @@ pub(crate) fn module(
     bytes: &[u8],
     cover: Option<(u32, u32)>,
 ) -> Option<Result<Shown, String>> {
+    let edge = u32::from(exact_linux_api::PACKAGED_EDGE);
+    let target = cover
+        .filter(|&(w, h)| w != 0 && h != 0)
+        .unwrap_or((edge, edge));
+    let answer = decode(art, source, bytes, target)?;
+    Some(answer.and_then(|(raster, natural)| decoded(raster, natural, target)))
+}
+
+#[cfg(feature = "provider-images")]
+pub(crate) type Decoded = Result<(exact_linux_api::Raster, (u32, u32)), String>;
+
+/// The pixels that a module gives for `target`, and the size of the original. `None` if no module
+/// can get or know the file.
+#[cfg(feature = "provider-images")]
+fn decode(art: &Artwork, source: &str, bytes: &[u8], target: (u32, u32)) -> Option<Decoded> {
     use exact_linux_api::providers::Saved;
     let decoders = &art.decoders.as_ref()?.0;
     if !Saved::accepts(source, bytes) {
         return None;
     }
-    let edge = u32::from(exact_linux_api::PACKAGED_EDGE);
-    let target = cover
-        .filter(|&(w, h)| w != 0 && h != 0)
-        .unwrap_or((edge, edge));
-    let answer = {
-        let _guard = art.codec.0.lock().unwrap();
-        if exact_linux_api::own_file(source) {
-            decoders.get(Saved::owner(source)?)?(bytes, target)?
-        } else {
-            decoders.values().find_map(|decode| decode(bytes, target))?
-        }
-    };
-    Some(answer.and_then(|(raster, natural)| decoded(raster, natural, target)))
+    let _guard = art.codec.0.lock().unwrap();
+    if exact_linux_api::own_file(source) {
+        return decoders.get(Saved::owner(source)?)?(bytes, target);
+    }
+    decoders.values().find_map(|decode| decode(bytes, target))
+}
+
+/// What a module makes of the file that a declared source answered, for the size of the original.
+#[cfg(feature = "provider-images")]
+pub(crate) fn answered(art: &Artwork, bytes: &[u8]) -> Option<Decoded> {
+    decode(art, exact_linux_api::SOURCE_PICTURE, bytes, (1, 1))
 }
 
 #[cfg(feature = "provider-images")]

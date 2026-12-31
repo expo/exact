@@ -264,7 +264,7 @@ fn raster_key<'a>(aliases: &'a HashMap<String, String>, source: &'a str) -> &'a 
 }
 
 /// The source that `row` shows until its own picture is ready, or an empty one.
-fn stand_in<'a>(scene: &'a exact_scene::Snapshot, row: &ImageNodeRow) -> &'a str {
+pub(super) fn stand_in<'a>(scene: &'a exact_scene::Snapshot, row: &ImageNodeRow) -> &'a str {
     let row = scene.row::<exact_scene::ImageStandIn>(row.node);
     row.map_or("", |(_, source)| source)
 }
@@ -690,6 +690,15 @@ impl Cache {
                 (File::Drawing(graphic.clone(), dark), size)
             }
         })
+    }
+
+    /// The source of the last picture that this image showed.
+    #[cfg(feature = "uniform")]
+    pub fn last(&self, scene: &exact_scene::Snapshot, row: &ImageNodeRow) -> Option<&str> {
+        let generation = scene.item(row.node)?.node.generation;
+        self.displayed
+            .get(&(row.node, generation))
+            .map(String::as_str)
     }
 
     /// The state of the picture of `row` itself.
