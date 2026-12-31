@@ -923,7 +923,7 @@ fn seeded_review_binds_the_order_to_the_shown_list_and_bytes_to_selected_files()
         .unwrap();
     let files = match queue.media().unwrap() {
         MediaFiles::Snapshots(files) => files,
-        #[cfg(windows)]
+        #[cfg(any(windows, feature = "video-feed"))]
         _ => panic!("expected small snapshots"),
     };
     for (row, expected) in queue.rows.iter().zip([7, 8]) {
@@ -988,7 +988,7 @@ fn seeded_snapshots_refuse_unbounded_or_unselected_tracks() {
     std::fs::write(&file, b"changed").unwrap();
     let files = match queue.media().unwrap() {
         MediaFiles::Snapshots(files) => files,
-        #[cfg(windows)]
+        #[cfg(any(windows, feature = "video-feed"))]
         _ => panic!("a small file must remain a snapshot"),
     };
     assert!(files.get("test.wav").is_none());
@@ -1004,9 +1004,11 @@ fn seeded_snapshots_refuse_unbounded_or_unselected_tracks() {
 }
 
 mod commands;
+#[cfg(feature = "video-feed")]
+mod feed;
 mod turn;
 
-fn center(app: &Display<Playlist>, name: &str) -> (i32, i32) {
+fn center<C: Sources>(app: &Display<C>, name: &str) -> (i32, i32) {
     let node = app.host.find(name).expect(name);
     let rect = app
         .host
@@ -1020,11 +1022,11 @@ fn center(app: &Display<Playlist>, name: &str) -> (i32, i32) {
     (rect.x + rect.w / 2, rect.y + rect.h / 2)
 }
 
-fn click(app: &mut Display<Playlist>, name: &str) {
+fn click<C: Sources>(app: &mut Display<C>, name: &str) {
     click_at_scale(app, name, 1);
 }
 
-fn click_at_scale(app: &mut Display<Playlist>, name: &str, scale: i32) {
+fn click_at_scale<C: Sources>(app: &mut Display<C>, name: &str, scale: i32) {
     let (x, y) = center(app, name);
     let (x, y) = (x * scale, y * scale);
     for event in [Input::Down(x, y), Input::Up(x, y)] {

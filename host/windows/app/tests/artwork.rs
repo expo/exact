@@ -904,3 +904,31 @@ fn packaged_video_refreshes_beside_a_picture_and_an_icon() {
     app.host.video_pictures_with(movie, Box::new(|_| None));
     show(&mut app);
 }
+
+#[cfg(feature = "video")]
+#[test]
+fn a_poster_gets_more_pixels_when_its_video_grows() {
+    let source = PHOTO.replace(
+        r#"image "SOURCE" "#,
+        r#"video "https://example.com/film.mp4" poster="assets/photo.jpg" "#,
+    );
+    let source = source.replace(" load=loaded", "");
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("assets")).unwrap();
+    std::fs::write(root.path().join("assets/photo.jpg"), striped(4000, 3000)).unwrap();
+    let app = exact_windows_api::App {
+        grants: vec!["net.fetch https://example.com".into()],
+        ..Default::default()
+    };
+    let plan = contract::compile(&source).unwrap();
+    let mut page = Page::open(|wake| launch(root.path(), app, plan, None, wake));
+    let [x, y, ..] = bounds(&page.display, "photo");
+    while pixel(&page.display, x + 40, y + 30) == 0xffffff {
+        let limit = std::time::Duration::from_secs(20);
+        page.woken.recv_timeout(limit).expect("the first poster");
+        send(&mut page.display, exact_windows::Input::Tick);
+        show(&mut page.display);
+    }
+    click(&mut page.display, "grow");
+    sharpens(&mut page, "poster");
+}

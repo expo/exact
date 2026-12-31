@@ -83,19 +83,26 @@ impl super::Painted {
         &'a self,
         page: &'a super::TerminalCompanion,
     ) -> impl Iterator<Item = u32> + 'a {
-        self.anchors.iter().filter_map(|&(id, _, shown)| {
-            (!shown.is_empty() && page.audio.contains_key(&id)).then_some(id)
-        })
+        self.anchors
+            .iter()
+            .filter_map(|&(id, _, shown)| (!shown.is_empty() && plays(page, id)).then_some(id))
     }
 
-    pub fn visible_videos(&self, page: &super::TerminalCompanion) -> Vec<u32> {
+    /// Several videos share the players by what the frame shows. A video alone on the page
+    /// keeps its player, so that it plays on while it is out of view or transparent.
+    pub fn active_videos(&self, page: &super::TerminalCompanion) -> Vec<u32> {
         if page.audio.len() > 1 {
             return self.video_anchors(page).take(Self::PLAYERS).collect();
         }
-        self.video
-            .filter(|area| !area.clip.rect.is_empty() && page.audio.contains_key(&area.node))
-            .map(|area| area.node)
-            .into_iter()
-            .collect()
+        let alone = page.audio.keys().copied();
+        alone.filter(|&id| plays(page, id)).collect()
     }
+}
+
+/// An empty address names no movie yet.
+#[cfg(feature = "video-feed")]
+fn plays(page: &super::TerminalCompanion, node: u32) -> bool {
+    page.audio
+        .get(&node)
+        .is_some_and(|track| !track.source.is_empty())
 }

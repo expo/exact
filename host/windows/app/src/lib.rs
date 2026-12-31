@@ -587,13 +587,10 @@ fn check_linked_for(
                     );
                 }
                 let files = std::sync::Arc::new(snapshots);
-                #[cfg(windows)]
-                return exact_windows::MediaFiles::Online(
+                exact_windows::MediaFiles::Online(
                     files,
                     std::sync::Arc::new(move |url| videos.permits(url)),
-                );
-                #[cfg(not(windows))]
-                exact_windows::MediaFiles::Snapshots(files)
+                )
             }),
         #[cfg(feature = "surfaces")]
         surface: None,

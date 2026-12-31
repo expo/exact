@@ -446,13 +446,34 @@ pub use stream::LocalTrack;
 #[derive(Clone)]
 pub enum MediaFiles {
     Snapshots(AudioFiles),
-    #[cfg(all(windows, feature = "video-feed"))]
+    #[cfg(feature = "video-feed")]
     Online(
         AudioFiles,
         Arc<dyn Fn(&str) -> bool + Send + Sync + std::panic::RefUnwindSafe>,
     ),
     #[cfg(windows)]
     Selected(Arc<HashMap<String, LocalTrack>>),
+}
+
+#[cfg(feature = "player")]
+impl MediaFiles {
+    /// Whether the player supplies the pictures of `key`.
+    pub fn movie(&self, key: &str) -> bool {
+        let mime = match self {
+            Self::Snapshots(files) => files.get(key).map(|file| file.mime),
+            #[cfg(windows)]
+            Self::Selected(files) => files.get(key).map(|file| file.mime),
+            #[cfg(feature = "video-feed")]
+            Self::Online(..) => return key.starts_with("\0video/"),
+        };
+        mime == Some("video/mp4")
+    }
+
+    /// Whether the window may open `source` as a network address.
+    #[cfg(feature = "video-feed")]
+    pub fn remote(&self, source: &str) -> bool {
+        matches!(self, Self::Online(_, permit) if permit(source))
+    }
 }
 
 #[cfg(any(feature = "loopback", feature = "global-shortcuts"))]
@@ -1091,22 +1112,28 @@ impl Display {
 }
 
 impl<C: Sources> Display<C> {
-    /// Each of the first four visible videos gets its own decoder.
+    /// The videos that have a player.
     #[cfg(feature = "video-feed")]
     pub fn active_videos(&self) -> Vec<u32> {
-        self.host.presented().map_or_else(Vec::new, |frame| {
-            frame.visible_videos(self.host.companion())
-        })
+        self.host
+            .presented()
+            .map_or_else(Vec::new, |frame| frame.active_videos(self.host.companion()))
+    }
+
+    /// How the layout maps to the pixels of the last frame.
+    #[cfg(feature = "player")]
+    pub fn grid(&self) -> display::frame::Grid {
+        display::frame::Grid::new(self.host.size(), self.view.shown)
     }
 
     /// How many pixels of the last frame the box of `node` covers.
     #[cfg(feature = "player")]
     pub fn box_size(&self, node: u32) -> (u32, u32) {
-        let shown = self.view.shown;
-        let Some(item) = self.host.snapshot().item(node).filter(|_| shown.0 != 0) else {
+        let shown = self.view.shown.0 != 0;
+        let Some(item) = self.host.snapshot().item(node).filter(|_| shown) else {
             return (0, 0);
         };
-        let (x, y) = display::frame::Grid::new(self.host.size(), shown).scale();
+        let (x, y) = self.grid().scale();
         let pixels = |length: f32, scale: f32| (length * scale).round() as u32;
         (pixels(item.node.width, x), pixels(item.node.height, y))
     }

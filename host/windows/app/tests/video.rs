@@ -207,3 +207,88 @@ component App:
     assert!(rows.videos[&node].best);
     assert_eq!(page.display.box_size(node), (200, 100));
 }
+
+#[test]
+fn a_lone_video_keeps_its_player_out_of_view() {
+    let plan = contract::compile(
+        r#"component App:
+  state faded = false
+  action fade:
+    faded = true
+  view:
+    scroll height=100 width=100 testId="port":
+      column:
+        button "Fade" press=fade testId="fade"
+        box height=40 opacity=(faded ? 0 : 1):
+          video "https://example.com/film.mp4" autoplay=true width=80 height=40
+        box height=400
+"#,
+    )
+    .unwrap();
+    let app = exact_windows_api::App {
+        grants: vec!["net.fetch https://example.com".into()],
+        ..Default::default()
+    };
+    let root = tempfile::tempdir().unwrap();
+    let mut display = launch(root.path(), app, plan, None, || {});
+    let shown = display.active_videos();
+    assert_eq!(shown.len(), 1);
+    click(&mut display, "fade");
+    show(&mut display);
+    assert_eq!(display.active_videos(), shown, "faded");
+    send(&mut display, Input::Wheel(50, 50, 300.));
+    show(&mut display);
+    assert_eq!(display.active_videos(), shown, "scrolled away");
+}
+
+#[test]
+fn an_empty_address_waits_without_a_player() {
+    let plan = contract::compile(
+        r#"component App:
+  state url = ""
+  action pick(next: string):
+    url = next
+  view:
+    column align-items="start":
+      video url autoplay=true width=80 height=40
+      button "Pick" press=pick("https://example.com/film.mp4") testId="pick"
+"#,
+    )
+    .unwrap();
+    let app = exact_windows_api::App {
+        grants: vec!["net.fetch https://example.com".into()],
+        ..Default::default()
+    };
+    let root = tempfile::tempdir().unwrap();
+    let mut display = launch(root.path(), app, plan, None, || {});
+    assert_eq!(display.active_videos(), [0; 0]);
+    click(&mut display, "pick");
+    show(&mut display);
+    assert_eq!(display.active_videos().len(), 1);
+}
+
+#[test]
+fn the_window_opens_only_the_addresses_that_its_package_grants() {
+    use exact_windows::Sources;
+    let plan = contract::compile(
+        r#"component App:
+  state url = "https://example.com/film.mp4"
+  action pick(next: string):
+    url = next
+  view:
+    video url width=80 height=40
+"#,
+    )
+    .unwrap();
+    let app = exact_windows_api::App {
+        grants: vec!["net.fetch https://example.com".into()],
+        ..Default::default()
+    };
+    let root = tempfile::tempdir().unwrap();
+    let mut files = None;
+    begin(root.path(), app, plan, |page| files = page.media(), || {});
+    let files = files.unwrap();
+    assert!(files.remote("https://example.com/other.m3u8"));
+    assert!(!files.remote("https://example.org/film.mp4"));
+    assert!(!files.remote("assets/film.mp4"));
+}

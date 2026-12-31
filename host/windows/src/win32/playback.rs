@@ -5,19 +5,23 @@ mod audio;
 #[cfg(feature = "video-feed")]
 #[path = "network.rs"]
 mod network;
+#[cfg(feature = "video-feed")]
+#[path = "../opening.rs"]
+mod opening;
 #[path = "parts.rs"]
 mod parts;
+#[path = "../players.rs"]
+mod players;
 #[path = "video.rs"]
 mod video;
 
-use crate::{AudioEvent, AudioTrack, MediaFiles};
+use crate::{AudioEvent, AudioTrack, Display, MediaFiles, Sources};
 pub(super) use audio::{button, media_key, Target};
 pub(crate) use audio::{Admission, Status};
 use audio::{Sample, State};
+use players::Video;
+pub(super) use players::{Playback, Players};
 use std::{
-    cell::RefCell,
-    collections::BTreeMap,
-    rc::Rc,
     sync::{mpsc, Arc, Mutex},
     thread,
     time::Duration,
@@ -32,22 +36,6 @@ use windows::{
     Storage::Streams::IRandomAccessStream,
     Win32::{System::WinRT::*, UI::Shell::SHCreateMemStream},
 };
-
-#[derive(Clone, Copy, Default)]
-pub(super) struct Video {
-    /// The video's box in pixels.
-    pub room: (u32, u32),
-    pub target: Target,
-    pub part: Option<display::VideoPart>,
-    /// Whether the preferred first rendition should cover the box.
-    #[cfg(feature = "video-feed")]
-    pub best: Option<bool>,
-}
-
-pub(super) struct Playback {
-    state: Arc<Mutex<State>>,
-    signal: Arc<mpsc::SyncSender<()>>,
-}
 
 impl Playback {
     pub(super) fn start<'scope>(
@@ -72,7 +60,7 @@ impl Playback {
             let runtime = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
             let mut current = None;
             #[cfg(feature = "video-feed")]
-            let mut pending: Option<network::Opening> = None;
+            let mut pending: Option<opening::Opening<Result<MediaSource>>> = None;
             loop {
                 // SeekCompleted carries no token. A lost acknowledgment
                 // retires this decoder before another seek can start.
@@ -105,11 +93,10 @@ impl Playback {
                     current = None;
                 }
                 #[cfg(feature = "video-feed")]
-                if pending.as_ref().is_some_and(|p| {
-                    p.retired() || track.as_ref().is_some_and(|t| t.paused && part.is_none())
-                }) {
-                    pending = None;
-                }
+                opening::Opening::retire(
+                    &mut pending,
+                    track.as_ref().is_some_and(|t| t.paused && part.is_none()),
+                );
                 let Some(track) = track else {
                     publish(None);
                     continue;
@@ -147,7 +134,7 @@ impl Playback {
                         let source = local()?;
                         #[cfg(feature = "video-feed")]
                         let source = match &files {
-                            MediaFiles::Online(_, permit) if video && permit(&track.source) => {
+                            files if video && files.remote(&track.source) => {
                                 let room = {
                                     let state = shared.lock().unwrap();
                                     state.best.map(|cover| exact_linux_api::videos::Room {
@@ -155,13 +142,13 @@ impl Playback {
                                         cover,
                                     })
                                 };
-                                let Some(source) = network::Opening::poll(
+                                let Some(source) = opening::Opening::poll(
                                     &mut pending,
                                     || shared.lock().unwrap().reader(load),
                                     &opened,
-                                    &track.source,
-                                    room,
-                                )?
+                                    || network::open(track.source.clone(), room),
+                                )
+                                .transpose()?
                                 else {
                                     return Ok(());
                                 };
@@ -262,70 +249,6 @@ impl Playback {
     pub(super) fn seeker(&self) -> impl Fn(&AudioTrack, f64) + 'static + use<> {
         let state = self.state.clone();
         move |track, seconds| state.lock().unwrap().seek(track, seconds)
-    }
-
-    /// DirectComposition reports a lost device through WM_PAINT. A paused
-    /// video has no next frame to wake the worker for a device check.
-    pub(super) fn expose(&self) {
-        let state = self.state.lock().unwrap();
-        if let Some(audio::FrameRequest {
-            target: Target::Visual(..),
-            paused: Some(_),
-            ..
-        }) = state.frame_request(state.load)
-        {
-            let _ = self.signal.try_send(());
-        }
-    }
-
-    pub(super) fn update(
-        &self,
-        next: Option<&AudioTrack>,
-        volume: Option<f64>,
-        rate: Option<f64>,
-        video: Option<Video>,
-        minimized: bool,
-        admission: Option<&Admission>,
-        idle: impl FnOnce() -> bool,
-    ) -> (Option<AudioEvent>, bool) {
-        let mut state = self.state.lock().unwrap();
-        state.video = video.is_some();
-        #[cfg(feature = "video-feed")]
-        {
-            state.best = video.and_then(|v| v.best);
-        }
-        let Video {
-            room, target, part, ..
-        } = video.unwrap_or_default();
-        state.room = room;
-        let moved = state.place(target);
-        let restored = state.minimized && !minimized;
-        state.minimized = minimized;
-        let changed = state.request_rate(rate) | state.update_playback(next, volume);
-        // A plan can drop both bounds from a running timeline.
-        let part = part.or_else(|| state.part.map(|_| display::VideoPart::default()));
-        let selected = state.part != part;
-        state.part = part;
-        if moved
-            || selected
-            || restored
-            || changed
-            || state.ready()
-            || (target != Target::Hidden && state.wants_still(state.load))
-        {
-            let _ = self.signal.try_send(());
-        }
-        let event = match admission {
-            Some(gate) => gate.next(&mut state, idle),
-            None => state.take_event(idle()),
-        };
-        (event, std::mem::take(&mut state.clear_picture))
-    }
-}
-
-impl Drop for Playback {
-    fn drop(&mut self) {
-        self.state.lock().unwrap().update(None);
     }
 }
 
@@ -573,177 +496,3 @@ mod part_tests;
 #[cfg(test)]
 #[path = "../../tests/player/still.rs"]
 mod still;
-
-/// The window's callbacks borrow the players weakly. The engine must close the
-/// workers before leaving its thread scope, while the display still exists.
-pub(super) struct Players {
-    active: Rc<RefCell<BTreeMap<u32, Playback>>>,
-    feed: bool,
-}
-
-impl Players {
-    pub fn connect<C: crate::Sources>(display: &mut crate::Display<C>, files: &MediaFiles) -> Self {
-        #[cfg(feature = "video-feed")]
-        let feed = matches!(files, MediaFiles::Online(..));
-        #[cfg(not(feature = "video-feed"))]
-        let feed = false;
-        let active = Rc::new(RefCell::new(BTreeMap::<u32, Playback>::new()));
-        if C::MEDIA_SEEK {
-            let players = Rc::downgrade(&active);
-            display.host.on_media_seek(move |track, seconds| {
-                if let Some(players) = players.upgrade() {
-                    for player in players.borrow().values() {
-                        player.state.lock().unwrap().seek(track, seconds);
-                    }
-                }
-            });
-        }
-        if C::VIDEO {
-            let files = files.clone();
-            let players = Rc::downgrade(&active);
-            display.host.video_pictures_with(
-                move |key| {
-                    #[cfg(feature = "video-feed")]
-                    if key.starts_with("\0video/") {
-                        return true;
-                    }
-                    match &files {
-                        MediaFiles::Snapshots(map) => {
-                            map.get(key).is_some_and(|file| file.mime == "video/mp4")
-                        }
-                        MediaFiles::Selected(map) => {
-                            map.get(key).is_some_and(|file| file.mime == "video/mp4")
-                        }
-                        #[cfg(feature = "video-feed")]
-                        MediaFiles::Online(..) => false,
-                    }
-                },
-                Box::new(move |key| {
-                    let players = players.upgrade()?;
-                    let map = players.borrow();
-                    map.values().find_map(|player| {
-                        let mut state = player.state.lock().unwrap();
-                        state.take_frame(key)
-                    })
-                }),
-            );
-        }
-        Self { active, feed }
-    }
-
-    pub fn expose(&self) {
-        for player in self.active.borrow().values() {
-            player.expose();
-        }
-    }
-
-    pub fn update<C: crate::Sources>(
-        &self,
-        display: &mut crate::Display<C>,
-        minimized: bool,
-        admission: Option<&Admission>,
-        start: impl Fn() -> Playback,
-        mut idle: impl FnMut() -> bool,
-    ) -> std::result::Result<bool, String> {
-        let companion = display.host.companion();
-        let mut active = self.active.borrow_mut();
-        let mut changes = Vec::new();
-        let multiple = companion.audio.len() > 1;
-        if multiple && !self.feed {
-            return Err("Windows supports one active media element.".into());
-        }
-        // Player owns one system session across track changes. A feed instead
-        // gives each visible row a worker and retires it when the row leaves.
-        let wanted: &[u32] = &[0];
-        #[cfg(feature = "video-feed")]
-        let visible;
-        #[cfg(feature = "video-feed")]
-        let wanted = if self.feed {
-            visible = display.active_videos();
-            visible.as_slice()
-        } else {
-            wanted
-        };
-        active.retain(|node, _| {
-            let keep = wanted.contains(node);
-            if !keep {
-                if let Some(track) = companion.audio.get(node) {
-                    changes.push((track.clone(), None, true));
-                }
-            }
-            keep
-        });
-        for &node in wanted {
-            let player = active.entry(node).or_insert_with(&start);
-            let track = if self.feed {
-                companion.audio.get(&node)
-            } else {
-                companion.audio.values().next()
-            };
-            let settings = track.and_then(|t| companion.playback.get(&t.node));
-            let video = track.map(|t| t.node).filter(|node| {
-                let meta = companion.nodes.get(node);
-                C::VIDEO && meta.is_some_and(|m| m.semantic_tag.as_deref() != Some("audio"))
-            });
-            let video = video.map(|node| {
-                let room = display.box_size(node);
-                let shown = display.host.presented().and_then(|p| p.video);
-                let target = if room.0 == 0 || room.1 == 0 {
-                    Target::Hidden
-                } else if multiple {
-                    // Only one DirectComposition target can own this window.
-                    Target::Painter
-                } else {
-                    let grid = display::frame::Grid::new(display.host.size(), display.view.shown);
-                    Target::for_video(shown.filter(|v| v.node == node), grid)
-                };
-                Video {
-                    room,
-                    target,
-                    part: settings.and_then(|s| s.part),
-                    #[cfg(feature = "video-feed")]
-                    best: companion
-                        .videos
-                        .get(&node)
-                        .filter(|v| v.best)
-                        .map(|_| companion.nodes[&node].object_fit == 3),
-                }
-            });
-            let timed = C::MEDIA_TIME || C::MEDIA_RATE || video.is_some_and(|v| v.part.is_some());
-            let volume = settings.and_then(|s| s.volume);
-            let rate = track
-                .filter(|_| C::MEDIA_RATE)
-                .map(|_| settings.and_then(|s| s.rate).unwrap_or(1.));
-            let (event, clear) = player.update(
-                track,
-                volume,
-                rate,
-                video,
-                minimized,
-                admission.filter(|_| timed),
-                || timed && idle(),
-            );
-            if let Some(track) = track.filter(|_| clear || event.is_some()) {
-                changes.push((track.clone(), event, clear));
-            }
-        }
-        drop(active);
-        let mut redraw = false;
-        for (track, event, clear) in changes {
-            if clear {
-                #[cfg(feature = "video-feed")]
-                display
-                    .host
-                    .forget_picture(&display::paint::video_key(&track));
-                #[cfg(not(feature = "video-feed"))]
-                display.host.forget_picture(&track.source);
-                redraw |= display.host.stale();
-            }
-            if let Some(event) = event {
-                display.host.audio_event(&track, event)?;
-                redraw = true;
-            }
-        }
-        Ok(redraw)
-    }
-}

@@ -1138,7 +1138,9 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   visible videos a worker. Use the painter when several share the
   window. Key frames by node, generation and source so two rows can
   play the same address independently. Retire the worker when a row
-  leaves and cancel outstanding reads when the source changes.
+  leaves and cancel outstanding reads when the source changes. A video
+  alone on the page keeps its worker out of view, as the audio and the
+  clock of one clip go on there. An empty address gets no worker.
   Ask the player for each new video frame even when the window caches
   still pictures. Keep the still decoder for the other sources.
   [Check](../host/windows/app/tests/artwork.rs) that a PNG mounted after

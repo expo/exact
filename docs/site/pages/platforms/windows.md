@@ -705,7 +705,7 @@ component App:
 
 If the videos come from another server, put a grant such as `"net.fetch https://cdn.example.com"` in the `grants` array in `app.json`. The check applies to the address you give the player. Windows follows redirects and resolves the entries in a playlist. A video address from data that lacks permission sends `error`, as does a movie the player cannot open.
 
-Up to four visible videos have players at once. The others show their `poster` until a player is available. Changing `src` cancels the old load. Use `durationchange` for the length in seconds and `timeupdate` for the current position.
+Up to four visible videos have players at once. The others show their `poster` until a player is available. If the page has several videos, one that scrolls out of view or becomes fully transparent stops, and it starts from the beginning when it returns. A video that is alone on the page plays on out of view. Changing `src` cancels the old load. While `src` is empty, nothing plays and no `error` runs. Use `durationchange` for the length in seconds and `timeupdate` for the current position.
 
 On an unmetered connection, `-exact-video-start="best"` asks Windows to start with the largest HLS rendition that fits the box in screen pixels. With `object-fit="cover"`, one dimension can extend beyond the box. If none fits, the player starts with the smallest. Give each rendition a `RESOLUTION` and `BANDWIDTH`. For a master larger than 128 KiB or a metered connection, Windows chooses the start. It can change quality during playback.
 
