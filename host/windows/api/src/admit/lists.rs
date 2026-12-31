@@ -121,6 +121,7 @@ pub(super) const VIDEO: &[PropId] = {
         Playsinline,
         Poster,
         VideoStart,
+        VideoCuts,
         Autoplay,
         Loop,
         StartTime,

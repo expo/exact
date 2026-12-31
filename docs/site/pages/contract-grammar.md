@@ -1552,6 +1552,8 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 | `iframe` | Another page. Set `sandbox`. | Web. Android takes an HTTPS address or a `data:text/html` URL. macOS and [standalone iOS builds](platforms/ios.md#build-a-standalone-simulator-app) take a local HTML file, a `data:text/html` URL or an HTTPS address with `height` and `navigate=`. Windows and [Linux](platforms/linux.md#show-a-page-in-an-iframe) take all three. |
 | `remote-surface`, `widget-surface` | A place for content from a server or a widget. | Web, iOS, macOS, Android |
 
+On all six platforms, `-exact-video-cuts="1:5,7:10"` plays two parts of one local file. The times are seconds in the file. Each end is exclusive. See [Play video and audio](../../@main/modules/BUILTINS.md#play-video-and-audio) for the file requirements and how to change the list.
+
 On Android, Linux and Windows and in standalone iOS and macOS apps, use `-exact-video-start="best"` to request the sharpest HLS rendition that fits the video’s box and `object-fit` at the start of a clip.
 
 ```text
@@ -3170,6 +3172,6 @@ On Android, only a file input opens while it has `display="none"`.
 | `reload()` | Starts the app again. | iOS, macOS, Android, Linux |
 | `relaunch()` | Quits the app and opens it again. | None yet |
 | `deliveryActivate()` | Starts the update that the app has downloaded. | Linux (refused when reading `exactDelivery()` without live updates). iOS, macOS and Android accept it without effect. |
-| `deliveryCheck()` | Looks for an update. | iOS (with a signed `delivery.json`) and Linux (with live updates in `app.json`). Refused without an [update channel](../../@main/modules/BUILTINS.md), and on the web, macOS and Android. |
+| `deliveryCheck()` | Looks for an update. | iOS and macOS (with a signed `delivery.json`) and Linux (with live updates in `app.json`). Refused without an [update channel](../../@main/modules/BUILTINS.md), and on the web and Android. |
 | `observe(name[, attributes[, severity]])`, `observeAttributes(attributes)`, `observeError(message[, type])` | Records an event (`attributes` is an inline record; `severity` defaults to `"info"`), attributes or an error for monitoring. | None yet |
 | `startTrace_EXPERIMENTAL()`, `stopTrace_EXPERIMENTAL([maxBytes])` | Records how frames are drawn, and copies the result. | None yet |

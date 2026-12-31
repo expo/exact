@@ -28,6 +28,8 @@ mod framed_bodies;
 mod icons;
 #[path = "compiled_components/if_roots.rs"]
 mod if_roots;
+#[path = "compiled_components/image_roots.rs"]
+mod image_roots;
 #[path = "compiled_components/page_components.rs"]
 mod page_components;
 #[path = "compiled_components/placed_cards.rs"]

@@ -472,10 +472,11 @@ impl Built {
         let (placed, visits) = install_splices(&mut tables.items, &mut self.fresh, &self.splices);
         let mut placed = placed.into_iter().peekable();
         let (mut shifted, mut visited) = (0, 0);
+        let mut id_of = numbers.ids();
         for i in visits {
             visited += 1;
             let n = tables.items[i].node.node;
-            let id = numbers.id(n).ok_or("a published number names no node")?;
+            let id = id_of(n).ok_or("a published number names no node")?;
             if placed.next_if_eq(&id).is_some() {
                 last.rows.insert(id, i);
             } else {
