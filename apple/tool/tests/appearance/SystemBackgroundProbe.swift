@@ -4,13 +4,38 @@ extension Snapshot {
   func text(_: UInt32) -> String { "A" }
 }
 
+typealias PlatformLabel = UILabel
+typealias Revision = Snapshot
+func exact_revision_platform_paint(
+  _: Int, _: UnsafeMutableRawPointer, _: (UnsafeMutableRawPointer?, UInt32) -> Void
+) {}
+func stringBytes(_ read: (Int) -> String) -> String { read(0) }
+func exact_snapshot_platform_paint(_: Int, _ node: UInt32, _ ink: Bool, _: Int) -> String {
+  ink && (9...11).contains(node) ? "named:dot" : ""
+}
+
+func backdropColour(_: String) -> UIColor? {
+  UIColor { $0.accessibilityContrast == .high ? .green : .blue }
+}
+
 extension SessionView {
+  var needsAppearanceRefresh: Bool {
+    get { false }
+    set {}
+  }
   var session: UnsafeMutableRawPointer? { nil }
   func take() {}
+  func controlFace(_ id: UInt32) { (views[id] as? TextControl)?.apply(self, id) }
+  func applyLabel(_: UILabel, _: UInt32) {}
+  func glyphTextFace(_ id: UInt32) { syncGlyphTextFace(id) }
   func bringTier2OverlayToFront() {}
 }
 
 extension GlyphTextView {
+  func platformInks() -> ([Int], UInt32) {
+    (SystemBackground.rgba(inkColor), inlineInks[0].light)
+  }
+
   func colours(_ dark: Bool) -> (UIColor, UIColor) {
     let fill = highlights[0]
     let ink = inlineInks[0]
@@ -25,8 +50,7 @@ extension UIBarButtonItem {
   }
 }
 
-func stringBytes(_: (Int) -> Int) -> String { "" }
-func exact_snapshot_side_text(_: Int, _: UInt32, _: UInt64, _: Int) -> Int { 0 }
+func exact_snapshot_side_text(_: Int, _: UInt32, _: UInt64, _: Int) -> String { "" }
 func exact_session_font_ref(_: UnsafeMutableRawPointer, _: UInt32, _: UInt32) -> UnsafeRawPointer? {
   nil
 }
@@ -128,5 +152,39 @@ func systemBackground(_ light: UInt32, _ dark: UInt32) -> UIColor? {
       }
     }
     precondition(reds.count == 4)
+
+    // The label has its own contrast. The shaped paragraph has a colour on both
+    // its root and a child, all with the same ordinary fallback.
+    let scoped = UILabel()
+    host.views[9] = scoped
+    host.addSubview(scoped)
+    scoped.traitOverrides.accessibilityContrast = .high
+    scoped.updateTraitsIfNeeded()
+    for id: UInt32 in [9, 10, 11] {
+      text.node = id
+      scene.nodes[id] = text
+      ink.node = id
+      scene.inks[id] = ink
+    }
+    scene.childIDs[10] = [11]
+    let named = GlyphTextView(frame: host.bounds)
+    host.views[10] = named
+    host.style(9)
+    host.syncGlyphTextFace(10)
+    let label = rgba(scoped.textColor.resolvedColor(with: scoped.traitCollection))
+    let (root, child) = named.platformInks()
+    precondition(
+      label == rgba(.green) && root == rgba(.blue) && child == 0x0000_ffff,
+      "platform ink \(label) \(root) \(child)")
+    let link = TextControl()
+    host.views[11] = link
+    host.addSubview(link)
+    scene.extra[11] = [.href: ExactSceneHref()]
+    link.apply(host, 11)
+    precondition(rgba(link.label.textColor) == rgba(.blue), "link ink")
+    link.traitOverrides.accessibilityContrast = .high
+    link.updateTraitsIfNeeded()
+    host.refreshStyles()
+    precondition(rgba(link.label.textColor) == rgba(.green), "link contrast")
   }
 }

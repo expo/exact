@@ -615,6 +615,9 @@ extension SessionView {
   }
   func labelInk(_ ink: ExactSceneTextColour?) -> UIColor {
     guard let ink else { return .label }
+    if let snapshot, let pair = platformPair(self, snapshot, ink.node, true) {
+      return dynamicColor(pair.0, pair.1)
+    }
     let pair = systemPair(self, ink.light, ink.dark)
     return dynamicColor(pair.0, pair.1)
   }
@@ -723,9 +726,7 @@ extension SessionView {
       }
       applySelectableParagraph(self, id, view)
       if let label = view as? UILabel, !paragraphOwner(self, id) {
-        let color =
-          platformPair(self, snapshot, id, true).map(dynamicColor)
-          ?? labelInk(snapshot.row(id, .textcolour))
+        let color = labelInk(snapshot.row(id, .textcolour))
         if label.textColor != color { label.textColor = color }
       }
     }
@@ -887,7 +888,10 @@ extension SessionView {
   }
   func refreshStyles() {
     let styled = Set(views.keys).union(layers.keys)
-    for id in styled { style(id) }
+    for id in styled {
+      style(id)
+      refreshPlatformText(self, id)
+    }
     refreshLinkedStyles(self)
     refreshChromeBadges(self, nil, nil)
     settleRoundedClips(self, styled)
@@ -1258,8 +1262,10 @@ private func rasterRow(_: some UIView, _: UInt32) -> (boundary: Bool, view: UIVi
   child.convert(point, from: view)
 }
 
-@inline(__always) private func platformPair<T>(_: T, _: Snapshot, _: UInt32, _: Bool) -> (
+@inline(__always) func platformPair<T>(_: T, _: Snapshot, _: UInt32, _: Bool) -> (
   UInt32, UInt32
 )? { nil }
 @inline(__always) func applyPlatformFill<T>(_: T, _: Snapshot?, _: UInt32, _: inout ExactScenePaint)
 {}
+
+@inline(__always) private func refreshPlatformText<T>(_: T, _: UInt32) {}

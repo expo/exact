@@ -10,9 +10,10 @@
   } else {
     return nil
   }
+  let owner = host.views[node] ?? host.placement(node)?.0 ?? host
   func rgba(_ style: UIUserInterfaceStyle) -> UInt32? {
     let traits = UITraitCollection(traitsFrom: [
-      host.traitCollection, UITraitCollection(userInterfaceStyle: style),
+      owner.traitCollection, UITraitCollection(userInterfaceStyle: style),
     ])
     let resolved = colour.resolvedColor(with: traits)
     guard let space = CGColorSpace(name: CGColorSpace.sRGB),
@@ -43,3 +44,18 @@ extension SessionView {
     setNeedsLayout()
   }
 }
+
+// Paragraphs store the ink of their runs in the attributed text or glyph ranges.
+@MainActor func refreshPlatformText(_ host: SessionView, _ id: UInt32) {
+  guard let view = host.views[id] else { return }
+  if let label = view as? UILabel, paragraphOwner(host, id) {
+    host.applyLabel(label, id)
+  } else if controlLabel(view) != nil {
+    host.controlFace(id)
+  } else {
+    host.glyphTextFace(id)
+  }
+}
+
+@MainActor private func controlLabel(_: some UIView) -> UILabel? { nil }
+@inline(__always) private func paragraphOwner<T>(_: T, _: UInt32) -> Bool { false }
