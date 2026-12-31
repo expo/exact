@@ -1,6 +1,44 @@
 //! The types that a component's hidden captures and its state initializers take from their uses.
 use super::*;
 
+/// A framed task's callback takes its captures' types from the arguments held for it, each read
+/// in the scope that owns the task. The view holds no handler for such a callback.
+pub(super) fn refine_framed_tasks(
+    c: &Component,
+    expanded: Option<&Expanded>,
+    root: &Scope,
+    handlers: &Handlers<'_>,
+    ct: &mut ComponentTypes,
+    types: &Types,
+    sink: &mut Sink,
+) {
+    let calls = expanded.map_or(&[][..], |e| &e.framed_task_calls);
+    if calls.is_empty() {
+        return;
+    }
+    let owners: Vec<_> = calls.iter().map(|(_, _, owner)| *owner).collect();
+    let arms = checks::owned_scopes(c, ct, types, &owners);
+    for (action, args, owner) in calls {
+        let scope = match *owner {
+            Owner::Root | Owner::Instance => Some(root),
+            // An arm whose subject has no type yet has no scope.
+            Owner::Arm { tag, arm } => arms.get(&(tag, arm)),
+        };
+        if let (Some(&ai), Some(scope)) = (handlers.actions.get(action.as_str()), scope) {
+            sink.keep_unit(refine_call_args(
+                action,
+                ai,
+                args,
+                scope,
+                c,
+                handlers,
+                ct,
+                &types.shapes,
+            ));
+        }
+    }
+}
+
 /// Siblings that read the same capture share its type (LLP 1089 D7).
 pub(super) fn share_captures(c: &Component, ct: &mut ComponentTypes) {
     let mut typed: BTreeMap<&str, Ty> = BTreeMap::new();

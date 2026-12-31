@@ -38,22 +38,30 @@ pub struct AnimationPlay {
     /// frame too: then the frame gives it the origin's phase (LLP 1003.001
     /// D8), not a start of its own.
     pub(crate) clock_wait: bool,
+    /// Show the end while motion is off, keeping even a negative paused time for its return.
+    at_end: bool,
 }
 
 impl AnimationPlay {
     /// Local time at engine time `now`: seconds since start, delay included.
     pub fn local(&self, now: f64) -> f64 {
+        if self.at_end {
+            return self.animation.end_time();
+        }
         self.hold
             .unwrap_or(self.pending.unwrap_or(now) - self.start)
     }
 
     /// When it ends if the frame at `now` starts it (LLP 1003.001 D1).
     pub fn end_at(&self, now: f64) -> f64 {
+        if self.at_end {
+            return now;
+        }
         self.start + self.animation.end_time() + self.pending.map_or(0.0, |b| (now - b).max(0.0))
     }
 
     fn live(&self, now: f64) -> bool {
-        self.hold.is_none() && self.local(now) <= self.animation.end_time()
+        !self.at_end && self.hold.is_none() && self.local(now) <= self.animation.end_time()
     }
 
     /// Whether it animates a property the engine samples.
@@ -118,6 +126,8 @@ impl Engine {
         }
         let on_clock = self.animation_clock(node).is_some();
         let start = if TIMED { now - elapsed } else { now };
+        let still = TIMED && self.is_still();
+        let at_end = |a: &Animation| still && a.end_time() == 0.;
         let timing = |prior: &AnimationPlay, paused: bool| {
             if TIMED && (restart || !paused || prior.hold.is_none()) {
                 (start, paused.then_some(elapsed), None)
@@ -149,6 +159,7 @@ impl Engine {
                     resumed_ids[resumed_len] = i;
                     resumed_len += 1;
                 }
+                prior.at_end = at_end(a);
                 prior.start = start;
                 prior.hold = hold;
                 prior.clock_wait = prior.clock_wait && pending.is_some();
@@ -205,6 +216,7 @@ impl Engine {
                         }
                         AnimationPlay {
                             animation: a.clone(),
+                            at_end: at_end(a),
                             start,
                             hold,
                             dark: prior.dark,
@@ -219,6 +231,7 @@ impl Engine {
                         }
                         AnimationPlay {
                             animation: a.clone(),
+                            at_end: at_end(a),
                             start,
                             hold: a.paused.then_some(if TIMED { elapsed } else { 0. }),
                             dark: self.dark_of(node),
@@ -414,6 +427,7 @@ impl Engine {
         let plays = self.animations.entry(node).or_default();
         plays.extend(exit.0.iter().map(|animation| AnimationPlay {
             animation: animation.clone(),
+            at_end: false,
             start: now,
             hold: None,
             dark,

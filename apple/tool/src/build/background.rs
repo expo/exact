@@ -16,6 +16,8 @@ use exact_plan::TypeKind;
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
+const WIDGET_WAKE_HEADER: &str = "intptr_t exact_widget_wake_values(const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n";
+
 impl SwiftHooks {
     pub(in crate::build) fn prepare_background(
         &mut self,
@@ -25,6 +27,7 @@ impl SwiftHooks {
         plan: &exact_plan::Plan,
         ibex_bytes: Option<&[u8]>,
         launches: bool,
+        widget_registry: Option<&mut String>,
         header: &mut String,
         sources: &mut Vec<std::path::PathBuf>,
     ) -> Result<()> {
@@ -36,6 +39,24 @@ impl SwiftHooks {
             ibex_bytes,
             !matches!(self.delivery, DeliveryHooks::None),
         )?;
+        if let Some(registry) = widget_registry {
+            let mut targets = std::collections::BTreeMap::new();
+            for task in &tasks {
+                let kinds = widget_kinds(task, manifest, plan)?;
+                if !kinds.is_empty() {
+                    targets.insert(&task.handler, kinds);
+                }
+            }
+            if !targets.is_empty() {
+                sources.swift(true, "background/WidgetWake");
+                *header += WIDGET_WAKE_HEADER;
+                let _ = writeln!(registry, "let widgetWakeKinds: [String: [String]] = [");
+                for (handler, kinds) in targets {
+                    let _ = writeln!(registry, "  {handler:?}: {kinds:?},");
+                }
+                *registry += "]\n";
+            }
+        }
         self.background_tasks = tasks;
         self.compiled_background_handlers = compiled;
         self.activity_presses = manifest
@@ -57,6 +78,32 @@ impl SwiftHooks {
             .iter()
             .any(|t| !self.compiled_background_handlers.contains(&t.handler))
     }
+}
+
+/// A wake can supply the resource directly only when the handler is its own source.
+/// The widget compiler checks the dated props against the extension's plan.
+fn widget_kinds(
+    task: &BackgroundTaskSpec,
+    manifest: &contract::Manifest,
+    plan: &exact_plan::Plan,
+) -> Result<Vec<String>> {
+    if task.slot_identifier.is_some() {
+        return Ok(Vec::new());
+    }
+    let resources = plan
+        .resources
+        .iter()
+        .filter(|r| plan.str(r.source) == task.handler && plan.type_(r.ty).kind == TypeKind::List);
+    let names: BTreeSet<_> = resources.map(|r| plan.str(r.name)).collect();
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(manifest
+        .widgets()?
+        .into_iter()
+        .filter(|w| names.contains(w.refresh.as_str()))
+        .map(|w| w.kind)
+        .collect())
 }
 
 /// Validate `background_tasks` in `manifest` against `plan`, bundled bytecode (`ibex_bytes`),
@@ -110,8 +157,11 @@ pub(in crate::build) fn prepare_for_app(
             "background_tasks[{:?}] handler {:?} takes {} parameter(s); background handlers must take 0 parameters",
             task.id, task.handler, source.params.len);
         let kind = plan.type_(source.ty).kind;
+        if kind == TypeKind::List && !widget_kinds(task, manifest, plan)?.is_empty() {
+            continue;
+        }
         reject_if!(!matches!(kind, TypeKind::Unit | TypeKind::Bool | TypeKind::String) =>
-            "background_tasks[{:?}] handler {:?} returns {kind:?}; background handlers must return unit, bool, or string",
+            "background_tasks[{:?}] handler {:?} returns {kind:?}; return unit, bool, or string, or use a module task whose handler supplies a widget’s refresh resource",
             task.id, task.handler);
     }
     for (kind, press) in &presses {
