@@ -19,7 +19,7 @@ fn library_http_pool_verifies_reuse_redirects_writes_and_timeouts() {
         std::env::temp_dir().join(format!("exact-library-http-{}-{nanos}", std::process::id())),
     );
     fs::create_dir_all(&stage.0).unwrap();
-    let jar = stage.0.join("library-http.jar");
+    let classes = stage.0.join("classes");
     run_checked(
         kotlinc()
             .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect"])
@@ -33,13 +33,14 @@ fn library_http_pool_verifies_reuse_redirects_writes_and_timeouts() {
             .arg(host.join("appcode/LibrarySocketsCodec.kt"))
             .arg(root.join("tests/jvm/LibraryHttpTest.kt"))
             .arg("-d")
-            .arg(&jar),
+            .arg(&classes),
         "kotlinc LibraryHttp + LibrarySockets",
     );
+    names_no_settings_stub(&classes, "LibraryHttpTest");
     let stdout = run_checked(
         jdk.command("java")
             .arg("-cp")
-            .arg(std::env::join_paths([&jar, &stdlib, &android_jar]).unwrap())
+            .arg(std::env::join_paths([&classes, &stdlib, &android_jar]).unwrap())
             .arg("exact.android.LibraryHttpTest"),
         "java LibraryHttpTest",
     );

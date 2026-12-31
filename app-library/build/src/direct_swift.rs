@@ -106,6 +106,7 @@ pub(crate) fn parse_swift_export_header(text: &str) -> Result<ExportDecl, String
         app_type,
         sources,
         direct,
+        stream_sources: std::collections::BTreeMap::new(),
     })
 }
 

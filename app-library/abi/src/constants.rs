@@ -50,6 +50,14 @@ pub mod event {
     pub const FILE_CHANGED: u8 = 26;
     /// request, ok, value, error code, error message
     pub const BG_RESULT: u8 = 27;
+    /// request, ok, value, view places, error code, error message
+    pub const PACKAGE_RESULT: u8 = 60;
+    /// sub id, kind (EXACT_PKG_EVENT_*), payload value, view places, error code, error message
+    pub const PACKAGE_EVENT: u8 = 61;
+    /// request, ok, error code, error message
+    pub const PLATFORM_MAIN_RESULT: u8 = 62;
+    /// call, credits granted for an every-value stream
+    pub const STREAM_DEMAND: u8 = 63;
     /// request, status, headers (list of [name, value])
     pub const HTTP_HEAD: u8 = 30;
     /// request, optional chunk view place, done (bool)
@@ -111,6 +119,26 @@ pub mod work {
     pub const FILE: u8 = 25;
     /// call (or EXACT_SESSION), request, action (EXACT_BG_*), task id, extra value
     pub const BG: u8 = 27;
+    /// call (or EXACT_SESSION), request, package, operation, args value, view places
+    pub const PACKAGE_CALL: u8 = 60;
+    /// call (or EXACT_SESSION), sub id, package, event or stream name, args value, view places
+    pub const PACKAGE_SUBSCRIBE: u8 = 61;
+    /// sub id to cancel
+    pub const PACKAGE_UNSUBSCRIBE: u8 = 62;
+    /// call (or EXACT_SESSION), request, closure view place
+    pub const PLATFORM_MAIN: u8 = 63;
+    /// call, kind (EXACT_STREAM_*), capacity
+    pub const STREAM_OPEN: u8 = 64;
+    /// call, value
+    pub const STREAM_EMIT: u8 = 65;
+    /// call, view place, is_bytes
+    pub const STREAM_EMIT_VIEW: u8 = 66;
+    /// call, kept handle, is_bytes
+    pub const STREAM_EMIT_HANDLE: u8 = 67;
+    /// call
+    pub const STREAM_END: u8 = 68;
+    /// list of resource source names (empty refreshes all sources owned by this library)
+    pub const REFRESH: u8 = 69;
     /// call (or EXACT_SESSION), request, method, url, headers (list of [name, value]), body_spec, response_spec, timeout in ms or none (0 means no limit), report_progress (bool)
     pub const HTTP_OPEN: u8 = 30;
     /// request to pull the next response chunk
@@ -253,6 +281,41 @@ pub mod bg_action {
     pub const REQUEST: u8 = 3;
     /// cancel and unregister a scheduled background task
     pub const UNREGISTER: u8 = 4;
+}
+
+pub mod pkg_event {
+    /// one package event or stream item arrived
+    pub const ITEM: u8 = 1;
+    /// package event or stream ended cleanly
+    pub const END: u8 = 2;
+    /// package event or stream ended with an error
+    pub const ERROR: u8 = 3;
+}
+
+pub mod platform_kind {
+    /// hostless exact test session
+    pub const HOSTLESS: u8 = 0;
+    /// iOS UIKit host
+    pub const IOS: u8 = 1;
+    /// macOS AppKit host
+    pub const MACOS: u8 = 2;
+    /// Android Activity or Application host
+    pub const ANDROID: u8 = 3;
+    /// Windows Win32 host
+    pub const WINDOWS: u8 = 4;
+    /// Linux GTK4 host
+    pub const LINUX: u8 = 5;
+    /// Web browser host
+    pub const WEB: u8 = 6;
+    /// watchOS host
+    pub const WATCHOS: u8 = 7;
+}
+
+pub mod stream_kind {
+    /// latest-value stream coalesced to display frames without backpressure
+    pub const LATEST: u8 = 1;
+    /// every-value lossless stream with explicit consumer demand
+    pub const EVERY: u8 = 2;
 }
 
 pub mod http_body_kind {

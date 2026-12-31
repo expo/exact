@@ -419,6 +419,27 @@ private final class Careless: App {
       }
       return .number(Double(v))
 
+    case "platform main":
+      let callerTid = currentTid()
+      let (onUi, kindTag, winAddr, vcAddr) = try await Platform.mainThread { handles in
+        let isOtherThread = currentTid() != callerTid
+        let kind: Double
+        switch handles.kind {
+        case .ios: kind = 1
+        case .macos: kind = 2
+        default: kind = 0
+        }
+        let win = UInt(bitPattern: handles.rawMacOSWindow)
+        let vc = UInt(bitPattern: handles.rawIOSViewController)
+        return (isOtherThread, kind, win, vc)
+      }
+      return .record([
+        .bool(onUi),
+        .number(kindTag),
+        .number(Double(winAddr)),
+        .number(Double(vcAddr)),
+      ])
+
     case "thread checks":
       let entryTid = currentTid()
       let helperTid = await asyncHelper()

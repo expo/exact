@@ -87,8 +87,13 @@ impl Collecting {
 
     #[cfg(all(feature = "app-modules", not(exact_core_product)))]
     pub fn open_actor_read(&mut self, capability: &Capability) -> Verdict {
+        self.open_stream_read(capability, false)
+    }
+
+    #[cfg(all(feature = "app-modules", not(exact_core_product)))]
+    pub fn open_stream_read(&mut self, capability: &Capability, lossless: bool) -> Verdict {
         match capability {
-            Capability::Engine(cap) => self.engine.open_actor_read(cap),
+            Capability::Engine(cap) => self.engine.open_stream_read(cap, lossless),
             Capability::Source(_) => Verdict::AppRefused,
         }
     }
@@ -112,6 +117,54 @@ impl Collecting {
         match capability {
             Capability::Engine(cap) => {
                 self.dispatch(|engine| engine.publish_module_value(cap, sequence, value))
+            }
+            Capability::Source(_) => Verdict::AppRefused,
+        }
+    }
+
+    /// Show one plan-encoded sample of a compiled stream.
+    #[cfg(all(feature = "app-modules", not(exact_core_product)))]
+    pub fn publish_stream_value_bytes(
+        &mut self,
+        capability: &Capability,
+        sequence: u64,
+        bytes: &[u8],
+    ) -> Verdict {
+        match capability {
+            Capability::Engine(cap) => {
+                self.dispatch(|engine| engine.publish_stream_value_bytes(cap, sequence, bytes))
+            }
+            Capability::Source(_) => Verdict::AppRefused,
+        }
+    }
+
+    /// Show one IBSL v1 table sample of a compiled stream without copying across the boundary.
+    #[cfg(all(feature = "app-modules", not(exact_core_product)))]
+    pub fn publish_stream_table(
+        &mut self,
+        capability: &Capability,
+        sequence: u64,
+        table: &exact_engine_api::SharedBytes,
+    ) -> Verdict {
+        match capability {
+            Capability::Engine(cap) => {
+                self.dispatch(|engine| engine.publish_stream_table(cap, sequence, table))
+            }
+            Capability::Source(_) => Verdict::AppRefused,
+        }
+    }
+
+    /// Show one raw `Bytes` sample of a compiled stream without copying across the boundary.
+    #[cfg(all(feature = "app-modules", not(exact_core_product)))]
+    pub fn publish_stream_bytes(
+        &mut self,
+        capability: &Capability,
+        sequence: u64,
+        bytes: &exact_engine_api::SharedBytes,
+    ) -> Verdict {
+        match capability {
+            Capability::Engine(cap) => {
+                self.dispatch(|engine| engine.publish_stream_bytes(cap, sequence, bytes))
             }
             Capability::Source(_) => Verdict::AppRefused,
         }
@@ -234,6 +287,12 @@ impl Collecting {
     #[cfg(feature = "development")]
     pub fn refresh_app_sources(&mut self) -> bool {
         self.dispatch(|engine| engine.refresh_app_sources())
+    }
+
+    /// Refresh named app-owned sources via [`CoreEngine::refresh_terminal_sources`].
+    #[cfg(feature = "development")]
+    pub fn refresh_terminal_sources(&mut self, sources: &[&str]) -> bool {
+        self.dispatch(|engine| engine.refresh_terminal_sources(sources) == Ok(true))
     }
 
     /// [`CoreEngine::refresh_account`] for the collection's window.

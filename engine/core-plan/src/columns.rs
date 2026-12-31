@@ -479,7 +479,7 @@ pub fn needs_columns(p: &Plan) -> bool {
 }
 
 fn authored_columns(p: &Plan) -> bool {
-    p.bindings.iter().any(|b| {
+    p.bindings.unique_iter().any(|b| {
         rule_of(&b, Some(&COLUMNS))
             .is_some_and(|r| r.column() || crate::theme::dynamic_text_input_type(p, &b))
     })

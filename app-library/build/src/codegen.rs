@@ -512,11 +512,10 @@ fn emit_tagged_enum(out: &mut String, decl: &TaggedEnumIr) -> Result<(), String>
             .unwrap();
         } else {
             writeln!(out, "            {:?} => {{", v.name).unwrap();
-            for f in &v.fields {
+            for (idx, _) in v.fields.iter().enumerate() {
                 writeln!(
                     out,
-                    "                let mut {} = ::core::option::Option::None;",
-                    field_name(&f.name)
+                    "                let mut __f_{idx} = ::core::option::Option::None;"
                 )
                 .unwrap();
             }
@@ -526,10 +525,10 @@ fn emit_tagged_enum(out: &mut String, decl: &TaggedEnumIr) -> Result<(), String>
             )
             .unwrap();
             writeln!(out, "                    \"$\" => r.skip(p),").unwrap();
-            for f in &v.fields {
-                let rf = field_name(&f.name);
+            for (idx, f) in v.fields.iter().enumerate() {
+                let slot = format!("__f_{idx}");
                 let rty = rust_type_expr(&f.ty, "");
-                emit_json_field_arm(out, &f.name, &rf, &f.ty, &rty, "                    ");
+                emit_json_field_arm(out, &f.name, &slot, &f.ty, &rty, "                    ");
             }
             writeln!(
                 out,
@@ -541,12 +540,13 @@ fn emit_tagged_enum(out: &mut String, decl: &TaggedEnumIr) -> Result<(), String>
                 "                ::core::result::Result::Ok(Self::{rv} {{"
             )
             .unwrap();
-            for f in &v.fields {
+            for (idx, f) in v.fields.iter().enumerate() {
                 let rf = field_name(&f.name);
+                let slot = format!("__f_{idx}");
                 let finish = if matches!(f.ty, TypeRef::Option(_)) {
-                    format!("{rf}.unwrap_or(::core::option::Option::None)")
+                    format!("{slot}.unwrap_or(::core::option::Option::None)")
                 } else {
-                    format!("{rf}.ok_or_else(|| path.missing({:?}))?", f.name)
+                    format!("{slot}.ok_or_else(|| path.missing({:?}))?", f.name)
                 };
                 writeln!(out, "                    {rf}: {finish},").unwrap();
             }
@@ -842,22 +842,28 @@ fn emit_record(
         "impl ::exact_app::json::Decode for {rust_name} {{\n    fn decode(reader: &mut ::exact_app::json::Reader<'_>, path: &mut ::exact_app::json::Path) -> ::core::result::Result<Self, ::exact_app::json::Error> {{"
     )
     .unwrap();
-    for (_, rf, _, _, _) in &fields {
-        writeln!(out, "        let mut {rf} = ::core::option::Option::None;").unwrap();
+    for idx in 0..fields.len() {
+        writeln!(
+            out,
+            "        let mut __f_{idx} = ::core::option::Option::None;"
+        )
+        .unwrap();
     }
     writeln!(out, "        reader.object(path, |key, r, p| match key {{").unwrap();
-    for (raw, rf, fty, rty, _) in &fields {
-        emit_json_field_arm(out, raw, rf, fty, rty, "            ");
+    for (idx, (raw, _, fty, rty, _)) in fields.iter().enumerate() {
+        let slot = format!("__f_{idx}");
+        emit_json_field_arm(out, raw, &slot, fty, rty, "            ");
     }
     writeln!(out, "            _ => r.skip(p),\n        }})?;").unwrap();
     writeln!(out, "        ::core::result::Result::Ok(Self {{").unwrap();
-    for (raw, rf, fty, _, def) in &fields {
+    for (idx, (raw, rf, fty, _, def)) in fields.iter().enumerate() {
+        let slot = format!("__f_{idx}");
         let finish = if let Some(d) = def {
-            format!("{rf}.unwrap_or_else(|| {})", default_expr(d))
+            format!("{slot}.unwrap_or_else(|| {})", default_expr(d))
         } else if matches!(fty, TypeRef::Option(_)) {
-            format!("{rf}.unwrap_or(::core::option::Option::None)")
+            format!("{slot}.unwrap_or(::core::option::Option::None)")
         } else {
-            format!("{rf}.ok_or_else(|| path.missing({raw:?}))?")
+            format!("{slot}.ok_or_else(|| path.missing({raw:?}))?")
         };
         writeln!(out, "            {rf}: {finish},").unwrap();
     }

@@ -194,6 +194,7 @@ component Shelf:
         {defaults}
         const routeDepth=Array(512).fill(1);
         const routeSeen={{}},cacheEqual=Object.is,$bv=Array(512).fill(0);
+        const editRow=slot=>$bv[slot]++;
         let routeLocals=new Map();
         {runtime}
         const a='[[0,1]]',b='[[0,2]]';

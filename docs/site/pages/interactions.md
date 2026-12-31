@@ -2904,7 +2904,7 @@ A button, a box, a text, an image and an SVG can take `dblclick` there. `exact c
 
 See [Motion and gestures](motion.md#gestures) for the gesture clauses, their defaults and examples of drag handles.
 
-On the web and macOS, tilt a card in the direction of a pan. A positive Y turn makes the right edge recede. With Reduce Motion on, the card follows the pointer and stays flat. Releasing or cancelling the pan resets all three properties.
+On the web, iOS and macOS, tilt a card in the direction of a pan. A positive Y turn makes the right edge recede. With Reduce Motion on, the card follows the pointer and stays flat. Releasing or cancelling the pan resets all three properties.
 
 ```contract
 type Preferences = {
@@ -2931,7 +2931,11 @@ component App:
           text taps.toString()
 ```
 
-On a `row`, `column` or `box`, choose between literal turns and `"none"`. Keep `translate` and `rotate` separate so they still move the card. Omit `perspective(800px)` to keep the edges the same height. On other hosts, keep the card flat with `transform="none"`. Use a platform condition around the tilted row in a shared app.
+On a `row`, `column` or `box`, choose between literal turns and `"none"`. Keep `translate`, `rotate` and `scale` separate. All four properties share the same `transform-origin`. Omit `perspective(800px)` to keep the edges the same height. Keep transitions and keyframes for `transform` off the tilted box.
+
+In a list, put the pan and the turn on the card inside the item. Leave room above and below it for the near edge to grow. On iOS, `pan` can share a box with the tilt. If you use `gesture="swipe(both, knee=64)"` or move a box with `transformDragFor`, put the tilt on a child of the moving box.
+
+On other hosts, use a flat card. Guard the tilted version with `if page.platform == "web" || page.platform == "ios" || page.platform == "macos":` when sharing the view.
 
 ### Start a pan at one side
 

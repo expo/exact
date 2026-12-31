@@ -53,7 +53,13 @@ exact build android
 adb install -r .exact/build/android/app.apk
 ```
 
-The APK is in `.exact/build/android/` in the app's directory. Pass `--out` to write it elsewhere. A local test key signs it, so it installs on your own phones and emulators but is not for distribution. [Sign with your own key](#sign-with-your-own-key) to give the app to others. Open the app from the launcher, or start it with `adb`, replacing `com.example.myapp` with the [package name](#app-settings) from your build.
+The APK is in `.exact/build/android/` in the app's directory. Pass `--out` to write it elsewhere. By default, Exact signs the APK with a local test key for your own phones and emulators. [Sign with your own key](#sign-with-your-own-key) to give the app to others.
+
+On macOS and Linux, new checkouts share your test key so a build from one can update an app from another without losing its data. Exact keeps `exact/android/debug.keystore` in your cache directory. It uses `$XDG_CACHE_HOME` if set and `$HOME/.cache` otherwise.
+
+A checkout that already has a key keeps it. If the cache is empty, build first from the checkout that signed the installed app. Exact will copy that key into the cache for new checkouts.
+
+Open the app from the launcher, or start it with `adb`, replacing `com.example.myapp` with the [package name](#app-settings) from your build.
 
 ```sh
 adb shell am start -n com.example.myapp/exact.android.ExactActivity
@@ -188,6 +194,16 @@ If your app posts [messaging notifications](https://developer.android.com/traini
 ```
 
 Exact writes the service, its filter and the Android Auto descriptor. Leave them out of your manifests. The service returns no binder. Your app still posts `MessagingStyle` notifications and handles their reply and mark-as-read actions. The screen shows messages received during the current drive.
+
+## Receive a share
+
+To take links and text from the share sheet of other apps, declare [`share_target`](../../../@main/contract/reference/APP-JSON.md#receiving-a-share-on-android) in `app.json`. The same declaration serves the web and iOS. To send the app what a browser sends, replace `org.example.shelf` with the app's package:
+
+```sh
+adb shell "am start -a android.intent.action.SEND -t text/plain \
+  -n org.example.shelf/exact.modules.exact_share.ShareTarget \
+  --es android.intent.extra.SUBJECT 'A page' --es android.intent.extra.TEXT 'https://example.org/'"
+```
 
 ## What Android shows
 

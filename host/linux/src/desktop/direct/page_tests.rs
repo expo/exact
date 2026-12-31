@@ -47,6 +47,8 @@ impl Window {
             commands: false,
             #[cfg(feature = "commands")]
             port: None,
+            #[cfg(feature = "app-code")]
+            platform_main: None,
             frames,
             input: input.clone(),
             events,

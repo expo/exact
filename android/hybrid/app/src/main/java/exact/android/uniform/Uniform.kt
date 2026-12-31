@@ -472,8 +472,8 @@ internal class UniformPage {
     }
 
     /**
-     * Draws what is in a box that moves, from its left top, in the place of the host. The host has put
-     * the box in its place, turned and scaled it.
+     * Draws what is in a box that moves, that leaves or whose picture is shared, from its left top, in the place of the
+     * host. The host has put the box in its place, turned and scaled it.
      */
     fun body(host: ExactCanvasView, canvas: Canvas, node: SceneNode, width: Float, height: Float): Boolean {
         if (IMAGE_FADES && host.scene.showsStandIn(node, known::shows)) return false
@@ -483,15 +483,21 @@ internal class UniformPage {
         if (APP_SURFACES && node.kind == KIND_SURFACE) return false
         if (node.isDrawnControl) return false
         val leaves = EXIT_MOTION && host.scene.exits.records(node)
-        if (leaves && view != 0L && find(node.id) == null) {
-            if (UniformNative.still(view, node.id, host.width, host.height)) {
+        val shares = canvas.isSharePicture
+        // The host refuses such a picture.
+        if (shares && holdsView(host.scene, node)) return false
+        val alone = (leaves || shares) && view != 0L && find(node.id) == null
+        if (alone) {
+            // A picture can be larger than the screen.
+            val (across, down) = if (shares) canvas.width to canvas.height else host.width to host.height
+            if (UniformNative.still(view, node.id, across, down)) {
                 controls.give(host, view)
-                UniformNative.still(view, node.id, host.width, host.height)
+                UniformNative.still(view, node.id, across, down)
             }
             shows[node.id] = HashMap<Int, Shown>().also { collect(node.id, it) }
         }
         val shown = find(node.id) ?: return false
-        if (leaves) shows.remove(node.id)
+        if (alone) shows.remove(node.id)
         val opacity = if (leaves) 1f else host.gestureTransform(node.id).opacityOr(node.opacity)
         if (opacity <= 0f) return true
         val save = canvas.save()
@@ -525,6 +531,9 @@ internal class UniformPage {
         canvas.translate(left, top)
         if (TEXT_SELECTION && covered) host.scene.highlightBox(host, canvas, node)
     }
+
+    private fun holdsView(scene: SceneState, node: SceneNode): Boolean =
+        node.isView || node.children.any { id -> scene.nodeById(id)?.let { holdsView(scene, it) } == true }
 
     private fun find(node: Int) = shows.values.firstNotNullOfOrNull { it[node] }
 
@@ -712,8 +721,8 @@ internal class UniformPage {
     }
 
     /**
-     * The boxes that move now, or whose picture the host may take at any time: for each its node, how far it is moved
-     * and its colour, which a press can change.
+     * The boxes that move now, whose place the host leaves empty because it draws them over the page, or whose picture
+     * it may take at any time: for each its node, how far it is moved and its colour, which a press can change.
      */
     internal fun moves(host: ExactCanvasView): IntArray {
         val scene = host.scene
@@ -722,6 +731,8 @@ internal class UniformPage {
         scene.transforms.addStickyTo(ids)
         host.gestures.forEachMoved { ids.add(it) }
         if (HOVER_LOOK && host.hiddenReorderRowId() == 0) host.hover?.forEachMoved { ids.add(it) }
+        if (host.gestures.hiddenReorderRowId != 0) ids.add(host.gestures.hiddenReorderRowId)
+        if (SHARED_ELEMENTS) scene.shared.forEachHidden(scene) { ids.add(it) }
         if (PRESS_FEEDBACK) host.press?.forEachPressed { ids.add(it) }
         if (TEXT_SELECTION) scene.forEachSelected(host) { ids.add(it.id) }
         // A control that moves by itself, or with a finger, is drawn by the host for each refresh.

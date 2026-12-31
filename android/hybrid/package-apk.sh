@@ -186,7 +186,27 @@ if [ "$app_code_dev" = 1 ]; then set -- "$@" --debug-mode; fi
 host_tool exact-android-tool check-hybrid-entries "$stage/unsigned.apk"
 "$build_tools/zipalign" -f -P 16 4 "$stage/unsigned.apk" "$stage/aligned.apk"
 
-keystore="$storage/debug.keystore"
+# Link a complete, private copy into place. Concurrent builds keep the first key.
+share_key() {
+    python3 -I - "$1" "$2" <<'PYEOF'
+import os, sys, tempfile
+from pathlib import Path
+source, target = map(Path, sys.argv[1:])
+try:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=target.parent) as copy:
+        copy.write(source.read_bytes())
+        copy.flush()
+        try:
+            os.link(copy.name, target)
+        except FileExistsError:
+            if not target.is_file():
+                raise
+except OSError as error:
+    sys.exit(f"Cannot copy the Android test key from {source} to {target}. Check both paths. {error}")
+PYEOF
+}
+
 key_alias=exact
 store_pass=pass:android
 key_pass=pass:android
@@ -195,11 +215,23 @@ if [ "$own_key" = 1 ]; then
     key_alias=$EXACT_STORE_ALIAS
     store_pass=env:EXACT_STORE_PASSWORD
     key_pass=env:EXACT_KEY_PASSWORD
-elif [ ! -f "$keystore" ]; then
-    keytool -genkeypair -v -keystore "$stage/debug.keystore" -storepass android -keypass android \
-        -alias exact -keyalg RSA -keysize 2048 -validity 10000 \
-        -dname "CN=Exact,O=Exact,C=US" >/dev/null 2>&1
-    mv -n "$stage/debug.keystore" "$keystore" 2>/dev/null || true
+else
+    # Keep the signer of installed apps, even if another checkout seeded the cache.
+    shared="${XDG_CACHE_HOME:-$HOME/.cache}/exact/android/debug.keystore"
+    checkout="$storage/debug.keystore"
+    keystore=$checkout
+    if [ ! -f "$checkout" ]; then
+        keystore=$shared
+        if [ ! -f "$shared" ]; then
+            keytool -genkeypair -keystore "$stage/debug.keystore" -storepass android -keypass android \
+                -alias exact -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=Exact,O=Exact,C=US" >"$stage/keytool.log" 2>&1 || {
+                cat "$stage/keytool.log" >&2
+                exit 1
+            }
+            share_key "$stage/debug.keystore" "$shared"
+        fi
+    fi
 fi
 
 echo "[5/6] Signing staged APK (v2/v3 only)..." >&3
@@ -211,6 +243,12 @@ echo "[5/6] Signing staged APK (v2/v3 only)..." >&3
     --key-pass "$key_pass" \
     --out "$stage/signed.apk" \
     "$stage/aligned.apk"
+
+# Copy an existing key only after apksigner has opened it and signed the app.
+if [ "$own_key" = 0 ]; then
+    [ -f "$shared" ] || share_key "$keystore" "$shared"
+    [ -f "$checkout" ] || share_key "$keystore" "$checkout"
+fi
 
 echo "[6/6] Verifying staged APK (exact-android-tool verify-hybrid)..." >&3
 set -- \
