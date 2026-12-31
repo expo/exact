@@ -891,9 +891,7 @@ pub(super) fn guarded_turn(
     }
     enforce.push_if(guards, "routeGuardEnforce();");
     enforce.push_if(
-        plan.facts.app_module.client.is_some()
-            && crate::app_data::client::resets(plan)
-            && !plan.resources.is_empty(),
+        crate::app_data::client::resets(plan) && crate::app_data::client::restarts(plan),
         "$clientGates(saved);",
     );
     // A guard can refuse a tab and start a reset itself.

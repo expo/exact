@@ -1118,8 +1118,9 @@ test('a sign-out in another tab clears a page that has no reset of its own', asy
 }, 15000);
 
 test('a field that takes back a reset keeps the subscription and its value', async () => {
-  site = published(app('cancel-reset', { dataActor: { scope: 'session-reset', sources: ['mail', 'signIn'] } }, {
-    'app.contract': `routes nav:
+  site = published(app('cancel-reset', { dataActor: { scope: 'session-reset', sources: ['mail', 'signIn', 'batch'] } }, {
+    'app.contract': `type Page = { token: string?, name: string }
+routes nav:
   home "/"
   detail "/detail"
 
@@ -1127,6 +1128,11 @@ component App:
   state saved = nav
   state canceled = false
   resource inbox = mail(1) as shape string else empty()
+  resource feed = batch(cursor)
+    pages cursor: string
+    next page => page.token
+    limit 3
+    as shape Page
   mutation entered as shape string
   action enter(name: string):
     send entered = signIn(name)
@@ -1141,6 +1147,7 @@ component App:
   view:
     column:
       text inbox testId="items"
+      text feed.map(page => page.name).join("/") testId="pages"
       text (canceled ? "kept" : top(nav).url) testId="route"
       input blur=cancel aria-label="Draft"
       button "Visit" press=visit
@@ -1148,7 +1155,8 @@ component App:
       button "Kit" press=enter("kit")
       button "Leave" press=leave
 `,
-    'app.ts': mailbox.replace('answer("late")', 'console.log("unsubscribe")'),
+    'app.ts': mailbox.replace('answer("late")', 'console.log("unsubscribe")') + `export function batch(cursor: string | null) { return { token: null, name: "page" } }
+`,
   }));
   await open(async ({ page, press, items }) => {
     const stops = [];
@@ -1165,6 +1173,7 @@ component App:
     expect(await page.getByTestId('route').textContent()).toBe('kept');
     expect(new URL(page.url()).pathname).toBe('/detail');
     expect(shown).toBe('ada 1');
+    expect(await page.getByTestId('pages').textContent()).toBe('page');
     await press('Kit');
     await until('the next value', async () => await items() === 'kit 1');
     expect(stops).toEqual([]);

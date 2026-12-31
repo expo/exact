@@ -1088,7 +1088,7 @@ pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, St
         ""
     };
     let gate = crate::mutation::resource_gate(&gates, &initial);
-    let first = optional(super::client::restarts(plan), || {
+    let first = optional(super::client::row_restarts(plan, row), || {
         format!("initial:()=>{initial},")
     });
     Ok(format!(

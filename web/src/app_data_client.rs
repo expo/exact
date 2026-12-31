@@ -2,6 +2,7 @@
 use crate::events::Template;
 use crate::plan::Plan;
 use crate::routes::{operations, refusable_tabs, select_template};
+use exact_plan::ResourcesRow;
 use std::path::Path;
 
 /// The instance of `app.ts` that `dataActor` keeps (LLP 1192 D1).
@@ -60,9 +61,10 @@ impl Client {
     /// The script that loads `app.ts` and keeps the instance (`app-client.js`).
     pub(super) fn runtime(&self, plan: &Plan, trusted: bool, loader: &str, load: &str) -> String {
         let source = select_template(include_str!("app-client.js"), "trusted", trusted);
+        // The blocks of the first two are inside the others.
+        let source = select_template(&source, "blur", plan.facts.blur_redirects());
         let source = select_template(&source, "restart", restarts(plan));
         let source = select_template(&source, "guards", !plan.route_guards.is_empty());
-        let source = select_template(&source, "blur", plan.facts.blur_redirects());
         let source = select_template(&source, "reset", resets(plan));
         let list = |names: &[String]| serde_json::json!(names).to_string();
         crate::events::compact_script(&source)
@@ -78,10 +80,17 @@ pub(crate) fn resets(plan: &Plan) -> bool {
     plan.router.is_some() && (operations(plan).reset || refusable_tabs(plan))
 }
 
-/// Whether a client can end while its page stays open: by a reset, or by a sign-out in another tab.
-pub(super) fn restarts(plan: &Plan) -> bool {
-    let client = plan.facts.app_module.client.is_some();
-    client && (resets(plan) || !plan.route_guards.is_empty())
+/// Whether the client of a resource can end while its page stays open: by a reset, or by a sign-out
+/// in another tab.
+pub(super) fn row_restarts(plan: &Plan, row: &ResourcesRow) -> bool {
+    let client = plan.facts.app_module.client.as_ref();
+    let source = plan.str(row.source);
+    client.is_some_and(|client| client.sources.iter().any(|name| name == source))
+        && (resets(plan) || !plan.route_guards.is_empty())
+}
+
+pub(crate) fn restarts(plan: &Plan) -> bool {
+    plan.resources.iter().any(|row| row_restarts(plan, row))
 }
 
 /// Makes the end of the client part of the turn that resets the router.

@@ -140,15 +140,18 @@ function $clientRestart(readers=$readers){
 }
 /*}else{*//*}restart*//*guards{*/// The other tab has signed out even if this one cannot change its history entry.
 function $clientFence(move){
-  if(!$client)return turn(move);
+  /*restart{*/if(!$client)return turn(move);
   const readers=new Set($readers.keys());
   $clientEnd();
   const restart=()=>$clientRestart(readers);
   if(turn(()=>{restart();move();})==='CommitRefused')turn(restart);
+  /*}else{*/$clientEnd();
+  turn(move);
+  /*}restart*/
 }
 /*}else{*//*}guards*//*reset{*/// A field can take back the reset of the turn around it, and then a visit from before it is still there.
 const $clientEnds=()=>$client&&$clientReset&&!(nav.tabs?.flatMap(([,stack])=>stack)??nav.stack).some(([id])=>id<$clientNext);
-function $clientGates(saved){
+/*restart{*/function $clientGates(saved){
   if($clientEnds()){
     /*blur{*/if(!routeBlur.field)$clientReset=saved.resources;
     /*}else{*//*}blur*/$clientRestart();
@@ -156,13 +159,15 @@ function $clientGates(saved){
     // Blur restored a visit. Run its gates from the outer turn's committed reads.
     for(const [i,row]of resources.entries()){
       const before=saved.client[i];
+      // A reset does not clear pages, and a copy would lose their computed value.
+      if(row.pageLimit)continue;
       if($clientSources.includes(before?.source))resources[i]={...before};
       else if($clientSources.includes(row.source))resources[i]={free:row.family};
     }
     $clientReset=false;
   }/*}else{*//*}blur*/
 }
-// Before the committed turn sends, so that its own calls reach the next client.
+/*}else{*//*}restart*/// Before the committed turn sends, so that its own calls reach the next client.
 function $clientTurn(){
   if($clientEnds())$clientEnd();
   $clientReset=false;
