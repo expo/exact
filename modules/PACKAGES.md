@@ -74,8 +74,8 @@ a host that cannot link these providers.
   macOS, Android and the web you can [upload a crop](#accept-only-a-photo-of-a-whole-face).
 - Standalone iOS and Android apps without collections, and web apps, can read
   the [level of a playing sound](#show-the-level-of-a-playing-sound).
-  On iOS, the player requires an app without Canvas drawers, `surfaces`
-  or `worlds`.
+  On iOS, the player requires an app without Canvas drawers or
+  `worlds`.
 - Standalone iOS, macOS and Android apps without collections, and web apps,
   can use [`@exact/passkeys`](#exactpasskeys).
 - Standalone iOS and macOS apps without collections can use
@@ -1460,9 +1460,9 @@ by asking to read it. In a test, answer it with
 
 - On a web page with account sign-in, use `copyText`, `writeText` or
   `writeHtml`. The page cannot read the clipboard or write a URL or picture.
-- On iOS, omit Canvas drawers in `data/`. An app with `surfaces` or `worlds`
-  cannot use `writeText` or `copyText`. Without collections, it can use
-  `readText`, `readImage`, `hasProbableWebURL`, `writeItems`, `writeHtml`,
+- On iOS, omit Canvas drawers in `data/`. An app with `worlds` cannot
+  use `writeText` or `copyText`. Without collections, an app with `surfaces` or
+  `worlds` can use `readText`, `readImage`, `hasProbableWebURL`, `writeItems`, `writeHtml`,
   `writeImage`, `writePng`, `writeUrl` and `clipboardKinds` when built
   [from an Exact checkout](../docs/site/pages/platforms/ios.md#link-the-whole-app-from-a-checkout).
 - On macOS, omit collections.
@@ -3110,7 +3110,7 @@ component App:
 On the web and in a standalone iOS, macOS or Android app without collections,
 `playbackLevel(id="…")` reads how loud an `audio` is at the moment that is
 heard, about every 60 ms. Silence is 0 and full scale is 1. On iOS, the app must
-also omit Canvas drawers, `surfaces` and `worlds`. Add `@exact/media` to
+also omit Canvas drawers and `worlds`. Add `@exact/media` to
 `packages`. It needs no microphone and no grant.
 
 ```contract

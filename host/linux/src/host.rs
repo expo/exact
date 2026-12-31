@@ -307,7 +307,10 @@ pub(crate) fn media_for(plan: &exact_plan::Plan) -> Option<Box<Media>> {
         .iter()
         .any(|node| {
             use exact_core_plan::vocab::NodeType;
-            node.node_type == NodeType::Image as u8 || node.node_type == NodeType::Svg as u8
+            node.node_type == NodeType::Image as u8
+                || node.node_type == NodeType::Svg as u8
+                // It can have a poster.
+                || cfg!(feature = "videos") && node.node_type == NodeType::Video as u8
         })
         .then(Box::default)
 }
@@ -1320,6 +1323,27 @@ impl<
         self.refresh();
     }
 
+    /// Keep the still decoder and its sampling mode when a window also plays video.
+    #[cfg(feature = "desktop-video")]
+    pub fn video_pictures_with(
+        &mut self,
+        is_video: impl Fn(&str) -> bool + 'static,
+        mut frames: Pictures,
+    ) {
+        if let Some(mut stills) = self.pictures.take() {
+            self.pictures = Some(Box::new(move |key| {
+                if is_video(key) {
+                    frames(key)
+                } else {
+                    stills(key)
+                }
+            }));
+            self.refresh();
+        } else {
+            self.pictures_with(frames);
+        }
+    }
+
     /// The video moved to a native surface, or the decoder was replaced.
     #[cfg(feature = "desktop-video")]
     pub fn forget_picture(&mut self, source: &str) {
@@ -1359,6 +1383,15 @@ impl<
             if artwork.is_some_and(|all| {
                 all.near.contains_key(source) || all.artist.borrow().wants(source)
             }) {
+                return true;
+            }
+            #[cfg(feature = "desktop-video")]
+            if self
+                .companion
+                .audio
+                .values()
+                .any(|track| track.source == source)
+            {
                 return true;
             }
             !self.stills || !self.given.contains_key(source)

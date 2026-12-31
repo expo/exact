@@ -136,6 +136,40 @@ with your crate, at every build. An installed toolchain cannot link your crate, 
 cargo run --locked -p exact-apple-tool --bin exact-apple-tool -- build simulator core development --app ../meter/app.contract
 ```
 
+An iOS app with `surfaces` and no `worlds` keeps the window's own features, such as `copyText`,
+`showFile`, video events, `restartSession` and vertical text.
+
+**Targets** iOS
+
+```contract
+routes nav:
+  home "/"
+component App:
+  action copy:
+    copyText("50 %")
+  action startOver:
+    restartSession(path("home"))
+  view:
+    column navigationKey="home" align-items="flex-start" gap=12:
+      canvas surface=meter(level=0.5) width=300 height=40 aria-label="Meter"
+      text "今日は、半分です。" lang="ja" height=130 writing-mode="vertical-rl"
+      button "Copy" press=copy
+      button "Start over" press=startOver
+```
+
+`app.json` names the canvas and grants `copyText`:
+
+```json app.json
+{
+  "app": { "id": "org.example.meter", "name": "Meter" },
+  "grants": ["clipboard.write"],
+  "surfaces": { "meter": "meter_view::Meter" }
+}
+```
+
+`exact check ios` names what the app cannot use beside the canvas, such as compiled app code in
+`app.rs`, `app.c` or `app.swift`.
+
 For the web, run `exact build web`. The page needs [a little more](#build-for-the-web).
 
 ### Build for Linux

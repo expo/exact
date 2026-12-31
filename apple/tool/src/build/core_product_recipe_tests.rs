@@ -1381,10 +1381,15 @@ fn a_world_refuses_the_departure_prompt_at_check_and_build() {
         (true, false, false),
         (false, false, true),
     ] {
+        let manifest = if world {
+            serde_json::json!({"worlds": {"world": "exact-game-vector-swarm"}})
+        } else {
+            serde_json::Value::Null
+        };
         let mut selected = Selected::of(&BuildAction::Link);
         selected.set_worlds(world);
         let error = selected
-            .configure_plan_providers(&plan, &serde_json::Value::Null, (canvas, false, origin))
+            .configure_plan_providers(&plan, &manifest, (canvas, false, origin))
             .unwrap_err();
         let remedy = refusal.guidance.as_ref().unwrap();
         assert_eq!(error.to_string(), format!("{} {remedy}", refusal.message));

@@ -31,8 +31,8 @@ const SHORTEST: i32 = 128;
 /// How far ahead of a scroll, in parts of the view, pictures are wanted once it has begun.
 const WANTED: f32 = 1.;
 /// How far from the screen, in parts of it, a picture that comes later is worth lowering the page
-/// for. That is before a tile there is drawn.
-const LATE: f32 = 2.;
+/// for. It is wanted no sooner. A host that decodes further ahead has others by then, which come with it.
+const LATE: f32 = WANTED;
 /// How many plans a tile on the screen shows what it did before while a picture is not there.
 const PATIENCE: u8 = 12;
 
@@ -396,9 +396,7 @@ impl Tiles {
         pictures: &Pictures,
         scrolled: impl Fn(u32) -> [i32; 2],
     ) -> bool {
-        let is_here = |lack: &&Lack| pictures.size(&lack.source).is_some();
-        let mut here = self.lacks.iter().filter(is_here).peekable();
-        if here.peek().is_none() {
+        if self.lacks.is_empty() {
             return false;
         }
         let page = Placed {
@@ -410,7 +408,9 @@ impl Tiles {
         };
         let placed = placed_in(&self.renderer.groups, page, scrolled);
         let screen = [size.width as f32, size.height as f32];
-        here.any(|lack| placed[lack.group].away(lack.edges, screen) <= LATE)
+        let is_near = |lack: &&Lack| placed[lack.group].away(lack.edges, screen) <= LATE;
+        let mut near = self.lacks.iter().filter(is_near);
+        near.any(|lack| pictures.size(&lack.source).is_some())
     }
 
     /// The pixels of a picture, as [`RasterKey::resample`] makes them.
