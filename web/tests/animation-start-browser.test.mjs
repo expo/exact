@@ -1,5 +1,5 @@
 import {expect, setDefaultTimeout, test} from 'bun:test';
-import {copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
@@ -193,4 +193,37 @@ component App:
     expect(await opacity('later')).toBe(1);
     expect(await opacity('mid')).toBeCloseTo(0.5, 2);
     expect(await page.getByTestId('note').getAttribute('data-exact-start')).toBe('16777217');
+  }));
+
+test('the server prints the exact start that the page writes', () =>
+  withBrowserApp('exact-start', async (folder, browser) => {
+    copyFileSync(new URL('../../apps/hello/app.json', import.meta.url), join(folder, 'app.json'));
+    writeFileSync(join(folder, 'app.contract'), `type Note = { atMs: number }
+keyframes fade:
+  from opacity=0
+  to opacity=1
+component App:
+  state base = 16777217
+  state late: number? = some(4294968296.25)
+  state notes = [Note(atMs=16777220)]
+  action next:
+    base = base + 2
+  view:
+    column:
+      button "Next" testId="next" press=next
+      box testId="base" animation="fade 1s" -exact-animation-start-time=base
+      box testId="late" animation="fade 1s" -exact-animation-start-time=late
+      for note in notes key=note.atMs:
+        box testId="row" animation="fade 1s" -exact-animation-start-time=(note.atMs + base)
+`);
+    const page = await publishedPage(folder, join(folder, 'site'), browser);
+    const starts = () => page.evaluate(() => ['base', 'late', 'row'].map(id =>
+      document.querySelector(`[data-testid=${id}]`).getAttribute('data-exact-start')));
+    const html = readFileSync(join(folder, 'site/index.html'), 'utf8');
+    const printed = [...html.matchAll(/ data-exact-start="([^"]*)"/g)].map(match => match[1]);
+    expect(printed).toEqual(['16777217', '4294968296.25', '33554437']);
+    expect(await starts()).toEqual(printed);
+    await page.getByTestId('next').click();
+    await page.waitForFunction(() => document.querySelector('[data-testid=base]').getAttribute('data-exact-start') === '16777219');
+    expect(await starts()).toEqual(['16777219', '4294968296.25', '33554439']);
   }));

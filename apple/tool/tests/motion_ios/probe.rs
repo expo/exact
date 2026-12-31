@@ -422,6 +422,14 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
         position: 0,
     };
     let step_wire = wire(&[step], &[]);
+    let toggled = |name: &str, duration, delay| {
+        [false, true].map(|paused| {
+            let anim = anim_op(name, duration, delay, 1., 0, 1, paused, 0., 1.);
+            wire(&[anim], &[])
+        })
+    };
+    let long_wires = toggled("long", 10_000., 0.);
+    let early_wires = toggled("early", 1000., -500.);
     let pause_toggle_running_wire = wire(
         &[anim_op(
             "pauseToggle",
@@ -1292,6 +1300,7 @@ func runProbe() {{
   {axis_scale_checks}
   checkContrastBackground(session, snap, r4ElapsedOpBgWire)
   checkAnimationStart(session, snap, pauseToggleRunningWire, pauseTogglePausedWire, {step_wire:?})
+  checkStartAfterSleep(session, snap, {long_wires:?}, {early_wires:?})
   checkNamedChild(session, snap)
   checkSharedBackground(session, snap)
 

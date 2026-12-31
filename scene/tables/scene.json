@@ -4576,7 +4576,7 @@
       },
       "rules": {
         "flags": "bit 0 has_enter, bit 1 has_exit, bit 2 has_start. Base64 EXKA carries keyframes in v1 and adds a timeline in v2.",
-        "start": "With has_start, when the enter animations start, in milliseconds that wrap at 2^32. The engine writes the clock of `performanceNow()`. The Apple session turns it into the clock of the device before the host reads the row."
+        "start": "With has_start, when the enter animations start, in milliseconds that wrap at 2^32. The row keeps the clock of `performanceNow()`, and the host converts it to the clock of the device."
       }
     },
     {

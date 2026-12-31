@@ -83,9 +83,10 @@ pub fn rotates(b: &BindingsRow) -> bool {
 }
 
 /// A time of the session clock in milliseconds that wrap at 2^32, so a session of any age keeps
-/// them whole. Two times less than 24 days apart still compare.
+/// them whole. Two times less than 24 days apart still compare. Rounds to the nearest
+/// millisecond, and refuses a time past 2^53, where an `f64` no longer counts each one.
 pub fn session_ms(at: f64) -> Option<u32> {
-    at.is_finite().then_some(at as i64 as u32)
+    (at.abs() <= 9_007_199_254_740_992.).then(|| (at + 0.5_f64.copysign(at)) as i64 as u32)
 }
 
 pub fn symbol_level(value: f32) -> u32 {

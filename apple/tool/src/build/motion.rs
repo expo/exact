@@ -62,6 +62,7 @@ pub(super) fn emit_effect_hooks(out: &mut String, hooks: &SwiftHooks) {
 "#];
         hooks.motion && !hooks.animation_start => [r#"struct AnimationClock {
   func attach(_: SessionView) {}
+  func detach() {}
   func start(_: UInt32, at now: CFTimeInterval) -> CFTimeInterval { now }
 }
 "#];

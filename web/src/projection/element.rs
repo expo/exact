@@ -385,9 +385,9 @@ pub(super) fn open(
     }
     if node.style.mask.has(StyleId::AnimationStartTime) {
         let name = crate::animation_start::ATTRIBUTE;
-        // Read literal milliseconds before the style's single-precision conversion.
+        // The style holds a single-precision number. The page writes the exact one.
         let start = crate::mode::style(plan, &authored, StyleId::AnimationStartTime)
-            .and_then(|b| crate::plan::scalar_literal(plan, b.expr)?.as_number())
+            .and_then(|b| runner.view_value(node.id, b.expr)?.as_number())
             .unwrap_or(f64::from(node.style.animation_start_time));
         attrs.push_str(&format!(" {name}=\"{start}\""));
     }

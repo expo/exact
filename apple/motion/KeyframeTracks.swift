@@ -167,10 +167,10 @@ extension MotionAnimSpec {
     return (initialProgress == 1) != flipped
   }
 
-  func beforeFlag(at time: Double) -> Bool {
+  func beforeFlag(at time: Double, earliest: Double = 0) -> Bool {
     let delay = Double(delayMs) / 1000
-    if time < max(0, delay) { return initialProgress == 0 }
-    return time >= max(0, delay + activeDuration) && finalBefore
+    if time < max(earliest, delay) { return initialProgress == 0 }
+    return time >= max(earliest, delay + activeDuration) && finalBefore
   }
 
   var scalesAxes: Bool { stops.contains { $0.scale.map { $0.x != $0.y } == true } }
@@ -233,16 +233,18 @@ extension AppleKeyframeTracks {
   }
 
   /// Exact Web Animations / Rust `exact_motion` directed progress at local time `t` (seconds),
-  /// or `nil` when the animation has no effect at `t`.
-  static func directedProgress(_ spec: MotionAnimSpec, atLocalTime t: Double) -> Double? {
+  /// or `nil` when the animation has no effect at `t`. Nothing is active before `earliest`.
+  static func directedProgress(
+    _ spec: MotionAnimSpec, atLocalTime t: Double, earliest: Double = 0
+  ) -> Double? {
     guard t.isFinite, spec.durationMs.isFinite, spec.durationMs >= 0, spec.delayMs.isFinite,
       spec.iterations.isFinite, spec.iterations >= 0
     else { return nil }
     let dur = Double(spec.durationMs) / 1000.0
     let delay = Double(spec.delayMs) / 1000.0
     let activeDuration = spec.activeDuration
-    let end = max(delay + activeDuration, 0)
-    let before = t < max(delay, 0)
+    let end = max(delay + activeDuration, earliest)
+    let before = t < max(delay, earliest)
     let after = t >= end
     let active: Double
     if before {

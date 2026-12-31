@@ -236,7 +236,7 @@ final class SessionView: UIView, UIScrollViewDelegate {
     scrollTimelineMotionHook(self, UInt32(clamping: scroll.tag), scroll)
   }
   var session: SessionView? { self }
-  let clockOrigin = hostNow() - 4_294_967_296
+  var clockOrigin = hostNow() - 4_294_967_296
   var snapshot: Snapshot?
   var entryByNode: [UInt32: ExactSceneEntry] = [:]
   var controllers: [UInt32: UIViewController] = [:]

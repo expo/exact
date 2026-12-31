@@ -724,7 +724,8 @@ component App:
 
     #[test]
     fn a_start_time_reaches_the_host_and_leaves_the_session_idle() {
-        // Later than 2^32 ms, where the row wraps and an f32 would lose half a second.
+        // Later than 2^32 ms, where the row wraps and an f32 would lose half a second. The row
+        // takes the nearest millisecond.
         let plan = compile(
             r#"type Note = { at: number }
 keyframes pass:
@@ -734,9 +735,9 @@ component App:
   state start: number? = none
   state notes = [Note(at=1000), Note(at=60000)]
   action play:
-    start = some(4294968296.25)
+    start = some(4294968295.6)
   action before:
-    start = some(-1)
+    start = some(-0.6)
   action stop:
     start = none
   view:
