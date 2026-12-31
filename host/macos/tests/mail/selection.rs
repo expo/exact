@@ -682,6 +682,10 @@ fn caret_affinity_on_appkit() {
   state answers = ""
   action done(outcome: string, start: number, end: number):
     answers = answers + `${outcome} ${start} ${end};`
+  action edit(value: string, e: InputEvent):
+    draft = value
+    if e.isComposing:
+      check(1.2, 1.8)
   action check(a: number, b: number):
     setSelectionRange("note", a, b, affinity="upstream", then=done)
     setSelectionRange("note", a, a, affinity="downstream", then=done)
@@ -692,10 +696,9 @@ fn caret_affinity_on_appkit() {
     setSelectionRange("note", 6, 6, affinity=where)
   view:
     column:
-      textarea id="note" testId="note" aria-label="Note" bind=draft selectionchange=moved font-size=20 width=90 height=160
+      textarea id="note" testId="note" aria-label="Note" value=draft input=edit selectionchange=moved font-size=20 width=90 height=160
       button "Up" testId="upstream" press=place("upstream")
       button "Down" testId="downstream" press=place("downstream")
-      button "Check" testId="check" press=check(1.2, 1.8)
       text answers testId="answers"
       text side testId="side"
 "#;
@@ -734,7 +737,6 @@ fn caret_affinity_on_appkit() {
     let upper = place("upstream")
     let lower = place("downstream")
     precondition(upper.minY < lower.minY && upper.minX > lower.minX, "\(upper) \(lower)")
-    precondition(host.performAccessiblePress(id("check")!))
     area.setMarkedText(
       "仮", selectedRange: NSRange(location: 1, length: 0),
       replacementRange: NSRange(location: 6, length: 0))
