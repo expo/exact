@@ -417,6 +417,7 @@ pub(crate) fn subtree_inputs(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Version<'a> {
     Full,
+    Row(NodesId, exact_plan::RegionsId),
     Text,
     Membership(&'a [String]),
     Resource,
@@ -424,7 +425,7 @@ enum Version<'a> {
 
 impl Version<'_> {
     fn is_view(self) -> bool {
-        matches!(self, Self::Full | Self::Text)
+        matches!(self, Self::Full | Self::Row(..) | Self::Text)
     }
 }
 
@@ -681,6 +682,21 @@ fn version_inputs(
                         .binary_search(&id)
                         .map_err(|_| missing::why(plan, id, code))?;
                     if plan.instance_value(id) {
+                        if let Version::Row(site, row) = kind {
+                            let owner = plan.slots[id as usize].owner;
+                            // The writer knows the key of every enclosing row, even when
+                            // the declaration belongs to a list nested inside that row.
+                            if plan.repeat_regions(owner).any(|region| region == row) {
+                                let depth = 1 + plan.repeat_regions(plan.region(row).arm).count();
+                                plan.facts
+                                    .row_readers
+                                    .borrow_mut()
+                                    .entry(index)
+                                    .or_default()
+                                    .insert((site.0, depth));
+                                continue;
+                            }
+                        }
                         instance_version(index)
                     } else if let Some(presence) =
                         count.filter(|_| plan.slots[id as usize].owner.is_none())
@@ -814,7 +830,7 @@ fn version_inputs(
                         .enclosing_kept
                         .as_deref()
                         .is_some_and(|row| row.contains(&field) && !row.contains(&nested)),
-                    Version::Full | Version::Resource => false,
+                    Version::Full | Version::Row(..) | Version::Resource => false,
                 };
                 if covered {
                     field
@@ -830,7 +846,7 @@ fn version_inputs(
                     .enclosing_kept
                     .as_deref()
                     .is_some_and(|parent| narrow.clone().all(|field| parent.contains(&field))),
-                Version::Full | Version::Resource => true,
+                Version::Full | Version::Row(..) | Version::Resource => true,
             };
             if project {
                 values.extend(narrow);
@@ -899,8 +915,11 @@ fn visit_inputs(
     scope: &Scope,
     all: Vec<Code>,
 ) -> Result<VersionInputs, String> {
-    let version = if plan.node(node).node_type == exact_kernel_style::NodeType::Text as u8 {
+    let item = plan.node(node);
+    let version = if item.node_type == exact_kernel_style::NodeType::Text as u8 {
         Version::Text
+    } else if let Some(row) = crate::binding_elide::written_row(plan, scope, &item) {
+        Version::Row(node, row)
     } else {
         Version::Full
     };

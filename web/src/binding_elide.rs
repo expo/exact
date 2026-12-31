@@ -376,6 +376,32 @@ pub(crate) fn compare_own_state(
     }
 }
 
+// History can restore locals without a write. A control can already compare
+// its own initialized scalar values. Leave those and reply lists on their
+// existing paths so they need no invalidation table.
+pub(crate) fn written_row(
+    plan: &Plan,
+    scope: &Scope,
+    item: &exact_plan::NodesRow,
+) -> Option<exact_plan::RegionsId> {
+    if !scope.instances
+        || !scope.qualified_keys
+        || item.parent.is_some()
+        || item.handlers.len != 0
+        || scope.component_def.is_some()
+        || scope.visit.is_some()
+        || plan.facts.development
+        || plan.router.is_some()
+        || plan.in_keyed_fill(item.arm)
+        || crate::admission::auth::declared(plan)
+    {
+        return None;
+    }
+    let row = plan.repeat_regions(item.arm).next()?;
+    let list = plan.region(row);
+    (plan.repeated(list.arm) || !crate::derive::effects(plan, list.subject).resource).then_some(row)
+}
+
 pub(crate) fn enter_row(
     plan: &Plan,
     id: usize,

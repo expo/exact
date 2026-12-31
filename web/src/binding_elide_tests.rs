@@ -380,3 +380,46 @@ if(draw(['a',0,'red',0])[0]===old)throw Error('viewport change');
         rows.join(",")
     ));
 }
+
+#[test]
+fn a_local_write_updates_its_enclosing_rows_and_keeps_their_siblings() {
+    use crate::component_factories::component_dom;
+
+    let page = crate::expr_tests::build(
+        r#"component App:
+  view:
+    column:
+      for shelf in ["a", "b"] key=shelf:
+        column:
+          for item in [1, 2] key=item:
+            column:
+              Counter(label=`${shelf}${item}`)
+
+component Counter(label: string):
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    button press=add:
+      text `${label}: ${count}`
+"#,
+    )
+    .unwrap();
+    component_dom::run(
+        &component_dom::extract_scripts(&page),
+        r#"
+const assert = require('node:assert/strict');
+const [a1, a2, b1, b2] = buttons(root);
+const shelf = a1.parentElement.parentElement, sibling = b1.parentElement;
+const first = shelf._row, third = sibling._row;
+assert.ok(first && third);
+b2.onclick(ev());
+assert.deepEqual(walk(root), ['a1: 0', 'a2: 0', 'b1: 0', 'b2: 1']);
+assert.equal(shelf._row, first);
+assert.equal(sibling._row, third);
+a2.onclick(ev());
+b2.onclick(ev());
+assert.deepEqual(walk(root), ['a1: 0', 'a2: 1', 'b1: 0', 'b2: 2']);
+"#,
+    );
+}

@@ -382,6 +382,8 @@ pub(crate) struct Facts {
     pub(crate) binding_only: Cell<bool>,
     pub(crate) member_collection: Cell<bool>,
     pub(crate) member_version: Cell<bool>,
+    /// Each local slot names the row sites and path depths to invalidate on a write.
+    pub(crate) row_readers: RefCell<BTreeMap<usize, BTreeSet<(u32, usize)>>>,
     pub(crate) visit_resource_inputs: Cell<bool>,
     pub(crate) binding_instances: OnceCell<bool>,
     /// Whether a view of a split keeps binding scopes of its own accord.

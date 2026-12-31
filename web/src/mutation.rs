@@ -463,6 +463,7 @@ pub(crate) fn script(
         flag.set(false);
     }
     f.fixed_buttons.set(None);
+    f.row_readers.borrow_mut().clear();
     f.compared_rows.borrow_mut().clear();
     f.display_rows.borrow_mut().clear();
     let head_helpers = f.expr_helpers.take();
