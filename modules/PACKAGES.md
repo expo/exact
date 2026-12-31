@@ -64,7 +64,7 @@ a host that cannot link these providers.
 - With [`@exact/calls`](#exactcalls) and a
   [call transport](AUTHORING.md#bring-a-call-transport-to-ios), a standalone
   iOS app can receive calls even when closed. It can keep a local call
-  history. Omit account collections and Canvas drawers in `data/`.
+  history or use one account collection in a single window. Omit Canvas drawers in `data/`.
 - Standalone iOS, macOS and Android apps without collections, and web apps, can scan
   codes with the camera through
   [`@exact/barcode-scanner`](#exactbarcode-scanner).
@@ -88,8 +88,8 @@ a host that cannot link these providers.
 - On Linux, ordinary apps and device-local collections can call
   `scheduleLocal` and `cancelLocal` with or without `app.ts`. Omit `host.linux.updates`
   and `host.linux.drawing`.
-- Linux apps without collections can [open at login](#exactlogin-item) with
-  `@exact/login-item`.
+- Linux apps, also those with collections, can [open at login](#exactlogin-item)
+  with `@exact/login-item`.
 - On Windows, Contract and `app.ts` can call `scheduleLocal` and `cancelLocal`.
   Use Contract for buttons and text replies.
 
@@ -945,8 +945,7 @@ write. See [Read a heart rate strap](AUTHORING.md#read-a-heart-rate-strap).
 ### `@exact/calls`
 
 An incoming call can ring a standalone iOS app even when the app is closed.
-Account collections, Canvas drawers in `data/` and other hosts cannot use
-`callEvents`.
+Canvas drawers in `data/` and other hosts cannot use `callEvents`.
 
 First [bring a call transport to iOS](AUTHORING.md#bring-a-call-transport-to-ios)
 that requires both `device.calls` and `media.microphone`, and keep those grants
@@ -978,7 +977,7 @@ component App:
 ```
 
 `CallEvent` is
-`{ kind: string, id: string, displayName: string, video: bool, token: string }`.
+`{ kind: string, id: string, displayName: string, video: bool, token: string, registration: string }`.
 When `event.kind` is `token`, send `event.token` to your server over an
 authenticated connection. It is the hexadecimal VoIP token. An empty token
 revokes the registration. The other events (`incoming`, `answer`, `decline`
@@ -1008,7 +1007,7 @@ session and its subscription. If the session fails to open, the host logs the
 failure and ends the call as failed once CallKit accepts it. Canvas apps still
 need a scene.
 
-Before the first scene, use a Contract action that calls the Swift module
+In apps without accounts, use a Contract action that calls the Swift module
 directly, as in the example above. Make any network request in that module.
 The carriers for `app.ts`, app Rust queries and Contract HTTP requests start
 with the scene. Wait for CallKit to activate audio before starting the
@@ -1026,9 +1025,13 @@ the same database and reader. Keep signaling in the Swift module that requires
 file protection prevents the open, the call fails and the app receives no
 actions from it.
 
-On iOS, an account collection restores the login when the scene becomes active.
-It cannot verify the recipient of a call before a window opens, so it cannot
-use `callEvents`. Adding `storage.files` does not enable calls.
+For an [account collection](packages/calls/tests/ios/account.contract),
+keep one window and send `event.registration` with `event.token` to your
+authenticated registration endpoint. Copy the registration into
+`exact-call.registration` on each push. The host reports an unnamed call
+first. It reveals the caller and delivers actions only to the matching
+login. Missing or stale registrations and unavailable credentials end
+the call. Register again on the next sign-in, even for the same account.
 
 To keep a local call history, add this declaration above `component App` and
 write the event in `forward`. The
@@ -2410,6 +2413,11 @@ a fresh `LoginItem`. A failed request sets the mutation's error.
 - `status` is `"enabled"`, `"notRegistered"`, `"requiresApproval"` or `"notFound"`.
 - `enabled` is true only for `"enabled"`. A request can succeed and still need approval.
 - `launchedAtLogin` tells whether the system opened this app at login. Changing the setting leaves this value alone.
+
+On Windows and Linux, an app with a status item starts at login without its
+window, and the item opens it. On Linux the window
+[opens by itself](../docs/site/pages/platforms/linux.md#open-at-login) if no
+panel shows the item.
 
 ### `@exact/local-network`
 

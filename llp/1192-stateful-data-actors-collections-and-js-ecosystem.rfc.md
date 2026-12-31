@@ -59,9 +59,10 @@ calls between realms, and no app has asked for one.
 
 The first call creates a realm on the session worker. Its key combines the
 session, navigation reset epoch, SHA-256 of the admitted bytecode and runtime
-generation. In a single-window iOS or macOS account development app, the login worker
-owns the realm and its reply queue. A login change drops both. A navigation
-reset retires only the actor. When the door queues a call, the engine’s
+generation. In an iOS or macOS account development app, each window owns one worker
+with its own realm, reply queue and readers. Closing a window drops its worker.
+A login change drops every worker. A navigation reset retires only that
+window’s actor. Check with `account_readers_follow_their_window_and_login`. When the door queues a call, the engine’s
 ticket boundary identifies calls from before the last reset. Calls from the
 reset action itself belong to the new epoch. The worker checks the issuing
 epoch before dispatch and the door checks it again at delivery, even after

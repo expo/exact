@@ -537,6 +537,35 @@ fn an_unsupported_local_action_identifies_its_button() {
 }
 
 #[test]
+fn a_literal_choice_can_skip_a_row_local_that_reads_state() {
+    let app = r#"routes nav:
+  home "/"
+component App:
+  state count = 0
+  state extra = 2
+  action show:
+    count = count + 1
+  view:
+    column:
+      button "Show" press=show
+      if count > 0:
+        for r in [1] key=r:
+          let total = r + count + extra
+          text (CHOICE).toString()
+"#;
+    for (choice, expected) in [
+        ("false ? total : r", "1"),
+        ("true ? r : total", "1"),
+        ("true ? total : r", "4"),
+    ] {
+        let source = app.replace("CHOICE", choice);
+        for dev in [false, true] {
+            press(&source, "/", expected, "/", dev);
+        }
+    }
+}
+
+#[test]
 fn unused_router_reads_and_moves_do_not_change_a_local_script() {
     let baseline = source("\"visible\"");
     let dead = baseline.replace(

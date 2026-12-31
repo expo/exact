@@ -32,8 +32,10 @@ typealias UniformFont =
   }
   /// How many refreshes after a change look for a page or a sheet that the platform has yet to put up.
   private static let patience = 30
-  /// The most views inside a page with a drawing of their own, and the points that each goes beyond its box.
-  private static let mostApart = 256
+  /// The most views inside a page with a drawing of their own, and how many have one wherever they are. Of
+  /// more, those near the screen do, as each takes memory.
+  private static let (mostInner, fewInner) = (1000, 32)
+  /// How many points the drawing of such a view goes beyond its box.
   private static let overflow: CGFloat = 48
   /// How long after a state the host may still scale the view back.
   private static let landing: CFTimeInterval = 1
@@ -44,6 +46,10 @@ typealias UniformFont =
   private var carried: [UInt32: (PlatformView, NSObjectProtocol?)] = [:]
   /// The elements that a state scales, and until when each has a drawing of its own for that state.
   private var lifted: [UInt32: [UniformState: CFTimeInterval]] = [:]
+  /// The views that move and are too far from the screen to have a drawing, and where scrollers were when
+  /// that was last looked at.
+  private var far: Set<UInt32> = []
+  private var lookedAt: [UInt32: CGPoint] = [:]
   private(set) weak var host: SessionView?
   private var link: CADisplayLink?
   private var left = 0
@@ -178,6 +184,12 @@ typealias UniformFont =
     if !applying { link?.isPaused = false }
   }
 
+  /// Has the picture of an image, which is given late, come over the one that stood in for it.
+  func arrives(_ node: UInt32, in seconds: Float) {
+    exact_uniform_arrives(view, node, seconds)
+    link?.isPaused = false
+  }
+
   /// Shows the scene that was applied, in the pages and sheets that are up.
   func show() {
     applying = false
@@ -207,18 +219,22 @@ typealias UniformFont =
     var shown = uniformParts(host)
     shown[0] = host
     // Core Animation moves the layer of a view, and with it what is drawn there. A material in a view
-    // shows what is behind that. A scroll view would scroll the drawing too.
-    let nodes = [UInt32](unsafeUninitializedCapacity: Self.mostApart) {
-      $1 = exact_uniform_apart(self.view, $0.baseAddress, $0.count)
-    }
-    var inner: Set<UInt32> = []
+    // shows what is behind that.
+    var count = 0
+    let first = exact_uniform_apart(self.view, &count)
+    let nodes = [UInt32](UnsafeBufferPointer(start: first, count: count))
+    var (inner, far) = (Set<UInt32>(), Set<UInt32>())
     let now = CACurrentMediaTime()
     lifted = lifted.compactMapValues { $0.contains { $1 > now } ? $0 : nil }
       .filter { host.views[$0.key] != nil }
-    for node in nodes + lifted.keys.sorted() where shown[node] == nil {
-      guard let view = host.views[node], uniformMoved(view) == nil else { continue }
-      shown[node] = view
-      inner.insert(node)
+    for node in lifted.keys.sorted() + nodes where shown[node] == nil {
+      guard let view = host.views[node], inner.count < Self.mostInner else { continue }
+      if count > Self.fewInner, lifted[node] == nil, !isNear(view) {
+        far.insert(node)
+      } else {
+        shown[node] = view
+        inner.insert(node)
+      }
     }
     // The system would continue what is around a box too.
     let beyond = { (top: UInt32, view: PlatformView) -> CGFloat in
@@ -229,9 +245,13 @@ typealias UniformFont =
       || part.view.map({ beyond(top, $0) }) != part.beyond
     {
       part.root.removeFromSuperlayer()
-      exact_uniform_part(view, top, nil, nil, false)
+      exact_uniform_part(view, top, nil, nil, far.contains(top))
       parts[top] = nil
     }
+    for node in self.far.symmetricDifference(far) where shown[node] == nil {
+      exact_uniform_part(view, node, nil, nil, far.contains(node))
+    }
+    (self.far, lookedAt) = (far, [:])
     for (top, view) in shown {
       if parts[top] == nil {
         let isInner = inner.contains(top)
@@ -260,6 +280,18 @@ typealias UniformFont =
     refresh()
   }
 
+  /// Whether a view that moves can come to the screen before its place is looked at again.
+  private func isNear(_ view: PlatformView) -> Bool {
+    guard let layer = uniformLayer(view), let screen = uniformScreen(view) else { return false }
+    var around: CALayer? = layer
+    while let next = around {
+      if next.animationKeys() != nil { return true }
+      around = next.superlayer
+    }
+    let area = screen.bounds.insetBy(dx: -screen.bounds.width, dy: -screen.bounds.height)
+    return layer.convert(layer.bounds, to: screen).intersects(area)
+  }
+
   private func carry(_ host: SessionView) {
     var gone = carried
     for (id, view) in host.views {
@@ -282,7 +314,7 @@ typealias UniformFont =
 
   /// The renderer paints the colours of the state. The host scales the view.
   func state(_ state: UniformState, _ node: UInt32, _ on: Bool, scales: Bool) {
-    let changes = exact_uniform_state(view, state.rawValue, node, on)
+    let changes = exact_uniform_state(view, state.rawValue, node, on, !uniformIsStill)
     let isLifted = lifted[node]?[state] == .infinity
     let lifts = on && scales && !isLifted
     if lifts {
@@ -305,6 +337,13 @@ typealias UniformFont =
 
   func scrolled(_ id: UInt32, view: PlatformView) {
     guard let (_, to) = uniformMoved(view) else { return }
+    if let part = parts[id], part.beyond > 0 { place(part, view) }
+    if !applying, !far.isEmpty || parts.count > Self.fewInner {
+      let from = lookedAt[id] ?? to
+      lookedAt[id] = from
+      let half = CGSize(width: view.bounds.width / 2, height: view.bounds.height / 2)
+      if abs(to.x - from.x) > half.width || abs(to.y - from.y) > half.height { return settle() }
+    }
     let changes = exact_uniform_scroll(self.view, id, Float(to.x), Float(to.y))
     guard changes, !applying, !steps else { return }
     refresh()
@@ -328,10 +367,8 @@ typealias UniformFont =
     var (more, later, moves) = (false, false, false)
     for (top, part) in parts {
       guard let view = part.view, view.window != nil, !view.bounds.isEmpty else { continue }
-      let area = CGRect(origin: .zero, size: view.bounds.size)
-        .insetBy(dx: -part.beyond, dy: -part.beyond)
-      let size = area.size
-      if part.root.bounds.size != size { part.root.frame = area }
+      place(part, view)
+      let size = part.root.bounds.size
       let look = uniformLook(host, part.home ?? view, part.look)
       part.look = look
       // What moves or has a material has no one colour behind it.
@@ -349,6 +386,16 @@ typealias UniformFont =
     let rests = !more && !moves && left == 0
     if link?.isPaused != rests { link?.isPaused = rests }
     return more
+  }
+
+  /// Places the drawing of a part. A scroll view moves what is in it by its bounds.
+  private func place(_ part: Part, _ view: PlatformView) {
+    let area = view.bounds.insetBy(dx: -part.beyond, dy: -part.beyond)
+    guard part.root.frame != area else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    part.root.frame = area
+    CATransaction.commit()
   }
 
   private func tidy() {

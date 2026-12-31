@@ -466,7 +466,8 @@ pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), Str
             r#"takes `message=` only from the web pages that the app trusts. Name their origins, as in messageOrigins="https://pay.example.com""#,
         ));
     }
-    if partition.is_none() && exact_core_plan::handles(plan, &node, Newwindow) {
+    let opens = exact_core_plan::handles(plan, &node, Newwindow);
+    if partition.is_none() && opens {
         return Err(refuse(
             r#"opens no window without storage of its own. Add a `partition`, or remove `newwindow=`"#,
         ));
@@ -476,7 +477,7 @@ pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), Str
     let veto = frame_veto(plan, node).ok_or_else(|| {
         refuse("must decide before `navigate=` runs. Move `preventDefault()` before any branch or remove it")
     })?;
-    if veto && (page.sandbox.is_none() || partition.is_some() || origins.is_some()) {
+    if veto && ((page.sandbox.is_none() && partition.is_none()) || opens || origins.is_some()) {
         return Err(refuse(VETO));
     }
     let names = node_bindings(plan, &node).filter(|b| b.is_prop(PropId::Partition));
@@ -562,7 +563,7 @@ const FETCH: &str =
 
 const FITS: &str = r#"takes its height only from a document of the app. Give a web page a `height` and remove `frame-sizing="content-height"`"#;
 
-const VETO: &str = r#"takes `preventDefault()` on an HTTPS or data:text/html page with sandbox="" or sandbox="allow-scripts" and no `partition` or `messageOrigins`. Use that setup or remove `preventDefault()`"#;
+const VETO: &str = r#"takes `preventDefault()` on a sandboxed HTTPS or data:text/html page or an HTTPS page with a `partition`. Omit `newwindow=` and `messageOrigins` or remove `preventDefault()`"#;
 
 const FOLLOWS: &str =
     "follows a link after `navigate=` runs. Remove `preventDefault()` from its action";

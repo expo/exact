@@ -860,8 +860,7 @@ fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
         element,
         "Windows does not run `requestFullscreen` with these arguments yet."
     );
-    let motion = using("motion(transition=\"none\")");
-    assert!(motion.contains("bind `transition` to a state"), "{motion}");
+    assert_eq!(using("motion(transition=\"none\")"), "");
     let ended = using("motion(\"a\", then=seen)\n  action seen:\n    focus(\"a\")");
     assert_eq!(ended, "");
     // Nobody could bring back the window of an app that does not keep running.
@@ -878,25 +877,37 @@ fn seeded_a_command_is_accepted_only_in_the_forms_that_run() {
 }
 
 #[test]
-fn show_picker_opens_a_file_input_alone() {
-    let page = |ids: &str, input: &str| {
+fn show_picker_opens_a_file_input_a_shown_colour_or_a_shown_select() {
+    let page = |id: &str, hidden: &str| {
         plan(&format!(
-            "component App:\n  state more = false\n  action choose:\n    showPicker({ids})\n  view:\n    column:\n      button \"Import\" press=choose\n      {input}\n      input id=\"day\" type=\"color\" value=\"#123456\" aria-label=\"Tint\"\n"
+            r##"component App:
+  action choose:
+    showPicker("{id}")
+  view:
+    column:
+      button "Choose" press=choose
+      input id="docs" type="file" {hidden} aria-label="Documents"
+      input id="tint" type="color" value="#123456" {hidden} aria-label="Tint"
+      select id="kind" value="a" {hidden} aria-label="Kind":
+        option "A" value="a"
+"##
         ))
     };
-    let file = "input id=\"docs\" type=\"file\" display=\"none\" aria-label=\"Documents\"";
-    let runner = admit(&page("\"docs\"", file), &App::default());
-    assert_eq!(runner.unwrap(), Runner::Standard);
-    let select =
-        "select id=\"docs\" value=\"a\" aria-label=\"Kind\":\n        option \"A\" value=\"a\"";
-    for (ids, input) in [
-        ("\"docs\"", select),
-        ("\"day\"", file),
-        ("more ? \"docs\" : \"day\"", select),
-    ] {
-        let message = refused(&page(ids, input));
-        assert!(message.contains("`input type=\"file\"`"), "{message}");
+    for id in ["docs", "tint", "kind"] {
+        let runner = admit(&page(id, ""), &App::default());
+        assert_eq!(runner.unwrap(), Runner::Standard, "{id}");
+        let hidden = page(id, "display=\"none\"");
+        if id == "docs" {
+            let runner = admit(&hidden, &App::default());
+            assert_eq!(runner.unwrap(), Runner::Standard);
+        } else {
+            let message = refused(&hidden);
+            assert!(message.contains("`display=\"none\"`"), "{message}");
+        }
     }
+    // A computed id needs a control on the page that opens.
+    let hidden = plan("component App:\n  state more = false\n  action choose:\n    showPicker(more ? \"a\" : \"b\")\n  view:\n    column:\n      button \"Choose\" press=choose\n      input id=\"a\" type=\"color\" value=\"#123456\" display=\"none\" aria-label=\"A\"\n      input id=\"b\" type=\"color\" value=\"#123456\" display=\"none\" aria-label=\"B\"\n");
+    assert!(refused(&hidden).contains("`display=\"none\"`"));
 }
 
 /// The plain program names few of the characters that a person types.
