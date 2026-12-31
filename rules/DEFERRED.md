@@ -34,11 +34,10 @@ than the beta still needs that reason answered.
 
 ## Platforms
 
-- **tvOS app host.** It follows the beta. Keep shared code compiling
-  where it compiles today. The owner waiver of 2026-12-13 permits only the
-  tvOS scorekeeper to use the shared runtime without a shipping app,
-  plus its focused checks. Other work and checks specific to this host remain deferred.
-  The macOS and Windows waivers below cover staged app-host work.
+- **tvOS app host.** The owner waiver of 2026-12-23 releases the requested
+  Apple TV game host, its Contract HUD, controller and remote input, distribution
+  and focused checks. The scorekeeper trial also uses the shared runtime.
+  Other tvOS app work remains deferred.
   - **watchOS companion app.** `exact build ios` embeds it. The owner waivers of
     2026-12-23, for this app and for requested improvements, cover the rest of
     [LLP 1126.002 §4](../llp/1126.002-the-watch-app-and-its-live-driver.rfc.md#4-stages)
@@ -748,7 +747,7 @@ than the beta still needs that reason answered.
   It also covers `poster`, `playbackRate` and addresses from data for a `video` in Linux apps.
   The owner released `-exact-video-cuts` for local video on the web, in standalone iOS and macOS apps and in Android and Linux apps under the same waiver.
   The owner released Windows video feeds with posters and MP4 and HLS addresses from data under the same waiver.
-  The owner released automatic picture in picture for inline video in standalone iOS apps and on Android under the same waiver.
+  The owner released automatic picture in picture for inline video on the web, in standalone iOS apps and on Android under the same waiver.
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
   ([LLP 1266.003](../llp/1266.003-background-launch-and-ownership.rfc.md) D1–D5; owner waiver
   2026-12-18): extends `@exact/background` beyond the Notes durable outbox wake (`LLP 1209.003` D2)
