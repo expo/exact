@@ -257,10 +257,15 @@ impl<T: LayoutTree> Asking<'_, T> {
         } else {
             let save_root_cold = budget.is_none()
                 && work.stack.is_empty()
-                && self.registry.is_default(self.state)
+                && self.registry.is_default()
                 && !work.record_observations
                 && Work::pool_slot(q.solver).is_some();
-            if self.registry.is_default(self.state) {
+            // The fast paths decline a box with words of its own. Only a first layout notes that,
+            // for the pass that settles it.
+            let text = self.registry.beside_fast_paths
+                && work.record_observations
+                && !self.tree.text(q.node).is_empty();
+            if self.registry.is_default() && !text {
                 if let Some(budget) = budget.filter(|b| {
                     b.remaining > 0
                         && (!work.record_observations
@@ -440,8 +445,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             .or_else(|| self.state.joins_standing(self.tree, node));
         let outer = core::mem::replace(&mut work.joins, joins);
         let beside = self.state.deferred.beside_waiting;
-        self.state.deferred.beside_waiting |=
-            collecting.is_some() && self.state.any_patched_descendant;
+        self.state.deferred.beside_waiting |= collecting.is_some() && self.state.notes_measures();
         let answer = self.answer_whole(work, q, budget);
         self.state.deferred.beside_waiting = beside;
         work.joins = outer;
@@ -449,8 +453,7 @@ impl<T: LayoutTree> Asking<'_, T> {
         let run = core::mem::replace(&mut self.state.last_root_run_serial, last_run);
         // The fast run that records it can still decline as a whole. The general one in its place
         // then finds this layout in the cache.
-        // On a page without an edit the next resize records most of this again.
-        let noted = run != 0 && self.state.any_patched_descendant;
+        let noted = run != 0 && self.state.notes_measures();
         if let Some(FrameAnswer::Layout(id)) = answer.filter(|_| noted) {
             debug_assert!((self.state.txn.handed_over.last()).is_none_or(|last| last.1 < id));
             self.state.txn.handed_over.push((node, id, run));
@@ -468,7 +471,7 @@ impl<T: LayoutTree> Asking<'_, T> {
         (sink.records, sink.bookmarks, sink.kept) = (records, bookmarks, kept);
         (sink.measured, sink.any_measured) = (measured, any_measured);
         if let Some(FrameAnswer::Layout(id)) = answer.filter(|_| noted) {
-            sink.measured.push((id, run, true));
+            sink.measured.push((id, run, Some(node)));
         }
         sink.hands_over = true;
         // Without this the box counts as laid out by an unknown run, and an edit inside it does

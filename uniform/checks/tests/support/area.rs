@@ -194,7 +194,8 @@ impl Seen<'_> {
             Item::Glyph(glyph) => glyph.colour,
             Item::Outlined(outlined) => outlined.colour,
             Item::Shadow(index) => self.page.shadows[*index as usize].colour,
-            Item::Image(_) | Item::Gradient(_) => [0; 4],
+            Item::Image(index) => self.page.images[*index as usize].tint.unwrap_or_default(),
+            Item::Gradient(_) => [0; 4],
         };
         let alpha = f64::from(colour[3]);
         let [red, green, blue, _] = colour.map(|channel| f64::from(channel) * alpha / 255.);
@@ -236,6 +237,11 @@ impl Seen<'_> {
                         std::array::from_fn(|channel| f64::from(raster[at + channel]))
                     };
                     let [x, y] = [x as u32, y as u32];
+                    if image.tint.is_some() {
+                        let clear = raster[(y * image.key.size[0] + x) as usize];
+                        let shown = 1. - f64::from(clear) / 255.;
+                        return [red, green, blue, alpha].map(|channel| channel * shown);
+                    }
                     let Some(enlarged) = image.enlarged else {
                         return texel(x, y);
                     };

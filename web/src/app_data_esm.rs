@@ -262,7 +262,7 @@ pub(crate) fn prepare_with_direct(
             .semantic;
         // Linking consumes runtime imports. Only the checker needs the rest.
         let mut imports = parsed.module_record.requested_modules;
-        if imports.contains_key(exact_js_ts_build::CONVEX) {
+        if (imports.keys()).any(|id| id.starts_with(exact_js_ts_build::CONVEX)) {
             return Err(exact_js_ts_build::CONVEX_NEEDS_MODULE.into());
         }
         let link = |specifier: &str, names: Vec<String>| {
@@ -293,7 +293,9 @@ pub(crate) fn prepare_with_direct(
             if specifier.starts_with("local/") || specifier.starts_with("@exact/") {
                 for name in names {
                     if !plan.modules.iter().any(|m| {
-                        m.send && plan.str(m.package) == specifier && plan.str(m.declared) == name
+                        (m.send || m.live && specifier.starts_with("local/"))
+                            && plan.str(m.package) == specifier
+                            && plan.str(m.declared) == name
                     }) {
                         return Err(format!("{specifier} has no selected operation {name}"));
                     }
@@ -1088,8 +1090,11 @@ pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, St
         ""
     };
     let gate = crate::mutation::resource_gate(&gates, &initial);
+    let first = optional(super::client::row_restarts(plan, row), || {
+        format!("initial:()=>{initial},")
+    });
     Ok(format!(
-        "{{appEsm:{},{deferred}value:{initial},pending:false,failed:false,failure:null,active:null,{args},lastKey:null,seq:0,gate:{},decode:v=>{decode},source:{}}}",
+        "{{appEsm:{},{deferred}{first}value:{initial},pending:false,failed:false,failure:null,active:null,{args},lastKey:null,seq:0,gate:{},decode:v=>{decode},source:{}}}",
         quote(source_name),
         gate,
         quote(source_name),
@@ -1461,13 +1466,8 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
         } else if runtime.contains("forced.clear();}") {
             runtime = runtime.replacen("forced.clear();}", "appEsmSync();forced.clear();}", 1);
         }
-        let resets = plan.facts.app_module.client.is_some() && super::client::resets(plan);
         runtime.after("function release(){", "appEsmRelease();")?;
-        if resets {
-            runtime.after("function release(){", "$clientTurn();")?;
-            runtime.after("function snapshot(){return {", "client:$clientReset,")?;
-            runtime.after("function putBack(saved){", "$clientReset=saved.client;")?;
-        }
+        super::client::wire(plan, &mut runtime)?;
         // Each gate pass starts a fresh queue. A synchronous turn during commit
         // must return the enclosing turn's jobs after releasing its own. A routed
         // blur skips release and joins its jobs to the enclosing turn instead.

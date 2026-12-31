@@ -89,6 +89,7 @@ pub(in super::super) struct Frame {
     /// The elements around a box with an exit that have left the scene.
     pub lost: Vec<motion::Element>,
     pub details: details::Details,
+    pub actions: actions::Actions,
     pub blur: Option<crate::host::Editor>,
     pub aim: Vec<(u32, crate::host::Aimed)>,
 }

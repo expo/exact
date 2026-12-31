@@ -681,6 +681,14 @@ fn restarts(scope: &mut dyn Scope) -> bool {
         && (scope.siblings()).is_some_and(|(parts, reads)| parts.restart(reads))
 }
 
+#[cfg(all(test, debug_assertions))]
+impl Session {
+    pub(crate) fn region_program(&self) -> &dyn core::any::Any {
+        let region = self.state.as_ref().unwrap().region.as_ref().unwrap();
+        crate::lists::cells::authored(region.program::<{ u32::MAX }>())
+    }
+}
+
 impl MountedRegion {
     fn windows(&self) -> Option<&Windows> {
         self.program.downcast_ref::<Payload>().map(|p| &p.windows)

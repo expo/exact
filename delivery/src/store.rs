@@ -27,6 +27,21 @@ mod collection;
 #[path = "store_tests.rs"]
 mod tests;
 
+impl QuarantinedRelease {
+    const INCOMPATIBLE: &'static str = "incompatible";
+
+    fn error(&self) -> Error {
+        if self.reason == Self::INCOMPATIBLE {
+            Error::Envelope(
+                "incompatible release quarantined before activation. Publish a higher sequence"
+                    .into(),
+            )
+        } else {
+            Error::Quarantined
+        }
+    }
+}
+
 pub(crate) enum BinarySelection {
     Current,
     Changed { _recovery_pin: Option<record::Lock> },
@@ -466,6 +481,26 @@ impl Delivery {
             return Err(Error::StaleRelease);
         }
         Ok(asset)
+    }
+
+    /// Quarantine a stage the host could not open. A concurrent activation
+    /// or a newer download must keep its selection and its boot attempt.
+    pub fn reject_staged(&self, id: ReleaseId) -> Result<()> {
+        let (_lock, mut boot, _) = self.lock_boot(None)?;
+        self.blob_checkpoint(id)?;
+        if boot.selection() == ActiveRelease::Staged(id) {
+            return Err(Error::StaleRelease);
+        }
+        self.check_quarantine(boot.quarantine, id)?;
+        #[cfg(feature = "refusals")]
+        self.begin_refusals(boot.quarantine);
+        boot.quarantine = boot.quarantine.checked_add(1).ok_or(Error::LaunchRecord)?;
+        let refusal = QuarantinedRelease {
+            release: id,
+            reason: QuarantinedRelease::INCOMPATIBLE.into(),
+        };
+        record::write(&self.quarantine_path(boot.quarantine), &refusal)?;
+        self.write_boot(&boot)
     }
 
     pub fn missing_blobs(&self, id: ReleaseId) -> Result<Vec<Blob>> {
@@ -1115,8 +1150,9 @@ impl Delivery {
 
     fn check_quarantine(&self, count: u64, id: ReleaseId) -> Result<()> {
         for entry in 1..=count {
-            if self.read_quarantine(entry)?.release == id {
-                return Err(Error::Quarantined);
+            let held = self.read_quarantine(entry)?;
+            if held.release == id {
+                return Err(held.error());
             }
         }
         Ok(())
