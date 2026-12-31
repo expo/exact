@@ -92,6 +92,12 @@ pub(crate) struct Place {
 }
 
 impl Place {
+    /// Whether the other one is on the same shelf and begins where this one ends.
+    pub fn is_beside(&self, right: &Self) -> bool {
+        let end = [self.at[0] + self.size[0], self.at[1]];
+        self.texture == right.texture && end == right.at
+    }
+
     /// As the shader takes it.
     pub fn word(self) -> u32 {
         self.at[0] | self.at[1] << 16

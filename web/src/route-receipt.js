@@ -108,7 +108,7 @@ else if(changed)routeBlur.restore=null;
       /*private-rows{*/savePaths/*}else{*/writeRecord/*}private-rows*/({focus,focusVisit,focusFrame,scroll});
     }else /*}else{*//*}shell-travel*/stamp(url/*retry-receipt{*/,false,true/*}else{*//*}retry-receipt*/);
   }else/*}else{*//*}native-pop*/{/*native-pop{*/requests.clear();pending=null;/*}else{*//*}native-pop*/
-/*split-scroll-reader{*//*split-decl{*/    if(!('onnavigate' in navigation))routeSplitCapture(routeScrollers());
+/*split-scroll-reader{*//*split-decl{*/    if(!navigation.traverseTo)routeSplitCapture(routeScrollers());
 /*}else{*//*}split-decl*//*}else{*//*}split-scroll-reader*//*continuation{*/    /*route-scroll{*/previous=routeTop();/*}else{*//*}route-scroll*/
 /*}else{*//*}continuation*/    /*slide{*/return routeSlide(()=>{
     /*}else{*//*}slide*//*tx-split{*/const txRaw=routeAddress(),txFrom=current().router;let txAt;try{txAt=routeURL(txRaw,true);}catch{location.reload();return;}const txTarget=txAt.row.name;

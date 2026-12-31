@@ -218,7 +218,9 @@ pub struct State {
     /// The size of the video's box in pixels.
     pub room: (u32, u32),
     #[cfg(feature = "video-feed")]
-    pub best: Option<bool>,
+    pub fit: u32,
+    #[cfg(feature = "video-feed")]
+    pub best: bool,
     picture: Option<display::Picture>,
     pub target: Target,
     pub clear_picture: bool,
@@ -243,6 +245,21 @@ impl State {
     pub fn playback(&self, load: u64) -> Option<(bool, Option<f64>, bool)> {
         let track = self.track.as_ref()?;
         (load == self.load && !self.finished).then_some((track.paused, self.volume, self.validated))
+    }
+
+    /// The box that limits the renditions of a stream.
+    #[cfg(feature = "video-feed")]
+    pub fn bounds(&self) -> exact_linux_api::videos::rendition::Room {
+        exact_linux_api::videos::rendition::Room {
+            size: self.room,
+            fit: self.fit,
+        }
+    }
+
+    /// How much faster than at its own speed the clip needs its data, at least 1.
+    #[cfg(feature = "video-feed")]
+    pub fn speed(&self) -> f64 {
+        self.rate.unwrap_or(1.).max(1.)
     }
 
     pub fn request_rate(&mut self, next: Option<f64>) -> bool {

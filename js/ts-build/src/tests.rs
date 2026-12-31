@@ -917,7 +917,7 @@ fn seeded_only_direct_public_setting_reads_are_replaceable() {
     let refusal = |source: &str| {
         fs::write(root.join("app.ts"), source).unwrap();
         let snapshot = snapshot::stage(root, "app.ts", None, None, None).unwrap();
-        let declared = env.declarations(&snapshot.work.env_reads, "");
+        let declared = env.declarations(root, &snapshot.work.env_reads, "");
         declared.expect_err(source).message
     };
     for expr in [
@@ -945,6 +945,16 @@ fn seeded_only_direct_public_setting_reads_are_replaceable() {
     assert!(
         unused.contains("Remove unused TEST_BASE from app.json env"),
         "{unused}"
+    );
+    fs::write(
+        root.join("watchos.ts"),
+        "export const base = import.meta.env.TEST_BASE;",
+    )
+    .unwrap();
+    let snapshot = snapshot::stage(root, "app.ts", None, None, None).unwrap();
+    assert!(
+        env.declarations(root, &snapshot.work.env_reads, "").is_ok(),
+        "a setting that only the watch entry reads is used"
     );
 }
 
@@ -1129,4 +1139,79 @@ fn the_convex_package_names_what_the_app_lacks() {
     assert!(misfit.contains("Run `bun add convex`"), "{misfit}");
     assert!(misfit.contains("\n@exact/convex("), "{misfit}");
     assert!(!misfit.contains("node_modules/@exact"), "{misfit}");
+}
+
+#[test]
+fn seeded_bun_validates_each_pass_before_using_its_imports() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(app.path().join("app.ts"), "export {}").unwrap();
+    let req = BuildRequest {
+        app_dir: app.path(),
+        entry_file: "app.ts",
+        contract_dts: "",
+        expected_sources: &[],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Release,
+    };
+    let mut snapshot = snapshot::copy(&req).unwrap();
+    let tools = Tools {
+        bundler: "bun".into(),
+        checker: "bun".into(),
+    };
+    let run = |snapshot: &snapshot::Snapshot, source: &str, extra: &str, map: bool| {
+        let output = |cmd: &mut Command| {
+            let stage = cmd.get_current_dir().unwrap();
+            let mut meta = serde_json::json!({
+                "inputs": {"app.ts": {}},
+                "outputs": {"./app.bundle.mjs": {"imports": [], "exports": [], "inputs": {}}}
+            });
+            if !extra.is_empty() {
+                meta["outputs"][extra] = serde_json::json!({});
+            }
+            fs::write(stage.join("meta.json"), meta.to_string())?;
+            fs::write(stage.join(BUNDLE_FILENAME), source)?;
+            if map {
+                fs::write(stage.join(MAP), "{}")?;
+            }
+            Ok(ProcessOutput {
+                status: Default::default(),
+                stdout: vec![],
+                stderr: vec![],
+            })
+        };
+        run_bundler(
+            &tools,
+            snapshot,
+            &req,
+            req.entry_file,
+            &PublicEnv::default(),
+            &output,
+            false,
+        )
+        .map(|_| ())
+    };
+    run(&snapshot, "export {}", "", true).unwrap();
+    for (source, extra, map, reason) in [
+        ("export {}", "", false, "source map"),
+        ("export {}", BUNDLE_FILENAME, true, "duplicate"),
+        ("export {}", "app.css", true, "expected only"),
+        ("import('x')", "", true, "dynamic import"),
+        ("import 'x'", "", true, "forbidden external"),
+        ("export {", "", true, "invalid JavaScript"),
+    ] {
+        let error = run(&snapshot, source, extra, map).unwrap_err();
+        assert!(error.message.contains(reason), "{reason}: {error}");
+    }
+    snapshot.work.reader = true;
+    assert!(run(&snapshot, "", "", true)
+        .unwrap_err()
+        .message
+        .contains("esbuild"));
+    snapshot.work.reader = false;
+    fs::write(snapshot.path().join(ACTOR_GLOBALS), "").unwrap();
+    assert!(run(&snapshot, "", "", true)
+        .unwrap_err()
+        .message
+        .contains("esbuild"));
 }

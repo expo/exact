@@ -14,6 +14,19 @@ pub struct Contrast {
     pub highlight_text: u32,
 }
 
+/// A contrast theme replaces all normal colours, including the accent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Desktop {
+    Accent(Option<u32>),
+    Contrast(Contrast),
+}
+
+impl Default for Desktop {
+    fn default() -> Self {
+        Self::Accent(None)
+    }
+}
+
 impl Contrast {
     /// Text keeps the role of a link. Any other text has the one text colour.
     fn text_role(self, role: exact_scene::ColourRole) -> Option<u32> {
@@ -41,9 +54,8 @@ pub struct Palette {
     pub(crate) window: bool,
     pub(crate) accent: Option<[u32; 2]>,
     pub(crate) caret: Option<[u32; 2]>,
-    pub(crate) system_accent: Option<u32>,
-    /// The design gives no `AccentColor`, so it is `system_accent` outside every `accent-color`.
-    pub(crate) follows_system: bool,
+    /// The design's accent, or the desktop's when the design has none.
+    pub(crate) default_accent: Option<[u32; 2]>,
     #[cfg(feature = "contrast")]
     pub(crate) contrast: Option<Contrast>,
     #[cfg(feature = "clear-ground")]
@@ -116,7 +128,7 @@ impl Palette {
         }
         self.accent = match scope.accent {
             ScopeColor::Inherit => self.accent,
-            ScopeColor::Auto | ScopeColor::Role(_) => self.system_accent.map(|color| [color; 2]),
+            ScopeColor::Auto | ScopeColor::Role(_) => None,
             ScopeColor::Pair(pair) => Some(pair),
         };
         self.caret = match scope.caret {
@@ -203,7 +215,19 @@ impl Palette {
     /// The colour of a control's part. `pair` holds the light and the dark one.
     pub fn tone(self, tone: Tone, pair: [u32; 2]) -> u32 {
         self.contrast().map_or_else(
-            || self.pick(pair),
+            || {
+                use exact_scene::ColourRole::{AccentColor, AccentColorText};
+                let role = match tone {
+                    Tone::Accent => AccentColor,
+                    Tone::Mark => AccentColorText,
+                    _ => return self.pick(pair),
+                };
+                self.accent_for(role)
+                    .and_then(|accent| {
+                        TerminalCompanion::neutral_role(role, self.dark, Some(accent))
+                    })
+                    .unwrap_or_else(|| self.pick(pair))
+            },
             |c| match tone {
                 Tone::Ground => c.window,
                 Tone::Edge => c.text,
@@ -285,13 +309,14 @@ impl Palette {
         TerminalCompanion::neutral_role(role, self.dark, self.accent_for(role))
     }
 
-    /// The accent that `role` follows here: the nearest `accent-color`. `AccentColor` and the ink
-    /// on it follow the desktop's without one.
+    /// The nearest `accent-color` wins. Links, the accent and its ink fall back to the
+    /// design's accent, then the desktop's.
     fn accent_for(self, role: exact_scene::ColourRole) -> Option<u32> {
-        use exact_scene::ColourRole::{AccentColor, AccentColorText};
-        let system = self.follows_system && matches!(role, AccentColor | AccentColorText);
-        let near = self.accent.map(|pair| self.pick(pair));
-        near.or_else(|| self.system_accent.filter(|_| system))
+        use exact_scene::ColourRole::{AccentColor, AccentColorText, Link, LinkText};
+        let default = matches!(role, AccentColor | AccentColorText | Link | LinkText);
+        self.accent
+            .or(self.default_accent.filter(|_| default))
+            .map(|pair| self.pick(pair))
     }
 
     pub fn text_ink(self, scene: &Snapshot, id: u32) -> Option<u32> {
@@ -341,7 +366,6 @@ impl Palette {
         self,
         colour: exact_core_plan::SurfaceColour<'_>,
     ) -> Option<[u8; 4]> {
-        // Host::palette has no system accent, so `auto` clears an inherited accent.
         let local = self
             .accent
             .filter(|_| colour.value.eq_ignore_ascii_case("AccentColor"));

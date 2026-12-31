@@ -34,6 +34,8 @@ pub mod app_files;
 pub mod app_http;
 #[cfg(feature = "pointing")]
 pub mod bars;
+#[cfg(feature = "data-actor")]
+pub mod data_actor;
 #[cfg(all(target_os = "linux", feature = "desktop"))]
 pub mod desktop;
 #[cfg(feature = "event-streams")]
