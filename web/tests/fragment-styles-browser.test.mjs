@@ -86,6 +86,11 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const mode of [[], 
         expect(await ink(page, 'left', 'dial')).not.toBe(dial);
         expect(await ink(page, 'right', 'mode')).toBe('rgb(16, 32, 48)');
         expect(await ink(page, 'right', 'dial')).toBe(dial);
+        if (mode.length) for (const [id, value] of [['left', 'compact'], ['right', 'roomy']]) {
+          const selection = await page.locator('#' + id).evaluate(host =>
+            (host.shadowRoot ?? host).sessionHost.styleTrace('mode', 'text_color')[0].selection);
+          expect(selection?.inputs).toEqual([{kind: 'mode', axis: 'density', value}]);
+        }
         await page.unroute('https://site.example/');
       }
       expect(errors).toEqual([]);

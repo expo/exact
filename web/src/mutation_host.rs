@@ -210,7 +210,7 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
             census.sites.iter().any(|s| s.get("tuple").is_some()),
             "hostSites[node.dataset.site].tuple??",
         );
-        let _ = writeln!(runtime, "    const node=nodes[row.node], tuple={tuple}node.closest('[data-exact-mode]')?.dataset.exactMode;");
+        let _ = writeln!(runtime, "    const node=nodes[row.node], tuple={tuple}(node.closest('[data-exact-mode]')??r.host)?.dataset.exactMode;");
         runtime.push_str(include_str!("host-mode.js"));
     }
     if crate::resource::sources::keyed(plan) {
