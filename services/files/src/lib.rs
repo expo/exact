@@ -208,7 +208,10 @@ pub fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, FileError> {
     Ok(out)
 }
 
-#[cfg(all(feature = "watch", not(target_os = "watchos")))]
+#[cfg(all(
+    feature = "watch",
+    any(target_os = "linux", target_os = "android", test)
+))]
 #[derive(Clone, Debug)]
 struct WatchEntry {
     path: PathBuf,
@@ -216,10 +219,104 @@ struct WatchEntry {
     recursive: bool,
 }
 
-#[cfg(all(feature = "watch", not(target_os = "watchos")))]
-struct WatchHub {
+/// Tracks the union of overlapping watches on a single shared `notify` instance (used on Linux
+/// and Android where watcher instances are scarce, B.19). Never downgrades an active recursive
+/// watch when a non-recursive watch is added on the same path, and re-watches surviving child
+/// paths whenever a parent watch is removed or downgraded.
+#[cfg(all(
+    feature = "watch",
+    any(target_os = "linux", target_os = "android", test)
+))]
+#[derive(Default)]
+struct SharedWatchPlanner {
+    applied: BTreeMap<PathBuf, (PathBuf, bool)>,
+}
+
+#[cfg(all(
+    feature = "watch",
+    any(target_os = "linux", target_os = "android", test)
+))]
+impl SharedWatchPlanner {
+    /// Returns `Some((path, recursive))` to pass to `watcher.watch` if `canonical` is new or
+    /// needs upgrading from non-recursive to recursive; `None` if already covered.
+    fn plan_add(
+        &mut self,
+        canonical: PathBuf,
+        path: PathBuf,
+        recursive: bool,
+    ) -> Option<(PathBuf, bool)> {
+        if let Some((_, cur_rec)) = self.applied.get(&canonical) {
+            if *cur_rec || !recursive {
+                return None;
+            }
+        }
+        self.applied.insert(canonical, (path.clone(), recursive));
+        Some((path, recursive))
+    }
+
+    fn rollback_add(&mut self, canonical: &Path, remaining: &BTreeMap<u64, WatchEntry>) {
+        let mut need: Option<(PathBuf, bool)> = None;
+        for entry in remaining.values() {
+            if entry.canonical == canonical {
+                need = match need {
+                    None => Some((entry.path.clone(), entry.recursive)),
+                    Some((p, r)) => Some((p, r || entry.recursive)),
+                };
+            }
+        }
+        match need {
+            Some(v) => {
+                self.applied.insert(canonical.to_path_buf(), v);
+            }
+            None => {
+                self.applied.remove(canonical);
+            }
+        }
+    }
+
+    /// Computes `(unwatch_path, rewatch_list)` after removing one entry whose canonical path was
+    /// `removed_canonical`, given the remaining live watches.
+    fn plan_remove(
+        &mut self,
+        removed_canonical: &Path,
+        remaining: &BTreeMap<u64, WatchEntry>,
+    ) -> (Option<PathBuf>, Vec<(PathBuf, bool)>) {
+        let mut desired: BTreeMap<PathBuf, (PathBuf, bool)> = BTreeMap::new();
+        for entry in remaining.values() {
+            desired
+                .entry(entry.canonical.clone())
+                .and_modify(|(_, r)| *r |= entry.recursive)
+                .or_insert_with(|| (entry.path.clone(), entry.recursive));
+        }
+        let Some((applied_path, was_rec)) = self.applied.get(removed_canonical).cloned() else {
+            return (None, Vec::new());
+        };
+        let still_same_or_stronger = desired
+            .get(removed_canonical)
+            .is_some_and(|(_, need_rec)| *need_rec || !was_rec);
+        if still_same_or_stronger {
+            return (None, Vec::new());
+        }
+        self.applied.remove(removed_canonical);
+        let mut rewatch = Vec::new();
+        // Re-watch `removed_canonical` itself if it downgraded from recursive -> non-recursive,
+        // plus every surviving descendant watch (because `notify::INotifyWatcher::unwatch` removes
+        // subtree descriptors under a recursive root).
+        for (canon, (path, rec)) in desired {
+            if canon == removed_canonical || (was_rec && canon.starts_with(removed_canonical)) {
+                self.applied.insert(canon, (path.clone(), rec));
+                rewatch.push((path, rec));
+            }
+        }
+        (Some(applied_path), rewatch)
+    }
+}
+
+#[cfg(all(feature = "watch", any(target_os = "linux", target_os = "android")))]
+struct SharedWatchHub {
     watcher: Option<notify::RecommendedWatcher>,
     entries: Arc<Mutex<BTreeMap<u64, WatchEntry>>>,
+    planner: SharedWatchPlanner,
 }
 
 /// Per-session file service (P12: owns all watchers and releases them on drop).
@@ -231,8 +328,13 @@ pub struct HostFileService {
     on_change: Arc<dyn Fn(FileChange) + Send + Sync>,
     #[cfg(all(feature = "watch", target_os = "watchos"))]
     watches: Mutex<watchos_kqueue::WatchosKqueueHub>,
-    #[cfg(all(feature = "watch", not(target_os = "watchos")))]
-    watches: Mutex<WatchHub>,
+    #[cfg(all(feature = "watch", any(target_os = "linux", target_os = "android")))]
+    watches: Mutex<SharedWatchHub>,
+    #[cfg(all(
+        feature = "watch",
+        not(any(target_os = "watchos", target_os = "linux", target_os = "android"))
+    ))]
+    watches: Mutex<BTreeMap<u64, notify::RecommendedWatcher>>,
     #[cfg(not(feature = "watch"))]
     watches: Mutex<BTreeMap<u64, ()>>,
     next_watch: Mutex<u64>,
@@ -257,11 +359,17 @@ impl HostFileService {
             watches: Mutex::new(watchos_kqueue::WatchosKqueueHub::new(on_change)),
             #[cfg(all(feature = "watch", not(target_os = "watchos")))]
             on_change,
-            #[cfg(all(feature = "watch", not(target_os = "watchos")))]
-            watches: Mutex::new(WatchHub {
+            #[cfg(all(feature = "watch", any(target_os = "linux", target_os = "android")))]
+            watches: Mutex::new(SharedWatchHub {
                 watcher: None,
                 entries: Arc::new(Mutex::new(BTreeMap::new())),
+                planner: SharedWatchPlanner::default(),
             }),
+            #[cfg(all(
+                feature = "watch",
+                not(any(target_os = "watchos", target_os = "linux", target_os = "android"))
+            ))]
+            watches: Mutex::default(),
             #[cfg(not(feature = "watch"))]
             watches: Mutex::default(),
             next_watch: Mutex::new(0),
@@ -315,9 +423,9 @@ impl HostFileService {
         self.picker.release_picked(lease_id);
     }
 
-    /// Starts watching `path` via one shared per-session OS watcher (`FSEvents`/`kqueue`/
-    /// `inotify`/`ReadDirectoryChangesW`) so many watched paths do not exhaust per-user watcher
-    /// instance limits (such as Linux `fs.inotify.max_user_instances`).
+    /// Starts watching `path`. Linux and Android share one per-session `inotify` watcher
+    /// maintaining the exact union of live watches; macOS, iOS, and Windows keep one watcher per
+    /// `watch()` call so independent streams never restart or interfere with one another.
     pub fn watch(&self, path: &Path, recursive: bool) -> Result<u64, FileError> {
         #[cfg(all(feature = "watch", target_os = "watchos"))]
         {
@@ -332,7 +440,7 @@ impl HostFileService {
                 .watch(watch_id, path, recursive)?;
             Ok(watch_id)
         }
-        #[cfg(all(feature = "watch", not(target_os = "watchos")))]
+        #[cfg(all(feature = "watch", any(target_os = "linux", target_os = "android")))]
         {
             use notify::{Config, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
             let watch_id = {
@@ -414,11 +522,6 @@ impl HostFileService {
                 hub.watcher = Some(watcher);
             }
 
-            let mode = if recursive {
-                RecursiveMode::Recursive
-            } else {
-                RecursiveMode::NonRecursive
-            };
             hub.entries
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -426,20 +529,95 @@ impl HostFileService {
                     watch_id,
                     WatchEntry {
                         path: raw_path.clone(),
-                        canonical,
+                        canonical: canonical.clone(),
                         recursive,
                     },
                 );
-            if let Err(e) = hub.watcher.as_mut().unwrap().watch(&raw_path, mode) {
-                hub.entries
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .remove(&watch_id);
-                return Err(FileError::new(
-                    "E_IO",
-                    format!("watch {}: {e}", path.display()),
-                ));
+            if let Some((watch_path, rec)) =
+                hub.planner.plan_add(canonical.clone(), raw_path, recursive)
+            {
+                let mode = if rec {
+                    RecursiveMode::Recursive
+                } else {
+                    RecursiveMode::NonRecursive
+                };
+                if let Err(e) = hub.watcher.as_mut().unwrap().watch(&watch_path, mode) {
+                    let mut entries = hub.entries.lock().unwrap_or_else(|e| e.into_inner());
+                    entries.remove(&watch_id);
+                    hub.planner.rollback_add(&canonical, &entries);
+                    return Err(FileError::new(
+                        "E_IO",
+                        format!("watch {}: {e}", path.display()),
+                    ));
+                }
             }
+            Ok(watch_id)
+        }
+        #[cfg(all(
+            feature = "watch",
+            not(any(target_os = "watchos", target_os = "linux", target_os = "android"))
+        ))]
+        {
+            use notify::{Config, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+            let watch_id = {
+                let mut next = self.next_watch.lock().unwrap_or_else(|e| e.into_inner());
+                *next += 1;
+                *next
+            };
+            let sink = self.on_change.clone();
+            let fallback_path = path.to_path_buf();
+            let mut watcher = RecommendedWatcher::new(
+                move |res: notify::Result<notify::Event>| match res {
+                    Ok(ev) => {
+                        let kind = match ev.kind {
+                            EventKind::Create(_) => FileChangeKind::Created,
+                            EventKind::Modify(notify::event::ModifyKind::Name(_)) => {
+                                FileChangeKind::Renamed
+                            }
+                            EventKind::Modify(_) => FileChangeKind::Modified,
+                            EventKind::Remove(_) => FileChangeKind::Removed,
+                            EventKind::Other | EventKind::Any => FileChangeKind::Rescan,
+                            EventKind::Access(_) => return,
+                        };
+                        if ev.paths.is_empty() {
+                            sink(FileChange {
+                                watch_id,
+                                kind,
+                                path: fallback_path.clone(),
+                            });
+                        } else {
+                            for p in ev.paths {
+                                sink(FileChange {
+                                    watch_id,
+                                    kind,
+                                    path: p,
+                                });
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        sink(FileChange {
+                            watch_id,
+                            kind: FileChangeKind::Rescan,
+                            path: fallback_path.clone(),
+                        });
+                    }
+                },
+                Config::default(),
+            )
+            .map_err(|e| FileError::new("E_IO", format!("start watcher: {e}")))?;
+            let mode = if recursive {
+                RecursiveMode::Recursive
+            } else {
+                RecursiveMode::NonRecursive
+            };
+            watcher
+                .watch(path, mode)
+                .map_err(|e| FileError::new("E_IO", format!("watch {}: {e}", path.display())))?;
+            self.watches
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(watch_id, watcher);
             Ok(watch_id)
         }
         #[cfg(not(feature = "watch"))]
@@ -460,29 +638,52 @@ impl HostFileService {
                 .unwrap_or_else(|e| e.into_inner())
                 .unwatch(watch_id);
         }
-        #[cfg(all(feature = "watch", not(target_os = "watchos")))]
+        #[cfg(all(feature = "watch", any(target_os = "linux", target_os = "android")))]
         {
-            use notify::Watcher;
+            use notify::{RecursiveMode, Watcher};
             let mut hub = self.watches.lock().unwrap_or_else(|e| e.into_inner());
-            let (removed, still_watching_path, is_empty) = {
+            let (removed, is_empty, unwatch_path, rewatch) = {
                 let mut entries = hub.entries.lock().unwrap_or_else(|e| e.into_inner());
                 let removed = entries.remove(&watch_id);
-                let still = removed.as_ref().is_some_and(|r| {
-                    entries
-                        .values()
-                        .any(|e| e.path == r.path || e.canonical == r.canonical)
-                });
-                (removed, still, entries.is_empty())
+                let is_empty = entries.is_empty();
+                let (unwatch_path, rewatch) = if let Some(ref entry) = removed {
+                    if is_empty {
+                        hub.planner.applied.clear();
+                        (None, Vec::new())
+                    } else {
+                        hub.planner.plan_remove(&entry.canonical, &entries)
+                    }
+                } else {
+                    (None, Vec::new())
+                };
+                (removed, is_empty, unwatch_path, rewatch)
             };
+            let _ = removed;
             if is_empty {
                 hub.watcher = None;
-            } else if let Some(entry) = removed {
-                if !still_watching_path {
-                    if let Some(w) = hub.watcher.as_mut() {
-                        let _ = w.unwatch(&entry.path);
-                    }
+            } else if let Some(w) = hub.watcher.as_mut() {
+                if let Some(p) = unwatch_path {
+                    let _ = w.unwatch(&p);
+                }
+                for (p, rec) in rewatch {
+                    let mode = if rec {
+                        RecursiveMode::Recursive
+                    } else {
+                        RecursiveMode::NonRecursive
+                    };
+                    let _ = w.watch(&p, mode);
                 }
             }
+        }
+        #[cfg(all(
+            feature = "watch",
+            not(any(target_os = "watchos", target_os = "linux", target_os = "android"))
+        ))]
+        {
+            self.watches
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&watch_id);
         }
         #[cfg(not(feature = "watch"))]
         {
@@ -501,14 +702,25 @@ impl HostFileService {
                 .unwrap_or_else(|e| e.into_inner())
                 .unwatch_all();
         }
-        #[cfg(all(feature = "watch", not(target_os = "watchos")))]
+        #[cfg(all(feature = "watch", any(target_os = "linux", target_os = "android")))]
         {
             let mut hub = self.watches.lock().unwrap_or_else(|e| e.into_inner());
             hub.entries
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .clear();
+            hub.planner.applied.clear();
             hub.watcher = None;
+        }
+        #[cfg(all(
+            feature = "watch",
+            not(any(target_os = "watchos", target_os = "linux", target_os = "android"))
+        ))]
+        {
+            self.watches
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
         }
         #[cfg(not(feature = "watch"))]
         {
@@ -736,5 +948,141 @@ mod tests {
         }
         let listed = svc.private_list("").unwrap();
         assert_eq!(listed, vec!["shared.bin"]);
+    }
+
+    #[test]
+    fn b19_overlapping_watches_preserve_recursion_and_child_watches_on_unwatch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("root");
+        let sub = root.join("sub");
+        let deep = sub.join("deep");
+        fs::create_dir_all(&deep).unwrap();
+
+        let folders = AppFolders {
+            data: tmp.path().join("data"),
+            caches: tmp.path().join("caches"),
+            temp: tmp.path().join("temp"),
+            shared: None,
+            assets: None,
+        };
+        let (tx, rx) = mpsc::channel();
+        let svc = HostFileService::new(
+            folders,
+            Arc::new(DirAssetBackend::new(None)),
+            Arc::new(UnsupportedPicker::new("none")),
+            move |change| {
+                let _ = tx.send(change);
+            },
+        );
+
+        // 1. Recursive watch on `root`, then non-recursive watch on the SAME `root`:
+        // the second non-recursive watch MUST NOT downgrade the recursive watch!
+        let rec_id = svc.watch(&root, true).unwrap();
+        let nonrec_id = svc.watch(&root, false).unwrap();
+        std::thread::sleep(Duration::from_millis(80));
+        while rx.try_recv().is_ok() {}
+        fs::write(deep.join("nested.txt"), b"nested").unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let mut saw_rec = false;
+        while std::time::Instant::now() < deadline {
+            if let Ok(ev) = rx.recv_timeout(Duration::from_millis(100)) {
+                if ev.watch_id == rec_id && ev.path.ends_with("nested.txt") {
+                    saw_rec = true;
+                    break;
+                }
+            }
+        }
+        assert!(
+            saw_rec,
+            "adding non-recursive watch on same path downgraded active recursive watch"
+        );
+        svc.unwatch(nonrec_id);
+
+        // 2. Child watch on `sub` alongside recursive parent watch on `root`:
+        // unwatching `root` MUST NOT break the live watch on `sub`!
+        let child_id = svc.watch(&sub, false).unwrap();
+        svc.unwatch(rec_id);
+        std::thread::sleep(Duration::from_millis(80));
+        while rx.try_recv().is_ok() {}
+        fs::write(sub.join("child.txt"), b"child").unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let mut saw_child = false;
+        while std::time::Instant::now() < deadline {
+            if let Ok(ev) = rx.recv_timeout(Duration::from_millis(100)) {
+                if ev.watch_id == child_id && ev.path.ends_with("child.txt") {
+                    saw_child = true;
+                    break;
+                }
+            }
+        }
+        assert!(
+            saw_child,
+            "unwatching parent recursive folder broke surviving child watch"
+        );
+        svc.unwatch(child_id);
+    }
+
+    #[test]
+    fn b19_shared_watch_planner_keeps_union_and_rewatches_children_on_unwatch() {
+        let mut planner = SharedWatchPlanner::default();
+        let mut entries = BTreeMap::new();
+        let root = PathBuf::from("/tmp/root");
+        let sub = PathBuf::from("/tmp/root/sub");
+
+        // 1. Add recursive watch on `root`.
+        entries.insert(
+            1,
+            WatchEntry {
+                path: root.clone(),
+                canonical: root.clone(),
+                recursive: true,
+            },
+        );
+        assert_eq!(
+            planner.plan_add(root.clone(), root.clone(), true),
+            Some((root.clone(), true))
+        );
+
+        // 2. Adding non-recursive watch on same `root` must NOT downgrade recursive watch.
+        entries.insert(
+            2,
+            WatchEntry {
+                path: root.clone(),
+                canonical: root.clone(),
+                recursive: false,
+            },
+        );
+        assert_eq!(planner.plan_add(root.clone(), root.clone(), false), None);
+
+        // 3. Add non-recursive child watch on `root/sub`.
+        entries.insert(
+            3,
+            WatchEntry {
+                path: sub.clone(),
+                canonical: sub.clone(),
+                recursive: false,
+            },
+        );
+        assert_eq!(
+            planner.plan_add(sub.clone(), sub.clone(), false),
+            Some((sub.clone(), false))
+        );
+
+        // 4. Removing recursive `root` watch while non-recursive `root` and `root/sub` survive
+        //    must unwatch `root`, re-watch `root` non-recursively, AND re-watch `root/sub`!
+        entries.remove(&1);
+        let (unwatch, rewatch) = planner.plan_remove(&root, &entries);
+        assert_eq!(unwatch, Some(root.clone()));
+        assert!(rewatch.contains(&(root.clone(), false)));
+        assert!(rewatch.contains(&(sub.clone(), false)));
+
+        // 5. Rollback restores previous applied state if watcher.watch fails.
+        let other = PathBuf::from("/tmp/other");
+        assert_eq!(
+            planner.plan_add(other.clone(), other.clone(), true),
+            Some((other.clone(), true))
+        );
+        planner.rollback_add(&other, &entries);
+        assert!(!planner.applied.contains_key(&other));
     }
 }

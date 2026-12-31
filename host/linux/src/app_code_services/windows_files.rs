@@ -1,20 +1,22 @@
-//! Windows Known Folders, COM `IFileOpenDialog` pickers with persistent bookmarks, and
-//! `ReadDirectoryChangesW` watching (via `exact_service_files::HostFileService`) for compiled
-//! app code (LLP 1279 step 5d, P12).
+//! Windows Known Folders, COM `IFileOpenDialog` pickers with parent `HWND`, cancellation,
+//! lossless UTF-16 bookmarks, and `ReadDirectoryChangesW` watching (via
+//! `exact_service_files::HostFileService`) for compiled app code (LLP 1279 step 5d, P12).
 
+use crate::app_code::{query_platform_main, DesktopPlatformMainSlot};
 use base64::Engine;
 use exact_service_files::{AppFolders, FileError, PickRequest, PickedBackend, PickedItem};
 use serde_json::{json, Value as JsonValue};
 use std::{
-    collections::BTreeMap,
+    cell::Cell,
+    collections::{BTreeMap, BTreeSet},
     ffi::{c_void, OsString},
     fs,
-    os::windows::ffi::OsStringExt,
+    os::windows::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
     ptr,
     sync::{
-        atomic::{AtomicU64, Ordering},
-        Mutex,
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+        Arc, Mutex,
     },
 };
 
@@ -63,6 +65,10 @@ const FOS_FORCEFILESYSTEM: u32 = 0x0000_0040;
 const FOS_ALLOWMULTISELECT: u32 = 0x0000_0200;
 const SIGDN_FILESYSPATH: u32 = 0x8005_8000;
 const HRESULT_CANCELLED: i32 = -2147023673i32; // 0x800704C7 (ERROR_CANCELLED)
+const WM_CLOSE: u32 = 0x0010;
+
+type EnumWindowsProc = unsafe extern "system" fn(*mut c_void, isize) -> i32;
+type TimerProc = unsafe extern "system" fn(*mut c_void, u32, usize, u32);
 
 #[link(name = "shell32")]
 unsafe extern "system" {
@@ -86,6 +92,24 @@ unsafe extern "system" {
         riid: *const Guid,
         ppv: *mut *mut c_void,
     ) -> i32;
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetCurrentThreadId() -> u32;
+}
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn EnumThreadWindows(thread_id: u32, lpfn: EnumWindowsProc, lparam: isize) -> i32;
+    fn PostMessageW(hwnd: *mut c_void, msg: u32, wparam: usize, lparam: isize) -> i32;
+    fn SetTimer(
+        hwnd: *mut c_void,
+        id_event: usize,
+        elapse: u32,
+        timer_func: Option<TimerProc>,
+    ) -> usize;
+    fn KillTimer(hwnd: *mut c_void, id_event: usize) -> i32;
 }
 
 pub(super) fn known_local_app_data() -> PathBuf {
@@ -127,19 +151,32 @@ pub fn windows_app_folders(app_id: &str, dev: bool, assets_dir: Option<PathBuf>)
     }
 }
 
-#[derive(Clone, Debug)]
+/// Lossless Windows picked-item bookmark storing raw UTF-16 code units so paths with unpaired
+/// surrogates survive round-trip encoding (B.17).
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct WinBookmark {
-    v: u8,
-    path: String,
+    path_utf16: Vec<u16>,
     writable: bool,
     is_dir: bool,
 }
 
 impl WinBookmark {
+    fn from_path(path: &Path, writable: bool, is_dir: bool) -> Self {
+        Self {
+            path_utf16: path.as_os_str().encode_wide().collect(),
+            writable,
+            is_dir,
+        }
+    }
+
+    fn path(&self) -> PathBuf {
+        PathBuf::from(OsString::from_wide(&self.path_utf16))
+    }
+
     fn to_json(&self) -> JsonValue {
         json!({
-            "v": self.v,
-            "path": self.path,
+            "v": 2,
+            "path_utf16": self.path_utf16,
             "writable": self.writable,
             "is_dir": self.is_dir,
         })
@@ -147,17 +184,32 @@ impl WinBookmark {
 
     fn from_json(v: &JsonValue) -> Result<Self, FileError> {
         let ver = v.get("v").and_then(JsonValue::as_u64).unwrap_or(0) as u8;
-        let path = v
-            .get("path")
-            .and_then(JsonValue::as_str)
-            .unwrap_or("")
-            .to_owned();
-        if ver != 1 || path.is_empty() {
+        let path_utf16 = if let Some(arr) = v.get("path_utf16").and_then(JsonValue::as_array) {
+            let mut out = Vec::with_capacity(arr.len());
+            for item in arr {
+                let Some(n) = item.as_u64().and_then(|u| u16::try_from(u).ok()) else {
+                    return Err(FileError::new(
+                        "E_INVALID",
+                        "invalid UTF-16 code unit in Windows bookmark",
+                    ));
+                };
+                out.push(n);
+            }
+            out
+        } else if ver == 1 {
+            v.get("path")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("")
+                .encode_utf16()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if (ver != 1 && ver != 2) || path_utf16.is_empty() {
             return Err(FileError::new("E_INVALID", "unsupported bookmark version"));
         }
         Ok(Self {
-            v: ver,
-            path,
+            path_utf16,
             writable: v
                 .get("writable")
                 .and_then(JsonValue::as_bool)
@@ -198,7 +250,50 @@ fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 
-unsafe fn show_file_open_dialog(request: &PickRequest) -> Result<Vec<PathBuf>, FileError> {
+unsafe extern "system" fn close_thread_window_cb(hwnd: *mut c_void, _lparam: isize) -> i32 {
+    if !hwnd.is_null() {
+        PostMessageW(hwnd, WM_CLOSE, 0, 0);
+    }
+    1
+}
+
+thread_local! {
+    static CURRENT_DIALOG_CANCEL: Cell<*const AtomicBool> = const { Cell::new(ptr::null()) };
+}
+
+unsafe extern "system" fn cancel_poll_timer_proc(
+    _hwnd: *mut c_void,
+    _msg: u32,
+    _id: usize,
+    _time: u32,
+) {
+    let flag_ptr = CURRENT_DIALOG_CANCEL.with(Cell::get);
+    if !flag_ptr.is_null() && (*flag_ptr).load(Ordering::Acquire) {
+        EnumThreadWindows(
+            GetCurrentThreadId(),
+            Some(close_thread_window_cb).unwrap(),
+            0,
+        );
+    }
+}
+
+fn close_dialog_thread_windows(tid: u32) {
+    if tid != 0 {
+        unsafe {
+            EnumThreadWindows(tid, close_thread_window_cb, 0);
+        }
+    }
+}
+
+unsafe fn show_file_open_dialog(
+    request: &PickRequest,
+    parent_hwnd: *mut c_void,
+    cancel: &AtomicBool,
+    dialog_tid: &AtomicU32,
+) -> Result<Vec<PathBuf>, FileError> {
+    if cancel.load(Ordering::Acquire) {
+        return Err(FileError::new("E_CANCELLED", "file picker cancelled"));
+    }
     let init_hr = CoInitializeEx(ptr::null_mut(), COINIT_APARTMENTTHREADED);
     let should_uninit = init_hr >= 0;
 
@@ -224,9 +319,6 @@ unsafe fn show_file_open_dialog(request: &PickRequest) -> Result<Vec<PathBuf>, F
     }
 
     let vtbl = *(dlg as *const *const usize);
-    // `IFileDialog` inherits `IModalWindow` (`Show` at 3) and adds:
-    // SetFileTypes (4), SetOptions (9), GetOptions (10), SetTitle (17), GetResult (20).
-    // `IFileOpenDialog` adds: GetResults (27).
     let show: unsafe extern "system" fn(*mut c_void, *mut c_void) -> i32 =
         std::mem::transmute(*vtbl.add(3));
     let set_file_types: unsafe extern "system" fn(
@@ -284,8 +376,25 @@ unsafe fn show_file_open_dialog(request: &PickRequest) -> Result<Vec<PathBuf>, F
         }
     }
 
-    let hr = show(dlg, ptr::null_mut());
-    if hr == HRESULT_CANCELLED {
+    if cancel.load(Ordering::Acquire) {
+        com_release(dlg);
+        if should_uninit {
+            CoUninitialize();
+        }
+        return Err(FileError::new("E_CANCELLED", "file picker cancelled"));
+    }
+
+    dialog_tid.store(GetCurrentThreadId(), Ordering::Release);
+    CURRENT_DIALOG_CANCEL.with(|c| c.set(cancel as *const AtomicBool));
+    let timer_id = SetTimer(ptr::null_mut(), 0, 50, Some(cancel_poll_timer_proc));
+    let hr = show(dlg, parent_hwnd);
+    if timer_id != 0 {
+        KillTimer(ptr::null_mut(), timer_id);
+    }
+    CURRENT_DIALOG_CANCEL.with(|c| c.set(ptr::null()));
+    dialog_tid.store(0, Ordering::Release);
+
+    if hr == HRESULT_CANCELLED || cancel.load(Ordering::Acquire) {
         com_release(dlg);
         if should_uninit {
             CoUninitialize();
@@ -316,7 +425,6 @@ unsafe fn show_file_open_dialog(request: &PickRequest) -> Result<Vec<PathBuf>, F
         ));
     }
 
-    // `IShellItemArray`: GetCount (7), GetItemAt (8).
     let arr_vtbl = *(arr as *const *const usize);
     let get_count: unsafe extern "system" fn(*mut c_void, *mut u32) -> i32 =
         std::mem::transmute(*arr_vtbl.add(7));
@@ -328,7 +436,6 @@ unsafe fn show_file_open_dialog(request: &PickRequest) -> Result<Vec<PathBuf>, F
     for i in 0..count {
         let mut item: *mut c_void = ptr::null_mut();
         if get_item(arr, i, &mut item) >= 0 && !item.is_null() {
-            // `IShellItem::GetDisplayName` is at vtable index 5.
             let item_vtbl = *(item as *const *const usize);
             let get_name: unsafe extern "system" fn(*mut c_void, u32, *mut *mut u16) -> i32 =
                 std::mem::transmute(*item_vtbl.add(5));
@@ -352,67 +459,104 @@ unsafe fn show_file_open_dialog(request: &PickRequest) -> Result<Vec<PathBuf>, F
     Ok(paths)
 }
 
-/// Per-session Windows COM `IFileOpenDialog` picker + persistent bookmarks (P12).
+#[derive(Clone)]
+struct ActiveWinPick {
+    cancelled: Arc<AtomicBool>,
+    dialog_tid: Arc<AtomicU32>,
+}
+
+impl ActiveWinPick {
+    fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+        close_dialog_thread_windows(self.dialog_tid.load(Ordering::Acquire));
+    }
+}
+
+/// Per-session Windows COM `IFileOpenDialog` picker + lossless UTF-16 bookmarks (P12).
 pub struct WindowsFilePicker {
-    data_dir: PathBuf,
+    platform_main: DesktopPlatformMainSlot,
     next_lease: AtomicU64,
     leases: Mutex<BTreeMap<u64, PathBuf>>,
+    active_picks: Mutex<BTreeMap<(u64, u64), ActiveWinPick>>,
+    pending_cancels: Mutex<BTreeSet<(u64, u64)>>,
 }
 
 impl WindowsFilePicker {
-    pub fn new(data_dir: PathBuf) -> Self {
+    pub fn new(_data_dir: PathBuf) -> Self {
+        Self::new_with_platform(Arc::default())
+    }
+
+    pub fn new_with_platform(platform_main: DesktopPlatformMainSlot) -> Self {
         Self {
-            data_dir,
+            platform_main,
             next_lease: AtomicU64::new(0),
             leases: Mutex::new(BTreeMap::new()),
+            active_picks: Mutex::new(BTreeMap::new()),
+            pending_cancels: Mutex::new(BTreeSet::new()),
         }
     }
 
-    fn grants_file(&self) -> PathBuf {
-        self.data_dir.join("picked-grants.json")
+    fn parent_hwnd(&self) -> *mut c_void {
+        query_platform_main(&self.platform_main, |h| h.windows_hwnd as usize)
+            .filter(|&raw| raw != 0)
+            .map(|raw| raw as *mut c_void)
+            .unwrap_or(ptr::null_mut())
     }
 
-    fn record_grant(&self, bm: &WinBookmark) {
-        let path = self.grants_file();
-        let mut map = fs::read(&path)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<JsonValue>(&b).ok())
-            .and_then(|v| v.as_object().cloned())
-            .unwrap_or_default();
-        map.insert(bm.path.clone(), bm.to_json());
-        if let Ok(bytes) = serde_json::to_vec_pretty(&JsonValue::Object(map)) {
-            let _ = fs::create_dir_all(&self.data_dir);
-            let tmp = path.with_extension("json.tmp");
-            if fs::write(&tmp, bytes).is_ok() {
-                let _ = fs::rename(&tmp, &path);
-            }
-        }
-    }
-
-    /// Creates and persists a picked bookmark for `path` without opening a desktop UI dialog
+    /// Creates a lossless picked bookmark for `path` without opening a desktop UI dialog
     /// (for headless test verification under LLP 1197.001).
     pub fn make_bookmark_for_path(
         &self,
         path: &Path,
         writable: bool,
-        persist: bool,
+        _persist: bool,
     ) -> Result<String, FileError> {
-        let bm = WinBookmark {
-            v: 1,
-            path: path.to_string_lossy().into_owned(),
-            writable,
-            is_dir: path.is_dir(),
-        };
-        if persist {
-            self.record_grant(&bm);
-        }
-        bm.encode()
+        WinBookmark::from_path(path, writable, path.is_dir()).encode()
     }
 }
 
 impl PickedBackend for WindowsFilePicker {
     fn pick(&self, request: &PickRequest) -> Result<Vec<PickedItem>, FileError> {
-        let paths = unsafe { show_file_open_dialog(request)? };
+        self.pick_for(0, 0, request)
+    }
+
+    fn pick_for(
+        &self,
+        opening: u64,
+        request_id: u64,
+        request: &PickRequest,
+    ) -> Result<Vec<PickedItem>, FileError> {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let dialog_tid = Arc::new(AtomicU32::new(0));
+        if opening != 0 || request_id != 0 {
+            if self
+                .pending_cancels
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&(opening, request_id))
+            {
+                return Err(FileError::new("E_CANCELLED", "file picker cancelled"));
+            }
+            self.active_picks
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(
+                    (opening, request_id),
+                    ActiveWinPick {
+                        cancelled: cancel.clone(),
+                        dialog_tid: dialog_tid.clone(),
+                    },
+                );
+        }
+        let parent_hwnd = self.parent_hwnd();
+        let res = unsafe { show_file_open_dialog(request, parent_hwnd, &cancel, &dialog_tid) };
+        if opening != 0 || request_id != 0 {
+            self.active_picks
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&(opening, request_id));
+        }
+        let paths = res?;
         if paths.is_empty() {
             return Err(FileError::new("E_CANCELLED", "user cancelled file picker"));
         }
@@ -421,18 +565,9 @@ impl PickedBackend for WindowsFilePicker {
             let is_dir = path.is_dir();
             let name = path
                 .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("")
-                .to_owned();
-            let bm = WinBookmark {
-                v: 1,
-                path: path.to_string_lossy().into_owned(),
-                writable: request.writable,
-                is_dir,
-            };
-            if request.persist {
-                self.record_grant(&bm);
-            }
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let bm = WinBookmark::from_path(&path, request.writable, is_dir);
             items.push(PickedItem {
                 lease_id: 0,
                 bookmark: bm.encode()?,
@@ -445,6 +580,44 @@ impl PickedBackend for WindowsFilePicker {
         Ok(items)
     }
 
+    fn cancel_pick(&self, opening: u64, request_id: u64) {
+        if opening == 0 && request_id == 0 {
+            return;
+        }
+        let active = self
+            .active_picks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&(opening, request_id));
+        if let Some(active) = active {
+            active.cancel();
+        } else {
+            self.pending_cancels
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert((opening, request_id));
+        }
+    }
+
+    fn cancel_opening(&self, opening: u64) {
+        self.pending_cancels
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(op, _)| *op != opening);
+        let doomed: Vec<ActiveWinPick> = {
+            let mut map = self.active_picks.lock().unwrap_or_else(|e| e.into_inner());
+            let keys: Vec<_> = map
+                .keys()
+                .copied()
+                .filter(|&(op, _)| op == opening)
+                .collect();
+            keys.into_iter().filter_map(|k| map.remove(&k)).collect()
+        };
+        for active in doomed {
+            active.cancel();
+        }
+    }
+
     fn open_picked(&self, bookmark: &str, writable: bool) -> Result<PickedItem, FileError> {
         let bm = WinBookmark::decode(bookmark)?;
         if writable && !bm.writable {
@@ -453,7 +626,7 @@ impl PickedBackend for WindowsFilePicker {
                 "picked document grant is read-only",
             ));
         }
-        let path = PathBuf::from(&bm.path);
+        let path = bm.path();
         if !path.exists() {
             return Err(FileError::new(
                 "E_NOT_FOUND",
@@ -467,9 +640,8 @@ impl PickedBackend for WindowsFilePicker {
             .insert(lease_id, path.clone());
         let name = path
             .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("")
-            .to_owned();
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         Ok(PickedItem {
             lease_id,
             bookmark: bookmark.to_owned(),
@@ -485,5 +657,58 @@ impl PickedBackend for WindowsFilePicker {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&lease_id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn b17_unpaired_surrogate_bookmark_round_trips_losslessly() {
+        // Construct a legal Windows UTF-16 path containing an unpaired high surrogate (0xD800).
+        let mut wide: Vec<u16> = "C:\\temp\\bad_".encode_utf16().collect();
+        wide.push(0xD800);
+        wide.extend("_file.txt".encode_utf16());
+        let path = PathBuf::from(OsString::from_wide(&wide));
+        let bm = WinBookmark::from_path(&path, true, false);
+        let encoded = bm.encode().unwrap();
+        let decoded = WinBookmark::decode(&encoded).unwrap();
+        let round_tripped: Vec<u16> = decoded.path().as_os_str().encode_wide().collect();
+        assert_eq!(
+            round_tripped, wide,
+            "unpaired UTF-16 surrogate must survive Windows bookmark round-trip"
+        );
+    }
+
+    #[test]
+    fn b16_b18_windows_picker_hwnd_cancel_and_no_grants_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let slot: DesktopPlatformMainSlot = Arc::default();
+        let sentinel = 0x000B_CAFEusize;
+        *slot.lock().unwrap() = Some(Arc::new(move |closure, done| {
+            let mut handles = exact_library_session::abi::PlatformHandles::empty(
+                exact_library_session::abi::platform_kind::WINDOWS,
+            );
+            handles.windows_hwnd = sentinel as *mut c_void;
+            closure.run_with(&handles);
+            done(Ok(()));
+        }));
+        let picker = WindowsFilePicker::new_with_platform(slot);
+        assert_eq!(picker.parent_hwnd() as usize, sentinel);
+
+        // Pre-cancelled pick_for returns E_CANCELLED immediately without opening any UI dialog.
+        picker.cancel_pick(5, 11);
+        let err = picker
+            .pick_for(5, 11, &PickRequest::default())
+            .expect_err("cancelled Windows picker must fail");
+        assert_eq!(err.code, "E_CANCELLED");
+
+        // Creating a persistent bookmark never writes picked-grants.json (B.18).
+        let f = tmp.path().join("doc.txt");
+        fs::write(&f, b"hi").unwrap();
+        let bm = picker.make_bookmark_for_path(&f, true, true).unwrap();
+        assert!(picker.open_picked(&bm, true).is_ok());
+        assert!(!tmp.path().join("picked-grants.json").exists());
     }
 }

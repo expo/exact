@@ -390,9 +390,9 @@ impl PreparedDesktopServices {
             let assets = Arc::new(exact_service_files::DirAssetBackend::new(
                 folders.assets.clone(),
             ));
-            let picker = Arc::new(linux_files::LinuxPortalPicker::new(
+            let picker = Arc::new(linux_files::LinuxPortalPicker::new_with_platform(
                 self.config.identity.id.clone(),
-                folders.data.clone(),
+                self.config.platform_main.clone(),
             ));
             bundle = bundle.with_files(exact_library_session::services::NativeFileBackend::new(
                 folders,
@@ -411,7 +411,9 @@ impl PreparedDesktopServices {
             let assets = Arc::new(exact_service_files::DirAssetBackend::new(
                 folders.assets.clone(),
             ));
-            let picker = Arc::new(windows_files::WindowsFilePicker::new(folders.data.clone()));
+            let picker = Arc::new(windows_files::WindowsFilePicker::new_with_platform(
+                self.config.platform_main.clone(),
+            ));
             bundle = bundle.with_files(exact_library_session::services::NativeFileBackend::new(
                 folders,
                 assets,

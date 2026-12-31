@@ -3,6 +3,8 @@
 //! (LLP 1279 step 5d).
 #![cfg(target_os = "linux")]
 
+#[path = "desktop_services/dbus_ffi.rs"]
+mod dbus_ffi;
 #[path = "desktop_services/dbus_mock.rs"]
 mod dbus_mock;
 
@@ -989,7 +991,8 @@ fn linux_five_services_rust_c_and_benchmarks() {
             "dev.exact.portal.test".into(),
             app_data.clone(),
             Some(mock.address.clone()),
-        );
+        )
+        .with_parent_window_override("x11:1234abcd".into());
         let items = picker1
             .pick(&PickRequest {
                 is_dir: false,
@@ -1002,11 +1005,108 @@ fn linux_five_services_rust_c_and_benchmarks() {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].path.as_deref(), Some(picked_path.as_path()));
         assert!(!items[0].bookmark.is_empty());
+        assert_eq!(mock.last_portal_parent(), "x11:1234abcd");
+        assert_eq!(
+            mock.last_doc_add_flags() & 8,
+            0,
+            "file grant must not set directory flag"
+        );
+        assert!(
+            !app_data.join("portal-grants.json").exists(),
+            "B.18: portal-grants.json must not be written"
+        );
         assert!(
             mock.registered_doc_count() >= 1,
             "portal Documents.AddFull must be called"
         );
         let bookmark = items[0].bookmark.clone();
+
+        // B.18: folder pick must pass directory flag (8) to Documents.AddFull.
+        mock.set_portal_paths(vec![external_dir.path().to_path_buf()], false);
+        let dir_items = picker1
+            .pick(&PickRequest {
+                is_dir: true,
+                multiple: false,
+                writable: true,
+                persist: true,
+                types: vec![],
+            })
+            .expect("portal folder pick");
+        assert!(dir_items[0].is_dir);
+        assert_eq!(
+            mock.last_doc_add_flags() & 8,
+            8,
+            "B.18: folder grant must set AddFull directory flag (8)"
+        );
+
+        // B.17: non-UTF-8 Unix file name survives URI decode + portal bookmark round-trip.
+        {
+            use std::ffi::OsString;
+            use std::os::unix::ffi::OsStringExt;
+            let raw_name = OsString::from_vec(b"nonutf8-\xFF\xFE.bin".to_vec());
+            let non_utf8_path = external_dir.path().join(raw_name);
+            fs::write(&non_utf8_path, b"raw-bytes-ok").unwrap();
+            mock.set_portal_paths(vec![non_utf8_path.clone()], false);
+            let nu_items = picker1
+                .pick(&PickRequest {
+                    is_dir: false,
+                    multiple: false,
+                    writable: false,
+                    persist: true,
+                    types: vec![],
+                })
+                .expect("non-UTF-8 portal pick");
+            assert_eq!(nu_items[0].path.as_deref(), Some(non_utf8_path.as_path()));
+            let reopened_nu = picker1
+                .open_picked(&nu_items[0].bookmark, false)
+                .expect("reopen non-UTF-8 bookmark");
+            assert_eq!(reopened_nu.path.as_deref(), Some(non_utf8_path.as_path()));
+            assert_eq!(
+                fs::read(reopened_nu.path.unwrap()).unwrap(),
+                b"raw-bytes-ok"
+            );
+            picker1.release_picked(reopened_nu.lease_id);
+        }
+
+        // B.15: cancelling a live blocking portal pick sends Close, quits the worker GMainLoop,
+        // and returns E_CANCELLED promptly without leaking the worker thread.
+        {
+            mock.set_portal_blocks(true);
+            let before_close = mock.portal_close_count();
+            let picker_arc = Arc::new(linux_files::LinuxPortalPicker::new_with_bus(
+                "dev.exact.portal.cancel".into(),
+                app_data.clone(),
+                Some(mock.address.clone()),
+            ));
+            let p_w = picker_arc.clone();
+            let (done_tx, done_rx) = mpsc::channel();
+            let t = std::thread::spawn(move || {
+                let r = p_w.pick_for(
+                    99,
+                    7,
+                    &PickRequest {
+                        is_dir: false,
+                        multiple: false,
+                        writable: false,
+                        persist: false,
+                        types: vec![],
+                    },
+                );
+                let _ = done_tx.send(r);
+            });
+            std::thread::sleep(Duration::from_millis(80));
+            picker_arc.cancel_pick(99, 7);
+            let res = done_rx
+                .recv_timeout(Duration::from_secs(3))
+                .expect("cancelled portal pick must quit loop and join worker promptly");
+            t.join().unwrap();
+            assert_eq!(res.unwrap_err().code, "E_CANCELLED");
+            assert!(
+                mock.portal_close_count() > before_close,
+                "cancel must send org.freedesktop.portal.Request.Close"
+            );
+            mock.set_portal_blocks(false);
+        }
         drop(picker1);
 
         let picker2 = linux_files::LinuxPortalPicker::new_with_bus(
