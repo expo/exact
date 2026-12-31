@@ -13,7 +13,8 @@ final class Observe: XCTestCase {
       let label = results == 0 ? "Fruit, suggestions" : "Fruit, suggestions, \(results) results"
       XCTAssertEqual(field.label, label, line: line)
       if !text.isEmpty { XCTAssertEqual(field.value as? String, text, line: line) }
-      XCTAssertTrue(keyboard.exists, line: line)
+      // The simulator hides the software keyboard while it delivers a hardware key.
+      XCTAssertTrue(keyboard.keys.firstMatch.waitForExistence(timeout: 5), line: line)
       if let active {
         XCTAssertTrue(app.buttons["option-" + active].isSelected, app.debugDescription, line: line)
       } else {
@@ -23,7 +24,6 @@ final class Observe: XCTestCase {
     }
     XCTAssertEqual(field.label, "Fruit, suggestions")
     field.tap()
-    XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
     check(4, "Apricot")
     field.typeKey(XCUIKeyboardKey.downArrow, modifierFlags: [])
     check(4, "Apple")
@@ -44,7 +44,7 @@ final class Observe: XCTestCase {
     palette.tap()
     app.buttons["Remove"].tap()
     XCTAssertTrue(app.textFields["Command, suggestions, 1 result"].exists, app.debugDescription)
-    XCTAssertTrue(keyboard.exists)
+    XCTAssertTrue(keyboard.keys.firstMatch.waitForExistence(timeout: 5))
     app.buttons["Close"].tap()
     XCTAssertTrue(app.textFields["Fruit, suggestions, 1 result"].waitForExistence(timeout: 5))
   }
