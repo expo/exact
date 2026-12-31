@@ -977,6 +977,7 @@ class SceneState : SlotOwner() {
 
             val textChanged =
                 oldText != node.text ||
+                (oldFlags xor node.flags) and FLAG_LAYOUT_RTL != 0 ||
                 ((node.kind == KIND_TEXT || node.kind == KIND_BUTTON) && oldHints != node.fieldHints) ||
                 oldTextColor != node.textColor ||
                 oldFontSize != node.fontSize ||

@@ -1242,6 +1242,178 @@ fn apple_previews_correct_the_missing_types_once() {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn preview_tasks() -> TempDir {
+    let app = guide("Let Exact write the shapes", "app.contract")
+        .replace("text task.text", "TaskRow(label=task.text)");
+    let (_, sample) = GUIDE.split_once("**Preview a task offline.**").unwrap();
+    let (_, sample) = sample.split_once("```text\n").unwrap();
+    let (row, _) = sample.split_once("```").unwrap();
+    tasks(&format!("{app}\n{row}\npreview \"Live\":\n  App()\n"))
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_previews_build_the_offline_task_row() {
+    use exact_apple_tool::build::resident::Resident;
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let app = preview_tasks();
+    let entry = app.path().join("app.contract");
+    let report = contract::verify_previews_path_json(&entry, Some("Task row"), None).unwrap();
+    assert_eq!(report["previews"][0]["a11y_tree"][0]["label"], "Buy apples");
+    let name = Some("Task row");
+    Resident::preflight_selection("rows", app.path(), name).unwrap();
+
+    // Native stamps require the Apple SDKs and a built simulator host.
+    if std::env::var_os("EXACT_SIM").is_none() {
+        return;
+    }
+    let cache = TempDir::new().unwrap();
+    let mac = exact_macos::build::build_dev_selection(app.path(), cache.path(), None, None, name)
+        .unwrap();
+    let resources = mac.bundle.join("Contents/Resources");
+    assert!(resources.join("plan.bin").is_file());
+    assert!(!resources.join("app.ibc").exists());
+    let out = TempDir::new().unwrap();
+    let ios = Resident::launch_selection("rows", out.path(), app.path(), name).unwrap();
+    assert!(ios.bundle.join("hello.plan").is_file());
+    assert!(!ios.bundle.join("app.ibc").exists());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_previews_check_the_actor_before_isolating_the_sample() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let app = preview_tasks();
+    for host in ["macos", "ios"] {
+        let run = |name| {
+            let args = ["dev", host, "--once", "--preview", name].map(String::from);
+            said(&exact_cli::run(&args, app.path()))
+        };
+        backend(&app, &TASKS.replacen("text: string", "title: string", 1));
+        let stale = run("Task row");
+        assert!(
+            stale.contains("`text` is now `title: string`"),
+            "{host}: {stale}"
+        );
+        backend(&app, TASKS);
+        let live = run("Live");
+        assert!(
+            live.contains("`tasks`")
+                && live.contains("`add`")
+                && live.contains("network client")
+                && live.contains("sample"),
+            "{host}: {live}"
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_previews_check_every_ios_entry() {
+    use exact_apple_tool::build::{module_pack, resident::Resident};
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let app = preview_tasks();
+    let dir = app.path();
+    let name = Some("Live");
+    let modules = module_pack::check_selection(dir, name).err();
+    let out = TempDir::new().unwrap();
+    let stamp = Resident::launch_selection("rows", out.path(), dir, name).err();
+    for refusal in [&modules, &stamp] {
+        assert!(
+            refusal
+                .as_ref()
+                .is_some_and(|e| e.to_string().contains("network client")),
+            "module {modules:?}, stamp {stamp:?}"
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_previews_keep_full_app_locations() {
+    let app = preview_tasks();
+    let entry = app.path().join("app.contract");
+    let code = fs::read_to_string(&entry)
+        .unwrap()
+        .replace("label=task.text", "label=task.unknown");
+    fs::write(&entry, &code).unwrap();
+    let args = ["dev", "ios", "--once", "--preview", "Task row"].map(String::from);
+    let found = exact_cli::run(&args, app.path()).findings;
+    assert!(
+        found.iter().any(|d| d.message.contains("unknown")
+            && d.range
+                .as_ref()
+                .is_some_and(|r| r.file.ends_with("app.contract")
+                    && code[r.start..r.end].contains("unknown"))),
+        "{found:?}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_previews_check_ownership_before_loading_a_helper() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let dir = TempDir::new().unwrap();
+    let write = |file: &str, text: &str| fs::write(dir.path().join(file), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.rows","name":"Rows"},"modules":["app-sources"],"dataActor":{"scope":"session-reset","sources":["label"]}}"#,
+    );
+    write(
+        "app.ts",
+        "export function label() { return 'item' }\nexport function helper() { return 'title' }",
+    );
+    write(
+        "app.contract",
+        r#"component App:
+  resource value = label() as shape string
+  view:
+    column:
+      text value
+      Row()
+component Row:
+  resource title = helper() as shape string
+  view:
+    text title
+preview "Static":
+  text "Sample"
+preview "Row":
+  Row()
+"#,
+    );
+    for host in ["macos", "ios"] {
+        let args = ["dev", host, "--once", "--preview", "Row"].map(String::from);
+        let message = said(&exact_cli::run(&args, dir.path()));
+        assert!(
+            message.contains("`helper`")
+                && message.contains("app.ts")
+                && message.contains("sample data"),
+            "{host}: {message}"
+        );
+    }
+    write("app.rs", "struct App;\nexact_app::export!(App: label);\n");
+    let refusal = exact_apple_tool::build::resident::Resident::preflight_selection(
+        "rows",
+        dir.path(),
+        Some("Static"),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        refusal.contains("app.rs and app.ts both answer `label`"),
+        "{refusal}"
+    );
+}
+
 /// Ends the server also when the test fails.
 struct Server(std::process::Child);
 

@@ -48,6 +48,16 @@ internal fun ExactActivity.syncViewportFit(h: Long): Boolean {
     return true
 }
 
+/**
+ * Pads the root for a page inside the system bars while its session opens. Padding that arrives with the first page
+ * comes after the first layout of the window, and gives the window a second one and a surface of another size.
+ */
+internal fun ExactActivity.padAhead(app: Long, window: WindowSample) {
+    if (Native.appOpensCovered(app)) return
+    inSafeArea = true
+    postOwnerResult { scene.keyboardMotion.pad(window, window.bottom, ::padSafeArea) }
+}
+
 internal fun ExactActivity.padSafeArea(sample: WindowSample) {
     windowInsets.pad(rootLayout, sample, themeState.safeAreaArgb(darkMode))
 }

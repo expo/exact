@@ -77,6 +77,12 @@ pub trait Calls {
         None
     }
 
+    /// Attach the session and return the number of clicks queued for the first frame.
+    #[cfg(feature = "reminder-clicks")]
+    fn connect_reminders(&mut self, _window: crate::providers::Opener) -> usize {
+        0
+    }
+
     /// The window opens, so reminders can show without a call.
     #[cfg(feature = "reminders")]
     fn begin(
@@ -114,24 +120,5 @@ impl Calls for () {
         answer.give(Err(format!(
             "no function answers `{source}`; give the host the app's calls"
         )));
-    }
-}
-
-/// Committed form state and the increments used by the keyboard.
-#[cfg(feature = "slider")]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SliderValue {
-    pub value: f64,
-    pub min: f64,
-    pub max: f64,
-    pub small_change: f64,
-    pub large_change: f64,
-}
-
-#[cfg(feature = "slider")]
-impl SliderValue {
-    /// Core snaps accepted values to the step.
-    pub fn accepts(self, value: f64) -> bool {
-        value.is_finite() && (self.min..=self.max).contains(&value)
     }
 }

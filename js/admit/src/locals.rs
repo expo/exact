@@ -873,6 +873,14 @@ fn intl_usage(src: &str, semantic: &Semantic<'_>, known: &[Option<Fact>], locals
             }
         };
         let start = node.span().start as usize;
+        let reason = match symbol.as_str() {
+            "Intl.Locale" | "Intl.DisplayNames" => {
+                "Native app.ts cannot infer regions or look up localized names with Intl. \
+                 Import a direct function from exact:app. On iOS and macOS, see the language \
+                 picker in the Swift guide."
+            }
+            _ => super::INTL_UNAVAILABLE,
+        };
         locals.native_intl = Some(super::Finding {
             symbol,
             line: 1 + src.as_bytes()[..start]
@@ -886,7 +894,7 @@ fn intl_usage(src: &str, semantic: &Semantic<'_>, known: &[Option<Fact>], locals
                 .any(|kind| kind.is_function_like()),
             shorthand_key: false,
             disposition: super::Disposition::Refused,
-            reason: super::INTL_UNAVAILABLE,
+            reason,
         });
         break;
     }
