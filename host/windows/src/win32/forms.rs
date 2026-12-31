@@ -556,7 +556,7 @@ impl Editor {
             return Ok(());
         }
         let limit = open.active.borrow().face.max_length;
-        let written = match self.kept.borrow_mut().get_mut(&open.control.id) {
+        let mut written = match self.kept.borrow_mut().get_mut(&open.control.id) {
             Some(kept) => {
                 let typed = kept.draft.waits();
                 let limit = limit.map_or(usize::MAX, |n| n as usize);
@@ -566,22 +566,33 @@ impl Editor {
             }
             None => None,
         };
-        if let Some((written, typed)) = written {
+        if let Some((written, typed)) = &mut written {
             open.control.rewrite(&written.text, written.caret)?;
             // The engine shows a written text from its start.
             open.top.take();
             // The report that followed the edit has the old serial. The page stays
             // where it is when the app writes on its own.
-            if typed {
+            if *typed {
                 open.follow.set(true);
             }
             open.control.set_limit(limit);
-            if let Some(sent) = written.sent {
+            if let Some(sent) = written.sent.take() {
                 port.post_field(port.targets.draft(sent))?;
             }
             if written.submit {
                 window.submit(open.control.id, 0, 0)?;
             }
+        }
+        #[cfg(feature = "field-decorations")]
+        {
+            let active = open.active.borrow();
+            let runs = active.decorations.as_deref().unwrap_or_default();
+            let (text, runs) = crate::forms::decorations::replay(
+                &active.published.text,
+                written.as_ref().map(|(w, _)| w.text.as_str()),
+                runs,
+            );
+            open.control.store().decorate(text, runs)?;
         }
         Ok(())
     }

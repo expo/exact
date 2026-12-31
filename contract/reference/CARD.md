@@ -111,13 +111,13 @@ dialog: closedby; on cancel close
 
 parts: use X from "exact:content"; an option is none or some(…)
 SummaryCard(label="Streak", value="12", detail="days", progress=some(0.4), symbol=some("symbol:star"))
-StatBar(label="Protein", value="82 g", fraction=0.7, tint=none)
+StatBar(label="Fat", value="82 g", fraction=0.7, tint=none)
 RingProgress(label="Steps", value="6,200", fraction=0.62, tint=none)
 DoneMark(caption="Mon", done=true)
-EmptyState(symbol="symbol:sparkles", title="No habits yet", message="Add one to start a streak.")
+EmptyState(symbol="symbol:sparkles", title="No habits yet", message="Add one.")
 RowText(title="Oat milk", detail="2 in stock", value=some("$3.50"))
-Badge(label="Requested", tint=some("#fdf1d8"), ink=some("#8a5800"))
-Count(value=3)
+Badge(label="New", tint=some("#fdf1d8"), ink=some("#8a5800"))
+Count(value=3, prominence="increased")
 RoundButton(label="Start", tint=some("-exact-system-green"), press=toggle, disabled=false, testId="start")
 AnswerTile(label="Paris", status="idle", press=pick("Paris"), testId="paris")
 

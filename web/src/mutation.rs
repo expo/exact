@@ -569,7 +569,11 @@ pub(crate) fn script(
         head.replace_range(write_span, "");
     }
     let runtime = if cold {
-        include_str!("region-turn.js").to_owned()
+        crate::routes::select_template(
+            include_str!("region-turn.js"),
+            "batch",
+            !plan.mutations.is_empty(),
+        )
     } else {
         let mut template = host::page_request_template(
             plan,
@@ -858,8 +862,7 @@ pub(crate) fn script(
             ),
         )?;
     }
-    let has_derives = !plan.facts.derive_functions.borrow().is_empty()
-        || (plan.facts.tx_split && !plan.derives.is_empty());
+    let has_derives = crate::derive::needed(plan);
     // A derive can run before the transaction body. Define its helpers beside it.
     // The first values and guards run before that body, so they need it with the first definitions.
     let equality = pick(
@@ -989,6 +992,9 @@ pub(crate) fn script(
         }
         js.push_str(&selection);
         dom = crate::resource::range_rows::dom(dom)?;
+    } else if viewport_lists && row_hooks.mount.is_empty() {
+        // Scroll mounts use the same guard to register passive elements once.
+        dom.patch("if(!node._door){node._door=", "if(row.press){node._door??=")?;
     }
     let unbound = !cold_patch && !deferred_local && !sheet && !retire;
     if unbound && !census.list_windows.enabled() {
@@ -1108,13 +1114,7 @@ pub(crate) fn script(
     }
     let mut edit_tables = None;
     if development {
-        edit_tables = stages::host_session(
-            plan,
-            census,
-            &mut js,
-            &reached,
-            (routed, root_only, reply_cause),
-        )?;
+        edit_tables = stages::host_session(plan, census, &mut js, &reached, (routed, reply_cause))?;
     }
     crate::routes::covered::wire(plan, &mut js)?;
     crate::routes::split::watch_asks(plan, &mut js);

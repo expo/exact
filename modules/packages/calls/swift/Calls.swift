@@ -143,7 +143,8 @@ final class CallReceiver: NSObject, @preconcurrency PKPushRegistryDelegate,
     // Leave space for the first token even when calls arrive before registration.
     let slots = pending.contains { $0.kind == "token" } ? 3 : 4
     if live, available >= slots, let id = fields?["id"] as? String, let key = UUID(uuidString: id),
-      calls[key] == nil, let name = fields?["displayName"] as? String,
+      calls[key] == nil, !pending.contains(where: { UUID(uuidString: $0.id) == key }),
+      let name = fields?["displayName"] as? String,
       !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
       let video = fields?["video"] as? NSNumber, CFGetTypeID(video) == CFBooleanGetTypeID()
     {

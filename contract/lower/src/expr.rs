@@ -638,6 +638,12 @@ fn compile_call(
     span: contract_syntax::Span,
     ValueScope(scope, locals, motion): ValueScope<'_>,
 ) -> Result<Ty, LowerError> {
+    if let ("$shortcut", [Expr::Str(text, _)]) = (name, args) {
+        if !l.directional_shortcut(asm, text, None, scope, locals)? {
+            asm.str(l.b.str(text));
+        }
+        return Ok(Ty::String);
+    }
     if let (contract_syntax::ARRAY_FROM_LENGTH, [text]) = (name, args) {
         compile(l, asm, text, scope, locals)?;
         l.b.count_scalars(asm);
@@ -980,13 +986,23 @@ fn compile_call(
         args,
         l.cx.shortcut_platform.filter(|host| *host != "web"),
     ) {
-        asm.str(l.b.str(&exact_stdlib::shortcut::label(chord, host)));
+        if !matches!(host, "ios" | "macos")
+            || !l.directional_shortcut(asm, chord, Some(host), scope, locals)?
+        {
+            let key = chord.strip_prefix("Physical+").unwrap_or(chord);
+            asm.str(l.b.str(&exact_stdlib::shortcut::label(key, host)));
+        }
         return Ok(Ty::String);
     }
     let base = *locals;
     let mut given = Vec::with_capacity(args.len());
     let zoned = crate::formats::zoned(l, asm, f, args, scope, locals)?;
     for a in &args[zoned..] {
+        if let (Stdlib::FormatShortcut, Expr::Str(chord, _)) = (f, a) {
+            asm.str(l.b.str(chord.strip_prefix("Physical+").unwrap_or(chord)));
+            given.push(Ty::String);
+            continue;
+        }
         given.push(compile(l, asm, a, scope, locals)?);
     }
     // The defaults of trailing optional parameters the call omitted

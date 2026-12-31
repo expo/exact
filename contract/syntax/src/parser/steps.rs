@@ -291,6 +291,57 @@ impl Parser<'_> {
         }
     }
 
+    fn capture_step(&mut self, word: &str, span: Span) -> R<Step> {
+        self.next();
+        let id = self.launch_str(word, "the canvas or iframe id")?;
+        let path = self.launch_str(word, "the requested file path")?;
+        let clip = if self.at_ident("clip") {
+            self.next();
+            let mut rect = [0.; 4];
+            for side in &mut rect {
+                *side = self.step_number("the clip's x, y, width and height")?;
+                if !(*side as f32).is_finite() {
+                    return self.err("syntax-expected-step", "use finite clip coordinates");
+                }
+            }
+            Some(rect)
+        } else {
+            None
+        };
+        self.expect_word("with")?;
+        let (width, height, error, message) = if word == "answer" {
+            let (width, height) = self.viewport("answer capture")?;
+            if width > u32::MAX as f64 {
+                return self.err("syntax-expected-step", "use a pixel width up to 4294967295");
+            }
+            (width as u32, height as u32, String::new(), String::new())
+        } else {
+            let error = self.launch_str("fail capture", "an error name")?;
+            if error.is_empty() {
+                return self.err(
+                    "syntax-expected-step",
+                    "give fail capture a nonempty error name",
+                );
+            }
+            let message = if matches!(self.peek_kind(), TokenKind::Str(_)) {
+                self.launch_str("fail capture", "the error message")?
+            } else {
+                String::new()
+            };
+            (0, 0, error, message)
+        };
+        Ok(Step::Capture {
+            id,
+            path,
+            clip,
+            width,
+            height,
+            error,
+            message,
+            span,
+        })
+    }
+
     /// A viewport, `1200x800` (the lexer reads `1200` and then the word
     /// `x800`), in whole points.
     fn viewport(&mut self, word: &str) -> R<(f64, f64)> {
@@ -877,6 +928,7 @@ impl Parser<'_> {
                 self.next();
                 Step::BeforeData { span }
             }
+            "answer" | "fail" if self.at_ident("capture") => self.capture_step(&word, span)?,
             "answer" if self.at_ident("source") || self.at_ident("call") => {
                 self.next();
                 let source = self.launch_str("answer call", "the declared source or module operation")?;
