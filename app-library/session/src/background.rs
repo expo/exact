@@ -2,9 +2,9 @@
 //! LLP 1266.003).
 //!
 //! Opens a compiled library without any UI scene or JS engine, invokes one declared source with
-//! empty arguments, supports external OS expiration cancellation (such as iOS `BGTask`'s
-//! `expirationHandler` or Android `JobService.onStopJob`), and closes the library before
-//! returning.
+//! optional plan-driven table arguments, supports external OS expiration cancellation (such as iOS
+//! `BGTask`'s `expirationHandler` or Android `JobService.onStopJob`), and closes the library
+//! before returning.
 
 use exact_library_carrier::{Answer, Carrier, Failure, Library, Replies, Services};
 use exact_plan::Value;
@@ -56,14 +56,17 @@ impl BackgroundCancel {
     }
 }
 
-/// Runs `source` headlessly inside a fresh [`Carrier`] with `services`, returning when the source
-/// answers, `cancel` fires, or `timeout` elapses. Joins the carrier thread when the source finishes
-/// normally, and drops the carrier without blocking if `cancel` or `timeout` interrupts a stuck
-/// turn.
+/// Runs `source` headlessly inside a fresh [`Carrier`] with `services`, optional `plan` for
+/// flat-record table argument splitting, and canonical `exact_plan::Value` list `args` (empty slice
+/// means zero arguments). Returns when the source answers, `cancel` fires, or `timeout` elapses.
+/// Joins the carrier thread when the source finishes normally, and drops the carrier without
+/// blocking if `cancel` or `timeout` interrupts a stuck turn.
 pub fn run_background_task<S: Services + 'static>(
     library: Library,
     services: impl FnOnce(Replies) -> S,
+    plan: Option<&exact_plan::Plan>,
     source: &str,
+    args: &[u8],
     timeout: Duration,
     cancel: Option<BackgroundCancel>,
 ) -> Answer {
@@ -77,6 +80,28 @@ pub fn run_background_task<S: Services + 'static>(
             "background task expired before starting".into(),
         ));
     }
+    if timeout.is_zero() {
+        return Err(Failure::Unavailable(
+            "background task exceeded its time budget".into(),
+        ));
+    }
+    let raw_args = if args.is_empty() {
+        Value::list(Vec::new()).to_bytes()
+    } else {
+        args.to_vec()
+    };
+    let (call_args, call_tables) = if let Some(plan) = plan {
+        let layouts = crate::tables::source_layouts(plan, [source].into_iter());
+        if let Some(src_layouts) = layouts.get(source) {
+            crate::tables::split_call_args(source, src_layouts, &raw_args)
+                .map_err(Failure::Unavailable)?
+        } else {
+            (raw_args, Vec::new())
+        }
+    } else {
+        (raw_args, Vec::new())
+    };
+
     let carrier = Carrier::start(library, services);
     let (tx, rx) = mpsc::channel();
     if let Some(cancel) = &cancel {
@@ -87,8 +112,7 @@ pub fn run_background_task<S: Services + 'static>(
             ));
         }
     }
-    let args = Value::list(Vec::new()).to_bytes();
-    let call_id = carrier.ask(source, args, Vec::new(), move |answer| {
+    let call_id = carrier.ask(source, call_args, call_tables, move |answer| {
         let _ = tx.send(BgSignal::Done(answer));
     });
 
@@ -215,7 +239,9 @@ mod tests {
             let res = run_background_task(
                 lib,
                 NoNetwork,
+                None,
                 "stuck",
+                &[],
                 Duration::from_secs(10),
                 Some(cancel_bg),
             );

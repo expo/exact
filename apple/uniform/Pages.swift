@@ -10,17 +10,21 @@ typealias UniformFont =
 /// view holds. The views keep input, scrolling, accessibility and what is the platform's, and draw
 /// nothing else. What a scroller holds is drawn in the layer that its view moves.
 @MainActor final class UniformPages: NSObject {
-  private final class Part {
+  final class Part {
     weak var view: PlatformView?
     /// The view that the drawing is in, over that view's own colour.
     weak var home: PlatformView?
     let root = CALayer()
+    /// Whether it is in a page, because the platform moves its view, continues it into the safe area or
+    /// gives it a material.
+    let isInner: Bool
     /// How much farther than the view the drawing goes to each side, for what overflows its box.
     let beyond: CGFloat
     /// How its home last showed it.
     var look: UniformLook?
-    init(_ view: PlatformView, beyond: CGFloat = 0) {
+    init(_ view: PlatformView, isInner: Bool = false, beyond: CGFloat = 0) {
       self.view = view
+      self.isInner = isInner
       self.beyond = beyond
       root.anchorPoint = .zero
       root.zPosition = uniformDepth
@@ -36,7 +40,7 @@ typealias UniformFont =
 
   let view: UnsafeMutableRawPointer
   /// The parts by the node that each shows, or 0 for what is in no page and no sheet.
-  private var parts: [UInt32: Part]
+  private(set) var parts: [UInt32: Part]
   private var carried: [UInt32: (PlatformView, NSObjectProtocol?)] = [:]
   /// The elements that a state scales, and until when each has a drawing of its own for that state.
   private var lifted: [UInt32: [UniformState: CFTimeInterval]] = [:]
@@ -54,6 +58,8 @@ typealias UniformFont =
   private var given: [String: CGImage] = [:]
   /// The renderer's own fonts that text views took, by the face and the bits of the size.
   private var fonts: [UInt64: CTFont] = [:]
+  /// Holds what follows Show Borders on a Mac.
+  var bordersSetting: NSObject?
   /// The appearance that the system's colours were read for.
   var coloured = ""
 
@@ -87,6 +93,7 @@ typealias UniformFont =
       guard $0.count > 0, let bytes = $0.baseAddress else { return }
       exact_uniform_drawings(view, bytes.assumingMemoryBound(to: UInt8.self), $0.count)
     }
+    exact_uniform_views(view, Unmanaged.passUnretained(self).toOpaque(), uniformViewLayer)
     // The link holds this object until `close`.
     link = uniformLink(host, self, #selector(step))
     link?.isPaused = true
@@ -121,6 +128,11 @@ typealias UniformFont =
     for part in parts.values { part.look = nil }
     coloured = ""
     refresh()
+  }
+
+  /// A setting changed, or another window has the keyboard now.
+  func settingsChanged() {
+    if !applying { refresh() }
   }
 
   deinit {
@@ -208,8 +220,14 @@ typealias UniformFont =
       shown[node] = view
       inner.insert(node)
     }
+    // The system would continue what is around a box too.
+    let beyond = { (top: UInt32, view: PlatformView) -> CGFloat in
+      inner.contains(top) && uniformFace(view) == nil ? Self.overflow : 0
+    }
     for (top, part) in parts
-    where shown[top] !== part.view || inner.contains(top) != (part.beyond > 0) {
+    where shown[top] !== part.view || inner.contains(top) != part.isInner
+      || part.view.map({ beyond(top, $0) }) != part.beyond
+    {
       part.root.removeFromSuperlayer()
       exact_uniform_part(view, top, nil, nil, false)
       parts[top] = nil
@@ -217,7 +235,7 @@ typealias UniformFont =
     for (top, view) in shown {
       if parts[top] == nil {
         let isInner = inner.contains(top)
-        let part = Part(view, beyond: isInner ? Self.overflow : 0)
+        let part = Part(view, isInner: isInner, beyond: beyond(top, view))
         parts[top] = part
         exact_uniform_part(
           self.view, top, Unmanaged.passUnretained(part.root).toOpaque(),
@@ -225,8 +243,9 @@ typealias UniformFont =
       }
       guard let part = parts[top] else { continue }
       let (home, corner) =
-        part.beyond > 0
-        ? (view, CGPoint(x: part.beyond, y: part.beyond)) : uniformHome(host, top, view)
+        part.isInner
+        ? (uniformFace(view) ?? view, CGPoint(x: part.beyond, y: part.beyond))
+        : uniformHome(host, top, view)
       if part.home !== home { part.look = nil }
       part.home = home
       // A material would hide what is under it.
@@ -306,7 +325,7 @@ typealias UniformFont =
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
-    var (more, later) = (false, false)
+    var (more, later, moves) = (false, false, false)
     for (top, part) in parts {
       guard let view = part.view, view.window != nil, !view.bounds.isEmpty else { continue }
       let area = CGRect(origin: .zero, size: view.bounds.size)
@@ -316,17 +335,18 @@ typealias UniformFont =
       let look = uniformLook(host, part.home ?? view, part.look)
       part.look = look
       // What moves or has a material has no one colour behind it.
-      let ground = part.beyond > 0 ? 0 : look.ground
+      let ground = part.isInner ? 0 : look.ground
       let again = exact_uniform_refresh(
         self.view, top, UInt32((size.width * look.scale).rounded()),
         UInt32((size.height * look.scale).rounded()), Float(look.scale), look.dark, ground,
         look.space.map { UnsafeRawPointer(Unmanaged.passUnretained($0).toOpaque()) })
       more = more || again == 1
       later = later || again == 2
+      moves = moves || again == 3
     }
     exact_uniform_draw(view)
     if later, !more { tidy() }
-    let rests = !more && left == 0
+    let rests = !more && !moves && left == 0
     if link?.isPaused != rests { link?.isPaused = rests }
     return more
   }
@@ -341,6 +361,27 @@ typealias UniformFont =
     }
   }
 }
+
+/// The view in this one that the system continues into the safe area with a reflection of it.
+@MainActor private func uniformFace(_ view: PlatformView) -> PlatformView? {
+  guard #available(iOS 26, tvOS 26, visionOS 26, macOS 26, *) else { return nil }
+  let continued = view.subviews.lazy.compactMap { $0 as? PlatformContinuation }.first
+  return continued?.contentView
+}
+
+/// The layer of the view that shows a node, for the pages that `context` is.
+private let uniformViewLayer:
+  @convention(c) (UnsafeMutableRawPointer?, UInt32) -> UnsafeMutableRawPointer? = { context, node in
+    let pages = UInt(bitPattern: context)
+    let layer = MainActor.assumeIsolated {
+      let pages = UnsafeRawPointer(bitPattern: pages).map {
+        Unmanaged<UniformPages>.fromOpaque($0).takeUnretainedValue()
+      }
+      let layer = pages?.host?.views[node].flatMap(uniformLayer)
+      return UInt(bitPattern: layer.map { Unmanaged.passUnretained($0).toOpaque() })
+    }
+    return UnsafeMutableRawPointer(bitPattern: layer)
+  }
 
 /// A state of an element, as `exact_uniform_state` numbers it.
 enum UniformState: UInt32 {

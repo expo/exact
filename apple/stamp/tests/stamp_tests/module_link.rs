@@ -246,6 +246,27 @@ fn a_reminder_that_opens_a_page_needs_a_standalone_build() {
 }
 
 #[test]
+fn an_app_that_names_the_platforms_renderer_is_stamped() {
+    let app = TempDir::new().unwrap();
+    for (renderer, stamps) in [("platform", true), ("uniform", false)] {
+        let id = serde_json::json!({"id":"org.example.drawn","name":"Drawn"});
+        write_hello_app(
+            app.path(),
+            serde_json::json!({"app": id, "renderer": renderer}),
+        );
+        for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+            let plan = classify_template(app.path(), sdk, &HostPackManifest::default_for(sdk));
+            assert_eq!(plan.stampable, stamps, "{:?}", plan.native_reasons);
+            let named = plan
+                .native_reasons
+                .iter()
+                .any(|r| r.detail.contains("renderer"));
+            assert_eq!(named, !stamps, "{:?}", plan.native_reasons);
+        }
+    }
+}
+
+#[test]
 fn old_module_sdk_names_the_http_source_without_its_url() {
     let app = TempDir::new().unwrap();
     write_hello_app(

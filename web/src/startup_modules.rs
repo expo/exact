@@ -33,7 +33,7 @@ fn fixed(address: String) -> Module {
 /// `app.ts` / `app.rs` with the files that it imports, unless the app's own module holds its sources.
 fn app_module(plan: &Plan, files: &Files) -> Option<Module> {
     let module = &plan.facts.app_module;
-    if module.asset_path.is_empty() || module.has_owned_sources() {
+    if !module.has_standalone_asset() {
         return None;
     }
     let mut entry = fixed(format!("/{}", module.asset_path));

@@ -443,19 +443,15 @@ component App:
     assert!(links.contains("takeClipboardWrites"));
     assert!(links.contains("SurfaceView.self"));
 
-    // The check and the build give compiled app code the same answer.
+    // Compiled app code combines cleanly with a shader canvas and `export_draw!`.
     fs::write(app.join("app.c"), "int unused;\n").unwrap();
     manifest["host"] = serde_json::json!({"ios": {"minimumOS": "17.0"}});
     write(&manifest);
-    let refused = app_code::no_canvas("app.c");
     let check = || {
-        let errors = crate::admit_ios_plan(&plan, app, false).unwrap_err();
-        assert!(
-            errors.iter().any(|e| e.message == refused),
-            "expected {refused}: {errors:?}"
-        );
-        let error = release(app).err().expect("a canvas refuses app.c");
-        assert!(error.to_string().contains(&refused), "{error}");
+        crate::admit_ios_plan(&plan, app, false).unwrap();
+        let built = release(app).unwrap();
+        let links = fs::read_to_string(built.out.path().join("Links.swift")).unwrap();
+        assert!(links.contains("SurfaceView.self"));
     };
     check();
     fs::create_dir_all(app.join("logic/src")).unwrap();

@@ -87,6 +87,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("value.style.rotate_axis", ROTATION_HINT),
         ("value.style.rotate", ROTATION_HINT),
         ("value.style.transform_origin", SCALE_ORIGIN_HINT),
+        ("value.style.transform", "Put the `transform` of an `svg` on a `box` around it. On a `g` or a shape inside the `svg`, write a literal `transform`."),
         ("value.style.control_size", CONTROL_SIZE_HINT),
         ("value.style.shadow_pair", "UIKit draws one alpha shadow per element. To combine filter and text-shadow, put the shadow on an element around it."),
         ("value.style.shadow_clip", "UIKit clips drop-shadow() and text-shadow when overflow is hidden or clip. Keep overflow visible or put the shadow on an element around it."),

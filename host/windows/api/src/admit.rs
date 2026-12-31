@@ -964,13 +964,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     };
     #[cfg(not(feature = "video"))]
     let video = false;
-    if video && app.uniform {
-        report.refuse(
-            "Exact's renderer does not draw a `video` on Windows. Remove `renderer` from app.json."
-                .into(),
-            None,
-        );
-    }
     #[cfg(feature = "surfaces")]
     for row in plan.surfaces.iter() {
         let name = plan.str(row.name);
@@ -981,6 +974,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             );
         }
     }
+    report.visibility();
     let status = plan_uses_menu_placement(plan, "status");
     let leaf = exact_core_plan::leaf_test(plan);
     for (index, node) in plan.nodes.iter().enumerate() {
@@ -1380,11 +1374,12 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     };
     let links = exact_core_plan::Links {
         native: Some(native),
+        styles: exact_linux_api::desktop_links().styles,
         columns: Some(
             &const {
                 exact_core_plan::ColumnLink {
                     windows_cursor: true,
-                    ..*DESKTOP.columns.unwrap()
+                    ..DESKTOP.columns.unwrap().with_visibility()
                 }
             },
         ),
@@ -1395,19 +1390,21 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     .with_surface_errors(surfaces);
     #[cfg(feature = "video")]
     let links = match video {
-        true => exact_core_plan::Links {
-            native: Some(
-                &const {
-                    NATIVE
-                        .with_video_parts()
-                        .with_media_time(true)
-                        .with_media_seek(true)
-                        .with_media_rate(true)
-                        .with_media_volume(true)
-                },
-            ),
-            ..links
-        },
+        true => {
+            const VIDEO: exact_core_plan::native_tables::NativeTables = NATIVE
+                .with_video_parts()
+                .with_media_time(true)
+                .with_media_seek(true)
+                .with_media_rate(true)
+                .with_media_volume(true);
+            exact_core_plan::Links {
+                native: Some(match app.uniform {
+                    true => &const { VIDEO.with_uniform_renderer(true) },
+                    false => &const { VIDEO },
+                }),
+                ..links
+            }
+        }
         false => links,
     };
     match supported(links.admit_selected::<true>(plan)) {

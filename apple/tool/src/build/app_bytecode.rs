@@ -18,8 +18,12 @@ pub(super) fn admit_origin(plan: &Plan, map: &SourceMap) -> super::Result<()> {
         finding.range = range.or_else(|| super::origin::collection_declaration_range(map));
         finding
     };
+    let own = super::app_code::sources(map.compiled_app_root()).unwrap_or_default();
     let mut findings = Vec::new();
     for name in exact_core_plan::app_source_names(plan) {
+        if own.iter().any(|s| s == name) {
+            continue;
+        }
         let range = map.collection_call(name).map(|(file, text, range)| {
             Range::in_text(file.to_string_lossy(), text, range.start, range.end)
         });

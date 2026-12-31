@@ -1,16 +1,18 @@
 //! The fills and strokes of an `svg` element (SVG 2 §13).
 use crate::{
     Fade, Manner, Page, Shape, Use,
+    gradient::Painted,
     lower::INK,
-    outline::{Matrix, Outline},
+    outline::{Clip, Matrix, Outline, then},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use exact_painted::VectorPart;
 use exact_vector::{
-    record::{Align, Dynamic, Paint, Record},
+    course::Course,
+    record::{Align, Dynamic, Gradient, Moving, Paint, Record, Stop},
     shapes::{Drawing, Element, Now, ShapeValues},
 };
-use std::collections::HashMap;
+use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
 /// The drawings of an app.
 #[derive(Clone, Debug, Default)]
@@ -19,6 +21,8 @@ pub struct Vectors {
     elements: HashMap<u32, Drawing>,
     /// The symbols that the renderer draws, by name. None is one without a drawing.
     symbols: HashMap<String, Option<Drawing>>,
+    /// Where what has a transition is. A host that does not seek it shows the ends.
+    pub course: RefCell<Course>,
 }
 
 impl Vectors {
@@ -42,14 +46,6 @@ impl Vectors {
     pub(crate) fn named(&self, symbol: &str) -> Option<&Drawing> {
         self.symbols.get(symbol)?.as_ref()
     }
-}
-
-/// First `inner` and then `outer`.
-fn then(inner: Matrix, outer: Matrix) -> Matrix {
-    let [a, b, c, d, e, f] = outer;
-    let turned = |x: f64, y: f64| [a * x + c * y, b * x + d * y];
-    let [x, y, moved] = [0, 2, 4].map(|i| turned(inner[i], inner[i + 1]));
-    [x[0], x[1], y[0], y[1], moved[0] + e, moved[1] + f]
 }
 
 /// The map from a drawing's units to a box of this size (SVG 2 §8.2), or `None` when its view
@@ -80,15 +76,25 @@ fn placed(record: &Record, [width, height]: [f64; 2]) -> Option<Matrix> {
     Some([scale[0], 0., 0., scale[1], moved[0], moved[1]])
 }
 
+/// The most device pixels of a shape with a gradient, each of which takes four bytes of the atlas.
+const MOST: i64 = 1 << 24;
+
 /// The colour of a fill or a stroke, whose alpha is still exact.
-struct Ink([u8; 3], f32);
+#[derive(Clone, Copy)]
+struct Colour([u8; 3], f32);
+
+enum Ink<'a> {
+    One(Colour),
+    /// The colours of the gradient's stops.
+    Along(&'a Gradient, Vec<Colour>),
+}
 
 /// Adds what the vector of a node draws in its box. The box is drawn from the whole device pixel nearest each
 /// of its edges, as browsers do, so that equal vectors in equal boxes have one mask.
 pub(crate) fn vector(
     (node, parts): (u32, &[VectorPart]),
     shape: Shape,
-    drawing: &Drawing,
+    (drawing, course): (&Drawing, &RefCell<Course>),
     Manner {
         scheme,
         scale,
@@ -106,7 +112,13 @@ pub(crate) fn vector(
         site: part.site,
         shape,
     });
-    let Now { record, from } = drawing.now(&elements.collect::<Vec<_>>());
+    let Now {
+        record,
+        clips,
+        gradients,
+        from,
+        motions,
+    } = drawing.on_course(&elements.collect::<Vec<_>>(), &mut course.borrow_mut());
     let whole = shape.edges.map(|edge| (edge + 0.5).floor() as i32);
     let size = [whole[2] - whole[0], whole[3] - whole[1]];
     let exact = [0, 1].map(|i| f64::from((shape.edges[i + 2] - shape.edges[i]) / scale));
@@ -119,7 +131,7 @@ pub(crate) fn vector(
     let fitted = [0, 1].map(|i| f64::from(size[i]) / exact[i]);
     let placed = then(placed, [fitted[0], 0., 0., fitted[1], 0., 0.]);
     let within = [0, 0, size[0], size[1]];
-    let ink = |paint: Paint, opacity: f32| -> Result<Option<Ink>, &'static str> {
+    let colour = |paint: Paint, opacity: f32| -> Result<Option<Colour>, &'static str> {
         let [set, light, dark] = match paint {
             Paint::None => return Ok(None),
             Paint::Current => parts.first().map_or([0; 3], |root| root.current),
@@ -142,30 +154,72 @@ pub(crate) fn vector(
             _ => colours.pair(node, Use::Own, light, [0; 2])?,
         };
         let [red, green, blue, alpha] = colour[scheme as usize].to_be_bytes();
-        let alpha = f32::from(alpha) * opacity;
-        Ok((alpha > 0.).then_some(Ink([red, green, blue], alpha)))
+        Ok(Some(Colour([red, green, blue], f32::from(alpha) * opacity)))
     };
-    // The fill and the stroke of a shape, where it has them.
-    let inks = |shape: &exact_vector::record::Shape| {
+    // The fill and the stroke of a node, where it has them. A gradient is that of the only one.
+    let inks = |index: usize| {
+        let Some(shape) = &record.nodes[index].shape else {
+            return Ok([None, None]);
+        };
+        let gradient = gradients.binary_search_by_key(&index, |gradient| gradient.node.into());
+        let ink = |what: Moving, paint: Paint, opacity: f32| {
+            let shows = |colour: &Colour| colour.1 > 0.;
+            let Ok(gradient) = gradient else {
+                let mut moved = motions.iter();
+                let moved = moved.find(|(_, it)| (usize::from(it.node), it.what) == (index, what));
+                let mut ink = colour(paint, if moved.is_some() { 1. } else { opacity })?;
+                if let (Some((mover, motion)), Some(Colour(parts, alpha))) = (moved, &mut ink) {
+                    let [red, green, blue] = *parts;
+                    let to = u32::from_be_bytes([red, green, blue, *alpha as u8]);
+                    let mut course = course.borrow_mut();
+                    let [red, green, blue, a] = course.colour(*mover, what, motion.timing, to);
+                    *parts = [red, green, blue].map(|part| (part + 0.5) as u8);
+                    *alpha = a * opacity;
+                }
+                return Ok(ink.filter(shows).map(Ink::One));
+            };
+            if paint == Paint::None {
+                return Ok(None);
+            }
+            let gradient = &gradients[gradient];
+            let stop = |stop: &Stop| {
+                let colour = colour(stop.paint, stop.opacity * opacity)?;
+                Ok(colour.unwrap_or(Colour([0; 3], 0.)))
+            };
+            let stops: Vec<_> = gradient
+                .stops
+                .iter()
+                .map(stop)
+                .collect::<Result<_, &'static str>>()?;
+            Ok(stops
+                .iter()
+                .any(shows)
+                .then_some(Ink::Along(gradient, stops)))
+        };
         let stroke = match shape.width > 0. {
-            true => ink(shape.stroke, shape.stroke_opacity)?,
+            true => ink(Moving::Stroke, shape.stroke, shape.stroke_opacity)?,
             false => None,
         };
-        Ok::<_, &'static str>([ink(shape.fill, shape.fill_opacity)?, stroke])
+        let fill = ink(Moving::Fill, shape.fill, shape.fill_opacity)?;
+        Ok::<_, &'static str>([fill, stroke])
     };
-    // What each node draws in: its map, and the opacity that is left for each fill and stroke.
-    let mut nodes: Vec<(Matrix, f32)> = Vec::with_capacity(record.nodes.len());
+    // What each node draws in: its map, the opacity that is left for each fill and stroke, and its clip path.
+    let mut nodes: Vec<(Matrix, f32, Option<Arc<Clip>>)> = Vec::with_capacity(record.nodes.len());
     // The fades around the next node, each with the first node after it.
     let mut open: Vec<(usize, usize)> = vec![];
     for (index, node) in record.nodes.iter().enumerate() {
         while let Some((_, fade)) = open.pop_if(|(end, _)| *end <= index) {
             fades[fade].items.end = out.items.len();
         }
-        let (around, opacity) = node
+        let (around, opacity, clip) = node
             .parent
-            .map_or((placed, 1.), |node| nodes[usize::from(node)]);
+            .map_or((placed, 1., None), |node| nodes[usize::from(node)].clone());
         let own = node.transform.map(|matrix| matrix.map(f64::from));
         let matrix = own.map_or(around, |own| then(own, around));
+        let clip = match clips.get(&(index as u16)) {
+            Some(own) => Some(Arc::new(Clip::new(own, matrix, within, clip))),
+            None => clip,
+        };
         let mut opacity = opacity * node.opacity;
         let faded = (opacity * 255. + 0.5) as u8;
         if node.opacity < 1. && (1..255).contains(&faded) {
@@ -174,10 +228,8 @@ pub(crate) fn vector(
             let inside = after.take_while(|node| node.parent >= Some(index as u16));
             let inside = 1 + inside.count();
             let mut parts = 0;
-            for node in &record.nodes[index..index + inside] {
-                if let Some(shape) = &node.shape {
-                    parts += inks(shape)?.iter().flatten().count();
-                }
+            for node in index..index + inside {
+                parts += inks(node)?.iter().flatten().count();
             }
             // Several parts are put together before the opacity applies (SVG 2 §3.6.3).
             if parts > 1 {
@@ -191,18 +243,39 @@ pub(crate) fn vector(
                 opacity = 1.;
             }
         }
-        nodes.push((matrix, opacity));
+        nodes.push((matrix, opacity, clip.clone()));
         let Some(shape) = &node.shape else {
             continue;
         };
-        let [fill, stroke] = inks(shape)?;
+        let [fill, stroke] = inks(index)?;
         let fill = fill.map(|ink| (ink, Outline::fill(shape, matrix, within)));
         let stroke = stroke.map(|ink| (ink, Outline::stroke(shape, matrix, within)));
-        for (Ink([red, green, blue], alpha), outline) in [fill, stroke].into_iter().flatten() {
-            let alpha = (alpha * opacity + 0.5) as u8;
-            if alpha > 0 {
-                let colour = [red, green, blue, alpha];
-                out.push_pieces(outline, [whole[0], whole[1]], group, colour);
+        for (ink, outline) in [fill, stroke].into_iter().flatten() {
+            let outline = outline.inside(clip.clone());
+            let origin = [whole[0], whole[1]];
+            match ink {
+                Ink::One(Colour([red, green, blue], alpha)) => {
+                    let alpha = (alpha * opacity + 0.5) as u8;
+                    if alpha > 0 {
+                        out.push_pieces(outline, origin, group, [red, green, blue, alpha]);
+                    }
+                }
+                Ink::Along(gradient, stops) => {
+                    let edges = outline.bounds().unwrap_or_default().map(i64::from);
+                    if (edges[2] - edges[0]) * (edges[3] - edges[1]) > MOST {
+                        return Err("a gradient in a vector over more than 16 million pixels");
+                    }
+                    let offsets = gradient.stops.iter().map(|stop| stop.offset);
+                    let stops = offsets.zip(stops).map(|(at, Colour(colour, alpha))| {
+                        let [red, green, blue] = colour.map(f32::from);
+                        [at, red, green, blue, alpha * opacity]
+                    });
+                    let matrix = then(gradient.matrix.map(f64::from), matrix);
+                    let painted = Painted::new(outline, gradient.radial, matrix, stops);
+                    for part in painted.into_iter().flat_map(|all| all.parts(origin, group)) {
+                        out.push_gradient(part);
+                    }
+                }
             }
         }
     }

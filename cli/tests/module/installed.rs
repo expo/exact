@@ -1049,6 +1049,35 @@ fn installed_documents_edit_text_on_apple_and_android_and_folders_on_android() {
     }
     write(
         "app.contract",
+        r#"use ChosenDocument, createDocument, exportDocument from "local/documents"
+
+component App:
+  mutation chosen as shape ChosenDocument[] then fill
+  mutation saved as shape bool
+  action export:
+    send chosen = createDocument(name="words", mime="text/csv")
+  action fill:
+    match (chosen ?? []).at(0):
+      some(document):
+        send saved = exportDocument(id=document.id, path="app:/data/words.csv")
+      none:
+  view:
+    button "Export" press=export
+"#,
+    );
+    let apple = app.join("modules/documents/apple");
+    let (whole, earlier) = ("AppleDocuments.swift", "TextDocuments.swift");
+    for (from, to) in [(whole, earlier), (earlier, whole)] {
+        for host in ["android", "ios", "macos"] {
+            let (passed, said) = run(&["check", host]);
+            let has_both = host == "android" || from == whole;
+            assert_eq!(passed, has_both, "{host} with {from}: {said}");
+            assert!(has_both || said.contains("Use openDocuments, readText, writeText."));
+        }
+        fs::rename(apple.join(from), apple.join(to)).unwrap();
+    }
+    write(
+        "app.contract",
         include_str!("../../../modules/schema/src/local/install/documents/editor.contract"),
     );
     let (passed, said) = run(&["check", "android"]);

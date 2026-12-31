@@ -128,6 +128,8 @@ impl Resident {
     ) -> Result<InteractiveHost> {
         let uses_app_code = preview.is_none() || exact_core_plan::has_app_sources(plan);
         check_manifest(manifest)?;
+        reject_if!(preview.is_none() && manifest.json["renderer"] == "uniform" =>
+            Failure::check("The prebuilt host draws with UIKit’s views, and app.json sets `renderer` to `uniform`. Run exact dev ios from an Exact checkout on a Mac."));
         if uses_app_code {
             app_code::check_ios(app, plan, manifest, false, false).map_err(Failure::check)?;
         }

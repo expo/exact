@@ -11,8 +11,7 @@ mod schema;
 mod web_routes;
 mod widgets;
 pub use web_routes::{
-    admit_external_paths, external_paths, separate_routes, shared_urls_refusal,
-    WEB_OUTPUT_DIRECTORIES,
+    admit_external_paths, external_paths, separate_routes, WEB_OUTPUT_DIRECTORIES,
 };
 pub use widgets::{Configuration, EntityKind, Parameter, Widget};
 mod activities;
@@ -990,7 +989,7 @@ fn validate_placement_policy(value: &serde_json::Value) -> Result<(), String> {
                 for (platform, policy) in platforms {
                     if !matches!(
                         platform.as_str(),
-                        "web" | "ios" | "macos" | "linux" | "android" | "windows"
+                        "web" | "ios" | "watchos" | "macos" | "linux" | "android" | "windows"
                     ) {
                         return Err(format!("unknown placement platform: {platform}"));
                     }

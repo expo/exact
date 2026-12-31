@@ -1382,6 +1382,7 @@ session_jni!(Java_exact_android_LocalCalls_complete(
         1 => Some("targetGone"),
         2 => Some("TooLarge"),
         3 => Some("PermissionDenied"),
+        5 => Some("error Presentation needs a foreground user action"),
         4 => {
             let named = bytes.and_then(|text| String::from_utf8(text).ok());
             return session.answer_local_call(id as u64, Err(named.as_deref()), now as u64) as JBoolean;

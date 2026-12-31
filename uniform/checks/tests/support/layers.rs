@@ -89,6 +89,8 @@ impl Layers {
         };
         renderer.setLayer(Some(&screen));
         renderer.setBounds(bounds);
+        // From here on `root` is on the screen, where a change to it can start an animation.
+        CATransaction::flush();
         let [width, height] = size;
         let mut gpu = Gpu::open(device, [key, shader], Capabilities::default());
         let mut shown = Shown::new(root);

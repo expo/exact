@@ -255,6 +255,19 @@ impl Tiles {
         groups.position(|group| group.scrolls && group.node == node)
     }
 
+    /// The pictures that [`Self::whole`] wants for a frame of this size.
+    pub fn wanted(
+        &self,
+        size: Size,
+        at: [i32; 2],
+        clip: [i32; 4],
+        scrolled: impl Fn(u32) -> [i32; 2],
+    ) -> Vec<RasterKey> {
+        let placed = placed_in(&self.renderer.groups, base(at, clip), scrolled);
+        let screen = [size.width as f32, size.height as f32];
+        self.renderer.wanted_in(screen, &placed)
+    }
+
     /// Adds to a frame what drawing the page needs, and gives the draws, which are to be added in their
     /// order with [`Self::draw`]. Also the pictures that it wants. No tile changes.
     pub fn whole(

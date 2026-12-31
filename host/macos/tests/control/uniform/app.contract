@@ -38,6 +38,14 @@ component Drawn:
       row position="absolute" top=125 left=160 width=60 height=50 backgroundMaterial="thin":
         box width=30 height=50 background-color="#00ff00"
       box position="absolute" top=125 left=205 width=15 height=50 background-color="#0000ff"
+      image "symbol:sf/square.fill" position="absolute" top=180 left=160 width=30 height=30 alt="" color="#00ff00"
+      box position="absolute" top=185 left=165 width=30 height=20 background-color="#ff0000"
+      scroll position="absolute" top=180 left=185 width=30 height=50:
+        column height=80 background-color="#0000ff":
+          image "symbol:sf/square.fill" position="absolute" top=15 left=0 width=30 height=30 alt="" color="#00ff00"
+          box position="absolute" top=20 left=5 width=20 height=20 background-color="#ff0000"
+      box position="absolute" top=180 left=205 width=30 height=50 background-color="#0000ff":
+        image "symbol:sf/square.fill" width=30 height=30 alt="" color="#00ff00"
       button testId="open" command="show-modal" commandfor="more":
         text "Open"
       dialog id="more" aria-label="More" testId="more" width=200 height=100:
