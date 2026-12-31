@@ -297,6 +297,10 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             (plan.field_graphemes, "exact_field_graphemes"),
             (plan.editor_find, "exact_editor_find"),
             (plan.field_decorations, "exact_field_decorations"),
+            (
+                plan.visibility || plan.mac_dynamic(linked),
+                "exact_canvas_visibility",
+            ),
             (plan.inline_atoms, "exact_inline_atoms"),
             (plan.atom_press, "exact_atom_press"),
             (plan.uikit.orientationlock, "exact_orientationlock"),
@@ -341,6 +345,7 @@ pub(super) fn ios_dynamic_recipe(
     let mut flags = REMAP.to_vec();
     flags.extend(cfgs([
         (true, SELECTS),
+        (true, "exact_canvas_visibility"),
         (true, DYNAMIC),
         (host.phone, "exact_phone_saves"),
         (true, "exact_layout_pan"),
@@ -661,6 +666,7 @@ pub struct CoreArchivePlan {
     pub reader_lost: bool,
     pub reader_place: bool,
     pub reader_selection: bool,
+    pub mac_sidebar_list: bool,
     pub mac_sidebar_sections: bool,
     pub mac_sidebar_content: bool,
     pub mac_custom_sidebar: bool,
@@ -728,6 +734,7 @@ pub struct CoreArchivePlan {
     pub geometry_observers: bool,
     /// Swift entry points that need the full session even in the minimal scene catalogue.
     pub host_requires_std: bool,
+    pub visibility: bool,
     pub paint_order: bool,
     /// Enable `ibex-carrier` when `app.ibc` ships beside `app.contract` (LLP 1208, P9).
     pub ibex_carrier: bool,
@@ -963,6 +970,8 @@ impl CoreArchivePlan {
         self.pinch = exact_core_plan::pinches(plan);
         self.layout_pan = exact_core_plan::presentation::conditional_pan(plan);
         self.invokers = exact_core_plan::native_tables::uses_invokers(plan);
+        self.visibility =
+            mask & exact_core_plan::HIDDEN_TEXT != 0 && exact_core_link::canvas_visibility(plan);
         self.paint_order = mask & exact_core_plan::PAINT_ORDER != 0;
         Ok(links)
     }
@@ -1100,6 +1109,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
             mac && plan.mac_sidebar_sections,
             "exact_mac_sidebar_sections",
         ),
+        (mac && plan.mac_sidebar_list, "exact_mac_sidebar_list"),
         (mac && plan.mac_sidebar_content, "exact_sidebar_content"),
         (mac && plan.mac_custom_sidebar, "exact_custom_sidebar"),
         (mac && plan.mac_table, "exact_mac_table"),

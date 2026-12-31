@@ -397,6 +397,52 @@ fn an_action_held_outside_a_prop_is_refused_where_it_is_written() {
 }
 
 #[test]
+fn an_optional_module_argument_refuses_an_action_where_it_is_written() {
+    let app = crate::modules::bell_app_with_sound();
+    let refused = |value: &str| {
+        let source = format!(
+            r#"use ring from "@fixture/bell"
+component App:
+  state on = true
+  state tone: string? = none
+  action bump:
+    on = false
+  action notify:
+    ring(tag="door", apple.sound=({value}))
+  view:
+    button "Ring" press=notify
+"#
+        );
+        contract::compile_path(&app.write("app.contract", &source)).unwrap_err()
+    };
+    for value in [
+        "bump",
+        "on ? bump : none",
+        r#"on ? "chime" : bump"#,
+        "tone ?? bump",
+    ] {
+        let e = refused(value);
+        let column =
+            r#"    ring(tag="door", apple.sound=("#.len() + value.find("bump").unwrap() + 1;
+        assert_eq!(e.id, "type-action-held", "{value}: {e}");
+        assert_eq!(
+            (e.span.line, e.span.col),
+            (8, column as u32),
+            "{value}: {e}"
+        );
+        assert!(
+            e.message
+                .starts_with("`bump` is an action, which an optional value cannot hold: "),
+            "{e}"
+        );
+        assert!(e.message.contains("`press=open(item.id)`"), "{e}");
+    }
+    let e = refused(r#"on ? some("chime") : 1"#);
+    assert_eq!(e.id, "type-branches", "{e}");
+    assert!(e.message.contains("`option<string>` and `number`"), "{e}");
+}
+
+#[test]
 fn a_typed_states_initializer_is_refused_as_the_states() {
     let remedy = ": start it from a value of the declared type, or declare the type it holds";
     let shapes = "type Item = {\n  id: string,\n}\n";

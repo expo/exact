@@ -1,0 +1,157 @@
+//! Texts that the block solver breaks into lines, on pages that a resize lays out again.
+use super::*;
+use exact_layout_block::BlockFrame;
+
+fn lines(q: &Question) -> Option<Result<Box<dyn SolverFrame>, LayoutRefusal>> {
+    (q.solver == Solver::Block).then(|| {
+        let frame = BlockFrame::new(&q.kind)
+            .with_paragraph_clamping()
+            .with_block_alignment()
+            .with_font_services(Box::new(DeterministicShaper::default()));
+        Ok(Box::new(frame) as Box<dyn SolverFrame>)
+    })
+}
+
+/// A window so wide, or one as wide as its page.
+fn window(width: Option<i32>) -> ConstraintSpace {
+    ConstraintSpace {
+        available: [
+            width.map_or(Available::MaxContent, |w| Available::Definite(units(w))),
+            Available::MaxContent,
+        ],
+        percent_basis: [width.map(units), None],
+        ..viewport()
+    }
+}
+
+/// The boxes in the last of these windows: after the ones before it, where the resizes take the
+/// fast paths, and on a new page by the general solvers.
+fn resized(root: &Node, windows: &[ConstraintSpace]) -> [Vec<[f32; 4]>; 2] {
+    let lay = |registry, windows: &[ConstraintSpace]| {
+        let mut tree = SimpleTree::default();
+        let key = insert(&mut tree, None, root);
+        let solver = tree.style(key).display.child_solver();
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+        job.set_shaper(Some(Box::new(DeterministicShaper::default())));
+        for &window in windows {
+            job.begin_txn();
+            let slices = LayoutCheckpoints::default();
+            let roots = [(key, window, solver)];
+            let mut task = job.txn_revalidate_roots(&roots, &slices);
+            slices
+                .run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+                .unwrap();
+            drop(task);
+            while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+            job.settle();
+        }
+        let layout = job.accepted_fragment(key).unwrap();
+        boxes(&canonicalize_fragment_tree(job.arena(), layout))
+    };
+    [
+        lay(registry().with_resizing_configured_factory(lines), windows),
+        lay(
+            registry().with_configured_factory(lines),
+            &windows[windows.len() - 1..],
+        ),
+    ]
+}
+
+/// Two texts, each in every kind of box, in every kind of container. A text can hold a box that is
+/// not in its lines.
+#[test]
+fn a_resize_leaves_texts_where_a_new_page_has_them() {
+    use SizeKeyword::{FitContent, MaxContent, MinContent};
+    let keyword = LengthValue::Keyword;
+    let with = |display, change: fn(&mut BoxStyle)| {
+        let mut s = style(display);
+        change(&mut s);
+        s
+    };
+    let boxes = [
+        style(Display::Block),
+        with(Display::Block, |s| {
+            s.size[0] = LengthValue::Keyword(FitContent)
+        }),
+        style(Display::Flex),
+        with(Display::Flex, |s| s.align_items = AlignItems::Baseline),
+        with(Display::Flex, |s| s.flex_wrap = FlexWrap::Wrap),
+        with(Display::Flex, |s| s.flex_direction = FlexDirection::Column),
+        columns(Display::Grid, &[40., 40.]),
+        with(Display::Grid, |s| {
+            s.grid.columns = vec![GridTrackSize::Auto, GridTrackSize::Fr(1.)];
+            s.align_items = AlignItems::Baseline;
+        }),
+    ];
+    let texts: [&dyn Fn(&mut BoxStyle); 9] = [
+        &|_| {},
+        &|s| s.min_size[0] = keyword(MinContent),
+        &|s| s.max_size[0] = keyword(FitContent),
+        &|s| s.size[0] = keyword(MaxContent),
+        &|s| s.size[0] = LengthValue::Percent(0.5),
+        &|s| s.size[1] = px(50.),
+        &|s| s.padding = [px(3.); 4],
+        &|s| s.flex_grow = 1.,
+        &|s| s.aspect_ratio = Some(AspectRatio::new(2., 1.)),
+    ];
+    let absolute = with(Display::Block, |s| {
+        s.position = Position::Absolute;
+        s.size = [px(10.); 2];
+    });
+    for container in &boxes {
+        for around in [None, Some(&boxes[1]), Some(&boxes[5]), Some(&boxes[7])] {
+            for (at, text) in texts.iter().enumerate() {
+                for inside in 0..3 {
+                    let item = |change: &dyn Fn(&mut BoxStyle)| {
+                        let mut s = style(Display::Block);
+                        change(&mut s);
+                        s.position = Position::Relative;
+                        let inside = match inside {
+                            0 => vec![],
+                            1 => vec![node(style(Display::None), vec![])],
+                            _ => vec![node(absolute.clone(), vec![])],
+                        };
+                        let text = Node(s, Source::Lines, inside);
+                        match around {
+                            Some(s) => node(s.clone(), vec![text]),
+                            None => text,
+                        }
+                    };
+                    // The container is the page itself, which alone is laid out in an unlimited width.
+                    let page = node(container.clone(), vec![item(text), item(&|_| {})]);
+                    for width in [Some(60), Some(130), None] {
+                        let [kept, new] = resized(&page, &[window(Some(300)), window(width)]);
+                        let around = around.map(|s| s.display);
+                        let page = (container.display, around, at, inside, width);
+                        assert_eq!(kept, new, "{page:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Words of a column's own are an item. A child as high as the column is higher than its content
+/// beside them, and grows with the column. Chromium and Firefox do the same.
+#[test]
+fn a_child_as_high_as_a_column_with_words_of_its_own_is_stretched_with_it() {
+    let mut text = style(Display::Block);
+    text.size[1] = LengthValue::Percent(1.);
+    text.flex_shrink = 0.;
+    let mut column = style(Display::Flex);
+    column.size[0] = LengthValue::Percent(0.5);
+    column.flex_direction = FlexDirection::Column;
+    let text = Node(text, Source::Lines, vec![]);
+    let column = Node(column, Source::Lines, vec![text]);
+    let page = node(
+        style(Display::Block),
+        vec![node(style(Display::Flex), vec![column])],
+    );
+    let [kept, new] = resized(&page, &[window(Some(300)), window(Some(120))]);
+    let [column, own, text] = [2, 3, 4].map(|at| new[at]);
+    assert_eq!(
+        [own[3], text[1], text[3]],
+        [column[3] / 2., column[3] / 2., column[3]]
+    );
+    assert_eq!(kept, new);
+}

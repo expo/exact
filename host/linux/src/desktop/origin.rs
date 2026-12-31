@@ -943,8 +943,7 @@ impl Display {
                     if menu.anchor.is_some() {
                         self.menus.dismiss(0);
                     }
-                    self.menus.activate(menu);
-                    self.dirty = true;
+                    self.dirty |= self.menus.activate(menu);
                 }
             }
             #[cfg(feature = "commands")]

@@ -1,7 +1,9 @@
 use crate::code::{action_command, any_instruction, native_action_entries, Scan};
 use crate::sites::BindingKey;
 use alloc::{collections::BTreeSet, string::String, vec::Vec};
-use exact_plan::{BindingKind, Code, EventKind, MutationMode, Opcode, Plan, Stdlib, StrId};
+use exact_plan::{
+    BindingKind, Code, EventKind, MutationMode, NodesId, Opcode, Plan, Stdlib, StrId,
+};
 use exact_schema::{NodeType, PropId, StyleId};
 
 /// Inspect the command name and argument count, including compiled action bodies.
@@ -58,6 +60,61 @@ pub fn uses_canvas_capture(plan: &Plan) -> bool {
 /// Whether an action opens the picker of an input with `showPicker`.
 pub fn uses_show_picker(plan: &Plan) -> bool {
     calls_command(plan, "showPicker")
+}
+
+/// Whether each `showPicker` can name a file input, for a host that opens no other picker with it.
+/// `inactive` tells which elements the host never shows.
+///
+/// A computed id can resolve only at presentation. It admits a literal that names no other
+/// element, because the file input could have that id.
+#[cfg(not(exact_core_product))]
+pub fn file_picker_targets(plan: &Plan, inactive: impl Fn(&Plan, NodesId) -> bool) -> bool {
+    let files: BTreeSet<_> = crate::file_inputs(plan).map(|id| id.0).collect();
+    let (mut ids, mut others, mut computed) = (BTreeSet::new(), BTreeSet::new(), false);
+    for (i, node) in plan.nodes.iter().enumerate() {
+        let id = NodesId(i as u32);
+        let bindings = node.bindings.iter().map(|id| plan.binding(id));
+        let Some(binding) = bindings.filter(|b| b.is_prop(PropId::Id)).last() else {
+            continue;
+        };
+        if inactive(plan, id) {
+            continue;
+        }
+        match (files.contains(&id.0), binding.direct_text(plan)) {
+            (true, Some(name)) => _ = ids.insert(name),
+            (true, None) => computed = true,
+            (false, Some(name)) => _ = others.insert(name),
+            (false, None) => {}
+        }
+    }
+    if ids.is_empty() && !computed {
+        return false;
+    }
+    let mut supported = true;
+    plan.each_code(&mut |code| {
+        let mut joins = BTreeSet::new();
+        let mut literal = None;
+        for ins in exact_plan::bytecode::instructions(&plan.code_at(code)) {
+            let ins = ins.expect("validated instruction");
+            if matches!(
+                ins.op,
+                Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone
+            ) {
+                joins.insert(ins.args[0] as usize);
+            }
+            if ins.op == Opcode::Command
+                && !joins.contains(&ins.pc)
+                && plan.str(StrId(ins.args[0] as u32)) == "showPicker"
+                && literal.is_some_and(|name: &str| {
+                    !ids.contains(name) && (!computed || others.contains(name))
+                })
+            {
+                supported = false;
+            }
+            literal = (ins.op == Opcode::Str).then(|| plan.str(StrId(ins.args[0] as u32)));
+        }
+    });
+    supported
 }
 
 /// Whether an action skips the transitions of its update with `motion(transition="none")`.

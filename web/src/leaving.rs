@@ -158,8 +158,11 @@ function patch(...args){/*join*/holdGone(()=>patchHeld(...args));}function patch
 /// Only a patcher that compares a row with the last one it wrote has these identities.
 const FORGET: &str = "catch(error){for(let [node,parent]of gone){node._row=null;/*restore*/for(;parent;parent=parent.parentNode)parent._rows=parent._row=null;}/*rows*/throw error;}";
 
-/// Whether an element is in one that leaves.
-const STEPS: &str = ",isLeaving=n=>[...gone?.keys()??[]].some(node=>node.contains?.(n))";
+/// Whether an element or one around it leaves. The browser's getter finds the parent of a form,
+/// because a field named `parentNode` hides the form's own.
+const STEPS: &str =
+    ",isLeaving=n=>{if(!gone?.size)return;const up=Node.prototype.__lookupGetter__('parentNode');\
+for(;n;n=up.call(n))if(gone.has(n))return true;}";
 
 /// A windowed list patches its slots inside the patch of the page, and drops none before its end.
 /// The list shows its last rows again in the next frame, when the state of the turn is undone too.

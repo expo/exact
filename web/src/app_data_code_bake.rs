@@ -5,10 +5,10 @@ use super::{code, fold, resource_steps, rust_plan::known_at_entry};
 use crate::{active, diagnostic, plan as web_plan, provenance};
 use exact_data_seam::{request::Answer, DataError, DataSource, Store, Target};
 use exact_diag::Diagnostic;
-use exact_library_build::{build_host_library, Host, Language};
+use exact_library_build::{build_host_libraries, Host, Language};
 use exact_library_session::{
     bake::{check_clock_reads, BakeError, Evaluator},
-    load_dynamic_entry,
+    load_dynamic_entry_named,
 };
 use exact_plan::{builder::PlanBuilder, Opcode, Plan, RenderPolicy, Value};
 use std::{
@@ -180,13 +180,13 @@ enum EvalOutcome {
 fn evaluate_and_fold(
     compiled: &Plan,
     app: &Path,
-    lang: Language,
+    langs: &[Language],
     reads: &[exact_plan::bytecode::Instruction],
     mut selected: Vec<bool>,
     strip_app_sources: bool,
     resolve: &mut crate::ResolveInput,
 ) -> EvalOutcome {
-    let plans = if lang == Language::Rust {
+    let plans = if langs.iter().any(|l| l.needs_plans()) {
         match contract::app_code_plans(app, Some(compiled), None) {
             Ok(plans) => {
                 for file in &plans.contract_files {
@@ -200,21 +200,24 @@ fn evaluate_and_fold(
         None
     };
     let root = code::exact_root();
-    let built = match build_host_library(app, &root, plans.as_ref()) {
+    let built_all = match build_host_libraries(app, &root, plans.as_ref()) {
         Ok(built) => built,
         Err(why) => return EvalOutcome::Error(why, None),
     };
-    for file in &built.files {
-        let _ = resolve(file);
+    let mut entries = Vec::with_capacity(built_all.len());
+    for built in &built_all {
+        for file in &built.files {
+            let _ = resolve(file);
+        }
+        if let Err(err) = check_clock_reads(built.language.id(), app, &built.files) {
+            return EvalOutcome::Impure(err);
+        }
+        match load_dynamic_entry_named(&built.library, built.language.entry_symbol()) {
+            Ok(entry) => entries.push(entry),
+            Err(why) => return EvalOutcome::Error(why, None),
+        }
     }
-    if let Err(err) = check_clock_reads(built.language.id(), app, &built.files) {
-        return EvalOutcome::Impure(err);
-    }
-    let entry = match load_dynamic_entry(&built.library) {
-        Ok(entry) => entry,
-        Err(why) => return EvalOutcome::Error(why, None),
-    };
-    let evaluator = match Evaluator::new(entry, compiled) {
+    let evaluator = match Evaluator::new_all(&entries, compiled) {
         Ok(eval) => eval,
         Err(err) => return EvalOutcome::Error(err.to_string(), err.source().map(str::to_owned)),
     };
@@ -300,7 +303,7 @@ pub(super) fn specialize_build_time(
     map: &contract::SourceMap,
     app: &Path,
     manifest: &serde_json::Value,
-    lang: Language,
+    langs: &[Language],
     rust_sources: &[String],
     ts_sources: &[String],
     ts_uses_direct: bool,
@@ -308,7 +311,8 @@ pub(super) fn specialize_build_time(
     grants: &code::FetchGrants,
     resolve: &mut crate::ResolveInput,
 ) -> Result<(), Box<Diagnostic>> {
-    let file = lang.file_name();
+    let file = langs.first().map_or("app.rs", |l| l.file_name());
+    let has_kotlin = langs.contains(&Language::Kotlin);
     let refuse = |source: Option<&str>, message: String, fix: &str| {
         let mut d = diagnostic::refusal(diagnostic::STATIC, message, fix);
         if let Some(src) = source {
@@ -440,14 +444,14 @@ pub(super) fn specialize_build_time(
         && !has_direct
         && grants.rules.is_empty()
         && compiled.mutations.is_empty()
-        && lang != Language::Kotlin
+        && !has_kotlin
         && all_rust_fixable
         && fixable.iter().any(|&f| f);
 
     if !strict && !closed_pure {
         return Ok(());
     }
-    if strict && lang == Language::Kotlin {
+    if strict && has_kotlin {
         return Err(refuse(
             None,
             "Build-time rendering cannot run app.kt natively on the build host yet; render the route on the client or use app.rs or app.c.".into(),
@@ -455,7 +459,7 @@ pub(super) fn specialize_build_time(
         ));
     }
 
-    match evaluate_and_fold(compiled, app, lang, &reads, fixable, false, resolve) {
+    match evaluate_and_fold(compiled, app, langs, &reads, fixable, false, resolve) {
         EvalOutcome::Folded(folded) => {
             *compiled = folded;
             Ok(())
@@ -495,13 +499,14 @@ pub fn fold_app_code(app: &Path, plan: &Plan) -> Result<Option<Plan>, String> {
     if app.join("app.ts").is_file() || app.join("app.ibc").is_file() {
         return Ok(None);
     }
-    let Some((lang, _)) = exact_library_build::detect_for(app, Host::Hostless)
-        .ok()
-        .flatten()
-    else {
+    let Ok(found) = exact_library_build::detect_all_for(app, Host::Hostless) else {
         return Ok(None);
     };
-    if lang == Language::Swift && !cfg!(target_os = "macos") {
+    if found.is_empty() {
+        return Ok(None);
+    }
+    let langs: Vec<Language> = found.into_iter().map(|(l, _)| l).collect();
+    if langs.contains(&Language::Swift) && !cfg!(target_os = "macos") {
         return Ok(None);
     }
     let names = super::source_names(plan);
@@ -519,7 +524,10 @@ pub fn fold_app_code(app: &Path, plan: &Plan) -> Result<Option<Plan>, String> {
             return Ok(None);
         }
     }
-    let offered = exact_library_build::check_sources(app, lang, &names)?;
+    let offered: Vec<String> = exact_library_build::check_all_sources(app, &names)?
+        .into_iter()
+        .flat_map(|(_, srcs)| srcs)
+        .collect();
     if !names.iter().all(|name| offered.iter().any(|s| s == name)) {
         return Ok(None);
     }
@@ -535,7 +543,7 @@ pub fn fold_app_code(app: &Path, plan: &Plan) -> Result<Option<Plan>, String> {
         return Ok(None);
     }
     let mut noop = |p: &Path| Ok(p.to_path_buf());
-    match evaluate_and_fold(plan, app, lang, &reads, fixable, true, &mut noop) {
+    match evaluate_and_fold(plan, app, &langs, &reads, fixable, true, &mut noop) {
         EvalOutcome::Folded(folded) => Ok(Some(folded)),
         EvalOutcome::Impure(_) => Ok(None),
         EvalOutcome::Error(why, _) => Err(why),
