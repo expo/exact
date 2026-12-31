@@ -450,10 +450,7 @@ component App
         };
         let par = build(4);
         let seq = build(1);
-        assert_eq!(
-            par.files, seq.files,
-            "parallel and sequential files must be byte-identical"
-        );
+        assert_eq!(par.files, seq.files, "development: {development}");
         assert_eq!(par.statuses, seq.statuses);
         assert_eq!(par.closure, seq.closure);
         assert_eq!(par.static_route_reasons, seq.static_route_reasons);
