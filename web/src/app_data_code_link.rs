@@ -146,6 +146,8 @@ pub(crate) fn build_direct_module(
                     u8::from(layout.has_null_mask),
                 )
             }
+            exact_js_api::direct::DirectReturn::Unit => "'U'".into(),
+            exact_js_api::direct::DirectReturn::String => "'S'".into(),
         };
         if multi {
             writeln!(

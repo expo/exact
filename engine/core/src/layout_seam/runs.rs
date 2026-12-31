@@ -212,7 +212,8 @@ pub(super) fn with_room([before, after]: [f32; 2], mut text: &str) -> String {
 impl crate::CoreSession {
     /// Where the elements that `paints` picks stand on the lines of a paragraph, an outer element
     /// before the ones in it. The list is empty without such an element, or where the host breaks
-    /// the lines.
+    /// the lines. A host that calls this has to build its driver with `with_run_fragments`: without
+    /// it a debug build stops here, and others get `InvalidPhase`.
     pub fn run_fragments(
         &self,
         paragraph: SlotId,
@@ -232,7 +233,7 @@ impl crate::CoreSession {
         let picks = paints;
         layout.find_runs(paragraph, picks, &mut Some(0), &mut runs)?;
         #[cfg_attr(not(exact_run_room), allow(unused_mut))]
-        let mut placed = driver.run_fragments(paragraph, &runs).unwrap_or_default();
+        let mut placed = driver.run_fragments(paragraph, &runs)?;
         #[cfg(exact_run_room)]
         placed.retain(|(id, _)| paints(*id) && layout.is_text(*id));
         Ok(placed)

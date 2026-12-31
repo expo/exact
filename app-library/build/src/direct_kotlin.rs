@@ -2,9 +2,10 @@
 //! (LLP 1279 D1, D4, D6).
 
 use crate::direct::{
-    is_reserved_direct_fn_name, return_record_of, sig_err, AppDirectSurface, ContractShapes,
-    ExportDecl,
+    find_method_params, is_reserved_direct_fn_name, return_record_of, sig_err, AppDirectSurface,
+    ContractShapes, ExportDecl,
 };
+use crate::ir::{StreamMode, StreamSourceIr};
 use exact_js_api::direct::{DirectFunction, DirectParam, DirectReturn, MAX_DIRECT_PARAMS};
 
 const HELP: &str = "app.kt names its sources in a line `val exactApp = exactExport(::Notes, \"notes\", \"addNote\")` (or `val exactApp = exactExport(direct = listOf(\"total\"))` for direct functions).";
@@ -236,6 +237,53 @@ pub(crate) fn inspect_kotlin_direct(
     })
 }
 
+/// Scans `app.kt` (and sibling `.kt` sources) for exported source methods whose last parameter
+/// is a `Stream<T>` (latest-value) or `EveryStream<T>` (every-value) sender.
+pub(crate) fn detect_kotlin_stream_sources(sources_text: &str, export: &mut ExportDecl) {
+    if export.sources.is_empty() {
+        return;
+    }
+    let clean = strip_kotlin_comments_and_strings(sources_text);
+    for source_name in &export.sources {
+        let Some(params_raw) = find_method_params(&clean, "fun", source_name) else {
+            continue;
+        };
+        let params = split_top_level(&params_raw, ',');
+        let Some(last) = params.last() else {
+            continue;
+        };
+        let Some((_, ty_part)) = last.split_once(':') else {
+            continue;
+        };
+        let ty_no_default = ty_part.split('=').next().unwrap_or(ty_part).trim();
+        let compact: String = ty_no_default
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        if let Some(inner) = strip_generic(&compact, &["exact.app.Stream<", "Stream<"]) {
+            let is_bytes = matches!(inner.as_str(), "Bytes" | "exact.app.Bytes");
+            export.stream_sources.insert(
+                source_name.clone(),
+                StreamSourceIr {
+                    mode: StreamMode::Latest,
+                    is_bytes,
+                },
+            );
+        } else if let Some(inner) =
+            strip_generic(&compact, &["exact.app.EveryStream<", "EveryStream<"])
+        {
+            let is_bytes = matches!(inner.as_str(), "Bytes" | "exact.app.Bytes");
+            export.stream_sources.insert(
+                source_name.clone(),
+                StreamSourceIr {
+                    mode: StreamMode::Every,
+                    is_bytes,
+                },
+            );
+        }
+    }
+}
+
 struct KotlinFnSig {
     params_raw: String,
     is_suspend: bool,
@@ -289,10 +337,16 @@ fn parse_kotlin_return(
     shapes: &ContractShapes,
 ) -> Result<DirectReturn, String> {
     let compact: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
-    if compact == "Double" {
+    if compact.is_empty() || matches!(compact.as_str(), "Unit" | "kotlin.Unit") {
+        return Ok(DirectReturn::Unit);
+    }
+    if matches!(compact.as_str(), "String" | "kotlin.String") {
+        return Ok(DirectReturn::String);
+    }
+    if matches!(compact.as_str(), "Double" | "kotlin.Double") {
         return Ok(DirectReturn::Number);
     }
-    if compact == "Boolean" {
+    if matches!(compact.as_str(), "Boolean" | "kotlin.Boolean") {
         return Ok(DirectReturn::Bool);
     }
     if let Some(rec) = strip_generic(&compact, &["exact.app.Table<", "Table<"]) {
@@ -408,7 +462,7 @@ fn find_kotlin_fn_signature(clean: &str, fn_name: &str) -> Option<KotlinFnSig> {
                 brace_depth = brace_depth.saturating_sub(1);
                 i += 1;
             }
-            _ if brace_depth == 0 && clean[i..].starts_with("fun") => {
+            _ if brace_depth == 0 && bytes[i..].starts_with(b"fun") => {
                 let before_ok =
                     i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
                 let after = i + 3;
@@ -427,7 +481,7 @@ fn find_kotlin_fn_signature(clean: &str, fn_name: &str) -> Option<KotlinFnSig> {
                     if backtick {
                         j += 1;
                     }
-                    if clean[j..].starts_with(fn_name) {
+                    if bytes[j..].starts_with(fn_name.as_bytes()) {
                         let name_end = j + fn_name.len();
                         let end_ok = if backtick {
                             name_end < bytes.len() && bytes[name_end] == b'`'

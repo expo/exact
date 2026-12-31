@@ -332,6 +332,7 @@ impl SwiftHooks {
             super::super::app_code::ACCOUNT_HTTP_HEADER,
         );
         sources.swift(library_http, "native-views/LibraryHttp");
+        sources.swift(library_http && !self.account_view, "transport/RequestProof");
         sources.swift(library_transfers, "native-views/LibraryHttpTransfers");
         header.when(library_sockets, super::super::LIBRARY_SOCKETS_HEADER);
         sources.swift(library_sockets, "native-views/LibrarySockets");

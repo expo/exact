@@ -154,6 +154,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         shared_answers: plan.shares_answers(),
         send_keys: plan.has_send_keys(),
         skipped_lists: plan.has_skipped_lists(),
+        code_shapes: plan.shares_code_shapes(),
         shared_derives: exact_core_eval::shares(plan),
         run_room: exact_core_plan::pads_runs(plan),
         font_leading: exact_core_plan::font_leading(plan),

@@ -608,17 +608,46 @@ pub fn supports_multiple_scenes(plan: &Plan) -> bool {
 }
 
 pub fn render_info_plist(opts: &PlistOptions) -> String {
+    let mut extra = opts.info_keys.clone();
+    let query_schemes = keys::merge_string_array_key(
+        &mut extra,
+        "LSApplicationQueriesSchemes",
+        &opts.query_schemes,
+    );
+    let app_fonts = keys::merge_string_array_key(&mut extra, "UIAppFonts", &opts.app_fonts);
+    let background_modes =
+        keys::merge_string_array_key(&mut extra, "UIBackgroundModes", &opts.background_modes);
+    let background_task_identifiers = keys::merge_string_array_key(
+        &mut extra,
+        "BGTaskSchedulerPermittedIdentifiers",
+        &opts.background_task_identifiers,
+    );
+
     let mut w = XmlPlist(String::new());
-    w.str_line("CFBundleIdentifier", &opts.bundle_id);
-    w.str_line("CFBundleExecutable", &opts.executable_name);
-    w.str_entry("CFBundleName", &opts.bundle_name);
-    if let Some(d) = &opts.display_name {
-        w.str_entry("CFBundleDisplayName", d);
+    if !extra.contains_key("CFBundleIdentifier") {
+        w.str_line("CFBundleIdentifier", &opts.bundle_id);
     }
-    w.str_line("CFBundlePackageType", "APPL");
-    w.str_entry("CFBundleVersion", &opts.build_version);
-    w.str_line("CFBundleShortVersionString", &opts.short_version);
-    if !opts.alternative_names.is_empty() {
+    if !extra.contains_key("CFBundleExecutable") {
+        w.str_line("CFBundleExecutable", &opts.executable_name);
+    }
+    if !extra.contains_key("CFBundleName") {
+        w.str_entry("CFBundleName", &opts.bundle_name);
+    }
+    if let Some(d) = &opts.display_name {
+        if !extra.contains_key("CFBundleDisplayName") {
+            w.str_entry("CFBundleDisplayName", d);
+        }
+    }
+    if !extra.contains_key("CFBundlePackageType") {
+        w.str_line("CFBundlePackageType", "APPL");
+    }
+    if !extra.contains_key("CFBundleVersion") {
+        w.str_entry("CFBundleVersion", &opts.build_version);
+    }
+    if !extra.contains_key("CFBundleShortVersionString") {
+        w.str_line("CFBundleShortVersionString", &opts.short_version);
+    }
+    if !opts.alternative_names.is_empty() && !extra.contains_key("INAlternativeAppNames") {
         w.0.push_str("<key>INAlternativeAppNames</key><array>");
         for entry in &opts.alternative_names {
             w.0.push_str("<dict>");
@@ -630,22 +659,33 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
         }
         w.0.push_str("</array>\n");
     }
-    w.str_entry("MinimumOSVersion", &opts.minimum_os);
-    w.0.push_str("<key>UIDeviceFamily</key><array>");
-    for fam in &opts.device_family {
-        let _ = write!(w.0, "<integer>{fam}</integer>");
+    if !extra.contains_key("MinimumOSVersion") {
+        w.str_entry("MinimumOSVersion", &opts.minimum_os);
     }
-    w.0.push_str("</array>\n<key>UILaunchScreen</key>");
-    if opts.launch_colour {
-        w.0.push_str("<dict>");
-        w.str_entry("UIColorName", crate::icons::LAUNCH_COLOUR);
-        w.0.push_str("</dict>");
-    } else {
-        w.0.push_str("<dict/>");
+    if !extra.contains_key("UIDeviceFamily") {
+        w.0.push_str("<key>UIDeviceFamily</key><array>");
+        for fam in &opts.device_family {
+            let _ = write!(w.0, "<integer>{fam}</integer>");
+        }
+        w.0.push_str("</array>\n");
+    }
+    if !extra.contains_key("UILaunchScreen") {
+        w.0.push_str("<key>UILaunchScreen</key>");
+        if opts.launch_colour {
+            w.0.push_str("<dict>");
+            w.str_entry("UIColorName", crate::icons::LAUNCH_COLOUR);
+            w.0.push_str("</dict>");
+        } else {
+            w.0.push_str("<dict/>");
+        }
     }
     if opts.status_bar_hidden {
-        w.bool_entry("UIStatusBarHidden", true);
-        w.bool_entry("UIViewControllerBasedStatusBarAppearance", false);
+        if !extra.contains_key("UIStatusBarHidden") {
+            w.bool_entry("UIStatusBarHidden", true);
+        }
+        if !extra.contains_key("UIViewControllerBasedStatusBarAppearance") {
+            w.bool_entry("UIViewControllerBasedStatusBarAppearance", false);
+        }
     }
     w.nl();
     w.str_array("ExactAuthenticationSchemes", &opts.authentication_schemes);
@@ -655,7 +695,7 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
     if opts.accent_follows_dial {
         w.bool_entry("ExactAccentFollowsDial", true);
     }
-    if !opts.url_schemes.is_empty() {
+    if !opts.url_schemes.is_empty() && !extra.contains_key("CFBundleURLTypes") {
         w.0.push_str(
             "<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array>",
         );
@@ -677,21 +717,29 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
     }
     let multiple_scenes = opts.multiple_scenes;
     let scene_delegate = format!("{}.SceneDelegate", opts.module_name);
-    let _ = write!(
-        w.0,
-        "<key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><{multiple_scenes}/>\n\
-         <key>UISceneConfigurations</key><dict><key>UIWindowSceneSessionRoleApplication</key><array><dict>\n\
-         <key>UISceneConfigurationName</key><string>Exact</string><key>UISceneClassName</key><string>UIWindowScene</string>\n\
-         <key>UISceneDelegateClassName</key><string>{}</string></dict></array></dict></dict>\n",
-        xml_escape(&scene_delegate)
-    );
+    if !extra.contains_key("UIApplicationSceneManifest") {
+        let _ = write!(
+            w.0,
+            "<key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><{multiple_scenes}/>\n\
+             <key>UISceneConfigurations</key><dict><key>UIWindowSceneSessionRoleApplication</key><array><dict>\n\
+             <key>UISceneConfigurationName</key><string>Exact</string><key>UISceneClassName</key><string>UIWindowScene</string>\n\
+             <key>UISceneDelegateClassName</key><string>{}</string></dict></array></dict></dict>\n",
+            xml_escape(&scene_delegate)
+        );
+    }
     if let Some(sdk) = &opts.sdk {
-        w.bool_entry("LSRequiresIPhoneOS", true);
-        w.nl();
-        match sdk.platform_name.as_str() {
-            "iphoneos" => w.str_array("CFBundleSupportedPlatforms", &["iPhoneOS"]),
-            "iphonesimulator" => w.str_array("CFBundleSupportedPlatforms", &["iPhoneSimulator"]),
-            _ => {}
+        if !extra.contains_key("LSRequiresIPhoneOS") {
+            w.bool_entry("LSRequiresIPhoneOS", true);
+            w.nl();
+        }
+        if !extra.contains_key("CFBundleSupportedPlatforms") {
+            match sdk.platform_name.as_str() {
+                "iphoneos" => w.str_array("CFBundleSupportedPlatforms", &["iPhoneOS"]),
+                "iphonesimulator" => {
+                    w.str_array("CFBundleSupportedPlatforms", &["iPhoneSimulator"])
+                }
+                _ => {}
+            }
         }
         for (k, v) in [
             ("DTSDKName", &sdk.name),
@@ -701,82 +749,104 @@ pub fn render_info_plist(opts: &PlistOptions) -> String {
             ("DTXcode", &sdk.xcode),
             ("DTXcodeBuild", &sdk.xcode_build),
         ] {
-            w.str_entry(k, v);
+            if !extra.contains_key(k) {
+                w.str_entry(k, v);
+            }
         }
         w.nl();
     }
-    w.str_array("UISupportedInterfaceOrientations", &opts.orientations);
+    if !extra.contains_key("UISupportedInterfaceOrientations") {
+        w.str_array("UISupportedInterfaceOrientations", &opts.orientations);
+    }
     if opts.device_family.contains(&2)
         && (1..ALL_ORIENTATIONS.len()).contains(&opts.orientations.len())
+        && !extra.contains_key("UISupportedInterfaceOrientations~ipad")
     {
         w.str_array("UISupportedInterfaceOrientations~ipad", &ALL_ORIENTATIONS);
     }
     if let Some(style) = &opts.user_interface_style {
-        w.str_line("UIUserInterfaceStyle", style);
+        if !extra.contains_key("UIUserInterfaceStyle") {
+            w.str_line("UIUserInterfaceStyle", style);
+        }
     }
     if let Some(category) = &opts.category {
-        w.str_line("LSApplicationCategoryType", category);
+        if !extra.contains_key("LSApplicationCategoryType") {
+            w.str_line("LSApplicationCategoryType", category);
+        }
     }
-    w.str_array("LSApplicationQueriesSchemes", &opts.query_schemes);
-    w.str_array("UIAppFonts", &opts.app_fonts);
-    if opts.live_activities {
+    w.str_array("LSApplicationQueriesSchemes", &query_schemes);
+    w.str_array("UIAppFonts", &app_fonts);
+    if opts.live_activities && !extra.contains_key("NSSupportsLiveActivities") {
         w.bool_entry("NSSupportsLiveActivities", true);
     }
     for flag in &opts.flags {
-        w.bool_entry(flag, true);
+        if !extra.contains_key(*flag) {
+            w.bool_entry(flag, true);
+        }
     }
-    w.str_array("UIBackgroundModes", &opts.background_modes);
+    w.str_array("UIBackgroundModes", &background_modes);
     w.str_array(
         "BGTaskSchedulerPermittedIdentifiers",
-        &opts.background_task_identifiers,
+        &background_task_identifiers,
     );
     w.str_array("ExactAlternateIcons", &opts.alternate_icons);
-    if let Some(name) = &opts.asset_icon {
-        let mut icons = XmlPlist("<dict><key>CFBundlePrimaryIcon</key><dict>".into());
-        icons.str_entry("CFBundleIconName", name);
-        icons.0.push_str("</dict>");
-        if !opts.alternate_icons.is_empty() {
-            icons.0.push_str("<key>CFBundleAlternateIcons</key><dict>");
-            for alternate in &opts.alternate_icons {
-                let _ = write!(icons.0, "<key>{}</key><dict>", xml_escape(alternate));
-                icons.str_entry("CFBundleIconName", alternate);
+    if !extra.contains_key("CFBundleIcons") {
+        if let Some(name) = &opts.asset_icon {
+            let mut icons = XmlPlist("<dict><key>CFBundlePrimaryIcon</key><dict>".into());
+            icons.str_entry("CFBundleIconName", name);
+            icons.0.push_str("</dict>");
+            if !opts.alternate_icons.is_empty() {
+                icons.0.push_str("<key>CFBundleAlternateIcons</key><dict>");
+                for alternate in &opts.alternate_icons {
+                    let _ = write!(icons.0, "<key>{}</key><dict>", xml_escape(alternate));
+                    icons.str_entry("CFBundleIconName", alternate);
+                    icons.0.push_str("</dict>");
+                }
                 icons.0.push_str("</dict>");
             }
-            icons.0.push_str("</dict>");
+            let _ = writeln!(w.0, "<key>CFBundleIcons</key>{}</dict>", icons.0);
+            if !opts.alternate_icons.is_empty()
+                && opts.device_family.contains(&2)
+                && !extra.contains_key("CFBundleIcons~ipad")
+            {
+                let _ = writeln!(w.0, "<key>CFBundleIcons~ipad</key>{}</dict>", icons.0);
+            }
+        } else if !opts.icon_files.is_empty() {
+            w.0.push_str("<key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array>");
+            w.strings(&opts.icon_files);
+            w.0.push_str("</array></dict></dict>\n");
         }
-        let _ = writeln!(w.0, "<key>CFBundleIcons</key>{}</dict>", icons.0);
-        if !opts.alternate_icons.is_empty() && opts.device_family.contains(&2) {
-            let _ = writeln!(w.0, "<key>CFBundleIcons~ipad</key>{}</dict>", icons.0);
-        }
-    } else if !opts.icon_files.is_empty() {
-        w.0.push_str("<key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array>");
-        w.strings(&opts.icon_files);
-        w.0.push_str("</array></dict></dict>\n");
     }
-    write_transport_security(
-        &mut w.0,
-        opts.allows_local_networking,
-        opts.allows_arbitrary_loads,
-        opts.allows_arbitrary_loads_in_web_content,
-    );
+    if !extra.contains_key("NSAppTransportSecurity") {
+        write_transport_security(
+            &mut w.0,
+            opts.allows_local_networking,
+            opts.allows_arbitrary_loads,
+            opts.allows_arbitrary_loads_in_web_content,
+        );
+    }
     let local_network = "NSLocalNetworkUsageDescription";
-    // A module's own purpose replaces the one for the app's requests.
-    if let Some(desc) = (opts.local_network_usage.as_ref())
-        .filter(|_| !opts.usage_descriptions.contains_key(local_network))
-    {
+    // A module's own purpose replaces the one for the app's requests; `code.swift.infoPlist` wins last.
+    if let Some(desc) = (opts.local_network_usage.as_ref()).filter(|_| {
+        !opts.usage_descriptions.contains_key(local_network) && !extra.contains_key(local_network)
+    }) {
         w.str_entry(local_network, desc);
     }
     for (k, v) in &opts.usage_descriptions {
-        w.str_entry(k, v);
+        if !extra.contains_key(k) {
+            w.str_entry(k, v);
+        }
     }
-    if opts.high_refresh {
+    if opts.high_refresh && !extra.contains_key("CADisableMinimumFrameDurationOnPhone") {
         w.bool_entry("CADisableMinimumFrameDurationOnPhone", true);
     }
-    if opts.game_mode {
+    if opts.game_mode && !extra.contains_key("LSSupportsGameMode") {
         w.bool_entry("LSSupportsGameMode", true);
     }
-    write_info_keys(&mut w.0, &language_keys(&opts.languages));
-    write_info_keys(&mut w.0, &opts.info_keys);
+    let mut lang_keys = language_keys(&opts.languages);
+    lang_keys.retain(|k, _| !extra.contains_key(k));
+    write_info_keys(&mut w.0, &lang_keys);
+    write_info_keys(&mut w.0, &extra);
     format!("{PLIST_HEADER}<dict>\n{}</dict></plist>\n", w.0)
 }
 
@@ -857,7 +927,7 @@ impl Entitlements {
         let prefix = if device { APP_PREFIX } else { "" };
         let application_identifier = format!("{prefix}{identifier}");
         let ios = &manifest.json["host"]["ios"];
-        Self {
+        let mut ents = Self {
             keychain_access_groups: keychain_groups(
                 manifest,
                 &application_identifier,
@@ -869,31 +939,29 @@ impl Entitlements {
             get_task_allow: device && development,
             apple_sign_in: Vec::new(),
             mail_client: ios["mailClient"] == true,
-            devices: {
-                let mut devices: BTreeMap<String, Value> = [
-                    (
-                        "extendedVirtualAddressing",
-                        "com.apple.developer.kernel.extended-virtual-addressing",
-                    ),
-                    (
-                        "increasedMemoryLimit",
-                        "com.apple.developer.kernel.increased-memory-limit",
-                    ),
-                ]
-                .into_iter()
-                .filter(|(field, _)| device && ios[*field] == true)
-                .map(|(_, key)| (key.to_owned(), Value::Bool(true)))
-                .collect();
-                if let Ok(extra) = swift_code_dict(&manifest.json, "ios", "entitlements") {
-                    devices.extend(extra);
-                }
-                devices
-            },
+            devices: [
+                (
+                    "extendedVirtualAddressing",
+                    "com.apple.developer.kernel.extended-virtual-addressing",
+                ),
+                (
+                    "increasedMemoryLimit",
+                    "com.apple.developer.kernel.increased-memory-limit",
+                ),
+            ]
+            .into_iter()
+            .filter(|(field, _)| device && ios[*field] == true)
+            .map(|(_, key)| (key.to_owned(), Value::Bool(true)))
+            .collect(),
             aps_environment: None,
             associated_domains: strings(&ios["associatedDomains"])
                 .map(str::to_owned)
                 .collect(),
+        };
+        if let Ok(extra) = swift_code_dict(&manifest.json, "ios", "entitlements") {
+            ents.merge_extra(extra);
         }
+        ents
     }
 
     /// The share extension uses the app group for text delivery.
@@ -957,10 +1025,14 @@ impl Entitlements {
 
     /// The watch app keeps its state in its own container.
     pub fn watch_app(&self, manifest: &contract::Manifest) -> Self {
-        Self {
+        let mut watch = Self {
             keychain_access_groups: Vec::new(),
             ..self.extension(manifest, manifest.watch_bundle_id_suffix(), Vec::new())
+        };
+        if let Ok(extra) = swift_code_dict(&manifest.json, "watchos", "entitlements") {
+            watch.merge_extra(extra);
         }
+        watch
     }
 
     /// The widgets in the watch app, which saves no values for them.

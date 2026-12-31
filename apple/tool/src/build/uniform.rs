@@ -31,6 +31,7 @@ const SCENE: &[&str] = &[
     "keyboard_context",
     "list_rotors",
     "list_transitions",
+    "mac_combobox",
     "mac_meter",
     "mac_table",
     "mac_type_select",

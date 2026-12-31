@@ -643,6 +643,7 @@ fn main() {
         "box_edges",
         "scroll_clip",
         "hover_look",
+        "mac_combobox",
         "focus_look",
         "scroll_zoom",
         "text_size_limit",
@@ -737,6 +738,9 @@ fn main() {
     }
     if !optional::named("inset_clip") {
         omit(&mut table, &["tables"], "inset_clip");
+    }
+    if !optional::named("mac_combobox") {
+        omit(&mut table, &["tables"], "mac_combobox");
     }
     if !optional::named("focus_look") {
         omit(&mut table, &["tables"], "focus_look");
