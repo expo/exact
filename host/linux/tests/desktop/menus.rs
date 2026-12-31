@@ -556,3 +556,124 @@ fn seeded_a_press_that_renames_its_button_still_opens_and_closes_its_menu() {
     // The action replaces the button, so nothing opens for the new one.
     assert!(!press("swap").0);
 }
+
+/// A date picker beside its field, as in the guide.
+const PANEL: &str = r#"component App:
+  state day = "none"
+  action pick(name: string):
+    day = name
+  view:
+    column width=400 height=300 align-items="flex-start":
+      row anchor-name="--start" width=300 height=40:
+        text `Day ${day}` testId="day"
+        button "Choose" popovertarget="calendar" testId="open"
+      button "Close" popovertarget="calendar" popovertargetaction="hide" testId="outer"
+      column id="calendar" popover="auto" position-anchor="--start" width=200 height=120:
+        input aria-label="Filter" testId="filter"
+        button "Monday" press=pick("Monday") testId="monday"
+"#;
+
+#[test]
+fn a_panel_opens_at_its_box_and_closes_by_its_kind() {
+    for (kind, stays) in [("auto", false), ("manual", true)] {
+        let mut host = menu_host(
+            &PANEL.replace("\"auto\"", &format!("\"{kind}\"")),
+            (400, 300),
+        );
+        let [open, outer, monday] = ["open", "outer", "monday"].map(|id| host.find(id).unwrap());
+        let shown = |host: &mut Host| {
+            host.frame().unwrap();
+            host.stage().controls.iter().any(|c| c.node == monday)
+        };
+        let press = |host: &mut Host, node| {
+            host.press(node).unwrap();
+            shown(host)
+        };
+        assert!(
+            !press(&mut host, outer),
+            "{kind}: a closed panel stays closed"
+        );
+        assert!(press(&mut host, open));
+        assert!(press(&mut host, monday), "{kind}: a choice leaves it open");
+        assert_eq!(host.text("day").as_deref(), Some("Day Monday"));
+        assert!(
+            !press(&mut host, outer),
+            "{kind}: a button outside closes it"
+        );
+        assert!(press(&mut host, open));
+        assert!(!press(&mut host, open), "{kind}: its own button closes it");
+        press(&mut host, open);
+        host.key(exact_linux::Key::Named("Escape")).unwrap();
+        assert_eq!(shown(&mut host), stays, "{kind}");
+    }
+}
+
+#[test]
+fn a_panel_is_admitted_where_a_window_shows_one() {
+    let (dir, _) = super::app("hello");
+    let read = |source: &str| {
+        let plan = contract::compile(source).unwrap();
+        describe(&dir, &plan, false).map(|app| {
+            let bytes = encode(&app, &plan).unwrap();
+            decode(&bytes).unwrap();
+            let protocol = bytes[32..].split(|b| *b == b'\n').next().unwrap().to_vec();
+            let named = String::from_utf8(protocol).unwrap().contains("-panels\"");
+            (app.provider(&plan), named)
+        })
+    };
+    // Only the window with commands carries the code, and a menu needs none of it.
+    assert_eq!(read(PANEL), Ok((Provider::Commands, true)));
+    let menu = PANEL.replace("popover=\"auto\"", "popover=\"auto\" role=\"menu\"");
+    let menu = menu.replace(
+        "        input aria-label=\"Filter\" testId=\"filter\"\n",
+        "",
+    );
+    assert_eq!(read(&menu), Ok((Provider::Plain, false)));
+    let spaced = menu.replace("\"menu\"", "\" menu \"");
+    assert_eq!(read(&spaced), Ok((Provider::Plain, false)));
+    for attributes in [
+        "popover=\"manual\"",
+        "popover=\"auto\" role=\"dialog\" aria-label=\"Day\"",
+        "popover=\"auto\" background-color=\"#ffffff\" position-area=\"right\"",
+    ] {
+        read(&PANEL.replace("popover=\"auto\"", attributes)).unwrap();
+    }
+    for (from, to) in [
+        ("popover=\"auto\"", "popover=\"hint\""),
+        ("popover=\"auto\"", "popover=\"auto\" role=\"tooltip\""),
+        ("popover=\"auto\"", "popover=\"manual\" role=\"menu\""),
+        // The window reads each word of a role, so the build does too.
+        (
+            "popover=\"auto\"",
+            "popover=\"manual\" role=\" menu dialog\"",
+        ),
+        (
+            "popover=\"auto\"",
+            "popover=\"auto\" role=\"tooltip dialog\"",
+        ),
+        (
+            "popover=\"auto\"",
+            "popover=\"auto\" role=(day == \"none\" ? \"menu\" : \"dialog\")",
+        ),
+        (
+            "popovertargetaction=\"hide\"",
+            "popovertargetaction=\"show\"",
+        ),
+        (
+            "popovertarget=\"calendar\" testId",
+            "popovertarget=\"calendar\" aria-haspopup=\"menu\" press=pick(\"\") href=\"/\" testId",
+        ),
+    ] {
+        let source = PANEL.replace(from, to);
+        assert_ne!(source, PANEL);
+        let Ok(plan) = contract::compile(&source) else {
+            continue;
+        };
+        let error = describe(&dir, &plan, false).err().expect(to).to_string();
+        assert!(
+            error.contains("popover=\"auto\"") && error.contains("popovertarget"),
+            "{to}: {error}"
+        );
+        assert!(error.contains("`interestfor`"), "{to}: {error}");
+    }
+}

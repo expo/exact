@@ -88,6 +88,7 @@ extension ExactMacAppDelegate {
     drag(last, 0, first, 10)
     menuCopy(first, 12, "paragraph.\n\n")
     drag(first, 20, last, 3)
+    check(window.firstResponder === page && !first.paintsSelection, "the first paragraph")
     menuCopy(last, 1, "\n\nThe")
     click(view("own"), 2, count: 2)
     expect("Independent")
@@ -114,6 +115,10 @@ extension ExactMacAppDelegate {
     check(MacParagraph.reader(runs) == nil && MacParagraph.reader(actions) != nil, "the readers")
     page.selectAll(from: runs)
     expect("OneTwo\n\nRead a paragraph\n\nActions")
+    let token = NSPasteboard.PasteboardType("dev.exact.atom-source")
+    check(
+      !page.writablePasteboardTypes.contains(token) && board.data(forType: token) == nil,
+      "padded text offered an atom source")
     drag(actions, 3, runs, 3)
     expect("Two\n\nRead a paragraph\n\nAct")
     check(markdown.selectedRange().length == markdown.string.utf16.count, "the link's paragraph")

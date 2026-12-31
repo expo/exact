@@ -128,8 +128,8 @@ use crate::{settings, Http};
 use announce::announce;
 use exact_linux_api as api;
 use exact_scene::Kind;
-#[cfg(all(feature = "reads", feature = "picture-cache"))]
-pub use folders::cached_reads;
+#[cfg(feature = "reads")]
+pub use folders::reads;
 pub(crate) use folders::*;
 use futures_channel::mpsc::{unbounded, UnboundedSender};
 use futures_util::{
@@ -549,7 +549,13 @@ async fn session(
         game_output,
         fixed,
         pins: scroll::Pins::watch(&scroll),
-        layers: layers::Display::new(&root, &window, input.clone(), options.hint_delays),
+        layers: layers::Display::new(
+            &root,
+            &window,
+            input.clone(),
+            options.hint_delays,
+            editors.clone(),
+        ),
         editors,
         groups,
         body: scroll,

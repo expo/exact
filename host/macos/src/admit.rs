@@ -241,6 +241,11 @@ pub(super) fn plan_refusals(
     use exact_schema::{NodeType, PropId};
 
     let mut refusals = std::collections::BTreeMap::new();
+    if let Some((key, message)) =
+        exact_apple_tool::build::delivery::check_mac(plan, app_dir, !is_origin && !account)
+    {
+        refusals.insert(key.to_owned(), keyed(key, message));
+    }
     if exact_core_plan::native_tables::popover_range(plan) {
         use exact_apple_stamp::popovers::unique_range_source;
         let valid = exact_core_plan::native_tables::range_sources(plan).is_some_and(|sources| {
@@ -980,7 +985,7 @@ fn macos_checker<'a>(
         }
         config.workspace_columns(plan).map_err(|r| vec![r])?;
         config
-            .admit_document(plan, !is_origin)
+            .admit_document(plan, is_origin, false)
             .map_err(|r| vec![r])?;
 
         let (mut refusals, has_motion_refusal) = preflight

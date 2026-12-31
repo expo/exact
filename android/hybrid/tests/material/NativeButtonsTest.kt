@@ -365,10 +365,23 @@ class NativeButtonsTest {
         assertEquals("The canvas highlights the page", 0, image.getPixel(160, 100))
         val arrow = canvas.focusSearch(View.FOCUS_DOWN) as NativeButtons.Face
         assertEquals(back.id, arrow.tag)
-        assertSame(view(back.id), canvas.focusSearch(View.FOCUS_FORWARD))
         assertSame(view(share.id), view(back.id).focusSearch(View.FOCUS_RIGHT))
-        assertSame(view(share.id), view(back.id).focusSearch(View.FOCUS_FORWARD))
-        assertSame("The canvas is a stop", view(back.id), view(share.id).focusSearch(View.FOCUS_FORWARD))
+        assertEquals(listOf(arrow), canvas.getFocusables(View.FOCUS_FORWARD))
+
+        // A group gives each action a Tab stop. A toolbar offers just one.
+        bar.role = ROLE_GROUP
+        update()
+        fun move(direction: Int, expected: View) {
+            val next = page.findFocus().focusSearch(direction)
+            assertSame(expected, next)
+            assertTrue(next.requestFocus(direction))
+            assertSame(expected, page.findFocus())
+        }
+        move(View.FOCUS_FORWARD, arrow)
+        move(View.FOCUS_FORWARD, view(share.id))
+        move(View.FOCUS_FORWARD, arrow)
+        move(View.FOCUS_BACKWARD, view(share.id))
+        move(View.FOCUS_BACKWARD, arrow)
 
         // A field stands on its own above the canvas. Its place is where the scene has it.
         val name = node(6, bar.id) { kind = KIND_FIELD; x = 60f; width = 200f; height = 40f }
@@ -381,9 +394,10 @@ class NativeButtonsTest {
         fields.sync(darkMode = false)
         update()
         val field = fields.bindings.getValue(name.id).view
-        assertSame(field, view(back.id).focusSearch(View.FOCUS_FORWARD))
-        assertSame(view(share.id), field.focusSearch(View.FOCUS_FORWARD))
-        assertSame(field, view(share.id).focusSearch(View.FOCUS_BACKWARD))
+        move(View.FOCUS_FORWARD, field)
+        move(View.FOCUS_FORWARD, view(share.id))
+        move(View.FOCUS_BACKWARD, field)
+        move(View.FOCUS_BACKWARD, arrow)
 
         // The scene keeps a removed node's object for its next node.
         val old = view(share.id)

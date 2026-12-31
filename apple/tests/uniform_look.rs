@@ -3,8 +3,7 @@
 //! of `apple/uniform/` against stand-ins for UIKit's types.
 #![cfg(target_os = "macos")]
 
-mod screen;
-use screen::compile_and_run;
+use crate::screen::compile_and_run;
 
 const PAGES: &str = include_str!("../uniform/Pages.swift");
 const UIKIT_PAGES: &str = include_str!("../uniform/UIKitPages.swift");
@@ -21,6 +20,7 @@ fn extract(source: &str, from: &str, to: &str) -> String {
 const HARNESS: &str = r#"
 import Foundation
 import CoreGraphics
+import QuartzCore
 
 enum UIUserInterfaceStyle: Int { case light = 1, dark = 2 }
 
@@ -41,6 +41,7 @@ let calls = Calls()
 typealias PlatformColour = UIColor
 
 final class UIColor: NSObject {
+  static let clear = UIColor(0, 0, 0, 0)
   let resolver: (UITraitCollection) -> (CGFloat, CGFloat, CGFloat, CGFloat)
   let rgba: (CGFloat, CGFloat, CGFloat, CGFloat)?
   init(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat) {
@@ -67,6 +68,9 @@ final class UIColor: NSObject {
 @MainActor class UIView: NSObject {
   private(set) weak var superview: UIView?
   var traitCollection = UITraitCollection()
+  let layer = CALayer()
+  let frame = CGRect(x: 0, y: 0, width: 100, height: 100)
+  var bounds: CGRect { frame }
   var backgroundColor: UIColor?
   func addSubview(_ child: UIView) {
     child.superview = self
@@ -129,7 +133,10 @@ final class UIColor: NSObject {
     let green = uniformLook(host, leaf, larger)
     check(green.ground, 0x00ff_00ff)
     mid.backgroundColor = UIColor(0, 0, 1, 1)
-    check(uniformLook(host, leaf, green).ground, 0x0000_ffff)
+    let blue = uniformLook(host, leaf, green)
+    check(blue.ground, 0x0000_ffff)
+    leaf.layer.cornerRadius = 4
+    check(uniformLook(host, leaf, blue).ground, 0)
   }
 }
 "#;

@@ -130,6 +130,7 @@ pub use exact_core_engine::EditorCommand;
 pub use exact_core_engine::{AudioEvent, AudioTrack, VideoPart};
 #[cfg(any(feature = "native-fields", feature = "range-text"))]
 pub use exact_core_engine::{ReplacementSelection, TextReplacement};
+pub use exact_engine_api::PointerType;
 pub use frame::{Frame, Picture, Rect};
 #[cfg(all(target_os = "linux", feature = "frames"))]
 pub use host::frames;

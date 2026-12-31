@@ -134,7 +134,7 @@ fn run_with(
     if let Some((identity, _)) = &linked {
         api::providers::check_identity(&bytes, *identity)?;
     }
-    let (app, plan) = package_api::decode_with_plan(&bytes)?;
+    let (mut app, plan) = package_api::decode_with_plan(&bytes)?;
     if app.provider(&plan) != provider {
         return Err("wrong Linux account presenter".into());
     }
@@ -188,8 +188,9 @@ fn run_with(
         verify_install(&app.id, &record.auth)?;
     }
     let transport = package_api::Transport::for_issuer(&record.auth.issuer)?;
+    let pictures = super::pictures::fetches(&app, &plan);
     let namespace = record.namespace(&app.id, system, &path)?;
-    let Some(api::Payload::Account(record)) = app.payload else {
+    let Some(api::Payload::Account(record)) = app.payload.take() else {
         unreachable!()
     };
     #[cfg(feature = "script")]
@@ -199,7 +200,13 @@ fn run_with(
         options.editors = connected.editors;
         connected.calls
     });
+    let (id, name) = (app.id.clone(), app.name.clone());
+    let folder = namespace.clone();
     let answers = Answers {
+        images: app.images.clone(),
+        pictures: pictures.then(|| -> super::pictures::Open {
+            Box::new(move || super::account_reads(&app, &folder, super::cache_root))
+        }),
         #[cfg(feature = "script")]
         script,
         #[cfg(feature = "app-code")]
@@ -208,7 +215,7 @@ fn run_with(
         services,
     };
     let package_api::Account { auth, envelope, .. } = *record;
-    browser::launch(&app.id, auth.clone(), callback, move |browser| {
+    browser::launch(&id, auth.clone(), callback, move |browser| {
         let root = data_root()?.join("accounts");
         let config = DoorConfig {
             second_client: None,
@@ -241,6 +248,6 @@ fn run_with(
                 other => other.to_string(),
             })
         };
-        present(config, open, browser, app.name, options, answers, turns)
+        present(config, open, browser, name, options, answers, turns)
     })
 }

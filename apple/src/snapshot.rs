@@ -1163,3 +1163,43 @@ pub unsafe extern "C" fn exact_snapshot_backdrop_colour(
     *count = name.len();
     name.as_ptr()
 }
+
+/// # Safety
+/// The snapshot and count are live. The name is borrowed until the next apply.
+#[cfg(exact_platform_paint)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_platform_paint(
+    raw: *const c_void,
+    node: u32,
+    ink: bool,
+    count: *mut usize,
+) -> *const u8 {
+    let scene = &(*raw.cast::<Held>()).scene;
+    let name = if ink {
+        scene.row::<exact_scene::PlatformInk>(node).map(|(_, s)| s)
+    } else {
+        scene
+            .row::<exact_scene::PlatformBackground>(node)
+            .map(|(_, s)| s)
+    };
+    *count = name.map_or(0, String::len);
+    name.map_or(ptr::null(), |s| s.as_ptr())
+}
+
+/// # Safety
+/// The revision and context must remain live for the visit.
+#[cfg(exact_platform_paint)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_revision_platform_paint(
+    raw: *const c_void,
+    context: *mut c_void,
+    visit: extern "C" fn(*mut c_void, u32),
+) {
+    let revision = &*raw.cast::<Revision>();
+    for row in &revision.platform_inks {
+        visit(context, row.node);
+    }
+    for row in &revision.platform_backgrounds {
+        visit(context, row.node);
+    }
+}

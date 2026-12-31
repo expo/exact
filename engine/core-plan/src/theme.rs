@@ -251,6 +251,38 @@ pub fn platform_name<'a>(value: &'a str, host: &str) -> Option<&'a str> {
     })
 }
 
+/// Whether any text or background can select a colour of this host.
+#[cfg(not(exact_core_no_std))]
+pub fn uses_platform_paint(plan: &Plan, host: &str) -> bool {
+    use crate::BindingKey;
+    let names = |css: &str| platform_name(css, host).is_some();
+    if !plan.strings.iter().any(&names) {
+        return false;
+    }
+    plan.bindings.unique_iter().any(|b| {
+        if !b.is_style(StyleId::TextColor) && !b.is_style(StyleId::BackgroundColor) {
+            return false;
+        }
+        let mut found = false;
+        let closed = crate::binding_closed_values(plan, &b, |v| {
+            if let Some(text) = v.as_str() {
+                found |=
+                    names(text)
+                        || entry(plan, text).is_some_and(|row| {
+                            names(plan.str(row.value))
+                                || (0..row.slices.len).any(|i| {
+                                    names(plan.str(
+                                        plan.theme_slices[(row.slices.start + i) as usize].value,
+                                    ))
+                                })
+                        });
+            }
+            Some(())
+        });
+        found || closed.is_none()
+    })
+}
+
 /// The last argument of a `-exact-platform-color(…)`. A CSS function can contain commas.
 pub fn platform_fallback(value: &str) -> Option<&str> {
     let args = value
@@ -701,4 +733,11 @@ pub(crate) fn skips_table(links: Links, key: &str) -> bool {
                 | "table.surface_args"
                 | "table.surface_colors"
         )
+}
+
+/// Plan order, counting only platform colours so a large string pool still fits.
+pub fn platform_paints(plan: &Plan) -> impl Iterator<Item = &str> {
+    plan.strings
+        .iter()
+        .filter(|word| word.starts_with("-exact-platform-color("))
 }

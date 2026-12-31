@@ -172,6 +172,19 @@ pub unsafe extern "C" fn exact_uniform_contrast(
     unsafe { held(view) }.contrast(pair.map(|pair| (context, pair)));
 }
 
+#[cfg(exact_platform_paint)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_uniform_platform_paint(
+    view: *mut c_void,
+    context: *mut c_void,
+    pair: unsafe extern "C" fn(*mut c_void, u32, bool, *mut [u32; 2]) -> bool,
+) {
+    unsafe { held(view) }.platform_paint(|node, ink| {
+        let mut both = [0; 2];
+        unsafe { pair(context, node, ink, &mut both) }.then_some(both)
+    });
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn exact_uniform_fonts(view: *mut c_void, context: *mut c_void, lend: Lend) {
     unsafe { held(view) }.fonts(context, lend);

@@ -65,6 +65,18 @@ impl PaintOp {
     }
 
     pair!(background, Background, identity);
+    #[cfg(any(not(exact_core_product), exact_platform_paint))]
+    pub fn platform_background(key: u16, pair: [u32; 2]) -> Self {
+        Self::new(
+            PaintField::Background,
+            PaintValue::Platform(key, pair),
+            |out, pair, [key, _], _| {
+                out.background = pair;
+                out.platform_background = Some(key as u16);
+            },
+        )
+    }
+
     pair!(glass_tint, GlassTint, Some);
     pair!(press_background_color, PressBackgroundColor, Some);
     pub fn press_background_role(role: u8, pair: [u32; 2]) -> Self {

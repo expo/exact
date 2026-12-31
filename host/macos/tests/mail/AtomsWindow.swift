@@ -122,17 +122,40 @@ extension ExactMacAppDelegate {
     let reader = MacParagraph.reader(text("copied"))!
     let board = NSPasteboard.withUniqueName()
     defer { board.releaseGlobally() }
-    func copied(_ reader: MacParagraph) -> String? {
-      reader.setSelectedRange(NSRange(location: 0, length: reader.string.utf16.count))
+    let token = NSPasteboard.PasteboardType("dev.exact.atom-source")
+    func checkTypes(_ reader: NSTextView, _ label: String, _ source: String) {
+      let offered = reader.writablePasteboardTypes
+      check(offered.contains(token) && !offered.contains(.rtfd), "offered \(offered)")
       board.clearContents()
       check(
-        reader.writeSelection(to: board, types: reader.writablePasteboardTypes),
-        "nothing was copied")
-      check(board.types?.contains(.rtfd) != true, "a copied attachment")
-      return board.string(forType: .string)
+        reader.writeSelection(to: board, types: offered)
+          && board.string(forType: .string) == label && board.string(forType: token) == source,
+        "copied \(board.string(forType: .string) ?? "nothing")")
+      board.clearContents()
+      check(
+        reader.writeSelection(to: board, types: [.string])
+          && board.string(forType: .string) == label && board.data(forType: token) == nil,
+        "string alone \(board.types ?? [])")
+      board.clearContents()
+      check(
+        reader.writeSelection(to: board, types: [token])
+          && board.string(forType: token) == source && board.data(forType: .string) == nil,
+        "source alone \(board.types ?? [])")
+      board.clearContents()
+      check(
+        !reader.writeSelection(to: board, types: [.rtf]) && board.data(forType: .string) == nil
+          && board.data(forType: token) == nil,
+        "unsupported type \(board.types ?? [])")
     }
-    var source = copied(reader)
-    check(source == "[Sam](who:1) kept notes", "copied \(source ?? "nothing")")
+    reader.selectAll(nil)
+    checkTypes(reader, "Sam Lee kept notes", "[Sam](who:1) kept notes")
+    let team = MacPageReader.of(host)
+    team.selectAll(from: text("team"))
+    checkTypes(team, "Team\n\nBy Sam LeeSam Lee", "Team\n\nBy [Sam](who:1)[Sam](who:1)")
+    team.setSelectedRange(NSRange(location: 4, length: 12))
+    checkTypes(team, "\n\nBy Sam Lee", "\n\nBy [Sam](who:1)")
+    team.setSelectedRange(NSRange(location: 6, length: 2))
+    check(!team.writablePasteboardTypes.contains(token), "the words beside a pill")
     // A selection beside the pill is copied as it is from any other text.
     reader.setSelectedRange(NSRange(location: 2, length: 4))
     board.clearContents()
@@ -151,12 +174,14 @@ extension ExactMacAppDelegate {
     board.clearContents()
     let several = reader.writeSelection(to: board, types: reader.writablePasteboardTypes)
     let both = board.string(forType: .string) ?? "nothing"
-    check(several && both == "[Sam](who:1)kept", "copied \(both)")
+    check(
+      several && both == "Sam Leekept" && board.string(forType: token) == "[Sam](who:1)kept",
+      "copied \(both)")
     let pair = MacParagraph.reader(text("twice"))!
     let named = pair.accessibilityString(for: NSRange(location: 1, length: 1))
     check(named == "Rank one", "speech of a pill: \(named ?? "")")
-    source = copied(pair)
-    check(source == "[1](rank:key)[1](rank:key)", "copied \(source ?? "nothing")")
+    pair.selectAll(nil)
+    checkTypes(pair, "11", "[1](rank:key)[1](rank:key)")
     let spoken = reader.accessibilityValue() as Any? as? String
     check(spoken == "Sam Lee kept notes", "speech \(spoken ?? "")")
     let line = NSRange(location: 0, length: 6)

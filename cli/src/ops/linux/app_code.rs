@@ -60,7 +60,7 @@ pub(super) fn app_code_host(
         if api::clock(bound, plan) {
             f.push("wall-clock");
         }
-        if api::context_menus(plan) {
+        if api::context_presenter(plan) {
             f.push("context-menus");
         }
         if bound.draws_ranges(plan) {
@@ -513,7 +513,8 @@ component App:
                 .unwrap();
                 std::fs::write(
                     root.join("app.contract"),
-                    "component App:\n  resource g = fromLang() as shape string\n  view:\n    text g\n",
+                    // The update presenter shows no panel, and that of compiled code does.
+                    "component App:\n  resource g = fromLang() as shape string\n  view:\n    column:\n      button \"More\" popovertarget=\"more\"\n      column id=\"more\" popover=\"auto\":\n        text g\n",
                 )
                 .unwrap();
                 std::fs::write(root.join(file), code).unwrap();

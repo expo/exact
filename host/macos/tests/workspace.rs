@@ -544,6 +544,12 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
         .unwrap()
         ..materials.find("private func inGlassGroup").unwrap()];
     let host = include_str!("../swift/SessionView.swift");
+    let glass = &host[host
+        .find("@inline(__always) func settleMacGlassUnions")
+        .unwrap()
+        ..host
+            .find("@inline(__always) private func canvasCommand")
+            .unwrap()];
     let focus = &host[host.find("  func acceptsMacEditor(").unwrap()
         ..host.find("  func responderChanged(").unwrap()];
     let text = include_str!("../swift/Text.swift");
@@ -648,6 +654,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
                 ),
             include_str!("../swift/Hover.swift"),
             membership,
+            glass,
             include_str!("../swift/SectionDisclosure.swift"),
             include_str!("../swift/Placement.swift"),
             include_str!("../swift/ViewRecycling.swift"),

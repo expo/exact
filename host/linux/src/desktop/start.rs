@@ -34,7 +34,7 @@ fn with_sends(
     let (name, reorder) = (app.name.clone(), options.reorder);
     let start = worker::work::<LINKED_MOTION, _, _>(plan, reorder, catalogue, move |plan| {
         let path = data_dir(&app)?.join("submissions");
-        let http = crate::sends::Service::open(&path, plan)?.window(
+        let http = crate::sends::Service::open(&path, plan, reads(&app)?)?.window(
             1,
             move |notice| {
                 let _ = sender.unbounded_send(notice);
@@ -623,7 +623,7 @@ pub(super) fn show_providers(
         #[cfg(feature = "reads")]
         Transport::Reads => {
             let start = worker::work::<LINKED_MOTION, _, _>(plan, reorder, catalogue, move |_| {
-                let reads = crate::reads::Reads::open()?;
+                let reads = reads(&app)?;
                 Ok((app.images, calls, reads))
             });
             window(app.name, options, start)

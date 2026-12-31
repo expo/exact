@@ -102,6 +102,10 @@ impl Sole for Sites<'_> {
         self.windows.regions.contains(&region)
     }
 
+    fn windows(&self) -> bool {
+        true
+    }
+
     fn begin(&mut self) {
         #[cfg(exact_list_selection)]
         if let Some(sites) = &mut self.selection_sites {

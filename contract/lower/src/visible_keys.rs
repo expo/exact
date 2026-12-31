@@ -80,14 +80,7 @@ impl Lowerer<'_> {
         children: &[Node],
         scope: &contract_types::Scope,
     ) -> Result<(), LowerError> {
-        if self.visible_readers.is_empty() {
-            return Ok(());
-        }
-        let Some(key) = self.row_key(children, scope) else {
-            return Ok(());
-        };
-        let keyed = kind(&key);
-        let reads = |r: &&Reader| {
+        let reads = |r: &Reader| {
             if let Some(found) = crate::routes::matches_id(&id.value, &r.target) {
                 return found;
             }
@@ -104,12 +97,48 @@ impl Lowerer<'_> {
                     })
                 })
         };
-        match self
+        self.check_readers(children, scope, &reads)
+    }
+
+    /// The same for the loop that a call supplies to the list of a shared body. The expanded view
+    /// has that loop in a list with the `id` that this call gives it.
+    pub(crate) fn check_supplied_keys(
+        &self,
+        children: &[Node],
+        scope: &contract_types::Scope,
+    ) -> Result<(), LowerError> {
+        let [Node::Each { span: supplied, .. }] = children else {
+            return Ok(());
+        };
+        let reads = |r: &Reader| {
+            Node::walk(self.reveal_view).any(|node| {
+                matches!(node, Node::Element { attrs, children, .. }
+                    if matches!(children.as_slice(), [Node::Each { span, .. }] if span == supplied)
+                        && attrs.iter().any(|a| a.name == "id"
+                            && crate::routes::matches_id(&a.value, &r.target) == Some(true)))
+            })
+        };
+        self.check_readers(children, scope, &reads)
+    }
+
+    fn check_readers(
+        &self,
+        children: &[Node],
+        scope: &contract_types::Scope,
+        reads: &dyn Fn(&Reader) -> bool,
+    ) -> Result<(), LowerError> {
+        if self.visible_readers.is_empty() {
+            return Ok(());
+        }
+        let Some(key) = self.row_key(children, scope) else {
+            return Ok(());
+        };
+        let keyed = kind(&key);
+        let mut differs = self
             .visible_readers
             .iter()
-            .filter(|r| keyed != Some(r.kind))
-            .find(reads)
-        {
+            .filter(|r| keyed != Some(r.kind));
+        match differs.find(|r| reads(r)) {
             Some(r) => {
                 let remedy = match keyed {
                     Some(keyed) => format!("Declare `visibleKeys: {keyed}[]`"),

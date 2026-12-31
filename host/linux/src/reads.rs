@@ -57,6 +57,15 @@ impl Reads {
         Self::workers(&agent(), 4, 16, response)
     }
 
+    /// The same workers for one more window, which can have an account of its own.
+    #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
+    pub(crate) fn window(&self) -> Self {
+        Self {
+            queue: self.queue.clone(),
+            pictures: self.pictures.window(),
+        }
+    }
+
     /// Fetch a still for `answer`, which runs on the worker. False means the URL is refused
     /// or the queue is full. A retry skips the diagnostic for a failure already reported.
     #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
@@ -210,8 +219,13 @@ impl Http for Reads {
 }
 
 /// A session whose plan declares no reads keeps no workers.
-#[cfg(feature = "web-reads")]
+#[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "account")))]
 impl Http for Option<Reads> {
+    #[cfg(all(target_os = "linux", feature = "reads"))]
+    fn image(&self, url: String, answer: Box<dyn FnOnce(Option<Vec<u8>>) + Send>) -> bool {
+        self.as_ref().is_some_and(|reads| reads.image(url, answer))
+    }
+
     fn pictures(&self) -> Option<&Arc<SourcePictures>> {
         self.as_ref()?.pictures()
     }
