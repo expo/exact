@@ -186,6 +186,11 @@ pub trait Native {
     #[cfg(feature = "drawn-elsewhere")]
     fn sticks(&mut self, _id: u32, _from: f32, _to: f32) {}
 
+    /// Tells one that composes that what comes next, until it is told so again, is a box that has left the page,
+    /// or the page again.
+    #[cfg(all(feature = "drawn-elsewhere", feature = "motion-ends"))]
+    fn leaves(&mut self, _left: Option<&crate::host::motion::exits::Leaving>) {}
+
     /// Whether the delegate shows a node otherwise under the pointer.
     #[cfg(feature = "drawn-elsewhere")]
     fn hovers(&self, _id: u32) -> bool {

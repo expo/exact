@@ -1182,7 +1182,7 @@ impl Native for Labels {
         uniform.is_some_and(|uniform| uniform.shows(id, kind, seen, hides))
     }
 
-    #[cfg(all(windows, feature = "uniform", feature = "scales"))]
+    #[cfg(all(windows, feature = "uniform"))]
     fn shows_posed(&mut self, id: u32, seen: Rect, paints: bool) -> bool {
         let uniform = self.uniform.as_mut();
         uniform.is_some_and(|uniform| uniform.shows_posed(id, seen, paints))
@@ -1199,6 +1199,13 @@ impl Native for Labels {
     fn sticks(&mut self, id: u32, from: f32, to: f32) {
         if let Some(uniform) = &mut self.uniform {
             uniform.sticks(id, from, to);
+        }
+    }
+
+    #[cfg(all(windows, feature = "uniform"))]
+    fn leaves(&mut self, left: Option<&display::host::motion::exits::Leaving>) {
+        if let Some(uniform) = &mut self.uniform {
+            uniform.leaves(left);
         }
     }
 
