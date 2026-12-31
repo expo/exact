@@ -62,14 +62,12 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
-| Kotlin (`app.kt`) | Works | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
+| Kotlin (`app.kt`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
 
 **Gaps**
 
 - `app.swift` on Linux (2026-12-31): Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
 - `app.swift` on Windows (2026-12-31): Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
-- `app.kt` on macOS (2026-12-31): macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS.
-- `app.kt` on iOS (2026-12-31): iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS.
 - `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS.
 - `app.kt` on Linux (2026-12-31): Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
 - `app.kt` on Windows (2026-12-31): Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
@@ -86,14 +84,12 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
-| Kotlin (`app.kt`) | Works | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
+| Kotlin (`app.kt`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
 
 **Gaps**
 
 - `app.swift` on Linux (2026-12-31): Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
 - `app.swift` on Windows (2026-12-31): Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
-- `app.kt` on macOS (2026-12-31): macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS.
-- `app.kt` on iOS (2026-12-31): iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS.
 - `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS.
 - `app.kt` on Linux (2026-12-31): Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
 - `app.kt` on Windows (2026-12-31): Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
@@ -110,7 +106,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
-| Kotlin (`app.kt`) | Works | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
+| Kotlin (`app.kt`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
 
 **Gaps**
 
@@ -123,8 +119,6 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Windows (2026-12-30): Windows runs app.ts calls one at a time on one worker thread.
 - `app.swift` on Linux (2026-12-31): Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
 - `app.swift` on Windows (2026-12-31): Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
-- `app.kt` on macOS (2026-12-31): macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS.
-- `app.kt` on iOS (2026-12-31): iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS.
 - `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS.
 - `app.kt` on Linux (2026-12-31): Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
 - `app.kt` on Windows (2026-12-31): Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
@@ -141,7 +135,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
-| Kotlin (`app.kt`) | Works | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
+| Kotlin (`app.kt`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
 
 **Gaps**
 
@@ -154,8 +148,6 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts on Windows can send exact:http only from a sent mutation, not from a resource.
 - `app.swift` on Linux (2026-12-31): Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
 - `app.swift` on Windows (2026-12-31): Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
-- `app.kt` on macOS (2026-12-31): macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS.
-- `app.kt` on iOS (2026-12-31): iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS.
 - `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS.
 - `app.kt` on Linux (2026-12-31): Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
 - `app.kt` on Windows (2026-12-31): Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
@@ -172,14 +164,12 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Refused | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Refused | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Refused | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
-| Kotlin (`app.kt`) | Works | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
+| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
 
 **Gaps**
 
 - `app.swift` on Linux (2026-12-31): Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
 - `app.swift` on Windows (2026-12-31): Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
-- `app.kt` on macOS (2026-12-31): macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS.
-- `app.kt` on iOS (2026-12-31): iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS.
 - `app.kt` on Linux (2026-12-31): Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
 - `app.kt` on Windows (2026-12-31): Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
 
@@ -195,14 +185,12 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
-| Kotlin (`app.kt`) | Works | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
+| Kotlin (`app.kt`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
 
 **Gaps**
 
 - `app.swift` on Linux (2026-12-31): Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
 - `app.swift` on Windows (2026-12-31): Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
-- `app.kt` on macOS (2026-12-31): macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS.
-- `app.kt` on iOS (2026-12-31): iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS.
 - `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS.
 - `app.kt` on Linux (2026-12-31): Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
 - `app.kt` on Windows (2026-12-31): Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
@@ -219,7 +207,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
-| Kotlin (`app.kt`) | Works | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
+| Kotlin (`app.kt`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Gap (2026-12-31) | Gap (2026-12-31) |
 
 **Gaps**
 
@@ -233,8 +221,6 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.ts` on Windows (2026-12-30): Ordinary app.ts keeps no state between calls on Windows outside dataActor.
 - `app.swift` on Linux (2026-12-31): Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
 - `app.swift` on Windows (2026-12-31): Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
-- `app.kt` on macOS (2026-12-31): macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS.
-- `app.kt` on iOS (2026-12-31): iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS.
 - `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS.
 - `app.kt` on Linux (2026-12-31): Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
 - `app.kt` on Windows (2026-12-31): Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
@@ -251,14 +237,12 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Refused | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Refused | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Works | Refused | Gap (2026-12-31) | Gap (2026-12-31) |
-| Kotlin (`app.kt`) | Works | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Works | Refused | Gap (2026-12-31) | Gap (2026-12-31) |
+| Kotlin (`app.kt`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Gap (2026-12-31) | Gap (2026-12-31) |
 
 **Gaps**
 
 - `app.swift` on Linux (2026-12-31): Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
 - `app.swift` on Windows (2026-12-31): Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
-- `app.kt` on macOS (2026-12-31): macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS.
-- `app.kt` on iOS (2026-12-31): iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS.
 - `app.kt` on watchOS (2026-12-31): watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS.
 - `app.kt` on Linux (2026-12-31): Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux.
 - `app.kt` on Windows (2026-12-31): Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows.
@@ -275,7 +259,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Refused | Refused |
-| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 
@@ -336,7 +320,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Refused | Refused |
-| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 
@@ -397,7 +381,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Refused | Refused | Refused |
 
 **Gaps**
 
@@ -453,7 +437,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Refused | Refused |
-| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 
@@ -514,7 +498,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Refused | Refused | Refused |
 
 **Gaps**
 
@@ -570,7 +554,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Refused | Refused |
-| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 
@@ -627,7 +611,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Refused | Refused |
-| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 
@@ -684,7 +668,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Refused | Refused | Refused |
 
 **Gaps**
 
@@ -736,7 +720,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Works | Works | Refused | Refused |
-| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 
@@ -793,7 +777,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-30) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-30) | Works | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Refused | Refused | Refused |
 
 **Gaps**
 
@@ -845,7 +829,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Refused | Works | Refused | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Refused | Refused | Refused | Works | Refused |
 | Swift (`app.swift`) | Works | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Works | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Gap (2026-12-30) | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Works | Works | Refused | Gap (2026-12-30) | Refused | Refused | Refused |
 
 **Gaps**
 
@@ -867,7 +851,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Refused | Works | Works | Refused | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Refused | Works | Works | Refused | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Works | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused |
 
 **Gaps**
 
@@ -890,7 +874,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Refused | Works | Works | Refused | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Refused | Works | Works | Refused | Refused | Works | Works | Refused |
 | Swift (`app.swift`) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Works | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused |
 
 **Gaps**
 
@@ -913,7 +897,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Refused | Refused | Works | Refused | Refused | Refused | Refused | Refused |
 | Blood (`app.blood`) | Refused | Refused | Works | Refused | Refused | Refused | Refused | Refused |
 | Swift (`app.swift`) | Refused | Refused | Gap (2026-12-30) | Refused | Refused | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Works | Works | Refused | Refused | Refused | Refused | Refused |
 
 **Gaps**
 
@@ -931,7 +915,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Works | Works | Works | Works | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Works | Refused | Works | Works | Works |
 | Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused |
-| Kotlin (`app.kt`) | Gap (2026-12-31) | Refused | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused |
+| Kotlin (`app.kt`) | Gap (2026-12-31) | Works | Works | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused |
 
 **Gaps**
 
@@ -957,7 +941,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
 | Blood (`app.blood`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
 | Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Gap (2026-12-31) | Refused | Refused |
-| Kotlin (`app.kt`) | Gap (2026-12-31) | Refused | Refused | Refused | Refused | Gap (2026-12-30) | Refused | Refused |
+| Kotlin (`app.kt`) | Gap (2026-12-31) | Works | Works | Refused | Refused | Gap (2026-12-30) | Refused | Refused |
 
 **Gaps**
 
@@ -980,7 +964,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Refused | Refused | Refused | Refused | Refused | Works | Refused | Refused |
 | Blood (`app.blood`) | Refused | Refused | Refused | Refused | Refused | Works | Refused | Refused |
 | Swift (`app.swift`) | Refused | Refused | Refused | Refused | Refused | Gap (2026-12-31) | Refused | Refused |
-| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Refused | Gap (2026-12-30) | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Works | Works | Refused | Refused | Gap (2026-12-30) | Refused | Refused |
 
 **Gaps**
 
@@ -999,7 +983,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Refused | Refused |
-| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 
@@ -1049,7 +1033,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused | Gap (2026-12-31) | Gap (2026-12-31) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Refused | Refused |
-| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Refused | Refused | Refused |
 
 **Gaps**
 
@@ -1095,7 +1079,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Refused | Refused |
-| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 
@@ -1152,7 +1136,7 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | Laser S (`app.lsr`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused |
 | Blood (`app.blood`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
 | Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Refused | Refused |
-| Kotlin (`app.kt`) | Works | Refused | Refused | Refused | Works | Works | Refused | Refused |
+| Kotlin (`app.kt`) | Works | Works | Works | Refused | Works | Works | Refused | Refused |
 
 **Gaps**
 

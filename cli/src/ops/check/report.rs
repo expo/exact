@@ -1113,12 +1113,17 @@ fn check_rust_app_code(
         .iter()
         .any(|(l, _)| *l == exact_library_build::Language::Rust);
     let target = check_rust_target(host, has_rust);
+    let crate_type = if host.is_none() && !has_rust {
+        exact_library_build::CrateType::Cdylib
+    } else {
+        exact_library_build::CrateType::StaticLib
+    };
     exact_library_build::Package {
         app,
         root: &root,
         work: &work,
         target: &target,
-        crate_type: exact_library_build::CrateType::StaticLib,
+        crate_type,
         env: &[],
         plans: Some(&plans),
     }

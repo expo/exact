@@ -267,7 +267,7 @@ pub(crate) fn render_kotlin_generated(
     Ok((types_src, entry_src, app_ir))
 }
 
-fn render_used_kotlin_packages(
+pub(crate) fn render_used_kotlin_packages(
     app: &Path,
     plans: Option<&ContractPlans>,
 ) -> Result<Option<String>, String> {
@@ -711,6 +711,9 @@ fn ensure_exact_types_wasm_klib(
 
 impl Package<'_> {
     pub(crate) fn check_kotlin(&self, source: &Path, release: bool) -> Result<(), String> {
+        if crate::kotlin_native::uses_kotlin_native(self.target, self.crate_type) {
+            return self.check_kotlin_native(source, release);
+        }
         let plans = self
             .plans
             .ok_or_else(|| "app.kt requires compiled Contract plans for exact.types.".to_owned())?;
@@ -754,6 +757,9 @@ impl Package<'_> {
     pub(crate) fn build_kotlin(&self, release: bool, source: &Path) -> Result<Built, String> {
         if self.target.starts_with("wasm32") {
             return self.build_kotlin_wasm(release, source);
+        }
+        if crate::kotlin_native::uses_kotlin_native(self.target, self.crate_type) {
+            return self.build_kotlin_native(release, source);
         }
         let plans = self
             .plans

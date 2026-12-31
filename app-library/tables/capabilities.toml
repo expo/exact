@@ -1397,8 +1397,8 @@ windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build 
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
-macos = { status = "gap", date = "2026-12-31", reason = "macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS." }
-ios = { status = "gap", date = "2026-12-31", reason = "iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS." }
+macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
+ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
 watchos = { status = "gap", date = "2026-12-31", reason = "watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::kotlin_dispatcher_stays_on_turn_thread_and_wakes_from_other_threads"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::measures Rust, C, and Kotlin/Wasm in real Chrome"] }
@@ -1498,8 +1498,8 @@ windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build 
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
-macos = { status = "gap", date = "2026-12-31", reason = "macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS." }
-ios = { status = "gap", date = "2026-12-31", reason = "iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS." }
+macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
+ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
 watchos = { status = "gap", date = "2026-12-31", reason = "watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::many_calls_at_once_can_each_send_several_requests"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::many calls at once can each send several requests"] }
@@ -1599,8 +1599,8 @@ windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build 
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
-macos = { status = "gap", date = "2026-12-31", reason = "macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS." }
-ios = { status = "gap", date = "2026-12-31", reason = "iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS." }
+macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
+ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
 watchos = { status = "gap", date = "2026-12-31", reason = "watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::a_reply_runs_one_of_the_calls_that_wait"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::a reply runs only the one call that waits for it"] }
@@ -1712,8 +1712,8 @@ windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build 
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
-macos = { status = "gap", date = "2026-12-31", reason = "macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS." }
-ios = { status = "gap", date = "2026-12-31", reason = "iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS." }
+macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
+ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
 watchos = { status = "gap", date = "2026-12-31", reason = "watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::a_dropped_call_sends_no_more_of_its_requests"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::a dropped call sends no more of its requests"] }
@@ -1817,8 +1817,8 @@ windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build 
 
 [capability.cells.kotlin]
 hostless = { status = "works", tests = ["app-library/build/src/typed_kotlin_tests.rs::kotlin_table_builder_matches_golden_bytes_json_paths_and_direct_entry", "app-library/build/src/typed_kotlin_tests.rs::kotlin_check_catches_signature_errors_and_builds_wasm_direct"] }
-macos = { status = "gap", date = "2026-12-31", reason = "macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS." }
-ios = { status = "gap", date = "2026-12-31", reason = "iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS." }
+macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
+ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
 watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; direct functions require app.ts." }
 android = { status = "works", tests = ["app-library/build/src/typed_kotlin_tests.rs::kotlin_table_builder_matches_golden_bytes_json_paths_and_direct_entry"] }
 web = { status = "works", tests = ["app-library/build/src/typed_kotlin_tests.rs::kotlin_check_catches_signature_errors_and_builds_wasm_direct"] }
@@ -1926,8 +1926,8 @@ windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build 
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
-macos = { status = "gap", date = "2026-12-31", reason = "macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS." }
-ios = { status = "gap", date = "2026-12-31", reason = "iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS." }
+macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
+ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
 watchos = { status = "gap", date = "2026-12-31", reason = "watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::kotlin_table_is_direct_read_only_bytebuffer_and_all_best_variants_agree", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::Table.readRange and Kept.readRange copy only the requested range", "app-library/web/tests/carrier.test.mjs::a library hands over a table (copied once) and passes one through without copying"] }
@@ -2027,8 +2027,8 @@ windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build 
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
-macos = { status = "gap", date = "2026-12-31", reason = "macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS." }
-ios = { status = "gap", date = "2026-12-31", reason = "iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS." }
+macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
+ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
 watchos = { status = "gap", date = "2026-12-31", reason = "watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::a_table_that_is_kept_twice_stays_until_both_are_released"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::a table that is kept twice stays until both are released"] }
@@ -2132,8 +2132,8 @@ windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build 
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
-macos = { status = "gap", date = "2026-12-31", reason = "macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS." }
-ios = { status = "gap", date = "2026-12-31", reason = "iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS." }
+macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
+ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
 watchos = { status = "gap", date = "2026-12-31", reason = "watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::native_batches_and_kept_tables_have_no_16_mib_or_256_mib_cap", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 web = { status = "refused", sentence = "WebAssembly caps each turn batch at 16 MiB; tables larger than 16 MiB work on native hosts and in TypeScript." }
@@ -2237,8 +2237,8 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
-macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
-ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
+ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::kotlin_android_host_services_timers_life_secrets_files_blocking_and_background"] }
 web = { status = "works" }
@@ -2338,8 +2338,8 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
-macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
-ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
+ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::kotlin_android_host_services_timers_life_secrets_files_blocking_and_background"] }
 web = { status = "works" }
@@ -2447,8 +2447,8 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
-macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
-ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
+ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::kotlin_android_host_services_timers_life_secrets_files_blocking_and_background"] }
 web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
@@ -2556,8 +2556,8 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
-macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
-ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
+ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::kotlin_android_host_services_timers_life_secrets_files_blocking_and_background"] }
 web = { status = "works" }
@@ -2661,8 +2661,8 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
-macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
-ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
+ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
 android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::kotlin_android_host_services_timers_life_secrets_files_blocking_and_background"] }
 web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
@@ -2766,8 +2766,8 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
-macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
-ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
+ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin_5bc.rs::kotlin_5b_websocket_http_stream_upload_file_and_transfer", "android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "works" }
@@ -2875,8 +2875,8 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
-macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
-ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
+ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin_5bc.rs::kotlin_5b_websocket_http_stream_upload_file_and_transfer", "android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "works" }
@@ -2988,8 +2988,8 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
-macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
-ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
+ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin_5bc.rs::kotlin_5b_websocket_http_stream_upload_file_and_transfer", "android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
@@ -3097,8 +3097,8 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
-macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
-ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
+ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin_5bc.rs::kotlin_5b_websocket_http_stream_upload_file_and_transfer", "android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
 web = { status = "works" }
@@ -3202,8 +3202,8 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
-macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
-ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
+ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "works", tests = ["cli/tests/app_code_swift_kotlin.rs::swift_and_kotlin_suite_rows_pass_hostless_and_web"] }
 web = { status = "refused", sentence = "A web page cannot open raw TCP or UDP sockets; use WebSockets or HTTP on the web, or run raw sockets on a native host." }
@@ -3303,8 +3303,8 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
-macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
-ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
+ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt beside Contract collections on Android." }
 web = { status = "refused", sentence = "Static web apps do not support Contract collections." }
@@ -3404,8 +3404,8 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 
 [capability.cells.kotlin]
 hostless = { status = "refused", sentence = "Hostless exact test runs without a native GPU canvas surface." }
-macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
-ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
+ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt beside canvases and surfaces on Android." }
 web = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt beside canvases and shaders on the web." }
@@ -3509,8 +3509,8 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 
 [capability.cells.kotlin]
 hostless = { status = "refused", sentence = "Hostless exact test does not run signed over-the-air updates." }
-macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
-ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
+ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt with delivery.json signed updates on Android." }
 web = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt with delivery.json signed updates on the web." }
@@ -3610,8 +3610,8 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 
 [capability.cells.kotlin]
 hostless = { status = "refused", sentence = "Hostless exact test does not schedule OS background_tasks." }
-macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
-ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
+ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "refused", sentence = "Android does not declare iOS BGTaskScheduler background_tasks." }
 web = { status = "refused", sentence = "Static web pages do not declare OS background_tasks." }
@@ -3711,8 +3711,8 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 
 [capability.cells.kotlin]
 hostless = { status = "gap", date = "2026-12-31", reason = "Kotlin lane verifies app.kt beside modules and Rust query crates in hostless exact test." }
-macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
-ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
+ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt beside native modules and Rust query crates on Android." }
 web = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt beside web modules app-sources." }
@@ -3812,8 +3812,8 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 
 [capability.cells.kotlin]
 hostless = { status = "gap", date = "2026-12-31", reason = "Kotlin lane verifies app.kt beside dataActor in app.ts in hostless exact test." }
-macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
-ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
+ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "refused", sentence = "Android does not support dataActor." }
 web = { status = "gap", date = "2026-12-30", reason = "Kotlin lane verifies app.kt beside dataActor in app.ts on the web." }
@@ -3913,8 +3913,8 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 
 [capability.cells.kotlin]
 hostless = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
-macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
-ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
+ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
 android = { status = "refused", sentence = "render=build static HTML rendering is a web publishing feature." }
 web = { status = "gap", date = "2026-12-30", reason = "Kotlin lane adds native build-time evaluation for app.kt on render=build web pages." }
@@ -4014,8 +4014,8 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
-macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
-ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
+ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin_5bc.rs::kotlin_5c_packages_platform_cancel_streams_and_refresh", "android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
 web = { status = "works" }
@@ -4119,8 +4119,8 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
-macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
-ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
+ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::kotlin_platform_main_thread_borrows_android_handles_on_main_thread"] }
 web = { status = "refused", sentence = "A web page has no native window, activity, or view controller handles; use browser APIs or device packages instead." }
@@ -4220,8 +4220,8 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
-macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
-ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
+ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin_5bc.rs::kotlin_5c_packages_platform_cancel_streams_and_refresh", "android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
 web = { status = "works" }
@@ -4321,8 +4321,8 @@ windows = { status = "refused", sentence = "Windows cannot build app.swift yet; 
 
 [capability.cells.kotlin]
 hostless = { status = "works" }
-macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
-ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
+ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin_5bc.rs::kotlin_5c_packages_platform_cancel_streams_and_refresh", "android/hybrid/src/library_services_step5c_tests.rs::android_host_step5c_packages_platform_streams_and_refresh"] }
 web = { status = "works" }

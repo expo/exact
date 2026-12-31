@@ -14,6 +14,7 @@ pub mod codegen_c;
 pub mod codegen_cpp;
 pub mod codegen_kotlin;
 mod codegen_kotlin_jni;
+mod codegen_kotlin_native;
 mod codegen_kotlin_table;
 pub mod codegen_laser;
 pub mod codegen_packages;
@@ -39,6 +40,7 @@ mod kotlin;
 #[cfg(test)]
 mod kotlin_android_tests;
 mod kotlin_maven;
+pub mod kotlin_native;
 mod laser;
 #[cfg(test)]
 mod random_tests;
@@ -87,6 +89,10 @@ pub use kotlin::{
     check_kotlin_tools, check_kotlin_wasm_tools, kotlin_types_source, KotlinDevCompiler,
 };
 pub use kotlin_maven::{cmp_maven_version, kotlin_manifest_placeholders};
+pub use kotlin_native::{
+    build_kotlin_native_cdylib, check_kotlin_native_tools, KotlinNativeDevCompiler,
+    REQUIRED_KOTLIN_NATIVE_VERSION,
+};
 pub use laser::{find_laser, laser_types_source, REQUIRED_LASER_COMMIT, REQUIRED_LASER_SHORT};
 pub use services::{check_service_grants, services_need, ServicesNeed};
 pub use swift::swift_types_source;
