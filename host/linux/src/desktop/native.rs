@@ -79,16 +79,16 @@ impl DialogWidgets {
             true => vec![self.content.clone().upcast()],
             false => vec![self.card.clone().upcast(), self.backdrop.clone().upcast()],
         };
+        let queue = || &mounts.pointer.get_or_init(Box::default).queue;
         let attach = |widget: &Widget| {
             if meta.has_hover {
                 let content = self.content.downgrade();
                 let shown = move |_: &Widget, _| Some(content.upgrade()?.upcast());
                 let over = (target, layers::crosses(meta));
-                let leaving = mounts.pointer.get_or_init(Box::default).leaving.clone();
                 watch_hover(
                     widget,
                     vec![(over, hovered.clone())],
-                    leaving,
+                    queue().clone(),
                     shown,
                     tx.clone(),
                 );
@@ -106,6 +106,7 @@ impl DialogWidgets {
                     meta.pointer,
                     over,
                     trail.clone(),
+                    queue(),
                     tx.clone(),
                 );
             }
@@ -881,7 +882,7 @@ impl Native {
                 true => Some(widget.clone()),
                 false => named(widget.root()?.upcast_ref(), over),
             };
-            watch_hover(&widget, hovered, pointer().leaving.clone(), shown, motion);
+            watch_hover(&widget, hovered, pointer().queue.clone(), shown, motion);
         }
         #[cfg(feature = "commands")]
         if c.meta.pointer.any() {
@@ -895,6 +896,7 @@ impl Native {
                 c.meta.pointer,
                 over,
                 trail,
+                &pointer().queue,
                 contacts.clone(),
             );
         }
@@ -918,6 +920,7 @@ impl Native {
                     hears,
                     contacts::Over::Fixed,
                     pointer().trails.of(owner),
+                    &pointer().queue,
                     context.clone(),
                 );
             }

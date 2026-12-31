@@ -413,16 +413,18 @@ impl Menus {
         }
     }
 
-    pub fn activate(&mut self, binding: Binding) {
+    /// Apply a button's command and report whether the menu stack changed.
+    pub fn activate(&mut self, binding: Binding) -> bool {
         let depth = match binding.parent {
             None => 0,
             Some(parent) => {
                 let Some(i) = self.stack.iter().position(|b| b.root.node == parent) else {
-                    return;
+                    return false;
                 };
                 i + 1
             }
         };
+        let serial = self.serial;
         let open = self.stack.iter().position(|b| b.root == binding.root);
         if binding.hide {
             if let Some(i) = open.filter(|i| *i < depth) {
@@ -435,6 +437,7 @@ impl Menus {
             self.stack.push(binding);
             self.serial += 1;
         }
+        self.serial != serial
     }
 }
 

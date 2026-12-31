@@ -625,17 +625,22 @@ fn a_menu_with_a_limited_height_scrolls() {
 }
 
 const DIALOG: &str = r#"component App:
-  state chosen = "nothing"
+  state picks = 0
+  state seen = ""
   state closes = 0
+  action inspect:
+    showModal("tools")
   action pick:
-    chosen = "Rename"
+    picks = picks + 1
+    seen = elementsFromPoint(290, 280).join(" ")
   action closed:
     closes = closes + 1
   view:
-    column width=300 height=300:
+    column id="page" width=300 height=300:
       button "Review" commandfor="tools" command="show-modal" width=100
       button "Options" popovertarget="tools" width=100
-      text `Chose ${chosen}, ${closes} closed`
+      button "Inspect" press=inspect width=100
+      text `Picked ${picks}, ${closes} closed, saw ${seen}`
       dialog id="tools" popover="auto" role="menu" aria-label="Tools" position="absolute" close=closed:
         button "Rename" role="menuitem" press=pick popovertarget="tools" popovertargetaction="hide"
         button "Done" role="menuitem" commandfor="tools" command="close"
@@ -668,23 +673,31 @@ async fn open_a_dialog_both_ways() {
             .is_some_and(|(button, item)| below(button, item))
     })
     .await;
+    hand.click("1", "Done").await;
+    hand.focused("Done").await;
     hand.key("Escape").await;
     gone().await;
     hand.focused("Options").await;
     hand.click("1", "Options").await;
     hand.click("1", "Rename").await;
     gone().await;
-    hand.shows("Chose Rename, 0 closed").await;
+    hand.shows("Picked 1, 0 closed, saw page").await;
     // `show-modal` closes the menu and opens the dialog, which covers the page.
     hand.click("1", "Options").await;
     hand.focused("Rename").await;
     hand.click("1", "Review").await;
     hand.eventually(|_| !usable("Options")).await;
     hand.click("1", "Rename").await;
+    hand.shows("Picked 2, 0 closed, saw tools").await;
     hand.click("1", "Done").await;
     gone().await;
-    hand.shows("Chose Rename, 1 closed").await;
+    hand.shows("Picked 2, 1 closed, saw tools").await;
     assert!(usable("Options"));
+    hand.click("1", "Inspect").await;
+    hand.eventually(|_| !usable("Options")).await;
+    hand.click("1", "Done").await;
+    gone().await;
+    hand.shows("Picked 2, 2 closed, saw tools").await;
     hand.0.close();
 }
 

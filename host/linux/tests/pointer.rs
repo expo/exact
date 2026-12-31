@@ -1204,12 +1204,19 @@ fn windows_parent_can_cancel_a_popover_button_without_a_handler() {
 fn windows_a_dialog_with_the_menu_role_opens_as_a_menu_and_as_a_modal() {
     let mut host = windows_host(
         r#"component App:
+  state picks = 0
+  action pick:
+    picks = picks + 1
+  action review:
+    showModal("menu")
   view:
     column:
       button "Open" popovertarget="menu" testId="open"
-      button "Review" commandfor="menu" command="show-modal" testId="review"
+      button "Review" press=review testId="review"
+      text `Picked ${picks}` testId="picks"
       dialog id="menu" popover="auto" role="menu" position="absolute" width=140:
-        button "Choice" role="menuitem" testId="choice" height=44 popovertarget="menu" popovertargetaction="hide"
+        button "Choice" role="menuitem" testId="choice" height=44 press=pick popovertarget="menu" popovertargetaction="hide"
+        button "Toggle" role="menuitem" testId="toggle" height=44 popovertarget="menu"
         button "Done" role="menuitem" testId="done" height=44 commandfor="menu" command="close"
 "#,
     );
@@ -1222,13 +1229,23 @@ fn windows_a_dialog_with_the_menu_role_opens_as_a_menu_and_as_a_modal() {
     assert_eq!(shown(&host), [true, false]);
     click_on(&mut host, "open");
     assert_eq!(shown(&host), [true, true]);
+    click_on(&mut host, "done");
+    assert_eq!(shown(&host), [true, true]);
     click_on(&mut host, "choice");
+    assert_eq!(text(&host, "picks"), "Picked 1");
     assert_eq!(shown(&host), [true, false]);
     click_on(&mut host, "review");
     assert_eq!(shown(&host), [false, true]);
     // A popover command leaves an open modal dialog.
     click_on(&mut host, "choice");
     assert_eq!(shown(&host), [false, true]);
+    assert_eq!(text(&host, "picks"), "Picked 2");
+    assert!(!host.stale());
+    host.press(host.find("toggle").unwrap()).unwrap();
+    assert!(
+        !host.stale(),
+        "a popover command on a modal changed the frame"
+    );
     click_on(&mut host, "done");
     assert_eq!(shown(&host), [true, false]);
 }
