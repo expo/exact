@@ -59,7 +59,7 @@ fn only_a_scroller_that_can_drag_the_keyboard_selects_its_follower() {
 }
 
 #[test]
-fn only_content_sizing_selects_the_growing_editor() {
+fn the_text_area_class_matches_the_selected_host() {
     for enabled in [false, true] {
         let hooks = emit(enabled, false);
         assert_eq!(hooks.contains("GrowingTextArea.self"), enabled);

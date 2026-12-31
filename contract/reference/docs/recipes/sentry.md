@@ -138,7 +138,7 @@ The task observes the order result, so a failed report cannot trigger a loop.
 
 Use a fixed declaration name for `subject`. Choose `resource`, `mutation`
 or `collection` as appropriate. Use `write` for a named write. The helper keeps the standard
-`offline`, `timeout`, `refused`, `shape`, `storage` and `error` codes.
+`offline`, `unknown`, `timeout`, `refused`, `shape`, `storage` and `error` codes.
 Other codes become `domain`. Look in `contexts.contract` and the
 `exact.failure` tag. The report omits the message, reason and inputs.
 A settled request has no JavaScript stack. Use the TypeScript wrapper

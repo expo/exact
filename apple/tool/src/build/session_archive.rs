@@ -19,6 +19,7 @@ pub(super) struct SessionArchive {
     pub date_styles: bool,
     pub route_results: bool,
     pub send_keys: bool,
+    pub skipped_lists: bool,
     pub file_drops: bool,
     pub link_moves: bool,
     pub drag_results: bool,
@@ -60,6 +61,7 @@ pub(super) struct SessionArchive {
     pub pointer_titles: bool,
     pub access_options: bool,
     pub list_rotors: bool,
+    pub glass_unions: bool,
     pub window_rotors: bool,
     pub route_motion: bool,
     pub accessibility_actions: bool,
@@ -68,6 +70,7 @@ pub(super) struct SessionArchive {
     pub access_disabled: bool,
     pub press_detail: bool,
     pub apple_backdrop: bool,
+    pub backdrop_colour: bool,
     pub modal_panels: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
@@ -146,6 +149,7 @@ impl SessionArchive {
             date_styles: !plan.date_styles.is_empty(),
             route_results: plan.has_route_results(),
             send_keys: plan.has_send_keys(),
+            skipped_lists: plan.has_skipped_lists(),
             file_drops: crate::selection::file_drops(plan),
             link_moves: crate::selection::link_moves(plan),
             drag_results: crate::selection::drag_results(plan),
@@ -185,6 +189,7 @@ impl SessionArchive {
             pointer_titles: crate::selection::pointer_titles(plan),
             access_options: exact_core_plan::access_options(plan),
             list_rotors: exact_core_plan::list_rotors(plan),
+            glass_unions: exact_core_plan::glass_unions(plan),
             window_rotors: exact_core_plan::window_rotors(plan),
             route_motion: exact_core_plan::page_motion::has_page_motion(plan),
             accessibility_actions: exact_core_plan::accessibility_actions(plan),
@@ -193,6 +198,7 @@ impl SessionArchive {
             access_disabled: crate::selection::access_disabled(plan),
             press_detail: plan.needs_press_detail(),
             apple_backdrop: super::scene_headers::holds_backdrops(plan, false),
+            backdrop_colour: exact_core_plan::backdrops::names_colour(plan, "ios"),
             modal_panels: crate::selection::modal_panels(plan),
             popover_side: crate::selection::popover_side(plan),
             popover_anchor: crate::selection::popover_anchor(plan),
@@ -262,6 +268,7 @@ impl SessionArchive {
             self.route_results,
             self.shared_answers,
             self.send_keys,
+            self.skipped_lists,
         ]);
         if self.date_styles {
             dir.push_str("-dates");
@@ -271,6 +278,9 @@ impl SessionArchive {
         }
         if self.send_keys {
             dir.push_str("-send-keys");
+        }
+        if self.skipped_lists {
+            dir.push_str("-skipped-lists");
         }
         if self.functions {
             dir.push_str("-functions");
@@ -332,6 +342,7 @@ impl SessionArchive {
             (self.pointer_titles, "-titles", "exact_pointer_titles"),
             (self.access_options, "-access", "exact_access_options"),
             (self.list_rotors, "-list-rotors", "exact_list_rotors"),
+            (self.glass_unions, "-glass-unions", "exact_glass_unions"),
             (self.window_rotors, "-window-rotors", "exact_window_rotors"),
             (self.route_motion, "-route-motion", "exact_route_motion"),
             (
@@ -351,6 +362,11 @@ impl SessionArchive {
                 self.apple_backdrop,
                 "-apple-backdrop",
                 "exact_apple_backdrop",
+            ),
+            (
+                self.backdrop_colour,
+                "-backdrop-colour",
+                "exact_backdrop_colour",
             ),
             (self.modal_panels, "-modal-panels", "exact_popovers"),
             (self.popover_side, "-popover-side", "exact_popover_side"),

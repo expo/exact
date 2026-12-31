@@ -146,8 +146,10 @@ struct DialogRoot {
     closes: u32,
     detents: String,
     grabber: u32,
-    #[cfg(exact_apple_backdrop)]
+    #[cfg(all(exact_apple_backdrop, not(exact_backdrop_colour)))]
     backdrop: Option<exact_core_plan::backdrops::Backdrop>,
+    #[cfg(exact_backdrop_colour)]
+    backdrop: Option<(exact_core_plan::backdrops::Backdrop, Option<String>)>,
     #[cfg(exact_popover_side)]
     side: u32,
     popover: bool,
@@ -339,7 +341,20 @@ impl<const SELECT: u32> super::publication::Sites<SELECT> {
                 #[cfg(exact_apple_backdrop)]
                 backdrop: match prop(PropId::Dataset) {
                     Some(Value::Str(data)) if kind == 1 => {
-                        data.with_str(|s| exact_core_plan::backdrops::backdrop(&self.plan, s))
+                        #[cfg(not(exact_backdrop_colour))]
+                        let value =
+                            data.with_str(|s| exact_core_plan::backdrops::backdrop(&self.plan, s));
+                        #[cfg(exact_backdrop_colour)]
+                        let host = if cfg!(exact_host_appkit) {
+                            "macos"
+                        } else {
+                            "ios"
+                        };
+                        #[cfg(exact_backdrop_colour)]
+                        let value = data.with_str(|s| {
+                            exact_core_plan::backdrops::named_backdrop(&self.plan, s, host)
+                        });
+                        value
                     }
                     _ => None,
                 },
@@ -970,7 +985,17 @@ impl Dialogs {
                 ..dialog
             };
             #[cfg(exact_apple_backdrop)]
-            let dialog = if let Some(backdrop) = root.backdrop {
+            let dialog = if let Some(backdrop) = &root.backdrop {
+                #[cfg(exact_backdrop_colour)]
+                let (backdrop, name) = backdrop;
+                #[cfg(exact_backdrop_colour)]
+                if let Some(name) = name {
+                    insert(
+                        &mut tables.sides,
+                        exact_scene::BackdropColour::new(node),
+                        name.clone(),
+                    );
+                }
                 let [backdrop_light, backdrop_dark] = backdrop.color.unwrap_or_default();
                 Dialog {
                     backdrop_flags: u32::from(backdrop.color.is_some())

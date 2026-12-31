@@ -166,22 +166,11 @@ pub(crate) fn entry_id_expr(entry_var: &str, span: Span) -> Expr {
 
 pub(crate) fn route_arm_match(cond: &Expr, entry: &str) -> Option<String> {
     use contract_syntax::BinOp;
-    // A provider group's disjunction wraps several routes. Only its inner arms own a root.
     if let Expr::Binary(BinOp::And, l, r, _) = cond {
         return route_arm_match(l, entry).or_else(|| route_arm_match(r, entry));
     }
-    let Expr::Binary(BinOp::Eq, l, r, _) = cond else {
-        return None;
-    };
-    match (&**l, &**r) {
-        (Expr::Member(receiver, field, _), Expr::Str(name, _))
-        | (Expr::Str(name, _), Expr::Member(receiver, field, _))
-            if field == "name" && matches!(&**receiver, Expr::Ident(var, _) if var == entry) =>
-        {
-            Some(name.clone())
-        }
-        _ => None,
-    }
+    // A provider group's disjunction also asks where the visit stands. Only its inner arms own a root.
+    contract_syntax::inline::routes::arm_route(cond, entry)
 }
 
 pub(super) fn detents(row: &contract_syntax::RouteDecl, android: bool) -> Option<(&str, Span)> {

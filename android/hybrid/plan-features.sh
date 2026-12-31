@@ -161,6 +161,7 @@ read_plan_features() {
         has_video:--has-video \
         has_video_alpha:--has-video-alpha \
         has_video_controls:--has-video-controls \
+        has_video_cuts:--has-video-cuts \
         has_video_part:--has-video-part \
         has_video_picture:--has-video-picture \
         has_video_policy:--has-video-policy \
