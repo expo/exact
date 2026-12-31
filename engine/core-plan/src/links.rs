@@ -29,6 +29,7 @@ pub struct SourceLinks {
     pub(crate) public_account: bool,
     pub(crate) members: Members,
     pub(crate) visit_inputs: Option<state::visits::Reader>,
+    pub(crate) visit_status: Option<state::visits::Lister>,
     pub(crate) paginated: bool,
     pub(crate) failures: bool,
     pub(crate) mutation_owners: bool,
@@ -179,6 +180,12 @@ impl SourceLinks {
         self
     }
 
+    /// List the visits whose request is pending, failed or current.
+    pub const fn with_visit_status(mut self) -> Self {
+        self.visit_status = Some(state::visits::listed);
+        self
+    }
+
     pub const fn with_pages(mut self) -> Self {
         self.paginated = true;
         self.select()
@@ -209,6 +216,7 @@ pub const READS: &SourceLinks = &SourceLinks {
     public_account: false,
     members: Members::None,
     visit_inputs: None,
+    visit_status: None,
     paginated: false,
     failures: false,
     mutation_owners: false,
@@ -235,6 +243,7 @@ pub const SOURCES: &SourceLinks = &SourceLinks {
 pub const DYNAMIC_SOURCES: &SourceLinks = &SourceLinks {
     members: Members::Calls,
     visit_inputs: Some(state::visits::frame),
+    visit_status: Some(state::visits::listed),
     paginated: true,
     failures: true,
     mutation_owners: true,

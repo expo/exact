@@ -2,8 +2,9 @@
 //! A new visit has no rendered arm yet. Its inputs use the same initializers
 //! and enclosing entry as the arm, in declaration order.
 use super::*;
+use exact_core_data::Question;
 use exact_core_eval::routes::visit_id;
-use exact_plan::VisitInputsRow;
+use exact_plan::{VisitInputsRow, VisitStatus};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Edits<'a> {
@@ -24,6 +25,61 @@ pub(crate) type Reader = for<'a> fn(
     &'a Bodies,
     crate::RunLink,
 ) -> Box<dyn Scope + 'a>;
+
+pub(crate) type Lister =
+    fn(&exact_core_data::ResourceRows<'_>, usize, &Question, VisitStatus) -> Option<Value>;
+
+/// What an app needs for the requests that its visits own.
+pub(crate) struct Requests {
+    pub inputs: Option<Reader>,
+    status: Vec<(SlotsId, usize, VisitStatus)>,
+    lister: Option<Lister>,
+}
+
+impl Requests {
+    pub fn new(plan: &Plan, links: &crate::SourceLinks) -> Option<Box<Self>> {
+        let inputs = links.visit_inputs.filter(|_| !plan.visit_inputs.is_empty());
+        let status: Vec<_> = (links.visit_status.iter())
+            .flat_map(|_| plan.visit_status())
+            .map(|(slot, resource, status)| (slot, resource.0 as usize, status))
+            .collect();
+        (inputs.is_some() || !status.is_empty()).then(|| {
+            Box::new(Self {
+                inputs,
+                status,
+                lister: links.visit_status,
+            })
+        })
+    }
+}
+
+pub(crate) fn listed(
+    rows: &exact_core_data::ResourceRows<'_>,
+    resource: usize,
+    question: &Question,
+    status: VisitStatus,
+) -> Option<Value> {
+    rows.visit_status(resource, question, status)
+}
+
+impl State {
+    /// The slots that tell the status of each visit's request, as `question` leaves them.
+    pub(super) fn visit_status(
+        &self,
+        resource: usize,
+        question: &Question,
+    ) -> Vec<(SlotsId, Value)> {
+        let linked = self.visits.as_ref().and_then(|v| Some((v, v.lister?)));
+        let (Some((visits, list)), Some(data)) = (linked, &self.data) else {
+            return Vec::new();
+        };
+        let rows = data.resources();
+        (visits.status.iter())
+            .filter(|(_, of, _)| *of == resource)
+            .filter_map(|&(slot, _, status)| Some((slot, list(&rows, resource, question, status)?)))
+            .collect()
+    }
+}
 
 pub(crate) fn frame<'a>(
     plan: &'a Plan,

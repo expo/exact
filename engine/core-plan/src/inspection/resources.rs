@@ -48,6 +48,11 @@ pub(super) fn inspect<const SELECT: u32>(
         {
             missing_resource("resources.visit-inputs-unlinked");
         }
+        if !links.data.is_some_and(|link| link.visit_status.is_some())
+            && p.visit_status().any(|(_, of, _)| of == res_id)
+        {
+            missing_resource("resources.visit-status-unlinked");
+        }
         let src = p.str(r.source);
         let page = SELECT & PAGINATED != 0 && p.pagination(res_id).is_some();
         // The data unit holds one sample of a stream or a polled source, not one for each member.

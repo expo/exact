@@ -513,7 +513,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             if let Some((slot, value)) = state.covered_by(&self.plan, &staging.candidate.changes) {
                 staging.stage(turn, slot.0 as usize, value)?;
             }
-            let edited_visit = DATA && state.visit_inputs.is_some() && !locals.is_empty();
+            let edited_visit = DATA
+                && state.visits.as_ref().is_some_and(|v| v.inputs.is_some())
+                && !locals.is_empty();
             if edited_visit {
                 staging.ask_visits(|id| locals.values().any(|writes| writes.contains_key(&id)))?;
             }

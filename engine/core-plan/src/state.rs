@@ -129,7 +129,8 @@ struct State {
     baked: BTreeMap<usize, data::Baked>,
     project_fields: bool,
     order_members: bool,
-    visit_inputs: Option<visits::Reader>,
+    /// The requests that visits own, in an app where one reads its visit or shows its status.
+    visits: Option<Box<visits::Requests>>,
     schedule: bool,
     mutation_start: usize,
     region: Option<MountedRegion>,

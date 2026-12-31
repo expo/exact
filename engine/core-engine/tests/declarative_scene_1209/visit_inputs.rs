@@ -1,5 +1,5 @@
 use super::*;
-use exact_engine_api::{Deadlines, Reply};
+use exact_engine_api::{Deadlines, FailureKind, Reply};
 
 const SEARCH: &str = r#"
 routes nav:
@@ -253,6 +253,140 @@ fn routes_of_one_screen_keep_their_visits_apart() {
         engine.sync(loading).unwrap(),
         Answered::Node(None)
     ));
+}
+
+/// [`SEARCH`] with the status of its request, inside the slot of another component.
+fn status_screen() -> String {
+    SEARCH
+        .replace(
+            "  action another:",
+            "  derive label = failed(hits) ? `failed ${failure(hits)?.code ?? \"\"}` : pending(hits) ? \"loading\" : hits is Ok ? \"ready\" : \"idle\"\n  action again:\n    if failed(hits):\n      refresh hits\n  action another:",
+        )
+        .replace(
+            "      text hits testId",
+            "      Frame():\n        text label testId=`status-${visitId}`\n        text (match hits { case Ok(v) => \"ok \" + v, case Pending => \"wait\", case Failed(e) => e.code, case Idle => \"off\" }) testId=`match-${visitId}`\n        text (current(hits) ? \"current\" : \"stale\") testId=`current-${visitId}`\n      button \"Again\" press=again testId=`again-${visitId}`\n      text hits testId",
+        )
+        + "\ncomponent Frame:\n  slot\n  view:\n    column:\n      children\n"
+}
+
+#[test]
+fn an_app_links_the_status_of_visits_only_if_a_screen_reads_it() {
+    let link = ".with_visit_status()";
+    let plain = exact_core_link::emit(&contract::compile(SEARCH).unwrap()).unwrap();
+    assert!(!plain.contains(link));
+    let plan = contract::compile(&status_screen()).unwrap();
+    assert!(exact_core_link::emit(&plan).unwrap().contains(link));
+    let mut links = exact_core_link::DYNAMIC;
+    links.data = Some(
+        const {
+            &exact_core_plan::READS
+                .with_http_members()
+                .with_visit_inputs()
+        },
+    );
+    let admission = links.admit(&plan).unwrap();
+    assert!(admission
+        .missing
+        .contains_key("resources.visit-status-unlinked"));
+}
+
+/// The first frame already tells that the request of the page is out, also through a derive.
+#[test]
+fn a_page_that_opens_with_a_request_starts_as_loading() {
+    let mut engine = visit_engine(&status_screen());
+    engine.open("/?q=first").unwrap();
+    present(&mut engine);
+    assert_text(&mut engine, "status-0", "loading");
+    assert_text(&mut engine, "match-0", "wait");
+    assert_text(&mut engine, "current-0", "stale");
+    let first = lookup(&mut engine, "first");
+    assert_eq!(engine.deliver(&first, reply("Notes")), Verdict::Accepted);
+    present(&mut engine);
+    assert_text(&mut engine, "status-0", "ready");
+    assert_text(&mut engine, "current-0", "current");
+}
+
+/// A screen reads the status of its own visit's request, whatever the other visits wait for.
+/// The pages come from one route, or from two that share the view.
+#[test]
+fn a_visit_reads_only_the_status_of_its_own_request() {
+    let status = status_screen();
+    let alias = status
+        .replace(
+            " Search\n",
+            " Search\n  other \"/other\" ?q: string = \"\" Search\n",
+        )
+        .replace(
+            r#"path("search", q="second")"#,
+            r#"path("other", q="second")"#,
+        );
+    let settled = |engine: &mut CoreEngine| {
+        assert_text(engine, "status-0", "ready");
+        assert_text(engine, "match-0", "ok Notes");
+        assert_text(engine, "current-0", "current");
+        assert_text(engine, "hits-0", "Notes");
+        assert_text(engine, "draft-0", "first");
+    };
+    for source in [&status, &alias] {
+        let mut engine = visit_engine(source);
+        engine.open("/").unwrap();
+        present(&mut engine);
+        assert_text(&mut engine, "status-0", "idle");
+        post(&mut engine, "input-0", Some("first"));
+        assert_text(&mut engine, "status-0", "loading");
+        let first = lookup(&mut engine, "first");
+        assert_eq!(engine.deliver(&first, reply("Notes")), Verdict::Accepted);
+        present(&mut engine);
+        settled(&mut engine);
+
+        post(&mut engine, "push-0", None);
+        present(&mut engine);
+        let second = lookup(&mut engine, "second");
+        assert_text(&mut engine, "status-1", "loading");
+        assert_text(&mut engine, "match-1", "wait");
+        assert_text(&mut engine, "current-1", "stale");
+        settled(&mut engine);
+
+        let refused = || Reply::Failed {
+            kind: FailureKind::Network,
+            message: "offline".into(),
+        };
+        assert_eq!(engine.deliver(&second, refused()), Verdict::Accepted);
+        present(&mut engine);
+        assert_text(&mut engine, "match-1", "offline");
+        assert_text(&mut engine, "status-1", "failed offline");
+        settled(&mut engine);
+
+        // `refresh` asks for every visit, and each one waits for its own answer.
+        let both = |engine: &mut CoreEngine| {
+            let mut asked = engine.take_work();
+            assert_eq!(asked.len(), 2, "{asked:?}");
+            asked.sort_by(|a, b| a.url.cmp(&b.url));
+            <[_; 2]>::try_from(asked)
+                .unwrap()
+                .map(|work| work.capability)
+        };
+        post(&mut engine, "again-1", None);
+        let [first, _] = both(&mut engine);
+        assert_text(&mut engine, "status-0", "loading");
+        assert_eq!(engine.deliver(&first, refused()), Verdict::Accepted);
+        present(&mut engine);
+        assert_text(&mut engine, "status-0", "failed offline");
+        assert_text(&mut engine, "current-0", "current");
+        assert_text(&mut engine, "hits-0", "Notes");
+        assert_text(&mut engine, "status-1", "loading");
+        post(&mut engine, "again-0", None);
+        let [first, retried] = both(&mut engine);
+        assert_eq!(engine.deliver(&first, reply("Notes")), Verdict::Accepted);
+        present(&mut engine);
+        assert_text(&mut engine, "status-1", "loading");
+        settled(&mut engine);
+        assert_eq!(engine.post(Event::Back), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        present(&mut engine);
+        assert_eq!(engine.deliver(&retried, reply("Late")), Verdict::Cancelled);
+        settled(&mut engine);
+    }
 }
 
 /// In an app every turn moves the clock, and a request then reads the inputs of all visits.

@@ -40,8 +40,35 @@ beforeAll(async () => {
   const live = join(root, 'live');
   cpSync(join(fixtures, 'search'), live, {recursive: true});
   writeFileSync(join(live, 'app.contract'), open.replace('?q={term}"\n', '?q={term}"\n  live\n'));
-  const folders = {private: app, guarded, shared, live};
-  for (const app of ['search', 'refresh', 'outlet', 'results', 'child']) folders[app] = join(fixtures, app);
+  const statusShared = join(root, 'status-shared');
+  cpSync(join(fixtures, 'status'), statusShared, {recursive: true});
+  const status = readFileSync(join(statusShared, 'app.contract'), 'utf8');
+  writeFileSync(join(statusShared, 'app.contract'), status
+    .replace(' Search\n', ' Search\n  find "/find" ?q: string = "" Search\n')
+    .replace('path("search", q=', 'path("find", q='));
+  // The page shows the status of its request and never the answer.
+  const statusOnly = join(root, 'status-only');
+  cpSync(join(fixtures, 'search'), statusOnly, {recursive: true});
+  writeFileSync(join(statusOnly, 'app.contract'), `routes nav:
+  home "/" render=build Home
+
+source lookup(term: string) -> string:
+  url "https://requests.example/hits?q={term}"
+
+component App:
+  view:
+    main:
+      outlet
+
+component Home:
+  resource hits = lookup("plans") as shape string
+  view:
+    text (pending(hits) ? "loading" : failed(hits) ? "failed" : "ready") testId="status"
+`);
+  const folders = {
+    private: app, guarded, shared, live, 'status-shared': statusShared, 'status-only': statusOnly,
+  };
+  for (const app of ['search', 'status', 'refresh', 'outlet', 'results', 'child']) folders[app] = join(fixtures, app);
   for (const [app, folder] of Object.entries(folders)) {
     for (const mode of modes) servers[`${app}/${mode}`] = publish(folder, app, mode);
   }
@@ -104,6 +131,10 @@ async function open(server, path, body) {
       const response = await route.request().response();
       if (response) await response.finished();
       else expect(route.request().failure()).not.toBeNull();
+      await settle(page);
+    },
+    async fail(index) {
+      await asked[index].route.abort();
       await settle(page);
     },
     async answerNext(term, text) {
@@ -297,4 +328,66 @@ each('outlet', '/', 'a delayed outlet searches with the draft at its mount', asy
   await app.text('draft-0', 'edited');
   await app.text('hits-0', 'Edited');
   await app.asks('v1', 'v2', 'edited');
+});
+
+// A covered page is not redrawn, so each step reads the page on top.
+const ownStatus = async app => {
+  const status = async (visit, label, matched, current) => {
+    await app.text(`status-${visit}`, label);
+    await app.text(`match-${visit}`, matched);
+    await app.text(`current-${visit}`, current);
+  };
+  await status(1, 'idle', 'off', 'stale');
+  await app.fill('input-1', 'first');
+  await app.asks('first');
+  await status(1, 'loading', 'wait', 'stale');
+  await app.answer(0, 'Notes');
+  await status(1, 'ready', 'ok Notes', 'current');
+
+  await app.click('push-1');
+  await app.asks('first', 'second');
+  await status(2, 'loading', 'wait', 'stale');
+  await app.fail(1);
+  await status(2, 'failed offline', 'offline', 'stale');
+
+  // `refresh` asks for every visit, and each one waits for its own answer.
+  await app.click('again-2');
+  await app.asks('first', 'second', 'first', 'second');
+  await status(2, 'loading', 'wait', 'stale');
+  await app.answer(3, 'Second');
+  await status(2, 'ready', 'ok Second', 'current');
+  await app.fail(2);
+  await status(2, 'ready', 'ok Second', 'current');
+
+  await app.page.goBack();
+  await status(1, 'failed offline', 'offline', 'current');
+  await app.text('hits-1', 'Notes');
+  await app.text('draft-1', 'first');
+  await app.click('again-1');
+  await app.asks('first', 'second', 'first', 'second', 'first');
+  await status(1, 'loading', 'wait', 'current');
+  await app.answer(4, 'Notes');
+  await status(1, 'ready', 'ok Notes', 'current');
+
+  await app.click('push-1');
+  await app.asks('first', 'second', 'first', 'second', 'first', 'second');
+  await status(3, 'loading', 'wait', 'stale');
+  await app.page.goBack();
+  await status(1, 'ready', 'ok Notes', 'current');
+  await app.answer(5, 'Late');
+  await status(1, 'ready', 'ok Notes', 'current');
+  await app.text('hits-1', 'Notes');
+};
+each('status', '/search', 'a visit reads only the status of its own request', ownStatus);
+each('status-shared', '/search', 'two routes of one page read their own status', ownStatus);
+
+each('status-only', '/', 'a page that shows only the status of its request asks', async app => {
+  await app.asks('plans');
+  await app.text('status', 'loading');
+  await app.answer(0, 'Plans');
+  await app.text('status', 'ready');
+});
+test('a prerendered page starts as loading', () => {
+  const html = readFileSync(join(root, 'dist/status-only/release/index.html'), 'utf8');
+  expect(html).toMatch(/>loading</);
 });
