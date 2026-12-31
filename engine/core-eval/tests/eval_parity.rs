@@ -939,3 +939,22 @@ fn chained_callbacks_reuse_the_final_size_while_the_result_is_shared() {
         }
     }
 }
+
+#[test]
+fn scratch_releases_a_new_list_after_each_binding() {
+    let (plan, slot, _) = test_plan();
+    let mut wire = Asm::new();
+    for _ in 0..64 {
+        wire.load_slot(slot);
+    }
+    wire.list(64);
+    let steps = lower(&wire.finish()).unwrap();
+    let mut scratch = Scratch::default();
+    let mut scope = TestScope::new(vec![Value::Number(-0.)]);
+    for run in [Scratch::run, Scratch::run_retained] {
+        let Value::List(items) = run(&mut scratch, &steps, &plan, &mut scope).unwrap() else {
+            panic!()
+        };
+        assert_eq!(exact_plan::Items::strong_count(&items), 1);
+    }
+}

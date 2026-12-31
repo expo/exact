@@ -793,15 +793,7 @@ impl Scratch {
         plan: &Plan,
         scope: &mut dyn Scope,
     ) -> Result<Value, Trap> {
-        let mut eval = Evaluation::default();
-        eval.fuel.sizes = core::mem::take(&mut self.sizes);
-        let result = execute(&mut Frame::new(steps, plan, scope, self, &mut eval));
-        self.stack.clear();
-        self.locals.clear();
-        if result.is_ok() {
-            self.sizes = eval.fuel.sizes;
-        }
-        result
+        self.evaluate::<false>(steps, plan, scope)
     }
 
     /// A computed region subject, normalized before retention (LLP 1190 C10).
@@ -811,8 +803,29 @@ impl Scratch {
         plan: &Plan,
         scope: &mut dyn Scope,
     ) -> Result<Value, Trap> {
-        let result = self.run(steps, plan, scope)?;
-        Ok(normalize(result, self.sizes.clean()))
+        self.evaluate::<true>(steps, plan, scope)
+    }
+
+    fn evaluate<const RETAIN: bool>(
+        &mut self,
+        steps: &[Step],
+        plan: &Plan,
+        scope: &mut dyn Scope,
+    ) -> Result<Value, Trap> {
+        let mut eval = Evaluation::default();
+        eval.fuel.sizes = core::mem::take(&mut self.sizes);
+        let result = execute(&mut Frame::new(steps, plan, scope, self, &mut eval));
+        self.stack.clear();
+        self.locals.clear();
+        let mut value = result?;
+        let sizes = eval.fuel.sizes;
+        if RETAIN {
+            value = normalize(value, sizes.clean());
+        }
+        if !sizes.provisional {
+            self.sizes = sizes;
+        }
+        Ok(value)
     }
 }
 
