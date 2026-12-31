@@ -198,6 +198,13 @@ impl Site<'_> {
                     left.yes = format!("({})+({})", left.yes, right.yes);
                     left.no = format!("({})+({})", left.no, right.no);
                 }
+                (None, None) => {
+                    // Keep the literal marks so the page can share each string.
+                    left.yes.push('+');
+                    left.yes.push_str(&right.yes);
+                    left.no.push('+');
+                    left.no.push_str(&right.no);
+                }
                 _ => return false,
             }
             prev.js = crate::expr::conditional(&left.test, &left.yes, &left.no);
@@ -598,7 +605,21 @@ impl Site<'_> {
             styles.push(css);
         } else {
             let mut value = super::prepare_value(plan, b.expr, scope, id, css, census)?;
-            value.choice = choice;
+            value.choice = choice.filter(|arms| {
+                if value.cache.is_some() {
+                    return true;
+                }
+                // Without a cache, share only a root derive choosing two literals.
+                let literal = |s: &str| {
+                    s.starts_with('\0') && s.ends_with('\0') && s.matches('\0').count() == 2
+                };
+                arms.test
+                    .strip_prefix('d')
+                    .and_then(|s| s.strip_suffix("('')"))
+                    .is_some_and(|id| id.parse::<u32>().is_ok())
+                    && literal(&arms.yes)
+                    && literal(&arms.no)
+            });
             live_styles.push((b.id, value));
         }
         Ok(())
