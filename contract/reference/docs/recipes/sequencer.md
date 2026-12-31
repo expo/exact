@@ -1,4 +1,11 @@
+<!-- Published on exact.expo.dev. Keep contributor notes, LLPs, and checklists in README.md or issues/. -->
+
 # Recipe: a step sequencer
+
+Loop a backing pattern on one clock with the audio module, trigger WAV pads
+with `playSound`, and score MIDI or microphone input against the take.
+
+**Targets** Web, iOS, Android, macOS
 
 Run `exact module install audio` on standalone iOS, macOS, Android or web.
 The [practice example](../../../../modules/AUTHORING.md#schedule-short-sounds)

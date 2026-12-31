@@ -162,11 +162,24 @@ test('Exact 3 recipes serve HTML and Markdown, redirect legacy aliases, and rewr
   expect(await get('/docs/recipes.md')).toEqual({ status: 200, type: 'text/markdown', location: null });
   expect(await get('/docs/recipes/tabs')).toEqual({ status: 200, type: 'text/html', location: null });
   expect(await get('/docs/recipes/tabs.md')).toEqual({ status: 200, type: 'text/markdown', location: null });
+  expect(await get('/docs/recipes/sequencer')).toEqual({ status: 200, type: 'text/html', location: null });
+  expect(await get('/docs/recipes/sequencer.md')).toEqual({ status: 200, type: 'text/markdown', location: null });
   expect(await get('/recipes')).toMatchObject({ status: 301, location: '/docs/recipes' });
   expect(await get('/recipes/corner-overlay')).toMatchObject({ status: 301, location: '/docs/recipes/corner-overlay' });
+  expect(await get('/recipes/sequencer')).toMatchObject({ status: 301, location: '/docs/recipes/sequencer' });
   const listRowsMd = await Bun.file(resolve(site, 'dist.pages/docs/recipes/list-rows.md')).text();
   expect(listRowsMd).toContain(`${siteConfig.origin}/docs/learn/data.md#save-a-small-value`);
   expect(listRowsMd).not.toContain('github.com/expo/exact/blob/');
+  const sentryMd = await Bun.file(resolve(site, 'dist.pages/docs/recipes/sentry.md')).text();
+  expect(sentryMd).toContain(`${siteConfig.origin}/docs/examples/sentry.md`);
+  expect(sentryMd).toContain(`${siteConfig.origin}/docs/examples/sentry.md#start-the-receiver`);
+  expect(sentryMd).not.toContain('`apps/sentry/GUIDE.md`');
+  const packagesMd = await Bun.file(resolve(site, 'dist.pages/docs/packages.md')).text();
+  expect(packagesMd).toContain('#### Send a VoIP push payload');
+  expect(packagesMd).not.toContain('packages/calls/README.md');
+  const askForAccessMd = await Bun.file(resolve(site, 'dist.pages/docs/modules/ask-for-access.md')).text();
+  expect(askForAccessMd).toContain(`${siteConfig.origin}/docs/packages.md#exactcalls`);
+  expect(askForAccessMd).not.toContain('packages/calls/README.md');
 });
 
 test('old Markdown URLs and Accept: text/markdown on old root paths 301 redirect to /docs/...md, while /docs serves Markdown', async () => {

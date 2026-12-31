@@ -724,7 +724,7 @@ while the app stays active. Measure again on resume. Output latency,
 clock resolution and playback stalls can still affect what you hear.
 
 On iOS and the web, `start + shift` is also the start of the take for
-[keyframes](../docs/site/pages/motion.md#start-with-a-sound). A note whose
+[keyframes](https://exact.expo.dev/docs/learn/motion#start-with-a-sound). A note whose
 animation reaches the playhead after one second takes
 `-exact-animation-start-time=(start + shift + beatMs - 1000)`. Android
 and macOS refuse it.
@@ -8451,14 +8451,14 @@ provider that requires both `speech.recognize` and `media.microphone` can
 replace the call's audio session. Exact refuses to link them alongside the
 transport. This includes the installed `local/speech` provider.
 
-To ring a stopped app, add [`@exact/calls`](packages/calls/README.md).
+To ring a stopped app, add [`@exact/calls`](PACKAGES.md#exactcalls).
 It uses `app.launch` and `device.calls-push` to register with PushKit before
 the first window opens. Keep `device.calls` on the transport. Follow the
-[call events example](packages/calls/README.md) to run a transport operation
+[call events example](PACKAGES.md#exactcalls) to run a transport operation
 on Answer or Decline while the phone is locked. Call the Swift module
 directly from a Contract action. It must work without a window or a user
 gesture. The app’s TypeScript, Rust queries and Contract HTTP requests
-need a scene. A [local call history](packages/calls/tests/ios/history.contract)
+need a scene. A [local call history](PACKAGES.md#keep-a-local-call-history)
 can record the event before the first window opens. Account collections
 cannot use `callEvents` on iOS. Canvas apps need a scene. Request
 microphone access beforehand.
