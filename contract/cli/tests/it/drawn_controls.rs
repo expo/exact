@@ -4,7 +4,9 @@
 use crate::exact_runner::{DataError, DataSource, Kernel, Runner, Value};
 use crate::folder::Folder;
 use exact_core_plan::BindingKey;
-use exact_kernel_style::{generated::PropId, Dimension, NodeType, StyleId, StyleProps};
+use exact_kernel_style::{
+    generated::PropId, Dimension, NodeType, StyleId, StyleProps, TextOverflow,
+};
 use exact_plan::BindingsRow;
 use std::path::PathBuf;
 
@@ -207,6 +209,24 @@ fn a_lists_row_has_the_look_but_for_the_states_of_its_cell() {
     let app = App::new("uniform", &row("", hovered));
     let refused = contract::compile_path(&app.page()).err().unwrap();
     assert!(refused.message.contains("a list's row"), "{refused:?}");
+}
+
+#[test]
+fn how_a_caption_fits_is_a_style_of_its_text() {
+    let fit = "appearance=\"auto\" text-fit=\"shrink 60%\" white-space=\"nowrap\"";
+    let page = format!("      button {fit}:\n        text \"Save\" testId=\"at\"\n");
+    let app = App::new("uniform", &page);
+    let (kind, style) = app.at();
+    assert_eq!(kind, NodeType::Text);
+    assert_eq!(style.min_width, Dimension::Points(0.));
+    assert_eq!(style.text_overflow, TextOverflow::Ellipsis);
+    let plan = contract::compile_path(&app.page()).unwrap();
+    let fits = |node: &exact_plan::NodesRow| {
+        let mut rows = node.bindings.iter().map(|id| plan.binding(id));
+        rows.any(|b| b.is_style(StyleId::Fit))
+    };
+    let kinds = plan.nodes.iter().filter(|n| fits(n)).map(|n| n.node_type);
+    assert_eq!(kinds.collect::<Vec<_>>(), [NodeType::Text as u8]);
 }
 
 #[test]
