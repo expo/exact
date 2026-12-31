@@ -4,6 +4,7 @@ use super::*;
 // Keep attribute and style projection off the stack while visiting descendants.
 pub(super) struct OpenElement {
     pub(super) close: String,
+    pub(super) place: bool,
     pub(super) collect_links: bool,
     pub(super) interactive: bool,
     pub(super) label: bool,
@@ -37,6 +38,7 @@ pub(super) fn open(
         outlet,
         top,
         ids,
+        pending_offsets,
     } = context;
     let site = runner.view_site(node.id).ok_or_else(|| {
         if node.props.str(PropId::ListItemKey).is_some() {
@@ -496,6 +498,7 @@ pub(super) fn open(
         .as_ref()
         .filter(|_| node.props.str(PropId::NavigationKey).is_none())
         .map(|key| (PropId::NavigationKey, key));
+    let mut opening = String::new();
     for (id, value) in node.props.iter().chain(implied) {
         let key = format!("property {}:{}", site.0, id.name());
         census.want(key.clone());
@@ -662,14 +665,16 @@ pub(super) fn open(
                     if !crate::page_scroll::scrolls(plan, site) =>
                 {
                     page.bound_scroll = true;
-                    if !*live || census.split_regions || census.data_regions {
+                    let separate = !*live || census.split_regions || census.data_regions;
+                    if separate || !census.development && page.viewport_reads.is_some() {
                         let axis = if id == PropId::ScrollTop {
                             "top"
                         } else {
                             "left"
                         };
                         let offset = value.as_float().expect("scroll offsets are numbers");
-                        attrs.push_str(&format!(" data-exact-{axis}=\"{offset}\""));
+                        let target = if separate { &mut attrs } else { &mut opening };
+                        target.push_str(&format!(" data-exact-{axis}=\"{offset}\""));
                     }
                 }
                 PropId::ScrollStart => attrs.push_if(
@@ -871,6 +876,10 @@ pub(super) fn open(
     }
     // Group the attributes shared across rows before the item identifier.
     page.html.push_str(&row_id);
+    let place = !opening.is_empty();
+    if place {
+        pending_offsets.push((page.html.len(), Opening::Attributes(opening)));
+    }
     page.html.push('>');
     if let Some(href) = region_link.filter(|_| collect_links) {
         record_region_link(&mut page.region_links, &href);
@@ -943,6 +952,7 @@ pub(super) fn open(
     }
     Ok(Some(OpenElement {
         close,
+        place,
         collect_links,
         interactive,
         label: label.is_some(),

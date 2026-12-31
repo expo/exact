@@ -698,12 +698,16 @@ fn a_row_key_cannot_shadow_a_popover_outside_its_literal_edges() {
       for i in range(2) key=`item-${i}`:
         text "Row" id=`item-${i}`
 "#;
-    for (row, match_id) in [("item-${i}", "item-0"), ("${i}-item", "0-item")] {
-        let page = source.replace("item-${i}", row);
-        let (_dir, request) = fixture(&page);
+    for (row, match_id) in [
+        ("item-${i}", "item-0"),
+        ("${i}-item", "0-item"),
+        ("order${i}order", "order0order"),
+    ] {
+        let page = |target| source.replace("order", target).replace("item-${i}", row);
+        let (_dir, request) = fixture(&page("order"));
         crate::prepare(&request).unwrap();
 
-        let (_dir, collision) = fixture(&page.replace("order", match_id));
+        let (_dir, collision) = fixture(&page(match_id));
         refused(&collision, "constant id is declared more than once");
     }
 }

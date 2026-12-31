@@ -1,7 +1,7 @@
 //! Build-time input sets bound the walk before it enters a retained subtree.
 use crate::control_emission::{choose, optional, pick, select, CLAIM};
 use crate::events::Template;
-use crate::{expr::Scope, plan::Plan};
+use crate::{expr::Scope, plan::Plan, projection::props};
 use exact_plan::{ArmsId, BindingsId, Code, NodesId, Opcode};
 use std::collections::{BTreeMap, BTreeSet};
 #[path = "binding-comparisons.rs"]
@@ -42,7 +42,7 @@ pub(crate) fn direct_prop(
     node: &exact_plan::NodesRow,
     id: exact_kernel_style::PropId,
 ) -> bool {
-    use crate::projection::{nodes, props};
+    use crate::projection::nodes;
     use exact_kernel_style::{NodeType, PropId::*};
     let kind = NodeType::from_wire(node.node_type);
     match id {
@@ -227,17 +227,22 @@ pub(crate) fn data_resource_patch<'a>(
 ) -> Result<std::borrow::Cow<'a, str>, String> {
     let step = data_attr_step(plan);
     let css = custom_step(plan);
-    // A URL shell without custom properties keeps its plain attribute loop.
-    if css.is_empty() && (plan.router.is_some() || step.is_empty()) {
+    let offsets = props::offsets(plan);
+    if !offsets && css.is_empty() && (plan.router.is_some() || step.is_empty()) {
         return Ok(template.into());
     }
+    let skip = pick(offsets, props::SKIP_OFFSETS);
     let anchor = "for(const [name,value] of Object.entries(row.attrs))";
-    crate::active::events::replace_once(
+    let mut patch = crate::active::events::replace_once(
         template,
         &format!("{anchor}if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);"),
-        &format!("{anchor}{{{css}{step}if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);}}"),
-    )
-    .map(Into::into)
+        &format!("{anchor}{{{skip}{css}{step}if(node.getAttribute(name)!==String(value))node.setAttribute(name,value);}}"),
+    )?;
+    if offsets {
+        patch.after("else patch(node,row.children);", props::PLACE_OFFSETS)?;
+        patch.push_str(&props::scroll_offsets(plan));
+    }
+    Ok(patch.into())
 }
 
 #[test]

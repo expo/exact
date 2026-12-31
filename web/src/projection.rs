@@ -210,6 +210,55 @@ struct Context<'a> {
     /// The key of the one page that a document without a session draws.
     top: Option<&'a str>,
     ids: props::MountedIds,
+    /// Only the finished document tells us whether startup can pause.
+    pending_offsets: Vec<(usize, Opening)>,
+}
+
+enum Opening {
+    Attributes(String),
+    Place,
+}
+
+fn place_box(live: bool) -> String {
+    // Adoption compares the request with the opening value even if the reader has moved on.
+    let remember = pick(
+        live,
+        "n._opened={scrollLeft:left&&+left,scrollTop:top&&+top};",
+    );
+    format!(
+        "const {{exactLeft:left,exactTop:top}}=n.dataset;{remember}\
+         n.scrollTo({{top,left,behavior:'instant'}})"
+    )
+}
+
+// A large document can paint while its last rows are still arriving. Place each box
+// as soon as its own children are parsed, before yielding to either startup task.
+fn place_before_pause(page: &mut Page, openings: Vec<(usize, Opening)>) {
+    if !page.boot.paused || openings.is_empty() {
+        return;
+    }
+    let script = format!(
+        "<script>{{const n=document.currentScript.parentElement;document.currentScript.remove();{}}}</script>",
+        place_box(true)
+    );
+    let inserts = openings.iter().map(|(at, opening)| {
+        let text = match opening {
+            Opening::Attributes(attrs) => attrs,
+            Opening::Place => &script,
+        };
+        (*at, text)
+    });
+    let extra: usize = inserts.clone().map(|(_, text)| text.len()).sum();
+    let mut html = String::with_capacity(page.html.len() + extra);
+    let mut start = 0;
+    for (at, text) in inserts {
+        html.push_str(&page.html[start..at]);
+        html.push_str(text);
+        start = at;
+    }
+    html.push_str(&page.html[start..]);
+    page.html = html;
+    page.fixed_script = true;
 }
 
 pub(crate) fn frame_region<'a>(
@@ -400,6 +449,7 @@ pub(crate) fn project_plan<'p>(
         outlet: ColdOutlet::Absent,
         top: None,
         ids: props::MountedIds::default(),
+        pending_offsets: Vec::new(),
     };
     for (index, root) in runner.roots().iter().enumerate() {
         let node = runner.view_node(*root).expect("A snapshot root exists");
@@ -517,6 +567,7 @@ pub(crate) fn project_plan<'p>(
         crate::embed_build::fragment_focus(std::sync::Arc::make_mut(&mut page.activation))
             .map_err(unsupported)?;
     }
+    place_before_pause(&mut page, context.pending_offsets);
     let before = page.html.len();
     let active = !page.activation.is_empty() || page.inline_press;
     if active && live {
@@ -593,17 +644,10 @@ pub(crate) fn project_plan<'p>(
     page.boot.cold &= !page.bound_scroll;
     let waits = context.census.split_regions || context.census.data_regions;
     if page.bound_scroll && (!live || waits) {
-        // A session keeps a manual scroll where it wants the same offsets. A shell
-        // opens for many addresses, so its session can want others: it jumps there.
-        let remember = pick(
-            live,
-            "n._opened={scrollLeft:left&&+left,scrollTop:top&&+top};",
-        );
+        let place = place_box(live);
         let leave = pick(live && !page.adopts, "document.currentScript.remove();");
         page.run_fixed(&format!(
-            "for(const n of ({root}).querySelectorAll('[data-exact-top],[data-exact-left]')){{\
-             const {{exactLeft:left,exactTop:top}}=n.dataset;{remember}\
-             n.scrollTo({{top,left,behavior:'instant'}})}}{leave}"
+            "for(const n of ({root}).querySelectorAll('[data-exact-top],[data-exact-left]')){{{place}}}{leave}"
         ));
     }
     crate::page_scroll::publish(plan, &mut page);
