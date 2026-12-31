@@ -1005,3 +1005,29 @@ fn slot_chains_follow_export_maps_and_type_token_leading() {
         "{all:?}"
     );
 }
+
+#[test]
+fn a_slot_can_turn_about_y_until_it_is_edge_on() {
+    for (turn, hidden) in [
+        ("perspective(800px) rotateY(6deg)", false),
+        ("rotateY(90deg)", true),
+        ("rotateY(-270deg)", true),
+    ] {
+        let errors = build(
+            &card(&format!(
+                "    column transform=\"{turn}\"\n      children\n"
+            )),
+            true,
+            true,
+        );
+        assert_eq!(!errors.is_empty(), hidden, "{turn}: {errors:?}");
+        if hidden {
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.message.contains("collapses its area")),
+                "{errors:?}"
+            );
+        }
+    }
+}

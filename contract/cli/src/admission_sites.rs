@@ -149,7 +149,7 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
     let refusal = |(index, node)| {
         let (value, message) = node_bindings(plan, &node).find_map(|b| {
             if target != "web" && b.is_style(StyleId::Transform)
-                && exact_core_plan::result_has(plan, b.expr, |s| exact_kernel_style::style::space::Transform::tilt(s).is_some())
+                && has_tilt(plan, &b)
             {
                 return Some((b, format!("Only the web draws `rotateY()` with or without `perspective()` in `transform`. For `{target}`, omit the tilt and keep `translate` and `rotate`.")));
             }
@@ -833,6 +833,12 @@ pub(crate) fn reorder_refusals(
     plan.nodes.iter().enumerate().filter_map(refusal).collect()
 }
 
+fn has_tilt(plan: &Plan, binding: &exact_plan::BindingsRow) -> bool {
+    exact_core_plan::result_has(plan, binding.expr, |s| {
+        exact_kernel_style::style::space::Transform::tilt(s).is_some()
+    })
+}
+
 /// Whether the plan has a `transform` list, and the first function in one that has no property
 /// of its own.
 fn saved_transform(
@@ -856,7 +862,7 @@ fn saved_transform(
     });
     let bindings = boxes.flat_map(|node| node_bindings(plan, &node).collect::<Vec<_>>());
     let in_box = bindings
-        .filter(|b| b.is_style(StyleId::Transform))
+        .filter(|b| b.is_style(StyleId::Transform) && !has_tilt(plan, b))
         .map(|b| {
             let ops = exact_plan::bytecode::instructions_of(plan.read_code_at(b.expr).0);
             let texts = ops.flatten().filter(|op| op.op == Opcode::Str);

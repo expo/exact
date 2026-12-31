@@ -200,6 +200,10 @@ fn a_saved_backdrop_colour_is_not_read_from_the_data_of_the_app() {
 #[test]
 fn y_turns_are_literal_box_choices() {
     for view in [
+        r#"view transform="rotateY(5deg)""#,
+        r#"button "Tilt" transform="rotateY(5deg)""#,
+        r#"svg transform="rotateY(5deg)""#,
+        r#"box transform="rotateY(6deg)" transition="transform 1s""#,
         r#"text "Tilt" transform="rotateY(5deg)""#,
         "svg:\n      rect width=10 height=10 transform=\"rotateY(5deg)\"",
         r#"box transform="perspective(800px)""#,
@@ -219,4 +223,22 @@ fn y_turns_are_literal_box_choices() {
             "{view}: {error}"
         );
     }
+}
+
+#[test]
+fn terminal_reports_only_the_turn() {
+    let path = Path::new("app.contract");
+    let src = "component App:\n  state on = true\n  view:\n    box transform=(on ? \"rotateY(6deg)\" : \"none\")\n";
+    let (plan, map) = contract::compile_path_source_mapped(path, src).unwrap();
+    for source in [Some(&map), None] {
+        let errors = contract::check_plan_target(&plan, "terminal", source, path).unwrap_err();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].message.contains("rotateY"));
+    }
+}
+
+#[test]
+fn y_turn_keyframes_are_refused() {
+    let src = "keyframes up:\n  from transform=\"rotateY(6deg)\"\ncomponent App:\n  view:\n    box animation=\"up 1s\"\n";
+    assert_eq!(contract::compile(src).unwrap_err().id, "lower-keyframes");
 }

@@ -1426,3 +1426,11 @@ component App
         Some(r#"{"fx":"bloom","offset":"2"}"#)
     );
 }
+
+#[test]
+fn a_bound_svg_transform_cannot_turn_about_y() {
+    let r = boot("component App:\n  state value = \"rotateY(5deg)\"\n  view:\n    svg:\n      rect testId=\"shape\" transform=value width=10 height=10\n");
+    let k = r.kernel();
+    let node = k.node_by_key(k.find_by_test_id("shape")[0]).unwrap();
+    assert!(node.style.transform.is_none(), "{:?}", node.style.transform);
+}

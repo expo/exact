@@ -328,8 +328,7 @@ impl Transform {
         let (name, args) = text.trim_ascii().split_once('(')?;
         let (perspective, angle) = if name.eq_ignore_ascii_case("perspective") {
             let (px, rest) = args.split_once(')')?;
-            let px = px.trim_ascii().to_ascii_lowercase();
-            let distance = exact_num::css_f32(px.strip_suffix("px")?)?;
+            let distance = parse_pixel_length(px.trim_ascii())?;
             let (turn, angle) = rest.trim_ascii_start().split_once('(')?;
             if distance < 0.0 || !turn.eq_ignore_ascii_case("rotateY") {
                 return None;
@@ -347,7 +346,7 @@ impl Transform {
         {
             return None;
         }
-        let (_, degrees) = rotate_grammar(angle)?;
+        let (_, degrees) = rotate(angle)?;
         Some(Self::Tilt {
             perspective,
             degrees,
@@ -390,6 +389,40 @@ impl Transform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn box_turns_round_trip_and_keep_zero_distinct_from_none() {
+        link();
+        for (input, css) in [
+            ("perspective(0)rotateY(0)", "perspective(0px) rotateY(0deg)"),
+            (
+                "perspective(0px) rotateY(6deg)",
+                "perspective(0px) rotateY(6deg)",
+            ),
+            ("rotateY(-0.25turn)", "rotateY(-90deg)"),
+        ] {
+            let turn = Transform::tilt(input).unwrap();
+            assert!(turn.is_finite() && !turn.is_none());
+            assert_eq!(turn.css(), css);
+            assert_eq!(Transform::parse(css), Some(turn));
+        }
+        assert!(Transform::parse("none").unwrap().is_none());
+        assert!(
+            matches!(Transform::parse("rotateY(6rad)"), Some(Transform::Tilt { degrees, .. }) if (degrees - 6f32.to_degrees()).abs() < 0.001)
+        );
+        for input in [
+            "rotateY(1e39deg)",
+            "perspective(1e39px) rotateY(6deg)",
+            "perspective(1) rotateY(6deg)",
+        ] {
+            assert_eq!(Transform::parse(input), None);
+        }
+        assert!(!Transform::Tilt {
+            perspective: Some(f32::INFINITY),
+            degrees: 1.0
+        }
+        .is_finite());
+    }
 
     #[test]
     fn velocity_and_axis_require_css_numbers() {

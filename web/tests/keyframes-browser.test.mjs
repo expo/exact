@@ -1037,7 +1037,8 @@ component App:
           text \`long \${i}\` height=48 -exact-exit-animation="leave 2s linear both"
 `;
 
-for (const engine of ['chromium', 'firefox', ...(process.platform === 'darwin' ? ['webkit'] : [])]) {
+const engines = ['chromium', 'firefox', ...(process.platform === 'darwin' ? ['webkit'] : [])];
+for (const engine of engines) {
   test(`${engine}: an element that returns during its exit shows once and goes on from there`, async () => {
     await withBrowserApp('exit-return', async (app, chromium) => {
       const browser = engine === 'chromium' ? chromium : await suiteBrowser(engine);
@@ -1193,7 +1194,7 @@ component App:
       button "Right" testId="plus" press=right
 `;
 
-for (const engine of ['chromium', 'firefox', 'webkit']) {
+for (const engine of engines) {
   test(`${engine} tilts a dragged box about Y and hits its nested button`, async () => {
     await withBrowserApp('tilt', async (app, chromium) => {
       const browser = engine === 'chromium' ? chromium : await suiteBrowser(engine);

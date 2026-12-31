@@ -133,7 +133,13 @@ impl Lowerer<'_> {
             Ok(())
         })
         .expect("the visit refuses nothing");
-        self.note_lists(&lists, false);
+        // A turn has its own host refusal, including when another arm is none.
+        if !lists
+            .iter()
+            .any(|(text, _)| Transform::tilt(text).is_some())
+        {
+            self.note_lists(&lists, false);
+        }
     }
 
     /// Prefer a list with a function the diagnostic can name.

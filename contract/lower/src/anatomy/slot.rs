@@ -14,7 +14,7 @@
 
 use crate::{tags, LowerError};
 use contract_syntax::{Attr, Component, Expr, File, Node, Span};
-use exact_kernel_style::style::relative;
+use exact_kernel_style::style::{relative, space::Transform};
 
 /// The rows of a chain node the deny-list reads, as authored.
 const ROWS: [&str; 10] = [
@@ -204,8 +204,10 @@ pub fn denied(row: &str, value: &str) -> Option<String> {
             None if relative::text_style(v).is_some() => None,
             None => unread(),
         },
-        "transform" => match exact_kernel_style::svg::transform::TransformList::parse(v) {
-            Some(t) => {
+        "transform" => match Transform::parse(v) {
+            Some(Transform::Tilt { degrees, .. }) => (degrees.abs() % 180.0 == 90.0)
+                .then(|| format!("`transform: {v}` collapses its area")),
+            Some(Transform::Affine(t)) => {
                 let [a, b, c, d, ..] = t.matrix().map(f64::from);
                 let det = a * d - b * c;
                 match det.is_finite() {
@@ -323,22 +325,25 @@ fn placement<'c>(c: &'c Component, out: &mut Vec<LowerError>) -> Option<Vec<&'c 
     (found.len() == 1 && found[0].why.is_none()).then(|| found.swap_remove(0).chain)
 }
 
-/// Whether a tag draws SVG, where `transform` is the element's own (a
-/// box's is refused already, `lower-attr-tag`).
+/// Whether the element draws SVG.
 fn is_svg(tag: &str) -> bool {
     tags::tag(tag).is_some_and(|t| t.node_type.name().starts_with("Svg"))
 }
 
 /// The chain rows an attribute stands for: a deny-list row (a shorthand's
-/// longhands among them), `font`, an SVG element's `transform`, or one of
-/// the attributes.
-fn deny_rows(tag: &str, svg: bool, a: &Attr) -> Vec<String> {
+/// longhands among them), `font`, a transform or one of the attributes.
+fn deny_rows(svg: bool, a: &Attr, leaves: &[&Expr]) -> Vec<String> {
     let row = contract_syntax::state::state_of(&a.name).map_or(a.name.as_str(), |(_, row)| row);
     if ATTRS.contains(&row) || row == "font" || ROWS.contains(&row) {
         return vec![row.to_string()];
     }
     if row == "transform" {
-        return match svg || is_svg(tag) {
+        let turns = || {
+            leaves
+                .iter()
+                .any(|e| matches!(e, Expr::Str(s, _) if Transform::tilt(s).is_some()))
+        };
+        return match svg || turns() {
             true => vec![row.to_string()],
             false => Vec::new(),
         };
@@ -406,7 +411,7 @@ fn chain_rows(
                 for a in classes.chain(attrs.iter()) {
                     let mut leaves = Vec::new();
                     crate::theme::leaves(&a.value, &mut Vec::new(), &mut leaves);
-                    for r in deny_rows(tag, svg, a) {
+                    for r in deny_rows(svg, a, &leaves) {
                         for leaf in &leaves {
                             let value = match leaf {
                                 Expr::Str(s, _) => s.clone(),
