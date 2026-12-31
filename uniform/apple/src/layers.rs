@@ -458,7 +458,11 @@ fn smooth(tile: &CALayer) {
 impl Layers {
     /// Shows a page in `root`, whose sublayers nothing else changes. Its y axis runs down.
     pub fn new(root: Retained<CALayer>) -> Self {
+        // In a layer that is on a screen, this would fade in all that it holds.
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
         root.setMasksToBounds(true);
+        CATransaction::commit();
         Self {
             moves: false,
             root,

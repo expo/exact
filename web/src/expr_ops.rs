@@ -43,7 +43,7 @@ pub(super) fn lower_ops(
     let mut joins: Vec<Join> = vec![];
     let mut indexed = None;
     // Open callbacks remember the caller's stack and the start of their statements.
-    type Query = Option<(usize, printer::FilterQuery)>;
+    type Query = Option<(usize, printer::ListQuery)>;
     let mut callbacks: Vec<(usize, Slots, String, usize, Option<usize>, Query)> = vec![];
     // Deciding whether a page needs transactions can itself lower a derive
     // that calls this pure body.
@@ -342,8 +342,8 @@ pub(super) fn lower_ops(
                         empty,
                         ..entry(call, false)
                     };
-                    if !simple {
-                        // Run the callback even when its result is discarded.
+                    if !simple || ordered && !filter && query.is_some() {
+                        // Keep callback effects and ordered searches at their evaluation point.
                         checked(&mut result, &mut statements);
                     }
                     if let Some((last, query)) = query {
@@ -590,9 +590,13 @@ pub(super) fn lower_ops(
                     }
                     let filter = i.op == Opcode::Filter;
                     let end = id as usize;
-                    let query = if filter && !scope.page && !plan.facts.development {
-                        let body = &ops[at + 1..];
+                    let body = &ops[at + 1..];
+                    let query = if scope.page || plan.facts.development {
+                        None
+                    } else if filter {
                         printer::filter_query(plan, body, end, boundary, counted, locals.len())
+                    } else if !counted && scope.budget.is_none() {
+                        printer::boolean_search(plan, body, end, boundary)
                     } else {
                         None
                     };

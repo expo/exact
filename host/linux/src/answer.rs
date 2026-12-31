@@ -68,6 +68,8 @@ impl Mail {
 #[derive(Default)]
 pub(crate) struct Mailbox {
     mail: Mutex<Vec<Mail>>,
+    #[cfg(feature = "test-receipts")]
+    last_error: Mutex<Option<String>>,
     wake: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
@@ -93,6 +95,13 @@ impl Mailbox {
             Some(before) => before,
             None => end,
         };
+        #[cfg(feature = "test-receipts")]
+        if let Some(error) = mail[..end].iter().rev().find_map(|m| match m {
+            Mail::Called(_, Err(e)) => Some(&e.message),
+            _ => None,
+        }) {
+            *held(&self.last_error) = Some(format!("{error:.256}"));
+        }
         mail.drain(..end).collect()
     }
 
@@ -112,7 +121,7 @@ impl Mailbox {
         held(&self.mail).push(mail);
     }
 
-    #[cfg(feature = "app-code")]
+    #[cfg(any(feature = "app-code", feature = "data-actor"))]
     pub(crate) fn wake(&self) {
         if let Some(wake) = held(&self.wake).as_ref() {
             wake();
@@ -339,4 +348,25 @@ fn a_reminder_click_alone_has_the_press() {
     assert!(matches!(&mail.take(true)[..], [Mail::Typed(None)]));
     assert!(matches!(&mail.take(true)[..], [Mail::ReminderClick(_)]));
     assert!(matches!(&mail.take(true)[..], [Mail::Typed(None)]));
+}
+
+#[cfg(feature = "test-receipts")]
+impl<C: crate::Calls, H: crate::Http> crate::Host<C, H> {
+    pub fn last_call_error(&self) -> Option<String> {
+        held(&self.mailbox.last_error).clone()
+    }
+}
+
+#[cfg(feature = "test-receipts")]
+#[test]
+fn only_a_delivered_batch_changes_the_reported_failure() {
+    let mail = Arc::new(Mailbox::default());
+    for (key, why) in [(1, "first"), (2, "capture refused")] {
+        Answer::to(key, mail.clone()).give(Err(why.into()));
+    }
+    assert!(held(&mail.last_error).is_none());
+    mail.take(true);
+    assert_eq!(held(&mail.last_error).as_deref(), Some("capture refused"));
+    mail.take(true);
+    assert_eq!(held(&mail.last_error).as_deref(), Some("capture refused"));
 }
