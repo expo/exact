@@ -1252,7 +1252,6 @@ fn shared_tables_keep_each_frame_and_follow_only_reachable_calls() {
             id,
             DeriveEntry::Structured(std::sync::Arc::new(StructuredDerive {
                 params: "items".into(),
-                joined_frames: true,
                 owned: true,
                 direct: false,
                 unsettled: false,
@@ -1261,8 +1260,8 @@ fn shared_tables_keep_each_frame_and_follow_only_reachable_calls() {
                 development: true,
                 check_fn: Some("check"),
                 label: format!("\"field#{id}\"").into(),
-                deps_template: "[v,\x010\x01,\x001\x00]".into(),
-                body_template: "\x000\x00(k)+v+\x010\x01".into(),
+                deps_template: "[items[0],\x010\x01,\x001\x00]".into(),
+                body_template: "\x000\x00(k)+items[0]+\x010\x01".into(),
                 // The second column mixes a tabled function with a named one.
                 callees: Box::new([id + 20, if id == 0 { 1 } else { 20 }]),
                 route_slots: Box::new([id as usize]),

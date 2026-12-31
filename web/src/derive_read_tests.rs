@@ -465,3 +465,44 @@ if (read(['Fruit', true]) !== 'Fruit' || read(['Veg', true]) !== 'Veg'
         ));
     }
 }
+
+#[test]
+fn a_nested_row_reads_only_the_rows_its_label_names() {
+    let compiled = contract::compile(
+        r#"type Group = { title: string, notes: string[] }
+component App:
+  state groups = [Group(title="Fruit", notes=["ripe"])]
+  view:
+    column:
+      for group in groups key=group.title:
+        match first(group.notes):
+          some(note):
+            let caption = `${note}: ${group.title}`
+            text caption
+          none:
+            text "None"
+        for item in ["a"] key=item:
+          let label = `${group.title}!`
+          text label
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.derive_cache.set(true);
+    define(&plan, 0).unwrap();
+    define(&plan, 1).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{}{}
+for(const title of ['Fruit','Veg']) {{
+    const inner=[,[title]];
+    Object.defineProperty(inner,0,{{get(){{throw Error('read an unused row');}}}});
+    if(d1('k',inner)!==title+'!')throw Error('stale label');
+    for(const note of ['ripe','new'])
+        if(d0('k',[note,[title]])!==note+': '+title)throw Error('stale caption');
+}}
+"#,
+        prelude(&plan),
+        runtime(false, false, false)
+    ));
+}

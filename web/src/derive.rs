@@ -1,6 +1,5 @@
 //! The declared dependency graph is emitted data, not discovered by executing a derive.
 use crate::control_emission::{optional, select};
-use crate::events::Template;
 use crate::visit_writes::finite_writes;
 use crate::{expr::Scope, plan::Plan, resource::slots};
 use exact_plan::bytecode::{
@@ -969,7 +968,6 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             entry.insert(DeriveEntry::Structured(std::sync::Arc::new(
                 StructuredDerive {
                     params: params.into_boxed_str(),
-                    joined_frames: joined && frames && !direct,
                     owned: d.owner.is_some(),
                     direct,
                     unsettled: d.unsettled,
@@ -989,7 +987,6 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             let mut body = instantiate_callees(&body_template, &cap.callees, &cap.route_slots);
             let deps = instantiate_callees(&deps_template, &cap.callees, &cap.route_slots);
             let mut definition = format!("function d{id}(k{comma}{params}){{");
-            definition.push_if(joined && frames && !direct, "const v=items[0];");
             if direct {
                 definition.push_str(&format!("const $input={body};"));
                 body = "$input".into();
