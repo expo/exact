@@ -145,3 +145,8 @@ pub fn back_display(plan: &Plan) -> bool {
 pub fn tab_placement(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::TabPlacement)
 }
+
+/// Whether an Android page chooses its navigation icons.
+pub fn navigation_icons(plan: &Plan) -> bool {
+    binds_property(plan, crate::vocab::PropId::NavigationBarStyle)
+}

@@ -303,6 +303,7 @@ pub(crate) fn open(
                 .is_ok(),
             None => reads.picture(
                 url.to_owned(),
+                again,
                 Box::new(move |bytes| {
                     done(bytes.map(|mut file| {
                         file.shrink_to_fit();
@@ -319,6 +320,71 @@ pub(crate) fn open(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_redirect_reports_the_reason_once_without_the_query() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        use std::sync::mpsc;
+
+        // Capture only this window's stderr, even when other tests run beside it.
+        const CHILD: &str = "EXACT_TEST_PICTURE_STDERR";
+        if std::env::var_os(CHILD).is_none() {
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .env(CHILD, "1")
+                .args([
+                    "--exact",
+                    std::thread::current().name().unwrap(),
+                    "--nocapture",
+                ])
+                .output()
+                .unwrap();
+            let log = String::from_utf8(run.stderr).unwrap();
+            assert!(run.status.success(), "{log}");
+            assert_eq!(log.lines().count(), 1, "{log}");
+            assert!(log.starts_with("Cannot show http://127.0.0.1:"), "{log}");
+            assert!(
+                log.trim_end().ends_with(
+                    "/cover: redirect-admission: a redirect must lead to an HTTPS address"
+                ),
+                "{log}"
+            );
+            assert!(!log.contains("secret"), "{log}");
+            return;
+        }
+
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/cover?secret", server.local_addr().unwrap());
+        let (send, woken) = mpsc::channel();
+        let wake = Arc::new(move || send.send(()).unwrap());
+        let (mut ask, web) = open(
+            Default::default(),
+            #[cfg(feature = "provider-images")]
+            None,
+            Detail::default(),
+            None,
+            Arc::downgrade(&wake),
+        )
+        .unwrap();
+        let worker = std::thread::spawn(move || {
+            for mut stream in server.incoming().take(2).map_while(Result::ok) {
+                let lines = BufReader::new(&stream).lines().map_while(Result::ok);
+                lines.take_while(|line| !line.is_empty()).for_each(drop);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 302 Found\r\nLocation: /other\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+        for _ in 0..2 {
+            assert!(ask(&url).is_none());
+            woken.recv_timeout(Duration::from_secs(10)).unwrap();
+            let mut held = web.0.lock().unwrap();
+            let (at, state) = held.0.get_mut(&url).unwrap();
+            assert!(matches!(state, State::Failed(reason) if reason.as_ref() == UNREAD));
+            *at -= RETRY;
+        }
+        worker.join().unwrap();
+    }
 
     /// A picture of this many MiB, with its file if that has any.
     fn ready(pixels: usize, file: usize) -> State {

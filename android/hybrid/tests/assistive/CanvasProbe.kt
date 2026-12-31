@@ -188,7 +188,7 @@ class CanvasProbe : Instrumentation() {
         checkImageBlur()
             checkWheel()
             checkFieldWheel()
-            if (Build.VERSION.SDK_INT >= 30) checkStatusBars()
+            checkStatusBars()
             uiAutomation.serviceInfo = uiAutomation.serviceInfo.apply {
                 flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE
             }

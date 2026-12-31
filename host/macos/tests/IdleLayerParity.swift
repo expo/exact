@@ -155,6 +155,13 @@ struct MacInlineHits {
   mutating func link(in view: SceneTextView, at point: NSPoint) -> SceneLinkTextView? { nil }
 }
 
+struct MacPaintedSelection {}
+extension SceneTextView {
+  var paintsSelection: Bool { false }
+  func withdrawSelection() {}
+  func takesSelection(_: NSPoint) -> Bool { false }
+  func fillSelection(in _: CGContext) {}
+}
 enum MacParagraph {
   static func reader(_ view: SceneTextView) -> NSTextView? { nil }
   static func display(_ reader: NSTextView, _ text: NSAttributedString) {}

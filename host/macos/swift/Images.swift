@@ -982,7 +982,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
     generation: UInt32 = 0, label: String, symbolPointSize: CGFloat? = nil,
     symbolWeight: NSFont.Weight = .regular, symbolValue: UInt32 = 0, symbolScale: UInt32 = 0,
     replace: Bool = false,
-    hintSize: CGSize = .zero, scale: CGFloat, loader: MacImageLoader,
+    hintSize: CGSize = .zero, scale: CGFloat, held: MacLoadedImage? = nil, loader: MacImageLoader,
     onNatural: ((CGSize?) -> Void)?
   ) {
     (self.onNatural, self.tintColor, symbolAppearance) = (
@@ -1022,7 +1022,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
         source, tint: tint, hintSize: hintSize, symbolKey: symbolValue | symbolScale << 30,
         replace: replace)
     }
-    if !changed { displayImage(natural) }
+    if !changed { displayImage(natural) } else if let held { show(held, fit: 4) }
     // The scene configures a recycled view before placing its new frame.
     sizeRaster(
       CGSize(
@@ -1070,10 +1070,7 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       switch result {
       case .success(let loaded):
         pictureArrived(self)
-        self.vectorFit = loaded.vector ? target.fit : nil
-        self.original = loaded.original
-        self.currentImage = loaded.cgImage
-        self.displayImage(loaded.natural)
+        self.show(loaded, fit: target.fit)
         // Collapse intervening resizes into at most one follow-up request.
         if self.incarnation == expected && self.rasterTarget != target { self.loadRaster() }
       case .failure:
@@ -1096,6 +1093,13 @@ final class SceneImageView: SceneIdentifiedView, MacBorderSurface {
       loadingRaster = false
       if currentImage == nil { onNatural?(nil) }
     }
+  }
+
+  private func show(_ loaded: MacLoadedImage, fit: UInt32) {
+    vectorFit = loaded.vector ? fit : nil
+    original = loaded.original
+    currentImage = loaded.cgImage
+    displayImage(loaded.natural)
   }
 
   private func updateDisplayScale() {

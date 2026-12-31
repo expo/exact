@@ -1,6 +1,12 @@
 //! Open menus and hints, and how a menu or a dialog closes.
 use super::*;
-use exact_core_engine::terminal_menus::Binding;
+use exact_core_engine::terminal_menus::{Binding, Panel};
+
+/// What `root` is as a panel. A GTK window without context menus admits none.
+fn panel(companion: &TerminalCompanion, root: u32) -> Option<&Panel> {
+    let none = cfg!(all(feature = "desktop", not(feature = "context-menus")));
+    (!none).then(|| companion.panel(root)).flatten()
+}
 
 /// A menu that a button of the page opened, for a window that shows it in a menu of the system.
 #[cfg(feature = "status-item")]
@@ -55,17 +61,14 @@ impl<
     }
 
     pub(super) fn activate_menu(&mut self, binding: Binding) {
-        if self.companion.panel(binding.root.node).is_some() {
-            let closes = |b: &Binding| {
-                b.root == binding.root && (binding.hide || b.opener == binding.opener)
-            };
-            if let Some(depth) = self.menus.stack.iter().position(closes) {
-                self.dismiss_menu(depth);
-                return;
-            }
+        let closes =
+            panel(&self.companion, binding.root.node).and_then(|_| self.menus.closes(&binding));
+        if let Some(depth) = closes {
+            self.dismiss_menu(depth);
+            return;
         }
         let around = self.focused_panel();
-        let manual = |id| self.companion.panel(id).is_some_and(|p| p.manual);
+        let manual = |id| panel(&self.companion, id).is_some_and(|p| p.manual);
         if self.menus.activate_with(binding, manual) {
             self.panels_changed(around);
         }
@@ -76,7 +79,7 @@ impl<
         let id = self.focus?;
         let mut panels = self.menus.stack.iter().rev();
         let holds = |b: &&Binding| {
-            self.companion.panel(b.root.node).is_some() && self.inside(id, b.root.node)
+            panel(&self.companion, b.root.node).is_some() && self.inside(id, b.root.node)
         };
         panels.find(holds).cloned()
     }
@@ -133,7 +136,7 @@ impl<
             return;
         };
         let around = self.focused_panel();
-        let manual = |id| self.companion.panel(id).is_some_and(|p| p.manual);
+        let manual = |id| panel(&self.companion, id).is_some_and(|p| p.manual);
         let before = self.focus.and_then(|node| self.mount(node));
         if self.menus.show(binding, before, manual) {
             self.panels_changed(around);
@@ -186,7 +189,7 @@ impl<
         self.menus
             .stack
             .iter()
-            .rposition(|b| self.companion.panel(b.root.node).is_none_or(|p| !p.manual))
+            .rposition(|b| panel(&self.companion, b.root.node).is_none_or(|p| !p.manual))
     }
 
     /// A press outside keeps its own target. A button that toggles the panel does so on release.
@@ -197,7 +200,7 @@ impl<
         };
         let open = self.menus.stack[depth].clone();
         let toggles = |node| self.toggles(&open, node);
-        if self.companion.panel(open.root.node).is_none() || self.pressed.is_some_and(toggles) {
+        if panel(&self.companion, open.root.node).is_none() || self.pressed.is_some_and(toggles) {
             return;
         }
         let inside = self.presented().is_some_and(|p| {
@@ -221,7 +224,7 @@ impl<
         let mut depth = 0;
         while let Some(open) = self.menus.stack.get(depth) {
             let root = open.root.node;
-            if self.companion.panel(root).is_some()
+            if panel(&self.companion, root).is_some()
                 && !self.companion.centred(open)
                 && self
                     .presented()
@@ -418,7 +421,7 @@ impl<
         let Some(open) = self.menus.stack.get(depth) else {
             return;
         };
-        let panel = self.companion.panel(open.root.node).is_some();
+        let panel = panel(&self.companion, open.root.node).is_some();
         let open = open.clone();
         self.menus.dismiss_branch(depth);
         if panel {

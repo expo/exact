@@ -358,6 +358,7 @@ fn update_kinds() {
 }
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(exact_platform_paint)");
     product::marked("exact_font_leading", product::code_links::FONT_LEADING);
     product::marked("exact_action_calls", product::code_links::ACTION_CALLS);
     product::marked("exact_swipe_groups", product::code_links::SWIPE_GROUPS);
@@ -367,6 +368,7 @@ fn main() {
     product::marked("exact_out_of_flow", product::code_links::OUT_OF_FLOW);
     println!("cargo:rustc-check-cfg=cfg(exact_box_transforms)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_frames)");
+    println!("cargo:rustc-check-cfg=cfg(exact_android_bar_styles)");
     println!("cargo:rustc-check-cfg=cfg(exact_hover_look)");
     println!("cargo:rustc-check-cfg=cfg(exact_focus_look)");
     println!("cargo:rustc-check-cfg=cfg(exact_modal_blur)");
@@ -524,6 +526,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_no_section_rows)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_length)");
     println!("cargo:rustc-check-cfg=cfg(exact_editor_find)");
+    println!("cargo:rustc-check-cfg=cfg(exact_apple_hint_size)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_graphemes)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_table)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_paragraph_menus)");
@@ -539,7 +542,9 @@ fn main() {
     }
     println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
     println!("cargo:rustc-check-cfg=cfg(exact_list_primary)");
+    println!("cargo:rustc-check-cfg=cfg(exact_list_text)");
     if opens_any_plan() {
+        println!("cargo:rustc-cfg=exact_list_text");
         println!("cargo:rustc-cfg=exact_list_selection");
         println!("cargo:rustc-cfg=exact_list_primary");
     }
@@ -657,6 +662,9 @@ fn main() {
     }
     if !selected.restoration_state {
         tables.retain(|t| t["name"] != "restoration_state");
+    }
+    if !selected.kept_mutations {
+        tables.retain(|t| t["name"] != "kept_mutations");
     }
     if !selected.surface_colors {
         tables.retain(|t| t["name"] != "surface_colors");

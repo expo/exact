@@ -332,6 +332,10 @@ impl Sole for Nest<'_> {
             .is_some_and(|hook| hook.borrow().keeps_window(region))
     }
 
+    fn windows(&self) -> bool {
+        self.program.hook.is_some()
+    }
+
     fn tracks_owned(&self) -> bool {
         false
     }

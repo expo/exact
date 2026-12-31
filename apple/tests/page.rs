@@ -2,8 +2,7 @@
 //! opens. A macOS `swiftc` runs the observer against stand-ins for the UIKit types it reads.
 #![cfg(target_os = "macos")]
 
-mod screen;
-use screen::compile_and_run;
+use crate::screen::compile_and_run;
 
 const OBSERVER: &str = include_str!("../page/PageVisibility.swift");
 

@@ -218,7 +218,7 @@ pub fn attribute_values(a: &Attr) -> impl Iterator<Item = &Expr> {
     values.iter().chain(conditions)
 }
 
-pub(super) fn map_attr_value(a: &Attr, mut f: impl FnMut(&Expr) -> Expr) -> Expr {
+pub(crate) fn map_attr_value(a: &Attr, mut f: impl FnMut(&Expr) -> Expr) -> Expr {
     match attr_value(a) {
         AttrValue::ClassChoice(tree) => crate::class::map_conds(tree, &mut f),
         AttrValue::AttributeCall(name, args, span) => {

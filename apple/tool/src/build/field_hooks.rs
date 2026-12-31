@@ -93,6 +93,8 @@ impl SwiftHooks {
             "accent/CaretColour",
         );
         let textarea = self.field && enabled(selection::textarea);
+        config.hint_size = self.field && enabled(exact_core_plan::native_tables::hint_size);
+        sources.swift(config.hint_size, "controls/HintSize");
         config.editor_find = textarea && enabled(exact_core_plan::native_tables::editor_find);
         if config.editor_find {
             sources.group("keyboard", &["TextAreaFind", "FindEscape"]);
@@ -222,6 +224,43 @@ fn inline_search_links_cancel_only_for_a_handler_or_reload() {
                 .any(|path| path.ends_with("InlineSearch.swift")),
             expected
         );
+    }
+}
+
+#[test]
+fn only_a_sized_hint_or_reload_links_the_placeholder_font() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("app.contract");
+    for tag in ["input", "textarea"] {
+        for sized in [false, true] {
+            let part = if sized {
+                ":\n      ::placeholder:\n        font-size=16\n"
+            } else {
+                ""
+            };
+            std::fs::write(&path, format!("component App:\n  view:\n    {tag} placeholder=\"Find\" aria-label=\"Search\"{part}\n")).unwrap();
+            let contract::PortCompiled::Ordinary(plan, _) =
+                contract::compile_path_ported_for_target(&path, "ios").unwrap()
+            else {
+                unreachable!()
+            };
+            let linked = |files: &[PathBuf]| files.iter().any(|p| p.ends_with("HintSize.swift"));
+            for reload in [false, true] {
+                let (config, files, _) = field_sources(&plan, false, reload);
+                assert_eq!(config.hint_size, sized || reload);
+                assert_eq!(linked(&files), sized || reload);
+            }
+            let host = crate::build::native_session::Host::default()
+                .field()
+                .textarea()
+                .text_styles()
+                .typography()
+                .native_hints()
+                .emit(&plan)
+                .unwrap();
+            assert_eq!(linked(&host.required_sources), sized);
+            assert_eq!(host.required_cfgs.contains(&"exact_apple_hint_size"), sized);
+        }
     }
 }
 

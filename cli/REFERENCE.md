@@ -6026,17 +6026,17 @@ exact push: Check, stage or publish local updates.
 
 Usage: exact push [host] [--against <string>] [--keys <string>] [--sequence <integer>] [--commit <string>] [--set <path>] [--ios-build <string>] [--fleet-sha256 <string>] [--profile <string>] [--bootstrap <path>] [--recovery <path>] [--candidate <path>] [--expect <string>] [--out <string>] [--check] [--publish] [--stage]
 
-Use --against to build and sign a Mac update from source. Mobile decoding stays pending.
+Use --against to check an iOS plan and its capabilities or sign a Mac update.
 
-Hosts: macos; optional (with none, uses app.json or prepared files).
+Hosts: ios, macos; optional (with none, uses app.json or prepared files).
 Target: none.
 Arguments:
-  --against <string>  optional. Shipped .app or its delivery.json.
+  --against <string>  optional. iOS --check RECORD_SHA256:EXECUTABLE or Mac .app.
   --keys <string>  optional. Release keys folder.
   --sequence <integer>  optional. Next sequence.
   --commit <string>  optional. Source revision.
   --set <path>  optional. Release set JSON.
-  --ios-build <string>  optional. Check expressions and selected styles for RECORD_SHA256:EXECUTABLE.
+  --ios-build <string>  optional. Prepared iOS update. Use RECORD_SHA256:EXECUTABLE.
   --fleet-sha256 <string>  optional. Require the entire pinned fleet.
   --profile <string>  optional. Policy check or direct for Mac.
   --bootstrap <path>  optional. Binary delivery.json.
@@ -6061,6 +6061,17 @@ Its result, when it passes:
 {
   "additionalProperties": false,
   "anyOf": [
+    {
+      "required": [
+        "state",
+        "target",
+        "bootstrap_sha256",
+        "plan_decoding",
+        "ios_expressions",
+        "ios_styles",
+        "ios_kinds"
+      ]
+    },
     {
       "required": [
         "state",
@@ -6131,6 +6142,20 @@ Its result, when it passes:
       "type": "string"
     },
     "ios_expressions": {
+      "properties": {
+        "status": {
+          "enum": [
+            "checked",
+            "not checked"
+          ]
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
+    "ios_kinds": {
       "properties": {
         "status": {
           "enum": [

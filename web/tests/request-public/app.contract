@@ -1,0 +1,37 @@
+routes nav:
+  list "/" render=build:
+    detail "/details/:id" render=request
+
+type Detail = {
+  title: string,
+}
+
+component App:
+  derive route = top(nav)
+  derive open = route.name == "detail"
+  resource item = lookup(route.params.id) when open as shape Detail else empty()
+  action again:
+    refresh item
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow gap=12 padding=16:
+      if open:
+        text item.title testId="title" role="heading" aria-level=1
+        text failed(item) ? "No answer" : "Answered" testId="state"
+        SaveButton()
+        button press=again testId="again":
+          text "Refresh"
+        link href="/" testId="back":
+          text "All details"
+      else:
+        link href="/details/7" testId="open":
+          text "Detail 7"
+
+component SaveButton():
+  state saved = false
+  action save:
+    saved = !saved
+  view:
+    button press=save testId="save":
+      text saved ? "Saved" : "Save"

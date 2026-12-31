@@ -188,3 +188,87 @@ fn equal_retained_rows_cost_no_publication_write() {
         }
     }
 }
+
+struct Patch<const N: u32, const FIRST: bool>;
+impl<const N: u32, const FIRST: bool> Game for Patch<N, FIRST> {
+    type Args = ();
+    fn registration() -> Registration {
+        Registration::new().list(list())
+    }
+    fn setup(w: &mut World, _: &()) {
+        w.insert_resource(Force(0));
+    }
+    fn tick(_: &mut World, _: &Input, _: &()) {}
+    fn present(w: &Read, p: &mut Present, _: &Settings) {
+        p.looks.rejudge_retained = w.resource::<Force>().0 == 2;
+        p.global(|out| {
+            let tick = w.tick().0 as u32;
+            let extra = (tick != 2).then_some(N + tick);
+            let keys = extra
+                .filter(|_| FIRST)
+                .into_iter()
+                .chain(0..N)
+                .chain(extra.filter(|_| !FIRST));
+            for key in keys {
+                out.instance(&key).look(Changed(key.into())).look(Kept);
+            }
+        });
+    }
+}
+
+fn patch_work<const N: u32, const FIRST: bool>(repeat: bool) {
+    let mut sim = Sim::new::<Patch<N, FIRST>>((), 1, Identity::default()).unwrap();
+    let settings = Settings::default();
+    sim.present(&settings);
+    if repeat {
+        sim.edit(|w| w.insert_resource(Force(2)));
+    }
+    let stable_keys = |run: &super::Run| {
+        let start = if FIRST { run.used - 2 * N as usize } else { 0 };
+        run.rows[start..start + 2 * N as usize]
+            .iter()
+            .map(|row| {
+                let Owner::Instance { key, .. } = &row.0 .0 else {
+                    unreachable!()
+                };
+                key.clone()
+            })
+            .collect::<Vec<_>>()
+    };
+    let keys = stable_keys(&sim.scopes.staging[0]);
+    for (added, removed) in [(2, 2), (0, 2), (2, 0)] {
+        sim.step(1);
+        sim.reset_counters();
+        let builds = sim.scopes.staging[0].index_builds;
+        let report = sim.present(&settings);
+        assert_eq!(
+            (report.added, report.removed, report.changed),
+            (added, removed, 0)
+        );
+        assert_eq!(report.kept, 2 * u64::from(N));
+        let work = sim.present_work();
+        assert_eq!(
+            work.judgments > 3,
+            repeat,
+            "{N} first={FIRST} judgments={}",
+            work.judgments
+        );
+        assert!(work.lookups <= report.kept + 128, "{}", work.lookups);
+        let run = &sim.scopes.staging[0];
+        assert_eq!(run.index_builds, builds);
+        assert!(keys
+            .iter()
+            .zip(stable_keys(run))
+            .all(|(a, b)| std::rc::Rc::ptr_eq(a, &b)));
+    }
+}
+
+#[test]
+fn one_instance_edit_reuses_the_other_declarations() {
+    for repeat in [false, true] {
+        patch_work::<128, true>(repeat);
+        patch_work::<128, false>(repeat);
+        patch_work::<1024, true>(repeat);
+        patch_work::<1024, false>(repeat);
+    }
+}

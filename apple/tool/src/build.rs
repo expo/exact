@@ -179,6 +179,10 @@ fn build_at(
         ibex_carrier,
         options.development.then_some(app_dir),
     );
+    // A stock catalogue has no delivery entry point. Select the same session with inspection.
+    if !dedicated && contract::delivery_file(app_dir).is_file() {
+        session_archive.get_or_insert_default().delivery_check = true;
+    }
     if let Some(archive) = &mut session_archive {
         archive.activities &= declares_activities;
         archive.app_services = app_services;

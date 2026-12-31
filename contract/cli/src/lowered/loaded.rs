@@ -320,6 +320,13 @@ pub(super) fn compile_loaded_once(
     let strings = strings::load_with_manifest(&app_root, manifest).map_err(joined)?;
     let answers = host.or(sources.hostless.then_some("web"));
     let finish = |plan: &mut Plan, account: bool| -> Result<(), Vec<CompileError>> {
+        if tests {
+            if let Some(error) =
+                crate::module_targets::kept_mutation_refusal(plan, "hostless tests", None)
+            {
+                return Err(vec![sources.resolve(error)]);
+            }
+        }
         if plan.publishes_handoff() {
             if host.is_some_and(|target| target != "ios") || account {
                 return Err(invalid_manifest(

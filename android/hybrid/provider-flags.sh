@@ -22,9 +22,15 @@ api_level=$(sed -n 's/^min_sdk=//p' "$stage/providers.meta")
 
 # A world and an app surface use the same canvas binding. Only app surfaces take text.
 surface_features=""
+has_world_models=0
 if [ -n "$drawn" ]; then
     shell_dir="$root/android/shell/java/dev/exact/shell"
     printf '%s\0' "$shell_dir/ExactWorldSurface.java" "$shell_dir/ExactWorldGlyphs.java" "$shell_dir/ExactShake.java" > "$stage/java-sources.list"
+    if [ -n "$world_game" ] && grep -qx 'world_models=1' "$stage/world-table.meta"; then
+        has_world_models=1
+        models_dir="$root/android/shell/models/dev/exact/shell"
+        printf '%s\0' "$models_dir/WorldModels.java" "$models_dir/ModelDownloads.java" >> "$stage/java-sources.list"
+    fi
     if [ "$has_surfaces" = 1 ]; then
         tap_positions=1
         printf '%s\0' "$shell_dir/ExactAppSurface.java" >> "$stage/java-sources.list"
