@@ -171,6 +171,21 @@ pub(super) fn stage(
         for (id, digest) in &release.implementations {
             let schema = local::load(root, id, Target::Windows)?;
             let host = "exact_windows_app::modules";
+            if testing && schema.package_id == "local/screen-capture" {
+                local::install::check_display_fixture(&schema)?;
+                stage.place(
+                    &schema,
+                    vec![
+                        ("mod.rs", PACKAGE.as_bytes().to_vec()),
+                        ("api.rs", codegen::generate_windows(&schema)?.into_bytes()),
+                        (
+                            "implementation.rs",
+                            include_bytes!("display_fixture.rs").to_vec(),
+                        ),
+                    ],
+                )?;
+                continue;
+            }
             if stage.load(&schema, Target::Windows, digest, host)? {
                 continue;
             }
@@ -586,15 +601,15 @@ pub(super) fn link(
         },
     )?;
     if stage.queries.is_some() || !stage.libraries.is_empty() {
-        verify_providers(root, plan, app)?;
+        verify_providers(root, plan, app, testing)?;
     }
     Ok(built_surface)
 }
 
-fn verify_providers(root: &Path, plan: &Plan, app: &api::App) -> Result<(), String> {
+fn verify_providers(root: &Path, plan: &Plan, app: &api::App, testing: bool) -> Result<(), String> {
     let mut now = app.clone();
     now.providers = None;
-    collect(root, plan, &mut now)?;
+    stage(root, plan, &mut now, testing, false)?;
     if now.providers != app.providers {
         return Err("A Rust provider changed during the build. Build again.".into());
     }

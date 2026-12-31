@@ -39,7 +39,7 @@ pub const CONVEX_NEEDS_MODULE: &str =
     "`@exact/convex` runs in the page. In app.json, add \"modules\": [\"app-sources\"].";
 
 /// Why a native host cannot use the browser store of [`CONVEX`].
-pub const CONVEX_KEPT_IN_PAGE: &str = "`keptInStorage` of `@exact/convex` needs a web page. On iOS and macOS, pass `convexAccount` the `read`, `write` and `remove` of `exact:secrets` for a `secret.keep` name. Test a web app with `exact test web`.";
+pub const CONVEX_KEPT_IN_PAGE: &str = "`keptInStorage` of `@exact/convex` needs a web page. On Linux, iOS and macOS, pass `convexAccount` the `read`, `write` and `remove` of `exact:secrets` for a `secret.keep` name. Test a web app with `exact test web`.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModuleOrigin {

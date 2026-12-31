@@ -417,7 +417,8 @@ pub(super) fn check_report(
         let watch = ios
             .filter(|_| request.flags.get("release") != Some(&true))
             .and_then(|(manifest, _)| manifest.watch().ok().flatten());
-        let watch = watch.map(|entry| exact_apple_tool::build::compile_watch(app_dir, &entry));
+        let watch =
+            watch.map(|entry| exact_apple_tool::build::compile_watch(app_dir, &entry, true));
         let watch = watch.and_then(|result| match result {
             Ok(product) => Some(product),
             Err(errors) => {

@@ -283,11 +283,13 @@ than the beta still needs that reason answered.
   web's `WebSocket` under a `net.websocket` grant, with at most eight sockets
   open in one actor and 1 MiB in one message.
   The same waiver opens the actor to the web, in development and release
-  builds, with the same limits. The owner also released computed package
-  keys in confined actors on iOS and macOS and in `exact test` under the
+  builds, with the same limits. The owner waiver of 2026-12-23 releases it on
+  Linux too, in development and release builds, with secrets in the desktop
+  keyring. The owner also released computed package
+  keys in confined actors on iOS, macOS and Linux and in `exact test` under the
   waiver of 2026-12-23 (LLP 1192.001 D2). Android remains closed.
   Under that waiver the owner also released streaming source results.
-  Actor resources can return async iterators on the web, in standalone iOS
+  Actor resources can return async iterators on the web, on Linux, in standalone iOS
   and macOS development apps and in `exact test` (LLP 1209.001 D1).
   Other new globals, durable state and heap migration remain deferred.
 
