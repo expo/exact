@@ -14,6 +14,7 @@ mod native;
 pub use native::{
     actor_product, native_product, native_product_with_map, stateless_product_with_direct,
 };
+pub mod signatures;
 mod snapshot;
 mod web;
 pub use admit::{admit_bundle_with_origins, BundleSource, ExportClause};
@@ -45,6 +46,11 @@ pub const TOOLS_CACHE_SUBDIR: &str = "esbuild-0.28.2-tsc-7.0.2";
 pub const TARGET_ECMASCRIPT_EDITION: &str = "es2020";
 pub const BUNDLE_FILENAME: &str = "app.bundle.mjs";
 const MAP: &str = "app.bundle.mjs.map";
+/// The declarations of `exact:http` and `exact:fetch` in a session actor.
+const ACTOR_HTTP_TYPES: &str = concat!(
+    include_str!("exact-http-types.d.ts"),
+    include_str!("exact-http-actor.d.ts")
+);
 pub const MANIFEST_FILENAME: &str = "app.bundle.json";
 pub const BYTECODE_FILENAME: &str = "app.ibc";
 
@@ -61,9 +67,18 @@ impl Tools {
     }
 
     pub fn resolve() -> Result<Self, BuildError> {
+        let tools = Self::pinned()?;
+        match env::var(CHECKER_ENV).ok().filter(|v| !v.is_empty()) {
+            Some(checker) => tools.with_checker(Path::new(&checker)),
+            None => Ok(tools),
+        }
+    }
+
+    /// The installed tools, without the checker that the environment names.
+    fn pinned() -> Result<Self, BuildError> {
         let var = |k| env::var(k).ok().filter(|v| !v.is_empty());
-        let tools = if let Some(dir) = var(TOOLS_DIR_ENV) {
-            Self::resolve_in(Path::new(&dir))?
+        if let Some(dir) = var(TOOLS_DIR_ENV) {
+            Self::resolve_in(Path::new(&dir))
         } else {
             let rel = Path::new("exact/ts-tools").join(TOOLS_CACHE_SUBDIR);
             let dir = var("XDG_CACHE_HOME")
@@ -75,11 +90,7 @@ impl Tools {
                         .map(|h| PathBuf::from(h).join(".cache").join(&rel))
                 })
                 .ok_or_else(|| missing_tools("no cache directory"))?;
-            Self::resolve_in(&dir)?
-        };
-        match var(CHECKER_ENV) {
-            Some(checker) => tools.with_checker(Path::new(&checker)),
-            None => Ok(tools),
+            Self::resolve_in(&dir)
         }
     }
 
@@ -518,10 +529,7 @@ fn build_staged(
         types.to_mut().push_str(include_str!("web-storage.d.ts"));
     }
     let http = if publication.actor() {
-        concat!(
-            include_str!("exact-http-types.d.ts"),
-            include_str!("exact-http-actor.d.ts")
-        )
+        ACTOR_HTTP_TYPES
     } else {
         concat!(
             include_str!("exact-http-types.d.ts"),

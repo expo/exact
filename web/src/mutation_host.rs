@@ -1020,7 +1020,7 @@ pub(super) fn push_host_style_schema(plan: &Plan, js: &mut String) {
                     .rfind(|(s, ..)| *s == id && !crate::provenance::site_css(*s))
                     .map(|&(_, c, _)| {
                         if name.replace('_', "-") == c {
-                            "true".into()
+                            "!0".into()
                         } else {
                             quote(c)
                         }

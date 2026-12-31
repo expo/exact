@@ -32,6 +32,6 @@ fn package_protocol(runner: Runner, decorations: bool) -> String {
         "exact-windows/{}/{}/{}",
         env!("CARGO_PKG_VERSION"),
         runner.name(),
-        admit::digest(runner, decorations)
+        admit::protocol::digest(runner, decorations)
     )
 }

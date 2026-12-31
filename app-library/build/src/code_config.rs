@@ -84,8 +84,14 @@ fn target_host_key(target: &str) -> Option<&'static str> {
         Some("macos")
     } else if target.contains("-ios") {
         Some("ios")
+    } else if target.contains("-watchos") {
+        Some("watchos")
     } else if target.contains("-android") {
         Some("android")
+    } else if target.contains("-linux") {
+        Some("linux")
+    } else if target.contains("-windows") {
+        Some("windows")
     } else {
         None
     }
@@ -238,4 +244,37 @@ fn resolve_existing_path(app: &Path, rel: &str, field: &str) -> Result<PathBuf, 
     joined.canonicalize().map_err(|_| {
         format!("app.json: `{field}` names `{rel}`, which does not exist beside app.contract.")
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_host_adds_its_own_entries() {
+        let schema = include_str!("../../../tools/browser/app.schema.json");
+        let schema: Value = serde_json::from_str(schema).unwrap();
+        let keys = &schema["$defs"]["codeLanguage"]["properties"];
+        let app = tempfile::tempdir().unwrap();
+        for (target, host) in [
+            ("aarch64-apple-darwin", "macos"),
+            ("aarch64-apple-ios-sim", "ios"),
+            ("aarch64-apple-watchos", "watchos"),
+            ("aarch64-linux-android", "android"),
+            ("armv7-linux-androideabi", "android"),
+            ("x86_64-unknown-linux-gnu", "linux"),
+            ("x86_64-pc-windows-msvc", "windows"),
+            ("wasm32-unknown-unknown", "web"),
+        ] {
+            let mut code = serde_json::json!({"c": {"flags": ["-Wall"]}});
+            code["c"][host] = serde_json::json!({"flags": ["-O3"]});
+            let manifest = serde_json::json!({ "code": code }).to_string();
+            fs::write(app.path().join("app.json"), manifest).unwrap();
+            assert_eq!(
+                load(app.path(), "c", target).unwrap().flags,
+                ["-Wall", "-O3"]
+            );
+            assert!(keys[host].is_object(), "app.schema.json refuses `{host}`");
+        }
+    }
 }

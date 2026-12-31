@@ -1202,15 +1202,22 @@ impl Loader<'_, '_> {
                 {
                     continue;
                 }
-                if linked {
-                    needs_standalone(issues, name, reader.name, host, "collections");
-                    continue;
-                }
+                let message = match (host, reader.name, name) {
+                    ("ios", local::calls::PACKAGE_ID, _) =>
+                        "An iOS account collection needs an active scene to restore the login before it can verify a call's recipient. Remove callEvents or use it with a local collection.".to_owned(),
+                    ("ios", local::NOTIFICATIONS, local::PUSH_MESSAGE) =>
+                        "An iOS collection cannot track HTTP requests from pushmessage before a window opens. Remove pushmessage or use a standalone iOS app with one window.".to_owned(),
+                    _ if linked => {
+                        needs_standalone(issues, name, reader.name, host, "collections");
+                        continue;
+                    }
+                    _ => format!("Remove {name} from {} for `{host}` or choose a supported target. Contract cannot call it on {host}.", reader.name),
+                };
                 issues.named(
                     "contract-module-target-unsupported",
                     "/packages",
                     reader.name,
-                    format!("Remove {name} from {} for `{host}` or choose a supported target. Contract cannot call it on {host}.", reader.name),
+                    message,
                 );
             }
         }
