@@ -49,6 +49,7 @@ private fun expect(name: String, voices: Int, streaming: Boolean, focus: Boolean
 }
 
 fun main() {
+    fastOutput()
     // Whatever takes the output away, both voices end at once, the engine hears of it with the next
     // turn, and nothing sounds before a new hit.
     val losses: List<Pair<String, Window.() -> Unit>> = listOf(
@@ -173,4 +174,59 @@ fun main() {
         check(SoundOutput.live == 0L && SoundOutput.opened == 1 && SoundOutput.starts == 1)
     }
     println("SoundsTest passed")
+}
+
+private fun fastOutput() {
+    val live = android.media.AudioTrack.live
+    for (stop in listOf("pause", "route", "idle", "close", "equal", "worse", "unknown", "early")) {
+        Window().run {
+            SoundOutput.latency = 94000
+            hit()
+            Handler.advance(250)
+            check(live.isEmpty())
+            activity.onResume()
+            Handler.drain()
+            Handler.advance(750)
+            check(live == listOf(1)) { "expected low latency first, got $live" }
+            Handler.advance(59)
+            check(live == listOf(1))
+            if (stop == "early") {
+                activity.onPause()
+                Handler.drain()
+            } else {
+                Handler.advance(1)
+                check(live == listOf(1, 2))
+                check(SoundOutput.starts == 2)
+                SoundOutput.latency = when (stop) {
+                    "equal" -> 94000
+                    "worse" -> 160000
+                    "unknown" -> -1
+                    else -> 32000
+                }
+                Handler.advance(1500)
+                if (stop in listOf("equal", "worse", "unknown")) {
+                    check(SoundOutput.starts == 3)
+                } else {
+                    check(live == listOf(1, 2))
+                    when (stop) {
+                        "pause" -> activity.onPause()
+                        "route" -> SoundOutput.disconnected = true
+                        "idle" -> SoundOutput.voices = 0
+                        "close" -> activity.onDestroy()
+                    }
+                    Handler.drain()
+                }
+            }
+            Handler.advance(if (stop == "idle") 5500 else 500)
+            check(live.isEmpty()) { "$stop left $live" }
+            SoundOutput.disconnected = false
+        }
+    }
+    Window().run {
+        SoundOutput.latency = 0
+        activity.onResume()
+        hit()
+        Handler.advance(2000)
+        check(live.isEmpty() && SoundOutput.starts == 1)
+    }
 }

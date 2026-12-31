@@ -2,6 +2,8 @@
 use crate::mixer::{mixer, Mixer, Remote};
 use crate::speaker::Speaker;
 use crate::stream::{AAudioStream, Output, Stream};
+use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 const CLOCK_MONOTONIC: i32 = 1;
@@ -14,6 +16,7 @@ struct Timespec {
 
 extern "C" {
     fn clock_gettime(clock: i32, time: *mut Timespec) -> i32;
+    fn AAudioStream_getPerformanceMode(stream: *mut AAudioStream) -> i32;
     fn AAudioStream_getFramesPerBurst(stream: *mut AAudioStream) -> i32;
     fn AAudioStream_getXRunCount(stream: *mut AAudioStream) -> i32;
     fn AAudioStream_setBufferSizeInFrames(stream: *mut AAudioStream, frames: i32) -> i32;
@@ -30,6 +33,7 @@ extern "C" {
 struct Player {
     mixer: Mixer,
     speaker: Speaker,
+    latency: Option<Arc<AtomicI32>>,
 }
 
 impl Output for Player {
@@ -55,6 +59,15 @@ impl Output for Player {
         let heard = self
             .speaker
             .time_of(first, sample_rate, now, buffered, stamp);
+        // Only the callback reads AAudio timestamps. Never count a buffer estimate as a sample.
+        if let Some(latency) = &self.latency {
+            let delay = stamp
+                .map(|(at, ms)| ms - now + (first - at) as f64 * 1000. / f64::from(sample_rate));
+            let micros = delay
+                .filter(|ms| (0.0..2000.).contains(ms))
+                .map_or(-1, |ms| (ms * 1000.) as i32);
+            latency.store(micros, Ordering::Relaxed);
+        }
         self.mixer.render(out, sample_rate, heard, now);
         true
     }
@@ -62,6 +75,7 @@ impl Output for Player {
 
 struct Sounds {
     remote: Remote,
+    latency: Option<Arc<AtomicI32>>,
     /// Here while no stream has it.
     player: Option<Player>,
     stream: Option<Stream<Player>>,
@@ -70,14 +84,17 @@ struct Sounds {
 }
 
 impl Sounds {
-    fn new(clips: Vec<crate::wav::Clip>) -> Self {
+    fn new(clips: Vec<crate::wav::Clip>, measure: bool) -> Self {
         let (remote, mixer) = mixer(clips);
+        let latency = measure.then(|| Arc::new(AtomicI32::new(-1)));
         let player = Player {
+            latency: latency.clone(),
             mixer,
             speaker: Speaker::default(),
         };
         Self {
             remote,
+            latency,
             player: Some(player),
             stream: None,
             usage: 0,
@@ -89,6 +106,9 @@ impl Sounds {
         let Some(player) = self.player.take() else {
             return Ok(());
         };
+        if let Some(latency) = &self.latency {
+            latency.store(-1, Ordering::Relaxed);
+        }
         match Stream::open(player, usage, Box::new(|| {})) {
             Ok(mut stream) => {
                 self.usage = usage;
@@ -112,6 +132,24 @@ impl Sounds {
                 Err(why)
             }
         }
+    }
+
+    fn latency(&self, baseline: bool) -> i32 {
+        let Some(stream) = &self.stream else {
+            return -1;
+        };
+        // SAFETY: the sound thread owns this live stream. 12 is LOW_LATENCY.
+        if baseline && unsafe { AAudioStream_getPerformanceMode(stream.raw()) } == 12 {
+            return 0;
+        }
+        self.latency
+            .as_ref()
+            .map_or(-1, |sample| sample.swap(-1, Ordering::Relaxed))
+    }
+
+    fn reopen(&mut self) -> bool {
+        self.detach();
+        self.start(self.usage).is_ok()
     }
 
     /// The sound thread polls every 250 ms. Keep device calls off the audio callback.

@@ -22,7 +22,7 @@ thread_local!(static DEVICE: RefCell<Device> = RefCell::default());
 
 #[test]
 fn exclusive_then_shared_and_a_fresh_buffer_on_disconnect() {
-    let mut sounds = Sounds::new(vec![]);
+    let mut sounds = Sounds::new(vec![], true);
     assert!(sounds.remote.send(&[0; 56]));
     sounds.start(1).unwrap();
     DEVICE.with_borrow_mut(|d| {
@@ -31,6 +31,15 @@ fn exclusive_then_shared_and_a_fresh_buffer_on_disconnect() {
         assert_eq!(d.sizes, [384]);
         d.xruns = 3;
     });
+    assert_eq!(sounds.latency(true), 0);
+    assert_eq!(sounds.latency(false), -1);
+    sounds
+        .latency
+        .as_ref()
+        .unwrap()
+        .store(32000, Ordering::Relaxed);
+    assert_eq!(sounds.latency(false), 32000);
+    assert_eq!(sounds.latency(false), -1);
     assert!(!sounds.poll_failed());
     assert!(!sounds.poll_failed());
     let (callback, data) = DEVICE.with_borrow(|d| {
@@ -134,3 +143,5 @@ stub!(AAudioStreamBuilder_setDataCallback(Handle,DataCallback,Handle) -> (), ())
 
 #[cfg(windows)]
 stub!(clock_gettime(i32,Handle) -> i32, 0);
+
+stub!(AAudioStream_getPerformanceMode(Handle) -> i32, 12);
