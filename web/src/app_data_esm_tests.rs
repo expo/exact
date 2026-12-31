@@ -149,6 +149,25 @@ await Bun.sleep(1);
 if(!observed?.aborted||calls.length!==1)throw Error("retired resource called a provider again");
 "#.replace("LOAD",&loader);
     crate::tests::run_js(&format!("{text}\n{check}"));
+    // A session whose app.ts imports no package loads it as late, and so does its data actor.
+    bound.facts.app_module.local_imports = false;
+    let actor = serde_json::json!({"dataActor": {"sources": ["other"]}});
+    for client in [None, Client::read(&actor, &root).unwrap()] {
+        bound.facts.app_module.client = client;
+        let loader = runtime(&bound).replace(
+            &format!("import({})", quote(&format!("/{}", m.asset_path))),
+            "(++imports,Promise.resolve({create:()=>({})}))",
+        );
+        crate::tests::run_js(&format!(
+            r#"let imports=0;
+const r=new EventTarget(),addEventListener=()=>{{}};
+{loader}
+const loads=[$appLoad('lookup'),$appLoad('lookup')];
+if(imports)throw Error('Import started on the session stack');
+await Promise.all(loads);
+if(imports!==1)throw Error('Share one import: '+imports);"#
+        ));
+    }
     let wrong = source.replace("\"begin\"", "123");
     fs::write(&app, &wrong).unwrap();
     let Err(Refused::App(why)) = prepare_with_direct(
