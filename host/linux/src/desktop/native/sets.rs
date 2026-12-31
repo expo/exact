@@ -52,6 +52,9 @@ pub(super) fn apply(w: &Widget, held: &mut Option<Box<WidgetFacts>>, next: Optio
             None => {}
         }
     }
+    if old.spin != new.spin {
+        spin::show(w, new.spin.as_deref());
+    }
     match new.multiselectable {
         Some(on) => w.update_property(&[Property::MultiSelectable(on)]),
         None => w.reset_property(AccessibleProperty::MultiSelectable),
