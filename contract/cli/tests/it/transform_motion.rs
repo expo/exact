@@ -139,6 +139,10 @@ fn a_saved_plan_is_refused_for_the_looks_its_source_is() {
         ))
     };
     for (source, refused) in [
+        (app(r#"row transform=(on ? "rotateY(0.25turn)" : none)"#), "ios macos android linux windows"),
+        (app(r#"box transform=(`${on}` == "rotateY(6deg)" ? "none" : "skewX(5deg)")"#), ""),
+        (app(r#"box transform="rotateY(6deg)""#), "ios macos android linux windows"),
+        (app(r#"column translate="2px" rotate=1 transform=(on ? "none" : "perspective(800px) rotateY(-6deg)")"#), "ios macos android linux windows"),
         (sway("transform=\"skewX(5deg)\""), ""),
         (sway("transform=\"scale(2) rotate(5deg)\""), ""),
         (app("box transform=(on ? \"none\" : \"matrix(1, 0, 1, 1, 0, 0)\")"), ""),
@@ -190,5 +194,29 @@ fn a_saved_backdrop_colour_is_not_read_from_the_data_of_the_app() {
             let told = contract::check_plan_target(&saved, "ios", None, Path::new("app.contract"));
             assert_eq!(told.is_err(), refused, "{source}{told:?}");
         }
+    }
+}
+
+#[test]
+fn y_turns_are_literal_box_choices() {
+    for view in [
+        r#"text "Tilt" transform="rotateY(5deg)""#,
+        "svg:\n      rect width=10 height=10 transform=\"rotateY(5deg)\"",
+        r#"box transform="perspective(800px)""#,
+        r#"box transform="rotateY(6deg) perspective(800px)""#,
+        r#"box transform="perspective(-1px) rotateY(6deg)""#,
+        r#"box transform="perspective(8%) rotateY(6deg)""#,
+        r#"box transform="rotateY(6)""#,
+        r#"box transform="rotateY(6deg) scale(2)""#,
+        r#"box transform=(on ? "rotateY(6deg)" : "scale(2)")"#,
+        r#"box transform="rotateY(6deg)" transition="all 1s""#,
+        r#"box transform=value"#,
+    ] {
+        let source = format!("component App:\n  state on = true\n  state value = \"rotateY(5deg)\"\n  view:\n    {view}\n");
+        let error = contract::compile(&source).unwrap_err();
+        assert!(
+            matches!(error.id.as_str(), "lower-attr-tag" | "lower-attr-value"),
+            "{view}: {error}"
+        );
     }
 }

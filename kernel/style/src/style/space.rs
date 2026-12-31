@@ -297,6 +297,96 @@ pub fn f32_row(
     })
 }
 
+/// The cold transform row. SVG and keyframes only admit affine lists.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Transform {
+    /// A list of two-dimensional functions.
+    Affine(crate::svg::TransformList),
+    /// A box turned about Y, optionally projected onto the screen.
+    Tilt {
+        /// Distance in CSS pixels.
+        perspective: Option<f32>,
+        /// Rotation in degrees.
+        degrees: f32,
+    },
+}
+
+impl Default for Transform {
+    fn default() -> Self {
+        Self::Affine(Default::default())
+    }
+}
+
+impl Transform {
+    /// Parse the CSS wire value.
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::tilt(text).or_else(|| crate::svg::TransformList::parse(text).map(Self::Affine))
+    }
+
+    /// CSS Transforms 2, perspective followed by a turn about Y, or the turn alone.
+    pub fn tilt(text: &str) -> Option<Self> {
+        let (name, args) = text.trim_ascii().split_once('(')?;
+        let (perspective, angle) = if name.eq_ignore_ascii_case("perspective") {
+            let (px, rest) = args.split_once(')')?;
+            let px = px.trim_ascii().to_ascii_lowercase();
+            let distance = exact_num::css_f32(px.strip_suffix("px")?)?;
+            let (turn, angle) = rest.trim_ascii_start().split_once('(')?;
+            if distance < 0.0 || !turn.eq_ignore_ascii_case("rotateY") {
+                return None;
+            }
+            (Some(distance), angle)
+        } else if name.eq_ignore_ascii_case("rotateY") {
+            (None, args)
+        } else {
+            return None;
+        };
+        let angle = angle.strip_suffix(')')?.trim_ascii();
+        if angle.contains(char::is_whitespace)
+            || angle.eq_ignore_ascii_case("none")
+            || exact_num::css_f32(angle).is_some_and(|n| n != 0.0)
+        {
+            return None;
+        }
+        let (_, degrees) = rotate_grammar(angle)?;
+        Some(Self::Tilt {
+            perspective,
+            degrees,
+        })
+    }
+
+    /// Canonical CSS for the style wire and browser.
+    pub fn css(&self) -> String {
+        let n = exact_num::Shortest32;
+        match self {
+            Self::Affine(list) => list.css(),
+            Self::Tilt {
+                perspective: Some(px),
+                degrees,
+            } => format!("perspective({}px) rotateY({}deg)", n(*px), n(*degrees)),
+            Self::Tilt {
+                perspective: None,
+                degrees,
+            } => format!("rotateY({}deg)", n(*degrees)),
+        }
+    }
+
+    /// Only an empty affine list spells `none`.
+    pub fn is_none(&self) -> bool {
+        matches!(self, Self::Affine(list) if list.0.is_empty())
+    }
+
+    /// Check every component before writing the row.
+    pub fn is_finite(&self) -> bool {
+        match self {
+            Self::Affine(list) => list.is_finite(),
+            Self::Tilt {
+                perspective,
+                degrees,
+            } => degrees.is_finite() && perspective.is_none_or(f32::is_finite),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

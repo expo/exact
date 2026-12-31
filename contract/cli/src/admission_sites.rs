@@ -148,6 +148,11 @@ fn value_refusals(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Vec<Com
     };
     let refusal = |(index, node)| {
         let (value, message) = node_bindings(plan, &node).find_map(|b| {
+            if target != "web" && b.is_style(StyleId::Transform)
+                && exact_core_plan::result_has(plan, b.expr, |s| exact_kernel_style::style::space::Transform::tilt(s).is_some())
+            {
+                return Some((b, format!("Only the web draws `rotateY()` with or without `perspective()` in `transform`. For `{target}`, omit the tilt and keep `translate` and `rotate`.")));
+            }
             if target == "macos" && b.is_prop(PropId::ContextPopover) && compact(node.parent) {
                 return Some((b, r#"A compact menu on macOS cannot open a button’s context menu. Remove `toolbarPlacement="menu"` to keep the button or move `contextPopover` to a separate button."#.into()));
             }

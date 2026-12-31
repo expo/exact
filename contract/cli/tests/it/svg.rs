@@ -1053,7 +1053,10 @@ component App
     // An SVG element keeps the property itself.
     let k = r.kernel();
     let svg = k.node_by_key(k.find_by_test_id("svg")[0]).unwrap();
-    assert_eq!(svg.style.transform.matrix(), [0.8, 0.0, 0.0, 0.8, 0.0, 0.0]);
+    let exact_kernel_style::style::space::Transform::Affine(list) = &svg.style.transform else {
+        panic!("SVG requires an affine transform");
+    };
+    assert_eq!(list.matrix(), [0.8, 0.0, 0.0, 0.8, 0.0, 0.0]);
     assert_eq!((svg.style.scale.x, svg.style.scale.y), (1.0, 1.0));
     r.act("change", vec![]).unwrap();
     assert_eq!(rotated(&r), [true; 2]);
@@ -1391,11 +1394,12 @@ component App
     );
     let matrix = |r: &Runner<NoData>, id: &str| {
         let k = r.kernel();
-        k.node_by_key(k.find_by_test_id(id)[0])
-            .unwrap()
-            .style
-            .transform
-            .matrix()
+        let node = k.node_by_key(k.find_by_test_id(id)[0]).unwrap();
+        let exact_kernel_style::style::space::Transform::Affine(list) = &node.style.transform
+        else {
+            panic!("SVG requires an affine transform");
+        };
+        list.matrix()
     };
     let scaled = [0.8, 0.0, 0.0, 0.8, 0.0, 0.0];
     let shifted = [1.0, 0.0, 0.0, 1.0, 0.0, 25.0];
