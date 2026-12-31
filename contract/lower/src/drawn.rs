@@ -168,6 +168,28 @@ fn fixed_row(name: &str, value: &str, span: Span) -> Attr {
     }
 }
 
+impl crate::Lowerer<'_> {
+    /// Whether the platform presents what stands here, and so draws the buttons in it: an alert, or
+    /// a bar of UIKit or AppKit.
+    pub(crate) fn platform_presents(&self) -> bool {
+        use crate::routes::NavPlace;
+        let route = matches!(self.nav_place, NavPlace::InRoute { .. });
+        let header = matches!(
+            self.nav_place,
+            NavPlace::InRoute {
+                in_toolbar: true,
+                ..
+            }
+        );
+        let bar = match self.cx.shortcut_platform {
+            Some("ios") => header || route && self.in_bottom_toolbar,
+            Some("macos") => header || self.in_window_toolbar,
+            _ => false,
+        };
+        bar || self.menu_parent == Some(crate::menu_rows::Parent::Alert)
+    }
+}
+
 /// The rows of a button whose look is not the author's own. A list's row keeps its look under a
 /// pointer: that state is the cell's.
 pub(crate) fn button(attrs: &[&Attr], list_row: bool, span: Span) -> Vec<Attr> {

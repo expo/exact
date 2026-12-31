@@ -164,7 +164,7 @@ Signed updates also belong to one identity. The app reads `delivery.json`, and t
 
 ### Draw the app with Exact's renderer
 
-Set `"renderer": "uniform"` to let Exact draw the app's boxes, text, pictures and buttons in place of the platform. Text fields stay the platform's. A button without a look of its own gets Exact's one look, except in an alert dialog, and text without a font of its own is set in [Exact's fonts](../../fonts/README.md): headings and button labels in Extra, code in Exchequer Mono, and the rest in Explain Sans. A text or a button with `text-fit` is in the platform’s font.
+Set `"renderer": "uniform"` to let Exact draw the app's boxes, text, pictures and buttons in place of the platform. Text fields stay the platform's. A button without a look of its own gets Exact's one look, except in an alert dialog and in a navigation bar or toolbar that iOS or macOS draws, and text without a font of its own is set in [Exact's fonts](../../fonts/README.md): headings and button labels in Extra, code in Exchequer Mono, and the rest in Explain Sans. A text or a button with `text-fit` is in the platform’s font.
 
 On Android devices with certain graphics drivers, including Huawei's, Exact automatically uses Android's drawing code. Leave `"renderer": "uniform"` in place. On Android 10 and 11, this fallback uses the system font for text without a font of its own.
 

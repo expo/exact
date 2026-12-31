@@ -274,9 +274,8 @@ impl Lowerer<'_> {
         crate::attrs::check_control_appearance(tag, class, attrs)?;
         let mut button =
             self.button_appearance(tag, class, attrs, children, button_context, *span)?;
-        // The platform presents an alert, so its buttons are the platform's.
-        let alert = self.menu_parent == Some(menu_rows::Parent::Alert);
-        let ours = |b: &&mut ButtonSite| b.native && self.cx.drawn_controls && !alert;
+        let ours =
+            |b: &&mut ButtonSite| b.native && self.cx.drawn_controls && !self.platform_presents();
         let drawn = button
             .as_mut()
             .filter(ours)
