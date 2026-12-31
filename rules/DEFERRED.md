@@ -429,12 +429,12 @@ than the beta still needs that reason answered.
 - **Video recording on Android, iOS, macOS and the web** (LLP 1172.008.000 §3.5). The owner waiver of
   2026-12-23 covers `startVideoRecording` and `stopVideoRecording` in an
   Android, iOS, macOS or web app, with the camera, size, frame rate and length
-  the app chooses. The owner released muting on iOS, macOS and the web and still capture
+  the app chooses. The owner released muting on all four hosts and still capture
   from a live `Viewfinder` on iOS, Android and the web. This includes
   `object-fit` and `zoom` on the web. The owner also released recording from
   the live preview on both phones and the web, including an attached frame
   analyzer during Android recording. The owner released live preview settings
-  and recording capabilities on Android and the web. Muting on Android remains outside it.
+  and recording capabilities on Android and the web.
 
 - **Mouse buttons in other apps on macOS and Windows** (LLP 1172.008.003 D1).
   The owner waiver of 2026-12-23 for requested improvements releases the

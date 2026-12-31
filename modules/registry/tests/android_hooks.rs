@@ -467,8 +467,7 @@ fn served_failures(
         };
         if let Some(pressed) = pressed {
             let mut calls: Vec<_> = (schema.operations.iter())
-                // Contract refuses this call by name on Android.
-                .filter(|op| op.slice == slice && op.name != exact_pkg_media::MUTE_VIDEO)
+                .filter(|op| op.slice == slice)
                 .map(|op| (&op.name, op.requires_user_activation))
                 .collect();
             if calls.is_empty() {
@@ -477,8 +476,19 @@ fn served_failures(
             }
             return !calls.is_empty()
                 && calls.iter().all(|(name, activation)| {
-                    *activation == pressed.contains(&name.as_str())
-                        && text.contains(&format!("suspend fun {name}(context: ExactModuleContext"))
+                    let implemented = if name.as_str() == exact_pkg_media::MUTE_VIDEO {
+                        package
+                            .sources
+                            .get("MutingRecorder.kt")
+                            .is_some_and(|source| {
+                                source.contains(&format!(
+                                    "suspend fun VideoProvider.{name}(context: ExactModuleContext"
+                                ))
+                            })
+                    } else {
+                        text.contains(&format!("suspend fun {name}(context: ExactModuleContext"))
+                    };
+                    *activation == pressed.contains(&name.as_str()) && implemented
                 });
         }
         class_headers(text)

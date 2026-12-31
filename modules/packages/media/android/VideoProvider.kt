@@ -23,13 +23,14 @@ internal class VideoProvider : AutoCloseable {
 
     private val looper = lazy { HandlerThread("exact-video").apply { start() }.looper }
     private val thread by lazy { Handler(looper.value) }
-    @Volatile private var current: Take? = null
+    @Volatile var current: Take? = null
+        private set
 
     /** Whether a movie is being recorded, or waits for [stopVideoRecording]. */
     val busy get() = current.let { it != null && it.failure == null }
     private val clips = ArrayList<File>()
 
-    private suspend fun <T> onThread(block: () -> T): T =
+    suspend fun <T> onThread(block: () -> T): T =
         suspendCoroutine { reply -> thread.post { reply.resumeWith(runCatching(block)) } }
 
     suspend fun startVideoRecording(context: ExactModuleContext,
