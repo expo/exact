@@ -839,7 +839,7 @@ component App:
   view:
     column:
       text:
-        text "Inline" href=path("chat", id) testId="inline"
+        text "Inline" role="link" href=path("chat", id) testId="inline"
       link href=(id == "東京" ? id : path("chat", id)) testId="other":
         column:
           text "Other"
@@ -857,6 +857,7 @@ component App:
       if (button) await press(page, button);
       expect(await chat.textContent()).toBe('Chat');
       expect(await inline.getAttribute('href')).toBeNull();
+      expect(await inline.getAttribute('role')).toBeNull();
       expect(await other.getAttribute('data-exact-away')).toBeNull();
       expect(await chat.getAttribute('data-exact-local')).toBeNull();
       expect(await chat.getAttribute('href')).toBeNull();
@@ -905,3 +906,23 @@ component App:
     expect(new URL(page.url()).pathname).toBe('/chat/%252F');
   }, [], {}, browser);
 }
+
+published('URL validation still rejects an unsafe turn inside a guarded href', 'href-validation', `routes nav:
+  home "/"
+  chat "/chat/:id"
+component App:
+  state id = "first"
+  action change:
+    id = "javascript:abc"
+  view:
+    column:
+      link href=(id == "first" ? path("chat", id) : id) testId="chat":
+        column:
+          text "Chat"
+      button "Change" press=change
+      text id testId="id"
+`, '/', async page => {
+  await press(page, 'Change');
+  expect(await page.getByTestId('chat').getAttribute('href')).toBe('/chat/first');
+  expect(await page.getByTestId('id').textContent()).toBe('first');
+});

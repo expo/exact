@@ -137,7 +137,10 @@ pub(crate) struct Sites<const SELECT: u32> {
 }
 
 pub(crate) fn binds_href(plan: &Plan, declaration: u32) -> bool {
-    let node = plan.node(exact_plan::NodesId(declaration));
+    // Virtual list spacers and wrappers have no authored node.
+    let Some(node) = plan.nodes.get(declaration as usize) else {
+        return false;
+    };
     exact_core_plan::node_bindings(plan, &node)
         .any(|b| exact_core_plan::BindingKey::is_prop(&b, PropId::Href))
 }

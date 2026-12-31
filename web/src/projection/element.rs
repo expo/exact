@@ -480,6 +480,7 @@ pub(super) fn open(
         attrs.push_str(" inert");
     }
     let implicit_role = match (node.node_type, tag) {
+        (NodeType::Text, "a") => Some("link"),
         (NodeType::TextInput, _) => Some("textbox"),
         (NodeType::Pressable, _) => Some(if pressable { "button" } else { "link" }),
         (NodeType::Control, "progress") => Some("progressbar"),

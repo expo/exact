@@ -1291,13 +1291,16 @@ fn bounded_numeric_href_needs_no_refusal_handler() {
         r#"{"app":{"id":"test.numeric","name":"Numeric"}}"#,
         r#"component App:
   state id = 1
+  state name = ""
   action next:
     id = id + 1
+    name = name + "x"
   view:
     column:
+      button "Next" press=next
+      text name
       link href=`https://example.org/chat/${id}`:
         text "Chat"
-      button "Next" press=next
 "#,
     );
     assert!(js.contains("example.org/chat/"));

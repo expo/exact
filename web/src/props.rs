@@ -1059,10 +1059,11 @@ pub(crate) fn expression_scoped(
     }
     let mut out = expression(plan, code, id, value, tag, ns)?;
     if id == PropId::Href
-        && crate::routes::may_refuse_href(plan, code)
+        && crate::routes::may_refuse_href(plan, code, value)
         && serde_json::from_str::<String>(value).is_err()
     {
         let routed = ns == super::nodes::HTML && crate::routes::enabled(plan);
+        plan.facts.live_rows.borrow_mut().clears_href = true;
         out = crate::routes::guard_href(plan, site, code, routed, out);
     }
     if id == PropId::Destructive && tag == "button" && destructive::has_local_color(plan, site) {

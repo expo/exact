@@ -76,11 +76,12 @@ pub(crate) fn external_test(paths: &contract_syntax::ExternalPaths) -> Option<St
 
 pub(crate) use exact_plan_analysis::arguments::forward;
 
-pub(crate) fn may_refuse_href(plan: &Plan, code: exact_plan::Code) -> bool {
+pub(crate) fn may_refuse_href(plan: &Plan, code: exact_plan::Code, value: &str) -> bool {
     crate::active::walk(plan, vec![code])
         .iter()
         .any(|op| match op.op {
-            Opcode::Concat => crate::expr::Helper::CheckedConcat.needed(plan),
+            // Only the checked lowering throws. Other bindings can import the same helper.
+            Opcode::Concat => value.contains("$concat("),
             _ => crate::expr::can_refuse(plan, op),
         })
 }
@@ -106,7 +107,10 @@ pub(crate) fn guard_href(
             clear.push_str(",'data-exact-local':null");
         }
     }
-    format!("...(()=>{{try{{return {{{attrs}}}}}catch(e){{{report}return {{{clear}}}}}}})()")
+    // Mirror Trap::refused. URL validation and other traps still cancel the turn.
+    let refusal =
+        "/^(PathParameter:|StringTooLong$|ValueToo(Large|Deep)$|RangeCount$|IterationLimit$)/";
+    format!("...(()=>{{try{{return {{{attrs}}}}}catch(e){{if(!{refusal}.test(e.message))throw e;{report}return {{{clear}}}}}}})()")
 }
 
 /// The attributes of a link with a computed address, and whether the browser may have to open it.
