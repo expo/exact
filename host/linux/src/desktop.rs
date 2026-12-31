@@ -354,6 +354,7 @@ impl WindowState {
         let left = held_groups.hold_places(&self.window, &old, &controls);
         // Another page starts at its top.
         let left = left.filter(|place| !turned || !place.vacant());
+        let had = gtk4::prelude::GtkWindowExt::focus(&self.window);
         let recover = recovery::allowed(self.window.is_active(), &frame.aim, &controls);
         let replacements = focused
             .filter(|_| recover && !modal_changed)
@@ -657,7 +658,9 @@ impl WindowState {
         }
         self.leave(&mut old, frame.visits, &folded);
         let vacant = left.is_some_and(|place| place.vacant());
-        if vacant
+        // A list has taken the focus of its own row by now.
+        let still = || gtk4::prelude::GtkWindowExt::focus(&self.window) == had;
+        if vacant && still()
             || focused.is_some_and(|t| !self.widgets.contains_key(&t))
                 && native::aim::focuses(&aim, &self.widgets)
         {

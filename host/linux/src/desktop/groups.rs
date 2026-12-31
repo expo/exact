@@ -775,29 +775,32 @@ mod tests {
         });
     }
 
-    #[test]
-    #[ignore = "requires an isolated X11 display with xdotool"]
-    fn seeded_tab_goes_on_from_a_row_that_its_dialog_deleted_on_gtk() {
-        let source = r#"component App:
+    /// What holds the rows, or `column`.
+    const LIST: &str = "list virtualized=true height=400 estimated-item-height=36";
+
+    fn delete_rows(name: &str, around: &str) {
+        const SOURCE: &str = r#"component App:
   state rows = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
   state pending: number? = none
   derive target = match pending { case some(row) => row, case none => 0 }
   action ask(row: number):
     pending = some(row)
-  action remove:
-    rows = rows.filter(row => row != target)
-    close("confirm")
+  action finish(choice: string?):
+    if choice == some("remove"):
+      rows = rows.filter(row => row != target)
   view:
     column:
-      for row in rows key=row:
-        row:
-          text `Row ${row}`
-          button `Delete ${row}` press=ask(row)
-      dialog id="confirm" bind=pending aria-label="Delete the row?" width=200:
-        button "Remove" press=remove
+      list virtualized=true height=400 estimated-item-height=36:
+        for row in rows key=row:
+          row height=36:
+            text `Row ${row}`
+            button `Delete ${row}` press=ask(row)
+      dialog id="confirm" role="alertdialog" bind=pending close=finish aria-label="Delete the row?":
+        button "Remove" value="remove" commandfor="confirm" command="close"
+        button "Cancel" commandfor="confirm" command="close"
 "#;
-        let name = "groups::tests::seeded_tab_goes_on_from_a_row_that_its_dialog_deleted_on_gtk";
-        in_window(name, contract::compile(source).unwrap(), async {
+        let source = SOURCE.replace(LIST, around);
+        in_window(name, contract::compile(&source).unwrap(), async {
             let hand = Hand::opened("Delete 1").await;
             for (row, key, next) in [
                 ("Delete 2", "shift+Tab", "Delete 1"),
@@ -816,6 +819,20 @@ mod tests {
             }
             hand.0.close();
         });
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn seeded_tab_goes_on_from_a_row_that_its_dialog_deleted_on_gtk() {
+        let name = "groups::tests::seeded_tab_goes_on_from_a_row_that_its_dialog_deleted_on_gtk";
+        delete_rows(name, "column");
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn tab_goes_on_from_a_list_row_that_its_dialog_deleted_on_gtk() {
+        let name = "groups::tests::tab_goes_on_from_a_list_row_that_its_dialog_deleted_on_gtk";
+        delete_rows(name, LIST);
     }
 
     #[test]
@@ -874,11 +891,12 @@ mod tests {
         let name = "groups::tests::seeded_a_toolbar_button_that_its_dialog_removes_gives_its_neighbour_the_focus_on_gtk";
         in_window(name, contract::compile(source).unwrap(), async {
             let hand = Hand::opened("Before").await;
-            for (tool, next) in [("Italic", "Code"), ("Code", "Bold")] {
-                hand.click("1", tool).await;
+            hand.click("1", "Italic").await;
+            for next in ["Code", "Bold"] {
                 hand.focused("Remove").await;
                 hand.key("space").await;
                 hand.focused(next).await;
+                hand.key("space").await;
             }
             hand.0.close();
         });
