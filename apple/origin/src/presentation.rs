@@ -445,6 +445,48 @@ mod modules {
     });
 }
 
+#[cfg(exact_app_library)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_origin_app_calls_pump(
+    worker: *mut c_void,
+    raw: *mut c_void,
+) -> bool {
+    let Some(s) = raw.cast::<Presentation>().as_mut() else {
+        return false;
+    };
+    let plan = s.started.engine.0.engine().plan().clone();
+    let result = exact_apple_session::mac_calls::exchange_origin_library_calls(
+        worker,
+        &plan,
+        s,
+        |s, cap| s.started.engine.0.engine().accepts_reply(cap),
+        |s, answers| {
+            let engine = &mut s.started.engine.0;
+            let before = engine.next_turn_index();
+            for (cap, reply) in answers {
+                let _ = engine.engine_mut().deliver(&cap, reply);
+            }
+            engine.settle(before);
+            s.post_released();
+            s.prune();
+            #[cfg(feature = "app-modules")]
+            {
+                if s.started.engine.0.collection_opening() {
+                    return Ok(Vec::new());
+                }
+                Ok(std::mem::take(&mut s.modules.ordinary))
+            }
+            #[cfg(not(feature = "app-modules"))]
+            {
+                Ok(exact_engine_api::Calls::take_calls(
+                    s.started.engine.0.engine_mut(),
+                ))
+            }
+        },
+    );
+    result.is_ok()
+}
+
 include!("../../src/origin_view.rs");
 
 #[cfg(exact_widget_values)]

@@ -176,7 +176,7 @@ fn query_pictures(mut app: api::App, plan: &exact_plan::Plan) -> Result<api::App
 
 /// What the live queries of `app` may ask for.
 #[cfg(feature = "queries")]
-fn query_needs(app: &api::App) -> Result<crate::live::Needs, String> {
+pub(super) fn query_needs(app: &api::App) -> Result<crate::live::Needs, String> {
     let secrets = query_secrets(app)?;
     if !api::live::keeps_files(app) {
         return Ok(secrets);
@@ -491,7 +491,7 @@ pub(super) fn show_providers(
     } else {
         false
     };
-    #[cfg(not(feature = "app-code"))]
+    #[cfg(all(not(feature = "app-code"), feature = "script"))]
     let opened_app_code = false;
     #[cfg(feature = "script")]
     if !opened_app_code {
@@ -512,7 +512,11 @@ pub(super) fn show_providers(
     };
     #[cfg(feature = "origin")]
     if let Some(api::Payload::Providers(data)) = &app.payload {
-        if let Some(envelope) = data.envelope()? {
+        #[cfg(feature = "app-code")]
+        let has_app_code = app.app_code.is_some();
+        #[cfg(not(feature = "app-code"))]
+        let has_app_code = false;
+        if let Some(envelope) = data.envelope_for(has_app_code)? {
             fonts()?;
             let mut options = Options::collection(&app.id, commands, &plan, dev);
             options.entry = entry;

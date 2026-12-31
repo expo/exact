@@ -741,9 +741,16 @@ pub(super) fn check_report(
             let pack = request.args.get("host-pack").is_some_and(Option::is_some);
             let has_app_code = exact_android_tool::app_code::present(app_dir);
             if has_app_code {
+                let installed_missing_sdk =
+                    std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some_and(|root| {
+                        let root = std::path::PathBuf::from(root);
+                        !root.join("app-library/sdk/Cargo.toml").is_file()
+                            && !exact_toolchain::manifest(&root)
+                                .is_ok_and(|core| core.parts.contains_key("android-builder"))
+                    });
                 let has_pack = pack
                     || request.flags.get("export-host-pack") == Some(&true)
-                    || std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some()
+                    || installed_missing_sdk
                     || (cfg!(windows) && request.verb == "build");
                 if let Err(message) = exact_android_tool::app_code::check_android(
                     app_dir,
@@ -1078,6 +1085,21 @@ fn check_rust_app_code(
     let sdk = contract::root::sdk_root();
     let root = if sdk.join("app-library/sdk/Cargo.toml").is_file() {
         sdk.canonicalize().unwrap_or_else(|_| sdk.to_path_buf())
+    } else if host == Some("android") && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some() {
+        exact_toolchain::manifest(sdk)
+            .ok()
+            .and_then(|core| {
+                exact_toolchain::install_core_parts(
+                    sdk,
+                    &core,
+                    exact_toolchain::Use::AndroidBuild,
+                    app,
+                )
+                .ok()
+            })
+            .and_then(|mut parts| parts.remove("android-builder").map(|p| p.directory))
+            .filter(|dir| dir.join("app-library/sdk/Cargo.toml").is_file())
+            .unwrap_or_else(contract::root::checkout)
     } else {
         contract::root::checkout()
     };

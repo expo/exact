@@ -5766,6 +5766,7 @@ component App:
 `pages=` on route `…` produces `…`, which collides with a declared `redirect`
 `pages=` on route `…` produces `…`, which collides with a page of route `…`
 `pages=` on route `…` produces `…`, which collides with literal route `…`
+… Remove this page from … or declare … first.
 ```
 
 ### `route-pages-duplicate`
@@ -11507,7 +11508,7 @@ For `requestPermission("accelerometer", …)`, declare the canvas name under `wo
 ### `share-file-target`
 
 ```text
-`…` cannot share files yet. Share them only where the `canShareFiles` field of `exactPage()` is true. It is false here, even with `fs.read`. Share text with `text=` or a picture with `files=["#id"]`.
+`…` cannot share files yet in an app with a collection. Share them only where the `canShareFiles` field of `exactPage()` is true. It is false here, even with `fs.read`. Share text with `text=` or a picture with `files=["#id"]`.
 `…` needs an app file under `app:/data`, `app:/cache` or `app:/tmp` with a matching `fs.read` grant in app.json. Add a line such as `fs.read app:/data` to `grants`, or share the contents with `text=`.
 ```
 

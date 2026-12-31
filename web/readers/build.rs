@@ -5,14 +5,15 @@ fn main() {
     // SAFETY: Cargo passes its jobserver descriptors to the build script.
     // Read them before opening files or starting threads.
     let jobs = unsafe { jobserver::Client::from_env_ext(true) }.client.ok();
-    println!("cargo:rerun-if-changed=../markdown/src");
-    println!("cargo:rerun-if-changed=src/live_reader.rs");
-    println!("cargo:rerun-if-changed=src/markup_tree.rs");
-    println!("cargo:rerun-if-changed=src/read_atoms.rs");
+    println!("cargo:rerun-if-changed=../../markdown/src");
+    println!("cargo:rerun-if-changed=../src/live_reader.rs");
+    println!("cargo:rerun-if-changed=../src/markup_tree.rs");
+    println!("cargo:rerun-if-changed=../src/read_atoms.rs");
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output"));
     let compile = || {
         let mut cmd = Command::new(env::var_os("RUSTC").expect("Cargo compiler"));
-        cmd.args([
+        // Keep the source paths embedded in each reader stable.
+        cmd.current_dir("..").args([
             "--edition=2021",
             "--target=wasm32-unknown-unknown",
             "-Copt-level=z",

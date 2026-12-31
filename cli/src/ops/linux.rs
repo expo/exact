@@ -1,4 +1,5 @@
 //! Linux builds stamp a host or link the app's providers (LLP 1231.000).
+mod app_code;
 mod drawing;
 mod live;
 mod providers;
@@ -154,7 +155,8 @@ fn collection(
         ).into());
     }
     let root = map.compiled_app_root();
-    stage::check_app_code(root, exact_library_build::Host::Linux, plan.plan(), true)?;
+    let app_code = stage::check_app_code(root, exact_library_build::Host::Linux, plan.plan())?;
+    let used_code = app_code.as_ref().filter(|c| c.used);
     let manifest = contract::Manifest::read(root)?;
     let streams = match plan.account_partition() {
         Some(_) => manifest.stream_rows(plan.plan(), dev)?,
@@ -177,10 +179,13 @@ fn collection(
     }
     let clipboard = api::providers::clipboard(plan.plan());
     if reminders || clipboard && !account {
-        let app = providers::window(map, plan.plan(), dev, release, Some(bytes), None)?;
+        let app = providers::window(map, plan.plan(), dev, release, Some(bytes), used_code)?;
         return Ok((app, plan.plan().clone()));
     }
-    let script = root.join("app.ts").exists();
+    let script = match used_code {
+        Some(code) => root.join("app.ts").is_file() && !code.script_sources.is_empty(),
+        None => root.join("app.ts").exists(),
+    };
     if script
         && (root.join("app.ibc").exists()
             || exact_static_web::rust_snapshot::package(root)
@@ -192,6 +197,14 @@ fn collection(
         );
     }
     if !account {
+        if let Some(code) = used_code {
+            if script && !contract::kept_secret_names(root).is_empty() {
+                return Err("Use app.ts without secrets in a Linux device collection.".into());
+            }
+            let (meta, module) =
+                app_code::collection_inputs(root, map, plan.plan(), code, script, release)?;
+            return api::origin::describe_app_code(root, bytes, dev, meta, module);
+        }
         if !script {
             return api::origin::describe(root, bytes, dev);
         }
@@ -229,11 +242,18 @@ fn collection(
             .transpose()
             .map_err(|error| format!("app.json auth.tokenRequest: {error}"))?,
     };
-    let module = script
-        .then(|| compile_script(calls::compile, map, plan.plan(), &[], release))
-        .transpose()?;
     let linked = clipboard
         .then(|| providers::input(root, plan.plan()))
+        .transpose()?;
+    if let Some(code) = used_code {
+        let (meta, module) =
+            app_code::collection_inputs(root, map, plan.plan(), code, script, release)?;
+        return api::account::prepare_with_app_code(
+            root, bytes, config, dev, module, linked, &streams, meta,
+        );
+    }
+    let module = script
+        .then(|| compile_script(calls::compile, map, plan.plan(), &[], release))
         .transpose()?;
     api::account::prepare(root, bytes, config, dev, module, linked, &streams)
 }
@@ -271,7 +291,6 @@ pub(super) fn check(
         map.compiled_app_root(),
         exact_library_build::Host::Linux,
         plan,
-        false,
     )?;
     if let Some(setting) = updates::setting(map.compiled_app_root(), plan)? {
         let (app, _) = setting.prepare(map, plan, None)?;
@@ -366,7 +385,7 @@ fn described(
 ) -> Result<(api::App, Option<exact_plan::Plan>), api::Refusals> {
     use exact_static_web::rust_snapshot;
     let root = map.compiled_app_root();
-    let app_code = stage::check_app_code(root, exact_library_build::Host::Linux, plan, false)?;
+    let app_code = stage::check_app_code(root, exact_library_build::Host::Linux, plan)?;
     let used_code = app_code.as_ref().filter(|c| c.used);
     let drawing = drawing::setting(root)?;
     if api::providers::reminders(plan) {
@@ -424,6 +443,13 @@ fn described(
     }
     if let Some(code) = used_code {
         let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone());
+        if let Some(package) = package.as_deref().filter(|_| root.join("logic").exists()) {
+            live::selection(root, package)?;
+            return Ok((
+                api::live::product_with_app_code(root, plan, dev, package, meta, release)?,
+                None,
+            ));
+        }
         if let Some(store) = api::documents::read(root, plan)? {
             let bytes = if code.script_sources.is_empty() {
                 Vec::new()
@@ -574,7 +600,7 @@ fn compiled(
     match compiled {
         contract::PortCompiled::Ordinary(mut plan, map) => {
             select_scroll_views(&map, &mut plan);
-            stage::check_app_code(root, exact_library_build::Host::Linux, &plan, false)?;
+            stage::check_app_code(root, exact_library_build::Host::Linux, &plan)?;
             if let Some(setting) = updates::setting(root, &plan)? {
                 if release.is_none() {
                     return Err("Use exact build linux --release for an update-enabled app. Use a test channel for rehearsal.".into());
@@ -667,16 +693,23 @@ fn stamp(
     let updates = updates.as_mut();
     let provider = app.provider(plan);
     let drawing = provider == api::Provider::DrawingActivities;
+    let signed = updates.is_some();
     let app_code_linked = app.app_code.is_some()
         && !drawing
         && provider != api::Provider::Providers
-        && (matches!(
-            provider.base(),
-            api::Provider::Activities | api::Provider::Documents
-        ) || !parts(app, plan).is_empty());
+        && (signed
+            || matches!(
+                provider.base(),
+                api::Provider::Activities
+                    | api::Provider::Documents
+                    | api::Provider::Origin
+                    | api::Provider::Account
+                    | api::Provider::Queries
+                    | api::Provider::TimedQueries
+            )
+            || !parts(app, plan).is_empty());
     let linked = drawing || provider == api::Provider::Providers || app_code_linked;
-    let signed = updates.is_some();
-    let updated = signed && !drawing;
+    let updated = signed && !drawing && !app_code_linked;
     let (runner, protocol, needs) = presenter(app, plan, updated);
     let host = (updated || !linked)
         .then(|| probe_runner(runner, &protocol, &needs))
@@ -717,8 +750,17 @@ fn stamp(
                 drawing::link(root, app, plan, release.is_some(), dir.path(), signed)
                     .map(|others| read = others)
             } else if app_code_linked {
-                providers::link_app_code_host(root, app, plan, release.is_some(), dir.path())
-                    .map(|others| read.extend(others))
+                let bound = seal(app)?;
+                let app = bound.as_ref().unwrap_or(app);
+                app_code::link_app_code_host(
+                    root,
+                    app,
+                    plan,
+                    release.is_some(),
+                    dir.path(),
+                    updates,
+                )
+                .map(|others| read.extend(others))
             } else {
                 let bound = seal(app)?;
                 let app = bound.as_ref().unwrap_or(app);
@@ -978,7 +1020,7 @@ fn debian(
     if dir.join("evolution.json").is_file() {
         fs::copy(dir.join("evolution.json"), lib.join("evolution.json"))?;
     }
-    if api::live::receipt(app).is_some() && app.app_code.is_none() {
+    if api::live::receipt(app).is_some() && dir.join(api::live::FILE).is_file() {
         fs::copy(dir.join(api::live::FILE), lib.join(api::live::FILE))?;
     }
     if app.surfaces.is_some() {

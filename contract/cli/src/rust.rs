@@ -539,18 +539,15 @@ pub fn app_code_plans(
     whole_sources.allow_web_options = true;
     let has_selection = sources.selected.is_some();
     let (mut whole, mut host) = if watch_target {
-        let whole = crate::compile_loaded(
+        let whole = crate::lowered::compile_loaded_plan(
             &path,
             &app_root,
             file.clone(),
             whole_sources.clone(),
-            contract_lower::CaptureSites::None,
-            false,
-            contract_lower::Profile::Web,
             None,
+            true,
         )
-        .map_err(format_errs)?
-        .0;
+        .map_err(format_errs)?;
         let host = match host_plan {
             Some(plan) => Some(plan.clone()),
             None => match manifest.as_ref().and_then(|m| m.watch().ok().flatten()) {
@@ -562,45 +559,38 @@ pub fn app_code_plans(
     } else if !has_selection {
         let whole = match host_plan {
             Some(plan) => plan.clone(),
-            None => {
-                crate::compile_loaded(
-                    &path,
-                    &app_root,
-                    file.clone(),
-                    whole_sources.clone(),
-                    contract_lower::CaptureSites::None,
-                    false,
-                    contract_lower::Profile::Web,
-                    None,
-                )
-                .map_err(format_errs)?
-                .0
-            }
+            None => crate::lowered::compile_loaded_plan(
+                &path,
+                &app_root,
+                file.clone(),
+                whole_sources.clone(),
+                None,
+                true,
+            )
+            .map_err(format_errs)?,
         };
         (whole, None)
     } else {
-        let whole = crate::compile_loaded(
+        let whole = crate::lowered::compile_loaded_plan(
             &path,
             &app_root,
             file.clone(),
             whole_sources.clone(),
-            contract_lower::CaptureSites::None,
-            false,
-            contract_lower::Profile::Web,
             None,
+            true,
         )
-        .map_err(format_errs)?
-        .0;
+        .map_err(format_errs)?;
         let host = match host_plan {
             Some(plan) => plan.clone(),
             None => {
                 sources.allow_web_options = target == Some("web");
-                crate::lowered::compile_loaded_for_target(
+                crate::lowered::compile_loaded_plan(
                     &path,
                     &app_root,
                     file.clone(),
                     sources,
                     target,
+                    true,
                 )
                 .map_err(format_errs)?
             }
