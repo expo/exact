@@ -143,6 +143,8 @@ pub(super) fn count<'a, const DATA: bool, const SELECT: u32>(
     let mut modals = BTreeSet::new();
     // What the operands of an instruction count for. See `counts_operands`.
     let mut count_operands = |body: &[u8], i: Instruction, count: usize| {
+        #[cfg(any(exact_core_no_std, exact_core_product))]
+        let _ = body;
         if i.op == Opcode::Call {
             calls[i.args[0] as usize] += count;
         }

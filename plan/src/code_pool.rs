@@ -404,7 +404,10 @@ impl Plan {
         match &self.code.0 {
             #[cfg(exact_code_shapes)]
             Storage::Shaped(shapes) => shapes.shape(c),
-            _ => None,
+            _ => {
+                let _ = c;
+                None
+            }
         }
     }
 
@@ -416,7 +419,10 @@ impl Plan {
         match &self.code.0 {
             #[cfg(all(exact_code_shapes, not(exact_text_root)))]
             Storage::Shaped(shapes) => shapes.changed(c, true, |c| shapes.stored().range(c)),
-            _ => None,
+            _ => {
+                let _ = c;
+                None
+            }
         }
     }
 
