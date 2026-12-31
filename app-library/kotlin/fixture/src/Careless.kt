@@ -3,10 +3,19 @@
 package exact.notes
 
 import exact.app.App
+import exact.app.Bytes
+import exact.app.EveryStream
 import exact.app.ExactError
 import exact.app.ExactTestingApi
+import exact.app.Files
 import exact.app.Http
+import exact.app.Life
+import exact.app.Packages
 import exact.app.RawTable
+import exact.app.Secrets
+import exact.app.Socket
+import exact.app.Stream
+import exact.app.StreamSampleWire
 import exact.app.Task
 import exact.app.Value
 import exact.app.byteLength
@@ -14,6 +23,7 @@ import exact.app.fork
 import exact.app.getByte
 import exact.app.lastTurnJobCount
 import exact.app.reopen
+import exact.app.withTimeoutMs
 import exact.app.yieldTurn
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.resumeWithException
@@ -29,6 +39,7 @@ internal class Careless(afterFailure: Boolean) : App {
     private var borrower: Continuation<Value>? = null
     private var sharedToken: Task<String>? = null
     internal val platformState = CarelessPlatformState()
+    private val rules = Rules()
 
     override fun close() {
         platformState.markClosing()
@@ -316,7 +327,111 @@ internal class Careless(afterFailure: Boolean) : App {
                 Value.Number(sum.toDouble())
             }
 
-            else -> carelessPlatformCall(platformState, source, args, tables)
+            "svc begin task" -> {
+                val task = Life.beginBackgroundTask("save")
+                task.end()
+                Value.Number((task.remainingMs ?: 0L).toDouble())
+            }
+
+            "svc open picked" -> {
+                val handle = Files.openPicked("tok-1")
+                handle.close()
+                Value.Unit
+            }
+
+            "svc watch first" -> {
+                val watcher = Files.watch("/tmp/watch-dir")
+                try {
+                    val ev = watcher.next()
+                    Value.Text(if (ev != null) "${ev.kind.name.lowercase()}:${ev.path}" else "closed")
+                } finally {
+                    watcher.close()
+                }
+            }
+
+            "svc with timeout fast" -> {
+                val v = withTimeoutMs(60_000L) {
+                    Http.get("https://notes.test/").send()
+                    7
+                }
+                Value.Number(v.toDouble())
+            }
+
+            "svc secrets get" -> {
+                Secrets.read("k")
+                Value.Unit
+            }
+
+            "5bc ping" -> Value.Text("pong")
+
+            "5bc ws roundtrip" -> {
+                val sock = Socket.connect("wss://chat.test/live")
+                    .header("X-Client", "kotlin")
+                    .protocol("chat.v1")
+                    .open()
+                val (tx, rx) = sock.split()
+                tx.sendText("hi-ws")
+                tx.sendBinary(byteArrayOf(1, 2, 3))
+                val m1 = (rx.recv() as? Socket.Message.Text)?.text ?: ""
+                val m2 = (rx.recv() as? Socket.Message.Text)?.text ?: ""
+                tx.flush()
+                val closed = tx.close(4001, "bye")
+                Value.Text("${sock.protocol}:${sock.header("X-Server") ?: ""}:$m1,$m2:${closed.code}:${closed.reason}")
+            }
+
+            "5bc http stream upload" -> {
+                val (sender, stream) = Http.bodyChannel()
+                var progressCount = 0
+                val feeder = fork {
+                    sender.send("part1-")
+                    sender.send("part2")
+                    sender.close()
+                }
+                val reply = Http.post("https://upload.test/data")
+                    .bodyStream(stream)
+                    .onProgress { progressCount++ }
+                    .open()
+                val text = reply.use { it.text() }
+                feeder.await()
+                Value.Text("${reply.status}:${reply.header("X-Mode") ?: ""}:$text:$progressCount")
+            }
+
+            "5bc http save file" -> {
+                val saved = Http.get("https://files.test/a").saveToFile("out.bin")
+                Value.Text("${saved.status}:${saved.bytesWritten}")
+            }
+
+            "5bc transfer" -> {
+                val events = Http.transferEvents()
+                val info = Http.backgroundDownload("t-1", "https://api.test/f", "f.bin").start()
+                val ev = events.use { it.next() }
+                val status = (ev as? Http.TransferEvent.Completed)?.status ?: 0
+                Value.Text("${info.id}:$status")
+            }
+
+            "5bc packages" -> {
+                val reply = Packages.call("@exact/device", "getInfo", Value.List(emptyList()))
+                val sub = Packages.subscribe("@exact/device", "network", Value.List(emptyList())) { v, _ ->
+                    v.text
+                }
+                val ev = sub.use { it.next() ?: "" }
+                Value.Text("${reply.value.text ?: ""}:${reply.views.size}:$ev")
+            }
+
+            "5bc stream bytes" -> {
+                val out = Stream.openForCurrentCall<Bytes> { b ->
+                    StreamSampleWire.OwnedView(b.toByteArray(), isBytes = true)
+                }
+                out.push(Bytes("zero-copy-bytes"))
+                out.close()
+                Value.StreamDone
+            }
+
+            else -> if (source.startsWith("rules ")) {
+                rules.call(source)
+            } else {
+                carelessPlatformCall(platformState, source, args, tables)
+            }
         }
     }
 

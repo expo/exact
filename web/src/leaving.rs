@@ -147,8 +147,9 @@ pub(crate) fn held(plan: &Plan, media: bool) -> Held {
         let mut arms = places.iter().flat_map(|&(_, arm)| plan.arm_path(arm));
         if arms.any(|(_, region)| changes(region)) {
             held.any = true;
-            let mut parents = places.iter().map(|&(parent, _)| parent);
-            held.rows |= parents.any(|parent| crate::list_window::contains(plan, parent));
+            held.rows |= places
+                .iter()
+                .any(|&(parent, arm)| crate::list_window::contains(plan, parent, arm));
         }
     }
     held

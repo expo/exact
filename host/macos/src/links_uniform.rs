@@ -7,7 +7,7 @@ pub(crate) fn emit_uniform_links(selected: &SelectedPlan, swift: &mut String) {
     hooks! { swift, selected.uniform;
         "prepareMacUniform()" => "exact_uniform_prepare()";
         @MainActor "applyMacUniform(_ host: SessionView, _ revision: Revision, _ snapshot: Snapshot)" =>
-            "UniformPages.of(host)?.apply(revision, snapshot)";
+            "keepMacPictures(host, snapshot)\n  UniformPages.of(host)?.apply(revision, snapshot)";
         @MainActor "showMacUniform(_ host: SessionView)" => "UniformPages.of(host)?.show()";
         @MainActor "scrollMacUniform(_ host: SessionView, _ node: UInt32, _ view: NSView)" =>
             "UniformPages.of(host)?.scrolled(node, view: view)";
@@ -35,6 +35,14 @@ pub(crate) fn emit_uniform_links(selected: &SelectedPlan, swift: &mut String) {
 @inline(__always) func macDrawsBoxAlone(_ host: SessionView, _ scene: Snapshot, _ node: ExactSceneNode) -> Bool { false }
 @inline(__always) func macChildViews(_ host: SessionView, _ scene: Snapshot, _ owner: UInt32, in parent: NSView) -> [(UInt32, NSView)]? { nil }
 @inline(__always) func hearMacReader(_ host: SessionView?) {}
+"#,
+        );
+    }
+    if !(selected.uniform && selected.archive_plan.images) {
+        swift.push_str(
+            r#"@inline(__always) func macDrawsImageAlone(_ host: SessionView, _ scene: Snapshot, _ node: ExactSceneNode) -> Bool { false }
+@inline(__always) func loadMacPicture(_ host: SessionView, _ scene: Snapshot, _ node: ExactSceneNode) {}
+@inline(__always) func keepMacPictures(_ host: SessionView, _ scene: Snapshot) {}
 "#,
         );
     }

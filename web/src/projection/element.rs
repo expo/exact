@@ -117,9 +117,8 @@ pub(super) fn open(
         && node.props.bool(PropId::Virtualized) == Some(true)
         && !crate::list_window::visit_list(plan, site);
     let window = (cold_mount || census.native && node.node_type == NodeType::List)
-        .then(|| crate::list_window::pitch(plan, site))
+        .then(|| crate::list_window::shown(plan, runner, node.id))
         .flatten()
-        .map(|w| w.of(node))
         .filter(|w| *live || w.complete(runner.collection(node.id)));
     // A scalar script never patches the list, so an empty one is published whole.
     let empty = census.split_regions
@@ -174,7 +173,10 @@ pub(super) fn open(
     } else {
         node.node_type
     };
-    let (tag, namespace) = if crate::preview::managed(plan, &authored) {
+    let jumps = crate::media::jumps(plan, &authored);
+    let (tag, namespace) = if jumps {
+        (nodes::CUTS, nodes::HTML)
+    } else if crate::preview::managed(plan, &authored) {
         ("exact-preview", nodes::HTML)
     } else if kind == NodeType::Pressable && props::has_prop(plan, site.0 as usize, PropId::Href) {
         // A refused href can become valid on the next turn without replacing the node.
@@ -219,6 +221,7 @@ pub(super) fn open(
     } else {
         None
     };
+    page.shows_live_markdown |= crate::live_replies::opens(plan, site.0 as usize, tag, node.props);
     let heading = heading_tag(node.props).map_err(|e| at(unsupported(e)))?;
     let tag = heading.as_deref().unwrap_or(tag);
     if tag == "button" && node.props.bool(PropId::Destructive) == Some(true) {
@@ -504,6 +507,7 @@ pub(super) fn open(
         .filter(|_| node.props.str(PropId::NavigationKey).is_none())
         .map(|key| (PropId::NavigationKey, key));
     let mut opening = String::new();
+    let mut video_attrs = String::new();
     for (id, value) in node.props.iter().chain(implied) {
         let key = format!("property {}:{}", site.0, id.name());
         census.want(key.clone());
@@ -730,9 +734,10 @@ pub(super) fn open(
                 // The page's script starts a video that plays one part of its file, since the
                 // browser would start it at the beginning of the file.
                 PropId::Autoplay
-                    if [PropId::StartTime, PropId::EndTime]
-                        .iter()
-                        .any(|id| node.props.contains(*id)) => {}
+                    if !jumps
+                        && [PropId::StartTime, PropId::EndTime]
+                            .iter()
+                            .any(|id| node.props.contains(*id)) => {}
                 PropId::Type if pressable => {}
                 PropId::Type
                     if node.node_type == NodeType::Control
@@ -745,6 +750,20 @@ pub(super) fn open(
                 PropId::FontShorthand if heading.is_some() => {}
                 _ => {
                     let attr = attribute()?;
+                    if jumps
+                        && matches!(
+                            id,
+                            PropId::Src
+                                | PropId::Poster
+                                | PropId::Muted
+                                | PropId::Preload
+                                | PropId::Crossorigin
+                                | PropId::Disableremoteplayback
+                                | PropId::Playsinline
+                        )
+                    {
+                        video_attrs.push_str(&attr);
+                    }
                     if id == PropId::Inert && !attr.is_empty() {
                         collect_links = false;
                     }
@@ -895,6 +914,10 @@ pub(super) fn open(
     page.html.push_str(&row_id);
     let attributes_end = page.html.len();
     page.html.push('>');
+    if jumps {
+        // The browser can load the first element while the script waits to start the part.
+        page.html.push_str(&format!(r#"<template shadowrootmode="open"><div><video{video_attrs} style="width:100%;height:100%;object-fit:inherit;object-position:inherit"></video></div></template>"#));
+    }
     if let Some(href) = region_link.filter(|_| collect_links) {
         record_region_link(&mut page.region_links, &href);
     }

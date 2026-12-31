@@ -182,7 +182,7 @@ extension SessionView {
       // Leave the cursor of a toolbar or another window alone.
       currentCursor = .arrow
       return
-    } else if hit is NSTextField || hit is NSTextView {
+    } else if hit is NSTextField || hit is NSTextView || macShowsBeam(hit) {
       currentCursor = .iBeam
     } else if let box = hit as? SceneBoxView,
       sequence(first: box, next: \.enclosingBox).first(where: \.isPressable)?.isDisabled == false
@@ -361,7 +361,9 @@ extension SessionView {
     guard let session, let snapshot else { return false }
     if event.keyCode == 53, interest.dismiss(self) { return true }
     let modalOpen = macosHasDialogs && appOpenDialogsCount(self) > 0
-    if modalOpen && (event.keyCode == 53 || event.charactersIgnoringModifiers == "\u{1B}") {
+    if modalOpen && (event.keyCode == 53 || event.charactersIgnoringModifiers == "\u{1B}"),
+      !macComboEscape(self, snapshot)
+    {
       requestCloseTopmostAppDialog(self)
       return true
     }

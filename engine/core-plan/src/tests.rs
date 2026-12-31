@@ -927,6 +927,9 @@ component App:
         {
             expected.insert("prop.confirmLeave".into());
         }
+        if cfg!(exact_kept_mutations) {
+            assert!(expected.insert("table.kept_mutations".into()));
+        }
         assert!(expected.insert("table.restoration_state".into()));
         assert!(expected.insert("table.dials".into()));
         if apple || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk) {

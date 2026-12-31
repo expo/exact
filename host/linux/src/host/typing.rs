@@ -58,7 +58,8 @@ impl<
         }
     }
 
-    pub(super) fn accepts_text(&self, field: u32) -> bool {
+    /// Whether a person can change the text of `field` now.
+    pub fn accepts_text(&self, field: u32) -> bool {
         let read_only = |m: &TerminalNodeMeta| m.preferences.as_ref().is_some_and(|p| p.read_only);
         self.enabled(field)
             && !self.inert(field)

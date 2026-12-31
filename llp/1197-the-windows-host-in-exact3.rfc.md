@@ -178,7 +178,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   (LLP 1271.003 D1). Give pictures workers of
   their own, since a full queue refuses a data read. Request a source
   once while it stays mounted. A completed picture wakes the window
-  even when the app has no data reads. Keep 32 MiB of decoded pictures for
+  even when the app has no data reads. Follow redirects by the policy of
+  LLP 1240.003 D1. Keep 32 MiB of decoded pictures for
   sources that return, and wait ten seconds before retrying a failure.
   A window's own picture provider takes precedence. [Check](../host/windows/tests/web_pictures.rs)
   the wake, a return, a broken file and a refused address.

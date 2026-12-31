@@ -1135,28 +1135,6 @@ impl<
         Ok(())
     }
 
-    #[cfg(feature = "picture-cache")]
-    pub(super) fn submit_cached_picture(
-        &self,
-        work: &exact_engine_api::Work<Capability>,
-        limit: Option<u32>,
-    ) -> bool {
-        let Some(pictures) = self
-            .http
-            .pictures()
-            .filter(|p| p.cache.is_some() && work.capability.picture.is_some())
-        else {
-            return false;
-        };
-        if let Some(exact_core_engine::HttpOwner::Resource(source)) =
-            self.engine.http_owner(&work.capability)
-        {
-            let answer = HttpAnswer::to(work.capability.clone(), limit, &self.mailbox);
-            pictures.submit_source(work, answer, source);
-        }
-        true
-    }
-
     pub(super) fn deliver_fetch(&mut self, capability: Capability, reply: Reply) {
         #[cfg(feature = "loopback")]
         if let Some(local) = &mut self.loopback {

@@ -85,6 +85,7 @@ macro_rules! leaves {
 }
 leaves!(
     crate::StreamEvent,
+    crate::SocketAnswer,
     crate::SocketCheck,
     FetchCheck,
     crate::SecretValue,
@@ -224,7 +225,7 @@ macro_rules! structs {
 }
 structs! {
     FetchAssertion { prefix, method, check }
-    NameSpans { extents, names, sources, margin_values, expressions, collections, vnext }
+    NameSpans { authored_root, extents, names, sources, margin_values, expressions, collections, vnext }
     CollectionSyntax { declarations, writes, reads }
     CollectionDecl { name, shape, shape_span, key, key_kw_span, second_key, order, descending, order_served, order_span, span, origin_span, served, partition, key_span, field_paths }
     CollectionPartition { span }
@@ -290,7 +291,9 @@ structs! {
     ResourcePages { cursor, cursor_ty, page, params, prev, next, max_pages, span }
     ResourceEach { item, list, key, span }
     Placeholder { source, args, span }
-    MutationDecl { name, shape, mode, refreshes, then, failed, span }
+    MutationDecl { name, shape, mode, keep, closes, refreshes, then, failed, span }
+    MutationKeep { ms, owner, span }
+    MutationClose { source, ms, span }
     Param { name, ty, span }
     Action { name, params, requires, body, span }
     Task { name, kind, gate, key, timer, options, span }
@@ -333,7 +336,7 @@ record_variants! {
         StoredSecret { name, value, span }, ExpectStoredSecret { name, span },
         Locale { tag, span }, Prefer { name, value, span }, Seed { seed, span }, Fresh { seed, span }, BeforeData { span },
         AnswerEvents { resource, events, span },
-        AnswerSocket { prefix, events, code, span }, ExpectSocket { prefix, check, span },
+        AnswerSocket { prefix, answer, span }, ExpectSocket { prefix, check, span },
         Capture { id, path, clip, width, height, error, message, span },
         AnswerCall { source, body, span },
         DeferSend { slot, span }, ReleaseSend { slot, span },

@@ -673,11 +673,20 @@ impl MeasuredBlockFrame {
         height_known: HeightKnown,
         fits: bool,
     ) -> FrameStep {
+        FrameStep::Ask(Self::width_question(ctx, node, space, height_known, fits))
+    }
+    fn width_question(
+        ctx: &StepContext<'_>,
+        node: NodeKey,
+        space: &ConstraintSpace,
+        height_known: HeightKnown,
+        fits: bool,
+    ) -> Question {
         let mut hints = ctx.tree.hints(node);
         if space.ignore_own_bounds[0] {
             hints.let_go();
         }
-        FrameStep::Ask(Question {
+        Question {
             node,
             solver: solver(ctx.tree.style(node)),
             kind: QuestionKind::Intrinsic(IntrinsicInput {
@@ -687,7 +696,7 @@ impl MeasuredBlockFrame {
                 fits_nested_table: fits && ctx.tree.style(node).part == Some(BoxPart::NestedTable),
                 ..space.intrinsic_input(ctx.tree.epoch(node), height_known)
             }),
-        })
+        }
     }
     #[cold]
     #[inline(never)]
@@ -840,8 +849,9 @@ impl MeasuredBlockFrame {
         if self.adjoins {
             self.pending = self.leading;
         }
+        let resumes = self.extras.as_deref().is_some_and(|e| e.resume.is_some());
         if !column_content {
-            if s.is_scroll_container() {
+            if s.is_scroll_container() && !resumes {
                 if self.scroll_content().is_some() {
                     self.height = self.metrics.used(1, Z);
                     self.has_content = true;
@@ -864,13 +874,16 @@ impl MeasuredBlockFrame {
                 || resume::scroll_container(ctx.tree, ctx.node, &self.metrics, s, &self.space));
         #[cfg(debug_assertions)]
         let can_independent = can_independent && self.omitted.is_none();
-        if self.extras.as_deref().is_some_and(|e| e.resume.is_some()) {
+        if resumes {
             if can_independent {
                 self.independent = true;
                 self.phase = Phase::Resume;
                 return FrameStep::Continue;
             }
-            self.extras().resume = None;
+            let ex = self.extras();
+            ex.resume = None;
+            let scrolls = !column_content && s.is_scroll_container();
+            ex.scroll_content = scrolls.then(ScrollContent::default);
         }
         self.independent = can_independent;
         self.children = ChildList::with_hint(children_len);
@@ -1441,7 +1454,7 @@ impl MeasuredBlockFrame {
             #[cfg(debug_assertions)]
             {
                 budget.layout_work.scroll_rectangles +=
-                    self.scroll_content().map_or(0, |s| s.visits()) - scroll_before;
+                    (self.scroll_content().map_or(0, |s| s.visits())).saturating_sub(scroll_before);
                 budget.layout_work.scroll_rectangles +=
                     core::mem::take(&mut self.unused_overflow_folds);
                 budget.layout_work.aligned_block_records += self.aligned_records - aligned_before;

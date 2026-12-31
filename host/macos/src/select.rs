@@ -23,6 +23,12 @@ use menus::{
     can_have_role, menu_groups, menu_popovers, paragraph_menus, role_inside, toolbar_groups,
 };
 
+pub(crate) fn mac_combobox(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        node.node_type == NodeType::TextInput as u8 && can_have_role(plan, &node, "combobox")
+    })
+}
+
 pub(crate) fn mac_access_sets(plan: &Plan) -> bool {
     selection::has_role(plan, &["tree", "treeitem"])
         || selection::native_property(
@@ -302,9 +308,11 @@ selection_flags! {
         mac_save: false,
         mac_meter: true from plan.nodes.iter().any(|node|
             node.node_type == NodeType::View as u8 && can_have_role(plan, &node, "meter")),
+        mac_combobox: false [hint] from mac_combobox(plan),
         mac_access_sets: false [hint] from mac_access_sets(plan),
         list_selection: false [input, account_control] from exact_core_plan::lists::uses_selection(plan),
         list_primary: false [input, account_control] from plan.has_list_primary(),
+        list_text: true from exact_core_plan::uses_row_text(plan),
         list_strip: false [input] from exact_core_plan::lists::uses_strip(plan),
         list_pins: false [input] from exact_core_plan::lists::uses_pins(plan),
         mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),
@@ -331,6 +339,7 @@ selection_flags! {
         field_length: true from selection::field_length(plan),
         field_graphemes: true from selection::field_graphemes(plan),
         editor_find: true from exact_core_plan::native_tables::editor_find(plan),
+        hint_size: true from exact_core_plan::native_tables::hint_size(plan),
         range_frames: true from exact_core_plan::uses_range_frame(plan),
         page_scroll: true from exact_core_link::plan_uses_page_scroll(plan),
         scroll_metrics: true from exact_core_plan::uses_scroll_metrics(plan),

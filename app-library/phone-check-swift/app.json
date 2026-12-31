@@ -1,0 +1,35 @@
+{
+  "name": "PhoneCheckSwift",
+  "app": {
+    "id": "dev.exact.appcode",
+    "name": "PhoneCheckSwift"
+  },
+  "host": {
+    "ios": { "minimumOS": "18.0" }
+  },
+  "packages": ["@exact/device"],
+  "grants": [
+    "net.fetch http://127.0.0.1:18422",
+    "net.websocket ws://127.0.0.1:18423",
+    "secret.keep phone_secret",
+    "secret.keep enclave_key",
+    "secret.keep peer_key",
+    "background.sync"
+  ],
+  "background_tasks": [
+    { "id": "refresh", "kind": "refresh", "handler": "bgRefresh" },
+    { "id": "process", "kind": "processing", "handler": "bgProcess" }
+  ],
+  "code": {
+    "swift": {
+      "packages": ["Packages/PhoneKit"],
+      "frameworks": ["Accelerate", "CryptoKit", "UIKit"],
+      "ios": {
+        "infoPlist": {
+          "ExactPhoneCheckKey": { "env": "EXACT_PHONE_CHECK_SWIFT_KEY" },
+          "LSApplicationQueriesSchemes": ["exactphonecheck"]
+        }
+      }
+    }
+  }
+}

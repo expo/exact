@@ -3,7 +3,7 @@
 //! bundle as its asset. It shares the SDK steps with Hello and nothing of Hello's inputs.
 
 use crate::activity::compile_classes;
-use crate::build::{cargo, development_key, io, output_directory, resolve, sign_with};
+use crate::build::{cargo, development_key, io, keep_key, output_directory, resolve, sign_with};
 use crate::sdk::{run, Sdk, RUST_TARGET};
 use crate::verify::{
     attribute, directory, elf, inspect, launchable, native_extraction, take_word, ApkTools,
@@ -224,7 +224,9 @@ fn game_key(sdk: &Sdk, workspace: &Path, keystore: &Path) -> Result<PathBuf> {
     if keystore.is_file() {
         return Ok(keystore);
     }
-    keep_key(&keystore, |key| development_key(sdk, key, KEY_DAYS))
+    keep_key(&keystore, |key| {
+        development_key(sdk, key, KEY_DAYS, "development")
+    })
 }
 
 /// Refuses a keystore that resolves, through links, `..`, or ASCII case on the final name, to
@@ -243,37 +245,6 @@ pub(crate) fn not_the_package(keystore: &Path, apk: &Path) -> Result<()> {
         );
     }
     Ok(())
-}
-
-#[cfg(windows)]
-fn keep_key(_: &Path, _: impl FnOnce(&Path) -> Result<()>) -> Result<PathBuf> {
-    Err("Creating a persistent game key requires a Unix build host.".into())
-}
-
-/// Makes a key with `make` in an owner-only directory beside `keystore`, leaves it readable and
-/// writable by its owner alone, and links it as `keystore`.
-#[cfg(unix)]
-pub(crate) fn keep_key(keystore: &Path, make: impl FnOnce(&Path) -> Result<()>) -> Result<PathBuf> {
-    use std::{fs::Permissions, os::unix::fs::PermissionsExt};
-    let made = io(
-        tempfile::Builder::new()
-            .permissions(Permissions::from_mode(0o700))
-            .tempdir_in(keystore.parent().unwrap_or(Path::new("."))),
-        "stage the game's development key",
-    )?;
-    let key = made.path().join("development.p12");
-    make(&key)?;
-    io(
-        fs::set_permissions(&key, Permissions::from_mode(0o600)),
-        "restrict the game's development key to its owner",
-    )?;
-    // A link refuses an existing keystore, so a concurrent build's key is kept, not replaced.
-    match fs::hard_link(&key, keystore) {
-        Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
-            Err(format!("keep the game's development key: {error}"))
-        }
-        _ => Ok(keystore.to_path_buf()),
-    }
 }
 
 fn verify_signed(sdk: &Sdk, workspace: &Path, apk: &Path) -> Result<GameSizes> {

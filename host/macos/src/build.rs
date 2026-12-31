@@ -1100,9 +1100,16 @@ fn build_compiled(
     swift_args.extend(package_links);
     swift_args.extend(path_args([clock_o, archive]));
     if let Some(code) = code.as_ref().filter(|_| options.release) {
-        let (objs, flags) = code.objects_with_flags(true)?;
-        swift_args.extend(path_args(objs));
-        swift_args.extend(flags);
+        let linked = code.objects_with_assets(true)?;
+        swift_args.extend(path_args(linked.objects));
+        swift_args.extend(linked.link_flags);
+        code.stage_assets(
+            &linked.resource_bundles,
+            &linked.frameworks,
+            &stage_bundle,
+            &swift_triple,
+            &mut swift_args,
+        )?;
     }
     let archives = update_archive.into_iter().chain(world_archive);
     swift_args.extend(path_args(archives.chain(uniform_archive)));

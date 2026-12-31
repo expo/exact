@@ -88,19 +88,19 @@ if mode == "pager":
     disable = '  if CommandLine.arguments.contains("--original") { return [] }\n'
     edit("PageReuse.swift", [(transfer, disable + transfer)])
     guard = "    let recycle = prepareRowRecycle(snapshot, revision, removed)"
-    fresh = "        view = makeControlView(self, type) ?? type.init()"
-    paint = "        let item = layers[id] ?? takePooledLayer() ?? CALayer()"
+    fresh = "          view = returning ?? makeControlView(self, type) ?? type.init()"
+    paint = "takePooledLayer() ?? CALayer()"
     edit("ApplierApply.swift", [
         (guard, guard + "\n    probe?.inspect(self, removed, revision)"),
     ])
     edit("ApplierMount.swift", [
-        (fresh, '        worked("newView", id)\n' + fresh),
+        (fresh, '          if returning == nil { worked("newView", id) }\n' + fresh),
         (paint, paint.replace("CALayer()", '{ worked("newLayer", id); return CALayer() }()')),
     ])
     typo = "    cached?.applied = (next, text)"
     edit("Typography.swift", [(typo, '    if applyingRevision { worked("typeset", id) }\n' + typo)])
     measure = "final class StyledTextMeasurer {"
-    miss = "    let metrics = resources.measure(runs, paragraph, bytes, width)"
+    miss = "    let metrics = measureLeading("
     edit("TextMeasurement.swift", [
         (measure, measure + "\n  var layouts = 0"),
         (miss, "    layouts += 1\n" + miss),

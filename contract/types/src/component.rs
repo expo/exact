@@ -669,6 +669,7 @@ pub(crate) fn check_component_expanded(
             sink.keep(infer(&b.expr, &scope, shapes));
         }
     }
+    super::mutations::check_owners(c, &scope, shapes, sink);
     check_view(&c.view, &scope, shapes, sink);
     super::tasks::check_tasks(c, &scope, shapes, sink);
     super::tasks::sequences::check(c, owners.is_some(), &scope, shapes, sink);

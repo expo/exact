@@ -136,14 +136,32 @@ export function holdRequests(){
       await painted();
       return true;
     },
-    // Open or fail a held direct WebSocket (`answer socket`).
-    async openSocket({ticket,events,code,error}){
+    // Open a direct WebSocket or deliver the replies to frames from the app.
+    async openSocket({replies,...schedule}){
+      if(!replies)return this.play(schedule);
+      for(const [id,text] of replies){
+        const row=rows.find(r=>r.record?.ticket===id);
+        if(!row||row.signal.aborted)continue;
+        if(text===null)row.fail();
+        else row.source.value(text);
+      }
+      await painted();
+    },
+    // Open a stream and give the app each event at its time after the app asked.
+    async play({ticket,events,code,error,reactive}){
       const row=rows.find(r=>r.record?.ticket===ticket);
       if(!row||row.signal?.aborted)return;
       if(error){row.fail?.(error);await painted();return;}
       const {signal,at}=row,timers=[];
       signal.addEventListener('abort',()=>timers.forEach(exactClock.clear));
-      const source=row.open();
+      let forward;
+      if(reactive){
+        // Keep frames in request order under the ticket of the open socket.
+        forward=(method,body='')=>rows.push({socket:true,method,body,url:row.url,headers:[],record:row.record});
+        signal.addEventListener('abort',()=>forward('CLOSE'));
+      }
+      const source=row.open(forward);
+      if(reactive)row.source=source;
       for(const [offset,kind,text] of events){
         const run=()=>{
           if(signal.aborted)return;
@@ -157,20 +175,6 @@ export function holdRequests(){
       await painted();
     },
     drainSocketSent(){return socketSent.splice(0);},
-    // Open a stream and give the app each event at its time after the app asked. Leaving the
-    // stream drops the events that are left.
-    async play({ticket,events}){
-      const row=rows.find(r=>r.record?.ticket===ticket),{signal,at}=row,timers=[];
-      if(signal.aborted)return;
-      signal.addEventListener('abort',()=>timers.forEach(exactClock.clear));
-      const source=row.open();
-      for(const [offset,kind,text] of events){
-        const run=()=>{if(!signal.aborted)source[kind](text);},wait=at+offset-exactClock.now();
-        if(wait>0)timers.push(exactClock.set(run,wait));
-        else run();
-      }
-      await painted();
-    },
     // Run the call's own function, or give the app a result.
     async call({ticket,run,value,failure}){
       const row=rows.find(r=>r.ticket===ticket);
@@ -304,6 +308,7 @@ export function holdRequests(){
     bufferedAmount=0;
     #url;
     #protocols;
+    #forward;
     #closed=new AbortController();
     #emit(type,ev){
       this['on'+type]?.(ev);
@@ -322,7 +327,8 @@ export function holdRequests(){
       hold({url:this.#url,href:new URL(this.#url,location).href,method:'GET',headers:[],body:'',signal:this.#closed.signal,
         stream:()=>this.eventStream,
         socket:true,
-        open:()=>{
+        open:forward=>{
+          this.#forward=forward;
           this.protocol=this.#protocols[0]??'';
           this.readyState=1;
           this.#emit('open',new Event('open'));
@@ -339,6 +345,7 @@ export function holdRequests(){
     }
     send(data){
       if(this.readyState!==1)return;
+      if(this.#forward)this.#forward(...typeof data==='string'?['SEND',data]:['SEND BINARY']);
       if(typeof data==='string'){
         socketSent.push({url:this.#url,text:data,bytes:null});
       }else{
