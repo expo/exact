@@ -232,6 +232,8 @@ internal class UniformPage {
     private val ids = LinkedHashSet<Int>()
     /** Those of them that are where the scene has them, so that the host does nothing to them. */
     private val still = HashSet<Int>()
+    /** Those of them that the host blurs the page behind. */
+    private val blurred = HashSet<Int>()
     /** What the renderer has of what a pointer changes in the page, for 0, and in each dialog or sheet. */
     private val looks = HashMap<Int, IntArray>()
     private val controls = ControlPictures()
@@ -473,7 +475,7 @@ internal class UniformPage {
      * Draws what is in a box that moves, from its left top, in the place of the host. The host has put
      * the box in its place, turned and scaled it.
      */
-    fun body(host: ExactCanvasView, canvas: Canvas, node: SceneNode): Boolean {
+    fun body(host: ExactCanvasView, canvas: Canvas, node: SceneNode, width: Float, height: Float): Boolean {
         if (IMAGE_FADES && host.scene.showsStandIn(node, known::shows)) return false
         // The host cuts a hole for these, and draws the poster of a video.
         if (node.kind == KIND_VIDEO || node.kind == KIND_FRAME || node.kind == KIND_NATIVE_VIEW) return false
@@ -494,6 +496,7 @@ internal class UniformPage {
         if (opacity <= 0f) return true
         val save = canvas.save()
         if (opacity < 0.999f) canvas.saveLayerAlpha(null, (opacity * 255f).roundToInt())
+        if (MATERIAL_BACKDROPS && node.id in blurred) host.primitives.drawColour(canvas, node, width, height, node.isRound)
         content(host, canvas, node, shown)
         canvas.restoreToCount(save)
         return true
@@ -743,6 +746,11 @@ internal class UniformPage {
             }
             back?.incomingNodeIds?.forEach { ids.add(it) }
         }
+        if (MATERIAL_BACKDROPS) {
+            blurred.clear()
+            host.primitives.addBlurred(host, blurred)
+            ids.addAll(blurred)
+        }
         if (ids.any { scene.nodes[it] == null }) ids.removeAll { scene.nodes[it] == null }
         val density = host.resources.displayMetrics.density
         val moves = IntArray(ids.size * 4)
@@ -753,7 +761,7 @@ internal class UniformPage {
             moves[at++] = id
             moves[at++] = ((node.shownX - node.x + scene.transforms.dx(node) + (moved?.tx ?: 0f)) * density).roundToInt()
             moves[at++] = ((node.shownY - node.y + scene.transforms.dy(node, density) + (moved?.ty ?: 0f)) * density).roundToInt()
-            moves[at++] = node.bgColor
+            moves[at++] = if (MATERIAL_BACKDROPS && id in blurred) 0 else node.bgColor
         }
         return moves
     }

@@ -176,25 +176,6 @@ fn still() -> bool {
     read != 0 && animates == 0
 }
 
-/// How long the display shows one frame, in milliseconds.
-#[cfg(feature = "motion")]
-pub(super) fn frame_time() -> f64 {
-    use windows_sys::Win32::Graphics::Dwm::{DwmGetCompositionTimingInfo, DWM_TIMING_INFO};
-    let mut timing = DWM_TIMING_INFO {
-        cbSize: size_of::<DWM_TIMING_INFO>() as u32,
-        ..Default::default()
-    };
-    let read = unsafe { DwmGetCompositionTimingInfo(null_mut(), &mut timing) };
-    let rate = timing.rateRefresh;
-    let frame = 1000. * f64::from(rate.uiDenominator) / f64::from(rate.uiNumerator);
-    let sane = read >= 0 && (1. ..=100.).contains(&frame);
-    if sane {
-        frame
-    } else {
-        1000. / 60.
-    }
-}
-
 fn contrast() -> Option<Contrast> {
     high_contrast().then(|| Contrast {
         window: system(COLOR_WINDOW),

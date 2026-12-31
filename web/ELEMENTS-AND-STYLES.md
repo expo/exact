@@ -49,6 +49,24 @@ The web publisher rejects `rel` on a run without `href` (`<span>`) and on standa
 
 For a static list, use `column role="list"` with `role="listitem"` on each row.
 
+When a list changes, give each item a stable key. In this example, Save adds a heading and inserts Tea before Bread. If the browser interrupts the update, press Save again. The page matches Bread by its key and shows each item once.
+
+```contract
+type Window = { width: number }
+component App:
+  resource window = exactViewport() as shape Window
+  state saved = false
+  action save:
+    saved = true
+  view:
+    column:
+      button "Save" press=save
+      if saved:
+        text (window.width < 480 ? "Saved" : "Shopping list saved")
+      for item in (saved ? ["Tea", "Bread"] : ["Bread"]) key=item:
+        text item
+```
+
 For a virtualized listbox, give the list a fixed role and put `role="option"` on the root of each row. The browser can then read the option’s name and its position among all the options, including those outside the window.
 
 ```contract

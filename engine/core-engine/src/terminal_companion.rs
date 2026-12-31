@@ -487,6 +487,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     ShowFile(_) => continue,
                     #[cfg(exact_motion_transaction)]
                     StillTransitions => continue,
+                    // A build without the results creates none.
+                    #[cfg(not(any(exact_core_product, exact_motion_results)))]
+                    AwaitMotion(..) => continue,
                     // It resolves against the revision that starts the motion.
                     #[cfg(exact_motion_results)]
                     AwaitMotion(..) => {
@@ -748,8 +751,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .map_err(|e| format!("key dispatch failed: {e:?}"))?;
             changed.extend(turn);
             acted |= session.commands().len() > before;
-            // A repeat, a release and Escape are no presses.
-            if event != EventKind::Keyup && key != "Escape" && !stroke.is_some_and(|s| s.1) {
+            if event != EventKind::Keyup && crate::input::delivery::key_is_press(key) {
                 self.collect_after_key(slot);
             }
         }

@@ -116,6 +116,8 @@ open class ExactActivity : SourcePictureActivity() {
         if (LIVE_UPDATES) liveUpdateHost(this, owner, { sessionHandle }, { nowMs() }) { drainOwner() } else null
 
     private val keptPage: PageSlot? = if (APP_CODE_DEV) keptPage(this) else null
+    internal val appCodeStreams: AppCodeStreamSlot? =
+        if (APP_CODE) appCodeStreamPacer(this, owner, { sessionHandle }, { nowMs() }) { drainOwner() } else null
 
     private var streams: StreamSlot? = null
 
@@ -303,7 +305,10 @@ open class ExactActivity : SourcePictureActivity() {
                 if (LIBRARY_SERVICES && !owner.isClosed()) {
                     libraryServices = installLibraryServices(h, this@ExactActivity)
                 }
-                if (APP_CODE && !owner.isClosed()) installAppCode(h, this@ExactActivity, waker, nowMs())
+                if (APP_CODE && !owner.isClosed()) {
+                    installAppCode(h, this@ExactActivity, waker, nowMs())
+                    appCodeStreams?.scheduleIfPending(h)
+                }
                 if (LIVE_UPDATES) liveUpdates?.open(h)
                 run { reserved.join() }
                 drainOwner()
@@ -697,6 +702,7 @@ open class ExactActivity : SourcePictureActivity() {
         if (EXACT_LOCAL_CALLS) localCalls?.pauseCalls()
         if (WIDGET_VALUES) owner.execute { saveWidgetValues(this, sessionHandle) }
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.onPauseNativeViewHost()
+        if (APP_CODE) appCodeStreams?.onPause()
         worldHost.onPause()
         super.onPause()
     }
@@ -717,6 +723,7 @@ open class ExactActivity : SourcePictureActivity() {
         if (::videoHost.isInitialized) videoHost.onResume()
         if (EXACT_LOCAL_CALLS) localCalls?.resumeCalls()
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.onResumeNativeViewHost()
+        if (APP_CODE) appCodeStreams?.onResume()
         worldHost.onResume()
         deadlineWake.onResume()
         if (EXACT_WALL_CLOCK) wallClock?.onResume()
@@ -1386,6 +1393,7 @@ open class ExactActivity : SourcePictureActivity() {
         // A view can still use a shared service as it goes. closeCalls closes the services.
         if (EXACT_NATIVE_VIEWS_ENABLED) nativeViewHost?.onDestroyNativeViewHost()
         if (EXACT_LOCAL_CALLS) localCalls?.closeCalls()
+        if (APP_CODE) appCodeStreams?.onDestroy()
         if (::videoHost.isInitialized) {
             if (EXACT_VIDEO_ENABLED || WEB_FRAMES) canvasView.setVideoTransformListener(null)
             if (WEB_FRAMES) scene.frames?.clear(true)

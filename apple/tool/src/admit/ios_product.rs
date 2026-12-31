@@ -357,10 +357,14 @@ pub fn check_ios_bundles(
         });
     }
     let mut advice = PurposeAdvice {
-        unused: manifest.json["apple"]["permissions"]
-            .as_object()
-            .map(|entries| entries.keys().cloned().collect())
-            .unwrap_or_default(),
+        unused: if exact_library_build::file(app_dir).is_some() {
+            Vec::new()
+        } else {
+            manifest.json["apple"]["permissions"]
+                .as_object()
+                .map(|entries| entries.keys().cloned().collect())
+                .unwrap_or_default()
+        },
         short: Vec::new(),
     };
     let mut requests = local::legacy_requests(plan, exact_module_schema::Target::Ios);

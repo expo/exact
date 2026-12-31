@@ -224,6 +224,10 @@ mod modules;
 
 #[cfg(exact_app_library)]
 mod library;
+#[cfg(exact_app_library)]
+mod library_exports;
+#[cfg(exact_app_library)]
+pub use library_exports::*;
 
 #[cfg(feature = "data-actor")]
 pub(crate) mod actor;
@@ -632,7 +636,7 @@ impl Worker {
         self.waiting == live
     }
 
-    fn pump(&mut self, session: &mut Session) -> Result<(), String> {
+    fn pump(&mut self, session: &mut Session, flush_latest: bool) -> Result<(), String> {
         #[cfg(exact_app_library)]
         {
             let engine = &mut session.engine()?.engine;
@@ -665,6 +669,93 @@ impl Worker {
         for work in self.drain_nested() {
             let pending = session.modules.as_mut().ok_or("provider host missing")?;
             pending.inbox.push(work);
+        }
+        #[cfg(all(
+            feature = "app-modules",
+            exact_app_library,
+            any(test, exact_app_packages)
+        ))]
+        {
+            let compiled_reqs = self.libraries.take_package_requests();
+            if !compiled_reqs.is_empty() {
+                session
+                    .modules
+                    .get_or_insert_default()
+                    .compiled_inbox
+                    .extend(compiled_reqs);
+            }
+        }
+        #[cfg(all(exact_app_library, any(test, exact_app_streams)))]
+        {
+            enum StreamOp {
+                Opened(Ticket, bool),
+                Sample(Ticket, u64, exact_library_session::StreamSampleData),
+                Ended(Ticket),
+                Failed(Ticket, CallFailure),
+            }
+            let mut ops = Vec::new();
+            self.libraries.drain_streams(flush_latest, |notice| {
+                ops.push(match notice {
+                    exact_library_session::StreamNotice::Opened { cap, lossless } => {
+                        StreamOp::Opened(cap.clone(), lossless)
+                    }
+                    exact_library_session::StreamNotice::Sample {
+                        cap,
+                        sequence,
+                        sample,
+                    } => StreamOp::Sample(cap.clone(), sequence, sample),
+                    exact_library_session::StreamNotice::Ended { cap } => StreamOp::Ended(cap),
+                    exact_library_session::StreamNotice::Failed { cap, failure } => {
+                        StreamOp::Failed(cap, failure)
+                    }
+                });
+            });
+            for op in ops {
+                let settle = session.settler();
+                let loaded = session.engine()?;
+                let before = loaded.engine.next_turn_index();
+                match op {
+                    StreamOp::Opened(cap, lossless) => {
+                        if loaded.engine.open_stream_read(&cap, lossless)
+                            == exact_engine_api::Verdict::AppRefused
+                        {
+                            let rejected = Interim::info(&cap).ticket;
+                            self.libraries
+                                .retain(|live| Interim::info(live).ticket != rejected);
+                            let _ = loaded.engine.deliver(
+                                &cap,
+                                Reply::Called(Err(CallFailure::new(
+                                    CallFailureKind::Unavailable,
+                                    "compiled source opened a stream, which this caller cannot receive",
+                                ))),
+                            );
+                        }
+                    }
+                    StreamOp::Sample(cap, seq, sample) => {
+                        use exact_library_session::StreamSampleData;
+                        match sample {
+                            StreamSampleData::Bytes(b) => {
+                                let _ = loaded.engine.publish_stream_value_bytes(&cap, seq, &b);
+                            }
+                            StreamSampleData::Table(t) => {
+                                let _ = loaded.engine.publish_stream_table(&cap, seq, &t);
+                            }
+                            StreamSampleData::RawBytes(b) => {
+                                let _ = loaded.engine.publish_stream_bytes(&cap, seq, &b);
+                            }
+                        }
+                    }
+                    StreamOp::Ended(cap) => {
+                        let _ = loaded.engine.finish_actor_read(&cap);
+                    }
+                    StreamOp::Failed(cap, failure) => {
+                        let _ = loaded.engine.deliver(&cap, Reply::Called(Err(failure)));
+                    }
+                }
+                if before != loaded.engine.next_turn_index() {
+                    settle(loaded);
+                }
+            }
         }
         #[cfg(feature = "data-actor")]
         // A pull can answer immediately. Leave that value for the next wake.
@@ -743,6 +834,24 @@ impl Worker {
                     settle(loaded);
                 }
             }
+            #[cfg(all(exact_app_library, any(test, exact_app_refresh)))]
+            {
+                let refreshes = _worker.libraries.take_refreshes();
+                if !refreshes.is_empty() {
+                    let settle = session.settler();
+                    let loaded = session.engine()?;
+                    let before = loaded.engine.next_turn_index();
+                    let refs: Vec<&str> = refreshes.iter().map(String::as_str).collect();
+                    if loaded
+                        .engine
+                        .refresh_terminal_sources(&refs)
+                        .unwrap_or(false)
+                        || before != loaded.engine.next_turn_index()
+                    {
+                        settle(loaded);
+                    }
+                }
+            }
             #[cfg_attr(not(exact_live_queries), allow(unused_mut))]
             let mut calls = session.ordinary_calls()?;
             #[cfg(exact_live_queries)]
@@ -766,17 +875,36 @@ pub unsafe fn take_worker_modules(
     raw: *mut c_void,
     push: impl FnOnce(&mut dyn FnMut(&mut crate::app_modules::Inbox)),
 ) -> bool {
+    let mut any = false;
     #[cfg(feature = "ibex-carrier")]
-    if let Some(worker) = raw.cast::<Worker>().as_mut() {
-        let mut iter = worker.drain_nested();
-        if let Some(first) = iter.next() {
-            // Drain the channel before locking the inbox. A single call needs no batch allocation.
-            let mut batch = core::iter::once(first).chain(iter.collect::<Vec<_>>());
-            push(&mut |inbox| inbox.requests.extend(&mut batch));
-            return true;
-        }
+    let mut ibex_batch: Vec<_> = raw
+        .cast::<Worker>()
+        .as_mut()
+        .map(|w| w.drain_nested().collect())
+        .unwrap_or_default();
+    #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+    let mut compiled_batch: Vec<_> = raw
+        .cast::<Worker>()
+        .as_ref()
+        .map(|w| w.libraries.take_package_requests())
+        .unwrap_or_default();
+    #[cfg(feature = "ibex-carrier")]
+    if !ibex_batch.is_empty() {
+        any = true;
     }
-    #[cfg(not(feature = "ibex-carrier"))]
+    #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+    if !compiled_batch.is_empty() {
+        any = true;
+    }
+    if any {
+        push(&mut |inbox| {
+            #[cfg(feature = "ibex-carrier")]
+            inbox.requests.extend(std::mem::take(&mut ibex_batch));
+            #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+            inbox.compiled.extend(std::mem::take(&mut compiled_batch));
+        });
+        return true;
+    }
     let _ = (raw, push);
     false
 }
@@ -785,7 +913,10 @@ pub unsafe fn take_worker_modules(
 ///
 /// # Safety
 /// Non-null pointers belong to the same live window, exclusively borrowed on main.
-#[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
+#[cfg(all(
+    feature = "app-modules",
+    any(feature = "ibex-carrier", all(exact_app_library, exact_app_packages))
+))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_mac_calls_transfer(raw: *mut c_void, session: *mut c_void) -> bool {
     let (Some(worker), Some(session)) = (
@@ -798,11 +929,33 @@ pub unsafe extern "C" fn exact_mac_calls_transfer(raw: *mut c_void, session: *mu
         return false;
     }
     let modules = &mut session.modules;
+    #[cfg(feature = "ibex-carrier")]
     for work in worker.drain_nested() {
         modules.get_or_insert_default().inbox.push(work);
     }
+    #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+    {
+        let compiled = worker.libraries.take_package_requests();
+        if !compiled.is_empty() {
+            modules
+                .get_or_insert_default()
+                .compiled_inbox
+                .extend(compiled);
+        }
+    }
     // The last pump before a take may already have moved a request ahead of its wake.
-    modules.as_ref().is_some_and(|p| !p.inbox.is_empty())
+    let mut has_pending = false;
+    #[cfg(feature = "ibex-carrier")]
+    {
+        has_pending |= modules.as_ref().is_some_and(|p| !p.inbox.is_empty());
+    }
+    #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+    {
+        has_pending |= modules
+            .as_ref()
+            .is_some_and(|p| !p.compiled_inbox.is_empty());
+    }
+    has_pending
 }
 
 /// # Safety
@@ -831,63 +984,6 @@ pub unsafe extern "C" fn exact_http_sender_install(
     worker.requests.send(Request::Configure(sender)).is_ok()
 }
 
-/// Installs the pooled `URLSession` transport for compiled app code (LLP 1279, step 2).
-///
-/// # Safety
-/// The owner exclusively borrows a live worker before installing libraries. The callbacks live
-/// for the process lifetime and follow the `LibraryHttpPool` ownership contract.
-#[cfg(all(exact_app_library, exact_app_http))]
-#[no_mangle]
-pub unsafe extern "C" fn exact_library_http_install(
-    raw: *mut c_void,
-    http: *const crate::library_http::ExactLibraryHttpHooks,
-    transfers: *const crate::library_http::ExactLibraryTransferHooks,
-    data_dir: *const u8,
-    data_dir_len: usize,
-    caches_dir: *const u8,
-    caches_dir_len: usize,
-) -> bool {
-    let (Some(worker), Some(http)) = (raw.cast::<Worker>().as_ref(), http.as_ref()) else {
-        return false;
-    };
-    let read_path = |ptr: *const u8, len: usize| -> Option<String> {
-        if ptr.is_null() || len == 0 {
-            None
-        } else {
-            let slice = unsafe { std::slice::from_raw_parts(ptr, len) };
-            std::str::from_utf8(slice).ok().map(str::to_owned)
-        }
-    };
-    worker.libraries.send_with(
-        crate::library_http::Hooks {
-            http: *http,
-            transfers: transfers.as_ref().copied(),
-        },
-        read_path(data_dir, data_dir_len),
-        read_path(caches_dir, caches_dir_len),
-    );
-    true
-}
-
-/// Installs the per-session Apple WebSocket pool (`LibrarySocketsPool`) for compiled app code
-/// (LLP 1279 step 5b, P9).
-///
-/// # Safety
-/// The owner exclusively borrows a live worker before installing libraries. The callbacks live
-/// for the process lifetime and follow the `LibrarySocketsPool` ownership contract.
-#[cfg(all(exact_app_library, exact_app_sockets))]
-#[no_mangle]
-pub unsafe extern "C" fn exact_library_sockets_install(
-    raw: *mut c_void,
-    hooks: *const crate::library_sockets::ExactLibrarySocketsHooks,
-) -> bool {
-    let (Some(worker), Some(hooks)) = (raw.cast::<Worker>().as_ref(), hooks.as_ref()) else {
-        return false;
-    };
-    worker.libraries.sockets_with(*hooks);
-    true
-}
-
 /// Installs per-session Apple Step 5a services (timers, app life, Keychain/Enclave LAContext,
 /// folders/picker/leases, and background scheduling) for compiled app code (LLP 1279 step 5).
 /// Returns an opaque thread-safe `LifePusher` pointer released with `exact_library_life_free`.
@@ -902,36 +998,13 @@ pub unsafe extern "C" fn exact_library_sockets_install(
         exact_app_life,
         exact_app_library_secrets,
         exact_app_files,
-        exact_app_background
+        exact_app_background,
+        exact_app_packages,
+        exact_app_platform,
+        exact_app_streams,
+        exact_app_refresh
     )
 ))]
-#[no_mangle]
-pub unsafe extern "C" fn exact_library_services_install(
-    raw: *mut c_void,
-    host: *mut c_void,
-    hooks: *const crate::library_services::bridge::ExactAppleServicesHooks,
-    folders: *const crate::library_services::bridge::ExactAppleFolders,
-    access_group: *const u8,
-    access_group_len: usize,
-) -> *mut c_void {
-    let (Some(worker), Some(hooks)) = (raw.cast::<Worker>().as_ref(), hooks.as_ref()) else {
-        if !host.is_null() {
-            if let Some(hooks) = hooks.as_ref() {
-                (hooks.release_host)(host);
-            }
-        }
-        return std::ptr::null_mut();
-    };
-    let config = crate::library_services::bridge::config_from_swift(
-        host,
-        *hooks,
-        folders,
-        access_group,
-        access_group_len,
-    );
-    let pusher = worker.libraries.install_services(config);
-    Box::into_raw(Box::new(pusher)).cast()
-}
 
 /// Let the sender that is installed next send app files.
 ///
@@ -989,67 +1062,6 @@ pub unsafe extern "C" fn exact_actor_socket_install(
     }
 }
 
-/// Give the session the libraries of its app. Null means that it has none.
-///
-/// # Safety
-/// The live worker is exclusively borrowed, and has no call yet. `libraries` is what the build
-/// linked for this app, and lives as long as the process.
-#[cfg(exact_app_library)]
-#[no_mangle]
-pub unsafe extern "C" fn exact_app_libraries_install(
-    raw: *mut c_void,
-    libraries: *const library::AppLibraries,
-) -> bool {
-    let (Some(worker), libraries) = (raw.cast::<Worker>().as_mut(), libraries.as_ref()) else {
-        return false;
-    };
-    let mut staged = worker.libraries.sibling();
-    if let Some(app) = libraries {
-        if let Err(why) = staged.install(app) {
-            eprintln!("exact: this app's compiled code did not open: {why}");
-            return false;
-        }
-    }
-    #[cfg(exact_app_direct)]
-    let direct_libs = {
-        let bytecode = std::mem::take(&mut worker.bytecode);
-        if bytecode.is_empty() {
-            None
-        } else {
-            let opened = staged.libraries();
-            if let Err(why) =
-                exact_js_ibex::capsec_direct::check_direct_libraries(&bytecode, &opened)
-            {
-                eprintln!("exact: this app's compiled code did not open: {why}");
-                return false;
-            }
-            Some(opened)
-        }
-    };
-    if let Some(plan) = worker.library_plan.take().filter(|_| !staged.is_empty()) {
-        match plan {
-            WorkerPlan::Shared(plan) => staged.set_plan(&plan),
-            WorkerPlan::Bytes(bytes) => {
-                if let Ok(plan) = exact_plan::Plan::decode(&bytes) {
-                    staged.set_plan(&plan);
-                }
-            }
-        }
-    }
-    worker.libraries = staged;
-    #[cfg(exact_app_direct)]
-    if let Some(libs) = direct_libs {
-        if worker
-            .requests
-            .send(Request::DirectLibraries(libs))
-            .is_err()
-        {
-            return false;
-        }
-    }
-    true
-}
-
 /// Exchange owned application calls. Only the engine thread can redeem the answers.
 ///
 /// # Safety
@@ -1076,31 +1088,6 @@ pub unsafe fn exchange_worker_calls(
         .libraries
         .retain(|cap| !retired.contains(&Interim::info(cap).ticket));
     worker.exchange(|_, answers| next(answers))
-}
-
-/// Exchange calls between compiled app libraries and an origin session whose own engine type
-/// lives in `exact-apple-origin`.
-///
-/// # Safety
-/// The live app worker belongs to this window and is exclusively borrowed on main.
-#[doc(hidden)]
-#[cfg(exact_app_library)]
-pub unsafe fn exchange_origin_library_calls<T>(
-    raw: *mut c_void,
-    plan: &exact_plan::Plan,
-    state: &mut T,
-    live: impl Fn(&T, &Ticket) -> bool,
-    next: impl FnOnce(&mut T, Answers) -> Result<Batch, String>,
-) -> Result<(), String> {
-    let worker = raw.cast::<Worker>().as_mut().ok_or("missing app worker")?;
-    if !worker.libraries.has_plan() {
-        worker.libraries.set_plan(plan);
-    }
-    worker.libraries.retain(|cap| live(state, cap));
-    let answers = worker.libraries.answers();
-    let mut calls = next(state, answers)?;
-    worker.libraries.take(&mut calls);
-    Ok(())
 }
 
 /// Pass a wake of the data source on through `reread`, once no query is out. A wake that
@@ -1249,7 +1236,7 @@ pub unsafe extern "C" fn exact_mac_calls_pump(raw: *mut c_void, session: *mut c_
     ) else {
         return false;
     };
-    worker.pump(session).is_ok()
+    worker.pump(session, false).is_ok()
 }
 
 /// # Safety

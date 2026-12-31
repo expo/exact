@@ -1327,6 +1327,9 @@ component App
   includes the alternative in the accessible name unless the button has its own label.
   From version 27 both systems also get a request to keep that symbol visible. Omit `alt`
   or write `alt=""` for decoration to leave visibility to the system.
+- On the web and Android, a menu and its rows without styles of their own get the look of a
+  menu: below its button, padded rows, a check mark on a checked row. A `position-area` or an
+  inset moves it. A `class` or any other style drops the look of that element.
 - An `hr` between rows starts a section; `destructive=true` paints a row red.
 - A titled section is a `column role="group" aria-label="Your presets"` holding its rows, as
   WAI-ARIA groups a menu's items: iOS shows the title over the section
