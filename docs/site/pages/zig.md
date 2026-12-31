@@ -238,7 +238,7 @@ Host keys (`macos`, `ios`, `watchos`, `android`, `linux`, `windows`, `web`) appe
 
 ## Call Zig from TypeScript
 
-Export synchronous direct functions with `pub const exact_direct = .{"total"};`. They accept `f64`, `bool`, `[]const u8`, `exact.Rows(types.Record)`, and `exact.Table(types.Record)`, and return `f64`, `bool`, `exact.Table(types.Record)`, a flat record, or an error union `!T`. Returning `exact.Table(types.Record)` hands the table to Exact without copying on native hosts (`drop_view`):
+Export synchronous direct functions with `pub const exact_direct = .{ "total", "ping", "greet" };`. They accept `f64`, `bool`, `[]const u8`, `exact.Rows(types.Record)`, and `exact.Table(types.Record)`, and return `void`, `f64`, `bool`, `[]const u8`, `exact.Table(types.Record)`, a flat record, or an error union `!T`. Returning `exact.Table(types.Record)` hands the table to Exact without copying on native hosts (`drop_view`), and returning `[]const u8` validates UTF-8 and hands Exact an owned byte view released via `drop_view`:
 
 ```zig app.zig
 const exact = @import("exact_app");
@@ -266,11 +266,17 @@ Returning an error from `!T` throws a JavaScript error in `app.ts`.
 `@import("exact_app")` exposes host services, streaming HTTP, background transfers, WebSockets, platform main-thread handles, streams, and resource refresh over `exact_services.h` and `exact_net.h`. Import `@import("exact_packages")` for typed bindings generated only for the device packages your code references:
 
 - **Timers, clock, and randomness:** `exact.timers.set(call, ms, ctx, onFired, onDrop)`, `exact.timers.clear(rt, id)`, `exact.nowMs(rt)`, `exact.monoNs(rt)`, and `exact.randomBytes(buf)` follow `clock +N` in `exact test` and `exact test web`.
-- **App life:** `exact.life.state(rt)`, `exact.life.onChange(rt, ctx, cb, onDrop)`, `exact.life.beginBackgroundTask(call, name, ctx, cb, onDrop)`, and `exact.life.endBackgroundTask(rt, id)`.
-- **Secrets and hardware keys:** `exact.secrets.{read, write, del, keyMake, keyPublic, keySign, keyDecrypt, keyAgree, keyDelete}` require `secret.keep <key>` in `grants` and are refused on the web.
-- **Files and background work:** `exact.files.{dirs, decodeDirs, asset, privateRead, privateWrite, privateRemove, privateList}` and `exact.background.{availability, decodeAvailability, register, unregister}`.
-- **Streaming HTTP, transfers, and WebSockets:** `req.open(rt, call_id, opts, cbs, ctx)` with `exact.http.{read, bodyChunk, cancel}`, `exact.transfers.{startDownload, list, status, cancel, forget, onEvent, decodeInfo, decodeOptInfo}`, and `exact.ws.{connect, sendText, sendBinary, read, close, drop}`.
-- **Packages, platform handles, streams, and refresh:** `@import("exact_packages")` calls typed package operations with `.decodeReply(...)`, `exact.platform.mainThread(call, ctx, onRun, onDone, onDrop)` runs synchronous main-thread work, `exact.stream.{openLatest, openEvery, emit, emitBytes, end}` pushes values to Contract resources, and `exact.refresh(rt, name)` / `exact.refreshAll(rt)` wakes resources.
+- **App life:** `exact.life.state(rt)`, `exact.life.onEvent(rt, ctx, cb, onDrop)`, `exact.life.beginBackgroundTask(call, name, ctx, cb, onDrop)`, and `exact.life.endBackgroundTask(rt, id)`.
+- **Secrets and hardware keys:** `exact.secrets.{read, write, delete, keyMake, keyPublic, keySign, keyDecrypt, keyAgree, keyDelete}` and `exact.secrets.send` (with `exact.secrets.Options` for accessibility, unlock policy, prompt, and access group) require `secret.keep <key>` in `grants` and are refused on the web.
+- **Files and background work:** `exact.files.{dirs, decodeDirs, asset, pick, decodePicked, openPicked, decodeOpenPicked, closePicked, onChange, watchStart, watchStop, privateRead, privateWrite, privateRemove, privateList}` and `exact.background.{availability, decodeAvailability, register, request, unregister}`.
+- **Streaming HTTP, transfers, and WebSockets:** `req.open(rt, call_id, opts, cbs, ctx)` (supporting `stream_len`, `report_progress`, file bodies, and `save_file_path`) with `exact.http.{read, bodyChunk, cancel}`, `exact.transfers.{startDownload, startDownloadWith, startUpload, startUploadWith, list, status, cancel, forget, onEvent, decodeInfo, decodeOptInfo}` (including custom method, headers, response headers, and `body_b64`), and `exact.ws.{connect, sendText, sendBinary, sendPing, sendPong, read, close, drop}` (with handshake headers, multi-protocol negotiation, structured `ErrorKind` including `unsent`, and refused-handshake status and headers).
+- **Packages, platform handles, streams, and refresh:** `@import("exact_packages")` calls typed package operations (plus raw `exact.packages.{call, subscribe, unsubscribe, resolveBytes}`), `exact.platform.mainThread(call, ctx, onRun, onDone, onDrop)` runs synchronous main-thread work, `exact.stream.{openLatest, openEvery, onDemand, emit, emitBytes, end}` pushes values to Contract resources, and `exact.refresh` / `exact.refreshMany` / `exact.refreshAll` / `exact.Refresher` / `exact.onWake` wake resources from the turn thread or another thread.
+
+### Call lifetimes, sockets, and threads
+
+- **How waits end with a call:** When a caller drops a call, Exact cancels its call-bound HTTP requests, timers, service calls, package calls, and main-thread requests and invokes their `on_drop` callback once so per-call allocations can be freed cleanly.
+- **Opened sockets outlive their call:** A WebSocket connecting on a `call_id` closes automatically if that call is dropped before `on_open`. Once opened, the socket moves to `exact.SESSION` and stays open until your code calls `exact.ws.close` or `exact.ws.drop`, or the library closes.
+- **Threads:** `App` state and all `exact.*` runtime functions belong to the turn thread. `exact.platform.mainThread`'s `onRun` callback executes on the host's main thread (use atomics or a per-call context and avoid mutating turn-thread `App` fields there). From a `std.Thread` (such as blocking `std.net` TCP/UDP I/O), hold an `exact.Refresher` to call `refresh`, `refreshMany`, `refreshAll`, or `wake` (delivered to `exact.onWake` on the turn thread) and retain `exact.Table(T)` handles before moving them across threads.
 
 This example writes a private file and secret, wakes a resource after a timer, and streams ticks to Contract:
 

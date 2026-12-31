@@ -207,7 +207,7 @@ Put sibling `.lsr` files beside `app.lsr` and import them with `use helper`. Con
 
 ## Call Laser S from TypeScript
 
-Export synchronous direct functions with `const EXACT_DIRECT = "total"`. They accept `f64`, `bool`, `u8[]`, `<Record>Rows`, and `<Record>Table`, and return `f64`, `bool`, `<Record>Table`, a flat record, or `<T> or ExactErr`. Returning `<Record>Table` hands the table to Exact without copying on native hosts (`drop_view`):
+Export synchronous direct functions with `const EXACT_DIRECT = "total, ping, greet"`. They accept `f64`, `bool`, `u8[]`, `<Record>Rows`, and `<Record>Table`, and return nothing (`fn ping(n: f64):` or `fn check(x: f64) or ExactErr:`), `f64`, `bool`, text (`u8[+]` or `u8[]`), `<Record>Table`, a flat record, or `<T> or ExactErr`. Returning `<Record>Table` hands the table to Exact without copying on native hosts (`drop_view`), and returning `u8[+]` / `u8[]` validates UTF-8 and hands Exact an owned byte view released via `drop_view`:
 
 ```laser app.lsr
 use exact_app
@@ -230,14 +230,58 @@ Returning an `ExactErr` or tripping a check in a direct function throws a JavaSc
 
 ## Services, sockets, packages, and streams
 
-`exact_app.lsr` exposes host services, streaming HTTP, background transfers, WebSockets, raw loopback TCP/UDP socket primitives on native hosts, platform main-thread handles, streams, and resource refresh over `exact_services.h` and `exact_net.h`. Add `use exact_packages` to call typed device package bindings generated only for the packages your code references:
+`exact_app.lsr` exposes host services, streaming HTTP, background transfers, WebSockets, platform main-thread handles, streams, and resource refresh over `exact_services.h` and `exact_net.h`. Add `use exact_packages` to call typed device package bindings generated only for the packages your code references:
 
 - **Timers, clock, and randomness:** `timer_set(call, ms, tag, ctx)` (dispatched to `fn on_timer(...)`), `timer_clear(rt, tid)`, `clock_now_ms(rt)`, `clock_mono_ns(rt)`, and `random_bytes(rt, n)` follow `clock +N` in `exact test` and `exact test web`.
 - **App life:** `life_state(rt)`, `life_on_event(rt, tag, ctx)` (dispatched to `fn on_life(...)`), `life_begin_task(call, name, tag, ctx)`, and `life_end_task(rt, task_id)`.
-- **Secrets and hardware keys:** `secret_{read, write, delete}` and `secret_key_{make, public, sign, decrypt, agree, delete}` deliver replies to `fn on_service(...)`, require `secret.keep <key>` in `grants`, and are refused on the web.
-- **Files and background work:** `file_{dirs, asset, private_read, private_write, private_remove, private_list}` and `bg_{availability, register, unregister}` deliver replies to `fn on_service(...)`.
-- **Streaming HTTP, transfers, and WebSockets:** `.http_open_stream(...)`, `.http_open_body_stream(...)`, `.http_open_body_file(...)`, `.http_open_body_file_range(...)`, and `.http_open_save_file(...)` deliver events to `fn on_http_stream(...)`; `transfer_*` delivers command replies and events to `fn on_transfer(...)`; `ws_*` delivers socket events to `fn on_ws(...)`.
-- **Packages, platform handles, streams, and refresh:** `use exact_packages` emits `pkg_<slug>_<op>` calls and `<Shape>_decode(reply)` helpers delivered to `fn on_package(...)`; `platform_main_thread(call, tag, ctx)` runs on the host's main thread and delivers `platform_kind` to `fn on_platform_main(...)`; `stream_open_latest` / `stream_open_every` / `stream_emit_*` / `stream_end` stream values to Contract; and `refresh(rt, name)` / `refresh_all(rt)` wakes resources.
+- **Secrets and hardware keys:** `secret_{read, write, delete}` / `secret_{read, write, delete}_opts` and `secret_key_{make, public, sign, decrypt, agree, delete}` / `_opts` (passing accessibility, unlock policy, prompt, and access group) deliver replies to `fn on_service(...)`, require `secret.keep <key>` in `grants`, and are refused on the web.
+- **Files and background work:** `file_{dirs, asset, watch_start, watch_stop, pick, open_picked, close_picked, private_read, private_write, private_remove, private_list}` (with file change events delivered to `fn on_file_change(...)`) and `bg_{availability, register, request, unregister}` (with `bg_avail_lifetime` and `bg_avail_reason`) deliver replies to `fn on_service(...)`.
+- **Streaming HTTP, transfers, and WebSockets:** `http_open_{stream, body_stream, body_stream_len, body_file, body_file_range, save_file}` (with `report_progress` and `HTTP_EV_PROGRESS`) deliver events to `fn on_http_stream(...)`; `transfer_new` / `transfer_method` / `transfer_header` / `transfer_start_{download, upload}_req` / `transfer_{list, status, cancel, forget, on_event, decode_info, decode_opt_info}` (with every info/event field and `transfer_ev_has_status`) deliver replies and events to `fn on_transfer(...)`; `ws_new` / `ws_header` / `ws_protocol` / `ws_connect_req` / `ws_send_{text, binary, ping, pong}` / `ws_open_header` / `ws_closed_clean` / `ws_error_{status, header}` and `net_error_kind_name` (including `unsent`) deliver socket events to `fn on_ws(...)`.
+- **Packages, platform handles, streams, and refresh:** `use exact_packages` emits `pkg_<slug>_<op>` calls and `<Shape>_decode(reply)` helpers (plus raw `pkg_call` / `pkg_subscribe` / `pkg_resolve_bytes`) delivered to `fn on_package(...)`; `platform_main_thread(call, tag, ctx)` runs `fn on_main(handles: PlatformHandles, tag: u64, ctx: u64) -> u64` on the host's main thread and delivers its return value to `fn on_platform(...)`; `stream_open_{latest, every}` / `stream_on_demand` (delivered to `fn on_stream_demand(...)`) / `stream_emit_*` / `stream_end` stream values to Contract; and `refresh` / `refresh_many` / `refresh_all` / `refresher_new` / `on_wake_register` wake resources.
+
+### Call lifetimes, sockets, and threads
+
+- **How waits end with a call:** When a caller drops a call, Exact cancels its call-bound HTTP requests, timers, service calls, package calls, and main-thread requests and fires `on_drop` (if defined) without invoking later reply callbacks.
+- **Opened sockets outlive their call:** A WebSocket connecting on a call's id closes automatically if that call is dropped before `WS_EV_OPEN`. Once opened, the socket moves to `EXACT_SESSION` and stays open until your code calls `ws_close` or `ws_drop`, or the library closes.
+- **Threads and `on_main`:** `record App` belongs strictly to Exact's turn thread. `fn on_main(handles: PlatformHandles, tag: u64, ctx: u64) -> u64` runs on the host's main thread and receives no `App` parameter — inspect the borrowed OS handle addresses there and return a `u64` result that Exact delivers back to `fn on_platform(edit app: App, ...)` on the turn thread.
+
+### Raw TCP and UDP on native hosts
+
+Laser S has no threads of its own, and a blocking `recv` on the turn thread would stall the app. To run raw TCP or UDP sockets on a native host, add a small `.c` file under `code.laser.sources` in `app.json` that runs its socket work on its own OS thread and wakes the turn thread through `exact_refresher_wake` and `on_wake`:
+
+```c socket_worker.c
+#include "exact_app.h"
+#include <pthread.h>
+#include <sys/socket.h>
+
+static void *worker(void *raw) {
+    exact_refresher *r = (exact_refresher *)raw;
+    /* Perform blocking TCP/UDP I/O on this worker thread, store result under a mutex. */
+    exact_refresher_wake(r);
+    exact_refresher_free(r);
+    return NULL;
+}
+
+void start_tcp_job(uint64_t refresher_h) {
+    pthread_t th;
+    if (pthread_create(&th, NULL, worker, (void *)(uintptr_t)refresher_h) == 0) pthread_detach(th);
+}
+```
+
+```laser app.lsr
+extern fn start_tcp_job(refresher: u64)
+
+fn app_init(edit app: App, rt: u64):
+	let _ = on_wake_register(rt, 1, 0)
+
+fn fetch_tcp(edit app: App, call: u64):
+	app.pending_call = call_id(call)
+	start_tcp_job(refresher_new(call_rt(call)))
+
+fn on_wake(edit app: App, rt: u64, tag: u64, ctx: u64):
+	let c = call_by_id(rt, app.pending_call)
+	if c != 0: answer_fetch_tcp(c, "done")
+```
 
 This example writes a private file and secret, wakes a resource after a timer, and streams ticks to Contract:
 
