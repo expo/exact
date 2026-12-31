@@ -2314,12 +2314,11 @@ Contract has no camera tag. A camera is a view of a package.
   `packages` and write `use Viewfinder as camera-view, takePhoto from "@exact/media"`.
   Set `facingMode="user"` for the front camera. `startVideoRecording` and
   `stopVideoRecording` record a video with sound from the same view.
-- To read a QR code or barcode from the live picture on iOS, Android and the web, list
-  `@exact/barcode-scanner` in `packages` and import its view `barcode-scanner`. `facing="user"`
-  scans with the front camera.
-- To read one on macOS and Linux too, copy `modules/camera` from
-  `apps/stocktake`. It works on iOS, macOS, Android, the web and Linux, and also needs the
-  libraries that the README there names.
+- To read a QR code or barcode from the live picture on iOS, macOS, Android and the web, list
+  `@exact/barcode-scanner` in `packages` and import its view `barcode-scanner`, as below.
+  `facing="user"` scans with the front camera.
+- To read one on Linux, copy `modules/camera` from `apps/stocktake`, with the libraries that the
+  README there names. Its camera runs until the view is removed, also while another tab shows.
 - To read codes from the bytes of a picture on iOS and macOS, run
   `exact module install scanner` and call `readBarcodes(image=)`.
 - To show a QR code, copy `modules/labels` from `apps/stocktake`.
@@ -2328,30 +2327,34 @@ List the grant `media.camera` in `app.json`, and a sentence for `NSCameraUsageDe
 under `apple.permissions`. On Android, also list `android.permission.CAMERA`.
 
 ```text
-use { requestCamera, camera-box } from "local/camera"
+use barcode-scanner, DetectedBarcode, ScannerRefusal from "@exact/barcode-scanner"
 
 component App
   state live = false
   state code = ""
-  mutation allowed as shape bool then opened
+  state problem = ""
   action scan
-    send allowed = requestCamera()
-  action opened
-    live = allowed ?? false
-  action scanned(value: string)
-    code = value
+    live = true
+    problem = ""
+  action found(seen: DetectedBarcode)
+    code = seen.rawValue
     live = false
-  action unavailable(reason: string)
+  action refused(refusal: ScannerRefusal)
+    problem = refusal.message
     live = false
   view
     column
       button "Scan" press=scan
       if live
-        camera-box width="100%" height=300 scanned=scanned unavailable=unavailable presentationFailed=unavailable
+        barcode-scanner width="100%" height=300 detect=found unavailable=refused
       text code
+      text problem role="status"
 ```
 
-More: docs/examples/stocktake, modules/AUTHORING.md (Install a device module)
+These views turn the camera off while another tab or page hides them. A view of your own has to
+do that itself.
+
+More: modules/PACKAGES.md (`@exact/barcode-scanner`), modules/AUTHORING.md (Stop the camera while the view is hidden)
 
 ## svg: a vector drawing (an icon, a chart, a QR code)
 names: Svg, vector, SvgXml, Path, Circle, Rect, drawing
