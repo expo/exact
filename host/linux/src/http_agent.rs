@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 #[cfg(feature = "http-tls")]
 use ureq::tls::{RootCerts, TlsConfig};
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
-use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
+use ureq::unversioned::transport::{ConnectionDetails, Connector, DefaultConnector, NextTimeout};
 
 const CONNECT: Duration = Duration::from_secs(5);
 const TOTAL: Duration = Duration::from_secs(15);
@@ -43,10 +43,54 @@ impl<R: Resolver> Resolver for Names<R> {
                 return Ok(found.clone());
             }
         }
-        let found = self.lookup.resolve(uri, config, timeout)?;
+        let found = self
+            .lookup
+            .resolve(uri, config, timeout)
+            .map_err(before_request)?;
         let mut kept = self.kept.lock().unwrap();
         kept.push((name, Instant::now(), found.clone()));
         Ok(found)
+    }
+}
+
+#[derive(Debug)]
+struct BeforeRequest(ureq::Error);
+
+impl std::fmt::Display for BeforeRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for BeforeRequest {}
+
+fn before_request(error: ureq::Error) -> ureq::Error {
+    match error {
+        ureq::Error::Timeout(_) => error,
+        ureq::Error::Io(ref e) if e.kind() == std::io::ErrorKind::TimedOut => error,
+        _ => ureq::Error::Other(Box::new(BeforeRequest(error))),
+    }
+}
+
+pub(crate) fn unsent(error: &ureq::Error) -> bool {
+    matches!(error, ureq::Error::Other(e) if e.is::<BeforeRequest>())
+}
+
+#[derive(Debug, Default)]
+struct Connecting(DefaultConnector);
+
+impl Connector for Connecting {
+    type Out = <DefaultConnector as Connector>::Out;
+
+    fn connect(
+        &self,
+        details: &ConnectionDetails,
+        chained: Option<()>,
+    ) -> Result<Option<Self::Out>, ureq::Error> {
+        // ureq finishes TCP and TLS before returning this transport, with no early data.
+        // Its I/O errors after that return carry no proof of which step failed.
+        // https://docs.rs/ureq/3.5.2/src/ureq/tls/rustls.rs.html
+        self.0.connect(details, chained).map_err(before_request)
     }
 }
 
@@ -87,11 +131,18 @@ pub(crate) fn agent() -> ureq::Agent {
     let config = config()
         .timeout_connect(Some(CONNECT))
         .timeout_global(Some(TOTAL));
-    let (connector, names) = (
-        DefaultConnector::default(),
+    configured(config.build())
+}
+
+// Redirects must stay disabled: a later setup failure cannot prove the first request unsent.
+// ureq propagates a failed call without replaying it.
+// https://docs.rs/ureq/3.5.2/src/ureq/run.rs.html
+pub(crate) fn configured(config: ureq::config::Config) -> ureq::Agent {
+    ureq::Agent::with_parts(
+        config,
+        Connecting::default(),
         Names::<DefaultResolver>::default(),
-    );
-    ureq::Agent::with_parts(config.build(), connector, names)
+    )
 }
 
 /// An agent for one response without an end, which fails after `idle` without a byte.
@@ -128,6 +179,39 @@ mod tests {
             let mut found = self.empty();
             found.push(([192, 0, 2, 7], uri.port_u16().unwrap_or(1)).into());
             Ok(found)
+        }
+    }
+
+    #[cfg(feature = "web-writes")]
+    #[test]
+    fn setup_errors_keep_their_step_and_timeouts() {
+        use exact_engine_api::{FailureKind, Reply};
+        for (error, expected) in [
+            (ureq::Error::ConnectionFailed, FailureKind::Unsent),
+            (ureq::Error::HostNotFound, FailureKind::Unsent),
+            (
+                ureq::Error::Io(std::io::ErrorKind::ConnectionRefused.into()),
+                FailureKind::Unsent,
+            ),
+            (
+                ureq::Error::Io(std::io::ErrorKind::NetworkUnreachable.into()),
+                FailureKind::Unsent,
+            ),
+            (ureq::Error::Tls("handshake"), FailureKind::Unsent),
+            (
+                ureq::Error::Timeout(ureq::Timeout::Connect),
+                FailureKind::Timeout,
+            ),
+            (
+                ureq::Error::Io(std::io::ErrorKind::TimedOut.into()),
+                FailureKind::Timeout,
+            ),
+        ] {
+            let reply = crate::reads::failure(before_request(error));
+            assert!(
+                matches!(reply, Reply::Failed { kind, .. } if kind == expected),
+                "{reply:?}"
+            );
         }
     }
 
@@ -175,4 +259,16 @@ mod tests {
         assert_eq!(asked.load(Relaxed), 5);
         assert_eq!(names.kept.lock().unwrap().len(), 1);
     }
+}
+
+#[cfg(all(test, feature = "web-writes"))]
+pub(crate) fn test_agent<R: Resolver>(lookup: R) -> ureq::Agent {
+    ureq::Agent::with_parts(
+        agent().config().clone(),
+        Connecting::default(),
+        Names {
+            lookup,
+            kept: Mutex::default(),
+        },
+    )
 }

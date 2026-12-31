@@ -51,7 +51,7 @@ component Card:
 - [Windows](./platforms/windows.md#move-an-awning) plays a `transition` that is a literal or a choice of literals, except on a text field. `exact check windows` refuses transforms, and keyframes that move a box, on or around a text field, a slider, a `scroll`, a list, an `iframe`, a `canvas` or an element with a sticky or fixed `position`. A `dialog` cannot have a transform. A transform on an outer box leaves the dialog and its contents unchanged.
 - `transform` takes a CSS list of 2D functions. For example, `transform="skewX(-3deg) scaleY(1.06)"` combines a shear with a vertical stretch. A box takes up to 8 of `translate()`, `translateX()`, `translateY()`, `scale()`, `scaleX()`, `scaleY()`, `rotate()`, `skew()`, `skewX()`, `skewY()` and `matrix()`, as a literal or a choice between literals. They apply after the box's own `translate`, `rotate` and `scale`, around `transform-origin`. A press lands where the box is drawn. For a transition that works across hosts, give both ends the same functions in the same order, or use `none` at one end. For a percentage, a viewport unit or a calculation, use the `translate` property.
 - Exact splits a list of `translate()`, `rotate()` and `scale()` into individual properties if each appears at most once and in that order. It keeps the list if the box has its own `translate`, `rotate` or `scale` or a transition or animation of `transform`. The web, iOS, macOS, Android canvas boxes, Linux and Windows draw these lists at rest, in `keyframes` and in transitions.
-- On the web, iOS and macOS, a box can also [tilt during a pan](interactions.md#gestures-and-pointer-events). Set `transform="perspective(800px) rotateY(6deg)"` and choose the opposite angle as the drag crosses the starting point. These turns work as literal choices without a `transform` transition or keyframes.
+- On the web, iOS and macOS, a box can also [tilt during a pan](interactions.md#gestures-and-pointer-events). Use `transform="perspective(800px) rotateY(6deg)"` for a horizontal drag or `transform="perspective(800px) rotateX(6deg)"` for a vertical drag. Reverse the angle as the drag crosses the starting point. These turns work as literal choices without a `transform` transition or keyframes.
 - macOS animates `scale` when the box keeps its size, or when the same list names `rotate` or `height`. It hides the box at once when a factor becomes 0. `exact check macos` refuses a literal pair with opposite signs, such as `scale="-1 1"`, because AppKit cannot mirror a view.
 - macOS turns a box about its center, also while the box moves, scales or changes size. Each property keeps its own timing, and any of them can be a spring.
 - On iOS and macOS, a row directly below a box in the same container keeps its gap as the box changes `height`. On iOS the row may move to its new place at once if its own height changes too or if two boxes above it grow together. On macOS a box around them also grows with them.
@@ -107,7 +107,7 @@ On iOS and macOS, set `visibility` on a page box, an image, a whole paragraph or
 
 Keep fields, switches, checkboxes, progress bars, scrollers, dialogs, popovers, native bars and menu commands outside the box. To hide a tab or its icon on iOS, set `appearance="none"` on the `row role="tablist"` so the page draws the tabs itself.
 
-On the web, iOS, macOS, Linux and Windows, a `transition` of `visibility` changes in one step. A delay as long as the movement keeps the panel visible until it has moved away.
+On the web, iOS, macOS, Android, Linux and Windows, a `transition` of `visibility` changes in one step. A delay as long as the movement keeps the panel visible until it has moved away.
 
 ```contract
 component Drawer:
@@ -423,9 +423,10 @@ component App:
 - A node takes at most 8 animations, and a rule at most 32 keyframes. A computed value, such as a delay worked out from a row's index, is refused on every host. On iOS, Android and the web, give each row [a start time](#start-with-a-sound) instead.
 - Android plays `opacity`, `translate`, `scale`, `rotate`, `transform` and `background-color` tracks. A `light-dark()` colour follows the scheme of its box, also while it plays. A box that a `gesture` or `transformDragFor` moves plays no `animation`, and `exact check android` warns at it, except with `--strict`. An animation on a covered page starts when the page shows. An endless one stops drawing while its page is covered or the app is hidden, and its clock goes on. A box that keyframes hold at zero opacity takes no press, and TalkBack skips it. Video and native views take no `opacity` from keyframes.
 - The web prints CSS `@keyframes` that the browser runs, so a page with only constant animations can ship no JavaScript. iOS animates `opacity`, `translate`, `scale`, `rotate`, `transform` and `background-color` tracks.
+- iOS and macOS also play a `visibility` track, [on its own or beside `opacity`](#hide-a-panel-after-it-has-closed) in one fade from visible to hidden with `both` fill. Those keyframes cannot set any other property.
 - macOS plays `opacity`, `translate`, `scale`, `transform` and planar `rotate` tracks. Scale keyframes use the center of the layer, and a view with a static scale of zero stays hidden. A view can move off its center if it changes size while `scale` keyframes play. A `scale` or layout transition can also move it off if the keyframes or the view's own `scale` give a factor for each axis. Keyframes that already play on a view go on during its `rotate` transition, and the part of the turn that is left adds to the angle of `rotate` keyframes.
 - Linux plays `opacity`, `translate`, `scale`, `rotate`, `transform`, `visibility` and `background-color` tracks, and refuses an `animation` or `-exact-exit-animation` whose `keyframes` have any other.
-- Windows plays `opacity`, `translate`, `scale`, `rotate`, `transform`, `visibility` and `background-color` tracks. It refuses `keyframes` with any other property and an `animation` on a text field.
+- Windows plays `opacity`, `translate`, `scale`, `rotate`, `transform`, `visibility` and `background-color` tracks. It refuses `keyframes` with any other property, `opacity` keyframes on an `iframe` and an `animation` on a text field.
 
 Android check and build point to `animation` or `-exact-exit-animation` if the product cannot read every possible value. For a fixed delay, write `animation="wiggle 5000ms ease-in-out 1200ms infinite"`. To vary the delay, choose between complete strings as in the Save example.
 
@@ -746,9 +747,9 @@ component App:
               text p.title padding=16
 ```
 
-| Attribute | Web | iOS | macOS | Android | Linux |
-| --- | --- | --- | --- | --- | --- |
-| `sharedElement` | While pages slide | Between screens and for labels and photos on one screen | Labels and photos on one screen | Yes | Refused |
+| Attribute | Web | iOS | macOS | Android | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- |
+| `sharedElement` | While pages slide | Between screens and for labels and photos on one screen | Labels and photos on one screen | Yes | Refused | Refused |
 
 - On macOS [photos](#open-a-photo-over-its-grid) and [labels](#move-a-label-between-two-layouts) move with a layout transition. For other elements, `exact check` warns and the element appears in its new place at once.
 - iOS moves an element between a screen and the one beneath it in the same stack, for as long as the screen slides. Cancelling a Back swipe returns the element to its place. A sheet never pairs with the screen that presents it. Two screens in the same sheet can pair. If either element has a transform, it stays on its own screen.
@@ -1415,11 +1416,11 @@ For the release alone, put `gesture="photo-transform(...)"` on the moving elemen
 - **Android:** takes every literal CSS value. `none` and the `pan-` words narrow what an enclosing scroll view can take from a finger, but not from a mouse wheel. `manipulation` leaves every scroll, and `pinch-zoom` alone leaves none. A [`scroll` that zooms](interactions.md#zoom-a-photo) keeps its pinch with either value, on the `scroll` or inside it, and an enlarged photo still moves under one finger. As in browsers, the value counts up to the nearest scroller around the finger. A `list` with `refresh` inside the element can be pulled whatever the element's value is, also when the list is too short to scroll.
 - **macOS** uses `none` and the `pan-` values to choose which mouse drags reach `pan=`. A mouse drag never scrolls the page. On a `canvas`, the value decides which wheel and trackpad scrolls reach the page. Keep `pinch-zoom` separate from the individual directions.
 - **Linux:** takes only `none`, and only on a `heightDragFor` or `reorderFor` handle. The canvases below take more.
-- **Windows:** refuses it.
+- **Windows** takes a literal value on an element with `pan`. As on macOS, it chooses which mouse drags reach `pan=`, and a mouse drag never scrolls the page. The canvases below take it too.
 
 On the web, iOS and Android, `pan-left`, `pan-right`, `pan-up` and `pan-down` each allow one scroll direction. The finger moves the other way. For example, `pan-left` lets the page scroll left when a finger moves right. You can combine one horizontal value and one vertical value. The direction at the start of the drag decides who keeps it, even if the finger turns back. Right-to-left text leaves the directions unchanged.
 
-This row takes a drag to the left and leaves a drag to the right to the pager around it. A vertical drag can scroll the feed. On macOS the row also takes a mouse drag to the left.
+This row takes a drag to the left and leaves a drag to the right to the pager around it. A vertical drag can scroll the feed. On macOS and Windows the row also takes a mouse drag to the left.
 
 ```contract
 component App:

@@ -39,7 +39,7 @@ internal abstract class RustStream(private val capacity: Int, private val lossle
     protected abstract fun open(capacity: Int, lossless: Boolean): Long
 
     /** Null once the stream has ended or closed, and empty for a value that has no encoding. */
-    protected abstract fun next(line: Long): ByteArray?
+    protected abstract fun next(line: Long, beside: Boolean): ByteArray?
     protected abstract fun close(line: Long)
     protected abstract fun free(line: Long)
 
@@ -48,6 +48,7 @@ internal abstract class RustStream(private val capacity: Int, private val lossle
         module: RustModule, context: ExactModuleContext, operation: String, arguments: ByteArray,
         emit: suspend (ByteArray) -> Unit,
     ): ByteArray {
+        val beside = arguments.firstOrNull() == 0xfe.toByte()
         line = open(capacity, lossless)
         context.onStop(::stop)
         val start = suspend {
@@ -66,7 +67,7 @@ internal abstract class RustStream(private val capacity: Int, private val lossle
             while (true) {
                 val value = suspendCoroutine<ByteArray?> { taken ->
                     try {
-                        reader.execute { taken.resumeWith(runCatching(::take)) }
+                        reader.execute { taken.resumeWith(runCatching { take(beside) }) }
                     } catch (_: RejectedExecutionException) {
                         // The page left after it took the last value.
                         taken.resume(null)
@@ -83,11 +84,11 @@ internal abstract class RustStream(private val capacity: Int, private val lossle
         }
     }
 
-    private fun take(): ByteArray? {
+    private fun take(beside: Boolean): ByteArray? {
         if (holders.getAndUpdate { if (it == 0) 0 else it + 1 } == 0) return null
         try {
             // A provider that refuses can have sent values, and its refusal arrives after the end.
-            return next(line) ?: null.also { answered.await() }
+            return next(line, beside) ?: null.also { answered.await() }
         } finally {
             release()
         }

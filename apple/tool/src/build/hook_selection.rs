@@ -126,6 +126,7 @@ impl SwiftHooks {
         self.button_hints = reloadable || selection::control_hints(plan);
         self.access_options = reloadable || exact_core_plan::access_options(plan);
         self.list_rotors = reloadable || exact_core_plan::list_rotors(plan);
+        self.glass_unions = reloadable || exact_core_plan::glass_unions(plan);
         self.window_rotors = reloadable || exact_core_plan::window_rotors(plan);
         self.select_system_actions(plan, reloadable);
         self.access_focus = reloadable || selection::accessibility_focus(plan);

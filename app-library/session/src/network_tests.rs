@@ -667,3 +667,85 @@ fn buffered_known_length_reply_reserves_once_outside_session_lock() {
         "buffer reallocated despite known Content-Length"
     );
 }
+
+#[test]
+fn an_unsent_second_hop_reaches_the_sdk_as_a_lost_exchange() {
+    struct FailedHop;
+    impl AsyncHttpClient for FailedHop {
+        fn start(&self, _: u64, request: HopRequest, event: OnHopEvent) {
+            if request.url.ends_with("/redirect") {
+                event(HopEvent::Head {
+                    status: 307,
+                    headers: vec![("Location".into(), "/next".into())],
+                });
+            } else {
+                event(HopEvent::Failed(exact_service_http::HopError::new(
+                    NetErrorKind::Unsent,
+                    "not sent",
+                )));
+            }
+        }
+        fn read_next(&self, _: u64) {}
+        fn push_body(&self, _: u64, _: Vec<u8>, _: bool) {}
+        fn cancel(&self, _: u64) {}
+    }
+    #[derive(Default)]
+    struct App;
+    impl exact_app::__private::App for App {
+        fn call(
+            self: std::rc::Rc<Self>,
+            source: &str,
+            _: Vec<exact_app::__private::Value>,
+            _: Vec<exact_app::__private::RawTable>,
+        ) -> exact_app::__private::Answering {
+            let url = format!("https://api.example.test/{source}");
+            Box::pin(async move {
+                let Err(error) = exact_app::http::post(url).send().await else {
+                    panic!("expected failure")
+                };
+                Ok(exact_app::__private::Value::Text(format!(
+                    "{:?}|{}",
+                    error.kind(),
+                    error.message()
+                ))
+                .into())
+            })
+        }
+    }
+    static LIB: std::sync::OnceLock<abi::Library> = std::sync::OnceLock::new();
+    let lib = LIB.get_or_init(|| {
+        exact_app::__private::library::<App>(
+            exact_app::__private::exports(&["first", "redirect"]),
+            &[],
+        )
+    });
+    let (network, _closes) = Network::new(
+        "net.fetch https://api.example.test",
+        Arc::new(|| Ok(Arc::new(FailedHop))),
+    )
+    .unwrap();
+    let carrier = Carrier::start(unsafe { Library::new(lib) }.unwrap(), network);
+    for (source, expected) in [
+        ("first", "Unsent|not sent"),
+        (
+            "redirect",
+            "NoConnection|the connection failed; a server may have the request",
+        ),
+    ] {
+        let (send, receive) = mpsc::channel();
+        carrier.ask(
+            source,
+            exact_plan::Value::list(vec![]).to_bytes(),
+            vec![],
+            move |reply| {
+                send.send(reply).unwrap();
+            },
+        );
+        let reply = receive
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        assert_eq!(value(&reply), exact_plan::Value::str(expected));
+    }
+    carrier.close();
+}

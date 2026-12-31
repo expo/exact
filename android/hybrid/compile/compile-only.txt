@@ -62,6 +62,7 @@ FrameFormsStubKt.class
 FullSizeSheetsStubKt.class
 GrowingFieldStubKt.class
 HapticsStubKt.class
+HintSizeStubKt.class
 HitSlopStubKt.class
 HoverLookStubKt.class
 ImageBlurStubKt.class
@@ -168,6 +169,7 @@ UniformStubKt.class
 VectorLoopsStubKt.class
 VerticalInputStubKt.class
 VideoAlphaStubKt.class
+VideoCutsStubKt.class
 VideoPartStubKt.class
 VideoPictureStubKt.class
 VideoPosterStubKt.class

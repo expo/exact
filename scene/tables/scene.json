@@ -5764,6 +5764,17 @@
       ]
     },
     {
+      "name": "GlassUnion",
+      "rows": "glass_unions",
+      "feature": "glass_unions",
+      "sparse_extension": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["name", "str", "Sibling buttons with one name share one glass shape (LLP 1053.000.000 D7)."]
+      ]
+    },
+    {
       "name": "FocusFeedback",
       "rows": "focus_feedback",
       "feature": "focus_look",
@@ -5787,6 +5798,18 @@
         "outline": "0 keeps the platform effect, 1 hides it, 2 draws the colour pair and 3 draws the control's tint.",
         "flags": "The opacity, scale and background bits of HoverFeedback for the element's own keyboard focus."
       }
+    },
+    {
+      "name": "BackdropColour",
+      "rows": "backdrop_colours",
+      "feature": "backdrop_colour",
+      "sparse_extension": true,
+      "presented": true,
+      "key": ["node"],
+      "fields": [
+        ["node", "u32"],
+        ["name", "str", "The host class colour or named asset for the dialog's backdrop. Dialog carries the fallback pair."]
+      ]
     }
   ],
   "uikit_styles": {
@@ -6766,7 +6789,8 @@
     "inputMode",
     "accessibilityActions",
     "accessibilityDetails",
-    "listRotor"
+    "listRotor",
+    "glassUnion"
   ],
   "field_sources": {
     "placeholder": "https://developer.apple.com/documentation/uikit/uitextfield/placeholder",

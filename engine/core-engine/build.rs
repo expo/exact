@@ -64,6 +64,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_full_size_sheets)");
     println!("cargo:rustc-check-cfg=cfg(exact_page_keyframes)");
     println!("cargo:rustc-check-cfg=cfg(exact_apple_backdrop)");
+    println!("cargo:rustc-check-cfg=cfg(exact_backdrop_colour)");
     println!("cargo:rustc-check-cfg=cfg(exact_background_layers)");
     println!("cargo:rustc-check-cfg=cfg(exact_interest)");
     println!("cargo:rustc-check-cfg=cfg(exact_android_canvas)");
@@ -130,6 +131,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_search_tokens)");
     println!("cargo:rustc-check-cfg=cfg(exact_slider_limits)");
     println!("cargo:rustc-check-cfg=cfg(exact_keyboard_context)");
+    println!("cargo:rustc-check-cfg=cfg(exact_glass_unions)");
     println!("cargo:rustc-check-cfg=cfg(exact_list_rotors)");
     println!("cargo:rustc-check-cfg=cfg(exact_window_rotors)");
     println!("cargo:rustc-check-cfg=cfg(exact_suggestions)");
@@ -358,7 +360,9 @@ fn sides_visit() -> String {
                 Some("native") if name == "ListRotor" => "#[cfg(all(exact_native, any(exact_list_rotors, not(any(target_os = \"ios\", exact_no_scene_colours)))))] ".into(),
                 Some("native") if name == "Suggestion" => "#[cfg(all(exact_native, any(exact_suggestions, not(any(target_os = \"ios\", exact_no_scene_colours)))))] ".into(),
                 Some("inset_clip") => "#[cfg(exact_inset_clip)] ".into(),
+                Some("backdrop_colour") => "#[cfg(exact_backdrop_colour)] ".into(),
                 Some("shared_labels") => "#[cfg(exact_shared_labels)] ".into(),
+                Some("glass_unions") => "#[cfg(exact_glass_unions)] ".into(),
                 Some("route_motion") => "#[cfg(exact_route_motion)] ".into(),
                 Some("focus_look") => "#[cfg(exact_focus_look)] ".into(),
                 Some("box_edges") => "#[cfg(exact_box_edges)] ".into(),
@@ -395,7 +399,7 @@ fn sides_visit() -> String {
         visits += &format!("{cfg}add::<exact_scene::{name}>(scene, identities, {rows});\n");
     }
     let any =
-        "#[cfg(any(all(exact_native, any(exact_slider_limits, exact_suggestions, exact_keyboard_context, exact_list_rotors)), exact_text_language, exact_scroll_clip, exact_hover_look, exact_focus_look, exact_scroll_zoom, exact_text_size_limit, exact_text_line_ink, exact_image_fade, exact_shared_labels, exact_route_motion, exact_box_edges, exact_mac_meter, exact_inset_clip, not(any(target_os = \"ios\", exact_no_scene_colours))))] ";
+        "#[cfg(any(all(exact_native, any(exact_slider_limits, exact_suggestions, exact_keyboard_context, exact_list_rotors)), exact_text_language, exact_scroll_clip, exact_hover_look, exact_focus_look, exact_scroll_zoom, exact_text_size_limit, exact_text_line_ink, exact_image_fade, exact_backdrop_colour, exact_shared_labels, exact_route_motion, exact_glass_unions, exact_box_edges, exact_mac_meter, exact_inset_clip, not(any(target_os = \"ios\", exact_no_scene_colours))))] ";
     let destructure = format!(
         "let exact_scene::Sides {{\n{fields}{any}sparse,\n}} = sides;\n\
          {any}let exact_scene::SparseSides {{\n{sparse}}} = sparse.take();\n"

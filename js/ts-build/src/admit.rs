@@ -264,6 +264,7 @@ pub fn admit_bundle_with_origins(
         grants,
         &Default::default(),
         Publication::Shared,
+        false,
     )?;
     Ok((text, intl.used, counts))
 }
@@ -401,6 +402,7 @@ fn admit(
     grants: GrantedCapabilities,
     mounts: &crate::snapshot::SourceMounts,
     publication: Publication,
+    system_locale: bool,
 ) -> Result<(String, Analysis, AdmitCounts), BuildError> {
     let lines: Vec<&str> = bundle_mjs.split_inclusive('\n').collect();
     let decoded = decode_line_origins_compact(sourcemap_json, &lines, immediate_inputs)?;
@@ -411,7 +413,7 @@ fn admit(
     };
     let mut out = String::with_capacity(bundle_mjs.len());
     let mut runtime_keys = BTreeMap::new();
-    let bundle = if publication.confined() && origins.contains(&ModuleOrigin::NodeModules) {
+    let bundle = if publication.confined() {
         Bundle::confined_native(bundle_mjs, publication.actor())
             .map_err(|why| BuildError::new("contract-ts-admission", why))?
     } else {
@@ -501,16 +503,21 @@ fn admit(
             }
         };
         for line in report.runtime_keys {
-            let (source, _, _) = decoded.locs[start_line + line - 1].ok_or_else(malformed_map)?;
-            let package =
-                node_module_pkg(&decoded.sources[source as usize].0).ok_or_else(malformed_map)?;
-            *runtime_keys
-                .entry(format!("node_modules/{package}"))
-                .or_default() += 1;
+            let owner = match origin {
+                ModuleOrigin::AppAuthored => "app".to_owned(),
+                ModuleOrigin::NodeModules => {
+                    let (source, _, _) =
+                        decoded.locs[start_line + line - 1].ok_or_else(malformed_map)?;
+                    let package = node_module_pkg(&decoded.sources[source as usize].0)
+                        .ok_or_else(malformed_map)?;
+                    format!("node_modules/{package}")
+                }
+            };
+            *runtime_keys.entry(owner).or_default() += 1;
         }
         out.push_str(&admitted);
     }
-    let (used, required) = bundle.intl();
+    let (used, required) = bundle.intl_for_host(system_locale);
     let native = required.map(|f| raw_fail(origins[f.line - 1], f, 0, None));
     if !refused.is_empty() {
         // Bundling can join statements onto one line, so each takes the mapping at its column.
@@ -769,8 +776,10 @@ pub(crate) fn admit_and_format(
     grants: GrantedCapabilities,
     mounts: &crate::snapshot::SourceMounts,
     publication: Publication,
+    system_locale: bool,
 ) -> Result<(BundleSource, bool, AdmitCounts), BuildError> {
-    let (bundle, intl, counts) = admit(raw, map, inputs, grants, mounts, publication)?;
+    let (bundle, intl, counts) =
+        admit(raw, map, inputs, grants, mounts, publication, system_locale)?;
     let mut source = format_exports(bundle)?;
     source.native_error = intl.native_error;
     source.runtime_keys = intl.runtime_keys;

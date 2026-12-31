@@ -33,7 +33,7 @@ content.wantsLayer = true
 let other = NSTextField(frame: NSRect(x: 0, y: -40, width: 40, height: 20))
 content.addSubview(other)
 let host = SessionView()
-let tall = ["ปู่ฎุ๋ ที่นี้", "བརྒྱུད་སྤྱིཧཱུྃ", "مَرْحَبًا"]
+let tall = ["ปู่ฎุ๋ ที่นี้", "བརྒྱུད་སྤྱིཧཱུྃ", "مَرْحَبًا", "بَّْٰٓ", "Tiếng Việt", "🧩"]
 
 @MainActor func shown() -> Ink {
   window.layoutIfNeeded()
@@ -110,6 +110,7 @@ let tall = ["ปู่ฎุ๋ ที่นี้", "བརྒྱུད་ས�
     // The window's editor serves other fields next.
     let shared = editor(field)
     precondition(window.makeFirstResponder(other))
+    precondition(!(shared.textLayoutManager?.delegate is SceneTextField), "kept the field delegate")
     precondition(shared.textContainerInset.height == 0, "\(text) left room in the shared editor")
   }
   field.stringValue = ""

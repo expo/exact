@@ -551,6 +551,10 @@ impl<
     pub fn stroke(&mut self, name: &str, mut held: Held, repeat: bool) -> Result<After, String> {
         // Lock keys belong to the record but do not change a shortcut or a navigation key.
         let locks = std::mem::take(&mut held.locks);
+        #[cfg(feature = "pointer-events")]
+        if name == "Escape" && held == Held::default() && self.escape_pan()? {
+            return Ok(self.after());
+        }
         #[cfg(feature = "slider")]
         if self.slider_key(name, held, repeat)? {
             return Ok(self.after());
@@ -561,6 +565,7 @@ impl<
         }
         let back = name == "BrowserBack" || (name == "ArrowLeft" && held.alt && !held.control);
         if (back || name == "Escape") && self.menu_back(repeat) {
+            self.settle()?;
             return Ok(self.after());
         }
         let field = |host: &Self| host.live_focus().filter(|&focus| host.editable(focus));

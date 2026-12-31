@@ -62,6 +62,7 @@ struct MacBackground {
 }
 
 struct MacPointerTarget {
+  var stopsPan: Bool { false }
   var takesDrag = false
   var hits = false
 }
@@ -177,7 +178,8 @@ final class SceneTextView: SceneIdentifiedView, MacAccessibilityLeaf {
   var backgroundTransition = MacBackground()
   func configure(
     text: String, font: NSFont, lightInk: UInt32, darkInk: UInt32, hasInk: Bool,
-    alignment: NSTextAlignment, decoration: UInt32, spacing: Float, lineHeight: CGFloat?,
+    alignment: NSTextAlignment, direction: NSWritingDirection, decoration: UInt32,
+    spacing: Float, lineHeight: CGFloat?,
     clamp: Int, ellipsis: Bool, keepsEnd: Bool, tightening: Bool?, whitespace: UInt32,
     paint: ExactScenePaint?,
     runs: MacInlineRuns, insets: NSEdgeInsets, smoothing: MacSmoothing, lineInk: TextLineInk,
@@ -245,6 +247,7 @@ final class SessionView: NSView {
   var idleTrim: Timer?
   var updateFonts = MacUpdateFonts()
   var batchRecycleAllowed: Bool?
+  let assistance = MacAssistance()
   var editorIdle = MacEditorIdle()
   var press = MacPress()
   var scrollGeometry = MacScrollGeometry()

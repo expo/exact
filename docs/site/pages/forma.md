@@ -48,7 +48,7 @@ component App:
         text "Always dark"
 ```
 
-With an `app.json` that sets `app.id` and `app.name`, this app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. [Windows](platforms/windows.md#what-windows-shows) takes the same colours, lengths and [bundled fonts](styles.md#bundled-fonts). It draws a `box-shadow` on a box, written out or from a token, only in an app with the [uniform renderer](platforms/windows.md#before-you-ship). With either renderer, a `transition` on a box can animate `opacity`, `translate`, `scale`, `rotate`, `transform` and `background-color`.
+With an `app.json` that sets `app.id` and `app.name`, this app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. [Windows](platforms/windows.md#what-windows-shows) takes the same colours, lengths and [bundled fonts](styles.md#bundled-fonts). It draws a `box-shadow` on a box, written out or from a token, only in an app with the [uniform renderer](platforms/windows.md#before-you-ship). With either renderer, [transitions and keyframes](platforms/windows.md#move-an-awning) on a box can animate `opacity`, `translate`, `scale`, `rotate`, `transform`, `visibility` and `background-color`. Neither renderer plays them on a text field.
 
 To keep an SF Symbol on Apple devices and choose portable artwork for other hosts, add an `icons` block to the design.
 
@@ -72,7 +72,7 @@ A token's line is its name, `=`, and its value. A name is words joined by dots, 
 | Length | `12px`, `1rem` | All |
 | Length that names one base length | `corner.card: length = radius.lg`, `card.inset: length = space.xs` | Web and iOS |
 | Number | `0.6`, or a ratio of two `px` lengths with its kind written out: `scale: number = calc(space.row / 4px)` | All, in `opacity`, `flex-grow`, `font-weight` and `line-height` |
-| Box shadow | `box-shadow` | All but Linux; on Windows, only with the [uniform renderer](platforms/windows.md#before-you-ship) |
+| Box shadow | `box-shadow` | All; on Linux and Windows, only with the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer) |
 | Text shadow | `text-shadow` | Web |
 | Duration and easing | `150ms`, `ease-out`, `cubic-bezier(0.2, 0, 0, 1)` | All (in transitions the host accepts) |
 | Type | A `font` shorthand, such as `-exact-body/1.35 system-ui` | Web |

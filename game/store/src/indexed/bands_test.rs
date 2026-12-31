@@ -1,7 +1,7 @@
 //! An arrival copies only index bands in which it has a key.
 use super::Indexed;
 
-fn arriving(n: u32, partition: fn(&u32) -> u64) -> u64 {
+fn arriving(n: u32, count: u32, partition: fn(&u32) -> u64) -> u64 {
     let mut rows = Indexed::partitioned(partition);
     let initial: Vec<_> = (0..n).collect();
     let arrive = |rows: &mut Indexed<u32, u32>, keys: &[u32]| {
@@ -20,12 +20,12 @@ fn arriving(n: u32, partition: fn(&u32) -> u64) -> u64 {
         rows.take_replayed()
     };
     arrive(&mut rows, &initial);
-    let arrivals: Vec<_> = (n..n + 32).collect();
+    let arrivals: Vec<_> = (n..n + count).collect();
     let replayed = arrive(&mut rows, &arrivals);
     assert!(rows
         .iter()
         .map(|(k, v)| (*k, *v))
-        .eq((0..n + 32).map(|k| (k, k))));
+        .eq((0..n + count).map(|k| (k, k))));
     replayed
 }
 
@@ -33,10 +33,15 @@ fn arriving(n: u32, partition: fn(&u32) -> u64) -> u64 {
 fn dense_arrivals_leave_other_bands_in_place() {
     let sizes: &[u32] = if cfg!(miri) { &[64] } else { &[128, 1024] };
     for &n in sizes {
-        let bound = 32;
-        assert!(arriving(n, |_| 0) > bound, "one band passed the copy bound");
+        // Keep the unpartitioned control dense even in the larger store.
+        let count = 32.max(n / 8);
+        let bound = u64::from(count);
         assert!(
-            arriving(n, |key| u64::from(key / 32)) <= bound,
+            arriving(n, count, |_| 0) > bound,
+            "one band passed the copy bound"
+        );
+        assert!(
+            arriving(n, count, |key| u64::from(key / 32)) <= bound,
             "{n} held keys copied untouched bands"
         );
     }
@@ -156,4 +161,24 @@ fn the_ordered_reference_refuses_dropped_and_abandoned_edits() {
         compare_commits(Fault::SwapAbandoned),
         Err("commit following abandonment")
     );
+}
+
+#[test]
+fn repeated_arrivals_share_one_slot_and_the_same_published_neighbours() {
+    let mut rows = Indexed::new();
+    for keys in [[2, 2], [1, 1], [2, 2], [3, 3]] {
+        let mut matches = Vec::new();
+        rows.prepare();
+        rows.locate_arrivals(2, keys.iter(), |_, slot, exists, before, next| {
+            matches.push((slot, exists, before.map(|p| *p.0), next.map(|p| *p.0)));
+        });
+        assert_eq!(matches[0], matches[1]);
+        let (slot, exists, ..) = matches[0];
+        if !exists {
+            rows.publish_insert(slot, keys[0]);
+        }
+        rows.publish();
+        rows.settle();
+    }
+    assert!(rows.iter().eq([(&1, &1), (&2, &2), (&3, &3)]));
 }

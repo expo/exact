@@ -211,7 +211,7 @@ pub use exact_core::style_ir::named::NAMED_STYLES;
 pub use exact_core_regions::mounted::EventError;
 pub use kinds::{kinds, native_controls, plan_uses_inline_controls, plan_uses_text_control};
 pub use mounts::{ancestor_nodes, leaf_test, ComponentCache, Mounts};
-pub use runs::{any_run, inline_pills, pads_runs, run_binds, run_images, symbol_runs};
+pub use runs::{any_run, inline_pills, pads_runs, pill, run_binds, run_images, symbol_runs};
 pub use sites::{
     alert_checkboxes, alert_icon, bound_overflow, bound_overflows, button_box, canvas_keyboard,
     clock_minutes, cuts_middle, disclosures, display_corner_test, enclosing_row, file_drop_filter,
@@ -1004,6 +1004,7 @@ impl Links {
                         | "command.setRangeText"
                         | "command.format"
                         | "handlers.event.compositionstart"
+                        | "handlers.event.paste"
                 )
             {
                 return Some(Lower::Metadata);
@@ -1054,6 +1055,10 @@ impl Links {
             }
             #[cfg(exact_send_keys)]
             if key == "table.send_keys" {
+                return Some(Lower::Metadata);
+            }
+            #[cfg(exact_skipped_lists)]
+            if key == "table.skipped_lists" {
                 return Some(Lower::Metadata);
             }
             #[cfg(exact_time_zones)]

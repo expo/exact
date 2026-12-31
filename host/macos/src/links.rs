@@ -258,6 +258,10 @@ class MacMenuView: SceneSelectView {
             swift.push_str(include_str!("../swift/WindowRotors.swift"));
         }
     }
+    if selected.archive_plan.glass_unions {
+        exact_apple_tool::build::CoreArchivePlan::emit_glass_union(false, &mut header, &mut swift);
+        swift.push_str(include_str!("../swift/GlassUnions.swift"));
+    }
     emit_session_and_input_links(selected, &mut header, &mut swift);
     emit_transport_and_clock_links(selected, &mut header, &mut swift);
     emit_feature_flags_and_rows(selected, &mut swift);
@@ -939,6 +943,7 @@ extension MacTextBox {
     init(_ s: [UInt32: UInt32], _ m: [UInt32: String]) { slots = s; map = m }
   }
   let box = Box(slots, out)
+  (slots, out) = ([:], [:])
   let ptr = Unmanaged.passUnretained(box).toOpaque()
   cursor = exact_session_identifiers(session, cursor, ptr) { ctx, slot, node, bytes, len in
     guard let ctx else { return }

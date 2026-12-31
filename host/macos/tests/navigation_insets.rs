@@ -199,6 +199,8 @@ fn macos_links_reader_lines_only_with_a_custom_font_and_selection() {
     let both = format!("column:\n      {area}\n      {reader}");
     for (view, editor, selection) in [
         (area, true, false),
+        (r#"textarea aria-label="Note""#, true, false),
+        (r#"input aria-label="Name""#, false, false),
         (reader, false, true),
         (both.as_str(), true, true),
         (r#"text "Title" user-select="text""#, false, false),
@@ -890,6 +892,7 @@ fn root_order_stops_at_mounted_views() {
         "import AppKit\nfinal class SessionView: NSView {\n  var views: [UInt32: NSView] = [:]",
         &placement[start..end],
         "}",
+        "func macChildViews(_: SessionView, _: Snapshot, _: UInt32, in _: NSView) -> [(UInt32, NSView)]? { nil }",
         include_str!("RootOrder.swift"),
     ]);
 }

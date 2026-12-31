@@ -148,3 +148,47 @@ fn pressure_drives_shared_rate_cap_internal_render_scale_and_opt_in_hook() {
         ]
     );
 }
+
+#[test]
+fn game_can_keep_full_resolution_under_pressure_without_losing_rate_caps_or_notifications() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let observed = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&observed);
+    let mut world = exact_game_drift::hosted(Default::default())
+        .unwrap()
+        .with_pressure_scale(|_, thermal| match thermal {
+            Level::Critical => RenderScale::Low,
+            _ => RenderScale::Full,
+        })
+        .with_pressure_hook(move |_, thermal, scale| log.borrow_mut().push((thermal, scale)));
+    world
+        .shaders(Format::Rgba8Unorm, 0, &mut |_| Ok(()))
+        .unwrap();
+    let surface = world
+        .view(ViewFacts {
+            points: [400.0, 200.0],
+            scale: 2.0,
+            safe: [0.0; 4],
+        })
+        .unwrap();
+    draw(&mut world, 0);
+    for (step, thermal, hz) in [(1, Level::Fair, 120), (2, Level::Serious, 30)] {
+        world.pressure(Level::Nominal, thermal);
+        let (answer, _) = draw(&mut world, step);
+        assert_eq!(answer.max_hz.get(), hz);
+        assert_eq!(world.internal_pixels(), Some(surface));
+    }
+    world.pressure(Level::Nominal, Level::Critical);
+    draw(&mut world, 3);
+    assert_eq!(world.internal_pixels(), Some([520, 260]));
+    assert_eq!(
+        *observed.borrow(),
+        [
+            (Level::Fair, RenderScale::Full),
+            (Level::Serious, RenderScale::Full),
+            (Level::Critical, RenderScale::Low)
+        ]
+    );
+}

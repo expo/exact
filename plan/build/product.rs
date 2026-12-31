@@ -9,6 +9,7 @@ pub struct Selection {
     pub url: bool,
     pub digest: bool,
     pub normalize: bool,
+    pub locale: bool,
     pub page: bool,
     pub field_defaults: bool,
     pub functions: bool,
@@ -26,6 +27,7 @@ pub struct Selection {
     /// No archive has it: a prebuilt session serves Apple, which refuses these colours.
     pub surface_colors: bool,
     pub restoration_state: bool,
+    pub skipped_lists: bool,
 }
 
 impl Selection {
@@ -35,6 +37,7 @@ impl Selection {
             flat: links.starts_with(code_links::header(false)),
             url: !links.contains(code_links::NO_URL),
             digest: !links.contains(code_links::NO_DIGEST),
+            locale: !links.contains(code_links::NO_LOCALE),
             normalize: !links.contains(code_links::NO_NORMALIZE),
             page: links.contains(".with_page()"),
             field_defaults: links.contains(code_links::FIELD_DEFAULTS),
@@ -55,6 +58,7 @@ impl Selection {
             dials: links.contains(code_links::DIALS),
             surface_colors: links.contains(code_links::SURFACE_COLORS),
             restoration_state: links.contains(code_links::RESTORATION_STATE),
+            skipped_lists: links.contains(code_links::SKIPPED_LISTS),
         }
     }
 }
@@ -115,6 +119,10 @@ pub fn selected(plan: &str) -> Selection {
     if selection.restoration_state {
         println!("cargo:rustc-cfg=exact_restoration_state");
     }
+    println!("cargo:rustc-check-cfg=cfg(exact_skipped_lists)");
+    if selection.skipped_lists {
+        println!("cargo:rustc-cfg=exact_skipped_lists");
+    }
     if selection.surface_colors {
         println!("cargo:rustc-cfg=exact_surface_colors");
     }
@@ -128,6 +136,7 @@ fn readers(plan: &str) -> Selection {
         url: true,
         digest: true,
         normalize: true,
+        locale: true,
         page: true,
         field_defaults: code.defaults,
         functions: code.functions,
@@ -141,6 +150,7 @@ fn readers(plan: &str) -> Selection {
         dates: code.dates,
         route_results: code.route_results,
         send_keys: code.send_keys,
+        skipped_lists: code.skipped_lists,
         dials: code.dials,
         surface_colors: false,
         restoration_state: std::env::var_os("CARGO_CFG_EXACT_RESTORATION_STATE").is_some(),
@@ -167,6 +177,8 @@ fn readers(plan: &str) -> Selection {
         let route_results =
             general && std::env::var_os("CARGO_CFG_EXACT_NO_ROUTE_RESULTS").is_none();
         let send_keys = general && std::env::var_os("CARGO_CFG_EXACT_NO_SEND_KEYS").is_none();
+        let skipped_lists =
+            general && std::env::var_os("CARGO_CFG_EXACT_NO_SKIPPED_LISTS").is_none();
         let code = Archive {
             paged: true,
             defaults,
@@ -183,6 +195,7 @@ fn readers(plan: &str) -> Selection {
             route_results,
             shared_answers,
             send_keys,
+            skipped_lists,
             shared_derives: true,
             run_room: true,
             font_leading: true,

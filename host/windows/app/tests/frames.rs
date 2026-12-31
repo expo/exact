@@ -2,7 +2,7 @@
 #![cfg(feature = "web")]
 mod support;
 use exact_linux::{
-    host::pages::{Ask, At, Told},
+    host::pages::{Ask, At, Forms, Told},
     Rect,
 };
 use exact_plan::EventKind::*;
@@ -471,6 +471,67 @@ fn pressed(destination: &str) -> Told {
         error: "",
         message: String::new(),
     }
+}
+
+#[test]
+fn only_an_opted_in_document_reports_automatic_navigation() {
+    let source = r#"component App
+  state count = 0
+  state last = ""
+  action went(e: FrameNavigation)
+    preventDefault()
+    count = count + 1
+    last = `${e.navigationType} ${e.destination}`
+  action again
+    reload("mail")
+  view
+    column
+      text `Heard ${count} ${last}`
+      button "Again" press=again testId="again"
+      iframe id="mail" "data:text/html,<script>onload=()=>setTimeout(()=>location='https://pages.test/script')</script><form action='https://pages.test/send'><button name='q' value='secret'>Send</button></form><a href='https://pages.test/link'>Go</a>" sandbox="allow-scripts" navigate=went -exact-navigation="all" height=140 testId="script"
+      iframe "data:text/html,<meta http-equiv='refresh' content='0;url=https://pages.test/refresh'>" sandbox="" navigate=went -exact-navigation="all" height=50 testId="refresh"
+      iframe "data:text/html,Mail" sandbox="allow-scripts" navigate=went height=50 testId="plain"
+"#;
+    let mut app = support::open(source);
+    let script = shown(&mut app, "script");
+    let refresh = shown(&mut app, "refresh");
+    let plain = shown(&mut app, "plain");
+    assert!(script.asks && refresh.asks && !plain.asks);
+    assert!(html(&script).contains("HTMLFormElement.prototype.submit"));
+    assert!(!html(&plain).contains("HTMLFormElement.prototype.submit"));
+    let forms = Forms::new();
+    assert_eq!(
+        forms.navigation("https://pages.test/quiet".into(), false, plain.asks),
+        None
+    );
+    for (index, (frame, kind, path)) in [
+        (&script, "automatic", "script"),
+        (&refresh, "automatic", "refresh"),
+        (&script, "form", "send"),
+        (&script, "push", "link"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let url = format!("https://pages.test/{path}");
+        let to = if kind == "form" {
+            format!("form\n{url}")
+        } else {
+            forms
+                .navigation(url.clone(), kind == "push", frame.asks)
+                .unwrap()
+        };
+        let told = pressed(&to);
+        assert_eq!(told.pressed(), kind != "automatic");
+        let message = app.targets().told(frame.document, None, told).unwrap();
+        app.deliver(message, |frame, _| Ok(frame)).unwrap();
+        assert!(says(&mut app, &format!("Heard {} {kind} {url}", index + 1)));
+    }
+    assert_eq!(shown(&mut app, "script").document, script.document);
+    click(&mut app, "again");
+    assert!(app.asks().is_empty());
+    let next = shown(&mut app, "script");
+    assert!(next.document != script.document && next.asks);
 }
 
 #[test]
