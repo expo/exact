@@ -1,5 +1,6 @@
 import AppKit
 
+let macosUsesOrigin = true
 let macCoreOffMain = false
 
 final class WheelWindow {
@@ -83,6 +84,7 @@ final class Snapshot {
   let flags = 0
   let revision: UInt64 = 1
   var header: Snapshot { self }
+  var entries: [(node: UInt32, visit: UInt64)] = [(1, 9)]
   var nodeReads = 0
   func node(_ id: UInt32) -> Snapshot? {
     nodeReads += 1
@@ -102,6 +104,14 @@ final class Snapshot {
   var views: [UInt32: NSView] { [1: box, 2: label] }
   var session: SessionView? { self }
   var retired = false
+  var routeRoots: SessionView { self }
+  var backRoute: UInt32?
+  var backAllowed = true
+  var backs = 0
+  func performNavigationBack() -> Bool {
+    backs += 1
+    return true
+  }
   var wheel: [String] = []
   var runs: [UInt64] = []
   var history: [String] = []
@@ -192,6 +202,23 @@ final class Snapshot {
   precondition(!second.route(stale, event, window))
   stale.snapshot!.generation += 1
   precondition(a.history.isEmpty && b.history.isEmpty)
+  let library = SessionView()
+  library.snapshot!.target = ExactScenePointerTarget(wheel: 0, history: 0)
+  let gesture = MacWheelInput()
+  event.phase = .began
+  event.scrollingDeltaX = 12
+  precondition(!gesture.route(library, event, window))
+  library.backRoute = 1
+  precondition(gesture.route(library, event, window))
+  event.track(0.6, .cancelled)
+  precondition(gesture.route(library, event, window))
+  library.snapshot!.entries[0].visit += 1
+  event.track(1, .ended)
+  event.track(1, [])
+  precondition(gesture.route(library, event, window))
+  event.track(0.8, .ended)
+  event.track(1, [])
+  precondition(event.track(1, []))
   let input = MacWheelInput()
   let ticks = SessionView()
   event.scrollingDeltaX = 0
@@ -231,6 +258,7 @@ final class Snapshot {
           "0.0,changed,back", "0.0,cancelled,back", "0.1,began,forward", "0.0,cancelled,forward",
         ])
     precondition(b.history.count == 2 && b.history.last!.hasSuffix("0.5,ended,forward"))
+    precondition(library.backs == 1)
     precondition(stale.wheel.isEmpty)
     precondition(plain.wheel.count == 1)
     precondition(plain.wheel[0].hasSuffix(",4.5,0,5,none,0"))

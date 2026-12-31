@@ -1254,6 +1254,7 @@ pub(crate) fn select_with_modules(
         || has_prop(PropId::ViewportFit)
         || s.reads_window_geometry(plan);
     s.reorder = s.virtual_lists && selection::appkit::single_list_reorder(plan);
+    s.history_swipe |= s.router && matches!(session, Session::Origin);
     s.pointer = s.reorder
         || s.archive_plan.pinch
         || s.swipes

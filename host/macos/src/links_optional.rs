@@ -55,6 +55,7 @@ extension SceneTextView {
     swift_sources!(swift; selected.history_swipe => [include_str!("../swift/HistorySwipe.swift")]
         else r#"struct MacHistoryInput {
   @inline(__always) func cancel() {}
+  @inline(__always) func beginBack(_ event: NSEvent, _ host: SessionView) -> Bool { false }
   @inline(__always) func begin(_ event: NSEvent, _ send: @escaping (String) -> Void) -> Bool { false }
 }
 "#);

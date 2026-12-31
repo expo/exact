@@ -577,7 +577,18 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
 @inline(__always) func reconcileMacServices(_ view: SessionView, _ session: UnsafeMutableRawPointer) {}
 @inline(__always) func reviewMacServicesQuit(_ view: SessionView?) -> NSApplication.TerminateReply { .terminateNow }
 "#);
+    swift_sources!(swift; selected.router => ["func postAppBack(_ session: UnsafeMutableRawPointer) -> Bool { exact_session_back(session) && exact_session_run(session) }\n"]
+        else "@inline(__always) func postAppBack(_ session: UnsafeMutableRawPointer) -> Bool { false }\n");
+
     if selected.origin {
+        if selected.router && selected.account.is_none() {
+            swift.push_str(include_str!("../swift/CollectionBack.swift"));
+        }
+        if selected.router {
+            let prefix = selected.view_prefix();
+            writeln!(header, "bool {prefix}back(void *);").unwrap();
+            writeln!(swift, "let exact_session_back = {prefix}back").unwrap();
+        }
         return appkit::origin(
             header,
             swift,
@@ -751,9 +762,6 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
   postShownInput(session, target, snapshot) {{ {prefix}submit(session, &$0, $1, &$2) }}
 }}
 "#)] else "@inline(__always) func postAppFieldSubmit(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot) -> Bool { false }\n");
-    swift_sources!(swift; selected.router => ["func postAppBack(_ session: UnsafeMutableRawPointer) -> Bool { exact_session_back(session) && exact_session_run(session) }\n"]
-        else "@inline(__always) func postAppBack(_ session: UnsafeMutableRawPointer) -> Bool { false }\n");
-
     // The inputs piece keeps the site for a plan update that adds a handler.
     let submit = selected.field_submit || (field && selected.archive_plan.piece == "inputs");
     let installers = [field, submit, selected.field_keys, selected.hover, false]
