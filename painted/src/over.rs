@@ -1,5 +1,5 @@
 //! What the page paints over the views that show their nodes themselves.
-use super::{Drawing, Figure, Read, APART, POSED, SYMBOL, VIEWS};
+use super::{Clipper, Drawing, Figure, Read, APART, POSED, SYMBOL, VIEWS};
 use std::collections::{BTreeSet, HashMap};
 
 impl Drawing {
@@ -28,7 +28,8 @@ impl Drawing {
 impl Read {
     /// Gives a node that a view of its own shows, or a symbol, a place in the list with [`APART`] too,
     /// if something is painted over it. That comes after the place, and all else in the same scroller
-    /// before. So what is over many such views is together, in one layer over all of them.
+    /// before. So what is over many such views is together, in one layer over all of them. A view that
+    /// is over what is in such a layer can have a place too, as [`Ends`] says.
     pub fn raise(&mut self) {
         if !self.display.iter().any(Drawing::is_view) {
             return;
@@ -59,6 +60,13 @@ impl Read {
             }
             first += list.len();
         }
+        if self
+            .clippers
+            .iter()
+            .any(|clipper| clipper.content.is_none())
+        {
+            order = Ends::of(self).add(order);
+        }
         if order.len() == self.display.len() {
             return;
         }
@@ -76,6 +84,142 @@ impl Read {
     }
 }
 
+/// Where a layer over a scroller or a view ends because of the boxes that cut off what is in them. A host
+/// puts the layer over the outermost such box around that view, and so over what else is in the box. But it
+/// stays in a box that holds the next place in the list. So where the drawings leave such a box, a view in it
+/// that is over some of them has a place.
+struct Ends<'a> {
+    list: &'a [Drawing],
+    clippers: HashMap<u32, &'a Clipper>,
+    /// The scroller that the layer is in, and the boxes there that cut the view under it, the nearest first.
+    scroller: Option<u32>,
+    cuts: Vec<u32>,
+    /// What is painted in the layer.
+    painted: Vec<(f32, f32, f32, f32)>,
+    /// How many of `cuts` the last drawing is outside of, and the most of those before it.
+    outside: usize,
+    most: usize,
+    /// The last view in the same box, if one there is over what is painted.
+    view: Option<usize>,
+}
+
+impl<'a> Ends<'a> {
+    fn of(read: &'a Read) -> Self {
+        let clippers = read.clippers.iter();
+        Self {
+            list: &read.display,
+            clippers: clippers.map(|clipper| (clipper.node, clipper)).collect(),
+            scroller: None,
+            cuts: vec![],
+            painted: vec![],
+            outside: 0,
+            most: 0,
+            view: None,
+        }
+    }
+
+    /// The scroller that a box is or is in.
+    fn scroller(&self, mut node: Option<u32>) -> Option<u32> {
+        while let Some(clipper) = node.map(|node| self.clippers[&node]) {
+            if clipper.content.is_some() {
+                break;
+            }
+            node = clipper.within;
+        }
+        node
+    }
+
+    /// The boxes in a scroller that cut a drawing, or the scroller there that holds it. None if it is not
+    /// in that scroller.
+    fn cuts(&self, mut node: Option<u32>, scroller: Option<u32>) -> Option<Vec<u32>> {
+        let mut cuts = vec![];
+        while node != scroller {
+            let clipper = self.clippers[&node?];
+            match clipper.content {
+                Some(_) => cuts.clear(),
+                None => cuts.push(clipper.node),
+            }
+            node = clipper.within;
+        }
+        Some(cuts)
+    }
+
+    /// How many of the boxes around the view under the layer do not hold what these ones cut.
+    fn outside(&self, cuts: Option<&[u32]>) -> usize {
+        let holds = |cut: &u32| cuts.is_some_and(|cuts| cuts.contains(cut));
+        let nearest = self.cuts.iter().position(holds);
+        nearest.unwrap_or(self.cuts.len())
+    }
+
+    /// Ends the layer before what is outside of so many of the boxes, if a view needs that.
+    fn end(&mut self, outside: usize) -> Option<usize> {
+        // What is already in the layer has to stay in the box too.
+        let stays = self.outside < self.cuts.len() && self.outside == self.most;
+        let view = self.view.filter(|_| stays && outside != self.outside);
+        if let Some(view) = view {
+            let cuts = self.cuts(self.list[view].within, self.scroller);
+            self.start(self.scroller, cuts.unwrap_or_default());
+        }
+        view
+    }
+
+    fn start(&mut self, scroller: Option<u32>, cuts: Vec<u32>) {
+        (self.scroller, self.cuts) = (scroller, cuts);
+        self.painted.clear();
+        (self.outside, self.most, self.view) = (0, 0, None);
+    }
+
+    /// The same order with these places. Each has the number of a drawing, and whether it is a place.
+    fn add(mut self, order: Vec<(usize, bool)>) -> Vec<(usize, bool)> {
+        let mut out = Vec::with_capacity(order.len());
+        let mut before: Option<&Drawing> = None;
+        for (nth, is_place) in order {
+            let drawing = &self.list[nth];
+            let scroller = self.scroller(drawing.within);
+            if scroller != self.scroller {
+                let outside = self.outside(self.cuts(drawing.within, self.scroller).as_deref());
+                out.extend(self.end(outside).map(|view| (view, true)));
+                // What is before is a scroller in this one, or what this one is over.
+                let under = before.and_then(|before| self.cuts(before.within, scroller));
+                self.start(scroller, under.unwrap_or_default());
+            }
+            before = Some(drawing);
+            let is_apart = is_place || matches!(drawing.unread, Some(APART | POSED));
+            if self.cuts.is_empty() && !is_apart {
+                out.push((nth, is_place));
+                continue;
+            }
+            let cuts = self.cuts(drawing.within, scroller).unwrap_or_default();
+            let outside = self.outside(Some(&cuts));
+            if outside != self.outside || is_apart {
+                out.extend(self.end(outside).map(|view| (view, true)));
+                let outside = self.outside(Some(&cuts));
+                self.view = self.view.filter(|_| outside == self.outside);
+                (self.outside, self.most) = (outside, self.most.max(outside));
+            }
+            out.push((nth, is_place));
+            if is_apart {
+                self.start(scroller, cuts);
+                continue;
+            }
+            if drawing.is_painted() {
+                self.painted.push(drawing.rectangle);
+            }
+            let covers = |under: &_| meets(*under, drawing.rectangle);
+            if drawing.is_view() && (self.view.is_some() || self.painted.iter().any(covers)) {
+                self.view = Some(nth);
+            }
+        }
+        out.extend(self.end(usize::MAX).map(|view| (view, true)));
+        out
+    }
+}
+
+fn meets(one: (f32, f32, f32, f32), other: (f32, f32, f32, f32)) -> bool {
+    let ((x, y, width, height), (left, top, w, h)) = (one, other);
+    x < left + w && left < x + width && y < top + h && top < y + height
+}
+
 /// The views in the list that something is painted over, and for each drawing how many of those are
 /// under it and over each other.
 fn levels(list: &[Drawing]) -> (Vec<usize>, BTreeSet<usize>) {
@@ -83,7 +227,7 @@ fn levels(list: &[Drawing]) -> (Vec<usize>, BTreeSet<usize>) {
     // The views and what is over one, by their upper edges, and the height of the tallest.
     let (mut below, mut tallest) = (BTreeSet::new(), 0);
     for (nth, drawing) in list.iter().enumerate() {
-        let (x, y, width, height) = drawing.rectangle;
+        let (_, y, _, height) = drawing.rectangle;
         let (is_view, paints) = (drawing.is_view(), drawing.is_painted());
         let mut level = 0;
         if is_view || paints {
@@ -91,8 +235,7 @@ fn levels(list: &[Drawing]) -> (Vec<usize>, BTreeSet<usize>) {
             let to = (y + height).ceil() as i32;
             for &(_, other) in below.range((from, 0)..(to, 0)) {
                 let under: &Drawing = &list[other];
-                let (left, top, w, h) = under.rectangle;
-                if x >= left + w || left >= x + width || y >= top + h || top >= y + height {
+                if !meets(under.rectangle, drawing.rectangle) {
                     continue;
                 }
                 let covers = paints && under.is_view();
@@ -224,5 +367,44 @@ mod tests {
         // The box 11 only clips, and what is over the scroller is over the symbol too.
         let clippers = vec![clipper(10, Some((100., 200.))), clipper(11, None)];
         assert_eq!(raised(list, clippers), [1, 3, -1, 2, 4, 5]);
+    }
+
+    #[test]
+    fn what_is_over_a_scroller_ends_with_the_views_in_the_box_that_cuts_that() {
+        let clipper = |node, within, content| Clipper {
+            node,
+            within,
+            clip: (0., 0., 100., 100.),
+            content,
+        };
+        let list = |cut: Option<u32>, y| {
+            let inside = |change: fn(&mut Drawing), within| {
+                move |drawing: &mut Drawing| {
+                    change(drawing);
+                    drawing.within = within;
+                }
+            };
+            vec![
+                at(1, 0., inside(painted, Some(10))),
+                at(2, 0., inside(painted, cut)),
+                at(3, y, inside(video, cut)),
+                at(4, 20., inside(video, cut)),
+                at(5, 40., inside(painted, cut)),
+                at(6, 60., painted),
+            ]
+        };
+        let scroller = |within| clipper(10, within, Some((100., 200.)));
+        let cut = vec![clipper(11, None, None), scroller(Some(11))];
+        // What is outside of the box is in the next layer, over the views.
+        assert_eq!(
+            raised(list(Some(11), 5.), cut.clone()),
+            [1, 2, 3, 4, 5, -4, 6]
+        );
+        // Nothing in the layer is under a view.
+        assert_eq!(raised(list(Some(11), 12.), cut.clone()), [1, 2, 3, 4, 5, 6]);
+        // The views are not in the box, or it does not cut the scroller.
+        assert_eq!(raised(list(None, 5.), cut), [1, 2, 3, 4, 5, 6]);
+        let beside = vec![clipper(11, None, None), scroller(None)];
+        assert_eq!(raised(list(Some(11), 5.), beside), [1, 2, 3, 4, 5, 6]);
     }
 }

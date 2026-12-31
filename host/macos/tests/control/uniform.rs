@@ -172,6 +172,54 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
 
 #[test]
 #[ignore = "drives a hidden development window through its control socket"]
+fn the_uniform_renderer_shows_what_is_over_a_list_in_a_card() {
+    let page = r##"component Page:
+  view:
+    column width="100%" height="100%" background-color="#ffffff":
+      column position="absolute" top=10 left=10 width=100 height=100 border-radius=20 overflow="hidden":
+        scroll width=100 height=100:
+          box height=300 flex-shrink=0 background-color="#ff0000"
+        box position="absolute" top=50 left=0 width=100 height=50 background-color="#0000ff":
+          image "symbol:sf/square.fill" width=40 height=40 alt="" color="#00ff00"
+      box position="absolute" top=90 left=90 width=40 height=20 background-color="#000000"
+"##;
+    let app = tempfile::tempdir().unwrap();
+    let id = json!({"id": "com.example.cards", "name": "Cards"});
+    let manifest = json!({"name": "Cards", "app": id, "renderer": "uniform"});
+    std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    std::fs::write(app.path().join("app.contract"), page).unwrap();
+    let cache = workspace_root().join("target/macos-drawn-cards");
+    let host = exact_macos::build::build_or_stamp_dev_host(app.path(), &cache).unwrap();
+    let window = Control::start(&host.executable, &[]);
+    window.send(r#"{"op":"resize","width":320,"height":240}"#);
+    let png = app.path().join("page.png");
+    let request = json!({"op": "snapshot", "path": png}).to_string();
+    // The list, the bar over it, the symbol in that, a corner that the card cuts, and a box over all of them that
+    // the card does not cut.
+    let (red, green, blue) = ([0, 0, 255], [0, 255, 0], [255, 0, 0]);
+    let wanted = [
+        ((60, 30), red),
+        ((80, 80), blue),
+        ((30, 80), green),
+        ((12, 108), [255; 3]),
+        ((120, 100), [0; 3]),
+    ];
+    let shown = || {
+        assert_eq!(window.send(&request)["ok"], true);
+        let picture = Picture::read(&png);
+        let scale = picture.width / 320;
+        let full = |channel: u8| if channel > 127 { 255 } else { 0 };
+        wanted.map(|((x, y), _)| ((x, y), picture.pixel(x * scale, y * scale).map(full)))
+    };
+    let asked = Instant::now();
+    while shown() != wanted && asked.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(shown(), wanted);
+}
+
+#[test]
+#[ignore = "drives a hidden development window through its control socket"]
 fn a_spinner_in_a_drawn_button_can_be_seen_on_it() {
     let page = r#"component Page:
   view:
