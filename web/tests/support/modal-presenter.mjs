@@ -37,6 +37,7 @@ component FeedScreen(entry: Entry):
       scroll document id="feed-scroll" width="100%" height="100dvh" testId="feed-scroll":
         column width="100%":
           button "Open Viewer" press=open("/viewer")
+          button "Open Second" press=open("/second")
           button "Open Full" press=open("/full")
           for i in range(60) key=i:
             row height=40 testId=\`row-\${i}\`:
@@ -65,9 +66,11 @@ component SecondScreen(entry: Entry):
   inject:
     close: action
   view:
-    column navigationPresentation="modal" position="fixed" inset=0 width="100%" height="100dvh" testId="second-pane":
+    column navigationPresentation="modal" testId="second-pane":
       button "Close Second" press=close
-      text "Second"
+      for i in range(50) key=i:
+        row height=40 min-height=40:
+          text \`Second \${i}\`
 
 component FullScreen(entry: Entry):
   inject:
@@ -133,11 +136,12 @@ component FullScreen(entry: Entry):
     expect(stacked.viewerPresenter).toBe(true);
     expect(stacked.viewerVis).toBe('visible');
 
-    // Closing stacked modals returns to the feed at scrollY=500.
+    // The feed shows again under the first modal, where it was.
     await press('Close Second');
     await page.waitForFunction(() => !document.querySelector('[data-testid=second-pane]'));
     await frames();
-    expect((await state()).feedPresenter).toBe(true);
+    const unstacked = await state();
+    expect([unstacked.feedPresenter, unstacked.scrollY]).toEqual([true, 500]);
     await press('Close Viewer');
     await page.waitForFunction(() => location.pathname === '/feed');
     await frames();
@@ -145,6 +149,26 @@ component FullScreen(entry: Entry):
     expect(afterModal.scrollY).toBe(500);
     expect(afterModal.feedInert).toBe(false);
     expect(afterModal.feedPresenter).toBe(false);
+
+    // A modal without a place of its own fills the window and scrolls what does not fit.
+    await press('Open Second');
+    await page.waitForSelector('[data-testid=second-pane]');
+    await frames();
+    expect(await page.evaluate(() => {
+      const pane = document.querySelector('[data-testid=second-pane]');
+      const {top, width, height} = pane.getBoundingClientRect();
+      pane.scrollTo(0, pane.scrollHeight);
+      const last = pane.lastElementChild.getBoundingClientRect();
+      return [scrollY, top, width === document.documentElement.clientWidth, height === innerHeight, Math.round(last.bottom) === innerHeight];
+    })).toEqual([500, 0, true, true, true]);
+    // At the end of the modal, a wheel does not go on to the page behind it.
+    await page.mouse.move(300, 300);
+    await page.mouse.wheel(0, 300);
+    await frames();
+    expect((await state()).scrollY).toBe(500);
+    await press('Close Second');
+    await page.waitForFunction(() => location.pathname === '/feed');
+    await frames();
 
     // A fullscreen replacement hides its presenter and resets document scroll.
     await press('Open Full');

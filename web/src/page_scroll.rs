@@ -22,18 +22,20 @@ macro_rules! page {
     };
 }
 const PAGE: &str = page!();
-const PRESENTER_PAGE: &str = "[data-exact-scroll-document]:not([data-route-pane=\"\"][inert]:not([data-route-presenter]) *,[data-route-modal] *)";
 const UNCOVERED: &str = ":not([data-route-pane=\"\"][inert] *,[data-route-modal] *)";
-const PRESENTER_UNCOVERED: &str =
-    ":not([data-route-pane=\"\"][inert]:not([data-route-presenter]) *,[data-route-modal] *)";
 
 /// Whether a document scroller can stay in flow as the immediate presenter of a modal route.
 pub(crate) fn modal_presenter(plan: &Plan) -> bool {
     selected(plan) && crate::output::has_overlay(plan) && !plan.facts.split_navigation
 }
 
-fn page_selector(plan: &Plan) -> &'static str {
-    choose(modal_presenter(plan), PRESENTER_PAGE, PAGE)
+/// Selectors of the page that also find it in the presenter of a modal visit.
+pub(crate) fn presented(plan: &Plan, source: String) -> String {
+    if modal_presenter(plan) {
+        source.replace("[inert] *", "[inert]:not([data-route-presenter]) *")
+    } else {
+        source
+    }
 }
 
 /// Marks each covered route pane whose immediate next sibling is an active non-fullscreen modal.
@@ -73,18 +75,31 @@ const DIALOG_FIXED: &str = concat!(
     page!(),
     ") dialog:modal{position:fixed!important}",
 );
-// A modal visit over a document-scrolling presenter locks the window and pins itself to the
-// viewport so an authored `position="absolute" inset=0` modal does not stretch to the page's height.
-const MODAL_CSS: &str = concat!(
-    "html:has(",
-    page!(),
-    "):has([data-route-modal]:not([inert],[navigationpresentation=fullscreen])){overflow:hidden}",
-);
-const MODAL_FIXED: &str = concat!(
-    "html:has(",
-    page!(),
-    ") [data-route-modal]:not([inert],[navigationpresentation=fullscreen]){position:fixed!important}",
-);
+// The window belongs to the presenter while a modal visit is open. The modal is as high as the window
+// at most, wherever its app puts it, and scrolls what does not fit.
+const MODAL_LOCK: &str =
+    "html:has([data-route-modal]:not([inert],[navigationpresentation=fullscreen])){overflow:hidden}";
+const MODAL_CSS: &str = "[data-route-modal]:not([navigationpresentation=fullscreen]){position:fixed!important}\
+     @layer{[data-route-modal]:not([navigationpresentation=fullscreen]){max-height:100dvh;overflow:auto}}";
+
+/// Modal visits without a vertical place would open under the whole presenter, so they fill the window.
+fn unplaced_modals(plan: &Plan) -> String {
+    let sites: Vec<_> = plan
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(site, node)| {
+            crate::routes::split::owns_modal_presentation(plan, *site)
+                && first_style(plan, node, StyleId::Top).is_none()
+                && first_style(plan, node, StyleId::Bottom).is_none()
+        })
+        .map(|(id, _)| format!(r#"[data-k=n{id}],[data-k^="n{id}["],[data-k^="n{id}:"]"#))
+        .collect();
+    optional(!sites.is_empty(), || {
+        let modal = "[data-route-modal]:not([navigationpresentation=fullscreen])";
+        format!("@layer{{{modal}:is({}){{inset:0}}}}", sites.join(","))
+    })
+}
 
 /// Links to a part, focus and Page Down keep clear of the bar. The scroll margin puts the bar's own
 /// controls inside that area too, or focus on one of them would move the page.
@@ -174,7 +189,7 @@ pub(crate) fn css(plan: &Plan) -> String {
     let fixed = format!(
         "{}{}",
         pick(dialogs, DIALOG_FIXED),
-        pick(presenter, MODAL_FIXED)
+        optional(presenter, || MODAL_CSS.to_owned() + &unplaced_modals(plan))
     );
     let block = pick(blocks(plan), BLOCK_CSS);
     let css = if embedded(plan) {
@@ -190,14 +205,10 @@ pub(crate) fn css(plan: &Plan) -> String {
         format!(
             "{CSS}{block}{header}{}{}{fixed}",
             pick(dialogs, DIALOG_CSS),
-            pick(presenter, MODAL_CSS)
+            pick(presenter, MODAL_LOCK)
         )
     };
-    if modal_presenter(plan) {
-        css.replace(PAGE, PRESENTER_PAGE)
-    } else {
-        css
-    }
+    presented(plan, css)
 }
 
 /// Whether a box that holds a page can be a block box.
@@ -226,7 +237,8 @@ fn shows(plan: &Plan, at: usize, word: &str) -> bool {
 
 /// The part of a script that a plan with a page needs.
 pub(crate) fn select(plan: &Plan, choice: &str, source: &str) -> String {
-    select_template(source, choice, selected(plan)).replace("$page", page_selector(plan))
+    let source = select_template(source, choice, selected(plan));
+    presented(plan, source.replace("$page", PAGE))
 }
 
 fn headed(plan: &Plan) -> bool {
@@ -250,8 +262,7 @@ pub(crate) fn publish(plan: &Plan, page: &mut Page) {
     {
         return;
     }
-    let script = HEADER_SCRIPT
-        .replace("$page", page_selector(plan))
+    let script = presented(plan, HEADER_SCRIPT.replace("$page", PAGE))
         .replace("/*added*/", pick(live, ADDED))
         // The session adopts the page's boxes by their places, so it may not find a script there.
         + pick(live && !page.adopts, "document.currentScript.remove();");
@@ -263,11 +274,11 @@ pub(crate) fn embed_scripts(plan: &Plan) -> [String; 2] {
     let bar = HEADER_SCRIPT
         .replace("document.documentElement", "r")
         .replace("document.querySelectorAll", "r.querySelectorAll")
-        .replace("$page", page_selector(plan))
+        .replace("$page", PAGE)
         .replace("/*added*/", &ADDED.replace(SCRIPT_ROOT, "r"));
     [
         pick(selected(plan), EMBED_PORT).into(),
-        optional(headed(plan), || bar),
+        optional(headed(plan), || presented(plan, bar)),
     ]
 }
 
@@ -295,20 +306,6 @@ pub(crate) fn events(
     list: bool,
     after_scroll: bool,
 ) -> Option<(String, String)> {
-    events_with_presenter(
-        plan,
-        list,
-        after_scroll,
-        crate::output::has_overlay_bindings(plan),
-    )
-}
-
-pub(crate) fn events_with_presenter(
-    plan: &exact_plan::Plan,
-    list: bool,
-    after_scroll: bool,
-    presenter: bool,
-) -> Option<(String, String)> {
     let page = sites(plan).any(|(_, node)| hears(plan, &node));
     let taken = [
         (page, "n.hasAttribute('data-exact-scroll-document')"),
@@ -324,13 +321,7 @@ pub(crate) fn events_with_presenter(
     (!taken.is_empty()).then(|| {
         let source = select_template(include_str!("page-events.js"), "after-scroll", after_scroll);
         // What a visit covers does not follow the window, whether it is a page or a list.
-        let selector = match (list, presenter) {
-            (true, true) => PRESENTER_UNCOVERED,
-            (true, false) => UNCOVERED,
-            (false, true) => PRESENTER_PAGE,
-            (false, false) => PAGE,
-        };
-        let source = source.replace("$page", selector);
+        let source = source.replace("$page", choose(list, UNCOVERED, PAGE));
         (source, taken.join("||"))
     })
 }
