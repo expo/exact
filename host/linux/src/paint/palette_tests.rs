@@ -74,3 +74,109 @@ fn high_contrast_replaces_the_platforms_colours_as_it_does_the_apps() {
     let ground = |name| each(node(name)).shade(Own, [0x102030ff; 2], |c| c.window);
     assert_eq!(["page", "ground"].map(ground), [0x000001ff, 0x000005ff]);
 }
+
+#[test]
+fn controls_and_links_follow_the_desktop_accent() {
+    use super::*;
+    use exact_scene::ColourRole::LinkText;
+    for (accent, mark) in [(0x0055ccff, 0xffffffff), (0xffcc00ff, 0x000000ff)] {
+        let palette = Palette {
+            default_accent: Some([accent; 2]),
+            ..Default::default()
+        };
+        assert_eq!(palette.tone(Tone::Accent, [0; 2]), accent);
+        assert_eq!(palette.tone(Tone::Mark, [0; 2]), mark);
+        assert_eq!(palette.role(LinkText), Some(accent));
+    }
+}
+
+#[cfg(feature = "toggles")]
+#[test]
+fn checked_controls_and_progress_paint_each_accent() {
+    use super::*;
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column align-items="start":
+      input type="checkbox" checked=true aria-label="Done" width=20 height=20
+      input type="checkbox" switch checked=true aria-label="Sound" width=40 height=20
+      progress value=0.5 aria-label="Load" width=100 height=20
+      input type="radio" name="size" checked=true aria-label="Small" width=20 height=20
+      input type="range" value=50 aria-label="Level" width=100 height=20
+"#,
+    )
+    .unwrap();
+    let host: Host = Host::boot(plan, "/", (), (), (100, 100)).unwrap();
+    let view = host.view();
+    for accent in [0x0055ccff, 0xffcc00ff] {
+        let palette = Palette {
+            default_accent: Some([accent; 2]),
+            ..Default::default()
+        };
+        let frame = paint_static::<false>(
+            &view,
+            Default::default(),
+            &Navigation::read(view.snapshot, view.companion, palette),
+            palette,
+            Vec::new(),
+            None,
+            None,
+        )
+        .frame;
+        for y in [10, 30, 50, 70] {
+            assert_eq!(frame.pixel(2, y), Some(accent.rotate_right(8)), "row {y}");
+        }
+        #[cfg(feature = "slider")]
+        assert_eq!(frame.pixel(24, 90), Some(accent.rotate_right(8)));
+    }
+}
+
+#[test]
+fn a_design_accent_returns_under_auto_and_tints_links() {
+    use super::*;
+    use exact_scene::ColourRole::{AccentColorText, Link, LinkText};
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app.contract");
+    std::fs::write(
+        dir.path().join("app.forma"),
+        "forma t\n\ntheme\n  AccentColor = #0055cc\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &app,
+        r##"component App:
+  view:
+    column:
+      link "Help" href="https://example.org" testId="link"
+      column accent-color="#ffcc00" testId="outer":
+        column accent-color="auto" testId="inner":
+          box width=20 height=10 testId="ink" background-color="AccentColorText"
+"##,
+    )
+    .unwrap();
+    let mut host: Host = Host::boot(
+        contract::compile_path(&app).unwrap(),
+        "/",
+        (),
+        (),
+        (200, 100),
+    )
+    .unwrap();
+    host.set_dark(true);
+    #[cfg(feature = "contrast")]
+    host.set_desktop(Desktop::Accent(Some(0x9141acff)));
+    let at = |name| host.palette_at(host.find(name).unwrap());
+    assert_eq!(at("outer").tone(Tone::Accent, [0; 2]), 0xffcc00ff);
+    let ink = at("ink")
+        .box_paint(host.view().snapshot, host.find("ink").unwrap())
+        .unwrap();
+    assert_eq!(ink.background_light, 0xffffffff);
+    for name in ["link", "inner"] {
+        let p = at(name);
+        assert_eq!(p.tone(Tone::Accent, [0; 2]), 0x0055ccff);
+        assert_eq!(p.role(AccentColorText), Some(0xffffffff));
+        for role in [Link, LinkText] {
+            assert_eq!(p.role(role), Some(0x0055ccff));
+        }
+    }
+}

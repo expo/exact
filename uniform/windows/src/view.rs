@@ -1,11 +1,14 @@
 //! What a window shows, from one frame of the host to the next.
 use crate::{
     Encoded, Sheet,
+    blur::{Blur, Under},
     host::{Host, Level},
     tree::wait_for_refresh,
 };
 use exact_gpu_device::Size;
-use exact_uniform::{Kept, Live, Look, Page, Pose, QuickMap, QuickSet, RasterKey, State, Workers};
+use exact_uniform::{
+    Kept, Live, Look, Page, Pose, Quad, QuickMap, QuickSet, RasterKey, Shape, State, Workers,
+};
 use windows::Win32::Foundation::HWND;
 
 /// After how many bytes of pictures a refresh leaves the others for the next.
@@ -21,6 +24,8 @@ pub struct Part<P> {
     pub corner: [i32; 2],
     /// The colour behind it. Without one it shows what is behind it.
     pub ground: Option<[u8; 3]>,
+    /// The box of the window that it shows in, if that is not all of it, given by its edges.
+    pub within: Option<[i32; 4]>,
 }
 
 /// A box that a transform turns, scales or moves. It has a page of its own, which the page around it shows.
@@ -44,6 +49,8 @@ pub struct Patch {
 /// Pages, what the host draws over them, and the pages over that. The patches of one stay until others replace
 /// them, or the window has another size.
 pub struct Storey<P> {
+    /// How it blurs all that is under it, if it does.
+    pub blur: Option<Blur>,
     pub parts: Vec<Part<P>>,
     pub over: Vec<Patch>,
     pub raised: Vec<Part<P>>,
@@ -71,6 +78,10 @@ pub(crate) struct Stage {
     pub level: Level,
     pub corner: [i32; 2],
     pub ground: Option<[u8; 3]>,
+    pub within: Option<[i32; 4]>,
+    /// How it blurs what is under it, which is then all that it shows, and what that was.
+    pub blur: Option<Blur>,
+    pub under: Option<Under>,
     /// The pictures that it waits for.
     pub asked: QuickSet<RasterKey>,
     /// The page of a part.
@@ -78,7 +89,7 @@ pub(crate) struct Stage {
     /// The page as it is shown, if it has turned boxes, and whether its renderer does not have it yet.
     pub page: Option<Page>,
     pub is_new: bool,
-    /// Counts what the renderer of a turned box shows otherwise.
+    /// Counts what its renderer shows otherwise.
     pub version: u64,
     /// As the fields of a [`Turned`]. The page of a level is at the scene's own places.
     pub by: [f32; 2],
@@ -93,6 +104,9 @@ impl Stage {
             level,
             corner: [0; 2],
             ground: None,
+            within: None,
+            blur: None,
+            under: None,
             asked: QuickSet::default(),
             live: Live::default(),
             page: None,
@@ -123,6 +137,21 @@ impl Stage {
     }
 }
 
+/// A page that shows one box in a colour.
+fn filled(edges: [i32; 4], [red, green, blue]: [u8; 3]) -> Page {
+    let mut page = Page::of_pictures(std::iter::empty());
+    page.push_quad(Quad {
+        outer: Shape {
+            edges: edges.map(|edge| edge as f32),
+            ..Default::default()
+        },
+        hole: Shape::default(),
+        group: 0,
+        colour: [red, green, blue, 255],
+    });
+    page
+}
+
 /// Draws what a window shows. It belongs to the thread that opened it, which need not be the window's.
 pub struct View<P> {
     host: Host,
@@ -137,10 +166,11 @@ pub struct View<P> {
 }
 
 impl<P: Encoded> View<P> {
-    /// `window` is an `HWND`. Each thread that decodes pictures calls `begin` first.
-    pub fn open(window: usize, begin: fn()) -> Result<Self, String> {
+    /// `window` is an `HWND`, which shows what is behind it where no part has a ground if it is `clear`. Each
+    /// thread that decodes pictures calls `begin` first.
+    pub fn open(window: usize, clear: bool, begin: fn()) -> Result<Self, String> {
         Ok(Self {
-            host: Host::new(HWND(window as _))?,
+            host: Host::new(HWND(window as _), clear)?,
             workers: Workers::start(begin),
             size: Size {
                 width: 0,
@@ -158,10 +188,14 @@ impl<P: Encoded> View<P> {
     pub fn update(&mut self, update: Update<P>) -> Result<(), String> {
         let mut levels = vec![];
         for (storey, paper) in update.storeys.iter().zip(0..) {
-            let page = |part: &Part<P>| Level::Page(part.name);
-            levels.extend(storey.parts.iter().map(page));
+            let page = |part: &Part<P>| {
+                let ground = part.within.and(part.ground).map(|_| Level::Ground);
+                ground.into_iter().chain([Level::Page(part.name)])
+            };
+            levels.extend(storey.blur.map(|_| Level::Blurred(paper)));
+            levels.extend(storey.parts.iter().flat_map(page));
             levels.push(Level::Paper(paper));
-            levels.extend(storey.raised.iter().map(page));
+            levels.extend(storey.raised.iter().flat_map(page));
         }
         levels.extend(
             update
@@ -190,22 +224,51 @@ impl<P: Encoded> View<P> {
             }
             None => live.turn(states, played),
         };
+        let moved = scrolled.iter().chain(&self.scrolled);
+        let moved = moved.map(|(node, _)| *node);
+        let moved = moved.filter(|node| scrolled.get(node) != self.scrolled.get(node));
+        let moved: Vec<u32> = moved.collect();
+        // Counts what scrolled in a level.
+        let scrolls = |stage: &mut Stage, host: &mut Host| {
+            let tiles = host.tiles(stage.level);
+            stage.version += u64::from(moved.iter().any(|node| tiles.scrolls(*node)));
+        };
         for (storey, paper) in update.storeys.into_iter().zip(0..) {
+            if storey.blur.is_some() {
+                let mut stage = stage(Level::Blurred(paper));
+                // It covers the window, so what is under it is not drawn.
+                (stage.blur, stage.ground) = (storey.blur, Some([0; 3]));
+                self.stages.push(stage);
+            }
             let under = storey.parts.into_iter().map(Some);
             let raised = storey.raised.into_iter().map(Some);
             for part in under.chain([None]).chain(raised) {
                 let Some(part) = part else {
                     let patches = storey.over.iter();
                     let patches = patches.map(|patch| (patch.edges, &patch.pixels[..]));
-                    self.host.write(paper, update.size, patches)?;
-                    self.stages.push(stage(Level::Paper(paper)));
+                    let mut stage = stage(Level::Paper(paper));
+                    self.host.write(stage.level, update.size, patches)?;
+                    stage.version += u64::from(!storey.over.is_empty());
+                    self.stages.push(stage);
                     continue;
                 };
+                let behind = part.within.zip(part.ground);
+                if let Some((edges, colour)) = behind {
+                    let mut stage = stage(Level::Ground);
+                    let now = (Some(edges), Some(colour));
+                    if (stage.within, stage.ground) != now {
+                        (stage.within, stage.ground) = now;
+                        stage.show(Some(filled(edges, colour)), &mut self.host)?;
+                    }
+                    self.stages.push(stage);
+                }
                 let mut stage = stage(Level::Page(part.name));
-                (stage.corner, stage.ground) = (part.corner, part.ground);
+                (stage.corner, stage.within) = (part.corner, part.within);
+                stage.ground = part.ground.filter(|_| behind.is_none());
                 stage.scale = update.scale;
                 let page = read(&mut stage.live, part.sheet);
                 stage.show(page, &mut self.host)?;
+                scrolls(&mut stage, &mut self.host);
                 self.stages.push(stage);
             }
         }
@@ -218,12 +281,7 @@ impl<P: Encoded> View<P> {
             stage.pose = turned.pose;
             let page = read(&mut stage.live, turned.sheet);
             stage.show(page, &mut self.host)?;
-            let mut moved = scrolled.iter().chain(&self.scrolled);
-            let tiles = self.host.tiles(level);
-            let moves = |node: &u32| scrolled.get(node) != self.scrolled.get(node);
-            if moved.any(|(node, _)| moves(node) && tiles.scrolls(*node)) {
-                stage.version += 1;
-            }
+            scrolls(&mut stage, &mut self.host);
             self.turned.push(stage);
         }
         let [width, height] = update.size;

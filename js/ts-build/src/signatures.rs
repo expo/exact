@@ -77,7 +77,7 @@ pub fn convex_signatures(
         return Ok(None);
     }
     // `bun check` writes no declarations.
-    let tools = Tools::pinned()?;
+    let checker = Tools::tsc(&Tools::directory()?)?;
     let stage = snapshot.path().canonicalize()?;
     let source = fs::read_to_string(stage.join("app.ts"))?;
     let names: Vec<_> = names
@@ -115,10 +115,10 @@ pub fn convex_signatures(
         .map(|(key, value)| (key.to_owned(), value)),
     );
     fs::write(stage.join("__exact_tsconfig.json"), config.to_string())?;
-    let mut command = Command::new(tools.checker());
+    let mut command = Command::new(&checker);
     command.args(["-p", "__exact_tsconfig.json"]);
     let ran = command.current_dir(&stage).output();
-    ran.map_err(|error| crate::cannot_start(tools.checker(), error))?;
+    ran.map_err(|error| crate::cannot_start(&checker, error))?;
     let out = stage.join(OUT).join(ENTRY).with_extension("d.ts");
     let text = fs::read_to_string(out)?;
     let mut read = declared(&text);

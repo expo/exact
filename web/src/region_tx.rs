@@ -410,7 +410,6 @@ fn split_tx(
     }
     let common_bound = common_bound.unwrap_or_default();
     let canonical_session = build_canonical_session(&common_bound, &any_written);
-    crate::bindings::select_graph(plan);
     let scoped = crate::bindings::scoped(plan);
     // Scopes retire rows that leave the page and keep covered panes mounted.
     // Without scopes a returning page can reuse a row with missing children.

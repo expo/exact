@@ -105,20 +105,28 @@ pub(super) fn build(
     let manifest = map.admitted_manifest().map(|(manifest, _)| manifest);
     if let Some(manifest) = manifest {
         manifest
-            .admit_data_actor(true, options.dev || options.target == Some("web"))
+            .admit_data_actor(
+                true,
+                options.dev || matches!(options.target, Some("linux" | "web")),
+            )
             .map_err(|why| error("contract-module-target-unsupported", why, module.to_str()))?;
     }
     let driver = crate::ts_driver()
         .map_err(|missing| error(&missing.id, missing.message, module.to_str()))?;
     let actor = manifest.is_some_and(|m| !m.data_actor().is_empty());
     let actor_native =
-        actor && matches!(options.target, Some("ios" | "macos")) && options.map.is_none();
+        actor && matches!(options.target, Some("ios" | "linux" | "macos")) && options.map.is_none();
     let stateless_native = matches!(options.target, Some("ios" | "android" | "macos"))
         && options.map.is_none()
         && !actor;
-    // Android links its secret store into the app this build compiles, so the bytecode keeps the
-    // `secret.keep` lines that the account door and the request headers leave free.
-    let reserved = if stateless_native && options.target == Some("android") {
+    // These builds have a secret store, so the bytecode keeps the `secret.keep` lines that the
+    // account door and the request headers leave free.
+    let keeps = match options.target {
+        Some("android") => stateless_native,
+        Some("linux") => actor_native,
+        _ => false,
+    };
+    let reserved = if keeps {
         let auth = map
             .admitted_manifest()
             .map(|(m, _)| m.auth())
@@ -237,7 +245,7 @@ pub(super) fn build(
             let ibc = if bundle.is_none() || CompiledModule::has_profile(&bytes) {
                 if bytes.starts_with(CompiledModule::ACTOR_PROFILE) {
                     if !actor_native || bundle.is_some() {
-                        return Err(io_error("A confined dataActor needs bytecode alone for iOS or macOS. Rebuild without --map.".into()));
+                        return Err(io_error("A confined dataActor needs bytecode alone for iOS, Linux or macOS. Rebuild without --map.".into()));
                     }
                 } else if !stateless_native || !bytes.starts_with(CompiledModule::STATELESS_PROFILE)
                 {

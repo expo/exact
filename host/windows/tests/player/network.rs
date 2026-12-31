@@ -65,25 +65,30 @@ fn answer(mut socket: TcpStream, asked: &mpsc::Sender<String>) -> std::io::Resul
         format!("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\n{height}.ts\n#EXT-X-ENDLIST\n")
             .into_bytes()
     };
+    // Each clip has addresses of its own, so no cache answers for the server.
+    let (slow, name) = match path.rsplit_once('/') {
+        Some((clip, name)) => (clip.starts_with("/slow"), name),
+        None => (false, ""),
+    };
     let hls = "application/vnd.apple.mpegurl";
-    let (kind, body) = match path.as_str() {
-        "/stall.m3u8" => {
+    let (kind, body) = match name {
+        "stall.m3u8" => {
             if !matches!(socket.read(&mut [0]), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut)
             {
                 let _ = asked.send("hung up".into());
             }
             return Ok(());
         }
-        "/master.m3u8" => (hls, MASTER.into()),
-        "/360.m3u8" => (hls, playlist(360)),
-        "/1080.m3u8" => (hls, playlist(1080)),
-        "/360.ts" => (
+        "master.m3u8" => (hls, MASTER.into()),
+        "360.m3u8" => (hls, playlist(360)),
+        "1080.m3u8" => (hls, playlist(1080)),
+        "360.ts" => (
             "video/mp2t",
             segment(include_bytes!(
                 "../../../../apple/tool/tests/video/360.ts.gz"
             )),
         ),
-        "/1080.ts" => (
+        "1080.ts" => (
             "video/mp2t",
             segment(include_bytes!(
                 "../../../../apple/tool/tests/video/1080.ts.gz"
@@ -114,7 +119,13 @@ fn answer(mut socket: TcpStream, asked: &mpsc::Sender<String>) -> std::io::Resul
     write!(socket, "Connection: close\r\nAccept-Ranges: bytes\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n", part.len())?;
     socket.write_all(b"\r\n")?;
     if !line.starts_with("HEAD ") {
-        socket.write_all(&body[part])?;
+        for piece in body[part].chunks(4096) {
+            socket.write_all(piece)?;
+            if slow && kind == "video/mp2t" {
+                // At most 1 Mbit/s.
+                thread::sleep(Duration::from_millis(33));
+            }
+        }
     }
     Ok(())
 }
@@ -135,6 +146,7 @@ struct Bench {
     asked: mpsc::Receiver<String>,
     track: AudioTrack,
     site: String,
+    best: bool,
 }
 
 impl Bench {
@@ -147,7 +159,8 @@ impl Bench {
             room,
             target: Target::Painter,
             part: None,
-            best: Some(false),
+            fit: 2,
+            best: self.best,
         };
         let track = Some(&self.track);
         let (event, _) =
@@ -177,6 +190,10 @@ impl Bench {
 }
 
 fn bench(run: impl FnOnce(&mut Bench)) {
+    bench_with(Rates::default(), run)
+}
+
+fn bench_with(rates: Rates, run: impl FnOnce(&mut Bench)) {
     let socket = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = socket.local_addr().unwrap();
     let site = format!("http://{address}");
@@ -201,7 +218,7 @@ fn bench(run: impl FnOnce(&mut Bench)) {
         let wake = move || {
             let _ = wakes.send(());
         };
-        let player = Playback::start(scope, 0, files, true, true, wake, |_| {});
+        let player = Playback::start(scope, 0, files, true, true, rates.clone(), wake, |_| {});
         run(&mut Bench {
             pictures: player.pictures(),
             player,
@@ -214,6 +231,7 @@ fn bench(run: impl FnOnce(&mut Bench)) {
                 source: String::new(),
             },
             site,
+            best: true,
         });
     });
 }
@@ -229,6 +247,37 @@ fn hls_starts_with_the_largest_picture_that_fits() {
             assert_eq!(segment.as_deref(), Some(first));
         });
     }
+}
+
+#[test]
+#[ignore = "requires an unmetered Windows PC with Direct3D 11 and the H.264 decoder"]
+fn hls_starts_at_what_the_last_clip_measured() {
+    let rates = Rates::default();
+    // A new player for each clip, as a feed has.
+    for (clip, first) in [("/slow/", "1080.ts"), ("/next/", "360.ts")] {
+        bench_with(rates.clone(), |bench| {
+            bench.show(&format!("{clip}master.m3u8"));
+            assert_eq!(bench.finish((1920, 1080)), (true, true));
+            let segment = bench.asked.try_iter().find(|path| path.ends_with(".ts"));
+            assert_eq!(segment, Some(format!("{clip}{first}")));
+        });
+    }
+}
+
+#[test]
+#[ignore = "requires a Windows PC with Direct3D 11 and the H.264 decoder"]
+fn hls_goes_no_higher_than_its_box_shows() {
+    bench(|bench| {
+        bench.best = false;
+        bench.show("/long/master.m3u8");
+        assert_eq!(bench.finish((640, 360)), (true, true));
+        let segments: Vec<_> = bench
+            .asked
+            .try_iter()
+            .filter(|p| p.ends_with(".ts"))
+            .collect();
+        assert!(!segments.is_empty() && segments.iter().all(|p| p == "/long/360.ts"));
+    });
 }
 
 #[test]

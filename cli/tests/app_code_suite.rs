@@ -1226,8 +1226,9 @@ export function nextScore(step: number): number {
   tap "bump"
   expect text "status" == "home:rs#2@2:30"
   tap "leave"
+  expect text "status" == "signedOut:rs#1@2:20"
   tap "bump"
-  expect text "status" == "signedOut:rs#1@3:30"
+  expect text "status" == "signedOut:rs#2@3:50"
   expect no failures
 "#,
     )

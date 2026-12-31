@@ -921,8 +921,11 @@ fn ios_check_locates_paint_without_a_product_reader() {
 }
 
 #[test]
-fn a_host_that_cannot_skip_transitions_names_the_command_and_what_works_there() {
-    let source = r#"component App:
+fn each_window_can_skip_the_transitions_of_one_update() {
+    let source = r#"keyframes leave:
+  to opacity=0 translate="0px -12px"
+
+component App:
   state picked = false
   action restore:
     motion(transition="none")
@@ -930,6 +933,8 @@ fn a_host_that_cannot_skip_transitions_names_the_command_and_what_works_there() 
   view:
     column:
       button "Restore" press=restore
+      if !picked:
+        text "Update ready" -exact-exit-animation="leave 200ms ease-in both"
       box width=48 height=48 scale=(picked ? 1.2 : 1) transition="scale 200ms ease"
 "#;
     let check = |host| {
@@ -945,16 +950,9 @@ fn a_host_that_cannot_skip_transitions_names_the_command_and_what_works_there() 
         )
         .0
     };
-    for host in ["web", "android", "ios", "macos"] {
+    for host in ["web", "android", "ios", "macos", "linux", "windows"] {
         let out = check(host);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
-    }
-    for host in ["linux", "windows"] {
-        let findings = format!("{:?}", check(host).findings);
-        assert!(
-            findings.contains("motion") && findings.contains("bind `transition` to a state"),
-            "{host}: {findings}"
-        );
     }
 }
 

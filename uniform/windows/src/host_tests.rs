@@ -68,7 +68,7 @@ fn patch(edges: [i32; 4], pixels: &[u32]) -> impl Iterator<Item = ([i32; 4], &[u
 
 #[test]
 fn a_frame_has_the_pages_and_what_the_host_drew_in_their_order() {
-    let mut host = Host::new(HWND::default()).unwrap();
+    let mut host = Host::new(HWND::default(), false).unwrap();
     let size = [SIZE.width, SIZE.height];
     let [first, paper, second] = [Level::Page(7), Level::Paper(0), Level::Page(8)];
     host.keep(&[first, paper, second]).unwrap();
@@ -85,7 +85,7 @@ fn a_frame_has_the_pages_and_what_the_host_drew_in_their_order() {
     };
     let numbers = (0..20).flat_map(|y| (0..30).map(move |x| number(x, y)));
     let numbers: Vec<u32> = numbers.collect();
-    host.write(0, size, patch([240, 250, 270, 270], &numbers))
+    host.write(paper, size, patch([240, 250, 270, 270], &numbers))
         .unwrap();
     let white = Some([255; 3]);
     let mut stages = [
@@ -108,7 +108,7 @@ fn a_frame_has_the_pages_and_what_the_host_drew_in_their_order() {
     assert_eq!(shown(272, 269), 0xff_0000);
 
     // The next frame has what is written anew, and the rest as it was.
-    host.write(0, size, patch([250, 250, 260, 260], &[0; 100]))
+    host.write(paper, size, patch([250, 250, 260, 260], &[0; 100]))
         .unwrap();
     let shown = look(&mut host, &mut stages);
     assert_eq!(shown(255, 251), 0xff_0000);
@@ -122,9 +122,72 @@ fn a_frame_has_the_pages_and_what_the_host_drew_in_their_order() {
     // Another paper has none of these.
     host.keep(&[first]).unwrap();
     host.keep(&[first, paper]).unwrap();
-    host.write(0, size, [].into_iter()).unwrap();
+    host.write(paper, size, [].into_iter()).unwrap();
     let shown = look(&mut host, &mut stages[..2]);
     assert_eq!(shown(241, 250), 0xff_0000);
+}
+
+/// Gives each pixel the mean of its row and the next few, and counts how often it is asked.
+fn soften(pixels: Vec<u8>, [width, _]: [u32; 2], by: f32) -> Vec<u8> {
+    SOFTENED.with(|times| times.set(times.get() + 1));
+    let by = by as i32;
+    let row = width as usize * 4;
+    let mean = |(at, _): (usize, &u8)| {
+        let near = (-by..=by).filter_map(|x| {
+            let x = (at % row) as i32 + x * 4;
+            (0..row as i32).contains(&x).then_some(x as usize)
+        });
+        let near: Vec<u32> = near.map(|x| pixels[at / row * row + x].into()).collect();
+        (near.iter().sum::<u32>() / near.len() as u32) as u8
+    };
+    pixels.iter().enumerate().map(mean).collect()
+}
+
+std::thread_local!(static SOFTENED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
+#[test]
+fn a_level_shows_what_is_under_it_blurred_and_again_when_that_changes() {
+    let mut host = Host::new(HWND::default(), false).unwrap();
+    let size = [SIZE.width, SIZE.height];
+    let (under, paper) = (Level::Page(7), Level::Paper(0));
+    let (blurred, over) = (Level::Blurred(1), Level::Page(8));
+    host.keep(&[under, paper, blurred, over]).unwrap();
+    let red = page([0., 0., 100., 300.], [255, 0, 0]);
+    host.tiles(under).show(&red).unwrap();
+    let green = page([0., 0., 10., 10.], [0, 255, 0]);
+    host.tiles(over).show(&green).unwrap();
+    host.write(paper, size, patch([300, 0, 301, 1], &[0xff00_00ff]))
+        .unwrap();
+    let mut stages = [
+        stage(under, [0; 2], Some([255; 3])),
+        stage(paper, [0; 2], None),
+        stage(blurred, [0; 2], Some([0; 3])),
+        stage(over, [-95, 0], None),
+    ];
+    stages[2].blur = Some(crate::Blur {
+        by: 10.,
+        with: soften,
+    });
+    let times = || SOFTENED.with(std::cell::Cell::get);
+
+    let shown = look(&mut host, &mut stages);
+    // Half of what is near the edge is red and half is white. The page over it has a sharp edge.
+    assert_eq!([shown(80, 20), shown(120, 20)], [0xff_0000, 0xff_ffff]);
+    let [_, red, green, blue] = shown(100, 20).to_be_bytes();
+    assert!(red == 255 && green == blue && (100..155).contains(&green));
+    assert_eq!([shown(95, 5), shown(104, 5)], [0x00_ff00; 2]);
+    assert!(shown(300, 0) != 0xff_ffff && shown(300, 1) == 0xff_ffff);
+
+    // What is over it changes nothing of it, and what is under it does.
+    stages[3].corner = [-200, 0];
+    stages[3].version += 1;
+    assert_eq!(look(&mut host, &mut stages)(200, 5), 0x00_ff00);
+    assert_eq!(times(), 1);
+    host.write(paper, size, patch([300, 0, 301, 1], &[0]))
+        .unwrap();
+    stages[1].version += 1;
+    assert_eq!(look(&mut host, &mut stages)(300, 0), 0xff_ffff);
+    assert_eq!(times(), 2);
 }
 
 struct NoPicture;
@@ -140,7 +203,7 @@ impl Encoded for NoPicture {
 
 #[test]
 fn a_page_shows_the_states_of_its_elements_until_they_end() {
-    let mut view = View::<NoPicture>::open(0, || ()).unwrap();
+    let mut view = View::<NoPicture>::open(0, false, || ()).unwrap();
     let mut shown = |page: Option<Page>, states: &[(State, u32)], played: &[Look]| {
         let sheet = page.map(sheet);
         let part = Part {
@@ -148,10 +211,12 @@ fn a_page_shows_the_states_of_its_elements_until_they_end() {
             sheet,
             corner: [0; 2],
             ground: Some([255; 3]),
+            within: None,
         };
         let update = Update {
             size: [SIZE.width, SIZE.height],
             storeys: vec![crate::Storey {
+                blur: None,
                 parts: vec![part],
                 over: vec![],
                 raised: vec![],
@@ -216,8 +281,10 @@ impl Boxes {
             sheet: page.map(sheet),
             corner: [0; 2],
             ground: Some([255; 3]),
+            within: None,
         };
         let storey = crate::Storey {
+            blur: None,
             parts: vec![part],
             over: vec![],
             raised: vec![],
@@ -273,7 +340,7 @@ const GREEN: u32 = 0x00_ff00;
 
 #[test]
 fn a_page_shows_a_box_turned_moved_and_scaled() {
-    let view = View::open(0, || ()).unwrap();
+    let view = View::open(0, false, || ()).unwrap();
     let mut boxes = Boxes {
         view,
         scrolled: vec![],
@@ -324,7 +391,7 @@ fn a_page_shows_a_box_turned_moved_and_scaled() {
 
 #[test]
 fn a_turned_box_fades_scrolls_and_is_clipped_with_the_page_around_it() {
-    let view = View::open(0, || ()).unwrap();
+    let view = View::open(0, false, || ()).unwrap();
     let mut boxes = Boxes {
         view,
         scrolled: vec![],
@@ -359,7 +426,7 @@ fn a_turned_box_fades_scrolls_and_is_clipped_with_the_page_around_it() {
 
 #[test]
 fn a_turned_box_is_in_another_one_and_its_scroller_moves() {
-    let view = View::open(0, || ()).unwrap();
+    let view = View::open(0, false, || ()).unwrap();
     let mut boxes = Boxes {
         view,
         scrolled: vec![],
@@ -399,4 +466,50 @@ fn a_turned_box_is_in_another_one_and_its_scroller_moves() {
     assert_eq!([shown(209, 119), shown(211, 121)], [GREEN, RED]);
     // The inner one is as it was, and the outer one and the window are drawn.
     assert_eq!(passes, 2);
+}
+
+#[test]
+fn parts_side_by_side_end_at_their_boxes_and_leave_the_rest_clear() {
+    let mut view = View::<NoPicture>::open(0, true, || ()).unwrap();
+    let [width, height] = [SIZE.width as i32, SIZE.height as i32];
+    let part = |name, shown, corner, ground, within| Part {
+        name,
+        sheet: Some(sheet(shown)),
+        corner: [corner, 0],
+        ground,
+        within: Some(within),
+    };
+    // Each has a box that goes on into the other one.
+    let red = page([-20., 0., 50., 50.], [255, 0, 0]);
+    let green = page([180., 20., 260., 50.], [0, 255, 0]);
+    let right = [200, 0, width, height];
+    let storey = crate::Storey {
+        blur: None,
+        parts: vec![
+            part(1, red, -200, Some([255; 3]), right),
+            part(2, green, 0, None, [0, 0, 199, height]),
+        ],
+        over: vec![],
+        raised: vec![],
+    };
+    view.update(Update {
+        size: [SIZE.width, SIZE.height],
+        storeys: vec![storey],
+        turned: vec![],
+        scale: 1.,
+        scrolled: vec![],
+        states: vec![],
+        played: vec![],
+    })
+    .unwrap();
+    let (row, pixels) = view.picture().unwrap().unwrap();
+    let shown = |x: usize, y: usize| {
+        let at = (y * row as usize + x) * 4;
+        u32::from_be_bytes([0, 1, 2, 3].map(|i| pixels[at + i]))
+    };
+    let clear = 0;
+    assert_eq!([shown(185, 10), shown(199, 30)], [clear; 2]);
+    assert_eq!([shown(185, 30), shown(198, 30)], [0x00ff_00ff; 2]);
+    assert_eq!([shown(200, 30), shown(249, 49)], [0xff00_00ff; 2]);
+    assert_eq!([shown(250, 30), shown(599, 299)], [u32::MAX; 2]);
 }

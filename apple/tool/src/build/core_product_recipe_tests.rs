@@ -8,6 +8,7 @@ fn open_find_admission_matches_the_archive() {
     let dir = tempfile::tempdir().unwrap();
     for frame in [
         "",
+        r#"      textarea id="chapter" bind=target aria-label="Note" -exact-find=true"#,
         r#"      iframe "data:text/html,Hello" id="chapter" sandbox="" height=300"#,
     ] {
         let source = format!(
@@ -35,7 +36,45 @@ fn open_find_admission_matches_the_archive() {
             .any(|arg| arg.contains("exact_document_commands"));
         assert_eq!(linked, !frame.is_empty());
         assert_eq!(admitted, linked);
+        assert_eq!(selected.own == Some(Own::Core), linked);
+        assert_eq!(selected.config.reader, frame.contains("iframe"));
     }
+}
+
+#[test]
+fn shared_hosts_refuse_editor_find_by_name() {
+    let source = r#"component App:
+  action search:
+    openFind("body")
+  view:
+    column:
+      button "Find" press=search
+      textarea id="body" aria-label="Body" -exact-find=true
+"#;
+    let plan = contract::compile(source).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app.contract"), source).unwrap();
+    std::fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"org.example.note","name":"Note"}}"#,
+    )
+    .unwrap();
+    let refusal = resident::Resident::preflight("note", dir.path())
+        .unwrap_err()
+        .to_string();
+    assert!(refusal.contains("openFind"), "{refusal}");
+    let errors = crate::admit_ios_plan(&plan, dir.path(), true).unwrap_err();
+    assert!(errors.iter().any(|e| e.message.contains("openFind")));
+    for (canvas, origin) in [(true, false), (false, true)] {
+        let (key, remedy) = sharing::command_refusal(&plan, canvas, origin).unwrap();
+        assert_eq!(key, "command.openFind");
+        assert!(remedy.contains("standalone"));
+    }
+    let mut phone = Selected::of(&BuildAction::PhoneHost);
+    let error = phone
+        .select_app_providers(&plan, &serde_json::Value::Null, true)
+        .unwrap_err();
+    assert!(error.contains("openFind"), "{error}");
 }
 
 #[test]

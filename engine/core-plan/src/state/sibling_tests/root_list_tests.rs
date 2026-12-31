@@ -342,23 +342,32 @@ fn each_page_keeps_its_own_list() {
 #[test]
 fn a_root_list_whose_rows_change_shape_is_no_longer_kept() {
     let view = "if error:\n  text title\nfor item in items key=item:\n  if item == chosen:\n    text `chosen`\n  else:\n    Row(item=item, chosen=chosen)";
-    let mut sessions = sessions(&plan(view));
-    let set = list(0..LONG);
-    let what = "two shapes";
-    step(&mut sessions, what, |s| {
-        s.action(ActionsId(3), core::slice::from_ref(&set)).unwrap()
-    });
-    assert_eq!(sessions[0].keeps_rows(), Some(true));
-    let [first, _] = step(&mut sessions, what, |s| {
-        s.action(ActionsId(2), &[Value::Number(4.)]).unwrap()
-    });
-    assert!(first > LONG, "{first}");
-    assert_eq!(sessions[0].keeps_rows(), Some(false));
-    let [next, _] = step(&mut sessions, what, |s| {
-        s.action(ActionsId(2), &[Value::Number(5.)]).unwrap()
-    });
-    assert!(next < LONG, "{next}");
-    script(&mut sessions, what);
+    for view in [view.to_owned(), paged(view)] {
+        let counts = [LONG, 2400].map(|size| {
+            let mut sessions = sessions(&plan(&view));
+            let set = list(0..size);
+            let what = "two shapes";
+            step(&mut sessions, what, |s| {
+                s.action(ActionsId(3), core::slice::from_ref(&set)).unwrap()
+            });
+            assert_eq!(sessions[0].keeps_rows(), Some(true));
+            let [first, _] = step(&mut sessions, what, |s| {
+                s.action(ActionsId(2), &[Value::Number(4.)]).unwrap()
+            });
+            assert!(first > size, "{first}");
+            assert_eq!(sessions[0].keeps_rows(), Some(false));
+            let [next, _] = step(&mut sessions, what, |s| {
+                s.action(ActionsId(2), &[Value::Number(5.)]).unwrap()
+            });
+            assert!(next < size, "{next}");
+            if size == LONG {
+                script(&mut sessions, what);
+            }
+            next
+        });
+        let expected = if view.contains("stack(nav)") { 4 } else { 3 };
+        assert_eq!(counts, [expected; 2]);
+    }
 }
 
 /// Content and rows that a turn refuses together: the refusal names the site that a whole

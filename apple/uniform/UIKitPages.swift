@@ -178,7 +178,12 @@ private func materialMountTargetHook(_: some UIView, _ view: UIView) -> UIView {
   -> UniformLook
 {
   let traits = view.traitCollection
-  var behind: [UIColor] = []
+  // Past a round corner, or where the view ends within the one around it, another colour is behind.
+  let isWhole =
+    view === host
+    || view.layer.cornerRadius == 0
+      && view.frame.insetBy(dx: -0.5, dy: -0.5).contains(view.superview?.bounds ?? .zero)
+  var behind: [UIColor] = isWhole ? [] : [.clear]
   var at: UIView? = view
   while let view = at {
     if let colour = view.backgroundColor { behind.append(colour) }
@@ -187,7 +192,7 @@ private func materialMountTargetHook(_: some UIView, _ view: UIView) -> UIView {
   if let last, last.traits === traits, last.behind == behind { return last }
   return UniformLook(
     scale: traits.displayScale, dark: traits.userInterfaceStyle == .dark,
-    ground: uniformGround(host, view), traits: traits, behind: behind)
+    ground: isWhole ? uniformGround(host, view) : 0, traits: traits, behind: behind)
 }
 
 @MainActor private func uniformGround(_ host: SessionView, _ view: UIView) -> UInt32 {
