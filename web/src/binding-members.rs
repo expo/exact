@@ -99,10 +99,7 @@ fn simple_guard(plan: &Plan, code: Code) -> bool {
         LoadDerive => {
             crate::visit_writes::finite_writes::needs_derive_check(plan, op.args[0] as u32)
         }
-        Call => !matches!(
-            Stdlib::from_wire(op.args[0] as u8),
-            Option::Some(Stdlib::Length | Stdlib::IsEmpty)
-        ),
+        Call => crate::expr::can_refuse(plan, op),
         Bool | Number | Str | LoadItem | LoadIndex | Field | BindLocal | LoadLocal | DropLocal
         | Jump | JumpIfFalse | Pop | Eq | Ne | Lt | Le | Gt | Ge | Not | Return => false,
         _ => true,

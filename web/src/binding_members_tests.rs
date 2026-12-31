@@ -194,6 +194,7 @@ component App:
   state visible = true
   state limit = 1
   state note: string? = none
+  state query = ""
   derive current = labels
   derive selected = current.names.length > 0 && visible
   derive threshold = range(limit).length > 0
@@ -203,6 +204,8 @@ component App:
         text "Label"
       if visible:
         text "Title"
+      if query.trim().startsWith("a") && query.endsWith("z"):
+        text "Match"
       match note:
         some(_value):
           text "Note"
