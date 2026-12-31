@@ -173,3 +173,32 @@ export const STORIES = `component App:
       button "Leave" press=leave testId="leave"
       button "Drop" press=drop testId="drop"
 `;
+
+/** A film that floats when the viewer leaves the page, before a film that does not. */
+export const LEAVING = `component App:
+  state auto = true
+  state shown = true
+  state still = true
+  state log = ""
+  action play:
+    still = !still
+  action opt:
+    auto = !auto
+  action drop:
+    shown = false
+  action entered:
+    log = log + "in "
+  action left:
+    log = log + "out "
+  action refused(reason: string):
+    log = log + reason + " "
+  view:
+    column:
+      if shown:
+        video "/clip.webm" id="film" width=160 height=90 loop=true paused=still canStartPictureInPictureAutomaticallyFromInline=auto enterpictureinpicture=entered leavepictureinpicture=left pictureinpictureerror=refused
+      video "/clip.webm" id="other" width=160 height=90 loop=true paused=still
+      text log id="log"
+      button "Play" press=play id="play"
+      button "Opt" press=opt id="opt"
+      button "Drop" press=drop id="drop"
+`;

@@ -1137,6 +1137,13 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     }
     let post = |input| {
         let event = targets.capture(input);
+        #[cfg(feature = "pointers")]
+        let event = match input {
+            Input::MouseUp(x, y, _) => {
+                event.with_speed((*sender).moved.speed((x, y), targets.look.dpi(hwnd)))
+            }
+            _ => event,
+        };
         #[cfg(feature = "copy-text")]
         let event = {
             let mut event = event;

@@ -27,11 +27,11 @@ fn windowed(port: u16, held: u16) -> build::Product {
                 "  action another:\n    openWindow(path(\"note\", \"other\"))\n  action done:\n    close()\n  action hideTips:\n    tips = false\n  action begin:\n    asks = true\n",
             ),
             (
-                "      if !signedIn && !pending(signInAttempt):\n",
+                "      if !signedIn && !failed(account)",
                 "      button \"Close window\" press=done\n      if late.subject != \"\":\n        text `Late ${late.subject}`\n",
             ),
             (
-                "        button \"Sign out\" press=signOut testId=\"sign-out\"\n",
+                "        button \"Sign out\" press=signOut disabled=pending(signOutAttempt) testId=\"sign-out\"\n",
                 "        button \"Open another\" press=another\n        button \"Ask\" press=begin\n        if tips:\n          button \"Hide tips\" press=hideTips\n        if editing:\n          text `Editing ${title}`\n",
             ),
         ] {

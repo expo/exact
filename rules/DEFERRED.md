@@ -413,8 +413,8 @@ than the beta still needs that reason answered.
   `MouseEvent`, and `MouseEvent.pointerType`, on the web, macOS, iOS, Android, Linux and Windows.
   On the web and macOS it also covers `target`, `isPrimary`, the contact size, the
   movement and the lock keys of a `PointerEvent`, and a `PointerEvent` after
-  the boolean on `hover`. The owner also released `pointerdowncapture` on the web.
-  The same waiver covers `PointerEvent.samples` on iOS
+  the boolean on `hover`. The same waiver covers `pointerdowncapture` on the web,
+  and it covers `PointerEvent.samples` on iOS
   and the web, and `target`, the contact size, the movement, the lock keys
   and the `PointerEvent` of `hover` on Linux. Under the same waiver the owner
   released the pointer record and its fields for `hover`, the four touch
@@ -526,6 +526,9 @@ than the beta still needs that reason answered.
 
 - **Optional layout pan cancellation** (owner waiver, LLP 1215.003 D1). A sheet can restore its
   last settled position when a recognized layout drag is interrupted.
+
+- **Layout drags on Windows** (owner waiver, LLP 1271.005 D15). `pan`, `panrelease` and
+  `pancancel` follow the mouse. Gesture programs and `-exact-pan-start` stay refused there.
 
 - **Web exits and layout transitions** (LLP 1172.012 E4). The owner waiver of
   2026-12-23 releases finite web exits, including keyed rows, routed pages
@@ -742,9 +745,9 @@ than the beta still needs that reason answered.
   The owner waiver of 2026-12-23 covers `-exact-video-start="best"` for HLS recordings in those apps, on Android, on Linux and on Windows.
   In Linux and Windows apps it also covers a start by recent throughput and the limit of the rendition to the box.
   It also covers `poster`, `playbackRate` and addresses from data for a `video` in Linux apps.
-  The owner released `-exact-video-cuts` for local video on the web, in standalone iOS and macOS apps and in Linux apps under the same waiver.
+  The owner released `-exact-video-cuts` for local video on the web, in standalone iOS and macOS apps and in Android and Linux apps under the same waiver.
   The owner released Windows video feeds with posters and MP4 and HLS addresses from data under the same waiver.
-  The owner released automatic picture in picture for inline video in standalone iOS apps and on Android under the same waiver.
+  The owner released automatic picture in picture for inline video on the web, in standalone iOS apps and on Android under the same waiver.
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
   ([LLP 1266.003](../llp/1266.003-background-launch-and-ownership.rfc.md) D1–D5; owner waiver
   2026-12-18): extends `@exact/background` beyond the Notes durable outbox wake (`LLP 1209.003` D2)
