@@ -61,6 +61,7 @@ final class SessionView: SessionViewBase {
   var liveRegions = MacLiveRegions()
   var defaultFocus = MacDefaultFocus()
   var accessActions = MacAccessActions()
+  var comboboxes = MacComboboxes()
   var accessDetails = MacAccessDetails()
   var spokenText = MacSpokenText()
   var press = MacPress()
@@ -600,6 +601,7 @@ final class SessionView: SessionViewBase {
         if accepted {
           liveRegions.applied(self, revision)
           accessActions.applied(self, revision)
+          comboboxes.applied(self, revision)
           accessDetails.applied(self, revision)
           spokenText.applied(self, revision)
           defaultFocus.offer(self)

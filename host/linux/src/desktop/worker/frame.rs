@@ -94,6 +94,7 @@ pub(in super::super) struct Frame {
     pub lost: Vec<motion::Element>,
     pub details: details::Details,
     pub actions: actions::Actions,
+    pub active: Vec<active::Active>,
     pub blur: Option<crate::host::Editor>,
     pub aim: Vec<(u32, crate::host::Aimed)>,
 }

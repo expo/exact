@@ -412,6 +412,7 @@ impl WindowState {
         }
         details::relate(&mut self.details, frame.details, &self.widgets);
         self.actions.show(frame.actions, &self.widgets);
+        self.active.show(frame.active, &self.widgets);
         let folded = frame.folded;
         // The focus in content that closes goes to the button that opens it again.
         let opener = gtk4::prelude::GtkWindowExt::focus(&self.window)

@@ -1,9 +1,52 @@
-//! The lists that `aria-details` names and the buttons that `aria-actions` names, for a presenter
-//! without native side tables (LLP 1114.008).
+//! The elements that `aria-details`, `aria-actions` and `aria-activedescendant` name, for a presenter
+//! without native side tables (LLP 1114.008, LLP 1166.001).
 use super::*;
 use exact_core_plan::native_tables::invocation_scope;
 
+/// An element that keeps the focus while it says which other is active.
+pub struct ActiveDescendant {
+    pub owner: u32,
+    pub active: Option<u32>,
+    /// What its `aria-controls` names, such as the list of the options.
+    pub controls: Vec<u32>,
+}
+
 impl TerminalCompanion {
+    /// Those of `nodes` that have `aria-activedescendant`. An id means the mounted element
+    /// nearest to the one that names it, which can be in a row.
+    pub fn active_descendants(
+        &self,
+        scene: &exact_scene::Snapshot,
+        nodes: impl Iterator<Item = u32>,
+    ) -> Vec<ActiveDescendant> {
+        let ids = |text: &Option<String>| -> Vec<String> {
+            let ids = text.as_deref().unwrap_or_default();
+            ids.split_ascii_whitespace().map(String::from).collect()
+        };
+        let read = |node| {
+            let meta = self.node(node)?;
+            meta.active_descendant.as_ref()?;
+            Some((node, ids(&meta.active_descendant), ids(&meta.controls)))
+        };
+        let owners: Vec<_> = nodes.filter_map(read).collect();
+        let wanted = |id: &str| {
+            let mut all = owners
+                .iter()
+                .flat_map(|(_, active, lists)| active.iter().chain(lists));
+            all.any(|one| one == id)
+        };
+        let named = self.nearest(scene, wanted);
+        let read = |(owner, active, lists): &(u32, Vec<String>, Vec<String>)| {
+            let find = |id: &String| named.find(scene, *owner, id);
+            ActiveDescendant {
+                owner: *owner,
+                active: active.first().and_then(find),
+                controls: lists.iter().filter_map(find).collect(),
+            }
+        };
+        owners.iter().map(read).collect()
+    }
+
     /// Those of the mounted `nodes` that have details, with their mounted lists in the authored
     /// order. A row whose own list is not mounted offers no other row's.
     pub fn details(

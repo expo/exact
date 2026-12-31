@@ -43,7 +43,7 @@ for (const type of ['change', 'cancel']) r.addEventListener(type, ({target}) => 
     const gen = accountGen, host = await $modReady;
     if (gen !== accountGen) return;
     const app = await host.dataSources();/*}else{*/const app = pickerHost ??= /*client{*/await $pageSources()/*}else{*/await (await $modReady).dataSources()/*}client*/;/*}login*/
-    const gone = () => /*login{*/gen !== accountGen || /*}else{*//*}login*/!node.isConnected || node._retired || !r.contains(node) || (node._k ?? node.dataset.k) !== key;
+    const gone = () => /*shown-embed{*/routeEmbedAc.signal.aborted || /*}else{*//*}shown-embed*//*login{*/gen !== accountGen || /*}else{*//*}login*/!node.isConnected || node._retired || !r.contains(node) || (node._k ?? node.dataset.k) !== key;
     if (gone()) return;
     if (!app.pickFiles) throw Error('Provide pickFiles on app-sources');
     const picked = await app.pickFiles(data.files);
@@ -62,7 +62,11 @@ for (const type of ['change', 'cancel']) r.addEventListener(type, ({target}) => 
     /*}else{*//*}shown*/return handler.call(this, {...data, picked, stopPropagation() {}});
   };
 }
-/*drag{*/function fileDrop(handler) {
+/*shown-embed{*/routeEmbedAc.signal.addEventListener('abort', () => {
+  r._picked?.forEach(url => URL.revokeObjectURL(url));
+  r._picked = null;
+});
+/*}else{*//*}shown-embed*//*drag{*/function fileDrop(handler) {
   return async function (event) {
     const data = readDrop(event);
     try {
