@@ -941,7 +941,7 @@ fn scene_record_follows_the_session_that_opens_the_plan() {
     let notes = include_str!("../../tests/origin/default-order/app.contract");
     let marked = notes.replace("state opened = \"\"", "state opened = \"\" restore");
     assert_ne!(marked, notes);
-    check(BuildAction::Link, &marked, None, false, false);
+    check(BuildAction::Link, &marked, None, true, false);
 }
 
 #[test]

@@ -1,24 +1,6 @@
 //! The language, face, colour and lines of a node's text.
 use super::*;
 
-// Drawings keep their roles. A label keeps window selection ink until paint.
-#[cfg(exact_host_appkit)]
-pub(super) fn appkit_ink(row: &TextNode, kind: Kind) -> (u8, Option<TextNode>) {
-    let Some(mut layout) = row.layout.filter(|l| l.text.role_ink()) else {
-        return (0, None);
-    };
-    let role = layout.color as u8;
-    let selection = crate::border::selection_role(role);
-    if matches!(kind, Kind::Svg | Kind::SvgPart) {
-        return (selection, None);
-    }
-    let mut paired = row.clone();
-    [layout.color, layout.dark] = crate::border::apple_pair(role);
-    layout.text = layout.text.with_pair();
-    paired.layout = Some(layout);
-    (selection, Some(paired))
-}
-
 /// What the projection of a node knows about its text.
 pub(super) struct Typeset<'a> {
     pub(super) kind: Kind,
@@ -55,7 +37,6 @@ impl<const SELECT: u32> Sites<SELECT> {
         core: &exact_core_plan::paint::Reader<'_>,
         sides: &mut exact_scene::Sides,
         node: u32,
-        _paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
         of: Typeset<'_>,
     ) -> Result<(), String> {
         #[cfg_attr(
@@ -86,24 +67,6 @@ impl<const SELECT: u32> Sites<SELECT> {
             #[cfg(exact_host_appkit)]
                 ink: (selection_ink, run),
         } = of;
-        #[cfg(any(
-            exact_text_line_ink,
-            all(
-                not(exact_core_product),
-                not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
-            )
-        ))]
-        if let Some(p) = _paint.filter(|p| p.text_stroke_width > 0.) {
-            let [light, dark] = p.text_stroke_color.unwrap_or_else(|| {
-                row.layout
-                    .filter(|l| l.text.colour() && !l.text.role_ink())
-                    .map_or([0x000000ff, 0xffffffff], |l| l.text.ink(l.color, l.dark))
-            });
-            side(
-                sides,
-                exact_scene::TextStroke::new(node, p.text_stroke_width, light, dark),
-            );
-        }
         #[cfg(any(
             exact_text_language,
             not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))

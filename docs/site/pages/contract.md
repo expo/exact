@@ -2553,7 +2553,41 @@ component LegalPage(tag: string):
 
 The build writes `en/terms/index.html` and `de/terms/index.html`, each with the text of its own language. A page with live content, such as a button, also loads a script with the whole data file, so keep long texts on pages without it.
 
-The path does not choose the table that `t` reads. The HTML has the base text of a `t` call at every address, and the open page follows the browser language or `setLocale`.
+To use `t` on a static website, name the path parameter with `lang=`. The build writes “Bedingungen” to `de/terms/index.html` and “Terms” to `en/terms/index.html`.
+
+```json strings/en.json
+{ "title": "Terms" }
+```
+
+```json strings/de.json
+{ "title": "Bedingungen" }
+```
+
+```contract
+routes nav:
+  home "/" render=build HomePage
+  legal "/:tag/terms" render=build lang=tag pages=["en", "de"] LegalPage
+  notfound render=build
+
+component App:
+  view:
+    column:
+      outlet
+
+component HomePage:
+  view:
+    link "Terms" href=path("legal", "en")
+
+component LegalPage(tag: string):
+  view:
+    column:
+      h1 t("title")
+      link "Deutsch" href=path("legal", "de")
+```
+
+The build sets the document language and direction and formats dates and numbers in that language. A listed tag such as `de-AT` tries `de-AT`, then `de`, then the base table. Only listed tags get a file. On a route with `lang=`, the table sets the document language even when the build falls back to the base and `app.json` declares another language.
+
+Links on this site open separate documents. Routes without `lang=` use the base text even when a slug matches a language. Use `render=build` on every route, including `notfound render=build` for a navigation stack. The site must have no handlers, timers or resources. Omit `lang=` on native hosts, live sites, fragments, embeds and builds with `web.snapshots`.
 
 #### The language of a section
 

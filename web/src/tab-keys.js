@@ -7,6 +7,11 @@
 /*local{*/function arrows(e){/*}else{*//*fragment{*/r/*}else{*/document/*}fragment*/.addEventListener("keydown",e=>{/*}local*/
 /*fragment{*/const document=r.getRootNode();/*}else{*//*}fragment*/
 let i=["ArrowUp","ArrowLeft","ArrowDown","ArrowRight"/*ends{*/,"Home","End"/*pages{*/,"PageUp","PageDown"/*}else{*//*}pages*//*}else{*//*}ends*/].indexOf(e.key);
+/*choices{*/const owner=group(e.target);
+if(choice(owner)&&supplied(owner)&&e.target.matches(rules[owner.role].selector)){
+    /*fragment{*/if(!r.contains(owner)||(e.target.closest('[data-exact-tabs]')??r.host)!==h)return;/*}else{*//*}fragment*/
+    return navigate(e,owner,e.target,i);
+}/*}else{*//*}choices*/
 if(i<0||e.defaultPrevented||/*local{*/e.cancelBubble||/*}else{*//*}local*/e.exactTabs||e.shiftKey||e.altKey||e.metaKey||e.ctrlKey/*grid{*/&&i<4/*}else{*//*}grid*/||e.isComposing||e.keyCode==229)return;
 let n=e.target,p=/*roving{*/group(n)/*}else{*//*dialogs{*/[n.closest?.("[role=tablist],dialog:modal")].find(p=>p?.role==="tablist")/*}else{*/n.closest?.("[role=tablist]")/*}dialogs*//*}roving*/;
 /*menus{*/const menu=opens(n);
