@@ -658,7 +658,7 @@ selection_flags! {
             || exact_core_plan::lists::uses_selection(plan),
         window_commands: true from exact_core_link::plan_uses_window_commands(plan),
         page_zoom: true from uses_page_zoom(plan),
-        nav_chrome: true [hint] => "macosHasNavChrome" from selection::navigation_chrome(plan)
+        nav_chrome: true [hint] => "macosHasNavChrome" from selection::navigation_controls(plan)
             || plan.pane_slots().next().is_some(),
         navigation_scroll: true,
         hidden_bars: true from selection::hidden_bars(plan),
@@ -1075,13 +1075,11 @@ impl SelectedPlan {
             || self.hide_buttons
     }
 
-    pub(crate) fn needs_window_geometry(&self, plan: &Plan) -> bool {
-        self.archive_plan.mac_margins
-            || self.page_zoom
-            || self.window_corners
+    pub(crate) fn reads_window_geometry(&self, plan: &Plan) -> bool {
+        self.page_zoom
             || self.window_content_insets
             || self.screen_insets
-            || selection::appkit_viewport(plan)
+            || selection::appkit_viewport_reads(plan)
     }
 
     /// The display settings that the app reads, in the bits of the preference report.
@@ -1183,11 +1181,12 @@ pub(crate) fn select_with_modules(
         selection::appkit_window_insets(plan)
     };
     s.window_content_insets |= sidebar_width;
-    if matches!(session, Session::Origin | Session::Account) {
-        s.archive_plan.mac_margins = false;
-        s.window_corners = false;
-    }
-    s.viewport = config.any_expression || s.system_scheme || s.needs_window_geometry(plan);
+    s.viewport = config.any_expression
+        || s.system_scheme
+        || s.archive_plan.mac_margins
+        || s.window_corners
+        || has_prop(PropId::ViewportFit)
+        || s.reads_window_geometry(plan);
     s.reorder = s.virtual_lists && selection::appkit::single_list_reorder(plan);
     s.pointer = s.reorder
         || s.archive_plan.pinch

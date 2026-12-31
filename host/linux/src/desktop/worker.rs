@@ -7,12 +7,14 @@ use exact_scene::{flag, state, Authored, Role, Text};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+mod frame;
 mod input;
-mod intersect;
+pub(super) mod intersect;
 pub(super) mod lines;
 mod project;
 pub(super) mod sizes;
 pub(super) use crate::host::motion_ends::Ended;
+pub(super) use frame::Frame;
 use input::Visits;
 pub(super) use input::{watch_parent, Action, Interactions, Jump, Port, Receipt, Target};
 #[cfg(test)]
@@ -179,94 +181,6 @@ pub(super) struct Modal {
 pub(super) enum Background {
     Pixels(Vec<u8>),
     Fills(std::sync::Arc<[paint::Quad]>),
-}
-
-#[derive(Default)]
-pub(super) struct Frame {
-    #[cfg(feature = "origin")]
-    pub refusal: Option<Box<origin::startup::Prompt>>,
-    #[cfg(feature = "signed-live")]
-    pub step: Step,
-    /// Such a frame carries nothing else.
-    #[cfg(feature = "signed-live")]
-    pub fonts: Option<fonts::Change>,
-    #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
-    pub reload: bool,
-    pub expedite: bool,
-    /// The first frame asks GTK to track input even before a focus style mounts.
-    pub watch_focus: bool,
-    pub watch_keys: Option<bool>,
-    /// The app asks when an element comes into view, or what is under a point.
-    pub observed: bool,
-    #[cfg(feature = "providers")]
-    pub view_commands: Vec<crate::providers::ViewCommand>,
-    #[cfg(feature = "account")]
-    pub screen: account::Screen,
-    #[cfg(feature = "commands")]
-    pub commands: commands::Bindings,
-    #[cfg(feature = "commands")]
-    pub unshown: Vec<forms::files::Unshown>,
-    #[cfg(feature = "commands")]
-    pub epoch: u64,
-    /// Such a frame carries nothing else.
-    #[cfg(feature = "commands")]
-    pub ranges: Option<native::ranges::Ask>,
-    #[cfg(feature = "tray")]
-    pub status: Vec<tray::Item>,
-    /// Such a frame carries nothing else.
-    #[cfg(feature = "tray")]
-    pub asked: Option<tray::Ask>,
-    /// The ticket and the element of each motion that an action awaits. The window shows the
-    /// revision that starts it. Such a frame carries nothing else.
-    pub motions: Vec<(u32, u32)>,
-    /// An action called `close()`. Such a frame carries nothing else.
-    pub closes: bool,
-    /// Whether the window drops the selection of its paragraphs.
-    #[cfg(feature = "commands")]
-    pub unselect: bool,
-    /// The app asked for the full screen, or for its window back. Such a frame carries
-    /// nothing else.
-    pub fill: Option<bool>,
-    #[cfg(feature = "reader")]
-    pub asks: Vec<(u32, crate::host::asks::Ask)>,
-    #[cfg(feature = "videos")]
-    pub seeks: Vec<(u32, f64)>,
-    /// Such a frame carries nothing else.
-    #[cfg(feature = "surfaces")]
-    pub drawn: Vec<surface::Pass>,
-    pub title: Option<String>,
-    pub url: String,
-    /// The visits of the page and of the dialog over it.
-    pub visits: [u64; 2],
-    pub live: Vec<(Target, bool, String)>,
-    // None retains the presented ground. One native-endian RGB24 word fills the viewport.
-    pub background: Option<Background>,
-    #[cfg(feature = "uniform")]
-    pub sheets: Vec<uniform::Sheet>,
-    pub size: (u32, u32),
-    #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
-    pub projections: Vec<canvas::Layer>,
-    pub controls: Vec<Control>,
-    #[cfg(feature = "custom-sidebar")]
-    pub has_sidebar: bool,
-    /// The app can have a toolbar or a grid.
-    pub groups: bool,
-    pub layers: layers::Stack,
-    pub lifted: Vec<motion::Lifted>,
-    pub dialog: Option<Modal>,
-    pub back: Option<u64>,
-    #[cfg_attr(not(feature = "wayland-desktop"), allow(dead_code))]
-    pub palette: paint::Palette,
-    pub edit: u64,
-    pub receipt: Receipt,
-    pub parts: HashMap<u32, exact_core_engine::ReorderPart>,
-    /// The nodes in closed disclosures, each with the button that opens it.
-    pub folded: HashMap<u32, u32>,
-    /// The elements around a box with an exit that have left the scene.
-    pub lost: Vec<motion::Element>,
-    pub details: details::Details,
-    pub blur: Option<crate::host::Editor>,
-    pub aim: Vec<(u32, crate::host::Aimed)>,
 }
 
 mod live;
@@ -441,7 +355,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut changed = false;
         // When the pictures that came are due at the latest, and when the last frame was.
         let mut pictures = (None::<f64>, 0.);
-        let mut moved = std::collections::HashSet::new();
+        let mut moved = intersect::Moved::default();
+        // Whether other pictures may be near the view since they were last asked for.
+        let mut scrolled = false;
         #[cfg(feature = "commands")]
         let mut epoch = ticket.epoch();
         let mut draining = false;
@@ -600,6 +516,19 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     watch.report(host, visits.active, seen.page)?;
                 }
             }
+            if scrolled {
+                #[cfg(feature = "commands")]
+                let Some(_images) = ticket.enter()?
+                else {
+                    return Ok(());
+                };
+                let surface = host.surface();
+                let images = surface.media.map_or(&[][..], |media| &media.images);
+                moved.look(&mut cache, &surface, images, seen.page, false);
+                cache.load(host.provider(), surface.view.snapshot, images);
+            }
+            // Those that wait for a frame's receipt scroll once more.
+            scrolled = !queued.is_empty();
             // A busy clock can dirty every frame before its receipt arrives.
             // Give a waiting input one turn before staging the next frame.
             let can_stage = pending.is_none() && !std::mem::take(&mut resume_input);
@@ -744,6 +673,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     if !cfg!(feature = "uniform") {
                         cache.enlarge(&surface, rows);
                     }
+                    moved.look(&mut cache, &surface, rows, seen.page, true);
                     cache.resolve(host.provider(), scene, rows, symbol_size)
                 };
                 #[cfg(feature = "canvas-trial")]
@@ -752,6 +682,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     host.canvases(&mut photos);
                     photos
                 };
+                let pictured = rows.iter().any(|row| row.kind != 2);
                 let mut drawings = vector::resolve(scene, &catalogue, vectors)?;
                 for row in rows.iter().filter(|row| row.kind == 2) {
                     let Some(record) = surface
@@ -898,6 +829,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         && exact_core_plan::focus_looks(surface.engine.plan()),
                     watch_keys: shown.is_none().then(|| api::keydown(plan)),
                     observed: observed || surface.engine.reads_places(),
+                    pictured,
                     #[cfg(feature = "commands")]
                     epoch,
                     #[cfg(feature = "commands")]
@@ -1020,14 +952,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             else {
                 return Ok(());
             };
-            let scrolls = match &action {
-                Action::Scrolled(t) | Action::Scroll(t, _) | Action::Window(t, _) => {
-                    moved.insert((t.node, t.generation));
-                    true
-                }
-                action => matches!(action, Action::Page(_)),
-            };
-            if scrolls {
+            if let Some(far) = moved.hear(&action, host.surface().view.size) {
+                scrolled |= far;
                 pictures.0 = pictures.0.map(|due| due.min(pictures.1 + TOGETHER));
             }
             // The worker must not wait on the frame clock. Hold only inputs that
@@ -1163,18 +1089,14 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     continue;
                 }
-                Action::Scrolled(_) => continue,
+                Action::Scrolled(..) => continue,
                 Action::Image(url, serial, image) => {
                     let soon = pictures.1 + TOGETHER;
                     if pictures.0.is_none_or(|due| due > soon) {
-                        let surface = host.surface();
-                        let rows = surface.media.map_or(&[][..], |media| &media.images);
-                        let scene = surface.view.snapshot;
-                        let mut rows = rows.iter().filter(|row| cache.uses(scene, row, &url));
-                        let near =
-                            rows.any(|row| intersect::near(&surface, row, seen.page, &moved));
+                        let near = cache.nears(&url);
                         pictures.0 = Some(if near { soon } else { pictures.1 + FAR });
                     }
+                    moved.catch_up(&mut cache, &host.surface(), seen.page);
                     cache.finish(url, serial, image);
                     let surface = host.surface();
                     if let Some(media) = surface.media {

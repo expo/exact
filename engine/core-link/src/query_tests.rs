@@ -140,7 +140,11 @@ fn each_plan_flag_has_one_searchable_name() {
 
 #[test]
 fn android_refuses_a_field_command_without_its_presenter() {
-    for command in ["blur()", r#"format("note", "bold")"#] {
+    for command in [
+        "blur()",
+        r#"format("note", "bold")"#,
+        r#"setRangeText("note", "…")"#,
+    ] {
         let source = format!(
             r#"component App:
   state note = ""
@@ -153,9 +157,15 @@ fn android_refuses_a_field_command_without_its_presenter() {
 "#
         );
         let plan = contract::compile(&source).unwrap();
-        let check = |fields| crate::check_android_commands(&plan, fields, false, false);
-        assert_eq!(check(true), Ok(()), "{command}");
-        let error = check(false).expect_err(command);
+        let check = |fields, replacements| {
+            crate::check_android_commands(&plan, fields, replacements, false, false)
+        };
+        assert_eq!(check(true, true), Ok(()), "{command}");
+        assert_eq!(
+            check(true, false).is_err(),
+            command.starts_with("setRangeText")
+        );
+        let error = check(false, false).expect_err(command);
         assert!(error.contains("exact_field_commands"), "{command}: {error}");
     }
 }
@@ -341,4 +351,77 @@ fn android_visibility_alert_dialog() {
     )
     .unwrap();
     assert!(crate::emit_android(&plan).unwrap_err().contains("dialog"));
+}
+
+#[test]
+fn android_visibility_uses_the_last_matching_time() {
+    for (tail, immediate) in [
+        ("visibility 0s", true),
+        ("visibility 600ms, visibility 0s", true),
+        ("visibility 0s, visibility 600ms", false),
+        ("visibility 0s 600ms", false),
+        ("all 600ms", false),
+    ] {
+        let plan = contract::compile(&format!(r#"component Drawer:
+  state open = true
+  view:
+    column visibility=(open ? "visible" : "hidden") translate=(open ? "0 0" : "100px 0") transition="translate 600ms, {tail}"
+"#)).unwrap();
+        if immediate {
+            crate::emit_android(&plan).unwrap();
+        } else {
+            let refusal = crate::android_presenter_refusals(&plan)
+                .find(|r| r.key == "host.android.transition.visibility")
+                .unwrap();
+            assert!(
+                !refusal.repair.starts_with("Replace `all`"),
+                "{}",
+                refusal.repair
+            );
+            assert!(refusal.repair.contains("after"), "{}", refusal.repair);
+            if tail == "all 600ms" {
+                assert!(refusal.repair.contains("`all`"), "{}", refusal.repair);
+            }
+        }
+    }
+}
+
+#[test]
+fn android_immediate_visibility_does_not_extend_apple_transitions() {
+    use exact_core_plan::BindingKey;
+    for list in ["visibility 0s", "translate 600ms, visibility 0s"] {
+        let plan = contract::compile(&format!(
+            "component Drawer:\n  view:\n    column transition=\"{list}\"\n"
+        ))
+        .unwrap();
+        for result in [
+            crate::admit_ios(&plan, false).map(|_| ()),
+            crate::admit_appkit(&plan, false, true, true),
+        ] {
+            let error = result.unwrap_err();
+            assert!(error.contains("value.style.transition"), "{error}");
+        }
+        let binding = plan
+            .bindings
+            .iter()
+            .find(|b| b.is_style(exact_core_plan::vocab::StyleId::Transition))
+            .unwrap();
+        assert_eq!(
+            exact_core_plan::presentation::refused_transitions(&plan, &binding),
+            ["visibility"]
+        );
+    }
+}
+
+#[test]
+fn android_checks_the_easing_of_cancelled_visibility_before_playing_a_slide() {
+    let plan = contract::compile(
+        r#"component Drawer:
+  view:
+    column transition="translate 600ms, visibility 600ms steps(2), visibility 0s"
+"#,
+    )
+    .unwrap();
+    assert!(crate::android_presenter_refusals(&plan)
+        .any(|r| r.key == "host.android.transition.translate" && r.repair.contains("easing")));
 }

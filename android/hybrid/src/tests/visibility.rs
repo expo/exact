@@ -1,0 +1,164 @@
+use super::*;
+
+#[test]
+fn bound_visibility_covers_the_panel_without_reflow() {
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    for word in ["hidden", "collapse"] {
+        let plan = contract::compile(&format!(
+            r#"component Drawer:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Menu" press=toggle
+      column height=80 visibility=(open ? "visible" : "{word}"):
+        button "Settings" press=toggle
+"#,
+        ))
+        .unwrap()
+        .encode();
+        let mut session =
+            Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+        for (now, hidden) in [(10, false), (20, true), (30, false)] {
+            assert!(!session.take_and_acknowledge_delta().unwrap().is_empty());
+            let scene = session.snapshot();
+            let root = scene.item(session.roots()[0]).unwrap();
+            let panel = scene.item(root.children[1]).unwrap();
+            let (geom, _, _) = session.node_sent_geom(root.children[1], &panel.node, None);
+            assert_eq!(geom.h_bits, 80f32.to_bits());
+            assert_eq!(geom.wire_flags & FLAG_COVERED != 0, hidden);
+            let revision = scene.header.revision;
+            let id = panel.children[0];
+            let generation = scene.item(id).unwrap().node.generation;
+            let menu = root.children[0];
+            let menu_generation = scene.item(menu).unwrap().node.generation;
+            assert_eq!(scene.inert(id), hidden);
+            if hidden {
+                assert!(!session.press(revision, id, generation, now - 1));
+            }
+            assert!(session.press(revision, menu, menu_generation, now));
+            if now == 10 {
+                // A second tap on the old frame must not reopen the panel.
+                session.press(revision, id, generation, now + 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn dynamic_visibility_refuses_independent_children() {
+    let plan = contract::compile(
+        r#"component Drawer:
+  state open = true
+  view:
+    column visibility=(open ? "visible" : "hidden"):
+      text "Settings" visibility="visible"
+"#,
+    )
+    .unwrap()
+    .encode();
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let error = Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure)
+        .err()
+        .unwrap();
+    assert!(error.contains("unset"), "{error}");
+}
+
+#[test]
+#[cfg(all(exact_native, exact_transforms))]
+fn immediate_visibility_keeps_the_slide_and_cancels_a_pending_hide() {
+    use exact_scene::Transform;
+    let source = r#"
+component Drawer:
+  state open = true
+  state hidden = false
+  task closing when !open:
+    after(600, hide)
+  action hide:
+    hidden = true
+  action toggle:
+    open = !open
+    hidden = false
+  view:
+    column gap=12:
+      button "Menu" press=toggle
+      column(width="15rem", visibility=(hidden ? "hidden" : "visible"), translate=(open ? "0 0" : "100px 0"), transition="translate 600ms, visibility 0s"):
+        button "Settings" press=toggle
+"#;
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    for (reverse, visibility) in [
+        (false, "visibility 0s"),
+        (true, "visibility 600ms, visibility 0s"),
+    ] {
+        let plan = contract::compile(&source.replace("visibility 0s", visibility))
+            .unwrap()
+            .encode();
+        let mut session =
+            Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+        session.set_test_clock_ms(100.);
+        session.take_and_acknowledge_delta().unwrap();
+        let scene = session.snapshot();
+        let root = scene.item(session.roots()[0]).unwrap();
+        let menu = root.children[0];
+        let panel = root.children[1];
+        let settings = scene.item(panel).unwrap().children[0];
+        assert!(session.press(
+            scene.header.revision,
+            menu,
+            scene.item(menu).unwrap().node.generation,
+            100
+        ));
+        session.take_and_acknowledge_delta().unwrap();
+        let due = session.next_deadline().unwrap();
+        assert_eq!(due.at_ms, 700.);
+        let scene = session.snapshot();
+        let (t, _) = scene.row::<Transform>(panel).unwrap();
+        assert_eq!(t.translate_timing.duration, 0.6);
+        if reverse {
+            session.set_test_clock_ms(400.);
+            let scene = session.snapshot();
+            assert!(session.press(
+                scene.header.revision,
+                settings,
+                scene.item(settings).unwrap().node.generation,
+                400
+            ));
+            session.take_and_acknowledge_delta().unwrap();
+            assert!(session.next_deadline().is_none());
+        }
+        for now in [699, 700] {
+            session.set_test_clock_ms(now as f64);
+            let hidden = now == 700 && !reverse;
+            let outcome = session.wake_deadline(due.token, now);
+            assert_eq!(
+                outcome,
+                if hidden {
+                    WakeOutcome::Ran
+                } else {
+                    WakeOutcome::Ignored
+                }
+            );
+            if hidden {
+                session.take_and_acknowledge_delta().unwrap();
+            }
+            let scene = session.snapshot();
+            let (geom, _, _) =
+                session.node_sent_geom(panel, &scene.item(panel).unwrap().node, None);
+            assert_eq!(geom.wire_flags & FLAG_COVERED != 0, hidden);
+            assert_eq!(scene.inert(settings), hidden);
+        }
+    }
+}

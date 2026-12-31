@@ -8,6 +8,8 @@ pub(in crate::desktop) struct Port {
     /// The content starts at its right edge and continues to the left.
     pub leftward: bool,
     pub joins_press: bool,
+    /// Whether the worker hears of each quarter of its view that it moves, for the pictures in it.
+    pub pictured: bool,
     pub quiet: Option<(f64, f64)>,
     /// Whether the window reports how far it has scrolled across, not down.
     pub across: bool,
@@ -123,7 +125,7 @@ impl Action {
 
 #[cfg(all(feature = "origin", feature = "providers"))]
 impl Action {
-    /// Whether the person pressed something, or Enter in a field, whose action can use the
+    /// Whether the person pressed something, Enter in a field or a reminder, whose action can use the
     /// clipboard.
     pub(in crate::desktop) fn presses(&self) -> bool {
         #[cfg(feature = "commands")]
@@ -135,6 +137,10 @@ impl Action {
         }
         #[cfg(feature = "tray")]
         if matches!(self, Action::Status(..)) {
+            return true;
+        }
+        #[cfg(feature = "notifications")]
+        if matches!(self, Action::Reminder(reminders::Tap::Run(_))) {
             return true;
         }
         matches!(
@@ -171,7 +177,7 @@ pub(in crate::desktop) enum Action {
     #[cfg(feature = "commands")]
     Open(u64, String),
     #[cfg(feature = "notifications")]
-    Reminder(String),
+    Reminder(reminders::Tap),
     Presented(u64),
     Appearance(appearance::System),
     /// Whether the window fills its display.
@@ -203,8 +209,9 @@ pub(in crate::desktop) enum Action {
         futures_channel::oneshot::Sender<bool>,
     ),
     Scroll(Target, exact_engine_api::ScrollPosition),
-    /// A scroller moved for the first time, to where the engine needs no report.
-    Scrolled(Target),
+    /// A scroller moved to where the engine needs no report. How far it is across and down, if that
+    /// can be told.
+    Scrolled(Target, Option<[f32; 2]>),
     Window(Target, [exact_engine_api::ScrollPosition; 2]),
     Press(Target),
     Click(Target, exact_engine_api::MouseRelease),

@@ -354,7 +354,7 @@ impl crate::job::JobState {
         next: &ConstraintSpace,
     ) -> Option<&'a ScrollRows> {
         let rows = mark.scroll.as_deref()?;
-        let obs = self.caches.observation(&node)?;
+        let obs = self.written(node)?;
         // A parent may keep its placement while this port publishes new rows.
         // The replacement can supply the next move only if it owns this bookmark.
         let replacement = self.patched_live.get(&node);

@@ -290,6 +290,47 @@ The setting tracks registration for this user and executable. Turn it off
 before moving the executable. Windows can also block a registered app in
 **Settings → Apps → Startup**. Call `openLoginItemSettings()` to open that page.
 
+## Show a reminder
+
+`scheduleLocal` from `@exact/notifications` shows a Windows notification, called a toast. Add the package and its grant to `app.json`:
+
+```json
+{
+  "app": { "id": "com.example.notes", "name": "Notes" },
+  "packages": ["@exact/notifications"],
+  "grants": ["notifications.deliver"],
+  "host": { "windows": { "window": { "keepRunning": true } } }
+}
+```
+
+```contract
+use scheduleLocal, cancelLocal from "@exact/notifications"
+routes nav:
+  home "/":
+    note "/notes/:id"
+component App:
+  action remind:
+    scheduleLocal(id="note-42", title="Review the draft", body="It is due today", tapUrl="/notes/42")
+  action clear:
+    cancelLocal(id="note-42")
+  view:
+    column gap=8:
+      if top(nav).name == "note":
+        text `Note ${top(nav).params.id}`
+      button "Remind me" press=remind
+      button "Clear" press=clear
+```
+
+The toast appears when the call runs. A second call with the same `id` replaces it, and `cancelLocal` removes it. A click opens `tapUrl` in the running app and brings its window forward, also when [the window is hidden](#keep-running-without-a-window). Without `tapUrl`, a click only brings the window forward. If the app no longer has the page, the start page opens.
+
+Windows keeps a toast in the notification center after the app ends. A click on it does nothing then. The next run can still remove it with `cancelLocal`. The check refuses `at` and `daily`, so choose the moment with a timer while the app runs.
+
+The app needs no installer for this. Its first reminder writes `app.name` and the largest square PNG in `icons` under `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\<app.id>`, where Windows looks up the sender of a toast. `exact dev windows` uses `<app.id>-dev`. Deleting the app's folder leaves the key, so an uninstaller should delete it.
+
+Windows asks for no permission. If the person turns the app's notifications off in **Settings → System → Notifications**, no toast appears and the app is not told. Call both functions from Contract, since the check refuses them in `app.ts`. `exact test --target windows` shows no toast.
+
+The build compiles the program on your computer, so it needs the tools that [an app's own module](#call-win32) needs.
+
 ## Hear a shortcut in any program
 
 A shortcut in `aria-keyshortcuts` works while the app's window has the focus. The `global-shortcuts` module hears one while the person works in another program. Install it from the app's folder:
@@ -473,6 +514,8 @@ component Region(size: number):
 
 In the page above, add `Region` below `App`, and put `Region(size=size)` after the loop over the displays. The layer takes the press in place of the stills, so make each `button` a `box` without `press`. A region starts at `all.left + floor(min(left, x) * size)` and `all.top + floor(min(top, y) * size)` in the pixels of all displays.
 
+Set `cursor="crosshair"` on the selection layer. If the same box can move a selection, use `cursor=(moving ? "move" : "crosshair")` with a boolean state named `moving`. Use `ns-resize` on the top and bottom edges, `ew-resize` on the sides, `nwse-resize` on the top left and bottom right corners, and `nesw-resize` on the other two corners. A handle with only a cursor leaves the drag to the layer underneath. Set `cursor="default"` on the toolbar to restore the arrow.
+
 ### What is in the picture
 
 The picture shows what the displays show, without the pointer. Hide your own window first, as the page does. A window that [protects its content](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity), as some video players and password managers do, is black or missing. On an HDR display the colors are those Windows gives to programs without HDR. An `image` shows a still of 3840 by 2160. It can show a larger one of up to 16 megapixels if the PNG is at most 32 MiB, and none of 7680 by 4320.
@@ -503,7 +546,7 @@ $to.Dispose(); $copy.Dispose()
 | Area | Runs | Refused by the check |
 | --- | --- | --- |
 | Text | Headings, paragraphs with mixed styles, inline links, `press` and `hover`, lists, `sans-serif`, `serif` and `monospace`, [bundled fonts](../styles.md#bundled-fonts), spacing, underline, line limits and `text-transform` | A `font-family` that starts with a font the app does not bundle |
-| Layout | Columns, rows, grids, `scroll`, long lists with `reachstart` and `reachend`, sticky headers and scroll snapping | A scrolling `overflow` that changes with state |
+| Layout | Columns, rows, grids, `scroll`, long lists with `reachstart` and `reachend`, sticky headers and scroll snapping | A scrolling `overflow` that changes with state, and `scroll-snap-stop` |
 | Fields | Text, search, email, telephone, URL, number and password fields and `textarea` with optional `rows`, any number of them | `markup` and `field-sizing="content"` in a `textarea`, and date and time inputs |
 | Files | `input type="file"` with `accept`, `multiple` and `webkitdirectory` | `showPicker` |
 | Controls | Buttons, checkboxes, radio buttons, switches, sliders, `select`, `input type="color"`, progress bars, and `details` with a `summary`, `open` and `toggle` | `details` missing `open` or `toggle` |
@@ -513,11 +556,11 @@ $to.Dispose(); $copy.Dispose()
 | Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, `navigate`, `traverseHistory`, `stopLoading`, the [events of a web page](../contract-grammar.md#frames-and-canvases), and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | The events of a web page on a document of the app, except `navigate` with `sandbox=""` |
 | Motion | `translate`, `rotate`, [`scale`](../motion.md#animate-a-change-with-transition), a 2D `transform` list and `transform-origin`. [`transition` and `keyframes`](#move-an-awning) play these, `opacity` and `background-color`. | Transitions and `keyframes` of other properties, `-exact-exit-animation`, 3D transforms, `box-shadow`, `text-shadow` and `filter` |
 | Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)`, [hints](#show-a-hint), and menus of [buttons](#open-a-menu-from-a-button) and [icons](#put-an-icon-in-the-notification-area) | Popovers other than a hint and a menu, and a menu inside a menu |
-| Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, [`setLocale`](../contract.md#translated-text), `focus`, `blur`, `scrollIntoView`, `scrollBy`, `close()`, `hideWindow()`, `exitFullscreen()` and [`requestFullscreen()`](../windows.md#show-the-window-full-screen) for the window | `scrollIntoView` with a row number, `openWindow` and other host commands |
+| Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, [`setLocale`](../contract.md#translated-text), `focus`, `blur`, `scrollIntoView` with an `id` or with [the key of a row](../pitfalls.md#scrolling-to-a-row-does-nothing), `scrollBy`, `close()`, `hideWindow()`, `exitFullscreen()` and [`requestFullscreen()`](../windows.md#show-the-window-full-screen) for the window | `then=` in `scrollIntoView`, `openWindow` and other host commands |
 | Facts | `exactTime()`, `exactViewport()`, `exactPage()` (whose `platform` is `"windows"`), `exactFrames()` (`updates` and `late` are both `0`), `exactGeometry()` for `scroll.visibleKeys` alone, and `exactSurface()` in an app with a Rust `canvas` | `exactDelivery()`, `exactCanvasPerformance()`, `exactSurface()` without a Rust `canvas`, other `exactGeometry()` fields, and `prefersReducedResourceUsage` in `exactViewport()` |
 | Keys | [`keydown`](../interactions.md#keyboard), `aria-keyshortcuts`, [`tabindex`](../accessibility.md#focus), and the arrows in [toolbars and grids](../controls.md#toolbars-and-grids) | `keyup`, `keycapture` |
 | Canvas | A `canvas` whose Rust drawer is listed under [`surfaces`](../../../@main/contract/reference/APP-JSON.md#packages-and-modules) in `app.json`, with `postMessage`, `message`, `error`, `exactSurface()`, literal `touch-action` (`auto`, `none`, `pan-x` or `pan-y`), `inputmode` (`"text"` or `"none"`), and [saving a PNG](../contract-grammar.md#save-a-picture-of-a-canvas) with `captureScreenshot` and `capture` | A bare `canvas`, a game under `worlds`, `@exact/shader`, `color(…)` arguments, a `canvas` in a transformed box or in an app with `"renderer": "uniform"` or `host.windows.pictureCache`, and `captureScreenshot` or `capture` without a Rust surface |
-| Logic | Actions, routes, [TypeScript functions](../typescript.md), which can [send a request](../typescript.md#what-a-function-can-use) in a mutation, and the app's [own Rust](#call-win32), including [GPU canvases](../../../@main/contract/reference/docs/recipes/gpu-module.md). From standard packages, a Contract action can call [`writeImage`](../../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address), a button press can call [`readImage`](../../../@main/modules/PACKAGES.md#paste-a-picture), and apps can use [`@exact/login-item`](../../../@main/modules/PACKAGES.md#exactlogin-item) and [`@exact/app-icon`](../../../@main/modules/PACKAGES.md#exactapp-icon), whose `setAppIcon` passes the check but always fails. | Native views and other `@exact/` package operations |
+| Logic | Actions, routes, [TypeScript functions](../typescript.md), which can [send a request](../typescript.md#what-a-function-can-use) in a mutation, and the app's [own Rust](#call-win32), including [GPU canvases](../../../@main/contract/reference/docs/recipes/gpu-module.md). From standard packages, a Contract action can call [`writeImage`](../../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address), a button press can call [`readImage`](../../../@main/modules/PACKAGES.md#paste-a-picture), [`scheduleLocal` and `cancelLocal`](#show-a-reminder) show and remove a reminder, and apps can use [`@exact/login-item`](../../../@main/modules/PACKAGES.md#exactlogin-item) and [`@exact/app-icon`](../../../@main/modules/PACKAGES.md#exactapp-icon), whose `setAppIcon` passes the check but always fails. | Native views and other `@exact/` package operations |
 
 ### Move an awning
 
@@ -925,13 +968,13 @@ component App:
         image shown alt="The lake at dawn"
 ```
 
-Give each picture a new name. The page caches pictures by address. Two images of the same address share one decode. After the first call opens the module, the image worker can ask its `IMAGE_DECODER` to read a file under `app:/data/modules/photo/`. The built-in readers and Windows codecs go first. The provider can read up to 32 MiB, or 8 MiB for HEIC and AVIF. Both original and decoded sizes must fit 16 megapixels and 8192 pixels on each side.
+Give each picture a new name. The page caches pictures by address. Two images of the same address share one decode. The image worker can ask the module's `IMAGE_DECODER` to read a file under `app:/data/modules/photo/`. The built-in readers and Windows codecs go first. The provider can read up to 32 MiB, or 8 MiB for HEIC and AVIF. Both original and decoded sizes must fit 16 megapixels and 8192 pixels on each side.
 
 Return `None` for another format or `Some(Err(reason))` for a damaged photo. If the first decode fails, the image's `error` action gets the reason. If the decoder refuses a larger size later, the viewer keeps the smaller picture. Windows logs the reason and the action does not run. Return upright pixels in row order from the top left, four bytes per pixel in RGBA order with straight alpha. Convert wide-gamut colours to sRGB first.
 
 This crate decodes the whole photo. A decoder that can reduce it as it reads can use `_target`, the box in device pixels. The worker asks for 2048 by 2048 while the size is unknown. Give the original upright size in `natural` and the decoded size in `width` and `height`. When the box grows beyond the requested and returned sizes, the worker asks again if the original has more detail.
 
-The same [decoder works on Linux](linux.md#show-a-picture-that-a-module-saved). For a provider without this callback, save a PNG and return its address instead.
+The same [decoder works on Linux](linux.md#show-a-picture-that-a-module-saved), which also asks it for [pictures from the web, from the package and from chosen files](linux.md#show-heic-and-avif-photos). For a provider without this callback, save a PNG and return its address instead.
 
 The [`heic-rs`](https://crates.io/crates/heic-rs) crate is written in Rust and has the MIT or the Apache-2.0 license. Exact does not include it. Read the license of every crate that you ship.
 

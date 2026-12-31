@@ -491,6 +491,8 @@ pub(super) fn body_links(p: &Plan, session: bool, any: bool) -> Result<String, S
         for bytes in bodies {
             exact_core_eval::lower(&bytes)?;
         }
+        // An edit can make an action long enough to be shared instead of copied into its callers.
+        writeln!(out, "// {}", exact_plan::code_links::ACTION_CALLS).unwrap();
         out.push_str("exact_core_plan::Links {\n    body: exact_core_plan::Bodies { admits: None, lower: exact_core_eval::lower },\n    opcodes: exact_core_eval::supports,\n");
         return Ok(out);
     }
@@ -1359,7 +1361,7 @@ pub(super) fn require_presenters(p: &Plan, target: Option<NativeTarget>) -> Resu
         if let Some(issue) = android_presenter_refusals(p).next() {
             return Err(format!("{} {}", issue.message, issue.repair));
         }
-        return check_android_commands(p, true, true, true).map_err(String::from);
+        return check_android_commands(p, true, true, true, true).map_err(String::from);
     } else if !apple_scene && super::plan_uses_gradient(p) {
         "linear backgrounds require a native LinearGradient presenter"
     } else if !apple_scene && p.bindings.iter().any(|b| rotates(&b)) {

@@ -33,7 +33,10 @@ pub(crate) fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut St
         include_str!("../swift/ListMenus.swift")
     ] else r#"@inline(__always) func takeMacListKeys(_: SessionView, _: Snapshot, _: ExactSceneNode, shortcut: Bool) -> Bool? { nil }
 "#);
-    swift_sources!(swift; selected.sidebar_list => [include_str!("../swift/SidebarList.swift")]
+    swift_sources!(swift; selected.sidebar_list => [
+        include_str!("../../../apple/panes/SidebarSelection.swift"),
+        include_str!("../swift/SidebarList.swift")
+    ]
         else r#"@inline(__always) func syncMacSidebarFocus(_: ExactWindow) {}
 struct MacSidebarLists {
   @MainActor @inline(__always) func track(_ view: NSView, in page: NSView) -> NSLayoutConstraint {
@@ -294,8 +297,6 @@ private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
         "appDialogRowsChanged(_ revision: Revision) -> Bool" => ["{ !revision.dialogs.isEmpty }"], "false";
         "retireAppPresentations(_ host: SessionView)" => "(host.dialogHostStorage as? MacDialogHost)?.retirePresentations()";
         "appRemovesDialog(_ row: ExactSceneRemoval) -> Bool" => ["{ row.table == SceneTable.dialog.rawValue }"], "false";
-        "frontAppDialog(_ host: SessionView) -> NSView?" =>
-            ["{ (host.dialogHostStorage as? MacDialogHost)?.frontSheet }"], "nil";
         "isExternallyHostedAppDialog(_ host: SessionView, _ dialogId: UInt32) -> Bool" =>
             "(host.dialogHostStorage as? MacDialogHost)?.isExternallyHostedDialog(dialogId) ?? false", "false";
         "macInputWindow(_ host: SessionView) -> NSWindow?" =>
