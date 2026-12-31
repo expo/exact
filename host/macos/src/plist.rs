@@ -290,6 +290,7 @@ fn render(
     Ok(xml)
 }
 
+#[cfg(test)]
 pub(crate) fn module_entitlements(
     packages: &Packages,
     id: &str,

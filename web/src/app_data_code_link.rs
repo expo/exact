@@ -184,7 +184,7 @@ pub(crate) fn build_direct_module(
             }
             writeln!(
                 js,
-                "import $ki{i} from {};",
+                "import {{importObject as $ki{i}}} from {};",
                 quote(&format!("./{imports_file}"))
             )
             .unwrap();

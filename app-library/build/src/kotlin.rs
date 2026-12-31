@@ -406,6 +406,20 @@ fn ensure_exact_coroutines_jar(
     Ok(coro_out)
 }
 
+/// True if `jar` is `kotlinx-coroutines-core-jvm` (by name or ZIP entry), preventing duplicate
+/// `kotlinx.coroutines` classes in R8 when an app provides a renamed local JAR.
+fn jar_provides_coroutines(jar: &Path) -> bool {
+    if jar
+        .file_name()
+        .and_then(|s| s.to_str())
+        .is_some_and(|n| n.starts_with("kotlinx-coroutines-core-jvm"))
+    {
+        return true;
+    }
+    const MARKER: &[u8] = b"kotlinx/coroutines/CoroutineDispatcher.class";
+    fs::read(jar).is_ok_and(|bytes| bytes.windows(MARKER.len()).any(|w| w == MARKER))
+}
+
 struct PreparedJvmInputs {
     all_sources: Vec<PathBuf>,
     compile_cp: String,
@@ -438,21 +452,13 @@ fn prepare_kotlin_jvm_inputs(
     let mut runtime_jars = Vec::new();
     let need_coro = uses_kotlinx_coroutines(&all_sources, &cfg);
     if need_coro {
-        let user_has_coro = deps.classpath_jars.iter().any(|p| {
-            p.file_name()
-                .and_then(|s| s.to_str())
-                .is_some_and(|n| n.starts_with("kotlinx-coroutines-core-jvm"))
-        });
-        let coro_core = if user_has_coro {
-            deps.classpath_jars
-                .iter()
-                .find(|p| {
-                    p.file_name()
-                        .and_then(|s| s.to_str())
-                        .is_some_and(|n| n.starts_with("kotlinx-coroutines-core-jvm"))
-                })
-                .unwrap()
-                .clone()
+        let user_coro = deps
+            .classpath_jars
+            .iter()
+            .find(|p| jar_provides_coroutines(p))
+            .cloned();
+        let coro_core = if let Some(jar) = user_coro {
+            jar
         } else {
             if !tools.coroutines_jar.is_file() {
                 return Err(format!(
