@@ -24,6 +24,8 @@ use exact_diag::{ids, Diagnostic};
 use exact_macos::build::{self, BuildError};
 use exact_op::{Next, Outcome, Request, Verdict};
 use serde_json::{json, Value};
+#[cfg(test)]
+use std::time::{SystemTime, UNIX_EPOCH};
 use std::{
     collections::BTreeSet,
     fs,
