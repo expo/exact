@@ -5845,6 +5845,9 @@ Explicit width and height work across hosts. When its preferred size
 changes, a widget can call `events.intrinsicSize(width, height)` on Android,
 with positive dimensions in dp, or `events.intrinsicSize(size)` on iOS and
 macOS, with a `CGSize` in points. The host ignores stale mount updates.
+A widget can report a size from its constructor on, in Swift after
+`super.init(events: events)`, until `destroy()`. Of the sizes that it reports
+while the host creates it, the host uses the last, once the widget is in place.
 
 A widget that reports no size and gets none is 0 high on the native hosts, so
 nothing shows. To fill the space that is left with `flex=1`, give the `column`
