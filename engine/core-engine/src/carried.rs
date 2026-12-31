@@ -8,6 +8,15 @@ use exact_core::scene_delta::{
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    /// Cache this with the displayed exit before the mount goes away. Match it
+    /// only against active departures in this session and under the same parent.
+    #[cfg(not(exact_core_no_std))]
+    pub fn exit_address(&self, node: u32, generation: u32) -> Option<Vec<u8>> {
+        let (session, slot) = self.shown_node(node, generation)?;
+        let (_, site) = self.view.sites.site(session.core(), slot)?;
+        Some(exit_address(session.core(), slot, site.declaration))
+    }
+
     /// The session's journal lines, for a comparison of what each engine journals.
     #[doc(hidden)]
     pub fn journal_lines(&self) -> Vec<String> {
@@ -298,7 +307,7 @@ pub(super) fn publish_media(
         _ => String::new(),
     };
     let flags = video_flags(set.as_ref(), &src);
-    #[cfg(any(exact_now_playing, exact_video_part))]
+    #[cfg(any(exact_now_playing, exact_video_part, exact_video_cuts))]
     let (mut src, mut flags) = (src, flags);
     #[cfg(exact_now_playing)]
     {
@@ -308,9 +317,26 @@ pub(super) fn publish_media(
     {
         flags |= append_part(&mut src, set.as_ref());
     }
+    #[cfg(exact_video_cuts)]
+    {
+        flags |= append_cuts(&mut src, set.as_ref())?;
+    }
     let media = exact_scene::VideoMedia::new(node, flags, fit, volume, rate, position);
     crate::publication::insert(sides, media, src);
     Ok(())
+}
+
+#[cfg(any(test, exact_video_cuts))]
+fn append_cuts(src: &mut String, set: &dyn Set) -> Result<u32, exact_core::CoreFault> {
+    let Some(list) = column_text(set, PropId::VideoCuts) else {
+        return Ok(0);
+    };
+    list.with_str(|cuts| {
+        src.try_reserve(1 + cuts.len())?;
+        src.push('\0');
+        src.push_str(cuts);
+        Ok(1 << 13)
+    })
 }
 
 #[cfg(any(test, exact_now_playing))]
@@ -718,16 +744,34 @@ fn pivot_offset(
     [x * by_x, y * by_y, x_pct * by_x, y_pct * by_y]
 }
 
+/// A declaration can occur under several nested keys and component uses. The
+/// region address already includes their types, lengths and duplicate ordinals.
+#[cfg(any(exact_native, not(exact_core_no_std)))]
+pub(super) fn exit_address(
+    core: &exact_core::CoreSession,
+    slot: exact_core::SlotId,
+    declaration: u32,
+) -> Vec<u8> {
+    let mut address = declaration.to_le_bytes().to_vec();
+    if let Some(exact_core::keyed::Scalar::Utf8(path)) =
+        core.repeated_row(slot).and_then(|row| row.key(0))
+    {
+        address.extend_from_slice(path.as_bytes());
+    }
+    address
+}
+
 /// Resolved CSS keyframe animations (`animation` and `-exact-exit-animation`) projected onto
 /// `Table::KeyframeAnim` via the `EXKA` wire format.
 #[cfg(exact_native)]
 pub(super) fn keyframe_anim_row(
     node: u32,
+    address: impl FnOnce() -> Option<Vec<u8>>,
     paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
 ) -> Result<Option<(exact_scene::KeyframeAnim, String)>, String> {
     use exact_core_plan::paint::{AnimEasing, AnimEntry};
     use exact_scene::motion::{
-        anim_flag, encode_base64_motion, WireAnim, WireEasing, WireStop, WireTimeline,
+        anim_flag, encode_base64_addressed, WireAnim, WireEasing, WireStop, WireTimeline,
     };
     let Some(paint) = paint else {
         return Ok(None);
@@ -843,8 +887,18 @@ pub(super) fn keyframe_anim_row(
     let flags = u32::from(!enter_wire.is_empty()) * anim_flag::HAS_ENTER
         | u32::from(!exit_wire.is_empty()) * anim_flag::HAS_EXIT
         | u32::from(start.is_some()) * anim_flag::HAS_START;
-    let wire = encode_base64_motion(&enter_wire, &exit_wire, timeline.as_ref())
-        .map_err(|e| format!("node {node} keyframe animation wire encoding failed: {e}"))?;
+    let address = if exit_wire.is_empty() {
+        None
+    } else {
+        address()
+    };
+    let wire = encode_base64_addressed(
+        &enter_wire,
+        &exit_wire,
+        timeline.as_ref(),
+        address.as_deref(),
+    )
+    .map_err(|e| format!("node {node} keyframe animation wire encoding failed: {e}"))?;
     let row = exact_scene::KeyframeAnim::new(node, flags, start.unwrap_or_default());
     Ok(Some((row, wire)))
 }

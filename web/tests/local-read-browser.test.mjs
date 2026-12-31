@@ -4,7 +4,8 @@ import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {staticPublication} from '../serve/static-publication.mjs';
-import {scriptIn, webPublisher} from './support/browser.mjs';
+import {publishedPage, scriptIn, webPublisher, withBrowserApp} from './support/browser.mjs';
+import {registerScriptStreams} from './support/script-streams.mjs';
 
 const fixture = join(import.meta.dir, 'fixtures/local-read');
 
@@ -1262,6 +1263,7 @@ export async function received(room: string): Promise<number> {
       app, '--out', out, '--json']);
     expect(built.exitCode, built.stdout.toString() + built.stderr.toString()).toBe(0);
     writeFileSync(out + '.json', built.stdout);
+    expect(readFileSync(join(out, 'index.html'), 'utf8')).not.toContain('$sourceResult');
     const {modules} = await import(scriptIn(out, 'exact-modules.*.mjs'));
     const host = modules({}, {'local/workspace': async () => ({
       __exact: {streams: {idle: [{kind:'number'}, {kind:'lossless'}]}},
@@ -1323,8 +1325,110 @@ export async function total(): Promise<number> { return count(); }`,
         app, '--out', out, '--json']);
       expect(built.exitCode, built.stdout.toString() + built.stderr.toString()).toBe(0);
       expect(readFileSync(scriptIn(out, 'exact-modules.*.mjs'), 'utf8')).not.toContain('@stream ');
+      expect(readFileSync(join(out, 'index.html'), 'utf8')).not.toContain('$sourceResult');
     }
   } finally {
     rmSync(root, {recursive: true, force: true});
   }
 }, 30000);
+
+test('a resource shows each yield from app.ts and closes both iterators once', () =>
+  withBrowserApp('workspace', async (root, browser) => {
+    const app = writeApp(root, {
+      'app.json': '{"app":{"id":"test.frames","name":"Frames"},"packages":["local/workspace"]}',
+      'app.contract': `component App:
+  state workspace = "notes"
+  state open = true
+  resource latest = revision(workspace) when open as shape number else empty()
+  action move:
+    workspace = "logs"
+  action retry:
+    refresh latest
+  action close:
+    open = false
+  view:
+    column:
+      text \`Revision \${latest}\` testId="revision"
+      text (failed(latest) ? "failed" : pending(latest) ? "waiting" : "current")
+      button "Logs" press=move
+      button "Retry" press=retry
+      button "Close" press=close
+`,
+      'modules/workspace/module.contract': `type Frame = { workspace: string, cbor: bytes }
+module:
+  stream frames(workspace: string): Frame lossless(8)
+`,
+      'modules/workspace/web/index.mjs': `
+globalThis.feeds = [];
+export async function* frames({workspace}, {signal}) {
+  const feed = {workspace, seen: [], stops: 0};
+  const attempt = feeds.push(feed);
+  try {
+    if (attempt === 3) return;
+    for (let i = 1; i <= (attempt === 1 ? 20 : 1); i++) {
+      yield {workspace, cbor: new Uint8Array([0xa1, attempt === 6 ? 42 : i])};
+      feed.seen.push(document.querySelector('[data-testid="revision"]').textContent);
+    }
+    if (attempt === 2) throw Error("disconnected");
+    if (attempt >= 4) {
+      feed.waiting = true;
+      await new Promise(resolve => signal.addEventListener("abort", resolve, {once:true}));
+    }
+  } finally { feed.stops++; }
+}
+`,
+      'app.ts': `import { frames } from "local/workspace";
+export async function* revision(workspace: string) {
+  try {
+    for await (const { cbor } of frames({ workspace })) yield cbor[1];
+  } finally { console.log("finished " + workspace); }
+}
+`,
+    });
+    const page = await publishedPage(app, join(root, 'site'), browser, {init: () => {
+      window.finished = [];
+      const log = console.log;
+      console.log = line => line.startsWith('finished ') ? window.finished.push(line) : log(line);
+    }});
+    const click = name => page.getByRole('button', {name}).click();
+    const shows = text => page.getByText(text, {exact:true}).waitFor();
+    const ended = n => page.waitForFunction(n => window.finished.length === n, n);
+    await ended(1);
+    await shows('Revision 20');
+    await shows('current');
+    expect(await page.evaluate(() => feeds[0].seen)).toEqual(Array.from({length:20}, (_, i) => 'Revision ' + (i+1)));
+    await click('Retry');
+    await ended(2);
+    await shows('failed');
+    await shows('Revision 1');
+    await click('Retry');
+    await ended(3);
+    await shows('failed');
+    await click('Retry');
+    await page.waitForFunction(() => feeds[3]?.waiting);
+    await shows('current');
+    await click('Logs');
+    await page.waitForFunction(() => feeds[4]?.waiting);
+    await ended(4);
+    await shows('current');
+    // Close at yield, before the next read. Aborting a pending read alone cannot run this finally.
+    await page.evaluate(() => {
+      const close = new MutationObserver(() => {
+        if (document.querySelector('[data-testid="revision"]').textContent !== 'Revision 42') return;
+        close.disconnect();
+        Array.from(document.querySelectorAll('button')).find(b => b.textContent === 'Close').click();
+      });
+      close.observe(document.body, {subtree:true, childList:true, characterData:true});
+    });
+    await click('Retry');
+    await ended(6);
+    expect(await page.evaluate(() => feeds[5].seen)).toEqual([]);
+    expect(await page.evaluate(() => feeds.map(f => [f.workspace, f.stops]))).toEqual([
+      ['notes', 1], ['notes', 1], ['notes', 1], ['notes', 1], ['logs', 1], ['logs', 1],
+    ]);
+    expect(await page.evaluate(() => window.finished)).toEqual([
+      'finished notes', 'finished notes', 'finished notes', 'finished notes', 'finished logs', 'finished logs',
+    ]);
+  }), 30000);
+
+registerScriptStreams(writeApp);

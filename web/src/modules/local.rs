@@ -314,7 +314,7 @@ fn decoder(
 }
 
 /// Publishes the worker that decodes pictures with `web/image-decoder` of the module, if it has one
-/// and the app has an `image`.
+/// and the app displays an `image` or requests an `Image`.
 pub(super) fn image_decoder(
     plan: &Plan,
     app: &Path,

@@ -491,7 +491,9 @@ pub(crate) fn combine_all_modules(
     let hash = hash12(js.as_bytes());
     let asset_path = format!("assets/app.{hash}.mjs");
 
+    let mut iterator_sources = BTreeSet::new();
     let mut merge = |m: AppModule| {
+        iterator_sources.extend(m.iterator_sources);
         exports.extend(m.exports);
         for w in m.wasm_paths {
             if !wasm_paths.contains(&w) {
@@ -524,6 +526,7 @@ pub(crate) fn combine_all_modules(
         assets,
         typescript,
         local_imports: ts_local_imports,
+        iterator_sources,
         client: ts_client,
         wasm_paths,
         extra_modules,

@@ -67,6 +67,11 @@ impl SourceMap {
         errors.extend(crate::pictures::refusals(full, target, Some(map)));
         errors.extend(crate::surface_colors::refusals(full, target, Some(map)));
         if selected {
+            errors.extend(crate::module_targets::visible_visits_refusal(
+                plan,
+                target,
+                Some(self),
+            ));
             check_tilts(plan, target, Some(self), &mut errors);
             check_window_placement(plan, target, Some(self), &mut errors);
             check_sidebar(plan, target, Some(self), &mut errors);
