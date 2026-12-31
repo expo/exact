@@ -369,6 +369,23 @@ extension MultilineLineHeightMain {
       }
       emoji.frame = area.frame
       emoji.text = "H\n🧩H\nH"
+      host.snapshot!.hints.content_sizing = 0
+      style(font)
+      let fixedFrame = emoji.frame
+      emoji.selectedRange = NSRange(location: 2, length: 2)
+      emoji.insertText("H")
+      check(emoji.sizeThatFits(offer).height == 3 * line, "fixed text area kept a removed emoji")
+      emoji.insertText("🧩")
+      check(
+        emoji.sizeThatFits(offer).height == whole.height && emoji.frame == fixedFrame,
+        "fixed text area missed a typed emoji or changed its frame")
+      for height in [line, fixedFrame.height] {
+        emoji.frame.size.height = height
+        emoji.layoutIfNeeded()
+        let expected = height == line ? 3 * line : whole.height
+        check(emoji.sizeThatFits(offer).height == expected, "fixed text area ignored a resize")
+      }
+      host.snapshot!.hints.content_sizing = 1
       host.snapshot!.style.line_height_set = 1
       host.snapshot!.style.line_height = Float(line)
       style(font)

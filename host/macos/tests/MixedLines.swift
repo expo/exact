@@ -167,7 +167,7 @@ class MacGrowingBase: NSTextView {
       (area.textContainerInset, area.textContainer!.lineFragmentPadding) = (.zero, 0)
       (area.isVerticallyResizable, area.drawsBackground) = (false, false)
       let middle = box([font, NSFont(name: "AppleColorEmoji", size: size)!])
-      let extra = kind == "growing" ? middle.above + middle.below - line : 0
+      let extra = kind != "reader" ? middle.above + middle.below - line : 0
       area.frame.size.height += extra
       let text = kind == "reader" ? "H\nH\nH" : "H\n🧩H\nH"
       if kind == "reader" {
@@ -209,10 +209,20 @@ class MacGrowingBase: NSTextView {
               && $0.maxY >= expected[$1]
           },
         "\(kind) editor of \(size) selects \(selected)")
-      if kind == "growing" && room == 0 {
+      if kind == "fixed" {
+        for height in [line, area.frame.height] {
+          area.minSize.height = height
+          layout.ensureLayout(for: layout.documentRange)
+          let expected = 3 * line + (height == line ? 0 : extra)
+          precondition(
+            layout.usageBoundsForTextContainer.height == expected,
+            "fixed editor of \(size) ignored a resize to \(height)")
+        }
+      }
+      if kind != "reader" && room == 0 {
         area.frame.size.width = size * 2.2
         area.string = "HH H🧩 HH"
-        area.applyGrowingEditor(ExactSceneTextStyle())
+        area.applyGrowingEditor(ExactSceneTextStyle(), grows: kind == "growing")
         layout.ensureLayout(for: layout.documentRange)
         let wrapped = inkEdges(area)
         precondition(

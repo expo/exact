@@ -1,4 +1,6 @@
-@inline(__always) private func resizeEditorLines<T>(_: @autoclosure () -> T) {}
+@inline(__always) private func resizeEditorLines<T>(
+  _: @autoclosure () -> T, available: @autoclosure () -> CGFloat
+) {}
 @inline(__always) private func editorFallback<T>(_: T, _: @autoclosure () -> Bool) {}
 
 class MacGrowingArea: MacGrowingBase {
@@ -16,7 +18,10 @@ class MacGrowingArea: MacGrowingBase {
   }
 
   override var minSize: NSSize {
-    didSet { refit() }
+    didSet {
+      refit()
+      resizeLinesToViewport()
+    }
   }
 
   private func refit() {
@@ -26,7 +31,14 @@ class MacGrowingArea: MacGrowingBase {
 
   override func setFrameSize(_ size: NSSize) {
     super.setFrameSize(fitted(size))
-    resizeEditorLines(textLayoutManager)
+    resizeLinesToViewport()
+  }
+
+  private func resizeLinesToViewport() {
+    resizeEditorLines(
+      textLayoutManager,
+      available: growsWithText || minSize.height <= 0
+        ? .infinity : minSize.height - 2 * textContainerInset.height)
   }
 
   private func fitted(_ size: NSSize) -> NSSize {
@@ -61,7 +73,8 @@ class MacGrowingArea: MacGrowingBase {
     let fixed = leading?.line ?? fixedLine(authored)
     let line = fixed == nil && (grows || authored == nil) ? own : nil
     let height = fixed ?? line?.height ?? 0
-    editorFallback(textLayoutManager, grows && line != nil)
+    editorFallback(textLayoutManager, line != nil)
+    resizeLinesToViewport()
     omitsLineGap(self, own != nil && height > 0)
     let paragraph = NSMutableParagraphStyle()
     paragraph.lineSpacing = leading?.spacing ?? lineRoom(authored)
