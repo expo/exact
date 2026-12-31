@@ -196,6 +196,14 @@ extension NSTextField {
     }
   }
 
+  /// An edit can add or remove a glyph that reaches past the line.
+  fileprivate func fitTallGlyphs() {
+    guard let editor = currentEditor() as? NSTextView,
+      tallGlyphRoom(editor) != editor.textContainerInset.height
+    else { return }
+    alignMacEditor()
+  }
+
   func alignMacEditor(fieldNarrowed: Bool = false) {
     // AppKit retains the clip installed at selection time across padding
     // changes. Resize it in place so marked text and selection stay intact.
@@ -205,7 +213,7 @@ extension NSTextField {
     let rect = cell.drawingRect(forBounds: bounds)
     let narrowed = fieldNarrowed || rect.width < clip.frame.width
     clearMacEditorInset(clip)
-    if clip.frame != rect { clip.frame = rect }
+    if let editor = clip.documentView as? NSTextView { showTallGlyphs(editor, in: clip, rect) }
     guard !isBezeled, !isBordered, let editor = clip.documentView as? NSTextView,
       !editor.hasMarkedText(), editor.selectedRange().length == 0
     else { return }
@@ -215,6 +223,33 @@ extension NSTextField {
       editor.scrollRangeToVisible(editor.selectedRange())
     }
   }
+}
+
+/// AppKit clips the editor of a field to the line of the field's font. Extend the clip where a glyph
+/// of another font, such as a Thai or Arabic mark, reaches past that line. The line stays in place.
+@MainActor private func showTallGlyphs(_ editor: NSTextView, in clip: NSClipView, _ line: NSRect) {
+  let room = tallGlyphRoom(editor)
+  let rect = line.insetBy(dx: 0, dy: -room)
+  if editor.textContainerInset.height != room {
+    editor.textContainerInset.height = room
+    editor.frame.size.height = rect.height
+  }
+  if clip.frame != rect { clip.frame = rect }
+}
+
+/// How far the shown text or placeholder reaches past its line, on the side where it reaches farther.
+@MainActor private func tallGlyphRoom(_ editor: NSTextView) -> CGFloat {
+  guard let field = editor.delegate as? NSTextField, let font = field.font else { return 0 }
+  var text = editor.textStorage as NSAttributedString?
+  if text?.length == 0 {
+    text =
+      field.placeholderAttributedString
+      ?? NSAttributedString(string: field.placeholderString ?? "", attributes: [.font: font])
+  }
+  guard let text, !text.string.utf8.allSatisfy({ $0 < 128 }) else { return 0 }
+  let ink = CTLineGetImageBounds(CTLineCreateWithAttributedString(text), nil)
+  return ink.isEmpty
+    ? 0 : max(0, ceil(ink.maxY - floor(font.ascender)), ceil(-ink.minY - floor(-font.descender)))
 }
 
 @MainActor protocol MacInsetCell: NSTextFieldCell {
@@ -258,6 +293,9 @@ extension MacInsetCell {
   }
 
   func restoreLinePadding(of editor: NSText) {
+    if let editor = editor as? NSTextView, editor.textContainerInset.height != 0 {
+      editor.textContainerInset.height = 0
+    }
     guard let linePadding else { return }
     (editor as? NSTextView)?.textContainer?.lineFragmentPadding = linePadding
     self.linePadding = nil
@@ -501,6 +539,7 @@ extension MacSingleLine {
       let (selection, old) = (editor.selectedRange(), NSString(string: editor.string))
       editor.string = value
       editor.restoreSelection(selection, in: old)
+      fitTallGlyphs()
     } else {
       stringValue = value
     }
@@ -510,6 +549,7 @@ extension MacSingleLine {
 
   func lineChanged() {
     watchMacChoices(self)
+    fitTallGlyphs()
     guard !isComposing else { return }
     cutCommittedLine(self)
     guard !writingValue else { return }

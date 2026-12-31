@@ -1022,6 +1022,14 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
   var placeholderCache: MacPlaceholderCache?
   var linePadding: CGFloat?
 
+  // Single-line mode draws text and placeholders of any font but the system's on a fixed baseline,
+  // away from the line of the editor. Drawing leaves the mode out. Editing keeps it, because it
+  // turns the line breaks of a paste into spaces.
+  override var usesSingleLineMode: Bool {
+    get { NSGraphicsContext.current == nil && super.usesSingleLineMode }
+    set { super.usesSingleLineMode = newValue }
+  }
+
   override func drawInterior(withFrame rect: NSRect, in view: NSView) {
     smoothMacCell(view)
     super.drawInterior(withFrame: stillFrame(rect, in: view), in: view)
