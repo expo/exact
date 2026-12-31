@@ -27,28 +27,41 @@ final class LayoutPan: PanSelection {
     captureSelection(at: view)
   }
 
+  /// Whether an element between the touched view and this one has `-exact-pan-start="none"`.
+  private func isStopped(below hit: UIView?) -> Bool {
+    var next = hit
+    while let child = next, child !== view {
+      for case let gate as ScrollPolicyPan in child.gestureRecognizers ?? []
+      where gate.policy.stopsPan { return true }
+      next = child.superview
+    }
+    return false
+  }
+
+  private func startsInBand(_ p: CGPoint) -> Bool {
+    guard policy.panStartLength > 0, let view else { return true }
+    let box = view.convert(view.bounds, to: nil)
+    let distance: CGFloat
+    switch (policy >> 6) & 3 {
+    case 0: distance = p.x - box.minX
+    case 1: distance = box.maxX - p.x
+    case 2: distance = p.y - box.minY
+    default: distance = box.maxY - p.y
+    }
+    return p.x >= box.minX && p.x <= box.maxX && p.y >= box.minY && p.y <= box.maxY
+      && distance <= policy.panStartLength
+  }
+
   override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
     if deliver != nil, contact == nil, let first = touches.first {
       let p = first.location(in: nil)
-      if policy.panStartLength > 0, let view {
-        let box = view.convert(view.bounds, to: nil)
-        let distance: CGFloat
-        switch (policy >> 6) & 3 {
-        case 0: distance = p.x - box.minX
-        case 1: distance = box.maxX - p.x
-        case 2: distance = p.y - box.minY
-        default: distance = box.maxY - p.y
+      if !startsInBand(p) || isStopped(below: first.view) {
+        guard policy.panPolicy != 0 else {
+          state = .failed
+          return
         }
-        if p.x < box.minX || p.x > box.maxX || p.y < box.minY || p.y > box.maxY
-          || distance > policy.panStartLength
-        {
-          guard policy.panPolicy != 0 else {
-            state = .failed
-            return
-          }
-          scrollOnly = true
-          cancelsTouchesInView = false
-        }
+        scrollOnly = true
+        cancelsTouchesInView = false
       }
       touchDown(p, on: scrollOnly ? nil : first.view)
     }

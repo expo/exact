@@ -886,20 +886,36 @@ component Panel(title: string):
 
 A build for any platform holds the body of `Panel` once for both uses. A use gets a copy of its own when its content has a row with `delete=`, a `section`, a `list virtualized=true`, or a component that has state and is copied itself. A component directly in a `list` is copied unless the list has `listStyle="none"`. A native build also copies a component that has `children` in two places, if they are rows with the platform's look in only one of them, or if they are in different elements of the same `list`. If one of the places scrolls, it copies a use whose content has an element with a `position`, unless both places are directly in a `list` or a `scroll` and both or neither have a fixed height.
 
-For a long feed, put the keyed loop in the component and pass the messages as a prop. Set a positive height in points directly on the list, as in `height=88`, so the two feeds can share the list body. Each keeps its own scroll position, even when both show a message with the same key.
+For a long feed, put the keyed loop in the component. The feeds share one body, and each keeps its own scroll position, even when both show a message with the same key. The list needs a height that ends it:
+
+- `flex=1 min-height=0` or `height="100%"` fills what the parent leaves, such as the space between a header and a composer.
+- `height=88` is the same for every feed.
+- `height=height` reads a prop. A string such as `"40vh"` can come from the call as a literal, or as a choice between literals. A string that is itself held in a state gives every feed a copy of its own.
+
+An `if` at the root can choose between them, and then the body is shared from the fourth use on. Every use gets a copy of its own when the list has `max-height="none"` and no `height`, which lets it scroll with the page on the web, or when a prop sets the `height` of a list that scrolls sideways.
 
 ```contract
 component App:
+  state draft = ""
   view:
-    column:
+    column height="100dvh":
+      text "Inbox"
       Feed(messages=["Hello", "Lunch?", "See you at two"])
-      Feed(messages=["Hello", "On my way", "Running late"])
+      input aria-label="Message" bind=draft
+      Feed(messages=["Hello", "On my way"], height="132px")
+      Feed(messages=["Draft one", "Draft two"], height="132px")
+      Feed(messages=["Welcome"], height="25%")
 
-component Feed(messages: string[]):
+component Feed(messages: string[], height: string = ""):
   view:
-    list(virtualized=true, height=88, estimated-item-height=44):
-      for message in messages key=message:
-        text(message, height=44)
+    if height == "":
+      list(virtualized=true, flex=1, min-height=0, estimated-item-height=44):
+        for message in messages key=message:
+          text(message, height=44)
+    else:
+      list(virtualized=true, height=height, estimated-item-height=44):
+        for message in messages key=message:
+          text(message, height=44)
 ```
 
 ### Let a disclosure decide when to show its body

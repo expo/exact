@@ -6,6 +6,8 @@ mod compatibility;
 mod prebuilt;
 #[path = "build_signing.rs"]
 mod signing;
+pub use crate::bundle_plan::{comparison_plan, decode as decode_bundled_plan};
+
 use signing::MacSigner;
 #[path = "widgets.rs"]
 mod widgets;

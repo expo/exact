@@ -8,6 +8,9 @@ use exact_windows::{
 use exact_windows_editor::draft::{Draft, Sent};
 use exact_windows_editor::{AfterReplacement, Document};
 
+#[path = "fields/pasting.rs"]
+mod pasting;
+
 struct Page;
 
 impl Calls for Page {
@@ -95,14 +98,21 @@ impl Window {
     fn answer(&mut self) {
         let published = self.active().published;
         if let Some(written) = self.draft().receive(&published, 1000) {
-            let sent = written.sent;
-            if let Some(sent) = sent.clone() {
+            if let Some(sent) = written.sent {
                 self.give(sent);
             }
-            if let Some(sent) = sent.filter(|_| written.submit) {
-                self.submit(&sent);
+            if written.submit {
+                self.enter();
             }
         }
+    }
+
+    /// Press Enter in the field.
+    fn enter(&mut self) {
+        let field = self.active().face.field;
+        let at = self.draft().submit();
+        let message = self.display.targets().submit(field, 1, at);
+        self.deliver(message);
     }
 
     fn node(&self, name: &str) -> u32 {

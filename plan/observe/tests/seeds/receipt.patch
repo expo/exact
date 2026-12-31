@@ -1,0 +1,11 @@
+--- a/cli/src/ops/release/push.rs
++++ b/cli/src/ops/release/push.rs
+@@ -251,7 +251,7 @@
+                     "bootstrap_provenance":"unverified","recovery":receipt.recovery,"release":receipt.release,
+                     "manifest_sha256":receipt.manifest_sha256,"manifest_bytes":receipt.manifest_bytes,
+                     "comparison":receipt.comparison,"plan_decoding":plan_decoding,
+-                    "saved_states":if receipt.saved_states {"checked"} else {"not checked"}
++                    "comparison_checked":if receipt.saved_states {"checked"} else {"not checked"}
+                 }),
+                 text,
+                 artifacts: receipt
