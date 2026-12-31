@@ -8,7 +8,7 @@ use crate::{
     worker::QUEUE_CAPACITY,
     Answer,
 };
-use exact_engine_api::{CallFailure, Reply};
+use exact_engine_api::{Call, CallFailure, Kind, Reply};
 use exact_js_ibex::{carrier::LocalCall, IbexAppCarrier};
 use exact_plan::{Plan, Value};
 #[cfg(all(feature = "data-actor", feature = "services"))]
@@ -207,6 +207,20 @@ impl Running {
         }
     }
 
+    /// Only a call for a mutation that an action sends can send requests and change secrets.
+    fn start(&self, source: String, args: Vec<u8>, target: Option<(String, Kind)>) -> LocalCall {
+        let Some((target, kind)) = target else {
+            return self.app.start_local_call(&source, &args);
+        };
+        let call = Call {
+            capability: (),
+            target,
+            source,
+            args,
+        };
+        self.app.start_local_answer(&call, kind)
+    }
+
     fn serve(mut self, messages: &mpsc::Receiver<Message>) {
         while let Some(message) = crate::idle::after_turn(messages, Duration::from_secs(1), || {
             self.app.release_idle_vm();
@@ -218,7 +232,7 @@ impl Running {
                         continue;
                     }
                     self.enter(answer.key());
-                    let call = self.app.start_local_call(&source, &args);
+                    let call = self.start(source, args, answer.target.clone());
                     let activated = answer.activated;
                     self.advance(answer, call, activated);
                 }
@@ -301,6 +315,10 @@ impl Running {
     fn finish(&mut self, answer: Answer, reply: Reply) {
         // A function can answer before it has read a stream to its end.
         self.packages.forget(answer.key());
+        #[cfg(all(feature = "data-actor", feature = "services"))]
+        if let Some(sent) = self.sent.as_ref().and_then(Weak::upgrade) {
+            sent.finish(std::iter::once(answer.key()));
+        }
         if self.live.lock().unwrap().remove(&answer.key()).is_none() {
             return answer.discard();
         }

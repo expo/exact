@@ -42,10 +42,21 @@ function __exactLocalPump() {
 }
 it.more = () => meter("more"); it.hold = () => meter("held"); it.plain = () => meter("plain");"#;
 
-#[test]
-fn the_client_ends_once_while_a_package_is_still_at_work() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
+/// What a test sees of `Meter`.
+struct Metered {
+    page: Page<Services>,
+    events: mpsc::Receiver<String>,
+    release: mpsc::Sender<()>,
+}
+
+/// A window of the app in `root`, which gets what it needs for `local/meter`. `pressed` says
+/// whether the package answers only a press.
+fn metered(
+    root: &std::path::Path,
+    module: &[u8],
+    store: Option<Arc<dyn SecretStore>>,
+    pressed: bool,
+) -> Metered {
     std::fs::create_dir_all(root.join("modules/meter/linux")).unwrap();
     for (file, text) in [
         ("modules/meter/linux/lib.rs", "// boundary double"),
@@ -62,28 +73,35 @@ fn the_client_ends_once_while_a_package_is_still_at_work() {
     ] {
         std::fs::write(root.join(file), text).unwrap();
     }
+    let plan = contract::compile_path(&root.join("app.contract")).unwrap();
+    let (entered, events) = mpsc::channel();
+    let (release, held) = mpsc::channel();
+    let mut schema = local::load(root, "local/meter", Target::Linux).unwrap();
+    schema.operations[0].requires_user_activation = pressed;
+    let package = Package {
+        schema,
+        open: Box::new(move || Box::new(Meter(entered, held))),
+        library: None,
+    };
+    let grants = SessionGrants::default();
+    let mut calls = Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();
+    let (files, network) = (Default::default(), Network::new(true));
+    let keep = keeping(store);
+    let actor = calls.run_client(&plan, module.to_vec(), sources(), files, keep, network);
+    calls.keep(actor.unwrap());
+    Metered {
+        page: Page::with(plan, calls),
+        events,
+        release,
+    }
+}
+
+#[test]
+fn the_client_ends_once_while_a_package_is_still_at_work() {
+    let dir = tempfile::tempdir().unwrap();
     let (server, address) = listen();
     let grants = [format!("net.websocket ws://{address}")];
-    let script = TALK.replace("ADDRESS", &address) + CALLS;
-    let module = module(&script, &grants, &[]);
-    let plan = contract::compile_path(&root.join("app.contract")).unwrap();
-    let open = || {
-        let (entered, events) = mpsc::channel();
-        let (release, held) = mpsc::channel();
-        let package = Package {
-            schema: local::load(root, "local/meter", Target::Linux).unwrap(),
-            open: Box::new(move || Box::new(Meter(entered, held))),
-            library: None,
-        };
-        let packages = vec![package];
-        let grants = SessionGrants::default();
-        let mut calls = Services::start(&plan, packages, grants, None, Target::Linux).unwrap();
-        let (files, network) = (Default::default(), Network::new(true));
-        let keep = keeping(None);
-        let actor = calls.run_client(&plan, module.clone(), sources(), files, keep, network);
-        calls.keep(actor.unwrap());
-        (Page::with(plan.clone(), calls), events, release)
-    };
+    let module = module(&(TALK.replace("ADDRESS", &address) + CALLS), &grants, &[]);
     let talk = |page: &mut Page<_>| {
         page.asks("ask", "asked");
         let mut peer = accept(&server);
@@ -93,7 +111,11 @@ fn the_client_ends_once_while_a_package_is_still_at_work() {
         assert_eq!(peer.receive(), (1, b"hi".into()));
         peer
     };
-    let (mut page, events, release) = open();
+    let Metered {
+        mut page,
+        events,
+        release,
+    } = metered(dir.path(), &module, None, true);
     let next = || events.recv_timeout(WAIT).unwrap();
     page.asks("again", "more read");
     page.press("plain");
@@ -121,4 +143,38 @@ fn the_client_ends_once_while_a_package_is_still_at_work() {
     new.ends();
     release.send(()).unwrap();
     assert_eq!(next(), "over true");
+}
+
+#[test]
+fn the_other_sources_send_requests_and_keep_secrets_beside_a_package() {
+    let (server, address) = listen();
+    let sends = r#"
+it.plain = async () => {
+  await write("session.refresh", "token-1");
+  const { body } = await fetch("http://ADDRESS/note", { method: "POST" });
+  const word = await meter(new TextDecoder().decode(body));
+  return `${word}, kept ${(await read("session.refresh")).length}`;
+};"#;
+    let imports =
+        "import { fetch } from \"exact:http\";\nimport { read, write } from \"exact:secrets\";---";
+    let script = format!("{imports}{CALLS}{}", sends.replace("ADDRESS", &address));
+    let grants = [format!("net.fetch http://{address}")];
+    let module = module(&script, &grants, &["session.refresh"]);
+    let store: Arc<dyn SecretStore> = Arc::new(Kept::new(|| Ok(OAuthMemoryStore::new())));
+    let dir = tempfile::tempdir().unwrap();
+    let Metered {
+        mut page,
+        events: _events,
+        ..
+    } = metered(dir.path(), &module, Some(store), false);
+    page.press("plain");
+    let (mut stream, line) = request(&server);
+    assert_eq!(line, "POST /note HTTP/1.1");
+    answer(&mut stream, "note").unwrap();
+    page.until("other", "note read, kept 7");
+
+    page.press("plain");
+    let (mut last, _) = request(&server);
+    drop(page);
+    ends(&mut last);
 }
