@@ -149,6 +149,7 @@ pub(super) fn compile_loaded_once(
     let account_actor = common || matches!(requested_host, Some("ios" | "macos"));
     let device_actor = common || requested_host == Some("linux");
     let streams = manifest.json.get("event_streams").is_some();
+    let non_web = requested_host.is_some_and(|host| host != "web");
     let native = matches!(
         requested_host,
         Some("ios" | "macos" | "android" | "linux" | "windows")
@@ -352,7 +353,7 @@ pub(super) fn compile_loaded_once(
                 let Some(field) = row.fields.iter().find(|f| f.name == "lang") else {
                     continue;
                 };
-                let why = if native {
+                let why = if non_web {
                     "Use `lang=` on web only. Remove it to follow the device language"
                 } else if manifest.json["web_routes"]["client_shell"] == true {
                     "Remove `client_shell` to publish separate documents with `lang=`"

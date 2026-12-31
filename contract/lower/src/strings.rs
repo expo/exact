@@ -201,15 +201,13 @@ impl<'a> Lowerer<'a> {
 
     /// Keep data-only tables for locale selection, direction and exactTime.
     pub(super) fn bake_texts(&mut self) -> Result<(), LowerError> {
-        let documents = self.language_documents()?;
         if self.format_fields.styles != 0 {
             self.b.date_styles(self.format_fields.styles);
         }
         let Some(strings) = &self.types.shapes.strings else {
             return Ok(());
         };
-        if !documents
-            && default_catalog_only(strings)
+        if default_catalog_only(strings)
             && self.locale.is_none()
             && self.format.is_none()
             && !self.sets_locale

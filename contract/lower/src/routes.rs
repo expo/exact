@@ -290,6 +290,10 @@ impl Lowerer<'_> {
             return Ok(false);
         };
         let plan = self.b.plan();
+        let mut unbuilt = plan
+            .routes
+            .iter()
+            .filter(|r| r.render != exact_plan::RenderPolicy::Build);
         let mut fixed = false;
         for (index, row) in routes.rows.iter().enumerate() {
             let mut fields = row.fields.iter().filter(|f| f.name == "lang");
@@ -306,13 +310,14 @@ impl Lowerer<'_> {
             } else if !plan.handlers.is_empty()
                 || !plan.timers.is_empty()
                 || !plan.resources.is_empty()
-                || !fixed
-                    && plan
-                        .routes
-                        .iter()
-                        .any(|r| !r.notfound && r.render != exact_plan::RenderPolicy::Build)
             {
-                "Use `lang=` in a static site with built pages and no actions, timers or resources. Remove it for a live site"
+                "Use `lang=` in a static site with no actions, timers or resources. Remove it for a live site"
+            } else if let Some(route) = unbuilt.next() {
+                if route.notfound {
+                    "Declare `notfound render=build` to use `lang=`"
+                } else {
+                    "Use `render=build` on every route or remove `lang=`"
+                }
             } else {
                 fixed = true;
                 continue;

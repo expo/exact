@@ -62,6 +62,10 @@ component App:
   view:
     button "Deutsch" press=choose
 "#;
+    check_standalone_modes(source, "setLocale needs a live standalone document");
+}
+
+fn check_standalone_modes(source: &str, refusal: &str) {
     let (_temp, mut request) = crate::regressions_tests::fixture(source);
     request.development = false;
     install_tables(&request.app);
@@ -78,9 +82,7 @@ component App:
     .unwrap();
     for result in [embedded, fragment, crate::build(&request)] {
         assert!(
-            result.findings.iter().any(|f| f
-                .message
-                .contains("setLocale needs a live standalone document")),
+            result.findings.iter().any(|f| f.message.contains(refusal)),
             "{:?}",
             result.findings
         );
@@ -365,8 +367,11 @@ component LegalPage(tag: string):
 "#;
 #[test]
 fn built_pages_read_the_language_in_the_path() {
-    let source = LEGAL;
-    let (_temp, mut request) = crate::regressions_tests::fixture(source);
+    let source = LEGAL.replace(
+        "      text formatDate",
+        "      text formatNumber(1234.5, \"decimal\")\n      text formatDate",
+    );
+    let (_temp, mut request) = crate::regressions_tests::fixture(&source);
     request.development = false;
     let strings = request.app.join("strings");
     fs::create_dir(&strings).unwrap();
@@ -392,6 +397,8 @@ fn built_pages_read_the_language_in_the_path() {
             html.contains(title) && html.contains(month),
             "{path}: {html}"
         );
+        let number = if lang == "de" { "1.234,5" } else { "1,234.5" };
+        assert!(html.contains(number), "{path}: {html}");
         assert_eq!(html.contains("Terms"), lang == "en");
         assert!(!html.contains("<script"), "{path}: {html}");
         assert!(html.contains(&format!("lang=\"{lang}\"")));
@@ -404,13 +411,15 @@ fn built_pages_read_the_language_in_the_path() {
     assert!(german.contains("Bedingungen") && !german.contains("December"));
 
     let path = request.app.join("app.contract");
-    for target in ["ios", "android", "macos", "linux", "windows"] {
+    for target in ["ios", "android", "macos", "linux", "windows", "tvos"] {
         let errors = contract::CompileSession::new()
             .check_target(&path, Some(target), &mut Default::default())
             .err()
             .expect("native target accepted lang=");
         assert!(
-            errors.iter().any(|e| e.message.contains("`lang=`")),
+            errors
+                .iter()
+                .any(|e| e.message.contains("Use `lang=` on web only")),
             "{target}: {errors:?}"
         );
     }
@@ -570,4 +579,81 @@ fn language_pages_require_a_static_list_and_catalog() {
             .any(|e| e.message.contains("client_shell") && e.message.contains("lang")),
         "{errors:?}"
     );
+}
+
+#[test]
+fn language_pages_evaluate_assertions_and_page_lists_in_the_base_language() {
+    let source = LEGAL
+        .replace("pages=[\"en\"", "pages=[t(\"code\")")
+        + "\nassert t(\"title\") == \"Terms\"\nassert formatNumber(1234.5, \"decimal\") == \"1,234.5\"\n";
+    let (_temp, request) = crate::regressions_tests::fixture(&source);
+    let strings = request.app.join("strings");
+    fs::create_dir(&strings).unwrap();
+    fs::write(strings.join("en.json"), r#"{"code":"en","title":"Terms"}"#).unwrap();
+    fs::write(
+        strings.join("de.json"),
+        r#"{"code":"de","title":"Bedingungen"}"#,
+    )
+    .unwrap();
+    publish(&request);
+    assert!(request.out.join("en/terms/index.html").exists());
+}
+
+const STACK: &str = r#"routes nav:
+  home "/" render=build
+  legal "/:tag/terms" render=build lang=tag pages=["en", "de"]
+  notfound render=build
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          text t("add")
+"#;
+
+#[test]
+fn language_pages_need_a_built_fallback_for_a_navigation_stack() {
+    let (_temp, request) = crate::regressions_tests::fixture(STACK);
+    install_tables(&request.app);
+    publish(&request);
+    let path = request.app.join("app.contract");
+    for line in ["", "  notfound\n"] {
+        fs::write(&path, STACK.replace("  notfound render=build\n", line)).unwrap();
+        let errors = contract::CompileSession::new()
+            .check_target(&path, Some("web"), &mut Default::default())
+            .err()
+            .expect("accepted a client fallback");
+        assert!(
+            errors.iter().any(|e| e.message.contains("notfound render=build") && e.message.contains("lang=")),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn watch_entry_refuses_a_path_language() {
+    let (_temp, request) = crate::regressions_tests::fixture(STACK);
+    install_tables(&request.app);
+    let entry = contract::WatchEntry {
+        source: "watch.contract".into(),
+        component: "App".into(),
+        independent: true,
+        sync: vec![],
+        watch_state: vec![],
+    };
+    fs::write(request.app.join(&entry.source), STACK).unwrap();
+    let errors = contract::compile_watch(&request.app, &entry)
+        .err()
+        .expect("watch accepted lang=");
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("Use `lang=` on web only")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn language_pages_need_standalone_documents() {
+    check_standalone_modes(STACK, "`lang=` needs standalone documents");
 }

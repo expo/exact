@@ -2587,7 +2587,7 @@ component LegalPage(tag: string):
 
 The build sets the document language and direction and formats dates and numbers in that language. A listed tag such as `de-AT` tries `de-AT`, then `de`, then the base table. Only listed tags get a file. On a route with `lang=`, the table sets the document language even when the build falls back to the base and `app.json` declares another language.
 
-Links on this site open separate documents. Routes without `lang=` use the base text even when a slug matches a language. Use this form on sites where every page is built and the app has no handlers, timers or resources. Omit `lang=` on native hosts and live sites.
+Links on this site open separate documents. Routes without `lang=` use the base text even when a slug matches a language. Use `render=build` on every route, including `notfound render=build` for a navigation stack. The site must have no handlers, timers or resources. Omit `lang=` on native hosts, live sites, fragments, embeds and builds with `web.snapshots`.
 
 #### The language of a section
 
