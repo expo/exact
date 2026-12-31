@@ -1,5 +1,6 @@
 //! Open menus and hints, and how a menu or a dialog closes.
 use super::*;
+use exact_core_engine::terminal_menus::Binding;
 
 /// A menu that a button of the page opened, for a window that shows it in a menu of the system.
 #[cfg(feature = "status-item")]
@@ -7,7 +8,7 @@ use super::*;
 pub struct Opened {
     /// Each opening has another number.
     pub serial: u64,
-    pub binding: exact_core_engine::terminal_menus::Binding,
+    pub binding: Binding,
     /// `None` is a line between two rows.
     pub rows: Vec<Option<status::Row>>,
     pub children: Vec<Opened>,
@@ -46,60 +47,58 @@ impl<
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
 {
-    pub(super) fn menu_binding(
-        &self,
-        node: u32,
-    ) -> Option<exact_core_engine::terminal_menus::Binding> {
+    pub(super) fn menu_binding(&self, node: u32) -> Option<Binding> {
         self.companion
             .menu_binding(&self.snapshot, node, &self.menus.stack, |n| {
                 self.navigation.covered(&self.snapshot, n)
             })
     }
 
-    pub(super) fn activate_menu(&mut self, binding: exact_core_engine::terminal_menus::Binding) {
-        if binding.hide && self.companion.panel(binding.root.node).is_some() {
-            if let Some(depth) = self.menus.stack.iter().position(|b| b.root == binding.root) {
+    pub(super) fn activate_menu(&mut self, binding: Binding) {
+        if self.companion.panel(binding.root.node).is_some() {
+            let closes = |b: &Binding| {
+                b.root == binding.root && (binding.hide || b.opener == binding.opener)
+            };
+            if let Some(depth) = self.menus.stack.iter().position(closes) {
                 self.dismiss_menu(depth);
+                return;
             }
-            return;
         }
-        let base = self
-            .menus
-            .stack
-            .iter()
-            .take_while(|b| {
-                b.root != binding.root
-                    && self.companion.panel(b.root.node).is_some_and(|p| p.manual)
-            })
-            .count();
-        if self.menus.activate_above(binding, base) {
+        let manual = |id| self.companion.panel(id).is_some_and(|p| p.manual);
+        if self.menus.activate_with(binding, manual) {
             self.project_panes();
             self.stale = true;
         }
     }
 
+    fn last_automatic(&self) -> Option<usize> {
+        self.menus
+            .stack
+            .iter()
+            .rposition(|b| self.companion.panel(b.root.node).is_none_or(|p| !p.manual))
+    }
+
     /// A press outside keeps its own target. The opener itself toggles on release.
     #[cfg(feature = "status-item")]
     pub(super) fn dismiss_outside_panel(&mut self, x: f32, y: f32) {
-        let Some(open) = self.menus.stack.last() else {
+        let Some(depth) = self.last_automatic() else {
             return;
         };
+        let open = &self.menus.stack[depth];
         let root = open.root.node;
-        if self.companion.panel(root).is_none_or(|p| p.manual)
-            || self.pressed == Some(open.opener.node)
-        {
+        let opener = open.opener.node;
+        if self.companion.panel(root).is_none() || self.pressed == Some(opener) {
             return;
         }
         let inside = self.presented().is_some_and(|p| {
-            p.controls
-                .iter()
-                .any(|c| c.node == root && c.covers(x.floor() as i32, y.floor() as i32))
+            p.controls.iter().any(|c| {
+                c.covers(x.floor() as i32, y.floor() as i32) && self.menus.in_branch(depth, c.node)
+            })
         });
         if !inside {
-            let focus = self.focus;
-            self.dismiss_menu(self.menus.stack.len() - 1);
-            if focus.is_some() {
-                self.set_focus(focus);
+            self.dismiss_menu(depth);
+            if self.focus.is_none() {
+                self.set_focus(Some(opener));
             }
         }
     }
@@ -108,15 +107,18 @@ impl<
     /// back cannot reopen it.
     #[cfg(feature = "status-item")]
     pub fn settle_panel(&mut self) {
-        let missing = self.menus.stack.iter().position(|b| {
-            let root = b.root.node;
-            self.companion.panel(root).is_some()
+        let mut depth = 0;
+        while let Some(open) = self.menus.stack.get(depth) {
+            let root = open.root.node;
+            if self.companion.panel(root).is_some()
                 && self
                     .presented()
                     .is_some_and(|p| !p.controls.iter().any(|c| c.node == root))
-        });
-        if let Some(depth) = missing {
-            self.dismiss_menu(depth);
+            {
+                self.dismiss_menu(depth);
+            } else {
+                depth += 1;
+            }
         }
     }
 
@@ -163,7 +165,7 @@ impl<
     #[cfg(feature = "status-item")]
     fn read_menu(
         &self,
-        binding: exact_core_engine::terminal_menus::Binding,
+        binding: Binding,
         path: &mut Vec<u32>,
         remaining: &mut usize,
     ) -> Option<Opened> {
@@ -235,7 +237,7 @@ impl<
 
     /// The hint of `opener`, while both can be shown.
     #[cfg(any(feature = "desktop", feature = "hints"))]
-    pub fn hint(&self, opener: u32) -> Option<exact_core_engine::terminal_menus::Binding> {
+    pub fn hint(&self, opener: u32) -> Option<Binding> {
         self.companion.hint_binding(&self.snapshot, opener, |n| {
             self.navigation.covered(&self.snapshot, n)
         })
@@ -253,29 +255,29 @@ impl<
     }
 
     pub(super) fn menu_back(&mut self, repeat: bool) -> bool {
-        let depth = self.menus.stack.len();
-        if self
-            .menus
-            .stack
-            .last()
-            .and_then(|b| self.companion.panel(b.root.node))
-            .is_some_and(|p| p.manual)
-        {
+        let Some(depth) = self.last_automatic() else {
             return false;
+        };
+        if !repeat {
+            self.dismiss_menu(depth);
         }
-        if depth > 0 && !repeat {
-            self.dismiss_menu(depth - 1);
-        }
-        depth > 0
+        true
     }
 
     pub(crate) fn dismiss_menu(&mut self, depth: usize) {
-        if let Some(open) = self.menus.stack.get(depth) {
-            if self.companion.panel(open.root.node).is_some() {
-                self.set_focus(Some(open.opener.node));
-            }
+        let Some(open) = self.menus.stack.get(depth) else {
+            return;
+        };
+        let panel = self.companion.panel(open.root.node).is_some();
+        let opener = open.opener.node;
+        self.menus.dismiss_branch(depth);
+        if panel
+            && self
+                .focus
+                .is_some_and(|id| self.menus.hidden(&self.snapshot, &self.companion, id))
+        {
+            self.set_focus(Some(opener));
         }
-        self.menus.dismiss(depth);
         self.project_panes();
         self.stale = true;
     }

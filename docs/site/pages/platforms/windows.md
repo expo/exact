@@ -210,7 +210,7 @@ The menu is the system's own, so it can reach past the window's edge and styles 
 
 The menu opens below the button. To put it below a larger box, as here, give the box an `anchor-name` and use the same `position-anchor` on the menu. If that box is gone, the menu opens at the button. It does not open while all its buttons are hidden, or while neither the box nor the button is in view. An open menu follows its anchor when the page moves. A literal `position-area`, such as `right` or `block-end span-inline-end`, chooses another side.
 
-Point at **More** or select it and press Right or Enter. Left returns to the parent menu. A menu holds buttons with text or an `aria-label`, and `hr` lines. It shows `disabled` and `aria-checked`. Choosing a command closes the whole menu. An [icon in the notification area](#put-an-icon-in-the-notification-area) needs a separate menu with no submenus.
+Point at **More** or select it and press Right or Enter. Left returns to the parent menu. Give **More** the submenu’s literal ID in `popovertarget` and put the `press` on the items inside it. A menu holds buttons with text or an `aria-label`, and `hr` lines. It shows `disabled` and `aria-checked`. Choosing a command closes the whole menu. An [icon in the notification area](#put-an-icon-in-the-notification-area) needs a separate menu with no submenus.
 
 **Open a panel.** For a field, picture or link, leave off `role="menu"`. Here **Choose** opens a panel beside the whole start date row. **Done** closes it and the date stays on the page.
 
@@ -231,7 +231,9 @@ component App:
 
 The panel follows the named box, or the button when you omit `position-anchor`. It flips to the other side if it runs out of room and closes when its anchor leaves view. For a long list or a picture gallery, put a `scroll height="12rem"` inside the panel.
 
-With `popover="auto"`, Escape or a press outside the panel closes it. With `popover="manual"`, both leave it open. **Choose** toggles either kind. Closing the panel returns focus to **Choose** unless you press another control.
+With `popover="auto"`, Escape or a press outside the panel closes it. With `popover="manual"`, both leave it open. **Choose** toggles either kind. If focus is inside the panel when it closes, it returns to **Choose**. If you’re typing in a field elsewhere on the page, focus stays there.
+
+With several panels open, Escape closes the most recent automatic panel. That also closes any panels opened from inside it. A separate manual panel stays open while its anchor remains in view.
 
 ## Add a menu bar
 

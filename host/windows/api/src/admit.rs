@@ -365,6 +365,7 @@ const STANDARD: &[&str] = &[
     "the turn of the display",
     "a folder in a file input",
     "menus of buttons in the page",
+    "popover panels and submenus",
     "appearance none on a radiogroup",
     "appearance none on a list",
 ];
@@ -1480,10 +1481,12 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
 }
 
 #[test]
-fn runners_that_refuse_set_mode_have_a_different_protocol() {
-    let mut earlier = STANDARD.to_vec();
-    earlier.retain(|&rule| rule != "setMode");
-    for runner in [Runner::Plain, Runner::Standard] {
-        assert_ne!(digest(runner), runner_digest(runner, &earlier));
+fn runners_with_different_admission_rules_have_different_protocols() {
+    for extra in ["setMode", "popover panels and submenus"] {
+        let mut earlier = STANDARD.to_vec();
+        earlier.retain(|&rule| rule != extra);
+        for runner in [Runner::Plain, Runner::Standard] {
+            assert_ne!(digest(runner), runner_digest(runner, &earlier), "{extra}");
+        }
     }
 }

@@ -33,7 +33,7 @@ fn seeded_a_status_item_is_accepted_with_its_menu_alone() {
         (
             "popovertarget=\"tools\" popovertargetaction=\"hide\"",
             "popovertarget=\"tools\"",
-            "give a panel an `id`",
+            "Keep the menu of a status icon flat",
         ),
     ] {
         assert!(PAGE.contains(from), "{from}");
@@ -196,5 +196,48 @@ fn seeded_a_menu_bar_needs_the_standard_program_and_keys_that_windows_sends() {
     ] {
         let message = refused(&page(&format!("aria-keyshortcuts={keys}")));
         assert!(message.contains("Write `Mod`"), "{message}");
+    }
+}
+
+#[test]
+fn a_submenu_row_opens_only_a_menu_from_the_page() {
+    let source = r#"component App:
+  state name = "more"
+  action change:
+    name = "other"
+  view:
+    column:
+      button "File" popovertarget="file"
+      button "Tools" popovertarget="more"
+      column id="file" popover="auto" role="menu":
+        button "More" popovertarget="more"
+      column id="more" popover="auto" role="menu":
+        button "Save" press=change
+"#;
+    assert_eq!(
+        admit(&plan(source), &App::default()).unwrap(),
+        Runner::Standard
+    );
+    for (from, to) in [
+        ("button \"More\"", "button \"More\" press=change"),
+        ("button \"File\"", "button \"File\" -exact-menu=\"status\""),
+        (
+            "id=\"more\" popover=\"auto\" role=\"menu\"",
+            "id=\"more\" popover=\"auto\"",
+        ),
+        (
+            "id=\"more\" popover=\"auto\" role=\"menu\"",
+            "id=\"more\" popover=\"manual\"",
+        ),
+        (
+            "id=\"more\" popover=\"auto\" role=\"menu\"",
+            "id=name popover=\"auto\"",
+        ),
+    ] {
+        let message = refused(&plan(&source.replace(from, to)));
+        assert!(
+            message.contains("a submenu needs a button"),
+            "{to}: {message}"
+        );
     }
 }

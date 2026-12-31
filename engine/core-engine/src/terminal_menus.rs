@@ -408,14 +408,16 @@ impl Menus {
         companion: &TerminalCompanion,
         covered: impl Fn(u32) -> bool,
     ) {
-        for depth in 0..self.stack.len() {
+        let mut depth = 0;
+        while depth < self.stack.len() {
             let next = companion.rebind(scene, &self.stack[depth], &self.stack, &covered);
             if let Some(next) = &next {
                 self.stack[depth].follow(next);
             }
             if next.as_ref() != Some(&self.stack[depth]) {
-                self.dismiss(depth);
-                break;
+                self.dismiss_branch(depth);
+            } else {
+                depth += 1;
             }
         }
         self.hint = self.hint.take().and_then(|open| {
@@ -433,15 +435,38 @@ impl Menus {
         }
     }
 
-    /// Apply a button's command and report whether the menu stack changed.
-    pub fn activate(&mut self, binding: Binding) -> bool {
-        self.activate_above(binding, 0)
+    /// An opener always precedes the layer it opened, even when another panel sits between them.
+    pub fn in_branch(&self, depth: usize, mut root: u32) -> bool {
+        for layer in self.stack[depth + 1..].iter().rev() {
+            if layer.root.node == root {
+                let Some(parent) = layer.parent else {
+                    return false;
+                };
+                root = parent;
+            }
+        }
+        root == self.stack[depth].root.node
     }
 
-    /// Leave the first `base` panels in place when a page button opens another layer.
-    pub fn activate_above(&mut self, binding: Binding, base: usize) -> bool {
+    /// An unrelated panel above this one can still have a visible anchor.
+    pub fn dismiss_branch(&mut self, depth: usize) {
+        for i in (depth..self.stack.len()).rev() {
+            if self.in_branch(depth, self.stack[i].root.node) {
+                self.stack.remove(i);
+            }
+        }
+        self.serial += 1;
+    }
+
+    /// Apply a button's command and report whether the menu stack changed.
+    pub fn activate(&mut self, binding: Binding) -> bool {
+        self.activate_with(binding, |_| false)
+    }
+
+    /// Manual panels neither replace nor are replaced by independent openings.
+    pub fn activate_with(&mut self, binding: Binding, manual: impl Fn(u32) -> bool) -> bool {
         let depth = match binding.parent {
-            None => base,
+            None => 0,
             Some(parent) => {
                 let Some(i) = self.stack.iter().position(|b| b.root.node == parent) else {
                     return false;
@@ -453,12 +478,23 @@ impl Menus {
         let open = self.stack.iter().position(|b| b.root == binding.root);
         if binding.hide {
             if let Some(i) = open.filter(|i| *i < depth) {
-                self.dismiss(i);
+                self.dismiss_branch(i);
             }
-        } else if open == Some(depth) && self.stack[depth].opener == binding.opener {
-            self.dismiss(depth);
         } else if open.is_none_or(|i| i >= depth) {
-            self.stack.truncate(depth);
+            if let Some(i) = open {
+                let toggle = self.stack[i].opener == binding.opener;
+                self.dismiss_branch(i);
+                if toggle {
+                    return true;
+                }
+            }
+            if !manual(binding.root.node) {
+                for i in (depth..self.stack.len()).rev() {
+                    if !manual(self.stack[i].root.node) {
+                        self.dismiss_branch(i);
+                    }
+                }
+            }
             self.stack.push(binding);
             self.serial += 1;
         }

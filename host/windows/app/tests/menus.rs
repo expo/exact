@@ -522,33 +522,51 @@ fn a_panel_link_opens_once() {
 fn only_a_live_submenu_choice_acts() {
     let source = r#"component App:
   state saved = 0
+  state locked = false
+  action lock:
+    locked = true
   action save:
     saved = saved + 1
   view:
     column:
       button "Actions" testId="open" popovertarget="actions"
       column id="actions" popover="auto" role="menu":
-        button "More" popovertarget="more" aria-haspopup="menu"
+        button "More" popovertarget="more" aria-haspopup="menu" disabled=locked
         column id="more" popover="auto" role="menu":
-          button "Save" testId="save" press=save popovertarget="actions" popovertargetaction="hide"
-          button "Locked" testId="locked" press=save disabled=true
+          button "Save" press=save popovertarget="actions" popovertargetaction="hide"
+          button "Locked" press=save disabled=true
         button "Pin"
       text `Count ${saved}` testId="said"
+      button "Lock" press=lock testId="lock"
 "#;
     let mut d = open(source);
-    for (choice, expected) in [("locked", "Count 0"), ("save", "Count 1")] {
+    for (choice, expected) in [
+        ("locked", "Count 0"),
+        ("stale", "Count 0"),
+        ("save", "Count 1"),
+        ("disabled branch", "Count 1"),
+    ] {
         let shown = press_open(&mut d);
         assert_eq!(rows(&shown), ["More", "Pin"]);
         let more = shown.menu.rows[0].as_ref().unwrap();
         let child = shown.menu.child(more.node).unwrap();
         assert_eq!(child.rows.len(), 2);
         assert!(!child.rows[1].as_ref().unwrap().enabled);
-        let node = d.host.find(choice).unwrap();
-        let picked = Some((node, d.host.snapshot().item(node).unwrap().node.generation));
+        let row = child.rows[usize::from(choice == "locked")]
+            .as_ref()
+            .unwrap();
+        let picked = Some((row.node, row.generation + u32::from(choice == "stale")));
+        if choice == "disabled branch" {
+            d.host.press(d.host.find("lock").unwrap()).unwrap();
+            show(&mut d);
+            let updated = d.popover().unwrap();
+            assert!(updated.replaces(&shown));
+            assert_eq!(rows(&updated), ["More off", "Pin"]);
+        }
         for _ in 0..2 {
             d.host.close_menu(shown.menu.serial, picked).unwrap();
             show(&mut d);
-            assert_eq!(said(&d), expected);
+            assert_eq!(said(&d), expected, "{choice}");
             assert_eq!(d.host.focus(), d.host.find("open"));
         }
     }
@@ -619,4 +637,209 @@ fn opening_a_system_menu_leaves_a_manual_panel_in_place() {
         assert!(visible(&d, "order"));
         assert_eq!(d.host.focus(), d.host.find(name));
     }
+}
+
+fn overlap(content: &str) -> String {
+    format!(
+        r#"component App:
+  view:
+    column align-items="start":
+      button "Open" popovertarget="details" testId="open"
+      {content} width=200 height=40 testId="behind"
+      column popover="manual" id="details" width=180 height=60:
+        box height=10
+"#
+    )
+}
+
+#[test]
+fn a_default_panel_covers_the_native_editor() {
+    let mut d = open(&overlap(r#"input aria-label="Note""#));
+    click(&mut d, "behind");
+    assert!(d.forms().active.unwrap().covers.is_empty());
+    d.host.press(d.host.find("open").unwrap()).unwrap();
+    show(&mut d);
+    let (x, y) = middle(&d, "behind");
+    let covers = d.forms().active.unwrap().covers;
+    assert!(covers.iter().any(|r| r.contains(x, y)), "{covers:?}");
+}
+
+#[cfg(feature = "web")]
+#[test]
+fn a_default_panel_covers_a_web_view() {
+    let mut d = open(&overlap(
+        r#"iframe "data:text/html,<p>Mail" sandbox="" aria-label="Mail""#,
+    ));
+    assert!(d.frames()[0].covers.is_empty());
+    click(&mut d, "open");
+    let frames = d.frames();
+    let frame = &frames[0];
+    assert!(
+        frame
+            .covers
+            .iter()
+            .any(|r| r.contains(frame.area.x + 20, frame.area.y + 20)),
+        "{frame:?}"
+    );
+}
+
+#[cfg(feature = "video")]
+#[test]
+fn a_default_panel_covers_a_video() {
+    let source = overlap(r#"video "assets/numbers.mp4" muted=true"#);
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../web/tests/fixtures/video-part");
+    let mut d = launch(
+        &root,
+        Default::default(),
+        contract::compile(&source).unwrap(),
+        None,
+        || {},
+    );
+    assert!(!d.host.presented().unwrap().video.unwrap().covered);
+    click(&mut d, "open");
+    assert!(d.host.presented().unwrap().video.unwrap().covered);
+}
+
+#[test]
+fn an_outside_press_returns_focus_unless_another_control_takes_it() {
+    for disabled in [true, false] {
+        let source = format!(
+            "{PANEL}      button \"Outside\" testId=\"outside\" margin-top=200 disabled={disabled}\n"
+        );
+        let mut d = open(&source);
+        click(&mut d, "pick");
+        click(&mut d, "date");
+        assert_eq!(d.host.focus(), d.host.find("date"));
+        click(&mut d, "outside");
+        assert!(!visible(&d, "date"));
+        let target = if disabled { "pick" } else { "outside" };
+        assert_eq!(d.host.focus(), d.host.find(target));
+    }
+}
+
+#[test]
+fn toggling_a_panel_by_shortcut_returns_focus_from_its_field() {
+    let source = PANEL.replace(
+        "testId=\"pick\"",
+        "testId=\"pick\" aria-keyshortcuts=\"Control+Enter\"",
+    );
+    let mut d = open(&source);
+    click(&mut d, "pick");
+    click(&mut d, "date");
+    let field = d.forms().active.unwrap().face.field;
+    let held = Held {
+        control: true,
+        ..Held::default()
+    };
+    let key = d.targets().field_key(field, "Enter", held, false);
+    d.deliver(key, |f, _| Ok(f)).unwrap();
+    assert!(!visible(&d, "date"));
+    assert_eq!(d.host.focus(), d.host.find("pick"));
+}
+
+const PANELS: &str = r#"component App:
+  view:
+    column:
+      row gap=40:
+        scroll height=60 width=140:
+          button "First" popovertarget="panel1" testId="first"
+          box height=300
+        button "Second" popovertarget="panel2" testId="second" aria-keyshortcuts="F6"
+      column id="panel1" popover="manual" width=130 padding=8:
+        button "One" testId="one"
+      column id="panel2" popover="manual" width=130 padding=8:
+        button "Two" testId="two"
+      input aria-label="Outside" testId="outside" margin-top=180
+"#;
+
+#[test]
+fn losing_a_panel_anchor_preserves_focus_on_the_page() {
+    let mut d = open(PANELS);
+    click(&mut d, "first");
+    click(&mut d, "outside");
+    assert!(visible(&d, "one"));
+    assert_eq!(d.host.focus(), d.host.find("outside"));
+    send(&mut d, Input::Wheel(10, 10, 160.));
+    assert!(!visible(&d, "one"));
+    assert_eq!(d.host.focus(), d.host.find("outside"));
+}
+
+#[test]
+fn losing_one_anchor_leaves_an_independent_panel_visible() {
+    for mode in ["auto", "manual"] {
+        let mut d = open(&PANELS.replace(
+            "id=\"panel2\" popover=\"manual\"",
+            &format!("id=\"panel2\" popover=\"{mode}\""),
+        ));
+        click(&mut d, "first");
+        click(&mut d, "second");
+        assert!(visible(&d, "one") && visible(&d, "two"));
+        click(&mut d, "two");
+        send(&mut d, Input::Wheel(10, 10, 160.));
+        assert!(!visible(&d, "one"));
+        assert!(visible(&d, "two"), "{mode}");
+        assert_eq!(d.host.focus(), d.host.find("two"));
+        send(&mut d, Input::Wheel(10, 10, -160.));
+        assert!(!visible(&d, "one") && visible(&d, "two"));
+    }
+}
+
+#[test]
+fn a_manual_panel_leaves_dismissal_to_the_automatic_panel_below_it() {
+    let source = PANELS.replacen("manual", "auto", 1);
+    let plain = Held::default();
+    for key in ["Escape", "BrowserBack", "ArrowLeft", "outside"] {
+        let mut d = open(&source);
+        click(&mut d, "first");
+        send(&mut d, Input::Stroke("F6", plain, false));
+        assert!(visible(&d, "one") && visible(&d, "two"));
+        if key == "outside" {
+            click(&mut d, key);
+            assert_eq!(d.host.focus(), d.host.find("outside"));
+        } else {
+            let held = Held {
+                alt: key == "ArrowLeft",
+                ..plain
+            };
+            send(&mut d, Input::Stroke(key, held, false));
+        }
+        assert!(!visible(&d, "one") && visible(&d, "two"), "{key}");
+    }
+}
+
+#[test]
+fn escape_reaches_the_auto_panel_that_opened_a_manual_panel() {
+    let source = PANELS
+        .replacen("manual", "auto", 1)
+        .replace("button \"One\"", "button \"One\" popovertarget=\"panel2\"");
+    let mut d = open(&source);
+    click(&mut d, "first");
+    click(&mut d, "one");
+    click(&mut d, "two");
+    assert!(visible(&d, "one") && visible(&d, "two"));
+    send(&mut d, Input::Stroke("Escape", Held::default(), false));
+    assert!(!visible(&d, "one"));
+    assert!(!visible(&d, "two"));
+    assert_eq!(d.host.focus(), d.host.find("first"));
+}
+
+#[test]
+fn removing_an_opener_leaves_an_independent_panel_visible() {
+    let source = PANELS
+        .replace(
+            "  view:",
+            "  state present = true\n  action drop:\n    present = false\n  view:",
+        )
+        .replace(
+            "button \"First\"",
+            "if present:\n            button \"First\"",
+        )
+        .replace("button \"Two\"", "button \"Two\" press=drop");
+    let mut d = open(&source);
+    click(&mut d, "first");
+    click(&mut d, "second");
+    click(&mut d, "two");
+    assert!(!visible(&d, "one") && visible(&d, "two"));
+    assert_eq!(d.host.focus(), d.host.find("two"));
 }

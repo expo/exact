@@ -332,7 +332,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             let named = named.and_then(|named| out.anchors.iter().find(|b| b.0 == named));
             let asked = asked.or(named.filter(|b| !b.2.is_empty()).map(|b| b.1));
             if panel.is_some_and(|p| p.anchored) && asked.is_none() {
-                break;
+                continue;
             }
             let r = match asked.or_else(|| Some(button()?.rect)) {
                 Some(anchor) => anchor,
@@ -343,6 +343,7 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
                     };
                     Rect::snap(x, y, w, h)
                 }
+                None if panel.is_some() => continue,
                 None => break,
             };
             let size = [record.width.round() as i32, record.height.round() as i32];
@@ -411,6 +412,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
         if view.companion.panel(id).is_some_and(|p| p.default_surface) && !scene.display_none(id) {
             finish::<HARDWARE>(&mut out.frame, &mut batch, native);
             let rect = Rect::snap(x, y, record.width, record.height);
+            #[cfg(any(feature = "native-fields", feature = "desktop-video"))]
+            out.cover_native(rect);
             card::surface(
                 &mut out.frame,
                 native.grid(),
