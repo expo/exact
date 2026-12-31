@@ -128,18 +128,28 @@ impl Services for BakeServices {
     }
 
     fn service(&mut self, op: ServiceOp) {
-        let what = match &op {
-            ServiceOp::TimerSet { .. } => Some("timer"),
-            ServiceOp::LifeBeginTask { .. } => Some("app life"),
-            ServiceOp::Secret { .. } => Some("secrets"),
-            ServiceOp::File { .. } => Some("files"),
-            ServiceOp::Bg { .. } => Some("background work"),
-            ServiceOp::TimerClear { .. } | ServiceOp::LifeEndTask { .. } => None,
+        let what: Option<String> = match &op {
+            ServiceOp::TimerSet { .. } => Some("timer".into()),
+            ServiceOp::LifeBeginTask { .. } => Some("app life".into()),
+            ServiceOp::Secret { .. } => Some("secrets".into()),
+            ServiceOp::File { .. } => Some("files".into()),
+            ServiceOp::Bg { .. } => Some("background work".into()),
+            ServiceOp::HttpOpen { req, .. } => Some(format!("{} {}", req.method, req.url)),
+            ServiceOp::Transfer { .. } => Some("HTTP".into()),
+            ServiceOp::WsConnect { req, .. } => Some(format!("WebSocket {}", req.url)),
+            ServiceOp::WsSend { .. } => Some("WebSocket".into()),
+            ServiceOp::TimerClear { .. }
+            | ServiceOp::LifeEndTask { .. }
+            | ServiceOp::HttpRead { .. }
+            | ServiceOp::HttpBodyChunk { .. }
+            | ServiceOp::HttpCancel { .. }
+            | ServiceOp::WsRead { .. }
+            | ServiceOp::WsClose { .. } => None,
         };
         if let Some(what) = what {
             let mut slot = self.sent.lock().unwrap_or_else(|e| e.into_inner());
             if slot.is_none() {
-                *slot = Some(what.to_owned());
+                *slot = Some(what);
             }
         }
         if let ServiceOp::TimerSet {

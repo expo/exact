@@ -98,7 +98,7 @@ function publish(name, changes = {}, ...flags) {
 }
 
 /** Serves the site under its own policy, and the photos beside it. */
-async function open(site, setup) {
+async function open(site, setup, options) {
   const serve = staticPublication(site), asked = [], {found: {policy}} = await serve('/');
   const server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
     const {pathname} = new URL(request.url);
@@ -115,7 +115,7 @@ async function open(site, setup) {
     const type = photo === 'plain' ? 'image/svg+xml' : 'application/octet-stream';
     return new Response(photos[photo], {status: photos[photo] ? 200 : 404, headers: {'content-type': type}});
   }});
-  const page = await browser.newPage(), logs = [];
+  const page = await browser.newPage(options), logs = [];
   page.setDefaultTimeout(10_000);
   page.on('console', message => logs.push(message.text()));
   page.on('pageerror', error => logs.push('pageerror ' + error.message));
@@ -283,6 +283,253 @@ test.each(['embed', 'fragment'])('the decoder loads in a shadow root with --%s',
   }
 }, 60_000);
 
+/** Serves files below a folder to pages of every origin, as a store of versions does. */
+const store = folders => Bun.serve({hostname: '127.0.0.1', port: 0, fetch(request) {
+  const {pathname} = new URL(request.url);
+  const folder = Object.keys(folders).find(folder => pathname.startsWith(folder));
+  const file = folder && Bun.file(join(folders[folder], pathname.slice(folder.length)));
+  if (pathname.startsWith('/photos/')) return new Response(photos.blue);
+  if (pathname === '/shop/item') return new Response('<!doctype html><main></main><main></main>', {headers: {'content-type': 'text/html'}});
+  return folder ? new Response(file, {headers: {'access-control-allow-origin': '*'}}) : new Response(null, {status: 404});
+}});
+
+test.each(['its own origin', 'another origin'])('apps embedded from versioned folders of %s find their own modules', async place => {
+  const lazy = `import {moduleURL} from 'exact:modules';
+    export const name = async () => (await import('./title.mjs')).title + ' ' + await (await fetch(moduleURL('edition.txt'))).text();`;
+  const folders = {
+    '/apps/dots/v1/': publish('version-1', {'app.contract': single}, '--embed'),
+    '/apps/dots/v2/': publish('version-2', {'app.contract': single, 'modules/dots/web/index.mjs': lazy,
+      'modules/dots/web/title.mjs': `export const title = 'More dots';`, 'modules/web/edition.txt': 'two'}, '--embed'),
+  };
+  const host = store(folders), other = store(folders), page = await browser.newPage(), errors = [];
+  const base = (place === 'another origin' ? other : host).url.href;
+  page.setDefaultTimeout(10_000);
+  page.on('console', message => message.type() === 'error' && errors.push(message.text()));
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => {
+    const {createObjectURL, revokeObjectURL} = URL;
+    window.addresses = new Set();
+    URL.createObjectURL = blob => { const url = createObjectURL(blob); addresses.add(url); return url; };
+    URL.revokeObjectURL = url => { revokeObjectURL(url); addresses.delete(url); };
+  });
+  try {
+    // While a route stands, WebKit reads a worker's address only after the constructor has returned.
+    await page.route('https://elsewhere.example/**', route => route.abort());
+    await page.goto(host.url.href + 'shop/item');
+    await page.evaluate(async base => {
+      const hosts = document.querySelectorAll('main');
+      window.apps = [];
+      for (const i of [0, 1]) apps.push((await import(`${base}apps/dots/v${i + 1}/index.js`)).mount(hosts[i]));
+    }, base);
+    for (const [i, label] of ['Dots', 'More dots two'].entries()) {
+      const app = page.locator('main').nth(i);
+      await app.getByText(label, {exact: true}).waitFor();
+      await app.getByTestId('log').filter({hasText: '2x1'}).waitFor();
+    }
+    // An app that ends frees the addresses of its pictures and workers.
+    expect(await page.evaluate(() => addresses.size)).toBeGreaterThan(0);
+    await page.evaluate(() => apps.forEach(app => app.destroy()));
+    await until(() => page.evaluate(() => !addresses.size), 'freed addresses');
+    expect(errors.filter(text => !text.includes('/photos/'))).toEqual([]);
+  } finally {
+    await page.context().close();
+    host.stop(true);
+    other.stop(true);
+  }
+}, 60_000);
+
+// Fills the box that the page names with a blue picture of 400 by 301, half of it transparent.
+const fitting = `export async function decode(file, box) {
+  await fetch('/asked/' + box.width + 'x' + box.height);
+  if (box.width > 300) throw new Error('too large');
+  const scale = Math.min(1, box.width / 400, box.height / 301);
+  const width = Math.round(400 * scale), height = Math.round(301 * scale);
+  const data = new Uint8Array(width * height * 4).map((_, i) => [0, 0, 255, i < width * height * 2 ? 255 : 0][i % 4]);
+  return {width, height, data, natural: {width: 400, height: 301}};
+}`;
+
+const resizing = single.replace('  view:', '  state side = 40\n  action size(to: number):\n    side = to\n  view:');
+
+test('images share a picture of the size that the largest one shows', async () => {
+  const source = resizing.replace(/image source.*/, `image source alt="Small" width=40 height=40 load=loaded error=failed object-fit="contain" testId="small"
+      image source alt="Photo" width=side height=side load=loaded error=failed object-fit="contain" testId="photo"
+      button "Larger" press=size(100)
+      button "Largest" press=size(200)`);
+  const site = publish('shared', {'app.contract': source, 'modules/dots/web/image-decoder.mjs': fitting});
+  const {page, asked, log, logs, colours, press, close} = await open(site, null, {deviceScaleFactor: 2});
+  const sizes = () => asked.filter(path => path.startsWith('/asked/')).map(path => path.slice(7));
+  const shown = () => page.evaluate(() => ['small', 'photo'].map(id => {
+    const {srcset, naturalWidth, naturalHeight} = document.querySelector(`[data-testid=${id}]`);
+    return [srcset, naturalWidth, naturalHeight];
+  }));
+  try {
+    await log('400x301 400x301');
+    expect(sizes()).toEqual(['80x80']);
+    const [small, photo] = await shown();
+    expect(photo).toEqual([small[0], 400, 301]);
+    expect(small[0]).toEndWith(' 80w');
+    // The pixels go to the browser as they are.
+    expect(await page.evaluate(async url => (await (await fetch(url)).text()).slice(0, 2), small[0].split(' ')[0])).toBe('BM');
+    // The box has the picture in its middle, and the lower half is transparent.
+    expect(await colours('photo', [[40, 20], [40, 60]])).toEqual([BLUE, [255, 255, 255]]);
+
+    await press('Larger');
+    await until(async () => (await shown()).every(([srcset]) => srcset.endsWith(' 200w')), 'larger picture');
+    expect(sizes()).toEqual(['80x80', '200x200']);
+    expect((await shown())[1]).toEqual((await shown())[0]);
+    expect((await shown())[0].slice(1)).toEqual([400, 301]);
+
+    // A larger picture that cannot be read leaves the one that is there.
+    await press('Largest');
+    await until(() => logs.some(line => line.endsWith('too large')), 'failure');
+    expect((await shown())[1][0]).toEndWith(' 200w');
+    expect(sizes()).toEqual(['80x80', '200x200', '400x400']);
+    expect(asked.filter(path => path === '/photos/blue.dot').length).toBeLessThanOrEqual(3);
+    await log('400x301 400x301');
+  } finally {
+    await close();
+  }
+}, 60_000);
+
+test('an image that joins while the picture grows gets its one `load`', async () => {
+  const source = resizing.replace('state source = "/photos/blue.dot"', 'state source = "/photos/plain.svg"')
+    .replace('text log', `image "/photos/blue.dot" alt="Small" width=side height=side object-fit="contain" testId="small"
+      button "Blue" press=change("/photos/blue.dot")
+      button "Larger" press=size(100)
+      text log`);
+  const site = publish('joining', {'app.contract': source, 'modules/dots/web/image-decoder.mjs': fitting});
+  const {page, log, press, close} = await open(site, page => page.addInitScript(() => {
+    const {decode} = HTMLImageElement.prototype, {port1, port2} = new MessageChannel();
+    const task = () => new Promise(done => { port1.onmessage = done; port2.postMessage(0); });
+    // Lets the larger picture take over once the photo has the small one and before its `load`.
+    HTMLImageElement.prototype.decode = async function () {
+      await decode.call(this);
+      if (this.isConnected) return;
+      const photo = document.querySelector('[data-testid=photo]');
+      [...document.querySelectorAll('button')].find(button => button.textContent === 'Blue').click();
+      while (!photo.srcset || !photo.complete) await task();
+      window.joined = photo.srcset;
+    };
+  }));
+  const shown = id => page.getByTestId(id).evaluate(image => image.srcset.split(' ')[1]);
+  try {
+    await log('8x4');
+    await until(async () => await shown('small') === '40w', 'small picture');
+    await press('Larger');
+    await until(async () => await shown('photo') === '100w', 'larger picture');
+    expect(await page.evaluate(() => window.joined)).toEndWith(' 40w');
+    await log('8x4 400x301');
+  } finally {
+    await close();
+  }
+}, 60_000);
+
+test('a picture that is reduced on one side only still grows', async () => {
+  const strip = `export async function decode(file, box) {
+    await fetch('/asked/' + box.width + 'x' + box.height);
+    const height = Math.min(1000, box.height);
+    return {width: 1, height, data: new Uint8Array(height * 4).fill(255), natural: {width: 1, height: 1000}};
+  }`;
+  const source = resizing.replace('width=100 height=100', 'width=side height=side')
+    .replace('text log', 'button "Larger" press=size(200)\n      text log');
+  const {asked, log, press, close} = await open(publish('strip', {'app.contract': source, 'modules/dots/web/image-decoder.mjs': strip}));
+  try {
+    await log('1x1000');
+    await press('Larger');
+    await until(() => asked.includes('/asked/200x200'), 'larger picture');
+    await log('1x1000');
+  } finally {
+    await close();
+  }
+}, 60_000);
+
+test('a picture with all its pixels no longer follows its box', async () => {
+  const source = resizing.replace('width=100 height=100', 'width=side height=side')
+    .replace('text log', 'button "Larger" press=size(400)\n      text log');
+  const site = publish('whole', {'app.contract': source, 'modules/dots/web/image-decoder.mjs': fitting.replace('> 300', '> 400')});
+  const {page, log, press, close} = await open(site, page => page.addInitScript(() => {
+    const {observe, unobserve} = ResizeObserver.prototype;
+    window.watched = new Set();
+    ResizeObserver.prototype.observe = function (node, ...rest) { observe.call(this, node, ...rest); watched.add(node); };
+    ResizeObserver.prototype.unobserve = function (node) { unobserve.call(this, node); watched.delete(node); };
+  }));
+  const watched = () => page.getByTestId('photo').evaluate(image => [image.srcset.split(' ')[1], window.watched.has(image)]);
+  try {
+    await log('400x301');
+    expect(await watched()).toEqual(['40w', true]);
+    await press('Larger');
+    await until(async () => (await watched())[0] === '400w', 'whole picture');
+    expect(await watched()).toEqual(['400w', false]);
+  } finally {
+    await close();
+  }
+}, 60_000);
+
+test('a box over 8192 pixels asks for its picture once', async () => {
+  const huge = `export async function decode(file, box) {
+    await fetch('/asked/' + box.width + 'x' + box.height);
+    return {width: 2, height: 1, data: new Uint8Array(8).fill(255), natural: {width: 20000, height: 10000}};
+  }`;
+  const source = single.replace('width=100 height=100', 'width=9000 height=4500');
+  const {asked, log, press, close} = await open(publish('huge', {'app.contract': source, 'modules/dots/web/image-decoder.mjs': huge}));
+  try {
+    await log('20000x10000');
+    // The decoder reads one picture at a time, so a second request for the first would come before this one.
+    await press('Reduced');
+    await log('20000x10000 20000x10000');
+    expect(asked.filter(path => path.startsWith('/asked/'))).toEqual(['/asked/8192x4500', '/asked/8192x4500']);
+  } finally {
+    await close();
+  }
+}, 60_000);
+
+// The worker first reads a small bitmap. These replacements read it as other browsers could.
+const reading = change => `const read = createImageBitmap;
+globalThis.createImageBitmap = async file => {
+  const image = await read(file), pen = new OffscreenCanvas(image.width, image.height).getContext('2d');
+  pen.drawImage(image, 0, 0);
+  const pixels = pen.getImageData(0, 0, image.width, image.height);
+  for (let i = 0; i < pixels.data.length; i += 4) {
+    const pixel = pixels.data.subarray(i, i + 4), alpha = pixel[3];
+    ${change}
+  }
+  return read(pixels);
+};`;
+test.each([
+  ['straight alpha', '', 128, 'BM'],
+  ['premultiplied alpha', 'if (alpha) for (const c of [0, 1, 2]) pixel[c] = pixel[c] * 255 / alpha;', 128, 'PNG'],
+  ['one bit of alpha', 'pixel[3] = alpha && 255;', 128, 'PNG'],
+  ['no bitmap', 'throw new Error();', 128, 'PNG'],
+  ['no visible pixel', '', 0, 'PNG'],
+])('a translucent picture keeps its alpha with %s', async (name, change, alpha, format) => {
+  const translucent = `${change && reading(change)}
+    export const decode = () => ({width: 2, height: 2, data: new Uint8Array(16).map((_, i) => [0, 0, 255, ${alpha}][i % 4])});`;
+  const site = publish(name.replaceAll(' ', '-'), {'app.contract': single, 'modules/dots/web/image-decoder.mjs': translucent});
+  const {page, log, colours, close} = await open(site);
+  try {
+    await log('2x2');
+    const start = await page.getByTestId('photo').evaluate(async image => (await (await fetch(image.srcset.split(' ')[0])).text()).slice(0, 4));
+    expect(start).toContain(format);
+    const [[red, green, blue]] = await colours('photo', [[50, 50]]);
+    expect(blue).toBe(255);
+    for (const side of [red, green]) expect(Math.abs(side - (255 - alpha))).toBeLessThanOrEqual(1);
+  } finally {
+    await close();
+  }
+}, 60_000);
+
+test.each([['width=100 height=80', '100x80'], ['width=100', '100x2048']])('an inline image with %s asks for %s pixels', async (size, asked) => {
+  const source = single.replace('column align-items="start"', 'main').replace('width=100 height=100', size);
+  const site = publish('inline-' + asked, {'app.contract': source, 'modules/dots/web/image-decoder.mjs': fitting});
+  const {asked: requests, log, close} = await open(site);
+  try {
+    await log('400x301');
+    expect(requests.filter(path => path.startsWith('/asked/'))).toEqual(['/asked/' + asked]);
+  } finally {
+    await close();
+  }
+}, 60_000);
+
 test('an ambiguous decoder or one without `decode` stops the build', () => {
   expect(() => publish('duplicate', {'modules/dots/web/image-decoder.js': decoder})).toThrow(/Keep one of .*image-decoder\.mjs and .*image-decoder\.js/);
   expect(() => publish('unnamed', {'modules/dots/web/image-decoder.mjs': 'export const read = 1;'})).toThrow(/image-decoder\.mjs.*No matching export.*decode/);
@@ -328,7 +575,7 @@ test('a decoder must keep the aspect ratio and fit both pixel limits', async () 
   const sizes = `export function decode(file) {
     if (file[0] === 1) return {width: 8193, height: 1};
     if (file[0] === 2) return {width: 4096, height: 4097};
-    return {width: 2, height: 1, data: new Uint8Array(8), natural: {width: 80, height: 41}};
+    return {width: 2, height: 1, data: new Uint8Array(8), natural: {width: 80, height: 130}};
   }`;
   const site = publish('limits', {'app.contract': readable, 'modules/dots/web/image-decoder.mjs': sizes});
   const {page, log, logs, close} = await open(site);

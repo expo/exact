@@ -495,12 +495,13 @@ fn run_once(request: &Request) -> Outcome {
         fragment: None,
     };
     let mut session = exact_static_web::DevSession::with_surfaces(crate::web_surfaces::compile);
-    let envelope = exact_static_web::build_dev(&request, &mut session);
+    let mut envelope = exact_static_web::build_dev(&request, &mut session);
     let _ = fs::remove_dir_all(&out_dir);
     if envelope.verdict != Verdict::Pass {
         if envelope.findings.is_empty() {
             return Outcome::refused(vec![refused(envelope.text, None)]);
         }
+        explain_shapes(app, "web", &mut envelope.findings);
         return Outcome::refused(envelope.findings);
     }
 
@@ -1202,12 +1203,18 @@ fn checked_directory(path: &Path) -> Result<PathBuf, String> {
     })
 }
 
+/// Name the shapes that no longer fit the app's backend, as `exact check` does.
+fn explain_shapes(app: &Path, host: &str, findings: &mut Vec<Diagnostic>) {
+    super::check::shapes::explain(app, &app.join("app.contract"), Some(host), findings);
+}
+
 fn report_ios_error(request: &Request, error: exact_apple_tool::Failure) {
     use exact_apple_tool::Failure::{Admission, DevelopmentHost, Internal, ResidentSwift};
     if matches!(
         error,
         Admission(_) | DevelopmentHost(_) | ResidentSwift { .. } | Internal(_)
-    ) {
+    ) || super::check::shapes::refuses_types(&error.to_string())
+    {
         for refusal in ios_refusals(request, error) {
             eprint!("{}", exact_diag::render(&refusal));
         }
@@ -1230,10 +1237,12 @@ fn ios_refusals(request: &Request, error: exact_apple_tool::Failure) -> Vec<Diag
         return vec![launch_refusal(app, error)];
     }
     if request.host == Some("ios") && request.string("preview").is_some() {
-        return match error {
+        let mut found = match error {
             exact_apple_tool::Failure::Admission(findings) | DevelopmentHost(findings) => findings,
             error => vec![launch_refusal(app, error)],
         };
+        explain_shapes(app, "ios", &mut found);
+        return found;
     }
     let argv = ["check", "ios"].map(String::from);
     let mut found = crate::parse::parse(&crate::grammar(), &argv, app)
@@ -1268,7 +1277,7 @@ fn report_macos_error(request: &Request, error: BuildError) {
 }
 
 fn macos_refusals(request: &Request, error: BuildError) -> Vec<Diagnostic> {
-    match error {
+    let mut found = match error {
         BuildError::Source(findings) => findings,
         error @ (BuildError::Presentation(_)
         | BuildError::GroupProfile(_)
@@ -1281,7 +1290,9 @@ fn macos_refusals(request: &Request, error: BuildError) -> Vec<Diagnostic> {
                 .unwrap_or_else(|| refused(log, None))]
         }
         error => vec![refused(error.to_string(), None)],
-    }
+    };
+    explain_shapes(&request.cwd, "macos", &mut found);
+    found
 }
 
 const SIMULATOR_BUILD: &str = "exact build ios --sdk simulator --profile direct";

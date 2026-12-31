@@ -66,18 +66,8 @@ fn line_sources(entry: &str) -> [String; 8] {
     ]
 }
 
-#[test]
-#[ignore = "reads label and selectable text pixels on the simulator"]
-fn inline_and_selectable_line_boxes() {
-    let mut sources = line_sources(
-        r#"static func main() {
-    let failures = checkReaderLines()
-    for failure in failures { print("FAIL:", failure) }
-    if failures.isEmpty { print("READERS_PASSED") }
-    exit(0)"#,
-    );
+fn reader_files(tmp: &tempfile::TempDir, mut sources: [String; 8]) -> Vec<PathBuf> {
     sources[7] += include_str!("../../../tests/swift/ReaderLines.swift");
-    let tmp = tempfile::tempdir().unwrap();
     let mut files = Vec::new();
     for (n, source) in sources.iter().enumerate() {
         let path = tmp.path().join(format!("Source{n}.swift"));
@@ -100,9 +90,57 @@ fn inline_and_selectable_line_boxes() {
         fs::copy(path, &copy).unwrap();
         files.push(copy);
     }
+    files
+}
+
+#[test]
+#[ignore = "compares wrapped labels and selectable text with system text on the simulator"]
+fn font_leading_matches_system_text() {
+    let mut sources = line_sources(
+        r#"static func main() {
+    checkFontLeading()
+    print("LEADING_PASSED")
+    exit(0)"#,
+    );
+    sources[7] += include_str!("FontLeading.swift");
+    sources[HOOK] += include_str!("../../../vertical/VerticalText.swift");
+    sources[HOOK] += include_str!("../../../vertical/UIKitColumns.swift");
+    sources[HOOK] += &exact_apple_tool::build::font_leading_swift(true);
+    let tmp = tempfile::tempdir().unwrap();
+    let mut files = reader_files(&tmp, sources);
+    files.push(repo_root().join("apple/text-size/TextSizeCategory.swift"));
+    let bin = tmp.path().join("leading");
+    let paths: Vec<_> = files.iter().map(PathBuf::as_path).collect();
+    let sim = Simulator::named("font-leading").unwrap();
+    let run = || {
+        compile_swift_with(&["TYPOGRAPHY", "FIELD"], &paths, &bin);
+        simctl(&["spawn", &sim.id, bin.to_str().unwrap()])
+    };
+    let output = run().unwrap();
+    assert!(output.contains("LEADING_PASSED"), "{output}");
+    let source = fs::read_to_string(paths[HOOK]).unwrap();
+    let seed = source.replace("let loose = bits & 0x8000 != 0", "let loose = false");
+    assert_ne!(source, seed);
+    fs::write(paths[HOOK], seed).unwrap();
+    let failure = run().expect_err("loose leading lost").to_string();
+    assert!(failure.contains("FAIL: leading "), "{failure}");
+}
+
+#[test]
+#[ignore = "reads label and selectable text pixels on the simulator"]
+fn inline_and_selectable_line_boxes() {
+    let sources = line_sources(
+        r#"static func main() {
+    let failures = checkReaderLines()
+    for failure in failures { print("FAIL:", failure) }
+    if failures.isEmpty { print("READERS_PASSED") }
+    exit(0)"#,
+    );
+    let tmp = tempfile::tempdir().unwrap();
+    let files = reader_files(&tmp, sources);
     let bin = tmp.path().join("readers");
     let paths: Vec<_> = files.iter().map(PathBuf::as_path).collect();
-    let sim = Simulator::fresh_named("line-gap-inline").unwrap();
+    let sim = Simulator::named("line-gap-inline").unwrap();
     let run = || {
         compile_swift_with(&["TYPOGRAPHY", "FIELD"], &paths, &bin);
         simctl(&["spawn", &sim.id, bin.to_str().unwrap()]).unwrap()

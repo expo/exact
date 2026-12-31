@@ -773,8 +773,8 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     let mut local_decls = String::new();
     for (declared, locals) in [
         (
-            "const requests=new Map();",
-            "let entry,pending,openers;const requests=new Map();",
+            "const requests=new Map(),opener=Symbol();",
+            "let entry,pending;const requests=new Map(),opener=Symbol();",
         ),
         ("foreign,fresh={}", "let foreign,fresh={};"),
     ] {
@@ -827,7 +827,7 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     // Adoption skips the children of a kept block. Their markup can omit keys
     // or repeat one site key for several rows. Only the block itself has a row key.
     tail_part.after(
-        "for(let key of path||[]){",
+        "for(let key of path){",
         "if(typeof key==='number'){node=node?.children[key];continue;}",
     )?;
     let contexts = crate::routes::tab_contexts(plan);
@@ -851,7 +851,7 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
           const {key,node}=left;
           left={key,publication:scopeKey,at:Date.now(),focus:routeTrace(node),focusVisit:routeTop()[0]",
     );
-    tail_part.patch("focus=routePath(node)", "focus=routeTrace(node)")?;
+    tail_part.patch("routePath(node);", "routeTrace(node);")?;
     // Back can recreate a visit with a new ID. Its frame identifies which key to update.
     let frames = tail_part.contains("focusFrame:routeOwner(node)");
     tail_part.push_str(choose(
@@ -866,7 +866,7 @@ pub(crate) fn build_nav_module(plan: &Plan) -> Result<String, String> {
     if places {
         let node =
             crate::routes::select_template(route_scroll::SCROLL_NODE, "frame-record", frames);
-        let (nodes, _) = route_scroll::capture_nodes(plan, &boxes, None, &node, false);
+        let (nodes, ..) = route_scroll::capture_nodes(plan, &boxes, None, &node, false);
         tail_part +=
             &format!(",scroll:{{visit:routeTop()[0],window:[scrollX,scrollY],nodes:{nodes}}}");
     }

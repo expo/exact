@@ -14,7 +14,7 @@ const burst = {name:'native Back, two pushes and toolbar Back', fixture:'order-t
 const seeds = {
   'unexpected-page-error': ['</body>',
     "<script>setTimeout(()=>{throw Error('scheduled unexpected page error');},0)</script></body>"],
-  'capture-without-address': ['pending||routeAddress()!==routeTop()[2]', 'pending'],
+  'capture-without-address': [/!pending&&(?:routeAddress|\(0,\$c\.routeAddress\))\(\)!==routeTop\(\)\[2\]/, 'false'],
   'release-newer-request': ['if(!publishing&&navigationType)pending=null;', 'if(navigationType)pending=null;'],
   'write-without-publication-guard': [
     /(if\(url&&!active\)\{\s*)publishing\+\+;(\s*try\{stamp\(url,[^;]+;\}\s*finally\{)publishing--;/,

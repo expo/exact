@@ -1,14 +1,15 @@
 use crate::{
+    batch::{self, Events, Work},
+    net_ops::{HttpStreamEvent, NetWork},
+    service_ops::{ServiceError, ServiceOp, ServiceReply, ServiceWork},
     Activity, AnswerValue, Asked, Failure, Library, Message, Reply, Request, Services, Table,
     Token, Waker,
-    batch::{self, Events, Work},
-    service_ops::{ServiceError, ServiceOp, ServiceReply, ServiceWork},
 };
 use exact_library_abi::{Batch, Bytes};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::c_void,
-    sync::{Arc, mpsc::Receiver},
+    sync::{mpsc::Receiver, Arc},
 };
 
 struct Call {
@@ -21,11 +22,14 @@ struct Opening {
     app: *mut c_void,
     number: u64,
     calls: BTreeMap<u64, Call>,
-    /// The call of each request whose reply has not come.
-    requests: BTreeMap<u64, u64>,
+    /// The call of each request whose reply has not come, and whether it uses `HTTP_OPEN` streaming.
+    requests: BTreeMap<u64, (u64, bool)>,
     /// The call (or `SESSION`) that owns each active timer id.
     timers: BTreeMap<u64, u64>,
+    /// Open WebSocket ids owned by this library opening (outlive the call that opened them).
+    sockets: BTreeSet<u64>,
     last_request: u64,
+    last_socket: u64,
     last_handle: u64,
     kept: BTreeMap<u64, Table>,
     events: Events,
@@ -115,6 +119,39 @@ impl<S: Services> Worker<S> {
                 }
             }
             Message::Reply(token, reply) => self.reply(token, reply),
+            Message::HttpStream(token, event) => {
+                if let Some(opening) = &mut self.opening {
+                    if opening.number == token.opening
+                        && opening.requests.contains_key(&token.request)
+                    {
+                        if event.is_terminal() {
+                            opening.requests.remove(&token.request);
+                        }
+                        opening
+                            .events
+                            .http_stream(token.request, event, &mut opening.last_handle);
+                    }
+                }
+            }
+            Message::TransferEvent(opening_opt, event) => {
+                if let Some(opening) = &mut self.opening {
+                    if opening_opt.is_none_or(|n| n == opening.number) {
+                        opening.events.transfer_event(event);
+                    }
+                }
+            }
+            Message::WsEvent(opening_num, socket, event) => {
+                if let Some(opening) = &mut self.opening {
+                    if opening.number == opening_num && opening.sockets.contains(&socket) {
+                        if event.is_terminal() {
+                            opening.sockets.remove(&socket);
+                        }
+                        opening
+                            .events
+                            .ws_event(socket, event, &mut opening.last_handle);
+                    }
+                }
+            }
             Message::TimerFired(opening_num, timer_id) => {
                 if let Some(opening) = &mut self.opening {
                     if opening.number == opening_num && opening.timers.remove(&timer_id).is_some() {
@@ -212,7 +249,9 @@ impl<S: Services> Worker<S> {
             calls: BTreeMap::new(),
             requests: BTreeMap::new(),
             timers: BTreeMap::new(),
+            sockets: BTreeSet::new(),
             last_request: 0,
+            last_socket: 0,
             last_handle: 0,
             kept: BTreeMap::new(),
             events,
@@ -228,10 +267,46 @@ impl<S: Services> Worker<S> {
         let Some(opening) = &mut self.opening else {
             return;
         };
-        if opening.number == token.opening && opening.requests.remove(&token.request).is_some() {
-            opening.last_handle += 1;
-            let handle = opening.last_handle;
-            opening.events.reply(token.request, reply, handle);
+        if opening.number == token.opening {
+            if let Some((_, streamed)) = opening.requests.remove(&token.request) {
+                if streamed {
+                    match reply {
+                        Ok(Reply {
+                            status,
+                            headers,
+                            body,
+                        }) => {
+                            opening.events.http_stream(
+                                token.request,
+                                HttpStreamEvent::Head { status, headers },
+                                &mut opening.last_handle,
+                            );
+                            opening.events.http_stream(
+                                token.request,
+                                HttpStreamEvent::Chunk {
+                                    bytes: (!body.is_empty()).then_some(body),
+                                    done: true,
+                                },
+                                &mut opening.last_handle,
+                            );
+                        }
+                        Err(reason) => {
+                            opening.events.http_stream(
+                                token.request,
+                                HttpStreamEvent::Failed {
+                                    kind: exact_library_abi::net_error_kind::OTHER,
+                                    reason,
+                                },
+                                &mut opening.last_handle,
+                            );
+                        }
+                    }
+                } else {
+                    opening.last_handle += 1;
+                    let handle = opening.last_handle;
+                    opening.events.reply(token.request, reply, handle);
+                }
+            }
         }
     }
 
@@ -262,8 +337,8 @@ impl<S: Services> Worker<S> {
                 }
                 if !dropped.is_empty() {
                     opening.calls.retain(|id, _| !dropped.contains(id));
-                    let stopped = |_: &u64, call: &mut u64| dropped.contains(call);
-                    for (request, call) in opening.requests.extract_if(.., stopped) {
+                    let stopped = |_: &u64, (call, _): &mut (u64, bool)| dropped.contains(call);
+                    for (request, (call, _)) in opening.requests.extract_if(.., stopped) {
                         let opening = opening.number;
                         self.services.stop(Token {
                             opening,
@@ -298,7 +373,7 @@ impl<S: Services> Worker<S> {
         let Some(opening) = self.opening.take() else {
             return;
         };
-        for (request, call) in opening.requests {
+        for (request, (call, _)) in opening.requests {
             let opening = opening.number;
             self.services.stop(Token {
                 opening,
@@ -357,6 +432,7 @@ impl Opening {
         let mut kept: BTreeSet<_> = self.kept.keys().copied().collect();
         let mut timers: BTreeSet<_> = self.timers.keys().copied().collect();
         let mut last_request = self.last_request;
+        let mut last_socket = self.last_socket;
         for work in work {
             let waits = |id: &u64, answered: &BTreeSet<u64>| {
                 self.calls.contains_key(id) && !answered.contains(id)
@@ -424,6 +500,33 @@ impl Opening {
                     }
                     ServiceWork::LifeEndTask { .. } => {}
                 },
+                Work::Net(op) => match op {
+                    NetWork::HttpOpen { call, request, .. }
+                    | NetWork::Transfer { call, request, .. } => {
+                        if *call != exact_library_abi::SESSION && !waits(call, &answered) {
+                            return Err("a request for a call that does not wait");
+                        }
+                        if *request <= last_request {
+                            return Err("the number of a request is used twice");
+                        }
+                        last_request = *request;
+                    }
+                    NetWork::WsConnect { call, socket, .. } => {
+                        if *call != exact_library_abi::SESSION && !waits(call, &answered) {
+                            return Err("a socket for a call that does not wait");
+                        }
+                        if *socket <= last_socket {
+                            return Err("the number of a socket is used twice");
+                        }
+                        last_socket = *socket;
+                    }
+                    NetWork::HttpRead { .. }
+                    | NetWork::HttpBodyChunk { .. }
+                    | NetWork::HttpCancel { .. }
+                    | NetWork::WsSend { .. }
+                    | NetWork::WsRead { .. }
+                    | NetWork::WsClose { .. } => {}
+                },
             }
         }
         Ok(())
@@ -458,6 +561,151 @@ impl Opening {
             Work::Again => self.again = true,
             Work::Reopen => {}
             Work::Service(op) => self.start_service(op, services),
+            Work::Net(op) => self.start_net(op, services),
+        }
+    }
+
+    fn start_net(&mut self, op: NetWork, services: &mut impl Services) {
+        let opening = self.number;
+        match op {
+            NetWork::HttpOpen { call, request, req } => {
+                self.last_request = request;
+                if call != exact_library_abi::SESSION {
+                    let entry = self.calls.get_mut(&call).expect("a checked call");
+                    if entry.answer.is_none() {
+                        let reason = "nobody waits for this call any more".to_owned();
+                        self.events.http_stream(
+                            request,
+                            HttpStreamEvent::Failed {
+                                kind: exact_library_abi::net_error_kind::CANCELLED,
+                                reason,
+                            },
+                            &mut self.last_handle,
+                        );
+                        return;
+                    }
+                    entry.wrote |= req.writes();
+                }
+                self.requests.insert(request, (call, true));
+                services.service(ServiceOp::HttpOpen {
+                    token: Token {
+                        opening,
+                        request,
+                        call,
+                    },
+                    req,
+                });
+            }
+            NetWork::HttpRead { request } => {
+                if self.requests.contains_key(&request) {
+                    services.service(ServiceOp::HttpRead { opening, request });
+                }
+            }
+            NetWork::HttpBodyChunk {
+                request,
+                bytes,
+                eof,
+            } => {
+                if self.requests.contains_key(&request) {
+                    services.service(ServiceOp::HttpBodyChunk {
+                        opening,
+                        request,
+                        bytes,
+                        eof,
+                    });
+                }
+            }
+            NetWork::HttpCancel { request } => {
+                if self.requests.remove(&request).is_some() {
+                    services.service(ServiceOp::HttpCancel { opening, request });
+                }
+            }
+            NetWork::Transfer { call, request, req } => {
+                let is_write = matches!(
+                    req.action,
+                    exact_library_abi::transfer_action::START_UPLOAD
+                        | exact_library_abi::transfer_action::CANCEL
+                ) || (req.action
+                    == exact_library_abi::transfer_action::START_DOWNLOAD
+                    && transfer_extra_writes(&req.extra));
+                if is_write && call != exact_library_abi::SESSION {
+                    if let Some(entry) = self.calls.get_mut(&call) {
+                        entry.wrote = true;
+                    }
+                }
+                if let Some(token) = self
+                    .admit_service_request(call, request, |err| ServiceReply::Transfer(Err(err)))
+                {
+                    services.service(ServiceOp::Transfer { token, req });
+                }
+            }
+            NetWork::WsConnect { call, socket, req } => {
+                self.last_socket = socket;
+                if call != exact_library_abi::SESSION
+                    && self
+                        .calls
+                        .get(&call)
+                        .is_none_or(|entry| entry.answer.is_none())
+                {
+                    self.events.ws_event(
+                        socket,
+                        crate::net_ops::WsEventWire::Failed {
+                            kind: exact_library_abi::net_error_kind::CANCELLED,
+                            reason: "nobody waits for this call any more".into(),
+                            status: None,
+                            headers: Vec::new(),
+                        },
+                        &mut self.last_handle,
+                    );
+                    return;
+                }
+                self.sockets.insert(socket);
+                services.service(ServiceOp::WsConnect {
+                    opening,
+                    call,
+                    socket,
+                    req,
+                });
+            }
+            NetWork::WsSend {
+                socket,
+                seq,
+                kind,
+                payload,
+            } => {
+                if self.sockets.contains(&socket) {
+                    services.service(ServiceOp::WsSend {
+                        opening,
+                        socket,
+                        seq,
+                        kind,
+                        payload,
+                    });
+                }
+            }
+            NetWork::WsRead { socket, credits } => {
+                if self.sockets.contains(&socket) {
+                    services.service(ServiceOp::WsRead {
+                        opening,
+                        socket,
+                        credits,
+                    });
+                }
+            }
+            NetWork::WsClose {
+                socket,
+                code,
+                reason,
+            } => {
+                if self.sockets.contains(&socket) {
+                    services.service(ServiceOp::WsClose {
+                        opening,
+                        socket,
+                        code,
+                        reason,
+                    });
+                }
+            }
         }
     }
 
@@ -544,7 +792,7 @@ impl Opening {
                 return None;
             }
         }
-        self.requests.insert(request, call);
+        self.requests.insert(request, (call, false));
         Some(Token {
             opening: self.number,
             request,
@@ -570,7 +818,7 @@ impl Opening {
             }
             call.wrote |= request.writes();
         }
-        self.requests.insert(number, id);
+        self.requests.insert(number, (id, false));
         let opening = self.number;
         services.send(
             Token {
@@ -581,6 +829,28 @@ impl Opening {
             request,
         );
     }
+}
+
+fn transfer_extra_writes(extra: &[u8]) -> bool {
+    let Ok(exact_plan::Value::List(items)) = exact_plan::Value::from_bytes(extra) else {
+        return false;
+    };
+    let Some(method) = items.first().and_then(|v| v.as_str()) else {
+        return false;
+    };
+    let headers: Vec<(String, String)> = match items.get(2) {
+        Some(exact_plan::Value::List(pairs)) => pairs
+            .iter()
+            .filter_map(|p| match p {
+                exact_plan::Value::List(f) if f.len() == 2 => {
+                    Some((f[0].as_str()?.to_owned(), f[1].as_str()?.to_owned()))
+                }
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    crate::net_ops::is_write_http(method, &headers)
 }
 
 #[cfg(test)]
