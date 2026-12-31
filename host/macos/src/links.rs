@@ -1001,7 +1001,7 @@ fn emit_dialog_and_origin_links(selected: &SelectedPlan, swift: &mut String) {
         include_str!("../swift/PopoverRect.swift")
     ] else "typealias MacSourceRect = Never\n@inline(__always) func macSourceRect(_: UnsafePointer<Double>?) -> Never? { nil }\n");
     swift_sources!(swift; selected.dialogs || selected.origin => ["struct MacDialogCommand { let target, action, generation, source, sourceGeneration: UInt32\n var sourceRect: MacSourceRect? = nil }\n"]);
-    if selected.account.is_some() {
+    if selected.account.is_some() || selected.origin && selected.multi_window {
         return;
     }
     hooks! { swift, selected.origin;

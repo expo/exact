@@ -145,6 +145,8 @@ const PROPS: &[PropId] = {
         ListItemKey,
         EstimatedItemHeight,
         EstimatedItemWidth,
+        ScrollStart,
+        ScrollFollowEnd,
         ReachMargin,
         Command,
         Commandfor,
@@ -343,6 +345,7 @@ const STANDARD: &[&str] = &[
     "text-fit",
     "hints",
     "textarea",
+    "writeText with the built-in clipboard writer",
     "shapes that follow state",
     "pointer targets",
     "groups and second lines in a select",
@@ -768,6 +771,9 @@ impl Report<'_> {
                 false => self.binding(kind, &binding, site),
             }
         }
+        if exact_core_plan::lists::follows_unwindowed_end(self.plan, id) {
+            self.refuse(FOLLOW.into(), Some(site));
+        }
     }
 
     fn binding(&mut self, on: NodeType, b: &BindingsRow, site: AdmissionSite) {
@@ -839,6 +845,8 @@ impl Report<'_> {
         }
     }
 }
+
+const FOLLOW: &str = "Windows follows the end of a virtualized list only. Put the rows in a `list virtualized=true`, or remove `scrollFollowEnd` for Windows.";
 
 const FIT: &str =
     "Put `text-fit` on a `text` that has a literal `white-space=\"nowrap\"` and no elements inside it. To shrink the title of a `button`, put that `text` in a `button appearance=\"none\"`. Windows keeps the font size of any other text. To cut a long line off, use `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"`.";
@@ -1100,6 +1108,11 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         if matches!(name, "setSelectionRange" | "setRangeText") && !fields {
             report.refuse(format!("Windows needs an `input` or `textarea` for `{name}`. Add the field or remove the command."), None);
         }
+        let name = if exact_core_plan::clipboard_command(plan, name) {
+            "copyText"
+        } else {
+            name
+        };
         outside |= matches!(
             (name, arity),
             (
@@ -1276,21 +1289,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             None,
         );
     }
-    #[cfg(feature = "modules")]
-    for row in plan.modules.iter() {
-        let package = plan.str(row.package);
-        if !package.starts_with("local/") {
-            let message = format!("Windows does not have the native package `{package}` yet.");
-            report.refuse(message, None);
-        }
-    }
-    #[cfg(not(feature = "modules"))]
-    if !plan.modules.is_empty() {
-        report.refuse(
-            "Windows apps cannot include native modules yet.".into(),
-            None,
-        );
-    }
+    crate::check_modules(plan, |message| report.refuse(message, None));
     if let Some(Err(message)) = app
         .local
         .as_ref()

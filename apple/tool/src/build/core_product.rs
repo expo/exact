@@ -757,13 +757,8 @@ impl Selected {
         }
         self.config.images = images;
         let image_shims = if images { CORE_IMAGE_SHIMS } else { "" };
-        if self.embedded {
-            // The host supplies its own session. Its images live in the primary scene.
-            *registry += image_shims;
-            return Ok(());
-        }
         // The shared text session holds the links of a fixed text.
-        if matches!(self.own, Some(Own::Core | Own::Tier2)) && !self.text_root {
+        if self.embedded || (matches!(self.own, Some(Own::Core | Own::Tier2)) && !self.text_root) {
             self.config.markdown_runs = crate::selection::markdown_labels(plan);
             self.config.control_label = crate::selection::control_label(plan);
             self.config.select_control = exact_core_link::plan_uses_select(plan);
@@ -785,6 +780,11 @@ impl Selected {
             self.config.shared_settings =
                 self.config.root_settings && publication::supports_multiple_scenes(plan);
             self.config.uikit.later_rows = exact_core_plan::lists::opens_long_pages(plan);
+            if self.embedded {
+                // The host supplies its own session. Its images live in the primary scene.
+                *registry += image_shims;
+                return Ok(());
+            }
             let mut gaps = exact_core_link::ProductGaps::default();
             self.config.development = self.development;
             let links = self.config.emit_links(

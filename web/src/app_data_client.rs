@@ -1,6 +1,8 @@
 //! The instance of `app.ts` that the sources of `dataActor` share.
+use crate::events::Template;
 use crate::plan::Plan;
 use crate::routes::{operations, refusable_tabs, select_template};
+use exact_plan::{ResourcesId, ResourcesRow};
 use std::path::Path;
 
 /// The instance of `app.ts` that `dataActor` keeps (LLP 1192 D1).
@@ -59,6 +61,10 @@ impl Client {
     /// The script that loads `app.ts` and keeps the instance (`app-client.js`).
     pub(super) fn runtime(&self, plan: &Plan, trusted: bool, loader: &str, load: &str) -> String {
         let source = select_template(include_str!("app-client.js"), "trusted", trusted);
+        // The blocks of the first two are inside the others.
+        let source = select_template(&source, "blur", plan.facts.blur_redirects());
+        let source = select_template(&source, "restart", restarts(plan));
+        let source = select_template(&source, "guards", !plan.route_guards.is_empty());
         let source = select_template(&source, "reset", resets(plan));
         let list = |names: &[String]| serde_json::json!(names).to_string();
         crate::events::compact_script(&source)
@@ -72,6 +78,32 @@ impl Client {
 /// Whether the script can reset the router, by an action or by a guard that refuses a tab.
 pub(crate) fn resets(plan: &Plan) -> bool {
     plan.router.is_some() && (operations(plan).reset || refusable_tabs(plan))
+}
+
+/// Whether the client of a resource can end while its page stays open: by a reset, or by a sign-out
+/// in another tab.
+pub(super) fn row_restarts(plan: &Plan, row: &ResourcesRow) -> bool {
+    let client = plan.facts.app_module.client.as_ref();
+    let source = plan.str(row.source);
+    client.is_some_and(|client| client.sources.iter().any(|name| name == source))
+        && (resets(plan) || !plan.route_guards.is_empty())
+}
+
+pub(crate) fn restarts(plan: &Plan) -> bool {
+    // A reset ends the pages of a resource without a retry.
+    plan.resources.iter().enumerate().any(|(id, row)| {
+        plan.pagination(ResourcesId(id as u32)).is_none() && row_restarts(plan, row)
+    })
+}
+
+/// Makes the end of the client part of the turn that resets the router.
+pub(super) fn wire(plan: &Plan, runtime: &mut String) -> Result<(), String> {
+    if plan.facts.app_module.client.is_none() || !resets(plan) {
+        return Ok(());
+    }
+    runtime.after("function release(){", "$clientTurn();")?;
+    runtime.after("function snapshot(){return {", "client:$clientReset,")?;
+    runtime.after("function putBack(saved){", "$clientReset=saved.client;")
 }
 
 fn sockets(lines: &[String]) -> Result<Vec<String>, String> {

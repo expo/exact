@@ -253,7 +253,7 @@ pub(crate) fn cold_rows(plan: &Plan, census: &crate::census::Census) -> bool {
         && !crate::mode::retained(plan)
         && !plan.facts.drawings.enabled()
         && !plan.facts.worlds.reads_records()
-        && !plan.facts.modules.enabled()
+        && !plan.facts.modules.has_views()
         && !plan.facts.motion.enabled()
         && !plan.facts.media.enabled()
 }
@@ -261,7 +261,8 @@ pub(crate) fn cold_rows(plan: &Plan, census: &crate::census::Census) -> bool {
 /// The transactional cold patch skips binding the original readers and references.
 pub(crate) fn cold_patch_eligible(plan: &Plan, census: &crate::census::Census) -> bool {
     let facts = &plan.facts;
-    (facts.tx_split || !census.split_regions && fast_scopes(plan))
+    !facts.modules.enabled()
+        && (facts.tx_split || !census.split_regions && fast_scopes(plan))
         && (census.literal_regions || facts.cold_region.as_ref().is_none_or(|cold| !cold.has_url))
         && !crate::projection::nodes::scoped_ids(plan)
         && !crate::web_persist::has_persisted_slots(plan)

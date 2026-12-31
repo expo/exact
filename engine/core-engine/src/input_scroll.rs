@@ -177,7 +177,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// The same for a host that keeps a list's offset when the end moves above it. `saved`
     /// gives that offset. The rows follow it as the end moves down again, which is no
-    /// scroll and fires no handler.
+    /// scroll and fires no handler. A list that opens at its end or follows it
+    /// is measured there.
     #[cfg(not(exact_core_no_std))]
     pub fn prepare_list_viewports_at(
         &mut self,
@@ -194,6 +195,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         for id in lists {
             let session = self.session.as_ref().ok_or(Verdict::Ended)?;
+            if let Some(end) = session.display_end(id) {
+                self.scroll_window(id, WindowTarget::PrepareEnd, end, &mut Vec::new())?;
+                let session = self.session.as_mut().ok_or(Verdict::Ended)?;
+                session.finish_display_opening(id);
+                continue;
+            }
             let saved = self.view.numbers.held(id).and_then(&saved);
             // Start at the target. A pass at the shorter offset could rearm the end event.
             if let Some(at) = saved.and_then(|at| session.window_short_of(id, at)) {
@@ -276,6 +283,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub fn display_list_shift(&self, node: u32) -> Option<f64> {
         let (session, id) = self.mounted_node(node)?;
         session.list_shift(id)
+    }
+
+    /// Whether a display goes to the end of this list, or of this sideways scroll once its content
+    /// is wider than its box.
+    #[cfg(not(exact_core_no_std))]
+    pub fn display_opens_at_end(&self, node: u32) -> bool {
+        let Some((session, id)) = self.mounted_node(node) else {
+            return false;
+        };
+        let plain =
+            |site| exact_core_plan::lists::plain_start_end(&self.plan, &self.plan.node(site));
+        session.opened_at_end(id) || session.node_site(id).is_some_and(plain)
     }
 
     /// Resolve a keyed row in the current scene, including an enclosing row
