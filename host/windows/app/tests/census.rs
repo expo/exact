@@ -28,6 +28,7 @@ const ACCEPTED: &[(&str, Runner)] = &[
     ("apple-tabs", Runner::Standard),
     ("apple-text", Runner::Plain),
     ("apple-vectors", Runner::Standard),
+    ("custom-sidebar", Runner::Standard),
     ("forma-starter", Runner::Standard),
     ("hello", Runner::Plain),
     ("navigation-forms", Runner::Standard),
