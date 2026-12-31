@@ -33,7 +33,7 @@ nothing.
 | [`screencapture`](#keep-a-screen-out-of-screenshots) attribute | No | No | Yes | No | No | No |
 | [`screenbrightness`](#set-the-brightness-of-the-screen) attribute | No | Yes | Yes | No | No | No |
 | `orientationlock` attribute | [In full screen](#lock-the-orientation-of-a-web-page) | Yes | Yes | No | No | No |
-| `video` element | Yes | Yes | Yes | Yes | [Files of the app and web addresses](../docs/site/pages/platforms/linux.md#play-a-video) | No |
+| `video` element | Yes | Yes | Yes | Yes | [Files of the app and web addresses](../docs/site/pages/platforms/linux.md#play-a-video) | [Bundled MP4, remote MP4 and HLS](../docs/site/pages/platforms/windows.md#play-part-of-a-video) |
 | `audio` element | Yes | Standalone only | Yes | Standalone only | No | No |
 | Live activities | No | [Built from source](#show-a-live-activity) | Accepted | [As a notification](#show-a-live-activity-on-android) | Yes | Accepted, but `exactActivities` is refused |
 | Account sign-in | Yes | Yes | Yes | Yes (unverified) | Yes | No |
@@ -1316,11 +1316,10 @@ component App:
 Android and Linux keep it between 0.25 and 4. `currentTime` is a position in
 seconds. The player jumps there each time the value changes.
 
-On the web, in a standalone iOS or Mac app, on Android and in a Linux
-app, a `video` reports `play`, `playing`, `pause`, `ended`, `error`,
+On the web, in a standalone iOS or Mac app, on Android, Linux and
+Windows, a `video` reports `play`, `playing`, `pause`, `ended`, `error`,
 `timeupdate` and `durationchange`. They also fire when the viewer uses
-the playback controls, which [Linux does not
-draw](../docs/site/pages/platforms/linux.md#play-a-video):
+the playback controls. On Linux and Windows, supply your own buttons.
 
 ```contract
 component App:
@@ -1498,8 +1497,9 @@ if the start is negative or the resulting part is empty.
   on when you set a new part.
 
 Use `-exact-video-cuts` to preview several parts of a local file on the web,
-on Android or Linux, or in a standalone iOS or macOS app. The player prepares
-picture and sound together so it can skip a section without stopping to seek.
+on Android, Linux or Windows, or in a standalone iOS or macOS app. The player
+prepares picture and sound together so it can skip a section without stopping
+to seek.
 
 Bind the list to a string to edit the preview. Each pair gives a start and an
 exclusive end in seconds. Use increasing, non-overlapping parts within the file.
@@ -1524,8 +1524,12 @@ On the web, Android, iOS and macOS, editing the list keeps your place in the
 file. At 3 seconds, trimming the first cut leaves the picture at 3 seconds.
 Removing the middle cut moves it to the start of the next cut at 5 seconds.
 Changing `currentTime` in the same action chooses the new position.
-On Linux, [set `currentTime` when you edit the list](../docs/site/pages/platforms/linux.md#preview-a-list-of-cuts)
-or the preview starts at the first cut.
+On [Linux](../docs/site/pages/platforms/linux.md#preview-a-list-of-cuts) and
+Windows, a new list starts at `currentTime` or at the first cut if you omit it.
+
+On [Windows](../docs/site/pages/platforms/windows.md#play-part-of-a-video),
+use an MP4 under `assets/`. The player keeps a temporary copy of that file
+while the preview is open.
 
 On Android, use a local MP4 without B-frames. Put a keyframe within
 one microsecond of each start, at 0, 2 and 5 seconds in this example.
@@ -1661,7 +1665,7 @@ four times a second while the sound plays, and once after a move and at a
 pause. `durationchange` gives the length. Both are in seconds. On the
 web, on Android and in standalone iOS and macOS apps, `fastSeek` moves
 an `audio` or a `video` each time it runs and leaves a paused one paused.
-On Linux, `fastSeek` does the same for a `video`.
+On Linux and Windows, `fastSeek` does the same for a `video`.
 
 ```contract
 component App:

@@ -106,18 +106,6 @@ fn item6_direct_unit_and_string_returns_c_abi() {
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
-
-static uint64_t now_ns(void) {{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
-}}
-
-static int cmp_d(const void *a, const void *b) {{
-    double x = *(const double *)a, y = *(const double *)b;
-    return (x > y) - (x < y);
-}}
 
 int main(void) {{
     void *h = dlopen("{lib_escaped}", RTLD_NOW | RTLD_NODELETE);
@@ -183,32 +171,6 @@ int main(void) {{
     if (bad_utf8_fn(NULL, &out_v) != -4) return 27;
 
     /* 6. Measure ping (Unit) and greet (String) latency. */
-    double ping_ns[5], greet_ns[5];
-    a1.number = 1.0;
-    for (int i = 0; i < 10000; i++) ping_fn(&a1, NULL);
-    for (int r = 0; r < 5; r++) {{
-        uint64_t t0 = now_ns();
-        for (int i = 0; i < 200000; i++) ping_fn(&a1, NULL);
-        uint64_t t1 = now_ns();
-        ping_ns[r] = (double)(t1 - t0) / 200000.0;
-    }}
-    qsort(ping_ns, 5, sizeof(double), cmp_d);
-
-    a1.bytes.data = (const uint8_t *)"world";
-    a1.bytes.length = 5;
-    for (int i = 0; i < 2000; i++) {{ greet_fn(&a1, &out_v); lib->drop_view(out_v.handle); }}
-    for (int r = 0; r < 5; r++) {{
-        uint64_t t0 = now_ns();
-        for (int i = 0; i < 50000; i++) {{
-            greet_fn(&a1, &out_v);
-            lib->drop_view(out_v.handle);
-        }}
-        uint64_t t1 = now_ns();
-        greet_ns[r] = (double)(t1 - t0) / 50000.0;
-    }}
-    qsort(greet_ns, 5, sizeof(double), cmp_d);
-
-    printf("BENCH_UNIT_NS=%.2f BENCH_STR_NS=%.2f\n", ping_ns[2], greet_ns[2]);
     return 0;
 }}
 "#
