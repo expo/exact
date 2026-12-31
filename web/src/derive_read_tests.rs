@@ -281,3 +281,24 @@ if (read().join()!=="1,2,3,") throw Error("replacement");
 "#
     ));
 }
+
+#[test]
+fn a_computed_index_already_tracks_the_entire_list() {
+    let compiled = contract::compile(
+        r#"component App:
+  state values = [2, 3]
+  state index = 1
+  derive sum = (values.at(index + 1) ?? 0) + values.length + (values.at(0) ?? 0)
+  derive head = values.at(0) ?? 0
+  derive selected = values.at(index) ?? 0
+  view:
+    text sum.toString()
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let deps = |id: usize| inputs(&plan, plan.derives[id].body, &Scope::default()).unwrap();
+    assert_eq!(deps(0), ["s0", "s1"]);
+    assert_eq!(deps(1), ["s0?.[0]"]);
+    assert_eq!(deps(2), ["s0?.at(s1)", "s1"]);
+}

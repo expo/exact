@@ -351,13 +351,13 @@ pub(crate) fn binding_inputs(
         inputs.extend(scope.values(plan));
     }
     let mut values: Vec<_> = inputs.into_iter().collect();
-    // A record already compares every field. Keep development reads for
+    // A whole value covers its fields and length. Keep development reads for
     // list step accounting.
     if !plan.facts.development {
         values.dedup_by(|field, record| {
-            field
-                .strip_prefix(record.as_str())
-                .is_some_and(|suffix| suffix.starts_with("?.["))
+            field.strip_prefix(record.as_str()).is_some_and(|suffix| {
+                suffix.starts_with("?.[") || matches!(suffix, "?.length" | "?.length>0")
+            })
         });
     }
     // Shorten paths after sorting and removing covered fields so each
