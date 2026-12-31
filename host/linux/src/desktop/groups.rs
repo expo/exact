@@ -69,6 +69,13 @@ impl Shown {
         self.group.stops.iter().position(|&t| node(t) == at)
     }
 
+    /// The neighbour of the member at `at` that takes its place, of those that `stays` names.
+    fn nearest(&self, at: Node, stays: impl Fn(&Node) -> bool) -> Option<Node> {
+        let order = recovery_order(&self.group.cells, self.position(at)?).into_iter();
+        let mut order = order.map(|i| node(self.group.stops[i]));
+        order.find(stays)
+    }
+
     /// Where Tab enters the group.
     fn stop(&self, focus: Option<&Widget>) -> usize {
         let focused = focus.and_then(|f| self.stops.iter().position(|w| w == f));
@@ -112,11 +119,7 @@ impl Groups {
             let Some(last) = group.last.filter(|last| !live.contains(last)) else {
                 continue;
             };
-            let next = group.position(last).and_then(|at| {
-                let order = recovery_order(&group.group.cells, at).into_iter();
-                let mut order = order.map(|i| node(group.group.stops[i]));
-                order.find(|at| live.contains(at))
-            });
+            let next = group.nearest(last, |at| live.contains(at));
             let mut owners = controls.iter().filter(|c| c.target == group.owner);
             if next.is_some() || !dialog || owners.any(|c| c.modal) {
                 group.last = next;
@@ -159,7 +162,7 @@ impl Groups {
             let before = old.iter().position(|g| node(g.owner) == node(owner));
             let before = before.map(|at| old.swap_remove(at));
             let last = before.as_ref().and_then(|g| g.last);
-            let next = Shown {
+            let mut next = Shown {
                 owner,
                 keys,
                 rtl,
@@ -168,6 +171,14 @@ impl Groups {
                 group,
                 last,
             };
+            // Its `visibility` can have hidden the last member behind a dialog.
+            if let (Some(before), Some(at)) = (&before, last) {
+                if next.position(at).is_none() {
+                    next.last = before
+                        .nearest(at, |at| next.position(*at).is_some())
+                        .or(last);
+                }
+            }
             // A group behind a dialog has no stops. The last ones tell the neighbour of a member
             // that goes.
             shown.push(match before.filter(|_| !native.widget.is_sensitive()) {
