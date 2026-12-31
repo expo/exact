@@ -1,5 +1,5 @@
-//! `else second()` shows the second source's answer until the first source answers, on a route
-//! screen as in the root.
+//! `else second()` shows the second source's answer until the first source answers, in the
+//! root, in a component and on a route's screen.
 
 use super::visit_inputs::{assert_text, post, present, reply};
 use super::*;
@@ -33,6 +33,29 @@ const OWNER: &str = r#"
 
 fn root() -> String {
     format!("{SOURCES}\ncomponent App:{OWNER}")
+}
+
+/// `use_` draws a component that owns the resource, below the root.
+fn child(use_: &str) -> String {
+    format!(
+        r#"{SOURCES}
+component App:
+  state on = true
+  view:
+    column:
+{use_}
+
+component Child:{OWNER}"#
+    )
+}
+
+fn every_place() -> [String; 4] {
+    [
+        root(),
+        child("      Child()"),
+        child("      if on:\n        Child()"),
+        screen(),
+    ]
 }
 
 fn screen() -> String {
@@ -92,7 +115,7 @@ fn opened(source: &str) -> (CoreEngine, [exact_core_engine::Capability; 2]) {
 
 #[test]
 fn a_second_source_stands_in_until_the_first_answers() {
-    for source in [root(), screen()] {
+    for source in every_place() {
         let (mut engine, [first, second]) = opened(&source);
         deliver(&mut engine, &second, reply("Cached"));
         assert_shown(&mut engine, ["Cached", "loading", "Pending"]);
@@ -119,7 +142,7 @@ fn a_second_source_stands_in_until_the_first_answers() {
 
 #[test]
 fn a_late_second_source_does_not_replace_the_first_answer() {
-    for source in [root(), screen()] {
+    for source in every_place() {
         let (mut engine, [first, second]) = opened(&source);
         deliver(&mut engine, &first, reply("Fresh"));
         deliver(&mut engine, &second, reply("Cached"));
@@ -146,4 +169,42 @@ fn a_screen_reads_an_optional_answer() {
     assert_eq!(asked.len(), 1, "{asked:?}");
     deliver(&mut engine, &asked[0].1, reply("Fresh"));
     assert_shown(&mut engine, ["Fresh", "ready", "Fresh"]);
+}
+
+/// Each row of a `for` reads its own optional answer, in whatever order they arrive.
+#[test]
+fn a_row_reads_an_optional_answer() {
+    let mut engine = visit_engine(
+        r#"
+source one(id: string) -> string?:
+  url "https://notes.example/{id}"
+
+component App:
+  view:
+    column:
+      for id in ["a", "b"] key=id:
+        Row(id=id)
+
+component Row:
+  props:
+    id: string
+  resource x = one(id) as shape string?
+  view:
+    text (x ?? "none") testId=`value-${id}`
+"#,
+    );
+    engine.open("/").unwrap();
+    present(&mut engine);
+    let asked = work(&mut engine);
+    let [(a, to_a), (b, to_b)] = asked.as_slice() else {
+        panic!("{asked:?}")
+    };
+    assert_eq!([a.as_str(), b], ["a", "b"]);
+    assert_text(&mut engine, "value-a", "none");
+    deliver(&mut engine, to_b, reply("B"));
+    assert_text(&mut engine, "value-a", "none");
+    assert_text(&mut engine, "value-b", "B");
+    deliver(&mut engine, to_a, reply("A"));
+    assert_text(&mut engine, "value-a", "A");
+    assert_text(&mut engine, "value-b", "B");
 }

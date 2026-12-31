@@ -129,8 +129,28 @@ pub(super) fn split(
     c.derives.splice(0..0, values);
 }
 
+const COPY: &str = "@optional";
+
 fn copy_name(source: &str) -> String {
-    format!("{source}@optional")
+    format!("{source}{COPY}")
+}
+
+/// Whether `source` is a copy that [`copy_sources`] declared.
+pub fn is_source_copy(source: &str) -> bool {
+    source.ends_with(COPY)
+}
+
+/// `message` with the names that its reader wrote, where it names a part of a split resource.
+pub fn authored_message(mut message: String) -> String {
+    for part in ["@first", "@else", COPY] {
+        for end in ['`', ')'] {
+            let named = format!("{part}{end}");
+            if message.contains(&named) {
+                message = message.replace(&named, end.encode_utf8(&mut [0; 4]));
+            }
+        }
+    }
+    message
 }
 
 /// Declare the copies that [`split`] asked for.

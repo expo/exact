@@ -585,9 +585,9 @@ fn rewrite_outcome_stmts(stmts: &mut [Stmt], ctx: &mut OutcomeCtx) {
                 }
                 rewrite_outcome_stmts(body, ctx);
             }
-            Stmt::Refresh { target, .. }
-            | Stmt::More { target, .. }
-            | Stmt::Retry { target, .. } => ctx.name_request(target),
+            // An action parameter does not shadow what `refresh` names.
+            Stmt::Refresh { target, .. } => *target = ctx.request(target),
+            Stmt::More { target, .. } | Stmt::Retry { target, .. } => ctx.name_request(target),
         }
     }
     for n in block_added {

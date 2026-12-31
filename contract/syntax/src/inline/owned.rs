@@ -712,7 +712,8 @@ pub(super) fn lift(
 }
 
 fn row_refusal(r: &ResourceDecl) -> Option<String> {
-    let name = &r.name;
+    // `x@else` is the second source of `x`, which every row would ask again.
+    let name = r.name.split('@').next().unwrap_or(&r.name);
     if device_fact(r) {
         return Some(format!(
             "`{}` is shared by every row. Remove `when` from `{name}` and test the condition in the view.",
@@ -734,8 +735,6 @@ fn row_refusal(r: &ResourceDecl) -> Option<String> {
             "Row resource `{name}` exposes only its value, so `{name} is Idle` is unavailable. {remedy}"
         ));
     }
-    // `x@else` is the second source of `x`, which every row would ask again.
-    let name = name.split('@').next().unwrap_or(name);
     if r.keep
         || r.pages.is_some()
         || r.name != name

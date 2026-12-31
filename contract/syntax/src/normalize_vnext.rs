@@ -27,7 +27,7 @@ use crate::parser::SyntaxError;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod bind;
-mod fallback;
+pub(crate) mod fallback;
 mod outcome;
 pub(crate) mod sizing;
 mod view;
