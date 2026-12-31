@@ -287,6 +287,58 @@ fn seeded_a_drag_ends_when_the_page_takes_its_element() {
     }
 }
 
+/// The action of `pointerdown` can remove the element or turn its `pan` off.
+#[test]
+fn seeded_a_drag_stays_with_the_element_of_its_press() {
+    let source = r##"component App:
+  state log = ""
+  state rows = ["a"]
+  state off = false
+  action start(e: PointerEvent):
+    log = `${log}down `
+    rows = ["b"]
+    off = true
+  action pan(row: string, dx: number, dy: number):
+    log = `${log}${row} ${dx},${dy} `
+  view:
+    column align-items="start" width=200 height=200:
+      for row in rows key=row:
+        column width=100 height=40 pointerdown=start pan=pan(row):
+          text row
+      column width=100 height=40 pointerdown=start pan=(off ? none : pan("c")):
+        text "c"
+      text log testId="log"
+"##;
+    for y in [20, 60] {
+        let mut display = open_at(source, 96);
+        send(&mut display, [down(30, y), drag(40, y), drag(50, y)]);
+        send(&mut display, [MouseUp(50, y, NONE)]);
+        assert_eq!(heard(&display), "down", "{y}");
+    }
+}
+
+/// A part of a dialog can stand outside its card.
+#[test]
+fn seeded_a_drag_beside_the_card_leaves_the_dialog_open() {
+    let body = format!(
+        "      button \"Ask\" press=open width=100 height=40\n      dialog id=\"ask\" closedby=\"any\" width=80 height=60 padding=0 overflow=\"visible\":\n        column {ALL} position=\"absolute\" left=0 top=70 width=80 height=30 testId=\"grip\":\n          text \"Drag\""
+    );
+    let mut display = open_at(&page(&body), 96);
+    send(&mut display, [down(30, 20), MouseUp(30, 20, NONE)]);
+    assert_eq!(display.host.view().companion.open_modals, ["ask"]);
+    let shown = display.host.presented().unwrap();
+    let (grip, card) = (shown.pointers[0].0.rect, shown.card.unwrap());
+    let (x, y) = (grip.x + 40, grip.y + 20);
+    assert!(y > card.y + card.h);
+    send(&mut display, [down(x, y), drag(x + 10, y)]);
+    send(&mut display, [MouseUp(x + 10, y, NONE)]);
+    assert_eq!(heard(&display), "pan 10,0 drop 0,0");
+    assert_eq!(display.host.view().companion.open_modals, ["ask"]);
+    // A press beside the card still closes it.
+    send(&mut display, [down(5, 10), MouseUp(5, 10, NONE)]);
+    assert!(display.host.view().companion.open_modals.is_empty());
+}
+
 /// The page can move between a message of the window and the turn that reads it.
 #[test]
 fn seeded_a_release_over_a_page_that_moved_keeps_its_speed() {

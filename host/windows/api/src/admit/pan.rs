@@ -23,7 +23,7 @@ const TOUCH: &str =
     "Windows reads `touch-action` on an element with `pan` and on a `canvas`. Move it to that element, or leave it out for Windows.";
 
 const TOUCH_VALUE: &str =
-    "Windows needs a literal `touch-action` beside `pan`: `auto`, `none`, `manipulation`, or directions such as `pan-y` or `pan-left pan-y`.";
+    "Windows needs a literal `touch-action` beside `pan`: `auto`, `none`, `manipulation`, `pinch-zoom`, or directions such as `pan-y` or `pan-left pan-y`.";
 
 impl Report<'_> {
     /// Refuse a drag that would not reach its element.

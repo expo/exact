@@ -269,7 +269,8 @@ fn the_speed_of_a_release_is_that_of_a_browser() {
     let steady: Vec<_> = (0..=20).map(|n| (n * 8, 5 * n as i32)).collect();
     let slows = vec![(0, 0), (10, 30), (20, 50), (30, 60), (40, 64)];
     let rests = vec![(0, 0), (16, 40), (120, 40)];
-    for (moves, expected) in [(steady, 625.), (slows, 1500.), (rests, 0.)] {
+    let at_once = vec![(0, 0), (0, 40)];
+    for (moves, expected) in [(steady, 625.), (slows, 1500.), (rests, 0.), (at_once, 0.)] {
         for (dpi, scale) in [(96, 1), (192, 2)] {
             // The count of milliseconds can pass its end during a press.
             let start = u32::MAX - 20;
@@ -279,6 +280,8 @@ fn the_speed_of_a_release_is_that_of_a_browser() {
             for &(time, x) in moves {
                 press.travel(at(x), dpi, 0, start.wrapping_add(time));
             }
+            // The window follows a release as a move, and then asks for its speed.
+            press.travel(at(last), dpi, 0, start.wrapping_add(end));
             let [x, y] = press.speed(at(last), dpi, start.wrapping_add(end));
             assert!((x - expected).abs() < 0.1 && x == -y, "{x} {y} {expected}");
         }

@@ -30,6 +30,8 @@ fn windows_admits_a_drag_in_the_standard_program() {
         "column pan=drag height=40 touch-action=\"none\"",
         "column pan=drag height=40 touch-action=\"pan-y\"",
         "column pan=drag height=40 touch-action=\"pan-left pan-y\"",
+        "column pan=drag height=40 touch-action=\"pinch-zoom\"",
+        "dialog id=\"a\" pan=(off ? none : drag):\n        ::backdrop:\n          background-color=\"#00000080\"\n        text \"A\"",
     ] {
         let runner = admit(&page(body), &App::default());
         assert_eq!(runner.unwrap(), Runner::Standard, "{body}");
@@ -42,6 +44,18 @@ fn windows_names_the_drags_that_it_cannot_follow() {
         (
             "column panrelease=drop height=40 gesture=\"pan(x)\"",
             "does not run `gesture`",
+        ),
+        (
+            "column panrelease=drop height=40",
+            "Add `pan` with an action",
+        ),
+        (
+            "iframe src=\"https://example.com\" aria-label=\"A\" pan=drag height=40",
+            "on a box beside it or around it",
+        ),
+        (
+            "text:\n        text \"A\" pan=drag\n        text \" b\"",
+            "on the outer `text`",
         ),
         (
             "column pan=drag height=40 -exact-pan-start=\"left 20px\"",

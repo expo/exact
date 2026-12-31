@@ -348,6 +348,10 @@ impl<
             }
         }
         self.pressed = None;
+        #[cfg(feature = "dialogs")]
+        if let Some(dialogs) = &mut self.dialogs {
+            dialogs.outside = None;
+        }
         self.click_canceled = false;
     }
 

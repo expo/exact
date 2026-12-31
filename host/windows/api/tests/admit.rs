@@ -353,6 +353,9 @@ style Fades:
   ::view-transition-old:
     animation="none"
 component App:
+  state off = false
+  action drag(dx: number, dy: number):
+    off = true
   view:
     column navigationKey=`${{top(nav).id}}` navigationBack="back":
       for e in stack(nav) key=e.id:
@@ -363,9 +366,11 @@ component App:
     };
     let chosen = r#"(e.name == "more" ? Fades : none)"#;
     for class in ["Fades", chosen] {
-        assert_eq!(refused(&page(class, "")), "");
-        let more = refused(&page(class, r#" data-kind="page""#));
-        assert!(more.contains("Dataset"), "{more}");
+        for pan in ["", " pan=(off ? none : drag)"] {
+            assert_eq!(refused(&page(class, pan)), "");
+            let more = refused(&page(class, &format!(r#"{pan} data-kind="page""#)));
+            assert!(more.contains("Dataset"), "{more}");
+        }
     }
 }
 
