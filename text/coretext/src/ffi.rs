@@ -221,6 +221,17 @@ impl CfString {
 }
 
 impl CfNumber {
+    fn i32(value: i32) -> Self {
+        // SAFETY: the number copies a live `i32`, the size of the kind passed.
+        unsafe {
+            Self::own(CFNumberCreate(
+                std::ptr::null(),
+                kCFNumberSInt32Type,
+                (&raw const value).cast(),
+            ))
+        }
+        .expect("a number")
+    }
     pub fn i8(value: i8) -> Self {
         // SAFETY: the number copies one byte from a live `i8`, the size of
         // the kind passed.
@@ -237,13 +248,17 @@ impl CfNumber {
 
 impl CfArray {
     fn empty() -> Self {
-        // SAFETY: no value is read for a count of zero, and the callbacks
-        // are the framework's own for objects.
+        Self::of(&[])
+    }
+    fn of(values: &[Ref<'_>]) -> Self {
+        let values: Vec<CFTypeRef> = values.iter().map(|it| it.0.as_ptr().cast_const()).collect();
+        // SAFETY: `values` holds as many live objects as the count says, and the callbacks are the
+        // framework's own for objects, which the array retains.
         unsafe {
             Self::own(CFArrayCreate(
                 std::ptr::null(),
-                std::ptr::null(),
-                0,
+                values.as_ptr(),
+                values.len() as CFIndex,
                 &raw const kCFTypeArrayCallBacks,
             ))
         }
@@ -593,6 +608,40 @@ impl CtFont {
             ));
             CFRelease(desc);
             font.expect("a weighted font")
+        }
+    }
+    /// The font with small capitals for its lowercase letters, and with `all` for its capitals.
+    pub(crate) fn with_small_capitals(&self, all: bool) -> Self {
+        const SMALL_CAPITALS: i32 = 1;
+        // `kLowerCaseType` and `kUpperCaseType` of `SFNTLayoutTypes.h`.
+        let types: &[i32] = if all { &[37, 38] } else { &[37] };
+        let settings: Vec<_> = types
+            .iter()
+            .map(|&kind| {
+                let (kind, selector) = (CfNumber::i32(kind), CfNumber::i32(SMALL_CAPITALS));
+                // SAFETY: the keys are constants of the framework.
+                let (of_kind, of_selector) = unsafe {
+                    (
+                        Ref::constant(kCTFontFeatureTypeIdentifierKey),
+                        Ref::constant(kCTFontFeatureSelectorIdentifierKey),
+                    )
+                };
+                CfDictionary::new(&[(of_kind, kind.object()), (of_selector, selector.object())])
+            })
+            .collect();
+        let settings: Vec<_> = settings.iter().map(CfDictionary::object).collect();
+        let settings = CfArray::of(&settings);
+        // SAFETY: the descriptor is live through the copy and released once. A zero size keeps the
+        // font's own.
+        unsafe {
+            let key = Ref::constant(kCTFontFeatureSettingsAttribute);
+            let attributes = CfDictionary::new(&[(key, settings.object())]);
+            let descriptor = CTFontDescriptorCreateWithAttributes(attributes.0.as_ptr());
+            assert!(!descriptor.is_null(), "a font descriptor");
+            let null = std::ptr::null();
+            let font = CTFontCreateCopyWithAttributes(self.0.as_ptr(), 0., null, descriptor);
+            CFRelease(descriptor);
+            Self::own(font).expect("a font with small capitals")
         }
     }
     /// The system's emphasized interface font.

@@ -145,6 +145,9 @@ extern "C" {
 extern "C" {
     pub static kCTFontTraitsAttribute: CFTypeRef;
     pub static kCTFontVariationAttribute: CFTypeRef;
+    pub static kCTFontFeatureSettingsAttribute: CFTypeRef;
+    pub static kCTFontFeatureTypeIdentifierKey: CFTypeRef;
+    pub static kCTFontFeatureSelectorIdentifierKey: CFTypeRef;
     pub static kCTFontWeightTrait: CFTypeRef;
     pub static kCTFontSymbolicTrait: CFTypeRef;
     pub fn CTFontDescriptorCreateWithAttributes(attributes: CFTypeRef) -> CFTypeRef;

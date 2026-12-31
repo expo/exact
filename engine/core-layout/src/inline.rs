@@ -232,12 +232,15 @@ fn letter_spacing(px: f32) -> LayoutUnit {
     finite.and_then(px_unit).unwrap_or(LayoutUnit::ZERO)
 }
 
-/// `numeric` is a face's options for digits and capitals, whose first bit is `tabular-nums`.
+/// `numeric` is a face's options for digits and capitals: `tabular-nums`, `small-caps` and
+/// `all-small-caps`.
 fn features(letter_spacing: LayoutUnit, numeric: u8) -> FeatureSetId {
     let spaced = letter_spacing != LayoutUnit::ZERO;
     let asked = [
         (spaced, FeatureSetId::SPACED),
         (numeric & 1 != 0, FeatureSetId::TABULAR),
+        (numeric & 2 != 0, FeatureSetId::SMALL_CAPS),
+        (numeric & 4 != 0, FeatureSetId::ALL_SMALL_CAPS),
     ];
     let asked = asked.into_iter().filter(|(asked, _)| *asked);
     asked.fold(FeatureSetId(0), |all, (_, one)| all.with(one))
