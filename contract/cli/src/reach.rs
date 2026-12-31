@@ -56,9 +56,9 @@ pub(crate) fn from_manifest(
             errors[0].file = Some(app_root.join("app.json").into());
             errors
         };
-        manifest
-            .admit_data_actor(file.collections().is_empty() || account_actor, true)
-            .map_err(error)?;
+        if !file.collections().is_empty() && !account_actor {
+            return Err(error("Only an iOS or macOS app whose collection belongs to an account can use dataActor beside a collection. Remove dataActor or the collection.".into()));
+        }
         if plan
             .routes
             .iter()

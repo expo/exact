@@ -2,7 +2,7 @@
 use super::*;
 use exact_module_schema::local::{
     clipboard, links_call, local_network, login_item, provider_interface, request_slice,
-    NOTIFICATIONS,
+    NOTIFICATIONS, REQUEST_PERMISSION, STATUS,
 };
 
 pub fn reminders(plan: &Plan) -> bool {
@@ -183,7 +183,7 @@ impl WindowServices {
         Self {
             features,
             lock,
-            uses: "scheduleLocal, cancelLocal or setAppBadge",
+            uses: NOTIFICATIONS,
         }
     }
 
@@ -349,12 +349,16 @@ fn check_modules(app: &App, plan: &Plan) -> Result<(), String> {
             if provider_interface(plan.str(m.package)) == NOTIFICATIONS {
                 return !plan.str(m.package).starts_with("local/")
                     || m.live
-                    || !m.send
+                    || m.send == (plan.str(m.declared) == STATUS)
                     || match plan.str(m.declared) {
                         "scheduleLocal" => !plan.str(m.request).starts_with("schema:local:"),
                         "cancelLocal" => !plan.str(m.request).starts_with("schema:dismiss:"),
                         "setAppBadge" | "clearAppBadge" => {
                             !plan.str(m.request).starts_with("schema:badge:")
+                        }
+                        STATUS => !plan.str(m.request).starts_with("schema:status:"),
+                        REQUEST_PERMISSION => {
+                            !plan.str(m.request).starts_with("schema:permission:")
                         }
                         _ => true,
                     };

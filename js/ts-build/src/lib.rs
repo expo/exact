@@ -42,6 +42,7 @@ use std::{env, fmt, fs};
 pub const TOOLS_DIR_ENV: &str = "EXACT_TS_TOOLS_DIR";
 /// The checker that replaces the pinned `tsc`: a path, or a name on `PATH`.
 pub const CHECKER_ENV: &str = "EXACT_TS_CHECKER";
+const BUNDLER_ENV: &str = "EXACT_TS_BUNDLER";
 pub const TOOLS_CACHE_SUBDIR: &str = "esbuild-0.28.2-tsc-7.0.2";
 pub const TARGET_ECMASCRIPT_EDITION: &str = "es2020";
 pub const BUNDLE_FILENAME: &str = "app.bundle.mjs";
@@ -61,36 +62,74 @@ pub struct Tools {
 }
 
 impl Tools {
-    /// The same pinned bundler used to compile the application.
     pub fn bundler(&self) -> &Path {
         &self.bundler
     }
 
     pub fn resolve() -> Result<Self, BuildError> {
-        let tools = Self::pinned()?;
-        match env::var(CHECKER_ENV).ok().filter(|v| !v.is_empty()) {
-            Some(checker) => tools.with_checker(Path::new(&checker)),
-            None => Ok(tools),
+        let bad = |reason: &str| {
+            let remedy = "Set EXACT_TS_BUNDLER=bun with bun on PATH or unset it to use esbuild from EXACT_TS_TOOLS_DIR or the cache.";
+            BuildError::new("contract-ts-tools-missing", format!("{reason}. {remedy}"))
+        };
+        match env::var(BUNDLER_ENV).as_deref() {
+            Ok("bun") => {
+                let bun = check::find(Path::new("bun")).map_err(|_| bad("Cannot find bun"))?;
+                Self::with_environment_checker(bun)
+            }
+            Ok("") | Err(env::VarError::NotPresent) => Self::resolve_with_esbuild(),
+            _ => Err(bad("Unknown TypeScript bundler")),
         }
     }
 
-    /// The installed tools, without the checker that the environment names.
-    fn pinned() -> Result<Self, BuildError> {
+    /// Browser adapters and factories need esbuild's injection and wrapper options.
+    pub fn resolve_with_esbuild() -> Result<Self, BuildError> {
+        Self::with_environment_checker(Self::esbuild(&Self::directory()?)?)
+    }
+
+    fn with_environment_checker(bundler: PathBuf) -> Result<Self, BuildError> {
+        Ok(Self {
+            bundler,
+            checker: Self::resolve_checker()?,
+        })
+    }
+
+    /// Static web checks the linked modules without running a native bundler.
+    pub fn resolve_checker() -> Result<PathBuf, BuildError> {
+        match env::var(CHECKER_ENV).ok().filter(|v| !v.is_empty()) {
+            Some(checker) => check::find(Path::new(&checker)),
+            None => Self::tsc(&Self::directory()?),
+        }
+    }
+
+    fn directory() -> Result<PathBuf, BuildError> {
         let var = |k| env::var(k).ok().filter(|v| !v.is_empty());
         if let Some(dir) = var(TOOLS_DIR_ENV) {
-            Self::resolve_in(Path::new(&dir))
+            return Ok(dir.into());
+        }
+        let rel = Path::new("exact/ts-tools").join(TOOLS_CACHE_SUBDIR);
+        var("XDG_CACHE_HOME")
+            .map(|d| PathBuf::from(d).join(&rel))
+            .filter(|p| p.is_dir())
+            .or_else(|| {
+                var("HOME")
+                    .or_else(|| var("USERPROFILE"))
+                    .map(|h| PathBuf::from(h).join(".cache").join(&rel))
+            })
+            .ok_or_else(|| missing_tools("no cache directory"))
+    }
+
+    fn bundler_digest(
+        &self,
+        checker: Option<&ToolDigest>,
+        output: &ToolOutput<'_>,
+    ) -> Result<ToolDigest, BuildError> {
+        if check::is_bun(&self.bundler) {
+            if let Some(digest) = checker.filter(|_| self.bundler == self.checker) {
+                return Ok(digest.clone());
+            }
+            tool_digest("bun", &self.bundler, output)
         } else {
-            let rel = Path::new("exact/ts-tools").join(TOOLS_CACHE_SUBDIR);
-            let dir = var("XDG_CACHE_HOME")
-                .map(|d| PathBuf::from(d).join(&rel))
-                .filter(|p| p.is_dir())
-                .or_else(|| {
-                    var("HOME")
-                        .or_else(|| var("USERPROFILE"))
-                        .map(|h| PathBuf::from(h).join(".cache").join(&rel))
-                })
-                .ok_or_else(|| missing_tools("no cache directory"))?;
-            Self::resolve_in(&dir)
+            tool_digest("esbuild", &self.bundler, output)
         }
     }
 
@@ -101,25 +140,47 @@ impl Tools {
 
     /// The tools in `dir`, or in the versioned folder that the installer makes in it.
     pub fn resolve_in(dir: &Path) -> Result<Self, BuildError> {
+        Ok(Self {
+            bundler: Self::esbuild(dir)?,
+            checker: Self::tsc(dir)?,
+        })
+    }
+
+    fn installed(dir: &Path, names: &[&Path]) -> Result<PathBuf, BuildError> {
         let versioned = dir.join(TOOLS_CACHE_SUBDIR);
         let dir = if versioned.is_dir() { &versioned } else { dir };
-        let executable = |name: &Path| -> Option<PathBuf> {
-            let path = dir.join(name).with_extension(env::consts::EXE_EXTENSION);
-            path.canonicalize().ok().filter(|path| path.is_file())
-        };
-        let missing =
-            |name: &str| missing_tools(&format!("missing {name} under {}", dir.display()));
+        names
+            .iter()
+            .find_map(|name| {
+                let path = dir.join(name).with_extension(env::consts::EXE_EXTENSION);
+                path.canonicalize().ok().filter(|path| path.is_file())
+            })
+            .ok_or_else(|| {
+                let names = names
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(" or ");
+                missing_tools(&format!("missing {names} under {}", dir.display()))
+            })
+    }
+
+    fn esbuild(dir: &Path) -> Result<PathBuf, BuildError> {
+        Self::installed(dir, &[Path::new("bin/esbuild")])
+    }
+
+    fn tsc(dir: &Path) -> Result<PathBuf, BuildError> {
         // An installed `typescript` package links `bin/tsc` to a Node launcher
         // for its platform package's binary. Run and digest that binary itself:
         // the check admits only the standard library files beside the checker.
-        let platform = platform_checker();
-        Ok(Self {
-            bundler: executable(Path::new("bin/esbuild")).ok_or_else(|| missing("bin/esbuild"))?,
-            checker: executable(Path::new("lib/tsc"))
-                .or_else(|| executable(&platform))
-                .or_else(|| executable(Path::new("bin/tsc")))
-                .ok_or_else(|| missing(&format!("lib/tsc, {} or bin/tsc", platform.display())))?,
-        })
+        Self::installed(
+            dir,
+            &[
+                Path::new("lib/tsc"),
+                &platform_checker(),
+                Path::new("bin/tsc"),
+            ],
+        )
     }
 
     /// Check with the program at `checker`, a path or a name on `PATH`, instead of
@@ -503,7 +564,7 @@ fn build_staged(
         if !publication.actor() {
             return Err(BuildError::new(
                 "contract-ts-admission",
-                "Use `exact:fetch` inside a dataActor source in a standalone Apple development app. For a complete response in a mutation, import `exact:http`.",
+                "Use `exact:fetch` inside a dataActor source, in a Linux app or a standalone Apple development app. For a complete response in a mutation, import `exact:http`.",
             ));
         }
         fs::write(
@@ -904,21 +965,51 @@ fn run_bundler(
     allow_direct: bool,
 ) -> Result<(Metafile, Output), BuildError> {
     let stage = snapshot.path();
-    let out = output(
-        Command::new(&tools.bundler)
-            .arg(format!("./{entry}"))
+    let bun = check::is_bun(&tools.bundler);
+    let mut command = Command::new(&tools.bundler);
+    let defines = define_args(req.mode, public_env);
+    if bun {
+        if snapshot.work.reader || stage.join(ACTOR_GLOBALS).is_file() {
+            return Err(bundle_error("Session actors and the fetch reader need injected globals. Unset EXACT_TS_BUNDLER to use esbuild."));
+        }
+        // Bun omits maps from its metafile. A second pass must supply its own files.
+        for name in [BUNDLE_FILENAME, MAP, "meta.json"] {
+            match fs::remove_file(stage.join(name)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+        }
+        // Keep a parent tsconfig from changing resolution or class field semantics.
+        fs::write(stage.join("tsconfig.json"), "{}")?;
+        command
+            .args([
+                "build",
+                "--tsconfig-override=tsconfig.json",
+                "--no-macros",
+                "--env=disable",
+                "--target=browser",
+                "--outdir=.",
+                "--external=exact:http",
+                "--external=exact:secrets",
+                "--external=exact:app",
+                "--external=exact:table",
+            ])
+            .arg(format!("--entry-naming={BUNDLE_FILENAME}"));
+        for define in defines {
+            command
+                .arg("--define")
+                .arg(define.trim_start_matches("--define:"));
+        }
+    } else {
+        command
             .args([
                 "--bundle",
-                "--minify-syntax",
                 // Ibex supports public fields. Lowering them creates a helper with
                 // a dynamic key that admission must refuse.
                 "--supported:class-field=true",
-                "--format=esm",
                 "--platform=neutral",
                 "--main-fields=module,main",
-                "--sourcemap=external",
                 "--sources-content=false",
-                "--metafile=meta.json",
                 "--tsconfig-raw={}",
                 // Ibex binds virtual imports under the entry grants.
                 "--external:exact:http",
@@ -926,13 +1017,6 @@ fn run_bundler(
                 "--external:exact:app",
                 "--external:exact:table",
             ])
-            .args(
-                snapshot
-                    .work
-                    .package_condition
-                    .get()
-                    .map(|c| format!("--conditions={c}")),
-            )
             .args(
                 snapshot
                     .work
@@ -950,9 +1034,26 @@ fn run_bundler(
                     .is_file()
                     .then(|| format!("--inject:./{ACTOR_GLOBALS}")),
             )
-            .args(define_args(req.mode, public_env))
+            .args(defines)
             .arg(format!("--target={TARGET_ECMASCRIPT_EDITION}"))
-            .arg(format!("--outfile={BUNDLE_FILENAME}"))
+            .arg(format!("--outfile={BUNDLE_FILENAME}"));
+    }
+    let out = output(
+        command
+            .arg(format!("./{entry}"))
+            .args([
+                "--minify-syntax",
+                "--format=esm",
+                "--sourcemap=external",
+                "--metafile=meta.json",
+            ])
+            .args(
+                snapshot
+                    .work
+                    .package_condition
+                    .get()
+                    .map(|c| format!("--conditions={c}")),
+            )
             .env_remove("NODE_PATH")
             .current_dir(stage),
     )
@@ -961,14 +1062,52 @@ fn run_bundler(
         return Err(bundle_error(String::from_utf8_lossy(&out.stderr).trim()));
     }
     let mut meta = checked_metafile(stage)?;
+    // Bun prefixes output paths with ./ and omits external maps from the metafile.
+    if bun {
+        for name in [BUNDLE_FILENAME, MAP] {
+            if let Some(value) = meta.outputs.remove(&format!("./{name}")) {
+                if meta.outputs.insert(name.into(), value).is_some() {
+                    return Err(bundle_error("duplicate bundler output"));
+                }
+            }
+        }
+        if stage.join(MAP).is_file() {
+            meta.outputs.entry(MAP.into()).or_default();
+        }
+    }
     let output_names: Vec<_> = meta.outputs.keys().map(String::as_str).collect();
     if output_names != [BUNDLE_FILENAME, MAP] {
         return Err(bundle_error(format!(
             "expected only {BUNDLE_FILENAME} and its source map, got {output_names:?}"
         )));
     }
-    let out: Output = serde_json::from_value(meta.outputs.remove(BUNDLE_FILENAME).unwrap())
+    let mut out: Output = serde_json::from_value(meta.outputs.remove(BUNDLE_FILENAME).unwrap())
         .map_err(|e| bundle_error(format!("invalid bundle metadata: {e}")))?;
+    if bun {
+        // Bun lists external imports on inputs, even when tree shaking removes them.
+        // Check the references the emitted module actually retains.
+        let source = out.read_source(stage, exact_js_ibex_compile::max_bundle_source_bytes())?;
+        let arena = oxc_allocator::Allocator::default();
+        let parsed = oxc_parser::Parser::new(&arena, &source, oxc_span::SourceType::mjs()).parse();
+        if let Some(error) = parsed.diagnostics.first() {
+            return Err(bundle_error(format!(
+                "invalid JavaScript from Bun: {error}"
+            )));
+        }
+        if !parsed.module_record.dynamic_imports.is_empty() {
+            return Err(bundle_error(
+                "forbidden dynamic import in the native bundle",
+            ));
+        }
+        out.imports = parsed
+            .module_record
+            .requested_modules
+            .keys()
+            .map(|name| Import {
+                path: name.as_str().into(),
+            })
+            .collect();
+    }
     if out.imports.iter().any(|import| {
         !matches!(import.path.as_str(), HTTP_CAPABILITY | secrets::IMPORT)
             && !(allow_direct
@@ -1162,7 +1301,13 @@ fn bundle(
         .collect();
     let manifest = BundleManifest {
         format_version: 1,
-        ecmascript_edition: TARGET_ECMASCRIPT_EDITION.into(),
+        // Bun targets an environment and preserves modern syntax for Ibex admission.
+        ecmascript_edition: if check::is_bun(&tools.bundler) {
+            "esnext"
+        } else {
+            TARGET_ECMASCRIPT_EDITION
+        }
+        .into(),
         exports,
         export_range: bundle_mjs.export().map(|clause| clause.range.clone()),
         modules,
@@ -1174,7 +1319,7 @@ fn bundle(
         runtime_keys: bundle_mjs.runtime_keys.clone(),
         bundle_sha256: sha256_hex(bundle_mjs.as_bytes()),
         tools: ToolDigests {
-            bundler: tool_digest("esbuild", &tools.bundler, output)?,
+            bundler: tools.bundler_digest(checker.as_ref(), output)?,
             checker,
         },
     };

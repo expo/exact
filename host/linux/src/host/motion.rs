@@ -30,6 +30,9 @@ const SLOTS: [Property; 6] = [
     Property::BackgroundColor,
 ];
 
+#[cfg(feature = "motion-ends")]
+pub(crate) mod exits;
+
 /// What a box shows in place of what the scene says while it, or an element around it, is in a state
 /// such as `:hover`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -43,7 +46,10 @@ pub struct Stated {
 pub type TargetPoses = std::collections::BTreeMap<(u32, u32), [f64; 6]>;
 
 pub struct Motion {
+    #[cfg(feature = "motion-ends")]
+    exits: Option<Box<exits::Exits>>,
     engine: Engine,
+    revision: u64,
     /// Only for a page with visibility declarations or keyframes.
     hidden: Option<Box<BTreeSet<u32>>>,
     /// By node. [`Self::follow`] plays the way there and back.
@@ -89,7 +95,14 @@ pub(super) fn moves(style: StyleId) -> bool {
     use StyleId::{Animation, Rotate, Scale, Transform, Transition, Translate, TranslatePercent};
     matches!(
         style,
-        Translate | TranslatePercent | Scale | Rotate | Transform | Transition | Animation
+        Translate
+            | TranslatePercent
+            | Scale
+            | Rotate
+            | Transform
+            | Transition
+            | Animation
+            | StyleId::ExitAnimation
     )
 }
 
@@ -163,6 +176,13 @@ impl Motion {
         }
         Ok(Some(Self {
             engine: Engine::new(),
+            revision: 0,
+            #[cfg(feature = "motion-ends")]
+            exits: plan
+                .bindings
+                .iter()
+                .any(|b| b.is_style(StyleId::ExitAnimation))
+                .then(Box::default),
             hidden: visibility.then(Box::default),
             stated: HashMap::new(),
             declared,
@@ -198,6 +218,8 @@ impl Motion {
         let next = self.engine.next_change().into_iter().chain(lists);
         #[cfg(feature = "motion-ends")]
         let next = next.chain(self.ends.as_ref().and_then(|e| e.next(&self.engine)));
+        #[cfg(feature = "motion-ends")]
+        let next = next.chain(self.exits.as_ref().and_then(|e| e.next()));
         next.reduce(f64::min).map(|at| at * 1000.)
     }
 
@@ -290,6 +312,9 @@ impl Motion {
         density: (f32, f32),
     ) -> Result<bool, String> {
         let refused = |why| format!("motion: {why:?}");
+        #[cfg(feature = "motion-ends")]
+        let previous = self.exits.as_ref().map_or(0, |exits| exits.count());
+        let skip = crate::skip_transitions(&host.companion, self.revision);
         let mut hidden = BTreeSet::new();
         let mut effects = HashMap::with_capacity(self.effects.len());
         let mut nodes = HashMap::with_capacity(self.nodes.len());
@@ -336,7 +361,11 @@ impl Motion {
                 .then(|| host.engine.painted_style(id, StyleId::Animation))
                 .flatten();
             let authored = written.and_then(|v| self.authored.get(transition_text(&v)?).cloned());
-            let listed = self.listed.contains(&declaration) || authored.is_some();
+            #[cfg(feature = "motion-ends")]
+            let has_exit = self.exits.is_some() && exits::name(&host.companion, id).is_some();
+            #[cfg(not(feature = "motion-ends"))]
+            let has_exit = false;
+            let listed = has_exit || self.listed.contains(&declaration) || authored.is_some();
             let list = match paint.transform_list {
                 Some(list) => TransformList::parse(&list.text)
                     .ok_or_else(|| format!("motion: cannot read transform {:?}", list.text))
@@ -353,6 +382,7 @@ impl Motion {
             let same = before.is_some_and(|(_, held)| calculation.stays(*held));
             nodes.insert(id, (generation, calculation));
             let transitions = match transitions {
+                Some(_) if skip => Transitions::initial(),
                 Some(Some(fixed)) => fixed.clone(),
                 Some(None) => host
                     .engine
@@ -426,14 +456,13 @@ impl Motion {
             } else {
                 self.lists.remove(&key);
             }
-            let track = self.lists.get_mut(&key).map(|track| {
+            let list = self.lists.get_mut(&key).map(|track| {
                 if at_once {
                     track.snap();
                 }
                 track.present(&self.engine);
                 track.sample(&self.engine, key).matrix()
             });
-            let list = track.filter(|m| *m != IDENTITY);
             #[cfg(feature = "motion-ends")]
             if let Some(played) = played {
                 let after = self.tracks(key);
@@ -449,34 +478,59 @@ impl Motion {
                     hidden.insert(id);
                 }
             }
-            let at = sample(Property::Translate);
-            let shown = u32::from_be_bytes(sample(Property::BackgroundColor).to_rgba8());
-            let scale = sample(Property::Scale);
-            let shift = [at.x + at.z * width / 100., at.y + at.w * height / 100.];
-            let degrees = sample(Property::Rotate).x;
-            let upright = scale.x == 1. && scale.y == 1. && degrees % 360. == 0. && list.is_none();
-            let whole = steps(shift, density).filter(|_| upright);
-            let pose = || {
-                Pose(exact_core_engine::compose_pose(
-                    shift,
-                    degrees,
-                    [scale.x, scale.y],
-                    exact_core_engine::pose_origin(&paint, size),
-                    list,
-                ))
-            };
-            let [dx, dy] = whole.unwrap_or_default();
-            let effect = Effect {
-                dx,
-                dy,
-                pose: whole.is_none().then(pose),
-                background: (shown != fill || stated.background.is_some()).then_some(shown),
-                opacity: Some(sample(Property::Opacity).x as f32),
-            };
+            let origin = exact_core_engine::pose_origin(&paint, size);
+            let base = stated.background.is_none().then_some(fill);
+            let effect = sample_effect(&self.engine, key, size, origin, base, list, density);
+            #[cfg(feature = "motion-ends")]
+            if let Some(exits) = self.exits.as_mut().filter(|_| has_exit) {
+                exits.remember(key, origin, size, fill);
+            }
             effects.insert(id, effect);
         }
+        // An ancestor can hide on this very frame. Sample it before admitting or retiring a picture.
+        #[cfg(feature = "motion-ends")]
+        let leaving = if self.exits.is_some() {
+            let changed = self.hidden.as_ref().is_some_and(|last| **last != hidden);
+            let sampled = (changed
+                || !hidden.is_empty()
+                    && (host.stale() || self.revision != host.companion.revision))
+                .then(|| {
+                    let mut navigation = host.navigation.clone();
+                    if let Some(sample) = navigation.hidden.sample(&host.snapshot, &hidden) {
+                        navigation = crate::navigation::Navigation::read_with_hidden(
+                            &host.snapshot,
+                            &host.companion,
+                            host.palette(),
+                            sample,
+                        );
+                    }
+                    navigation
+                });
+            let navigation = sampled.as_ref().unwrap_or(&host.navigation);
+            let shown = |id| {
+                !std::iter::successors(Some(id), |&n| host.snapshot.parent(n)).any(|n| {
+                    host.snapshot.display_none(n)
+                        || host.companion.closed_dialog(n)
+                        || navigation.hidden.contains(&n)
+                }) && !host.menus.hidden(&host.snapshot, &host.companion, id)
+            };
+            let leaving =
+                self.leave(&host.snapshot, shown, host.engine.plan(), density, previous)?;
+            if let Some(exits) = &mut self.exits {
+                exits.save(&host.view(), navigation, &effects, host.stale() || changed);
+            }
+            leaving
+        } else {
+            false
+        };
+        #[cfg(not(feature = "motion-ends"))]
+        let leaving = false;
         for (&id, &(generation, _)) in &self.nodes {
             if nodes.get(&id).is_none_or(|(held, _)| *held != generation) {
+                #[cfg(feature = "motion-ends")]
+                if self.leaving().iter().any(|l| l.key == key(id, generation)) {
+                    continue;
+                }
                 self.engine.remove(key(id, generation));
                 self.lists.remove(&key(id, generation));
                 #[cfg(feature = "motion-ends")]
@@ -492,8 +546,9 @@ impl Motion {
                 ends.commit(revision);
             }
         }
+        self.revision = host.companion.revision;
         self.nodes = nodes;
-        let mut moved = effects != self.effects;
+        let mut moved = leaving || effects != self.effects;
         if let Some(last) = &mut self.hidden {
             moved |= **last != hidden;
             **last = hidden;
@@ -537,6 +592,44 @@ impl Motion {
     #[cfg(feature = "motion-ends")]
     fn tracks(&self, key: u64) -> Vec<super::motion_ends::Track> {
         tracks(&self.engine, key, &SLOTS, self.lists.get(&key))
+    }
+}
+
+fn sample_effect(
+    engine: &Engine,
+    key: u64,
+    size: [f32; 2],
+    origin: [f64; 2],
+    base: Option<u32>,
+    list: Option<exact_motion::transform::Affine>,
+    density: (f32, f32),
+) -> Effect {
+    let [width, height] = size.map(f64::from);
+    let sample = |property| engine.sampled_value(key, property).unwrap_or_default();
+    let at = sample(Property::Translate);
+    let shown = u32::from_be_bytes(sample(Property::BackgroundColor).to_rgba8());
+    let scale = sample(Property::Scale);
+    let shift = [at.x + at.z * width / 100., at.y + at.w * height / 100.];
+    let degrees = sample(Property::Rotate).x;
+    let list = list.filter(|m| *m != IDENTITY);
+    let upright = scale.x == 1. && scale.y == 1. && degrees % 360. == 0. && list.is_none();
+    let whole = steps(shift, density).filter(|_| upright);
+    let pose = || {
+        Pose(exact_core_engine::compose_pose(
+            shift,
+            degrees,
+            [scale.x, scale.y],
+            origin,
+            list,
+        ))
+    };
+    let [dx, dy] = whole.unwrap_or_default();
+    Effect {
+        dx,
+        dy,
+        pose: whole.is_none().then(pose),
+        background: (Some(shown) != base).then_some(shown),
+        opacity: Some(sample(Property::Opacity).x as f32),
     }
 }
 

@@ -271,7 +271,9 @@ pub struct Host<
     pub(crate) delivery: Option<mount::Request>,
     windowed: bool,
     #[cfg(feature = "contrast")]
-    contrast: Option<crate::paint::Contrast>,
+    desktop: stage::WindowColours,
+    #[cfg(not(feature = "contrast"))]
+    design: Option<Box<[u32; 2]>>,
     #[cfg(feature = "clear-ground")]
     clear: bool,
     /// A select whose list should open.
@@ -327,7 +329,7 @@ pub struct Host<
     #[cfg(feature = "text-cuts")]
     cuts: Option<Box<exact_core_engine::Cuts>>,
     /// The revision applied and not yet presented.
-    unshown: Option<u64>,
+    unshown: Option<std::num::NonZeroU64>,
     awaiting_display: bool,
     /// The texts of `postMessage` from the turns up to the applied revision.
     #[cfg(feature = "surfaces")]
@@ -742,6 +744,8 @@ impl<
                 }
             }
             let called = !calls.is_empty();
+            #[cfg(feature = "data-actor")]
+            let called = self.run_actor(&mut calls, streams && turn == 0) || called;
             // No display of this host has a motion sensor.
             #[cfg(feature = "motion-answer")]
             let called = {
@@ -1018,7 +1022,8 @@ impl<
             } else {
                 self.companion.revision = revision.header.revision;
             }
-            self.unshown = Some(revision.header.revision);
+            // Snapshot::apply accepts only a revision above the previous one, initially zero.
+            self.unshown = std::num::NonZeroU64::new(revision.header.revision);
             #[cfg(feature = "custom-sidebar")]
             if self.sync_custom_sidebar()? {
                 self.engine
@@ -1128,11 +1133,11 @@ impl<
         self.asked.len()
     }
 
-    fn acknowledgement(&self, revision: u64) -> Acknowledgement {
+    fn acknowledgement(&self, revision: impl Into<u64>) -> Acknowledgement {
         Acknowledgement {
             session: self.snapshot.header.session,
             generation: self.snapshot.header.generation,
-            revision,
+            revision: revision.into(),
         }
     }
 
@@ -1199,14 +1204,19 @@ impl<
         self.navigation.hidden.contains(&node)
     }
 
-    /// The tops of what the page itself does not show: dialogs, popovers, other pages and tabs, and buttons that
-    /// the system shows.
+    /// The tops of what the page itself does not show: dialogs, popovers, other pages and tabs, buttons that
+    /// the system shows, and the sidebar.
     pub fn apart(&self) -> Vec<u32> {
+        #[cfg(feature = "custom-sidebar")]
+        let sidebar = self.sidebar.as_ref().and(self.companion.custom_sidebar());
+        #[cfg(not(feature = "custom-sidebar"))]
+        let sidebar = None;
         let nodes = self.companion.nodes.iter().filter(|(&node, meta)| {
             // The button of a menu has the facts of a popover too, and belongs to the page.
             meta.popover.is_some() && self.companion.menu_root(node)
                 || meta.semantic_tag.as_deref() == Some("dialog")
                 || self.hides(node)
+                || sidebar == Some(node)
         });
         nodes.map(|(&node, _)| node).collect()
     }

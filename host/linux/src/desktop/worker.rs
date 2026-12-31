@@ -186,15 +186,6 @@ pub(super) enum Background {
 mod live;
 use live::{limit_fills, next_ground, LiveRegions, ShownGround, MAX_MOVING};
 
-pub(super) const PIXEL_LIMIT: i32 = 16_777_216;
-
-pub(super) fn dimensions(w: i32, h: i32) -> Result<(u32, u32), String> {
-    match w.checked_mul(h) {
-        Some(1..=PIXEL_LIMIT) if w > 0 => Ok((w as u32, h as u32)),
-        _ => Err("Linux window exceeds the 16 megapixel limit".into()),
-    }
-}
-
 #[cfg(test)]
 #[path = "../../tests/desktop/projection.rs"]
 pub(super) mod tests;
@@ -235,9 +226,9 @@ impl Channels {
 }
 
 mod start;
-pub(super) use start::work;
 #[cfg(feature = "facts")]
 pub(super) use start::work_session;
+pub(super) use start::{dimensions, work, PIXEL_LIMIT};
 
 #[cfg(feature = "signed-live")]
 use updates::live::{Control as DeliveryControl, Event as Update, Step};
@@ -301,7 +292,6 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     #[cfg(feature = "uniform")]
     let mut painter = uniform::Painter::new(&catalogue, scale);
     let clock = move || origin.elapsed().as_secs_f64() * 1000.;
-    // The app opened with this choice.
     let mut hours = seen.system.hours;
     #[cfg(feature = "tray")]
     let mut icons = tray::Reader::default();
@@ -330,6 +320,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         let mut pending = None;
         let mut shown: ShownGround = None;
         let mut displayed = paint::Palette::default();
+        let mut design = None;
         let mut last_positions = None;
         let nests =
             MOTION && exact_core_plan::visibility::outlasts_hidden(host.surface().engine.plan());
@@ -427,7 +418,6 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         ..Default::default()
                     }));
                 } else {
-                    // Nothing plays in this window.
                     let revision = host.surface().view.snapshot.header.revision;
                     for (ticket, _) in motions {
                         let _ = ends.send(Action::Moved(Ended {
@@ -461,6 +451,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     watch = Default::default();
                     sizes = Default::default();
                     displayed = paint::Palette::default();
+                    design = None;
                     #[cfg(feature = "commands")]
                     {
                         cache.revoke(host);
@@ -530,7 +521,6 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 moved.look(&mut cache, &surface, images, seen.page, false);
                 cache.load(host.provider(), surface.view.snapshot, images);
             }
-            // Those that wait for a frame's receipt scroll once more.
             scrolled = !queued.is_empty();
             // A busy clock can dirty every frame before its receipt arrives.
             // Give a waiting input one turn before staging the next frame.
@@ -554,6 +544,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     _ => {}
                 }
                 if step == Step::Replace {
+                    design = None;
                     // An update can bring the first read of the orientation.
                     let now = host.surface().engine.viewport_sample().preferences;
                     seen.turn = now & exact_plan::orientation::SCREEN;
@@ -580,14 +571,14 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             }
             let engine = host.surface().engine;
             let mut palette = appearance::resolve(engine.app_scheme(), seen.system);
-            palette.follows_system = !exact_core_plan::designs_accent(engine.plan());
+            palette.use_design(engine.plan(), &mut design);
             let due = |at| !cache.loads() || clock() >= at;
             if can_stage && pictures.0.is_some_and(due) {
                 changed = true;
             }
             let ground = if can_stage {
                 changed |= palette != displayed;
-                host.appearance(palette.dark, palette.system_accent)?;
+                host.appearance(palette.dark, seen.system.accent)?;
                 host.picture(clock())?
             } else {
                 None
@@ -766,6 +757,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     interactions.routed,
                     &parts,
                     Pictures {
+                        previous: receipt.revision,
                         palette,
                         whole,
                         #[cfg(feature = "commands")]
