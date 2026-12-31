@@ -14,6 +14,10 @@ pub(crate) struct Client {
 }
 
 impl Client {
+    pub(super) fn has_source(&self, name: &str) -> bool {
+        self.sources.iter().any(|source| source == name)
+    }
+
     pub(super) fn read(
         manifest: &serde_json::Value,
         app: &Path,
@@ -81,6 +85,15 @@ impl Client {
     }
 }
 
+/// Whether each call of a source of `app.ts` gives one value, and no later one. A `dataActor` can
+/// give later ones.
+pub(crate) fn answers_once(plan: &Plan, name: &str) -> bool {
+    let module = &plan.facts.app_module;
+    let streams = module.local_imports && module.iterator_sources.contains(name);
+    let shared = module.client.as_ref().is_some_and(|c| c.has_source(name));
+    !(streams || shared)
+}
+
 /// Whether the script can reset the router, by an action or by a guard that refuses a tab.
 pub(crate) fn resets(plan: &Plan) -> bool {
     plan.router.is_some() && (operations(plan).reset || refusable_tabs(plan))
@@ -91,7 +104,7 @@ pub(crate) fn resets(plan: &Plan) -> bool {
 pub(super) fn row_restarts(plan: &Plan, row: &ResourcesRow) -> bool {
     let client = plan.facts.app_module.client.as_ref();
     let source = plan.str(row.source);
-    client.is_some_and(|client| client.sources.iter().any(|name| name == source))
+    client.is_some_and(|client| client.has_source(source))
         && (resets(plan) || !plan.route_guards.is_empty())
 }
 

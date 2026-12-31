@@ -825,19 +825,21 @@ pub(crate) fn namespace(ns: &str, node: &NodesRow, deferred: bool) -> String {
     format!(",ns:{}{methods}", quote(ns))
 }
 
+pub(crate) fn symbol_name(s: &str) -> Option<&str> {
+    s.strip_prefix("symbol:")
+        .or_else(|| exact_kernel_style::generated::symbol_role(s).map(|_| s))
+}
+
 /// Only declared portable art reaches data-symbol. A live string selects an
 /// entry or takes the normal guarded browser URL path.
 pub(crate) fn runtime(plan: &Plan, deferred: bool) -> String {
     let mut sources = BTreeMap::new();
     let mut masks = false;
-    let keys =
-        plan.icons
-            .iter()
-            .map(|icon| plan.str(icon.name))
-            .chain(plan.strings.iter().filter_map(|s| {
-                s.strip_prefix("symbol:")
-                    .or_else(|| exact_kernel_style::generated::symbol_role(s).map(|_| s))
-            }));
+    let keys = plan
+        .icons
+        .iter()
+        .map(|icon| plan.str(icon.name))
+        .chain(plan.strings.iter().filter_map(symbol_name));
     let symbols = keys.map(|name| format!("symbol:{name}"));
     // A choice beside a template can build a symbol name that is no literal of the app.
     let mut built = BTreeSet::new();

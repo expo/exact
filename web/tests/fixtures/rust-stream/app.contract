@@ -1,0 +1,23 @@
+use rows, add, Row from "local/feed"
+
+component App:
+  state first = 0
+  state shown = true
+  mutation count as shape number
+  resource row = rows(first=first) when shown as shape Row else empty()
+  action more:
+    send count = add(count=3)
+  action toggle:
+    shown = !shown
+  action refuse:
+    first = -1
+  action restart:
+    first = 1
+  view:
+    column:
+      text (failed(row) ? `failed: ${failure(row)?.message ?? ""}` : current(row) ? `row ${row.id}` : "no row") testId="row"
+      text `count ${count ?? 0}` testId="count"
+      button "Add" press=more
+      button "Toggle" press=toggle
+      button "Refuse" press=refuse
+      button "Restart" press=restart

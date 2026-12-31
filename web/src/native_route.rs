@@ -521,6 +521,18 @@ pub(crate) fn prove(
         boot,
         persist_refusal,
     } = invariants(plan);
+    // Ordinary siblings use the base table and open translated links as documents.
+    let fixed = map.language_documents();
+    let mut document;
+    let boot = if fixed {
+        document = boot.clone();
+        for slot in crate::texts::writes(plan) {
+            document.slots.remove(&slot);
+        }
+        &document
+    } else {
+        boot
+    };
     if let Some(reason) = persist_refusal {
         return Proof::Refused(reason.clone());
     }
@@ -672,7 +684,8 @@ pub(crate) fn prove(
         .iter()
         .flat_map(|&site| crate::plan::bindings(plan, &plan.node(site)).map(|b| b.expr));
     let regions = plan.regions.iter().flat_map(|r| [r.subject, r.key]);
-    if crate::texts::translated(plan, bindings.chain(regions))
+    if !fixed
+        && crate::texts::translated(plan, bindings.chain(regions))
         && crate::texts::redraws(plan, url, runner)
     {
         return Proof::Refused(Reason::Unproved {

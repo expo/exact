@@ -679,7 +679,7 @@ fn set_text_runs_rolls_back_and_commits_whole() {
             Some(
                 vec![OwnedTextRun {
                     text: "bad".into(),
-                    size: 0.,
+                    size: -1.,
                     weight: 400,
                     face: TextFace::default(),
                     leading: None,

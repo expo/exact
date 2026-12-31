@@ -302,13 +302,6 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
         site: |sites| sites.access_actions,
         message: "cannot offer another button's press on an element. Remove `aria-actions`. The buttons it names stay available on their own",
     },
-    // GTK tells AT-SPI of one action on a button, its click. The entry above refuses tvOS.
-    AppleOnly {
-        hosts: (&["web", "ios", "macos", "android", "windows", "tvos"], "a web, iOS, macOS, Android or Windows"),
-        used: exact_core_plan::pressed_access_actions,
-        site: |sites| sites.pressed_access_actions,
-        message: "cannot offer another button's press on an element that has its own `press` or `href`. Move `aria-actions` to a `text` or a merged group beside it",
-    },
     AppleOnly {
         hosts: APPLE_WEB_LINUX,
         used: exact_core_plan::access_details,
@@ -836,4 +829,31 @@ pub(crate) fn refusal_for_calls<'a>(
 
 pub(crate) fn browser_refusal(target: &str) -> String {
     format!("`Browser` from `@exact/webview` is unavailable on `{target}`. Remove the view and its commands or build a standalone macOS app.")
+}
+
+/// The target's compiler accepts the words before its host can run them.
+pub(crate) fn kept_mutation_refusal(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+) -> Option<CompileError> {
+    if !plan.has_kept_mutations()
+        && (plan
+            .slots
+            .iter()
+            .any(|s| plan.str(s.name).starts_with("@operation:"))
+            || plan.fetches.iter().any(|f| plan.fetch_uses_operation(f)))
+    {
+        return Some(name_error(
+            "lower-keep-plan",
+            "Rebuild this plan. An operation slot or marker requires a kept mutation row.".into(),
+            Span::point(1, 1),
+        ));
+    }
+    let row = plan.kept_mutations.first()?;
+    let name = plan.str(plan.mutations[row.mutation.0 as usize].name);
+    let span = map
+        .and_then(|m| m.parts().0.slots.get(row.operation.0 as usize))
+        .map_or(Span::point(1, 1), |s| s.span);
+    Some(name_error("lower-keep-target", format!("Kept mutations are not supported on {target} yet. Remove `keep` from `{name}` and use a source without `{{operation}}`."), span))
 }

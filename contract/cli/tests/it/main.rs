@@ -119,6 +119,7 @@ mod forma_var;
 mod forma_walk_cache;
 mod format;
 mod frame_counts;
+mod framing_progress;
 mod function_graph;
 mod gallery;
 mod glass_tint;
@@ -135,6 +136,7 @@ mod image_fade;
 mod inference_order;
 mod input_labels;
 mod insets;
+mod kept_mutations;
 mod keyframes;
 mod launch_identity;
 mod library_rules;
@@ -291,6 +293,7 @@ mod properties;
 mod child_derive_costs;
 
 mod shared_derives;
+mod shared_shapes;
 mod shared_then;
 
 mod followed_advice;

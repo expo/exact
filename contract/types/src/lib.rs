@@ -1051,6 +1051,9 @@ fn check_with_sites(
     if let Err(e) = account::partition(file) {
         return (Err(vec![e]), BTreeMap::new());
     }
+    if let Err(e) = mutations::check_file(file, &shapes) {
+        return (Err(vec![e]), BTreeMap::new());
+    }
     shapes.style_attr = Some(style_attr);
     // A call naming both a host command and an action in its component's
     // scope, refused before anything expands (LLP 1089 D1).
@@ -1114,6 +1117,7 @@ fn check_with_sites(
     } else {
         std::collections::BTreeSet::new()
     };
+    contract_syntax::progress::phase("check", &[("unexpanded", unexpanded.len())]);
     let (mut expanded, refused) = if !unexpanded.is_empty() {
         contract_syntax::inline::expand_checked_selective(&called, capture_callers, &unexpanded)
     } else if capture_callers {

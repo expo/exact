@@ -762,6 +762,8 @@ fn darwin_platform(
     match target {
         "aarch64-apple-ios" => Some(("arm64", "ios", "16.0", "iphoneos")),
         "aarch64-apple-ios-sim" => Some(("arm64", "ios-simulator", "16.0", "iphonesimulator")),
+        "aarch64-apple-tvos" => Some(("arm64", "tvos", "16.0", "appletvos")),
+        "aarch64-apple-tvos-sim" => Some(("arm64", "tvos-simulator", "16.0", "appletvsimulator")),
         "aarch64-apple-watchos" => Some(("arm64", "watchos", "26.0", "watchos")),
         "aarch64-apple-watchos-sim" => {
             Some(("arm64", "watchos-simulator", "26.0", "watchsimulator"))

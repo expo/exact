@@ -150,6 +150,7 @@ pub(super) fn compile_loaded_once(
     let account_actor = common || matches!(requested_host, Some("ios" | "macos"));
     let device_actor = common || requested_host == Some("linux");
     let streams = manifest.json.get("event_streams").is_some();
+    let non_web = requested_host.is_some_and(|host| host != "web");
     let native = matches!(
         requested_host,
         Some("ios" | "macos" | "android" | "linux" | "windows")
@@ -320,6 +321,13 @@ pub(super) fn compile_loaded_once(
     let strings = strings::load_with_manifest(&app_root, manifest).map_err(joined)?;
     let answers = host.or(sources.hostless.then_some("web"));
     let finish = |plan: &mut Plan, account: bool| -> Result<(), Vec<CompileError>> {
+        if tests {
+            if let Some(error) =
+                crate::module_targets::kept_mutation_refusal(plan, "hostless tests", None)
+            {
+                return Err(vec![sources.resolve(error)]);
+            }
+        }
         if plan.publishes_handoff() {
             if host.is_some_and(|target| target != "ios") || account {
                 return Err(invalid_manifest(
@@ -349,6 +357,24 @@ pub(super) fn compile_loaded_once(
             contract_lower::native_palette(plan);
         }
         if let Some(routes) = &file.routes {
+            for row in &routes.rows {
+                let Some(field) = row.fields.iter().find(|f| f.name == "lang") else {
+                    continue;
+                };
+                let why = if non_web {
+                    "Use `lang=` on web only. Remove it to follow the device language"
+                } else if manifest.json["web_routes"]["client_shell"] == true {
+                    "Remove `client_shell` to publish separate documents with `lang=`"
+                } else {
+                    continue;
+                };
+                let err = contract_lower::LowerError {
+                    id: "lower-route-field",
+                    message: format!("{why} (route `{}`)", row.name),
+                    span: field.span,
+                };
+                return Err(vec![sources.resolve(err.into())]);
+            }
             let options = &manifest.json["web_routes"];
             if sources.allow_web_options {
                 let invalid =

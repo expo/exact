@@ -57,7 +57,25 @@ extension ExactMacAppDelegate {
     // A box in a list has a view only for more than its colours and borders.
     check(host.views[node("card")] == nil, "a painted box")
     check(host.views[node("faded")] != nil, "a box with an opacity")
+    // An image without a view has the size of its picture, and of the next one.
+    func waitForPhoto(_ width: Float) {
+      while host.snapshot?.node(node("photo"))?.width != width, Date() < deadline {
+        _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+      }
+      let shown = host.snapshot?.node(node("photo"))?.width
+      check(shown == width, "an image \(shown ?? 0) points wide, not \(width)")
+      check(host.views[node("photo")] == nil, "an image in a list")
+    }
+    waitForPhoto(6)
     flip("New title")
+    waitForPhoto(9)
+    // With as many tables as this page has, the bit of dashed borders also stands for a fade.
+    check(SceneTable.borderpattern.rawValue == 63, "the page has too few tables")
+    check(host.views[node("fading")] != nil, "an image that fades in")
+    // Its view has the picture at once, also when the cache has let go of it.
+    macWindowImages(host).loader.trimForPressure(.critical)
+    let copied = mountedMacView(host, node("photo")) as? SceneImageView
+    check(copied?.hasPicture == true, "an asked image without its picture")
     check(text("mixed") == nil && host.views[node("link")] == nil, "a link at launch")
     let title = host.placement(node("title"), in: host.snapshot!)
     let line = host.placement(node("mixed"), in: host.snapshot!)
@@ -88,39 +106,35 @@ extension ExactMacAppDelegate {
 
     let scroll = host.views[node("list")] as! SceneScrollView
     scroll.revealPosition(CGPoint(x: 0, y: 40))
-    // As assistive technology asks: through the system, from outside the main thread.
+    // As assistive technology asks: through the system, which answers its own process on the
+    // thread that asks.
     window.orderBack(nil)
-    nonisolated(unsafe) var said: [String] = []
-    nonisolated(unsafe) var done = false
-    Thread.detachNewThread {
-      func value(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
-        var value: CFTypeRef?
-        AXUIElementCopyAttributeValue(element, name as CFString, &value)
-        return value
-      }
-      func read(_ element: AXUIElement) {
-        let words = ["AXValue", "AXDescription", "AXTitle"].lazy.compactMap {
-          value(element, $0) as? String
-        }
-        if let first = words.first(where: { !$0.isEmpty }) { said.append(first) }
-        for child in value(element, "AXChildren") as? [AXUIElement] ?? [] { read(child) }
-      }
-      let app = AXUIElementCreateApplication(getpid())
-      for window in value(app, "AXWindows") as? [AXUIElement] ?? [] {
-        // The system then answers with the application itself, which has no end of children.
-        if CFEqual(window, app) { fatalError("a reader needs a Mac whose screen is not locked") }
-        read(window)
-      }
-      done = true
+    var said: [String] = []
+    func value(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+      var value: CFTypeRef?
+      AXUIElementCopyAttributeValue(element, name as CFString, &value)
+      return value
     }
-    while !done, Date() < deadline {
-      _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+    func read(_ element: AXUIElement) {
+      let words = ["AXValue", "AXDescription", "AXTitle"].lazy.compactMap {
+        value(element, $0) as? String
+      }
+      if let first = words.first(where: { !$0.isEmpty }) { said.append(first) }
+      for child in value(element, "AXChildren") as? [AXUIElement] ?? [] { read(child) }
+    }
+    let app = AXUIElementCreateApplication(getpid())
+    for window in value(app, "AXWindows") as? [AXUIElement] ?? [] {
+      // The system then answers with the application itself, which has no end of children.
+      if CFEqual(window, app) { fatalError("a reader needs a Mac whose screen is not locked") }
+      read(window)
     }
     let page = ["Texts", "Title", "A note to select", "Plain and bold and ", "Reached by ", "Flip"]
     let spans = ["Plain and", "bold", "and", "Reached by"]
     let whole = said.filter { !spans.contains($0) }
-    check(whole.starts(with: page + ["Row 0", "Row 1", "Row 2", "Row 3"]), "\(said)")
+    check(whole.starts(with: page + ["Row 0", "Photo", "Row 1", "Row 2", "Row 3"]), "\(said)")
     for name in names { check(text(name) != nil, "\(name) for a reader") }
+    let photo = host.views[node("photo")] as? SceneImageView
+    check(photo?.hasPicture == true && photo?.superview != nil, "an image for a reader")
     check(scroll.contentView.scrollPosition.y == 40, "the reader scrolled the page")
 
     // What comes later has its view at once.

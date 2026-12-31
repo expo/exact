@@ -110,7 +110,57 @@ static void watchNetwork(EventsApp *app, exact_call *call) {
 EXACT_EXPORT(EventsApp, watchNetwork);
 "#;
 
-    for (file, body) in [("app.rs", app_rs), ("app.c", app_c)] {
+    let app_swift = r#"import ExactApp
+import ExactPackages
+
+final class EventsApp {
+  func watchNetwork() async throws -> String {
+    let stream = try ExactPackages.Device.networkChanges()
+    for try await ev in stream {
+      return "event:\(ev.connection.rawValue):\(Int64(ev.revision))"
+    }
+    throw ExactError.code("E_EOF", "stream ended")
+  }
+}
+
+let exactApp = exactExport(EventsApp.self, "watchNetwork")
+"#;
+    let app_kt = r#"import exact.app.*
+import exact.packages.Device
+
+class EventsApp {
+    suspend fun watchNetwork(): String {
+        Device.networkChanges().use { sub ->
+            val ev = sub.next() ?: throw ExactError.code("E_EOF", "stream ended")
+            return "event:${ev.connection.rawValue}:${ev.revision.toLong()}"
+        }
+    }
+}
+
+val exactApp = exactExport(::EventsApp, "watchNetwork")
+"#;
+
+    for (file, lang_opt, body, run_web) in [
+        ("app.rs", None, app_rs, true),
+        ("app.c", None, app_c, true),
+        (
+            "app.swift",
+            Some(exact_library_build::Language::Swift),
+            app_swift,
+            false,
+        ),
+        (
+            "app.kt",
+            Some(exact_library_build::Language::Kotlin),
+            app_kt,
+            true,
+        ),
+    ] {
+        if let Some(lang) = lang_opt {
+            if !exact_library_build::test_compiler(lang) {
+                continue;
+            }
+        }
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("app.json"), app_json).unwrap();
         fs::write(dir.path().join("app.contract"), contract).unwrap();
@@ -123,12 +173,14 @@ EXACT_EXPORT(EventsApp, watchNetwork);
             "{file} hostless package event stream failed: {:?}",
             hostless.findings
         );
-        let web = exact(&["test", "web"], dir.path());
-        assert_eq!(
-            web.exit_code, 0,
-            "{file} web package event stream failed: {:?}",
-            web.findings
-        );
+        if run_web {
+            let web = exact(&["test", "web"], dir.path());
+            assert_eq!(
+                web.exit_code, 0,
+                "{file} web package event stream failed: {:?}",
+                web.findings
+            );
+        }
     }
 }
 

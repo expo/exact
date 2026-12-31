@@ -5,6 +5,31 @@ use contract_syntax::{Component, Expr, MutationDecl, MutationMode, Stmt};
 
 /// Check mutation `m` of `c`.
 pub(crate) fn check(c: &Component, m: &MutationDecl, sink: &mut Sink) {
+    if let Some(keep) = &m.keep {
+        if keep.ms <= 0.0 || keep.ms > 30.0 * 86_400_000.0 {
+            sink.push(TypeError::new(
+                "type-keep-duration",
+                "Use a positive `keep` duration of at most 30d.".into(),
+                keep.span,
+            ));
+        }
+        if m.mode == MutationMode::Parallel {
+            sink.push(TypeError::new(
+                "type-keep-parallel",
+                "Remove `parallel` from a kept mutation; use `queue` for ordered sends.".into(),
+                keep.span,
+            ));
+        }
+        if let Some(close) = &m.closes {
+            if close.ms <= keep.ms {
+                sink.push(TypeError::new(
+                    "type-closes-duration",
+                    "Make `within` longer than `keep`.".into(),
+                    close.span,
+                ));
+            }
+        }
+    }
     // @ref LLP 1172.013 E11 — the slot shows only the latest of a parallel
     // mutation's replies, so its `then` action takes each one.
     if let (MutationMode::Parallel, Some((then, span))) = (m.mode, &m.then) {
@@ -75,6 +100,13 @@ pub(super) fn send_key(
     let name = &m.name;
     let expected = ct.send_keys.get(&index);
     if let Some(key) = stmt.send_key() {
+        if m.keep.is_some() {
+            return err(
+                "type-keep-key",
+                "Remove `key=` from a send to a kept mutation.",
+                key.span(),
+            );
+        }
         if m.mode != MutationMode::Parallel {
             return err(
                 "type-send-key",
@@ -194,4 +226,206 @@ pub(super) fn check_handlers(
             Some(_) => {}
         }
     }
+}
+
+/// Check a kept mutation's account in the settled component scope.
+pub(super) fn check_owners(c: &Component, scope: &Scope, shapes: &Shapes, sink: &mut Sink) {
+    for owner in c
+        .mutations
+        .iter()
+        .filter_map(|m| m.keep.as_ref()?.owner.as_ref())
+    {
+        match infer(owner, scope, shapes) {
+            Ok(Ty::String) => {}
+            Ok(Ty::Option(t)) if matches!(*t, Ty::String | Ty::Unknown) => {}
+            Ok(_) => sink.push(TypeError::new(
+                "type-keep-owner",
+                "Use a string or an option of a string after `for`.".into(),
+                owner.span(),
+            )),
+            Err(e) => sink.push(e),
+        }
+    }
+}
+
+/// A request with an operation marker belongs only to a kept send or its closing source.
+pub(super) fn check_file(file: &contract_syntax::File, shapes: &Shapes) -> Result<(), TypeError> {
+    use contract_syntax::{SourceDecl, SourceWord, Span};
+    let bad = |id, message: &str, span| TypeError::new(id, message.into(), span);
+    let marker = SourceDecl::uses_operation;
+    let http = |s: &SourceDecl| {
+        s.profile == contract_syntax::SourceProfile::Shape
+            && s.lines.iter().filter(|l| l.key == "graphql").all(|l| l.words.iter().any(|w| {
+                matches!(w, SourceWord::Quoted(t) if exact_plan::launch_set::is_mutation_graphql_document(t))
+            }))
+            && !s.is_socket()
+            && s.socket_target().is_none()
+            && !s
+                .lines
+                .iter()
+                .any(|l| matches!(l.key.as_str(), "live" | "next"))
+    };
+    let picked = |s: &SourceDecl| {
+        s.params.iter().any(|p| {
+            fn contains(t: &Ty, shapes: &Shapes, seen: &mut Vec<String>) -> bool {
+                match t {
+                    Ty::Record(n) if n == "Picked" => true,
+                    Ty::Option(t) | Ty::List(t) | Ty::BoundedList(t, _) => {
+                        contains(t, shapes, seen)
+                    }
+                    Ty::TaggedEnum(n) if !seen.contains(n) => {
+                        seen.push(n.clone());
+                        shapes.tagged_enums.get(n).is_some_and(|variants| {
+                            variants
+                                .iter()
+                                .flat_map(|(_, fields)| fields)
+                                .any(|(_, t)| contains(t, shapes, seen))
+                        })
+                    }
+                    Ty::Record(n) if !seen.contains(n) => {
+                        seen.push(n.clone());
+                        shapes
+                            .map
+                            .get(n)
+                            .is_some_and(|fs| fs.iter().any(|(_, t)| contains(t, shapes, seen)))
+                    }
+                    _ => false,
+                }
+            }
+            p.ty.as_ref()
+                .and_then(|t| shapes.resolve(t).ok())
+                .is_some_and(|t| contains(&t, shapes, &mut Vec::new()))
+        })
+    };
+    let other_use = |name: &str, span| {
+        if file.sources.iter().any(|s| s.name == name && marker(s)) {
+            Err(bad("type-operation-use", "Use a source without `{operation}` here. An operation marker belongs only to a kept `send` or a closing source.", span))
+        } else {
+            Ok(())
+        }
+    };
+    for close in file.collections().iter().filter_map(|c| c.served.as_ref()) {
+        other_use(&close.source, close.span)?;
+    }
+    for row in file.routes.iter().flat_map(|r| &r.rows) {
+        for field in &row.fields {
+            if field.name == "pages" {
+                if let Expr::Call(source, _, span) = &field.value {
+                    other_use(source, *span)?;
+                }
+            }
+        }
+    }
+    for c in &file.components {
+        for m in &c.mutations {
+            let Some(keep) = &m.keep else {
+                if let Some(close) = &m.closes {
+                    return Err(bad(
+                        "type-closes-keep",
+                        "Add `keep` to this mutation or remove `closes`.",
+                        close.span,
+                    ));
+                }
+                continue;
+            };
+            if c.span != file.authored_root().span {
+                return Err(bad("type-keep-root", "Move this kept mutation to the root component and pass its action to the child.", keep.span));
+            }
+            if let Some(close) = &m.closes {
+                let s = file.sources.iter().find(|s| s.name == close.source);
+                let expected = Ty::Option(Box::new(shapes.resolve(&m.shape)?));
+                let valid = s.is_some_and(|s| {
+                    let graphql = s.lines.iter().find(|l| l.key == "graphql");
+                    let writes = graphql.map_or_else(|| s.lines.iter().any(|l| l.key == "method" && l.words.iter().any(|w| {
+                        matches!(w, SourceWord::Bare(t) | SourceWord::Quoted(t) if !matches!(t.as_str(), "GET" | "HEAD" | "OPTIONS"))
+                    })), |l| l.words.iter().any(|w| {
+                        matches!(w, SourceWord::Quoted(t) if exact_plan::launch_set::is_mutation_graphql_document(t))
+                    }));
+                    http(s) && !s.lines.iter().any(|l| l.key == "readonly") && !picked(s) && marker(s) && s.params.is_empty() && writes
+                        && shapes.resolve(&s.shape).ok().as_ref() == Some(&expected)
+                });
+                if !valid {
+                    return Err(bad("type-keep-closes", "Name a declared HTTP closing source with no parameters, `{operation}`, a write method and an option of this mutation's shape.", close.span));
+                }
+            }
+        }
+        for r in &c.resources {
+            for (name, at) in std::iter::once((&r.source, r.span))
+                .chain(r.placeholder.iter().map(|p| (&p.source, p.span)))
+            {
+                if file.sources.iter().any(|s| &s.name == name && marker(s)) {
+                    return Err(bad(
+                        "type-operation-resource",
+                        "Use a source without `{operation}` for a resource or its `else`.",
+                        at,
+                    ));
+                }
+            }
+        }
+        fn sends<'a>(body: &'a [Stmt], out: &mut Vec<(&'a str, &'a str, Span)>) {
+            for stmt in body {
+                match stmt {
+                    Stmt::Command { name, span, .. } => out.push(("", name, *span)),
+                    Stmt::Send {
+                        target,
+                        source,
+                        span,
+                        ..
+                    } => out.push((target, source, *span)),
+                    Stmt::If {
+                        then, otherwise, ..
+                    } => {
+                        sends(then, out);
+                        sends(otherwise, out);
+                    }
+                    Stmt::Match { some, none, .. } => {
+                        sends(&some.1, out);
+                        sends(none, out);
+                    }
+                    Stmt::MatchArms { arms, .. } => {
+                        for a in arms {
+                            sends(&a.body, out);
+                        }
+                    }
+                    Stmt::Call { body, .. } => sends(body, out),
+                    _ => {}
+                }
+            }
+        }
+        let mut calls = Vec::new();
+        for a in &c.actions {
+            sends(&a.body, &mut calls);
+        }
+        for (target, source, at) in calls {
+            if target.is_empty() {
+                other_use(source, at)?;
+                continue;
+            }
+            let kept = c
+                .mutations
+                .iter()
+                .find(|m| m.name == target)
+                .is_some_and(|m| m.keep.is_some());
+            let decl = file.sources.iter().find(|s| s.name == source);
+            if kept {
+                let Some(s) = decl.filter(|s| http(s) && !picked(s)) else {
+                    return Err(bad("type-keep-source", "Send a kept mutation to a declared HTTP source without picked files or streaming.", at));
+                };
+                if !marker(s) {
+                    return Err(bad(
+                        "type-keep-operation",
+                        "Use a source without a parameter named `operation`, with `{operation}` in its address or a header for this kept send.",
+                        at,
+                    ));
+                }
+            } else if decl.is_some_and(marker) {
+                return Err(bad(
+                    "type-operation-send",
+                    "Add `keep` to the mutation or use a source without `{operation}`.",
+                    at,
+                ));
+            }
+        }
+    }
+    Ok(())
 }

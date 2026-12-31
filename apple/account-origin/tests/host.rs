@@ -421,6 +421,7 @@ fn swiftc(dir: &Path, args: &[&str], sources: &[PathBuf], out: &[&str]) {
         .arg(cache)
         .args(out)
         .args(sources)
+        .arg(manifest().join("../transport/RequestProof.swift"))
         .output()
         .expect("xcrun swiftc runs");
     assert!(
@@ -812,6 +813,7 @@ fn typecheck(links: &str) -> Result<(), String> {
         .arg("-module-cache-path")
         .arg(cache)
         .args(sources)
+        .arg(manifest().join("../transport/RequestProof.swift"))
         .output()
         .expect("xcrun swiftc runs");
     match run.status.success() {

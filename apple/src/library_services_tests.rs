@@ -1217,3 +1217,6 @@ fn swift_bridge_begin_task_early_expire_on_false_frees_once() {
         assert_eq!(fired.load(Ordering::SeqCst), expect_fired as usize);
     }
 }
+
+#[path = "library_services_swift_tests.rs"]
+mod swift_tests;

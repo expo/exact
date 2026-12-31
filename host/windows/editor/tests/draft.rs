@@ -32,6 +32,17 @@ impl Editor {
         })
     }
 
+    fn change(&mut self, replaced: std::ops::Range<usize>, inserted: &str, marked: bool) -> Sent {
+        self.0.record(Edit {
+            field: FIELD,
+            displayed: 0,
+            revision: 0,
+            replaced,
+            inserted: inserted.into(),
+            composing: marked,
+        })
+    }
+
     fn receive(&mut self, published: &Published) -> Option<Sent> {
         self.0.receive(published, 100)?.sent
     }
@@ -202,6 +213,61 @@ fn seeded_a_write_of_the_apps_own_answers_no_edit() {
     assert!(!editor.0.waits());
     editor.receive(&ledger.publish());
     assert_eq!(editor.0.text(), "B");
+}
+
+#[test]
+fn a_rejected_edit_is_not_made_again() {
+    let mut ledger = Ledger::new(Some("ab"));
+    let mut editor = Editor::open(&ledger);
+    let edits = ["c", "d"].map(|text| editor.append(text));
+    // The second edit was made before the editor saw the first answer.
+    for sent in &edits {
+        ledger.reject(sent);
+        assert!(!ledger.take(sent));
+    }
+    let written = editor.0.receive(&ledger.publish(), 100).unwrap();
+    assert_eq!(written.text, "ab");
+    assert!(written.sent.is_none() && !editor.0.waits());
+    // An edit that comes twice changes nothing.
+    let serial = ledger.serial();
+    ledger.reject(&edits[1]);
+    assert_eq!(ledger.serial(), serial);
+    let sent = editor.append("e");
+    assert!(ledger.take(&sent));
+    assert_eq!(ledger.text(), "abe");
+}
+
+#[test]
+fn a_change_after_a_dropped_one_leaves_the_apps_text() {
+    // The field is locked when the first change arrives and open again for the second.
+    for (later, marked, expected) in [("", false, "ab"), ("に", true, "abに")] {
+        let mut ledger = Ledger::new(Some("ab"));
+        let mut editor = Editor::open(&ledger);
+        let first = editor.change(2..2, "n", marked);
+        let second = editor.change(2..3, later, marked);
+        ledger.reject(&first);
+        assert!(!ledger.take(&second));
+        let written = editor.0.receive(&ledger.publish(), 100).unwrap();
+        assert_eq!(written.text, expected);
+    }
+}
+
+#[test]
+fn a_composition_made_again_outlives_the_drop_of_its_first_update() {
+    let mut ledger = Ledger::new(Some("ab"));
+    let mut editor = Editor::open(&ledger);
+    let first = editor.change(2..2, "n", true);
+    let second = editor.change(2..3, "に", true);
+    ledger.replace("x");
+    assert!(editor.0.receive(&ledger.publish(), 100).unwrap().text == "xに");
+    ledger.reject(&first);
+    let written = editor.0.receive(&ledger.publish(), 100).unwrap();
+    assert_eq!(written.text, "xに");
+    // When the second update is dropped too, nothing of the composition stays.
+    ledger.reject(&second);
+    let written = editor.0.receive(&ledger.publish(), 100).unwrap();
+    assert_eq!(written.text, "x");
+    assert!(written.sent.is_none());
 }
 
 #[test]

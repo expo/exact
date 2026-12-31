@@ -243,6 +243,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             assert!(args
                 .iter()
                 .any(|arg| arg.contains("exact_no_skipped_lists")));
+            assert!(args.iter().any(|arg| arg.contains("exact_no_code_shapes")));
         }
     }
     let mut directories = std::collections::BTreeSet::new();
@@ -264,6 +265,8 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             shared_answers: mask & 1024 != 0,
             send_keys: mask & 262144 != 0,
             skipped_lists: mask & 2_097_152 != 0,
+            delivery_check: mask & 4 != 0,
+            code_shapes: mask & 1024 != 0,
             update_script: mask & 6 == 6,
             app_code: false,
             app_services: Default::default(),
@@ -381,6 +384,10 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         );
         assert_eq!(flags.contains("exact_mac_file_drops"), selected.file_drops);
         assert_eq!(
+            flags.contains("exact_delivery_check"),
+            selected.delivery_check
+        );
+        assert_eq!(
             flags.contains("exact_update_script"),
             selected.update_script
         );
@@ -398,6 +405,10 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         assert_eq!(
             flags.contains("exact_no_skipped_lists"),
             !selected.skipped_lists
+        );
+        assert_eq!(
+            flags.contains("exact_no_code_shapes"),
+            !selected.code_shapes
         );
         assert_eq!(
             flags.contains("exact_no_system_spacing"),

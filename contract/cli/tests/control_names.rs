@@ -463,6 +463,7 @@ fn each_element_that_shares_a_referenced_id_is_warned_of() {
     let field = "input value=q aria-label=\"Name\" aria-labelledby=\"t\"";
     for (body, expected) in [
         (format!("text \"A\" id=\"t\"\ntext \"B\" id=\"t\"\n{field}"), vec![1, 2]),
+        (format!("text \"A\" id=\"t\"\nif on\n  {field}\ntext \"B\" id=\"t\""), vec![1, 4]),
         // Nothing refers to the ID.
         ("text \"A\" id=\"t\"\ntext \"B\" id=\"t\"".into(), vec![]),
         // Only one of the two is on the page.
@@ -491,6 +492,23 @@ fn field_name(source: &str) -> (Option<String>, Vec<u32>) {
     let repeated = warnings.iter().filter(|w| w.id == "lower-repeated-id");
     let lines = repeated.map(|w| w.span.line).collect();
     (name.map(str::to_owned), lines)
+}
+
+#[test]
+fn an_id_shared_by_an_arm_and_its_enclosing_view_names_nothing() {
+    let source = r#"component App:
+  state enabled = true
+  view:
+    column:
+      text "Outer" id="a"
+      if enabled:
+        text "Inner" id="a"
+        input aria-labelledby="a" testId="field"
+"#;
+    let (name, mut lines) = field_name(source);
+    lines.sort_unstable();
+    assert_eq!(name, None);
+    assert_eq!(lines, [5, 7]);
 }
 
 /// From eight calls on, the type pass expands only one call of a plain component.

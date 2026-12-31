@@ -695,6 +695,58 @@ fn android_accepts_only_fixed_single_line_hint_sizes() {
 }
 
 #[test]
+fn apple_fields_accept_fixed_hint_sizes() {
+    let dir = crate::folder::Folder::new();
+    let path = dir.join("app.contract");
+    for host in ["ios", "macos"] {
+        let check = |tag, size| {
+            let field = format!("{tag} aria-label=\"Search\" placeholder=\"Hint\"\n  ::placeholder\n    font-size={size}");
+            std::fs::write(&path, app("", &field)).unwrap();
+            contract::compile_path_ported_for_target(&path, host)
+        };
+        for tag in ["input", "textarea"] {
+            for size in ["1", "16", r#""127px""#] {
+                check(tag, size).unwrap();
+            }
+            for size in ["0", "128", "12.5", r#""1rem""#, "(on ? 12 : 16)"] {
+                let errors = check(tag, size).err().unwrap();
+                assert!(
+                    errors
+                        .iter()
+                        .any(|e| e.message.contains("`::placeholder font-size`")
+                            && e.message.contains("1 to 127")),
+                    "{errors:?}"
+                );
+            }
+        }
+        let bar = app("", "header\n  input type=\"search\" aria-label=\"Find\" placeholder=\"Hint\"\n    ::placeholder\n      font-size=16");
+        std::fs::write(&path, bar).unwrap();
+        let errors = contract::compile_path_ported_for_target(&path, host)
+            .err()
+            .unwrap();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("system search bar")),
+            "{errors:?}"
+        );
+        for tag in [
+            r#"textarea field-sizing="content""#,
+            r#"input -exact-text-axis="vertical" field-sizing="content""#,
+        ] {
+            let errors = check(tag, "16").err().unwrap();
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.message.contains("`::placeholder font-size`")
+                        && e.message.contains("Remove")),
+                "{errors:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn placeholder_size_requires_a_supported_target() {
     let src = app("", "input\n  ::placeholder\n    font-size=16");
     for result in [contract::compile(&src), contract::compile_terminal(&src)] {

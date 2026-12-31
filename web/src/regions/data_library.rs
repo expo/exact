@@ -12,6 +12,7 @@
 //! declaration ahead of the route body is safe when its initializer runs no app code. An
 //! initializer may name an earlier declaration (a decoder that two sources share) if that one
 //! moves as well and keeps its value.
+use super::derive_tables::{complete, functions, numbered, table, Table};
 use crate::chunk_api::CONTEXT;
 use oxc_ast::{ast, AstKind};
 use oxc_span::GetSpan;
@@ -46,6 +47,10 @@ pub(super) struct Statement {
     /// The bindings of a declaration whose initializers run nothing but read other bindings, and
     /// those it reads. `share` moves it after them.
     follows: Option<(Vec<String>, BTreeSet<String>)>,
+    /// Set when the statement declares derives that share a factory.
+    pub(super) table: Option<Table>,
+    /// The derives it reads by their number.
+    pub(super) numbered: Vec<String>,
 }
 
 /// One route module, with disjoint top-level statements in source order.
@@ -60,6 +65,23 @@ pub(super) struct Activation {
     pub(super) dispatches: Vec<(String, String)>,
     /// The name of every binding in the module, at any depth.
     pub(super) symbols: BTreeSet<String>,
+}
+
+impl Statement {
+    /// Lets the statement move as the bindings that `follows` names.
+    pub(super) fn settle(&mut self) {
+        if let Some((names, _)) = &self.follows {
+            self.names = names.clone();
+        }
+    }
+
+    /// The code that a view brings with it. The rest of a table is there once for all entries.
+    pub(super) fn bytes(&self) -> usize {
+        match &self.table {
+            Some(table) => table.rows.iter().map(|row| row.len() + ",".len()).sum(),
+            None => self.end - self.start,
+        }
+    }
 }
 
 impl Activation {
@@ -209,11 +231,13 @@ pub(super) fn read(source: &str) -> Result<Activation, String> {
         .keys()
         .map(|n| n.as_str())
         .collect();
+    let functions = functions(&body.statements);
     let mut statements = Vec::with_capacity(body.statements.len());
     for statement in &body.statements {
         let span = statement.span();
         let (start, end) = (span.start as usize, span.end as usize);
         let mut reads = BTreeSet::new();
+        let mut entries = None;
         let mut declared: Vec<String> = match statement {
             ast::Statement::FunctionDeclaration(f) => {
                 f.id.iter().map(|id| id.name.to_string()).collect()
@@ -239,6 +263,18 @@ pub(super) fn read(source: &str) -> Result<Activation, String> {
                 });
                 inert.collect::<Option<Vec<_>>>().unwrap_or_default()
             }
+            ast::Statement::VariableDeclaration(d)
+                if d.kind == ast::VariableDeclarationKind::Var =>
+            {
+                match table(d, &functions, source) {
+                    Some((names, needed, table)) => {
+                        reads = needed;
+                        entries = Some(table);
+                        names
+                    }
+                    None => vec![],
+                }
+            }
             _ => vec![],
         };
         let follows = (!declared.is_empty() && !reads.is_empty())
@@ -251,6 +287,8 @@ pub(super) fn read(source: &str) -> Result<Activation, String> {
             live: matches!(statement, ast::Statement::VariableDeclaration(d)
                 if d.kind == ast::VariableDeclarationKind::Let),
             follows,
+            table: entries,
+            numbered: numbered(statement, &functions),
         });
     }
     let nodes = semantic.nodes();
@@ -317,10 +355,12 @@ pub(super) fn read(source: &str) -> Result<Activation, String> {
 
 /// The shared library and each route's module with what it shares removed, or `None` when
 /// nothing is the same in all of them. A client shell has one activation for all routes. `reserved` names
-/// the runtime module's own bindings, which moved code may not read as globals.
+/// the runtime module's own bindings, which moved code may not read as globals. With `tables` the
+/// derives of a table move as well, each in a statement of its own.
 pub(super) fn share<'a>(
     modules: &BTreeMap<&'a str, String>,
     reserved: &[&str],
+    tables: bool,
 ) -> Result<Option<(String, BTreeMap<&'a str, String>)>, String> {
     if modules.is_empty() {
         return Ok(None);
@@ -343,8 +383,8 @@ pub(super) fn share<'a>(
             .globals
             .retain(|(g, _)| reserved.contains(&g.as_str()));
         for statement in &mut activation.statements {
-            if let Some((names, _)) = &statement.follows {
-                statement.names = names.clone();
+            if tables || statement.table.is_none() {
+                statement.settle();
             }
         }
         read_all.push((*route, activation));
@@ -406,13 +446,14 @@ pub(super) fn share<'a>(
                 continue 'candidates;
             }
         }
-        if statement.follows.is_some() {
-            eprintln!("FOLLOWS {} {}", text.len(), &text[..text.len().min(300)]);
-        }
         shared.extend(statement.names.iter().cloned());
         if !statement.live {
             settled.extend(statement.names.iter().map(String::as_str));
         }
+    }
+    let mut each = indexed.iter();
+    if tables && !each.all(|(_, a, _, refs)| complete(a, refs, &shared)) {
+        return share(modules, reserved, false);
     }
     let moves = |s: &Statement| !s.names.is_empty() && s.names.iter().all(|n| shared.contains(n));
     if shared.is_empty() {
@@ -433,12 +474,20 @@ pub(super) fn share<'a>(
             *context.entry(name.to_owned()).or_insert(false) |= u.write;
             points.extend(through(CONTEXT, name, u));
         }
-        library.push_str(&splice(
-            &first.source,
-            statement.start..statement.end,
-            &points,
-            &[],
-        ));
+        let written = |range: std::ops::Range<usize>| {
+            let mut points = points.clone();
+            points.retain(|(at, _)| range.contains(at));
+            splice(&first.source, range, &points, &[])
+        };
+        if let Some(table) = &statement.table {
+            let head = written(table.head.clone());
+            for (name, row) in statement.names.iter().zip(&table.rows) {
+                let row = written(row.clone());
+                library.push_str(&format!("var [{name}]{head}{row}]);"));
+            }
+            continue;
+        }
+        library.push_str(&written(statement.start..statement.end));
         if !library.ends_with([';', '}']) {
             library.push(';');
         }

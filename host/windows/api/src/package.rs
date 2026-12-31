@@ -154,12 +154,7 @@ struct Header {
 
 impl App {
     #[cfg(feature = "picture-cache")]
-    pub(crate) fn check_picture_cache(
-        &self,
-        plan: &Plan,
-        calls: bool,
-        frames: bool,
-    ) -> Result<(), String> {
+    pub(crate) fn check_picture_cache(&self, plan: &Plan) -> Result<(), String> {
         let Some(cache) = &self.picture_cache else {
             return Ok(());
         };
@@ -167,15 +162,8 @@ impl App {
             return Err("Set a unique dotted app.id in app.json for pictureCache.".into());
         }
         cache.check(plan)?;
-        if calls
-            || frames
-            || !self.streams.is_empty()
-            || self.local.is_some()
-            || crate::writes(plan)
-            || crate::needs_modules(plan)
-            || !plan.surfaces.is_empty()
-        {
-            return Err("host.windows.pictureCache needs the standard window with declared GET sources. Remove pictureCache for this app.".into());
+        if self.local.is_some() {
+            return Err("Remove `local` or `pictureCache` under `host.windows`. Sample rows answer every declared source, so the app downloads no picture to keep.".into());
         }
         Ok(())
     }

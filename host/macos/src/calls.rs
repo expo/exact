@@ -281,7 +281,7 @@ pub(crate) fn compile_mapped(
         &types,
         &sources,
         release,
-        &env,
+        &env.with_system_locale(),
         &actor,
         &reserved,
         direct_surface.as_ref(),

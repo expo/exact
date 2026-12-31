@@ -284,41 +284,57 @@ def paramNames (t : Table) : List String :=
 
 def emptyParams (t : Table) : Params := (paramNames t).map (·, "")
 
+def validPathText (value : String) : Bool :=
+  value != "" && value != "." && value != ".." &&
+    !value.toList.any (fun c => c == '/' || c == '\\' || c.toNat == 0)
+
+def pathParameterError := "a path parameter cannot be empty, `.` or `..`, or contain `/`, `\\` or NUL. Use two path parameters or `?id: string identity`"
+
 /-- The first declared pattern that matches a canonical URL, with the
 decoded parameters. A trailing slash (but `/`) matches none. -/
-def matchPatternIndex (t : Table) (url : String) : Option (Nat × Params) :=
+private def matchRows (t : Table) (url : String) (fallback : Bool) : Option (Nat × Params) :=
   let path := before url '?'
   let parts := segments path
+  let missing (_ : Unit) :=
+    if fallback then (t.findIdx? (·.notfound)).map (·, emptyParams t) else none
   if path == "/" || !endsWith path '/' then
     let rec go : Nat → List RouteDecl → Option (Nat × Params)
-      | _, [] => .none
+      | _, [] => missing ()
       | i, r :: rest =>
         if r.notfound then go (i + 1) rest else
         let pattern := segments (canonical r.pattern)
-        if pattern.length != parts.length then go (i + 1) rest else
-        let bound : Option Params := (pattern.zip parts).foldlM (m := Option) (fun (ps : Params) (seg, value) =>
-          match paramName? seg with
-          | Option.some name =>
-            if value.isEmpty then Option.none else Option.some (Params.insert ps name (decode value false))
-          | Option.none => if seg == value then Option.some ps else Option.none) (emptyParams t)
-        match bound with
-        | .some ps => .some (i, ps)
-        | .none => go (i + 1) rest
+        let pairs := pattern.zip parts
+        if pattern.length != parts.length || !pairs.all (fun (seg, value) =>
+          if (paramName? seg).isSome then !value.isEmpty else seg == value) then
+          go (i + 1) rest
+        else do
+          let ps ← pairs.foldlM (m := Option) (fun (ps : Params) (seg, value) =>
+            match paramName? seg with
+            | some name =>
+              let text := decode value false
+              if validPathText text then some (Params.insert ps name text) else none
+            | none => some ps) (emptyParams t)
+          return (i, ps)
     go 0 t
-  else .none
+  else missing ()
 
-/-- A declared pattern, else the first notfound row. -/
+def matchPatternIndex (t : Table) (url : String) : Option (Nat × Params) :=
+  matchRows t url false
+
+/-- Only an unmatched path can select notfound. A refused capture fails the match. -/
 def matchIndex (t : Table) (url : String) : Option (Nat × Params) :=
-  match matchPatternIndex t url with
-  | .some m => .some m
-  | .none => (t.findIdx? (·.notfound)).map (·, emptyParams t)
+  matchRows t url true
+
+#guard
+  let rows : Table := [{name := "item", pattern := "/item/:id"}, {name := "missing", pattern := "", notfound := true}]
+  ["a%2Fb", "a%5Cb", "a%00b"].all (fun s => (matchIndex rows ("/item/" ++ s)).isNone) &&
+    (matchIndex rows "/other/a%2Fb").map Prod.fst == some 1
 
 def matchName (t : Table) (location : String) : Option (String × Params) :=
   (matchIndex t (canonical location)).map fun (i, ps) => ((t[i]?.map (·.name)).getD "", ps)
 
-/-- A path parameter: not empty, `.` or `..`, then `encodeURIComponent`. -/
 def encodeRouteSegment (value : String) : Option String :=
-  if value == "" || value == "." || value == ".." then .none else .some (encodeURIComponent value)
+  if validPathText value then .some (encodeURIComponent value) else .none
 
 /-- `Table::path`: a named route formatted with its parameters. -/
 def path (t : Table) (name : String) (params : List String) : Option String := do
@@ -845,7 +861,7 @@ def pathValue (t : Table) (name : String) (args : List Value) : Result Value := 
           match vs with
           | v :: vs => match encodeRouteSegment v with
             | .some e => pure (e, vs)
-            | .none => .error (.refused "a path parameter cannot be empty, `.` or `..`")
+            | .none => .error (.refused pathParameterError)
           | [] => .error (.type "`path` with too few parameters")
         else pure (seg, vs)
       pure (sep ++ piece ++ (← go false segs vs))

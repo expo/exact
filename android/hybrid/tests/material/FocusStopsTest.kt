@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.os.Looper
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.KeyEvent.*
 import android.view.MotionEvent
@@ -15,6 +16,8 @@ import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import exact.android.images.ImageStore
 import java.nio.ByteBuffer
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -131,7 +134,8 @@ abstract class FocusStopCases {
 
     /** The window and then its views hear a key. */
     private fun press(key: Int, meta: Int = 0) {
-        for (event in listOf(ACTION_DOWN, ACTION_UP).map { KeyEvent(0, 0, it, key, 0, meta) }) {
+        val now = SystemClock.uptimeMillis()
+        for (event in listOf(ACTION_DOWN, ACTION_UP).map { KeyEvent(now, now, it, key, 0, meta) }) {
             scene.releaseKey(event)
             page.dispatchKeyEvent(event)
         }
@@ -186,6 +190,70 @@ abstract class FocusStopCases {
         scene.nodes.getValue(BOX).flags = KEYS or FLAG_DISABLED
         update()
         assertEquals("a disabled element keeps no focus", null, focused())
+    }
+
+    @Test fun tabEntersTheOnlyButtonInEitherDirection() {
+        scene.nodes.getValue(1).children = intArrayOf(SAVE)
+        for (id in listOf(FIRST, LAST)) fields.bindings.getValue(id).view.isFocusable = false
+        update()
+        for (direction in listOf(View.FOCUS_FORWARD, View.FOCUS_BACKWARD)) {
+            assertTrue(canvas.requestFocusFromTouch())
+            canvas.stops.leave()
+            assertEquals(null, focused())
+            assertEquals(SAVE, move(direction))
+            pressSave()
+        }
+    }
+
+    private fun pressSave() {
+        heard.clear()
+        press(KEYCODE_ENTER)
+        if (NATIVE_CONTROLS) {
+            val done = CountDownLatch(1)
+            checkNotNull(scene.focus.events).post { done.countDown() }
+            assertTrue(done.await(3, TimeUnit.SECONDS))
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+        assertEquals(listOf("press $SAVE"), heard)
+    }
+
+    @Test fun tabReachesTheRemainingButtonAfterTheFocusedButtonHides() {
+        scene.nodes.getValue(1).children = intArrayOf(SAVE, DELETE)
+        for (id in listOf(FIRST, LAST)) fields.bindings.getValue(id).view.isFocusable = false
+        assertTrue(canvas.requestFocusFromTouch())
+        for (direction in listOf(View.FOCUS_FORWARD, View.FOCUS_BACKWARD)) {
+            val button = scene.nodes.getValue(DELETE)
+            button.flags = FLAG_PRESSABLE
+            button.inert = false
+            update()
+            assertEquals(DELETE, move(View.FOCUS_BACKWARD))
+            button.flags = button.flags or FLAG_COVERED
+            button.inert = true
+            update()
+            assertTrue(canvas.isFocused)
+            assertEquals(null, focused())
+            assertEquals(SAVE, move(direction))
+            pressSave()
+        }
+    }
+
+    @Test fun tabEntersTheOnlyStopAfterItsNeighbourHides() {
+        fields.bindings.getValue(FIRST).view.requestFocusFromTouch()
+        assertTrue(canvas.requestFocus())
+        for (id in listOf(FIRST, LAST)) fields.bindings.getValue(id).view.isFocusable = false
+        scene.nodes.getValue(1).children = intArrayOf(BOX, DRAWING)
+        update()
+        assertEquals(DRAWING, move(View.FOCUS_BACKWARD))
+        scene.nodes.getValue(DRAWING).apply {
+            flags = flags or FLAG_COVERED
+            inert = true
+        }
+        update()
+        assertEquals(null, focused())
+        assertEquals(BOX, move(View.FOCUS_FORWARD))
+        heard.clear()
+        press(KEYCODE_ENTER)
+        assertEquals(listOf("6 Enter", "6 Enter"), heard)
     }
 
     @Test fun aStopOutOfSightScrollsIntoView() {
@@ -615,7 +683,8 @@ abstract class FocusStopCases {
             update()
         }
         hide(3)
-        assertEquals(null, canvas.buttons?.faceFor(scene.nodes.getValue(3)))
+        if (NATIVE_CONTROLS) assertEquals(null, canvas.buttons!!.faceFor(scene.nodes.getValue(3)))
+        else assertEquals(listOf(4), rings())
         assertEquals(4, focused())
         hide(11)
         assertEquals(null, focused())

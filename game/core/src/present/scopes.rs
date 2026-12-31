@@ -222,14 +222,22 @@ impl Scopes {
 }
 
 #[derive(Default)]
-pub(super) struct Declarations(pub(super) Option<Box<crate::data::OrderedMap<RowKey, usize>>>);
+pub(super) struct Declarations(pub(super) Option<Box<DeclarationIndex>>);
+
+#[derive(Default)]
+pub(super) struct DeclarationIndex {
+    pub(super) rows: crate::data::OrderedMap<RowKey, usize>,
+    pub(super) repeated: bool,
+}
+
 impl Clone for Declarations {
     fn clone(&self) -> Self {
         let mut copy = Self::default();
         if let Some(index) = &self.0 {
             let values = copy.0.get_or_insert_with(Default::default);
-            for (key, at) in index.iter() {
-                values.insert(key.clone(), *at);
+            values.repeated = index.repeated;
+            for (key, at) in index.rows.iter() {
+                values.rows.insert(key.clone(), *at);
             }
         }
         copy
@@ -240,17 +248,80 @@ impl Run {
         &mut self,
         scope: (u32, u32),
         look_id: u64,
+        looks: Judge,
         empty: fn() -> Erased,
     ) -> usize {
-        #[cfg(not(all(test, debug_assertions)))]
-        if self.same && self.used < self.declared {
-            if let (Owner::Instance { scope: s, key }, id) = &self.rows[self.used].0 {
-                if *s == scope && *id == look_id && &**key == self.writer.as_bytes() {
-                    let at = self.used;
-                    self.used += 1;
-                    return at;
+        let at = self.used;
+        let matches = |((owner, id), _, _): &Declaration| {
+            *id == look_id
+                && matches!(owner, Owner::Instance { scope: s, key }
+                if *s == scope && &**key == self.writer.as_bytes())
+        };
+        if self.aligned && at < self.declared && matches(&self.rows[at]) {
+            self.used += 1;
+            return at;
+        }
+
+        // Bound suffix moves even for a complete shuffle. Until publication,
+        // the key buffer records insertions and deletions in the published order.
+        const LIMIT: usize = 4;
+        if self.aligned && self.declared != 0 && self.scope.1 == u32::MAX && self.keys.len() < LIMIT
+        {
+            if at < Self::INDEX_AT {
+                let previous = self.rows[..at].iter().rposition(matches);
+                #[cfg(debug_assertions)]
+                {
+                    self.declaration_steps += (at - previous.unwrap_or(0)) as u64;
+                }
+                if let Some(previous) = previous {
+                    return previous;
                 }
             }
+            if let Some(skip) = self.rows[at..self.declared]
+                .iter()
+                .take(LIMIT + 1)
+                .position(matches)
+            {
+                self.discard_indexed_suffix();
+                let tail = &mut self.rows[at..self.declared];
+                self.keys
+                    .extend(tail[..skip].iter().map(|row| row.0.clone()));
+                tail.rotate_left(skip);
+                self.declared -= skip;
+                self.used += 1;
+                return at;
+            }
+            let key = (
+                Owner::Instance {
+                    scope,
+                    key: self.writer.as_bytes().into(),
+                },
+                look_id,
+            );
+            if at >= Self::INDEX_AT && self.index.0.is_some() {
+                if let Some(previous) = self.indexed(&key, false) {
+                    return previous;
+                }
+            }
+            self.discard_indexed_suffix();
+            // Published rows are distinct. A missing key can only duplicate
+            // another insertion in this run.
+            if !self.keys.contains(&key)
+                && looks.is_some_and(|(store, _)| store.locate(&key).is_none())
+            {
+                self.keys.push(key.clone());
+                if let Some(row) = self.rows.get_mut(self.declared) {
+                    row.0 = key;
+                    row.2.born = 0;
+                } else {
+                    self.rows.push((key, empty(), Default::default()));
+                }
+                self.rows[at..=self.declared].rotate_right(1);
+                self.declared += 1;
+                self.used += 1;
+                return at;
+            }
+            return self.declare(key, empty);
         }
         let owner = Owner::Instance {
             scope,
@@ -259,17 +330,45 @@ impl Run {
         self.declare((owner, look_id), empty)
     }
 
+    const INDEX_AT: usize = 84;
+
+    // A global with repeated declarations can reuse its published index
+    // until a move or truncation invalidates the unconsumed positions.
+    pub(super) fn discard_indexed_suffix(&mut self) {
+        self.index.0.take_if(|index| index.rows.len() > self.used);
+    }
+
+    fn indexed(&mut self, key: &RowKey, insert: bool) -> Option<usize> {
+        let index = self.index.0.get_or_insert_with(Default::default);
+        #[cfg(debug_assertions)]
+        let before = index.rows.comparisons();
+        #[cfg(debug_assertions)]
+        if index.rows.is_empty() {
+            self.index_builds += 1;
+        }
+        // Aligned declarations can extend the prefix between lookups.
+        for i in index.rows.len()..self.used {
+            index.rows.insert(self.rows[i].0.clone(), i);
+        }
+        let at = index.rows.get(key).copied().filter(|&i| i < self.used);
+        index.repeated |= at.is_some();
+        if insert && at.is_none() {
+            index.rows.insert(key.clone(), self.used);
+        }
+        #[cfg(debug_assertions)]
+        {
+            self.declaration_steps += index.rows.comparisons() - before;
+        }
+        at
+    }
+
     pub(super) fn declare(&mut self, key: RowKey, empty: fn() -> Erased) -> usize {
-        // Fast path: a retained scope declaring its previous keys in order.
-        // `self.same` starts from `run.published` in `prepare`, so previously
-        // published rows in `0..self.declared` are distinct.
-        #[cfg(not(all(test, debug_assertions)))]
-        if self.same && self.used < self.declared && self.rows[self.used].0 == key {
+        if self.aligned && self.used < self.declared && self.rows[self.used].0 == key {
             let at = self.used;
             self.used += 1;
             return at;
         }
-        let threshold = 84;
+        let threshold = Self::INDEX_AT;
         #[cfg(all(test, debug_assertions))]
         let threshold = match self.declaration_seed {
             1 => usize::MAX,
@@ -288,38 +387,20 @@ impl Run {
                 })
                 .unwrap_or(self.used)
         } else {
-            let index = self.index.0.get_or_insert_with(Default::default);
-            #[cfg(debug_assertions)]
-            let before = index.comparisons();
-            if index.is_empty() {
-                #[cfg(debug_assertions)]
-                {
-                    self.index_builds += 1;
-                }
-                for (i, row) in self.rows[..self.used].iter().enumerate() {
-                    index.insert(row.0.clone(), i);
-                }
-            }
-            let at = index.get(&key).copied().unwrap_or(self.used);
-            if at == self.used {
-                index.insert(key.clone(), at);
-            }
-            #[cfg(debug_assertions)]
-            {
-                self.declaration_steps += index.comparisons() - before;
-            }
-            at
+            self.indexed(&key, true).unwrap_or(self.used)
         };
-        self.used += usize::from(at == self.used);
+        if at < self.used {
+            return at;
+        }
+        self.aligned = false;
+        self.used += 1;
         if let Some(row) = self.rows.get_mut(at) {
             if row.0 != key {
                 row.0 = key;
                 row.2.born = 0;
-                self.same = false;
             }
         } else {
             self.rows.push((key, empty(), Default::default()));
-            self.same = false;
         }
         at
     }

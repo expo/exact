@@ -504,6 +504,7 @@ extension SessionView {
           demoted.append(old)
           focusTopologyChanged = true
         }
+        loadMacPicture(self, snapshot, node)
         continue
       }
       let previous = views[id]
@@ -755,7 +756,7 @@ extension SessionView {
       if !title.isEmpty, window.title != title { window.title = title }
     }
     syncMacSubtitles(self, snapshot)
-    refreshMacSelectionGroup(self)
+    refreshMacPageSelection(self)
     if retiring.count >= 64 { compactSessionTables(floor: 128) }
     if idleTrim != nil || retiring.count >= 32 || !retiredViews.isEmpty { scheduleMacIdleTrim() }
   }
@@ -800,7 +801,7 @@ extension SessionView {
 
   @discardableResult
   private func retireView(_ id: UInt32, detach: Bool = true, recycle: Bool = false) -> NSView? {
-    MacImageResults.reset(self, id: id)
+    MacImageResults.reset(self, id: id, stays: snapshot?.node(id) != nil)
     hiddenByScene.remove(id)
     guard let view = views.removeValue(forKey: id) else { return nil }
     fieldMaterials.remove(id)
@@ -860,6 +861,7 @@ extension SessionView {
     _ = reorderSubviews(in: snapshot, revision: revision, onlyParents: parents)
     MacSwipe.applyAccessibility(self, snapshot, snapshot.all)
     accessActions.applied(self, revision)
+    comboboxes.applied(self, revision)
     accessDetails.applied(self, revision)
     spokenText.applied(self, revision)
   }
@@ -1403,17 +1405,6 @@ private let axRoles: [SceneRole: MacAXRole] = [
   .code: axGroup("AXCodeStyleGroup"), .log: axGroup("AXApplicationLog"),
 ]
 
-/// The texts that have a view although the renderer draws them.
-struct MacTextMounts {
-  var all = false, nodes = Set<UInt32>()
-  /// What was found of each paragraph of the scene that is shown.
-  var alone: [UInt32: Bool] = [:]
-  /// The texts without views that had a link when they were last looked at.
-  var linked: Set<UInt32> = []
-  /// Whether Tab was used, which goes through the links.
-  var stops = false
-}
-
 @inline(__always) private func previewFont(_: some NSView) -> Float? { nil }
 
 // A whole revision resets the system faces. The window resolves custom faces separately.
@@ -1453,7 +1444,6 @@ struct MacUpdateFonts {
 // An app with a heading links the concrete overload.
 @inline(__always) private func headMacText<T>(_: T, _: Snapshot, _: UInt32) {}
 
-@inline(__always) private func refreshMacSelectionGroup<T>(_: T) {}
 @inline(__always) private func refreshSliderLists<T>(_: T, _: Snapshot, _: Set<UInt32>, _: Bool) {}
 @inline(__always) private func applyMacTextShadow<T>(_: T, _: ExactSceneNode, _: Snapshot) {}
 @inline(__always) private func applyMacAccessSet<T>(_: T, _: Snapshot, _: UInt32) {}

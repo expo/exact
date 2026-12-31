@@ -134,6 +134,48 @@ fn an_answer_carries_its_headers_and_a_redirect_reaches_the_door() {
     }
 }
 
+#[test]
+fn carrier_failure_codes_keep_their_meanings() {
+    for (status, expected) in [
+        (-1, FailureKind::Network),
+        (-2, FailureKind::Timeout),
+        (-3, FailureKind::Refused),
+        (-4, FailureKind::Decode),
+        (-5, FailureKind::Unsent),
+        (-6, FailureKind::Network),
+    ] {
+        let (answered, heard) = std::sync::mpsc::channel();
+        let done = Box::new(CarrierRequest(
+            None,
+            Pending {
+                done: Some(Box::new(move |answer| answered.send(answer).unwrap())),
+                #[cfg(feature = "account-actor")]
+                proxy: 0,
+                #[cfg(feature = "account-actor")]
+                stream: None,
+            },
+        ));
+        // SAFETY: the completion transfers once, as in Host::send.
+        unsafe {
+            exact_account_origin_answered(
+                Box::into_raw(done).cast(),
+                status,
+                std::ptr::null(),
+                0,
+                b"failed".as_ptr(),
+                6,
+            );
+        }
+        match heard.recv().unwrap() {
+            Answer::Failed { kind, message } => {
+                assert_eq!(kind, expected, "status {status}");
+                assert_eq!(message, "failed");
+            }
+            answer => panic!("{answer:?}"),
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn seeded_macos_account_lease_follows_the_rows_even_with_a_different_home() {
