@@ -312,7 +312,7 @@ component App:
         button "Startup settings" press=settings
 ```
 
-`setLoginItem` needs a press, in the window or in the menu of the icon. It writes `~/.config/autostart/<app id>.desktop`, an [XDG Autostart](https://specifications.freedesktop.org/autostart-spec/latest/) entry that starts this executable. `login.enabled` follows the file, so it also changes when the person turns the app off in the desktop's settings.
+`setLoginItem` needs a press, in the window or in the menu of the icon. It writes `autostart/<app id>.desktop` in `$XDG_CONFIG_HOME`, which is `.config` in the home folder by default. This [XDG Autostart](https://specifications.freedesktop.org/autostart-spec/latest/) entry starts the executable that is running. `login.enabled` follows the file, so it also changes when the person turns the app off in the desktop's settings.
 
 - `login.launchedAtLogin` stays true for as long as an app that the login started runs. The app's window opens at login too.
 - After the app is removed, the desktop skips its entry. If you move the executable, turn the setting on again.

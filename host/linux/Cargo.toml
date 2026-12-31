@@ -267,7 +267,7 @@ reminders = ["services", "dep:exact-linux-api"]
 # A click on a reminder brings back the window at the reminder's page.
 reminder-clicks = ["reminders", "kept-window"]
 nearby = ["providers"]
-# `loginItem` and `setLoginItem` of `@exact/login-item`.
+# Open the app at login, and follow that setting.
 login-item = ["providers"]
 camera = ["providers", "dep:gstreamer", "dep:gstreamer-app"]
 providers = ["desktop", "provider-images", "dep:exact-fs", "dep:qrcodegen"]
