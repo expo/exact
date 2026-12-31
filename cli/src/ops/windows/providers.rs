@@ -101,8 +101,7 @@ pub(super) fn stage(
     let uniform = uniform(root)?;
     let queries = queries(root, plan, app)?;
     let custom_sidebar = exact_core_link::plan_uses_custom_sidebar(plan);
-    // A page can link a module's view and call none of its functions.
-    let modules = !plan.modules.is_empty() || !plan.views.is_empty();
+    let modules = api::needs_modules(plan);
     let app_code_host = app.app_code.is_some()
         && (portable || exact_core_link::reader::selected(plan) || !app.streams.is_empty());
     if uniform {

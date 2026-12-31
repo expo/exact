@@ -1172,3 +1172,28 @@ fn clipboard_guide_pastes_at_the_selection_and_copies_both_formats() {
         assert!(!stage.clipboard_read_image && !stage.clipboard_write_image);
     }
 }
+
+#[test]
+fn clipboard_plain_copy_uses_the_standard_runner() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        include_bytes!("../../../../../modules/packages/clipboard/tests/sensitive/app.json"),
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        r#"use writeText as put from "@exact/clipboard"
+component App:
+  action copy:
+    put(text="Tea")
+  view:
+    button "Copy" press=copy
+"#,
+    )
+    .unwrap();
+    let package = super::super::compile(app.path(), false).unwrap();
+    assert_eq!(package.runner, super::api::Runner::Standard);
+    assert!(package.modules.is_none());
+    assert!(package.app.providers.is_none());
+}

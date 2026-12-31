@@ -1,10 +1,4 @@
 //! Clipboard transfer for native Windows controls (LLP 1197 D2).
-#[cfg(any(
-    test,
-    feature = "clipboard-paste",
-    feature = "clipboard-rich",
-    feature = "clipboard-read-image"
-))]
 #[path = "clipboard_data.rs"]
 pub(crate) mod data;
 use windows::core::{Error, Owned, Result};
@@ -29,7 +23,8 @@ pub(crate) fn drag_format() -> windows::Win32::System::Com::FORMATETC {
 }
 
 const TEXT: u32 = CF_UNICODETEXT.0 as u32;
-const MAX_UNITS: usize = 8 * 1024 * 1024;
+#[cfg(feature = "clipboard-paste")]
+use data::MAX_UNITS;
 
 struct Clipboard;
 impl Clipboard {
@@ -61,15 +56,6 @@ unsafe fn locked<T>(block: HGLOBAL, use_data: impl FnOnce(*mut u16) -> Result<T>
     result
 }
 
-fn lf(units: impl Iterator<Item = u16>) -> impl Iterator<Item = u16> {
-    let mut cr = false;
-    units.filter_map(move |u| {
-        let skip = cr && u == 10;
-        cr = u == 13;
-        (!skip).then_some(if cr { 10 } else { u })
-    })
-}
-
 /// Copy Unicode text, including the case where a chunk ends between CR and LF.
 /// The caller owns the window and decides whether the input may write.
 pub fn write<'a>(hwnd: HWND, chunks: impl Iterator<Item = &'a str> + Clone) -> Result<()> {
@@ -97,19 +83,17 @@ fn publish(
 }
 
 pub(crate) fn unicode<'a>(chunks: impl Iterator<Item = &'a str> + Clone) -> Result<Owned<HGLOBAL>> {
-    let mut size = 1;
-    for unit in lf(chunks.clone().flat_map(str::encode_utf16)) {
-        size += 1 + usize::from(unit == 10);
-        if unit == 0 || size > MAX_UNITS {
-            return Err(E_INVALIDARG.into());
-        }
-    }
+    let size = data::unicode_size(chunks.clone()).map_err(|_| E_INVALIDARG)?;
+    unicode_block(chunks, size)
+}
+
+fn unicode_block<'a>(chunks: impl Iterator<Item = &'a str>, size: usize) -> Result<Owned<HGLOBAL>> {
     unsafe {
         let block = Owned::new(GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, size * 2)?);
         locked(*block, |data| {
             // Leave the final zero from GlobalAlloc as the terminator.
             let mut dest = std::slice::from_raw_parts_mut(data, size - 1).iter_mut();
-            for unit in lf(chunks.flat_map(str::encode_utf16)) {
+            for unit in data::lf(chunks.flat_map(str::encode_utf16)) {
                 if unit == 0 {
                     return Err(E_INVALIDARG.into());
                 }
@@ -587,6 +571,9 @@ impl ClipboardService {
         use windows::core::w;
         let focus = interval(window);
         let sequence = unsafe { GetClipboardSequenceNumber() };
+        if !live() {
+            return Err(format!("{operation} requires the active window"));
+        }
         let field = |name| args.get(name).and_then(Json::as_str);
         let link = operation == exact_core_plan::clipboard_identity::WRITE_URL;
         let (html, text, reply) = if link {
@@ -602,6 +589,8 @@ impl ClipboardService {
                     .map_err(|e| e.code())?;
             (Some(html.clone()), text, html.into())
         };
+        let chunks = std::iter::once(text.as_str());
+        let size = data::unicode_size(chunks.clone())?;
         let register = |name| {
             let format = unsafe { RegisterClipboardFormatW(name) };
             if format == 0 {
@@ -615,7 +604,7 @@ impl ClipboardService {
             if link {
                 blocks.push((
                     register(w!("UniformResourceLocatorW"))?,
-                    unicode(std::iter::once(text.as_str()))?,
+                    unicode_block(chunks.clone(), size)?,
                 ));
             }
             if let Some(html) = html {
@@ -630,7 +619,7 @@ impl ClipboardService {
                 };
                 blocks.push((register(w!("HTML Format"))?, block));
             }
-            blocks.push((TEXT, unicode(std::iter::once(text.as_str()))?));
+            blocks.push((TEXT, unicode_block(chunks, size)?));
             publish(window, blocks, || {
                 live()
                     && focus == interval(window)
@@ -728,15 +717,12 @@ pub mod kinds {
         let mut last = None;
         let mut msg = MSG::default();
         while !sender.closed() {
-            if matches!(msg.message, WM_NULL | WM_CLIPBOARDUPDATE)
-                && crate::app_window().is_some_and(|app| GetForegroundWindow().0 == app)
-            {
-                let value = snapshot();
-                if last.as_ref() != Some(&value) {
+            if matches!(msg.message, WM_NULL | WM_CLIPBOARDUPDATE) {
+                let active = crate::app_window().is_some_and(|app| GetForegroundWindow().0 == app);
+                if let Some(value) = super::data::changed(&mut last, active, snapshot) {
                     if sender.send(value.clone()).is_err() {
                         break;
                     }
-                    last = Some(value);
                 }
             }
             if GetMessageW(&mut msg, None, 0, 0).0 <= 0 {

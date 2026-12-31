@@ -745,7 +745,12 @@ impl Program {
         let linked = _calls.modules();
         #[cfg(not(feature = "modules"))]
         let linked = false;
-        if !linked && !plan.modules.is_empty() {
+        if !linked
+            && plan
+                .modules
+                .iter()
+                .any(|row| !exact_core_plan::clipboard_module(&plan, &row))
+        {
             return Err("Windows preview cannot load native modules".into());
         }
         let mut command = None;

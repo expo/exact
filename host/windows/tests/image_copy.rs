@@ -250,6 +250,32 @@ unsafe fn text_formats(window: HWND, service: &mut ClipboardService) -> Result<(
     use exact_windows_editor::{tsf::Store, AfterReplacement, Document, Field};
     clipboard::write(window, std::iter::once(""))?;
     assert!(service.read_text(window, || true).unwrap()["text"].is_null());
+    for active in [false, true] {
+        let focus = Cell::new(active);
+        let error = service
+            .read_text(window, || focus.replace(false))
+            .unwrap_err();
+        assert!(error.starts_with("PermissionDenied"), "{error}");
+    }
+    let before = GetClipboardSequenceNumber();
+    for operation in ["writeHtml", "writeUrl"] {
+        let error = service
+            .rich(window, operation, &Default::default(), || false)
+            .unwrap_err();
+        assert!(error.contains("active window"), "{error}");
+    }
+    let invalid = [
+        ("html".into(), "Tea".into()),
+        ("text".into(), "T\0ea".into()),
+    ]
+    .into();
+    assert_eq!(
+        service
+            .rich(window, "writeHtml", &invalid, || true)
+            .unwrap_err(),
+        "INVALID_TEXT"
+    );
+    assert_eq!(GetClipboardSequenceNumber(), before);
     let html = "<b>Thé 🍵</b>";
     let fields = [
         (

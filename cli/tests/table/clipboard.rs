@@ -281,6 +281,14 @@ component App:
             &[&[&format!("Remove `{option}` from `writeText`")]],
         );
     }
+    copies(
+        "exact check windows",
+        &text.replace(
+            "OPTION",
+            ", sensitive=true, localOnly=true, expiresIn=60000",
+        ),
+        &[&["`sensitive`", "`localOnly`", "`expiresIn`", "`writeText`"]],
+    );
     let secret = text.replace("OPTION", ", sensitive=hide");
     for host in ["android", "ios", "macos", "linux", "web"] {
         copies(&format!("exact check {host}"), &secret, &[]);

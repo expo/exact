@@ -489,10 +489,17 @@ pub(crate) fn option_refusals<'a>(
         }
         let passed = |option| local::passes(plan.str(row.substitute), option);
         if target == "windows" {
-            let option = local::CLIPBOARD_OPTIONS.into_iter().find(|&option| passed(option))?;
+            let options = local::CLIPBOARD_OPTIONS
+                .into_iter()
+                .filter(|&option| passed(option))
+                .collect::<Vec<_>>()
+                .join("`, `");
+            if options.is_empty() {
+                return None;
+            }
             let call = plan.str(row.declared);
             let name = plan.str(plan.source(row.source).name);
-            return Some((name, format!("Remove `{option}` from `{call}` on Windows. Only copy content that may stay in clipboard history.")));
+            return Some((name, format!("Remove `{options}` from `{call}` on Windows. Only copy content that may stay in clipboard history.")));
         }
         if !passed(EXPIRES_IN) {
             return None;

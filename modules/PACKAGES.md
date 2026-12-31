@@ -1301,6 +1301,11 @@ out. The HTML keeps `ruby`, `rt` and `rp` without their attributes. Its text
 omits the contents of `rt` and `rp`, so `<ruby>日<rt>ひ</rt></ruby>` pastes
 as `日`.
 
+On Windows the plain alternative must fit in 8,388,608 UTF-16 code units,
+including both characters of each Windows line break and the final zero.
+A longer copy fails with `PAYLOAD_TOO_LARGE`. An embedded zero fails with
+`INVALID_TEXT`. Either failure leaves the previous copy in place.
+
 `writeUrl` writes an absolute address, such as `https://example.org/a` or
 `mailto:ada@example.org`. A plain-text field gets the address. With a
 `title`, formatted text on Linux, Windows and the web gets a link that shows the

@@ -1,5 +1,45 @@
 //! The data formats exchanged with other Windows apps (LLP 1271.008 D12).
 
+pub(crate) const MAX_UNITS: usize = 8 * 1024 * 1024;
+
+pub(crate) fn lf(units: impl Iterator<Item = u16>) -> impl Iterator<Item = u16> {
+    let mut cr = false;
+    units.filter_map(move |u| {
+        let skip = cr && u == 10;
+        cr = u == 13;
+        (!skip).then_some(if cr { 10 } else { u })
+    })
+}
+
+pub(crate) fn unicode_size<'a>(
+    chunks: impl Iterator<Item = &'a str>,
+) -> Result<usize, &'static str> {
+    let mut size = 1;
+    for unit in lf(chunks.flat_map(str::encode_utf16)) {
+        size += 1 + usize::from(unit == 10);
+        if unit == 0 {
+            return Err("INVALID_TEXT");
+        }
+        if size > MAX_UNITS {
+            return Err("PAYLOAD_TOO_LARGE");
+        }
+    }
+    Ok(size)
+}
+
+#[cfg(any(feature = "clipboard-kinds", test))]
+pub(crate) fn changed<T: PartialEq>(
+    last: &mut Option<T>,
+    active: bool,
+    snapshot: impl FnOnce() -> T,
+) -> Option<&T> {
+    let value = active.then(snapshot)?;
+    if last.as_ref() == Some(&value) {
+        return None;
+    }
+    Some(last.insert(value))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -31,6 +71,33 @@ mod tests {
     }
 
     #[test]
+    fn a_rich_copy_refuses_embedded_terminators() {
+        assert_eq!(unicode_size(["a\0b"].into_iter()), Err("INVALID_TEXT"));
+    }
+
+    #[test]
+    fn a_rich_copy_counts_the_terminator_and_windows_line_endings() {
+        assert_eq!(unicode_size(["a\r", "\n🍵"].into_iter()), Ok(6));
+        let lines = "\n".repeat(MAX_UNITS / 2);
+        assert_eq!(
+            unicode_size([lines.as_str()].into_iter()),
+            Err("PAYLOAD_TOO_LARGE")
+        );
+    }
+
+    #[test]
+    fn formats_refresh_on_activation_and_only_change_while_active() {
+        let mut last = None;
+        let hidden = || panic!("checked another app's clipboard while inactive");
+        assert_eq!(changed(&mut last, false, hidden), None);
+        assert_eq!(changed(&mut last, true, || "text"), Some(&"text"));
+        assert_eq!(changed(&mut last, true, || "text"), None);
+        assert_eq!(changed(&mut last, true, || "url"), Some(&"url"));
+        assert_eq!(changed(&mut last, false, hidden), None);
+        assert_eq!(changed(&mut last, true, || "html"), Some(&"html"));
+    }
+
+    #[test]
     fn fragment_offsets_count_utf8_bytes() {
         let fragment = "<b>Thé 🍵</b>";
         let data = html_format(fragment);
@@ -52,6 +119,7 @@ mod tests {
 
     #[test]
     fn paste_requires_terminated_utf16_and_counts_utf8_bytes() {
+        assert_eq!(decode(&[], true, 4), Err("UNAVAILABLE"));
         assert_eq!(decode(&[0xd800, 0], true, 4), Err("INVALID_TEXT"));
         assert_eq!(decode(&[0xdc00, 0], true, 4), Err("INVALID_TEXT"));
         assert_eq!(decode(&[65], true, 4), Err("INVALID_TEXT"));
@@ -64,6 +132,9 @@ mod tests {
 
 #[cfg(any(feature = "clipboard-paste", test))]
 pub(crate) fn decode(data: &[u16], multiline: bool, limit: usize) -> Result<String, &'static str> {
+    if data.is_empty() {
+        return Err("UNAVAILABLE");
+    }
     let mut text = String::new();
     let mut cr = false;
     for ch in char::decode_utf16(data.iter().copied()) {

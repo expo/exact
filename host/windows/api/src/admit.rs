@@ -334,6 +334,7 @@ const STANDARD: &[&str] = &[
     "text-fit",
     "hints",
     "textarea",
+    "writeText with the built-in clipboard writer",
     "shapes that follow state",
     "pointer targets",
     "groups and second lines in a select",
@@ -1293,7 +1294,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         }
     }
     #[cfg(not(feature = "modules"))]
-    if !plan.modules.is_empty() {
+    if crate::needs_modules(plan) {
         report.refuse(
             "Windows apps cannot include native modules yet.".into(),
             None,
