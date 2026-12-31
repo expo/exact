@@ -1255,7 +1255,6 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
                     if extra == "popover action" {
                         // These windows refuse every command but a few.
                         let cause = match runner {
-                            "exact-linux-picture-cache" => "host.linux.pictureCache",
                             "exact-linux-activities" | "exact-linux-activity-queries" => {
                                 "A Linux app with live activities has no"
                             }
