@@ -1108,7 +1108,9 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     }
     let module = &plan.facts.app_module;
     let account = crate::admission::auth::declared(plan);
-    let mut load = format!("import({})", quote(&format!("/{}", module.asset_path)));
+    // Import off the session stack so the browser need not reparse it to locate the caller.
+    let path = quote(&format!("/{}", module.asset_path));
+    let mut load = format!("Promise.resolve().then(()=>import({path}))");
     let owned = module.has_owned_sources();
     if owned {
         load = if account {

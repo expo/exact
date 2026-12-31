@@ -113,17 +113,21 @@ assert.equal(entry.originalColumn, source.split('\n')[4].indexOf('"begin"'));
     bound.facts.app_module = m.clone();
     let loader = runtime(&bound).replace(
         &format!("import({})", quote(&format!("/{}", m.asset_path))),
-        "Promise.resolve({bind})",
+        "(++imports,Promise.resolve({bind}))",
     );
     let check = r#"
+let imports=0;
 function session(prefix) {
     const $modReady=Promise.resolve({
         call(pkg,op,[{label}]) { return label + "/" + prefix + "/" + pkg + "/" + op; }
     });
     LOAD
-    return $appLoad();
+    return Promise.all([$appLoad(),$appLoad()]);
 }
-const [a,b]=await Promise.all([session("a"),session("b")]);
+const sessions=[session("a"),session("b")];
+if(imports)throw Error("Import started on the session stack");
+const [[a,again],[b]]=await Promise.all(sessions);
+if(imports!==2||a===again)throw Error("Share one import per session and bind each call separately");
 if(await a.lookup() !== "begin/a/local/one/read/a/local/two/read" ||
    await b.lookup() !== "begin/b/local/one/read/b/local/two/read") throw Error("incorrect provider");
 let finish,started,observed;
