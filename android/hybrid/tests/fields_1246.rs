@@ -670,7 +670,7 @@ component App
         search,
         false,
         true,
-        #[cfg(all(exact_native, exact_hint_size))]
+        #[cfg(all(exact_native, any(exact_hint_size, not(target_os = "android"))))]
         || None,
         #[cfg(all(exact_native, exact_android_slider))]
         Default::default,
@@ -691,7 +691,7 @@ component App
         search,
         false,
         false,
-        #[cfg(all(exact_native, exact_hint_size))]
+        #[cfg(all(exact_native, any(exact_hint_size, not(target_os = "android"))))]
         || None,
         #[cfg(all(exact_native, exact_android_slider))]
         Default::default,
@@ -1435,7 +1435,7 @@ fn a_field_without_a_size_follows_the_text_size_of_the_phone() {
     assert_eq!(sizes(&mut session), [28., 28., 28., 20.]);
 }
 
-#[cfg(all(exact_native, exact_hint_size))]
+#[cfg(all(exact_native, any(exact_hint_size, not(target_os = "android"))))]
 #[test]
 fn hint_size_leaves_the_editor_and_its_frame_alone() {
     let dir = tempfile::tempdir().unwrap();
@@ -1489,6 +1489,8 @@ fn hint_size_leaves_the_editor_and_its_frame_alone() {
                 assert_eq!(field.hint_size, size);
                 assert_eq!(plain.hint_size, 0);
                 assert_eq!(field.font_size, plain.font_size);
+                #[cfg(exact_android_canvas)]
+                assert_eq!(field.font_size, font);
                 assert_eq!(field.frame[2..], plain.frame[2..]);
             }
         }

@@ -193,7 +193,9 @@ fn check_presenters(plan: &Plan) -> Result<(), String> {
         "select requires --cfg exact_native --cfg exact_select_control"
     } else if !(native && cfg!(exact_android_toggles)) && exact_core_plan::needs_toggle(plan) {
         "a checkbox or switch requires --cfg exact_native --cfg exact_android_toggles"
-    } else if !(native && cfg!(exact_hint_size)) && native_tables::hint_size(plan) {
+    } else if !(native && cfg!(any(exact_hint_size, not(target_os = "android"))))
+        && native_tables::hint_size(plan)
+    {
         "a placeholder size requires --cfg exact_native --cfg exact_hint_size"
     } else if !(native && cfg!(exact_android_slider)) && exact_core_plan::needs_slider(plan) {
         "a range input requires --cfg exact_native --cfg exact_android_slider"

@@ -1175,7 +1175,7 @@ impl Session {
                     id,
                     dark,
                     false,
-                    #[cfg(all(exact_native, exact_hint_size))]
+                    #[cfg(all(exact_native, any(exact_hint_size, not(target_os = "android"))))]
                     || self.engine.placeholder_size(id),
                     #[cfg(all(exact_native, exact_android_slider))]
                     || self.engine.slider_parts(id),

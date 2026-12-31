@@ -350,7 +350,8 @@ pub fn encode_field_hints(
     node: u32,
     dark: bool,
     seed_drop: bool,
-    #[cfg(all(exact_native, exact_hint_size))] hint_size: impl FnOnce() -> Option<u8>,
+    #[cfg(all(exact_native, any(exact_hint_size, not(target_os = "android"))))]
+    hint_size: impl FnOnce() -> Option<u8>,
     #[cfg(all(exact_native, exact_android_slider))]
     parts: impl FnOnce() -> exact_core_plan::slider_parts::SliderParts,
     #[cfg(exact_dynamic_colours)] _host_dark: bool,
@@ -489,7 +490,7 @@ pub fn encode_field_hints(
                 let packed = packed | (u32::from(h.markdown != 0) * MARKDOWN_BIT);
                 #[cfg(any(exact_field_scheme, not(target_os = "android")))]
                 let packed = packed | (u32::from(dark) * DARK_FIELD_BIT);
-                #[cfg(exact_hint_size)]
+                #[cfg(any(exact_hint_size, not(target_os = "android")))]
                 let packed = packed | (u32::from(hint_size().unwrap_or_default()) << 25);
                 let argb = if coloured {
                     rgba_to_argb(if dark { h.dark } else { h.light })

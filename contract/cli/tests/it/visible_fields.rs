@@ -678,6 +678,10 @@ fn android_accepts_only_fixed_single_line_hint_sizes() {
         ("input", "12.5"),
         ("input", r#""1rem""#),
         ("textarea", "16"),
+        (
+            r#"input -exact-text-axis="vertical" field-sizing="content""#,
+            "16",
+        ),
     ] {
         let errors = check(tag, size).err().unwrap();
         assert!(

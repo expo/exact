@@ -622,6 +622,7 @@ impl Mirror {
                 node.range = None;
                 node.field_dark = false;
                 node.markdown = false;
+                node.hint_size = 0;
                 node.caret_color = None;
                 node.field_hints = match has_hints {
                     0 | 4 => None,

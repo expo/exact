@@ -692,12 +692,20 @@ impl Lowerer<'_> {
     }
 
     pub(crate) fn check_hint_size(&mut self, attr: &Attr, from_class: bool) -> Option<Attr> {
-        let (id, message) = if self.cx.android_target && self.profile != crate::Profile::Terminal {
+        let android = self.cx.android_target;
+        let (id, message) = if !(android || self.cx.web_target)
+            || self.profile == crate::Profile::Terminal
+        {
+            ("lower-attr-tag", "`::placeholder font-size` requires the web or Android. Remove it to use the field's font size.")
+        } else {
             let mut resolved = attr.clone();
             if self
                 .resolve_hint_size(&mut resolved.value, from_class)
                 .is_some()
             {
+                if !android {
+                    return Some(resolved);
+                }
                 let pixels = match &resolved.value {
                     Expr::Number(n, _) => Some(*n),
                     Expr::Str(s, _) => s.strip_suffix("px").and_then(|v| v.parse().ok()),
@@ -709,21 +717,12 @@ impl Lowerer<'_> {
                     return Some(resolved);
                 }
             }
-            ("lower-attr-value", "On Android, set `::placeholder font-size` to a fixed whole number from 1 to 127, such as 16.")
-        } else if !self.cx.web_target || self.profile == crate::Profile::Terminal {
-            ("lower-attr-tag", "`::placeholder font-size` requires the web or Android. Remove it to use the field's font size.")
-        } else {
-            let mut resolved = attr.clone();
-            if self
-                .resolve_hint_size(&mut resolved.value, from_class)
-                .is_some()
-            {
-                return Some(resolved);
-            }
-            (
-                "lower-attr-value",
-                r#"Set `::placeholder font-size` to a size such as 16 or "0.9rem", a length token with one value across modes and platforms, or a choice such as (compact ? 14 : 16)."#,
-            )
+            let remedy = if android {
+                "On Android, set `::placeholder font-size` to a fixed whole number from 1 to 127, such as 16."
+            } else {
+                r#"Set `::placeholder font-size` to a size such as 16 or "0.9rem", a length token with one value across modes and platforms, or a choice such as (compact ? 14 : 16)."#
+            };
+            ("lower-attr-value", remedy)
         };
         let error = LowerError {
             id,
@@ -984,10 +983,12 @@ impl Lowerer<'_> {
                 continue;
             }
             if a.name == HINT_SIZE {
-                if self.cx.android_target && tag != "input" {
+                if self.cx.android_target
+                    && (tag == "textarea" || attrs.iter().any(|a| a.name == "-exact-text-axis"))
+                {
                     self.errors.push(LowerError {
                         id: "lower-attr-tag",
-                        message: "On Android, use `::placeholder font-size` on a single-line text input. Remove it from the textarea to use the field’s size.".into(),
+                        message: "On Android, use `::placeholder font-size` on a single-line text input. Remove it to use the field’s size.".into(),
                         span: a.span,
                     });
                     continue;
