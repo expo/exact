@@ -769,6 +769,8 @@ We tested Notes against the loopback provider with stand-ins for the system shee
 
 ## Sign in on the web
 
+For an app on Convex, [keep the Convex sign-in on the web](typescript.md#keep-the-convex-sign-in-on-the-web) instead.
+
 Use the same `exactAccount()`, `exactSignIn()` and `exactSignOut()` operations on a single page or a routed site. Choose one of these two entries for `auth.web`.
 
 ### Sign in from a static site

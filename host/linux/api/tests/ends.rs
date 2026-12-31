@@ -1,4 +1,4 @@
-//! A virtualized list opens at its end and follows it. A `scroll` only opens there.
+//! Which lists can follow their end or keep a row mounted.
 
 fn check(element: &str) -> Result<(), String> {
     let root = tempfile::tempdir().unwrap();
@@ -9,7 +9,7 @@ fn check(element: &str) -> Result<(), String> {
         "component App:\n  view:\n    {element} width=300 height=200:\n      for i in range(9) key=i:\n        text `Row ${{i}}` width=200\n"
     );
     std::fs::write(&file, source).unwrap();
-    let plan = contract::compile_path(&file).unwrap();
+    let plan = contract::compile_path(&file).map_err(|e| e.to_string())?;
     let checked = exact_linux_api::describe(root.path(), &plan, false);
     checked.map(drop).map_err(|e| e.to_string())
 }
@@ -26,4 +26,14 @@ fn seeded_only_a_virtualized_list_follows_its_end() {
     }
     let refused = check("scroll scrollFollowEnd=true").unwrap_err();
     assert!(refused.contains("list virtualized=true"), "{refused}");
+}
+
+#[test]
+fn only_a_virtualized_list_can_keep_a_row_mounted() {
+    check("list virtualized=true keep-mounted=[4]").unwrap();
+    let refused = check("list keep-mounted=[4]").unwrap_err();
+    assert!(
+        refused.contains("keep-mounted") && refused.contains("virtualized=true"),
+        "{refused}"
+    );
 }

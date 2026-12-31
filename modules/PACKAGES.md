@@ -2859,29 +2859,38 @@ The web camera stops when another route covers the view, it scrolls off
 screen, has no area, inherits `visibility: hidden`, or the page is hidden.
 A shutter press after a refusal retries the camera.
 
-On Android and the web, `settingschange` reports the picture size and
-nominal frame rate each time the preview opens a camera. The web sends
-another report when the video changes size. Android keeps the same
-preview buffer and reports a change of rate when recording starts or
-stops. Resizing the view alone crops or scales the same picture.
-Omit the handler on iOS.
+On Android and the web, set `frameRate` to the preview rate you prefer
+in frames per second. Omit it for the camera default. Android chooses the
+nearest upper limit available at the preview size and prefers the highest
+minimum on a tie. The web asks the browser for an ideal rate. You can
+change the rate while the preview runs. During recording, the recorder
+chooses the rate. The latest preview request takes effect when it stops.
+
+`settingschange` reports the picture size and nominal rate when the camera
+opens and when the rate changes. The web also reports video size changes.
+Resizing the view alone crops or scales the same picture. Omit both
+`frameRate` and `settingschange` on iOS.
 
 ```contract
 use Viewfinder as camera-view, CameraReport, CameraFormat from "@exact/media"
 
 component App:
   state formats: CameraFormat[] = []
+  state rate = 60
   state front = false
   state status = "Waiting for camera"
   action turn:
     front = !front
+  action changeRate:
+    rate = rate == 60 ? 24 : 60
   action describe(info: CameraReport):
     formats = info.capabilities.formats
     status = `${info.settings.width} × ${info.settings.height}, ${info.settings.frameRate ?? 0} fps, maximum ${info.capabilities.frameRate?.max ?? 0} fps`
   view:
     scroll width="100%" height="100%":
-      camera-view facingMode=(front ? "user" : "environment") settingschange=describe width=320 height=240
+      camera-view facingMode=(front ? "user" : "environment") frameRate=rate settingschange=describe width=320 height=240
       text status
+      button "Switch between 24 and 60 fps" press=changeRate
       button "Turn" press=turn
       for mode, i in formats.slice(0, 512).filter(f => f.width == 1280 && f.height == 720) key=i:
         text `1280 × 720 at ${mode.frameRate.min}–${mode.frameRate.max} fps`

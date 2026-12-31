@@ -1,7 +1,7 @@
 //! LLP 1209.001 D3. Use the same frozen installation as the SDK replay matrix.
 //! SDK_MATRIX points to the directory containing package.json and node_modules.
 use crate::admit::decode_line_origins;
-use crate::{build_with_output, BuildMode, BuildRequest, Tools};
+use crate::{build_with_output, BuildError, BuildMode, BuildRequest, Tools};
 use exact_js_admit::Bundle;
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
@@ -289,6 +289,11 @@ fn seeded_census_keeps_later_segments_and_repeated_sites() {
 
 /// Compile `app` with the packages of SDK_MATRIX and write the module to `out`.
 fn convex_product(app: &Path, dts: &str, sources: &[&str], out: &str) {
+    let bytes = convex_build(app, dts, sources).unwrap_or_else(|e| panic!("{out}: {e}"));
+    fs::write(env::var_os(out).unwrap(), bytes).unwrap();
+}
+
+fn convex_build(app: &Path, dts: &str, sources: &[&str]) -> Result<Vec<u8>, BuildError> {
     let deps = env::var_os("SDK_MATRIX").unwrap();
     let req = BuildRequest {
         app_dir: app,
@@ -306,9 +311,7 @@ fn convex_product(app: &Path, dts: &str, sources: &[&str], out: &str) {
     let public = crate::PublicEnv::for_app(settings, []);
     let kept = Some(&Default::default());
     let actor = crate::native::Publication::Actor;
-    let (_, _, bytes) = crate::native::product(&req, &public, actor, None, kept, None)
-        .unwrap_or_else(|e| panic!("{out}: {e}"));
-    fs::write(env::var_os(out).unwrap(), bytes).unwrap();
+    crate::native::product(&req, &public, actor, None, kept, None).map(|(_, _, bytes)| bytes)
 }
 
 #[test]
@@ -420,6 +423,15 @@ export interface __ActorReads {{ account: true; connection: true; messages: true
     let kept = entry("Keep the Convex sign-in on iOS and macOS");
     write("app.ts", &kept);
     convex_product(app.path(), &dts, &sources, "CONVEX_ACCOUNT");
+
+    let page = entry("Sign in to Convex").replace(
+        "convexAuth(api.auth))",
+        "convexAuth(api.auth), keptInStorage(\"messages\"))",
+    );
+    let import = "import { keptInStorage } from \"@exact/convex/storage\"\n";
+    write("app.ts", &(import.to_owned() + &page));
+    let refusal = convex_build(app.path(), &dts, &sources).unwrap_err();
+    assert_eq!(refusal.message, exact_js_admit::CONVEX_KEPT_IN_PAGE);
 
     write(
         "better-auth.ts",

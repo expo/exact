@@ -21,6 +21,9 @@ pub(crate) enum Mail {
     /// The stream that this call opened has values.
     #[cfg(any(test, feature = "services"))]
     Sent(u64, Arc<crate::providers::Line>),
+    /// The value that this call of app.ts has now.
+    #[cfg(all(any(test, feature = "services"), feature = "script-worker"))]
+    Read(u64, Read),
     /// The app's data source asks for its live queries to be read again.
     #[cfg(any(feature = "queries", feature = "linked-queries"))]
     Reread,
@@ -33,6 +36,16 @@ pub(crate) enum Mail {
     Typed(Option<String>),
 }
 
+/// One value of a function that returned an async iterator.
+#[cfg(all(any(test, feature = "services"), feature = "script-worker"))]
+pub(crate) struct Read {
+    /// It counts from one.
+    pub sequence: u64,
+    pub value: Vec<u8>,
+    /// Asks the function for its next value, once the page has this one.
+    pub next: Box<dyn FnOnce() + Send>,
+}
+
 impl Mail {
     fn streamed(&self) -> bool {
         #[cfg(feature = "event-streams")]
@@ -41,6 +54,10 @@ impl Mail {
         }
         #[cfg(any(test, feature = "services"))]
         if let Self::Sent(..) = self {
+            return true;
+        }
+        #[cfg(all(any(test, feature = "services"), feature = "script-worker"))]
+        if let Self::Read(..) = self {
             return true;
         }
         false

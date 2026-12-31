@@ -361,7 +361,14 @@ fn element_command(name: &str, args: &[Value], scope: &[String]) -> Option<Pendi
                 id,
                 Box::new(crate::TextRange::new(
                     [*a, *b].map(selection_offset),
-                    range_mode(tail)?,
+                    match tail {
+                        [_, side] if a == b => match side.as_str()? {
+                            "upstream" => RangeMode::Upstream,
+                            "downstream" => RangeMode::Downstream,
+                            _ => return None,
+                        },
+                        _ => range_mode(tail)?,
+                    },
                 )),
             ))
         }
@@ -604,7 +611,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             "setRangeText" => (apple || cfg!(exact_set_range_text)) && !authored,
             "format" => (apple || cfg!(exact_markdown_field)) && !authored,
             "setSelectionRange" => {
-                !authored && (appkit || (apple && n == 3) || cfg!(exact_field_commands))
+                !authored && (appkit || (apple && matches!(n, 3 | 5)) || cfg!(exact_field_commands))
             }
             "flashScrollIndicators" => apple && n == 1,
             "scrollBy" => Self::HOST_REVEALS,

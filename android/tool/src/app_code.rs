@@ -59,7 +59,7 @@ pub fn check_android(app: &Path, plan: &Plan, has_collection: bool, has_pack: bo
             "Android cannot use {file} with a collection yet; remove {file} or remove the collection declaration."
         ));
     }
-    if app.join("delivery.json").exists() {
+    if contract::delivery_file(app).exists() {
         return Err(format!(
             "Android cannot use {file} with signed updates yet; remove delivery.json or move the sources to app.ts."
         ));

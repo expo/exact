@@ -164,7 +164,7 @@ pub fn check_ios(
         }
     }
     reject_if!(origin => no_collections(file));
-    reject_if!(app.join("delivery.json").exists() => no_delivery(file));
+    reject_if!(contract::delivery_file(app).exists() => no_delivery(file));
     let drawing_only = drawing_only_module(app);
     reject_if!(
         !drawing_only

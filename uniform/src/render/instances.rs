@@ -1,5 +1,7 @@
 //! What the GPU draws of a page, an instance for each item.
-use super::{CHUNK, Chunk, Cover, DRAWN, Drawn, Mark, NO_MASK, PICTURE, STRIDE, Shows, clipping};
+use super::{
+    CHUNK, Chunk, Cover, DRAWN, Drawn, Mark, NO_MASK, PICTURE, PLACES, STRIDE, Shows, clipping,
+};
 use crate::{
     Corners, Group, Item, Page, Quad, Shape,
     atlas::{Atlas, Held, MaskKey, Place},
@@ -33,12 +35,30 @@ fn masked(origin: [i32; 2], group: u32, colour: [u8; 4], place: Place) -> Quad {
     }
 }
 
+/// Consecutive instances whose places are in one uniform buffer.
+#[derive(Default)]
+pub(super) struct Room {
+    pub(super) first: u32,
+    /// The groups that they are in, and those with rounded clips that cut them, in the order of the
+    /// buffer.
+    pub(super) slots: Vec<usize>,
+    pub(super) rounds: Vec<usize>,
+}
+
+impl Room {
+    /// How many vectors the places take.
+    pub(super) fn places(&self) -> usize {
+        2 * self.slots.len() + 4 * self.rounds.len()
+    }
+}
+
 /// A page's instances while they are made.
 pub(super) struct Instances<'a> {
     page: &'a Page,
-    /// Where each group is in `slots`.
+    pub(super) rooms: Vec<Room>,
+    /// Where each group is among the slots of the last room, and whether that has its rounded clips.
     slot: Vec<Option<u32>>,
-    pub(super) slots: Vec<usize>,
+    seen: Vec<bool>,
     pub(super) data: Vec<u8>,
     pub(super) chunks: Vec<Chunk>,
     pub(super) covers: Vec<Cover>,
@@ -55,8 +75,9 @@ impl<'a> Instances<'a> {
     fn new(page: &'a Page) -> Self {
         Self {
             page,
+            rooms: vec![Room::default()],
             slot: vec![None; page.groups.len()],
-            slots: vec![],
+            seen: vec![false; page.groups.len()],
             data: Vec::with_capacity((page.items.len() + page.fades.len()) * STRIDE as usize),
             chunks: vec![],
             covers: vec![],
@@ -101,6 +122,36 @@ impl<'a> Instances<'a> {
 
     fn next(&self) -> u32 {
         self.data.len() as u32 / STRIDE
+    }
+
+    /// Finds a group a place in the last room, or in a new one when that is full.
+    fn place(&mut self, group: usize) -> u32 {
+        let groups = &self.page.groups;
+        loop {
+            let first = self.next();
+            let room = self.rooms.last_mut().expect("a room");
+            let before = room.rounds.len();
+            let around = std::iter::successors(Some(group), |group| Some(groups[*group].within));
+            let seen = &mut self.seen;
+            room.rounds.extend(
+                around
+                    .take_while(|group| *group != 0 && !std::mem::replace(&mut seen[*group], true))
+                    .filter(|group| groups[*group].corners != Corners::default()),
+            );
+            if room.places() + 2 <= PLACES || room.slots.is_empty() {
+                let slot = room.slots.len() as u32;
+                room.slots.push(group);
+                self.slot[group] = Some(slot);
+                return slot;
+            }
+            room.rounds.truncate(before);
+            self.slot.fill(None);
+            self.seen.fill(false);
+            self.rooms.push(Room {
+                first,
+                ..Room::default()
+            });
+        }
     }
 
     fn open(&mut self, fade: usize) {
@@ -155,7 +206,7 @@ impl<'a> Instances<'a> {
                     let Held { place, name } = atlas.hold(MaskKey::Border(covering), masks)?;
                     if let Some(place) = place {
                         let quad = masked(origin, border.group, colour, place);
-                        self.add(quad, place.word(), name, Shows::Atlas);
+                        self.add(quad, place.word(), name, Shows::Atlas(place.texture));
                     }
                 }
             }
@@ -195,14 +246,14 @@ impl<'a> Instances<'a> {
             // Most items are letters. This call of its own is compiled for a box without corners.
             Item::Glyph(it) => {
                 let quad = masked(it.origin, it.group, it.colour, place());
-                return self.add(quad, mask, name, Shows::Atlas);
+                return self.add(quad, mask, name, Shows::Atlas(place().texture));
             }
             Item::Outlined(it) => masked(it.origin, it.group, it.colour, place()),
             Item::Gradient(index) => self.page.gradients[*index as usize].quad(),
             Item::Shadow(index) => self.page.shadows[*index as usize].quad(),
             Item::Border(_) => return,
         };
-        self.add(quad, mask, name, Shows::Atlas);
+        self.add(quad, mask, name, Shows::Atlas(place().texture));
     }
 
     /// `name` is that of the mask, the picture or the fade that the quad shows.
@@ -222,10 +273,7 @@ impl<'a> Instances<'a> {
             *fade
         });
         let group = clipping(groups, quad.group as usize, edges);
-        quad.group = *self.slot[group].get_or_insert_with(|| {
-            self.slots.push(group);
-            self.slots.len() as u32 - 1
-        });
+        quad.group = self.slot[group].unwrap_or_else(|| self.place(group));
         let bytes = quad.bytes(mask);
         self.data.extend_from_slice(&bytes);
         let plain = quad.outer.corners == Corners::default() && quad.hole == Shape::default();
@@ -258,10 +306,8 @@ impl<'a> Instances<'a> {
                 && last.needs == needs
                 && needs != Needs::Edges
                 && last.instances.len() < CHUNK as usize
-                && matches!(
-                    (last.shows, shows),
-                    (Shows::None, Shows::None) | (Shows::Atlas, Shows::Atlas)
-                )
+                && last.shows == shows
+                && matches!(shows, Shows::None | Shows::Atlas(_))
         };
         match self.chunks.last_mut() {
             Some(last) if joins(last) => {
