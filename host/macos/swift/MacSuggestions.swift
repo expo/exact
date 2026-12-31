@@ -28,7 +28,7 @@ final class MacSuggestions: NSTableView, NSTableViewDataSource, NSTableViewDeleg
   private var revision: UInt64?
   private var draft = ""
   private var dismissed: String?
-  private var submitted: SuggestionToken?
+  private var submitted: [FieldSuggestion]?
   private(set) var rows = [FieldSuggestion]()
   private(set) var highlight: Int?
 
@@ -103,9 +103,8 @@ final class MacSuggestions: NSTableView, NSTableViewDataSource, NSTableViewDeleg
       draft = editor.string
       revision = scene.header.revision
       let next = scene.choices(for: field.nodeId, draft: draft, includingDisabled: true)
-      // Keep a pending or declined choice closed until the draft changes or
-      // the selection removes that suggestion. Undo can then offer it again.
-      if let submitted, next.contains(where: { $0.token == submitted }) { return }
+      // Keep a pending or declined choice closed until the draft or the choices change.
+      if submitted == next { return }
       submitted = nil
       if next != rows || old == nil && highlight != nil {
         rows = next
@@ -214,7 +213,7 @@ final class MacSuggestions: NSTableView, NSTableViewDataSource, NSTableViewDeleg
       scene.choices(for: field.nodeId, draft: draft).contains(rows[index])
     else { return false }
     if let token = rows[index].token {
-      submitted = token
+      submitted = rows
       hideList()
       return addMacSearchToken(field, token.owner, token.generation, token.key)
     }

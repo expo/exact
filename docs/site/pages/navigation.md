@@ -358,7 +358,7 @@ On iOS and macOS, a search field can have both scopes and removable tokens. Put 
 
 A single `select` supplies the scopes. A [`select multiple`](controls.md#choose-several-values-on-the-web) puts a token in the field for each selected option. Use either select or both, in either order. Changing scope keeps the query, the insertion point and the tokens. Removing a token sends the remaining values to the multiple select's `change` action and leaves the scope alone.
 
-To offer a filter as a suggestion, give the search input a `list` and put an option in that `datalist` with the same nonempty `value` as the filter. The suggestion appears for any query until the filter is selected. Tap it or highlight it and press Return to add the token without changing the query or scope. Removing the token offers it again. Other suggestion values replace the query.
+To offer a filter as a suggestion, give the search input a `list` and put an option in that `datalist` with the same nonempty `value` as the filter. The suggestion appears for any query until the filter is selected. Tap it or highlight it and press Return to add the token without changing the query or scope. Removing the token offers it again. A hidden select offers no filters. Other suggestion values replace the query.
 
 For a single on/off filter, use a `button` with `aria-pressed` in place of the selects. The button shows its image if it has one.
 

@@ -4,7 +4,7 @@ struct SuggestionToken: Equatable {
   let owner: UInt32
   let generation: UInt32
   let key: [UInt8]
-  let selected: Bool
+  let offered: Bool
   let disabled: Bool
 }
 
@@ -53,7 +53,7 @@ extension Snapshot {
       let token = tokens.isEmpty ? nil : tokens[Array(value.utf8)]
       let disabled =
         row.flags & (SceneFlag.disabled | SceneFlag.authoredInert) != 0 || token?.disabled == true
-      guard !value.isEmpty, token?.selected != true, includingDisabled || !disabled else {
+      guard !value.isEmpty, token?.offered != false, includingDisabled || !disabled else {
         return nil
       }
       let label = text(id)

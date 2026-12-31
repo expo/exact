@@ -72,11 +72,11 @@ func isTokenSelect(_ scene: Snapshot, _ id: UInt32) -> Bool {
 
 @MainActor func addSearchToken(
   _ field: UITextField, _ id: UInt32, _ generation: UInt32, _ key: [UInt8]
-) {
+) -> Bool {
   guard let tokens = objc_getAssociatedObject(field, SearchTokens.key) as? SearchTokens,
     tokens.binding == (id, generation)
-  else { return }
-  tokens.insert(key)
+  else { return false }
+  return tokens.insert(key)
 }
 
 @MainActor private final class SearchTokens: NSObject {
@@ -146,13 +146,13 @@ func isTokenSelect(_ scene: Snapshot, _ id: UInt32) -> Bool {
     }
   }
 
-  func insert(_ key: [UInt8]) {
+  func insert(_ key: [UInt8]) -> Bool {
     guard pending == 0, let scene, let host,
       scene.acceptsTarget(binding.0, generation: binding.1)
-    else { return }
+    else { return false }
     let options = scene.searchFilters(binding.0)
-    guard options.contains(where: { $0.key == key && !$0.selected }) else { return }
-    propose(options.filter { $0.selected || $0.key == key }, host)
+    guard options.contains(where: { $0.key == key && !$0.selected }) else { return false }
+    return propose(options.filter { $0.selected || $0.key == key }, host)
   }
 
   @objc private func changed() {
@@ -174,7 +174,8 @@ func isTokenSelect(_ scene: Snapshot, _ id: UInt32) -> Bool {
     propose(next, host)
   }
 
-  private func propose(_ next: [SearchFilter], _ host: SessionView) {
+  @discardableResult
+  private func propose(_ next: [SearchFilter], _ host: SessionView) -> Bool {
     pending += 1
     let finish = { [weak self] (_: Bool) in
       guard let self else { return }
@@ -182,8 +183,8 @@ func isTokenSelect(_ scene: Snapshot, _ id: UInt32) -> Bool {
       self.apply()
     }
     let wire = next.map { $0.value + "\0" }.joined()
-    if !host.deliverSelectValue(binding.0, wire, completion: finish) {
-      finish(false)
-    }
+    let sent = host.deliverSelectValue(binding.0, wire, completion: finish)
+    if !sent { finish(false) }
+    return sent
   }
 }

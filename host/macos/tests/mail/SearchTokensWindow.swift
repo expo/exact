@@ -89,7 +89,8 @@ extension ExactMacAppDelegate {
       check(buttons(field).isEmpty, "hidden tokens \(field.nodeId)")
     }
     check(
-      scene.choices(for: inline.nodeId, draft: "").map(\.value) == ["text"],
+      scene.choices(for: inline.nodeId, draft: "", includingDisabled: true).map(\.value)
+        == ["text"],
       "hidden select offered filters")
     press("toggle")
     for field in [inline, toolbar] {
@@ -223,11 +224,21 @@ extension ExactMacAppDelegate {
     check(inline.host === host && host.fieldFocus == nil, "pending blur")
     until("read only") { macEditsSettled(host) }
     press("reset")
+    suggestions.refresh()
+    check(suggestions.rows.isEmpty, "declined suggestion reopened after reset")
+    _ = buttons(inline).last!.accessibilityPerformPress()
+    until("removed") { buttons(inline).count == 2 && macEditsSettled(host) }
+    suggestions.refresh()
+    check(suggestions.rows.contains { $0.value == "tag" }, "removed filter not offered")
+    undo.undo()
+    until("restored") { buttons(inline).count == 3 && macEditsSettled(host) }
+    undo.removeAllActions()
+    let before = log()
     editor.setSelectedRange(NSRange(location: 0, length: 0))
     editor.doCommand(by: delete)
     editor.doCommand(by: delete)
-    until("rapid") { !log().isEmpty && macEditsSettled(host) }
-    check(log() == "deck-1,deck-2;deck-1;", "rapid \(log())")
+    until("rapid") { log() != before && macEditsSettled(host) }
+    check(log() == before + "deck-1,deck-2;deck-1;", "rapid \(log())")
     undo.undo()
     until("undo both") { macEditsSettled(host) }
     check(buttons(inline).count == 3 && editor.string == "海辺仮名", "undo both \(log())")

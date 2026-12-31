@@ -21,6 +21,7 @@ enum SceneState { static let checked: UInt32 = 1 }
 final class Snapshot {
   var filters = false
   var pdf = false
+  var mine = true
   var enabled = true
   func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool { enabled }
   func displayNone(_ id: UInt32) -> Bool { false }
@@ -28,14 +29,15 @@ final class Snapshot {
     switch table {
     case .fieldhints: return ExactSceneFieldHints(search: 1) as? T
     case .formcontrol: return id == 5 ? ExactSceneFormControl(flags: 288) as? T : nil
-    case .authored: return ExactSceneAuthored(state: id == 6 || (id == 7 && pdf) ? 1 : 0) as? T
+    case .authored:
+      return ExactSceneAuthored(state: (id == 6 && mine) || (id == 7 && pdf) ? 1 : 0) as? T
     }
   }
   var generation: UInt32 = 1
   var fieldGeneration: UInt32 = 1
   func parent(_ id: UInt32) -> Int64 { id == 1 ? 0 : -1 }
   func children(_ id: UInt32) -> [UInt32] {
-    if filters { return id == 0 ? [1, 2, 5] : id == 5 ? [6, 7, 11] : [8, 9, 10] }
+    if filters { return id == 0 ? [1, 2, 5] : id == 5 ? [6, 7, 11] : [8, 9, 10, 12] }
     return id == 0 ? [1, 2] : [3, 4]
   }
   func subtree(_ roots: [UInt32]) -> [UInt32] { roots }
@@ -45,7 +47,7 @@ final class Snapshot {
   func option(_ id: UInt32) -> (value: String, name: String?) {
     if id == 9 { return ("report", nil) }
     if id == 10 || id == 11 { return ("", nil) }
-    return (id == 6 ? "mine" : id >= 7 ? "pdf" : "東京", nil)
+    return (id == 6 || id == 12 ? "mine" : id >= 7 ? "pdf" : "東京", nil)
   }
   func text(_ id: UInt32) -> String { id >= 7 ? "PDF" : "東京都" }
 }
@@ -59,10 +61,11 @@ final class SessionView: UIView {
   var changes = 0
   func editorChanged(_ field: UITextField) { changes += 1 }
   var proposals = [String]()
+  var declines = false
   func deliverSelectValue(_ id: UInt32, _ wire: String, completion: (Bool) -> Void) -> Bool {
     precondition(id == 5)
     proposals.append(wire)
-    snapshot!.pdf = wire.contains("pdf")
+    if !declines { snapshot!.pdf = wire.contains("pdf") }
     completion(true)
     return true
   }
@@ -179,6 +182,23 @@ struct Check {
     table.tableView(table, didSelectRowAt: path)
     precondition(host.proposals == ["mine\0pdf\0", "mine\0", "mine\0pdf\0"])
     precondition(field.text == "budget" && field.tokens.count == 2 && host.edits.count == 3)
+    scene.pdf = false
+    host.declines = true
+    refreshSuggestions(host)
+    table.tableView(table, didSelectRowAt: path)
+    refreshSuggestions(host)
+    precondition(table.window == nil, "declined suggestion reopened")
+    scene.mine = false
+    refreshSuggestions(host)
+    precondition(
+      table.window != nil && table.numberOfRows(inSection: 0) == 2, "removed filter not offered")
+    scene.mine = true
+    refreshSuggestions(host)
+    table.tableView(table, didSelectRowAt: path)
+    field.text = "budgets"
+    refreshSuggestions(host)
+    precondition(table.window != nil, "new query kept suggestions closed")
+    scene.pdf = true
     field.text = ""
     refreshSuggestions(host)
     precondition(table.numberOfRows(inSection: 0) == 1)
