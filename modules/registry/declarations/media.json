@@ -412,7 +412,7 @@
       ],
       "linkUnit": "exact_pkg_media_camera",
       "targetRefusals": {
-        "macos": "Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web. Use Viewfinder on iOS, Android or the web. Set `frameRate` on the preview only on Android or the web."
+        "macos": "Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web. Use Viewfinder on iOS, Android or the web. Set `frameRate` on the preview on those hosts."
       },
       "usageDescriptions": [
         "NSCameraUsageDescription"
@@ -435,7 +435,7 @@
       "linkUnit": "exact_pkg_media_still",
       "targetRefusals": {
         "ios": "Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web.",
-        "macos": "Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web. Use Viewfinder on iOS, Android or the web. Set `frameRate` on the preview only on Android or the web.",
+        "macos": "Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web. Use Viewfinder on iOS, Android or the web. Set `frameRate` on the preview on those hosts.",
         "web": "Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web."
       }
     },
@@ -539,7 +539,7 @@
           }
         },
         {
-          "doc": "The camera opened, the web video changed size or the preview rate changed.",
+          "doc": "The camera opened or the preview size or rate changed.",
           "name": "settingschange",
           "payload": {
             "kind": "named",
@@ -573,7 +573,7 @@
           }
         },
         {
-          "doc": "Preferred preview frames per second on Android and the web.",
+          "doc": "Preferred preview frames per second.",
           "name": "frameRate",
           "optional": true,
           "type": {

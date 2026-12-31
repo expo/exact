@@ -399,9 +399,7 @@ than the beta still needs that reason answered.
 - **What an event was meant for and what sent it** (LLP 1190 C10,
   LLP 1172.011). The owner waiver of 2026-12-23 covers `target`,
   `defaultPrevented` and the lock keys of a `KeyboardEvent` and a
-  `MouseEvent`, and `MouseEvent.pointerType`, on the web, macOS, iOS, Android and Linux.
-  On Windows the owner waiver also covers `MouseEvent.target` and
-  `MouseEvent.defaultPrevented` as a press reaches enclosing buttons.
+  `MouseEvent`, and `MouseEvent.pointerType`, on the web, macOS, iOS, Android, Linux and Windows.
   On the web and macOS it also covers `target`, `isPrimary`, the contact size, the
   movement and the lock keys of a `PointerEvent`, and a `PointerEvent` after
   the boolean on `hover`. The same waiver covers `PointerEvent.samples` on iOS
@@ -413,7 +411,8 @@ than the beta still needs that reason answered.
   the four touch handlers and context menus, including the target, contact
   size, movement and lock keys. This includes Scroll Lock on a pointer on
   Android and the web.
-  On Windows the owner released `PointerEvent` and `HoverEvent` after the boolean on `hover`.
+  On Windows the owner released `PointerEvent` and `HoverEvent` after the boolean on `hover`,
+  and the target, contact size, movement and lock keys of a `PointerEvent`.
 
 - **Recording one process on macOS** (LLP 1172.008.003). The owner waiver
   of 2026-12-23 releases a private process tap and aggregate device for the
@@ -441,7 +440,7 @@ than the beta still needs that reason answered.
   `object-fit` and `zoom` on the web. The owner also released recording from
   the live preview on both phones and the web, including an attached frame
   analyzer during Android recording. The owner released live preview settings,
-  preview frame rate selection and recording capabilities on Android and the web.
+  preview frame rate selection and camera capabilities on iOS, Android and the web.
 
 - **Mouse buttons in other apps on macOS and Windows** (LLP 1172.008.003 D1).
   The owner waiver of 2026-12-23 for requested improvements releases the

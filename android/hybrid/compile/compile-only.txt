@@ -1,4 +1,5 @@
 AccessSetsStubKt.class
+AnimationStartStubKt.class
 AppCodeStubKt.class
 AppDownloadStubKt.class
 AppHttpStubKt.class

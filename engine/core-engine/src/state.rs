@@ -612,6 +612,8 @@ pub(super) struct Measured {
     /// The dialogs, popovers and menus that the host shows, from the back.
     #[cfg(any(exact_point_reads, not(exact_core_product)))]
     pub(super) layers: Vec<ShownLayer>,
+    #[cfg(feature = "painted-motion")]
+    pub(super) target_poses: Option<Box<BTreeMap<(u32, u32), [f64; 6]>>>,
     /// The last element that heard a press, and what was under it, for an app that reads the target.
     #[cfg(feature = "contact-input")]
     pub(super) pressed: Option<(u32, Option<SlotId>)>,
