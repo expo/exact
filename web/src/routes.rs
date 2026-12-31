@@ -1192,9 +1192,11 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     // A pending request has no state for the next Back. Look up its new destination only
     // if it is still on screen at the end of the task.
     let source = select_template(&source, "native-pop", native);
-    // Only the browser traversal restores focus when no module, slide or scroller can delay it.
-    let deferred = options.data_module || options.has_continuation || plan.facts.tx_split;
-    let inline = !deferred && !plan.facts.route_options.slide && !crate::route_scroll::places(plan);
+    // Keep the same restore function in a data module and its whole-page equivalent.
+    let direct = !plan.facts.tx_split && !crate::route_scroll::places(plan);
+    let deferred =
+        options.data_module || options.has_continuation || plan.facts.route_options.slide;
+    let inline = direct && !deferred && !crate::regions::data_eligible(plan);
     let source = select_template(&source, "inline-focus", inline);
     // Boot opens an empty stack. Later live writes on a single stack preserve its root.
     let source = select_template(&source, "empty-stack", expanded || native);
@@ -1210,9 +1212,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     // When every frame belongs to one loop, its index is known before publication.
     let owner = rows.first().copied().filter(|_| rows.len() == 1);
     // With no scroll record or deferred capture, only the focused node needs its frame.
-    let inline =
-        framed && owner.is_some() && !plan.facts.tx_split && !crate::route_scroll::places(plan);
-    let source = select_template(&source, "inline-owner", inline);
+    let source = select_template(&source, "inline-owner", direct && framed && owner.is_some());
     let source = select_template(&source, "one-frame", owner.is_some());
     let frame_of = format!("node.closest('[{frame}]')?/*visit-loop*/:null");
     let source = source.replace("/*frame-of*/", &frame_of);
