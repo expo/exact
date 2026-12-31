@@ -14,6 +14,19 @@ pub struct Contrast {
     pub highlight_text: u32,
 }
 
+/// A contrast theme replaces all normal colours, including the accent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Desktop {
+    Accent(Option<u32>),
+    Contrast(Contrast),
+}
+
+impl Default for Desktop {
+    fn default() -> Self {
+        Self::Accent(None)
+    }
+}
+
 impl Contrast {
     /// Text keeps the role of a link. Any other text has the one text colour.
     fn text_role(self, role: exact_scene::ColourRole) -> Option<u32> {
@@ -41,9 +54,8 @@ pub struct Palette {
     pub(crate) window: bool,
     pub(crate) accent: Option<[u32; 2]>,
     pub(crate) caret: Option<[u32; 2]>,
-    pub(crate) system_accent: Option<u32>,
-    /// The design gives no `AccentColor`, so it is `system_accent` outside every `accent-color`.
-    pub(crate) follows_system: bool,
+    /// The design's accent, or the desktop's when the design has none.
+    pub(crate) default_accent: Option<[u32; 2]>,
     #[cfg(feature = "contrast")]
     pub(crate) contrast: Option<Contrast>,
     #[cfg(feature = "clear-ground")]
@@ -98,10 +110,7 @@ impl Palette {
             if last.get().0 != node {
                 let palette = self.at(scene, companion, Some(node));
                 #[cfg(feature = "contrast")]
-                let palette = match quiet(scene, node) {
-                    true => palette.quiet(),
-                    false => palette,
-                };
+                let palette = palette.around(scene, node);
                 last.set((node, palette));
             }
             last.get().1
@@ -119,7 +128,7 @@ impl Palette {
         }
         self.accent = match scope.accent {
             ScopeColor::Inherit => self.accent,
-            ScopeColor::Auto | ScopeColor::Role(_) => self.system_accent.map(|color| [color; 2]),
+            ScopeColor::Auto | ScopeColor::Role(_) => None,
             ScopeColor::Pair(pair) => Some(pair),
         };
         self.caret = match scope.caret {
@@ -145,6 +154,37 @@ impl Palette {
         if let Some(c) = &mut self.contrast {
             (c.text, c.link) = (c.disabled, c.disabled);
         }
+        self
+    }
+
+    /// High contrast has colours of its own for a link, for a button with a ground and for what is disabled.
+    /// These are for `node`, which may be in one.
+    #[cfg(feature = "contrast")]
+    fn around(mut self, scene: &Snapshot, node: u32) -> Self {
+        use exact_scene::Role;
+        let Some(mut c) = self.contrast else {
+            return self;
+        };
+        let mut found = false;
+        for node in std::iter::successors(Some(node), |&node| scene.parent(node)) {
+            let disabled = |item: &exact_scene::Item| {
+                let pressable = Kind::of(item.node.kind) == Some(Kind::Pressable);
+                pressable && item.node.flags & exact_scene::flag::DISABLED != 0
+            };
+            if scene.item(node).is_some_and(disabled) {
+                self.contrast = Some(c);
+                return self.quiet();
+            }
+            match scene.role(node) {
+                Some(Role::Link) if !found => c.text = c.link,
+                Some(Role::Button) if !found && grounded(scene, node) => {
+                    (c.window, c.text) = (c.button, c.button_text);
+                }
+                _ => continue,
+            }
+            found = true;
+        }
+        self.contrast = Some(c);
         self
     }
 
@@ -175,7 +215,19 @@ impl Palette {
     /// The colour of a control's part. `pair` holds the light and the dark one.
     pub fn tone(self, tone: Tone, pair: [u32; 2]) -> u32 {
         self.contrast().map_or_else(
-            || self.pick(pair),
+            || {
+                use exact_scene::ColourRole::{AccentColor, AccentColorText};
+                let role = match tone {
+                    Tone::Accent => AccentColor,
+                    Tone::Mark => AccentColorText,
+                    _ => return self.pick(pair),
+                };
+                self.accent_for(role)
+                    .and_then(|accent| {
+                        TerminalCompanion::neutral_role(role, self.dark, Some(accent))
+                    })
+                    .unwrap_or_else(|| self.pick(pair))
+            },
             |c| match tone {
                 Tone::Ground => c.window,
                 Tone::Edge => c.text,
@@ -257,13 +309,14 @@ impl Palette {
         TerminalCompanion::neutral_role(role, self.dark, self.accent_for(role))
     }
 
-    /// The accent that `role` follows here: the nearest `accent-color`. `AccentColor` and the ink
-    /// on it follow the desktop's without one.
+    /// The nearest `accent-color` wins. Links, the accent and its ink fall back to the
+    /// design's accent, then the desktop's.
     fn accent_for(self, role: exact_scene::ColourRole) -> Option<u32> {
-        use exact_scene::ColourRole::{AccentColor, AccentColorText};
-        let system = self.follows_system && matches!(role, AccentColor | AccentColorText);
-        let near = self.accent.map(|pair| self.pick(pair));
-        near.or_else(|| self.system_accent.filter(|_| system))
+        use exact_scene::ColourRole::{AccentColor, AccentColorText, Link, LinkText};
+        let default = matches!(role, AccentColor | AccentColorText | Link | LinkText);
+        self.accent
+            .or(self.default_accent.filter(|_| default))
+            .map(|pair| self.pick(pair))
     }
 
     pub fn text_ink(self, scene: &Snapshot, id: u32) -> Option<u32> {
@@ -313,7 +366,6 @@ impl Palette {
         self,
         colour: exact_core_plan::SurfaceColour<'_>,
     ) -> Option<[u8; 4]> {
-        // Host::palette has no system accent, so `auto` clears an inherited accent.
         let local = self
             .accent
             .filter(|_| colour.value.eq_ignore_ascii_case("AccentColor"));
@@ -374,16 +426,13 @@ impl Palette {
     }
 }
 
-/// Whether a node is in a control that is disabled.
+/// Whether a node shows a background.
 #[cfg(feature = "contrast")]
-fn quiet(scene: &Snapshot, node: u32) -> bool {
-    std::iter::successors(Some(node), |&node| scene.parent(node)).any(|node| {
-        let node = scene.item(node).map(|item| &item.node);
-        node.is_some_and(|node| {
-            let disabled = node.flags & exact_scene::flag::DISABLED != 0;
-            disabled && Kind::of(node.kind) == Some(Kind::Pressable)
-        })
-    })
+fn grounded(scene: &Snapshot, node: u32) -> bool {
+    let paint = scene.row::<Paint>(node);
+    let roles = scene.row::<exact_scene::ColourRoles>(node);
+    paint.is_some_and(|(it, _)| (it.background_light | it.background_dark) & 255 != 0)
+        || roles.is_some_and(|(it, _)| it.background != exact_scene::ColourRole::None)
 }
 
 /// A contrast theme replaces visible colours and leaves transparent areas clear.

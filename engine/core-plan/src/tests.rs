@@ -818,7 +818,8 @@ component App:
         if mobile {
             assert!(expected.insert("prop.screenbrightness".into()));
         }
-        if apple || host == AdmissionHost::AndroidCanvas {
+        let apple_canvas = apple || host == AdmissionHost::AndroidCanvas;
+        if apple_canvas {
             assert!(expected.insert("prop.textAxis".into()));
             assert!(expected.insert("prop.atomFaces".into()));
             assert!(expected.insert("table.sounds".into()));
@@ -828,8 +829,8 @@ component App:
         assert_eq!(lookup("style.text_underline_offset").is_some(), offset);
         assert!(offset || expected.remove("style.text_underline_offset"));
         let start = "style.animation_start_time";
-        assert_eq!(lookup(start).is_some(), mobile);
-        assert!(mobile || expected.remove(start));
+        assert_eq!(lookup(start).is_some(), apple_canvas);
+        assert!(apple_canvas || expected.remove(start));
         for key in [
             "style.max_text_size",
             "style.content_transition",

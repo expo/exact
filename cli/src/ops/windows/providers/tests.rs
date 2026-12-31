@@ -940,7 +940,7 @@ fn reader_rebuilds_for_workspace_edits() {
         inputs.rebuild(false, |_| builds += 1);
         let after = super::super::compile(&app, true).unwrap();
         let (_, plan) = before.modules.unwrap();
-        let changed = super::verify_providers(&app, &plan, &before.app).is_err();
+        let changed = super::verify_providers(&app, &plan, &before.app, before.testing).is_err();
         assert_eq!(
             (builds, before.app.providers != after.app.providers, changed),
             (1, true, true),
@@ -1138,6 +1138,171 @@ fn seeded_only_a_program_that_runs_typescript_needs_clang() {
 }
 
 #[test]
+fn app_rs_combines_with_rust_queries_surfaces_and_modules_on_windows() {
+    let sdk = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("logic/src")).unwrap();
+    std::fs::create_dir_all(root.join("data/src")).unwrap();
+    std::fs::write(
+        root.join("data/Cargo.toml"),
+        format!(
+            "[package]\nname = \"combo-data\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nexact-data-seam = {{ path = {:?} }}\n",
+            sdk.join("data/seam")
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("data/src/lib.rs"),
+        "#[derive(Default)]\npub struct Reader;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("logic/Cargo.toml"),
+        format!(
+            "[package]\nname = \"combo-logic\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\ncrate-type = [\"cdylib\"]\n\n[dependencies]\ncombo-data = {{ path = \"../data\" }}\nexact-logic-abi = {{ path = {:?} }}\n",
+            sdk.join("logic/abi")
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("logic/src/lib.rs"),
+        "exact_logic_abi::export!(combo_data::Reader, combo_data::Reader::default());\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"dev.exact.win.combo","name":"WinCombo"},"rust":{"module":{"package":"combo-logic"}},"surfaces":{"meter":"meter::Meter"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("app.contract"),
+        r#"component App:
+  resource a = fromRs() as shape string
+  resource b = fromModule() as shape string
+  view:
+    column:
+      text a
+      text b
+      canvas surface=meter width=100 height=40
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("app.rs"),
+        r#"use exact_app::Error;
+#[derive(Default)]
+struct App;
+exact_app::export!(App: fromRs);
+impl App {
+    async fn from_rs(&self) -> Result<String, Error> { Ok("rs".into()) }
+}
+"#,
+    )
+    .unwrap();
+    let package = super::super::compile(root, false).unwrap();
+    assert!(package.app.app_code.is_some());
+    assert!(!package.app.script);
+    let (stage, _plan) = package.modules.as_ref().unwrap();
+    let (_, query_names) = stage.queries.as_ref().unwrap();
+    assert_eq!(query_names, &vec!["fromModule".to_owned()]);
+    let (generated, manifest) = super::program_for(
+        (stage, false, false, Some((false, false))),
+        sdk,
+        package.runner,
+        package.app.providers.as_deref().unwrap(),
+        &[],
+        Some(([0; 32], false)),
+    )
+    .unwrap();
+    assert!(manifest.contains("\"queries\""), "{manifest}");
+    assert!(manifest.contains("\"app-code\""), "{manifest}");
+    assert!(manifest.contains("\"surfaces\""), "{manifest}");
+    let main = String::from_utf8_lossy(&generated.files["src/main.rs"]);
+    assert!(main.contains("[\"fromModule\"]"), "{main}");
+    assert!(!main.contains("\"fromRs\""), "{main}");
+}
+
+#[test]
+fn multi_language_compiled_apps_combine_on_windows_and_refuse_laser() {
+    let sdk = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap();
+    for (file, code) in [
+        ("app.cpp", "EXACT_EXPORT(App, fromLang);\n"),
+        ("app.zig", "pub const exact_sources = .{\"fromLang\"};\n"),
+        ("app.blood", "pub const EXACT_SOURCES: str = \"fromLang\"\n"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("logic/src")).unwrap();
+        std::fs::create_dir_all(root.join("data/src")).unwrap();
+        std::fs::write(
+            root.join("data/Cargo.toml"),
+            format!(
+                "[package]\nname = \"combo-data\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nexact-data-seam = {{ path = {:?} }}\n",
+                sdk.join("data/seam")
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("data/src/lib.rs"),
+            "#[derive(Default)]\npub struct Reader;\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("logic/Cargo.toml"),
+            format!(
+                "[package]\nname = \"combo-logic\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\ncrate-type = [\"cdylib\"]\n\n[dependencies]\ncombo-data = {{ path = \"../data\" }}\nexact-logic-abi = {{ path = {:?} }}\n",
+                sdk.join("logic/abi")
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("logic/src/lib.rs"),
+            "exact_logic_abi::export!(combo_data::Reader, combo_data::Reader::default());\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("app.json"),
+            r#"{"app":{"id":"dev.exact.win.mix","name":"WinMix"},"rust":{"module":{"package":"combo-logic"}},"surfaces":{"meter":"meter::Meter"}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("app.contract"),
+            "component App:\n  resource a = fromLang() as shape string\n  resource b = fromModule() as shape string\n  view:\n    column:\n      text a\n      text b\n      canvas surface=meter width=100 height=40\n",
+        )
+        .unwrap();
+        std::fs::write(root.join(file), code).unwrap();
+        let package = super::super::compile(root, false).unwrap_or_else(|e| panic!("{file}: {e}"));
+        assert!(package.app.app_code.is_some(), "{file}");
+        let (stage, _) = package.modules.as_ref().unwrap();
+        let (_, query_names) = stage.queries.as_ref().unwrap();
+        assert_eq!(query_names, &vec!["fromModule".to_owned()], "{file}");
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"dev.exact.win.lsr","name":"WinLsr"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("app.contract"),
+        "component App:\n  resource a = fromLang() as shape string\n  view:\n    text a\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("app.lsr"), "const EXACT_SOURCES = \"fromLang\"\n").unwrap();
+    let err = super::super::compile(root, false)
+        .err()
+        .expect("app.lsr must be refused on Windows");
+    assert!(err.contains("Laser S") && err.contains("Windows"), "{err}");
+}
+
+#[test]
 fn a_packaged_picture_requires_a_decoder_in_the_built_library() {
     let root = tempfile::tempdir().unwrap();
     let name = "assets/photo.jxl";
@@ -1276,4 +1441,70 @@ component App:
     assert_eq!(package.runner, super::api::Runner::Standard);
     assert!(package.modules.is_none());
     assert!(package.app.providers.is_none());
+}
+
+#[test]
+fn display_fits_only_a_call_the_app_uses() {
+    let app = reader();
+    let package = super::super::compile_for(&app.path().join("app"), false, true).unwrap();
+    assert!(package.display_calls.is_empty());
+}
+
+#[test]
+fn only_the_installed_app_can_read_the_desktop() {
+    let app = reader();
+    let root = &app.path().join("app");
+    for (name, text) in exact_module_schema::local::install::files("screen-capture").unwrap() {
+        let file = root.join("modules/screen-capture").join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    }
+    fs::write(
+        root.join("app.contract"),
+        r#"use Snapshot, captureScreens as snap from "local/screen-capture"
+
+component App:
+  resource count = articles(1) as shape number
+  mutation taken as shape Snapshot
+  action take:
+    send taken = snap()
+  view:
+    button count.toString() press=take
+"#,
+    )
+    .unwrap();
+    fs::write(root.join("app.json"),r#"{"app":{"id":"dev.exact.shot","name":"Shot"},"rust":{"module":{"package":"reader-logic"}},"packages":["local/screen-capture"],"grants":["device.screen-capture"]}"#).unwrap();
+    for testing in [false, true] {
+        let package = super::super::compile_for(root, false, testing).unwrap();
+        let (stage, plan) = package.modules.unwrap();
+        assert!(stage.queries.is_some());
+        super::verify_providers(root, &plan, &package.app, package.testing).unwrap();
+        let source = String::from_utf8_lossy(&stage.files["src/provider0/implementation.rs"]);
+        assert_eq!(source.contains("BitBlt"), !testing);
+        assert_eq!(source.contains("display.png"), testing);
+        let calls = package.display_calls;
+        if testing {
+            assert!(
+                calls.contains("snap") && calls.contains("captureScreens"),
+                "{calls:?}"
+            );
+        } else {
+            assert!(calls.is_empty());
+        }
+    }
+
+    let contract = root.join("modules/screen-capture/module.contract");
+    let original = fs::read_to_string(&contract).unwrap();
+    fs::write(
+        &contract,
+        original.replace("  async releaseScreens() -> bool", ""),
+    )
+    .unwrap();
+    let refusal = super::super::compile_for(root, false, true)
+        .err()
+        .expect("trimmed interface");
+    assert!(
+        refusal.contains("screen-capture/module.contract"),
+        "{refusal}"
+    );
 }

@@ -217,9 +217,14 @@ RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
             125,
         ),
         (
-            &["apple-tool-literal-hatch", "apple-tool-publish-simulator"],
+            &["static-web-lib", "apple-tool-publish-simulator"],
             r#"cargo rustc --help --target-dir "$EXACT_HOURLY_PRODUCTS/simulator-fixture-core-release/rust-core""#,
             125,
+        ),
+        (
+            &["apple-tool-uniform"],
+            r#"cargo rustc --help --target-dir "$EXACT_HOURLY_PRODUCTS/simulator-uniform-tier2-release/rust-core-tier2""#,
+            0,
         ),
         (
             &["apple-tool-app-worker", "apple-tool-paste-ignored"],
@@ -441,6 +446,26 @@ RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
         (
             &["session-verify-ignored"],
             "cargo build --help --target-dir target/app-code-check/caltrain/other",
+            125,
+        ),
+        (
+            &["static-web-lib", "cli-dev-ios"],
+            r#"cargo build --help --target-dir "$fixture/.exact/app-code-check/cargo""#,
+            0,
+        ),
+        (
+            &["cli-dev-ios"],
+            r#"cargo build --help --target-dir "$fixture/.exact/dev-ios/run-1/app-code/17.0/cargo""#,
+            0,
+        ),
+        (
+            &["static-web-lib", "cli-dev-ios"],
+            r#"cargo build --help --target-dir "$fixture/.exact/app-code-check/other""#,
+            125,
+        ),
+        (
+            &["static-web-lib", "cli-dev-ios"],
+            r#"cargo build --help --target-dir "$PWD/apps/caltrain/.exact/app-code-check/cargo""#,
             125,
         ),
         (
@@ -876,6 +901,23 @@ fn device_wrapper_refusals_name_their_cause() {
             "--config 'build.fingerprint=\"content\"'".into(),
             None,
         ),
+        // A module's Rust provider keeps its record's paths as they are.
+        (
+            "record paths",
+            &admitted,
+            555,
+            valid,
+            "--config 'build.dep-info-basedir=\"/dev/null\"'".into(),
+            None,
+        ),
+        (
+            "record paths elsewhere",
+            &admitted,
+            555,
+            valid,
+            "--config 'build.dep-info-basedir=\"/tmp\"'".into(),
+            Some(other),
+        ),
         (
             "another build setting",
             &admitted,
@@ -892,6 +934,7 @@ fn device_wrapper_refusals_name_their_cause() {
         "quoted key",
         "escaped key",
         "second line",
+        "record paths elsewhere",
         "another build setting",
     ];
     let mut failures = Vec::new();

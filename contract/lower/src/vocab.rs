@@ -38,6 +38,9 @@ pub fn in_state_block(name: &str) -> bool {
 /// Host support shared by the text and JSON vocabulary entries.
 pub fn host_note(name: &str) -> Option<&'static str> {
     match name {
+        "margin-inline" => Some(
+            r#"Write `margin-inline="-exact-card"` directly on a section header or footer in an `inset-grouped` or `grouped` list to measure padding from the card edges. Horizontal padding then defaults to zero."#,
+        ),
         "-exact-defer-system-gestures" => Some(
             "iOS only. The active controller asks the system to defer gestures on these edges. Use `none` to cancel an ancestor's request.",
         ),
@@ -67,6 +70,12 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         ),
         "intersect" | "intersect-margin" => Some(
             "The web, macOS, Linux and standalone iOS apps deliver `intersect`. Use it on any element. For paging, use a keyed marker as in `contract vocab responsive-columns`. It reports once on mount, then on every entry and exit at threshold 0, relative to the nearest scroller or the viewport. An element that only touches the edge counts as visible, with ratio 0; a margin such as \"0px -1px\" excludes it. The optional final IntersectionObserverEntry has isIntersecting (bool) and intersectionRatio (number). `intersect-margin` sets rootMargin with one to four literal px or % lengths and defaults to 0px. For paging without per-row visibility, put `reachend=` on a `list virtualized=true` with one direct keyed `for`. Use `scroll=` for offsets.",
+        ),
+        "-exact-accessibility-drag-points" => Some(
+            "Named drag points for VoiceOver on iOS. Write each position as in transform-origin, followed by a colon and its name. Separate points with a semicolon.",
+        ),
+        "-exact-accessibility-drop-points" => Some(
+            "Named drop points for VoiceOver on iOS. Write each position as in transform-origin, followed by a colon and its name. Separate points with a semicolon.",
         ),
         "-exact-accessibility-activation-point" => Some(
             "Where a double tap and hold of VoiceOver on iOS starts in this element, in the form of `transform-origin`: `-exact-accessibility-activation-point=\"80% 50%\"`. Without it, the touch starts in the middle.",
@@ -133,6 +142,9 @@ On a button directly in a route's `header`, "close", "cancel" or "confirm" on iO
         ),
         "-exact-fallback-title" => Some(
             r#"The title of a button with an `-exact-button-role` on the web, Android, Linux and Windows and in `exact test`, which have no system toolbar buttons. iOS and macOS leave it out and show the system's symbol or word."#,
+        ),
+        "-exact-prevents-app-termination" => Some(
+            r#"On a macOS `dialog role="alertdialog"`, true blocks Quit until the alert closes. False lets Quit proceed through the usual checks for unsaved changes. Omit it to let AppKit decide."#,
         ),
         "-exact-severity" => Some(
             r#""critical" on a `dialog role="alertdialog"`. macOS then shows the caution symbol with the app's icon. Keep it for an unexpected loss of data, such as quitting after a save that failed. Deleting what the person chose to delete is no such case. iOS shows the alert as usual."#,

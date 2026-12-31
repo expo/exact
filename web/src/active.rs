@@ -465,7 +465,9 @@ impl Active {
             }
             handler.dependencies(guards, &mut reached);
         }
+        let mut helpers = crate::expr::Helpers::default();
         let mut images = false;
+        let mut image_sources = String::new();
         for (key @ (node, prop), value) in &self.bindings {
             let mut reads = BTreeSet::new();
             value.slots(&mut reads);
@@ -481,10 +483,15 @@ impl Active {
                 if !matches!(disposition(*prop), Disposition::Metadata(_)) {
                     nodes.insert(node);
                 }
-                images |= *prop == PropId::ImageSource;
+                if *prop == PropId::ImageSource {
+                    images = true;
+                    if !plan.facts.asset_urls.is_empty() {
+                        value.helpers(&mut helpers);
+                        image_sources.push_str(&format!("n{node}._source={};", value.js()));
+                    }
+                }
             }
         }
-        let mut helpers = crate::expr::Helpers::default();
         let root = crate::embed_build::script_root(census.fragment.as_deref());
         let mut js = format!("const r={root};");
         let mut buttons = self
@@ -544,6 +551,10 @@ impl Active {
                 js.push_str(&format!("n{id}.append(document.createTextNode(''));"));
             }
         }
+        if !image_sources.is_empty() {
+            js.push_str(&image_sources);
+            js.push_str(&crate::projection::props::image_writer(true));
+        }
         // The control writer delivers a managed text input's own input and change.
         let written_control = |node: &u32, event: EventKind| {
             self.controls.contains_key(node)
@@ -568,7 +579,6 @@ impl Active {
         }
         const TEXT_WRITER: &str = "function text(n,v){if(n.data!==v)n.data=v}";
         let mut attribute_writer = "";
-        let mut image_writer = "";
         let mut text_writer = "";
         for ((node, id), handler) in &self.handlers {
             let input = handler.event == EventKind::Input;
@@ -781,9 +791,6 @@ impl Active {
                             "if(n{node}.getAttribute('src')!=={value})n{node}.setAttribute('src',$image({value}));"
                         ));
                     } else {
-                        // A local path can resolve to the file already on the image.
-                        // Keep the browser's retry if the file has not loaded.
-                        image_writer = "function image(n,v){const s=n.getAttribute('src');if(s===v)return;const u=$image(v);if(s!==u||!n.complete||!n.naturalWidth)n.setAttribute('src',u)}";
                         js.push_str(&format!("image(n{node},{value});"));
                     }
                 } else if let Some((name, _)) = attribute {
@@ -834,7 +841,6 @@ impl Active {
             census.record(key, "script");
         }
         js.push_str(attribute_writer);
-        js.push_str(image_writer);
         js.push_str(text_writer);
         if let Some(hooks) = &control_hooks {
             let early = hooks.activates_early();
@@ -1422,4 +1428,31 @@ fn a_reader_shares_the_slots_of_its_only_input() {
     assert_eq!(reads(both), BTreeSet::from([0, 1]));
     assert_eq!(reads(doubled), BTreeSet::from([0]));
     assert_eq!(reads(cost), BTreeSet::from([0]));
+}
+
+#[test]
+fn a_runtime_property_skips_the_body_of_its_derive() {
+    let raw = contract::compile(
+        r#"component App:
+  state query = "ready"
+  derive label = `${query}a`
+  view:
+    text label id=`value-${label}`
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&raw);
+    let site = (0..plan.nodes.len())
+        .find(|&i| crate::projection::props::binding(&plan, i, PropId::Id).is_some())
+        .unwrap();
+    assert_eq!(
+        crate::projection::props::constant(&plan, site, PropId::Id, false),
+        None
+    );
+    assert!(!plan
+        .facts
+        .bodies
+        .take()
+        .decoded
+        .contains_key(&plan.derives[0].body));
 }

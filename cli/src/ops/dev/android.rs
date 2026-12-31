@@ -6,12 +6,15 @@ use super::{dev_cache, refused, InputWatch, SourceTarget};
 use contract::Manifest;
 use exact_android_tool::app_code;
 use exact_diag::Diagnostic;
+#[cfg(unix)]
 use exact_op::Verdict;
+#[cfg(unix)]
+use std::process::Stdio;
 use std::{
     collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
+    process::{Command, Output},
 };
 
 type Refusals = Vec<Diagnostic>;
@@ -123,12 +126,8 @@ impl AndroidRunner {
         if self.kotlin_compiler.is_none() {
             let d8 = app_code::find_d8_jar()?;
             let android_jar = app_code::find_android_jar()?;
-            let worker = app_code::KotlinDevCompiler::start(
-                &contract::root::checkout(),
-                code_work,
-                &d8,
-                &android_jar,
-            )?;
+            let root = resolve_android_root(&self.app)?;
+            let worker = app_code::KotlinDevCompiler::start(&root, code_work, &d8, &android_jar)?;
             self.kotlin_compiler = Some(worker);
         }
         Ok(self.kotlin_compiler.as_mut().expect("initialized above"))
@@ -185,7 +184,18 @@ impl AndroidRunner {
             }
         } else {
             let library = work.join("libexact_app_code.so");
-            match app_code::build(&self.app, &code, device.target(), minimum, false, &library) {
+            let built = resolve_android_root(&self.app).and_then(|root| {
+                app_code::build_with_root(
+                    &self.app,
+                    &root,
+                    &code,
+                    device.target(),
+                    minimum,
+                    false,
+                    &library,
+                )
+            });
+            match built {
                 Ok(files) => {
                     self.code_files = files;
                     (library, "so")
@@ -280,17 +290,14 @@ impl AndroidRunner {
         if Verdict::of(&checked.findings, false) != Verdict::Pass {
             return Err(checked.findings);
         }
-        if std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some() {
-            let why = "Run `exact dev android` from an Exact checkout. An installed toolchain cannot build this host yet.";
-            return Err(refusal(why));
-        }
+        let builder_root = resolve_android_root(&self.app).map_err(refusal)?;
         eprintln!("exact dev (Android): building the app for {abi}...");
         fs::create_dir_all(work).map_err(|e| refusal(format!("{}: {e}", work.display())))?;
         let apk = work.join("app.apk");
         let exact = std::env::current_exe().map_err(|e| refusal(e.to_string()))?;
         let mut build = Command::new("sh");
         build
-            .current_dir(contract::root::checkout())
+            .current_dir(&builder_root)
             .arg("android/hybrid/build.sh")
             .arg(&self.app)
             .arg("--out")
@@ -298,12 +305,44 @@ impl AndroidRunner {
             .args(["--profile", "host-dev", "--core", "--steps"])
             .args(["--all-features", "--abis", abi])
             .envs(exact_android_tool::builder_java().map_err(refusal)?)
+            .env("EXACT_ROOT", &builder_root)
             .env("EXACT_ANDROID_TOOLS", exact)
             .env("EXACT_APP_CODE_WORK", work.join("app-code"))
             .stdout(Stdio::inherit());
         output(build, "build the app").map_err(refusal)?;
         Ok(apk)
     }
+}
+
+/// Resolves the Android builder root: the active checkout when running from source, or the
+/// installed `android-builder` part (or self-contained root) under `EXACT_TOOLCHAIN_ROOT`.
+fn resolve_android_root(app: &Path) -> Result<PathBuf, String> {
+    let Some(root) = std::env::var_os("EXACT_TOOLCHAIN_ROOT").map(PathBuf::from) else {
+        return Ok(contract::root::checkout());
+    };
+    if root.join("android/hybrid/build.sh").is_file() {
+        return Ok(root);
+    }
+    let core = exact_toolchain::manifest(&root).map_err(|e| e.to_string())?;
+    let usage = exact_toolchain::Use::AndroidBuild;
+    let &[name] = exact_toolchain::parts_for(usage) else {
+        return Err("Expected a single native builder part.".into());
+    };
+    if !core.parts.contains_key(name) {
+        return Err(format!(
+            "This toolchain omits {name}. Select a toolchain release that includes {name}."
+        ));
+    }
+    let mut installed =
+        exact_toolchain::install_core_parts(&root, &core, usage, app).map_err(|e| e.to_string())?;
+    let dir = installed
+        .remove(name)
+        .map(|part| part.directory)
+        .ok_or_else(|| format!("No installed {name} for this toolchain."))?;
+    if !dir.join("android/hybrid/build.sh").is_file() {
+        return Err("The Android builder is missing from this toolchain.".into());
+    }
+    Ok(dir)
 }
 
 fn refusal(why: impl Into<String>) -> Refusals {

@@ -289,6 +289,7 @@ helpers! {
     ),
     Day => include_str!("format-day.js"),
     SelectIds => include_str!("select-ids.js"),
+    SlotGroup => include_str!("derive-slots.js"),
     ResourceField => "function $rf(i,j){return resources[i].value?.[j]}",
 }
 
@@ -296,7 +297,7 @@ impl Helper {
     pub(crate) fn published(self) -> std::borrow::Cow<'static, str> {
         use Helper::*;
         match self {
-            Trig | High | ExpKernel | Cbrt | Atan2 | Exp | Log | Pow => {
+            SlotGroup | Trig | High | ExpKernel | Cbrt | Atan2 | Exp | Log | Pow => {
                 crate::events::compact_script(self.source()).into()
             }
             StringExtent => self

@@ -513,6 +513,11 @@ component Pair:
     let none = "forma t\n\ntheme\n  board = #fafafa\n";
     for (design, first, second) in [
         (own, [0x0055ccff, 0xfefefeff], None),
+        (
+            "forma t\n\ntheme\n  AccentColor = #0055cc\n",
+            [0x0055ccff, WHITE],
+            None,
+        ),
         (none, [0xffcc00ff, BLACK], Some([0x9141acff, WHITE])),
     ] {
         plan_worker(designed(design, source), |input, pages| {
@@ -532,7 +537,7 @@ component Pair:
                 input.send(Action::Appearance(system)).unwrap();
             };
             accent(0xffcc00ff);
-            window.until(|page| page.palette.system_accent.is_some());
+            window.until(|page| page.palette.dark);
             let twice = |pair: [u32; 2]| [pair, pair].concat();
             assert_eq!(window.colours(), [twice(first), twice(first)]);
             let Some(second) = second else { return };

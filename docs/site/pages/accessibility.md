@@ -624,6 +624,35 @@ component App:
 - iOS uses the point from version 17. Before that, and for a computed text that is no point, the touch starts in the middle.
 - Every other host refuses the attribute.
 
+On iOS and iPadOS, give VoiceOver names for the places where a [drag](interactions.md#drag-and-drop) can start or end. A clip can offer two destinations and keep its usual double tap.
+
+```contract
+component App:
+  state clip = "Take 1"
+  state timeline = "Take 2"
+  state playing = false
+  state width = 0
+  action sized(w: number, h: number):
+    width = w
+  action play:
+    playing = !playing
+  action insert(e: DragEvent):
+    let name = match e.items.at(0) { case some(item) => item.data, case none => "" }
+    if name != "":
+      timeline = (e.offsetX < width / 2 ? `${name} · ${timeline}` : `${timeline} · ${name}`)
+  view:
+    column gap=20:
+      link href="/" draggable=true dataTransfer=DataTransfer(type="x-exact/clip", data=clip) -exact-accessibility-drag-points="center: Move clip":
+        text clip
+      column role="button" aria-label=timeline resize=sized press=play dropAccept="x-exact/clip" drop=insert -exact-accessibility-drop-points="5% 50%: Insert before; 95% 50%: Insert after":
+        text timeline
+        text (playing ? "Playing" : "Paused")
+```
+
+Write a position as for the activation point, then a colon and the name VoiceOver should speak. Separate choices with a semicolon. Each position follows the element as it moves or resizes. An empty string clears the choices. Other hosts refuse both attributes.
+
+The names describe the drag and drop actions you already provide. Here the drop action uses `e.offsetX` to tell which half of the timeline received the clip.
+
 ### Keep details behind a short name
 
 A row in a vocabulary list should say "猫, Cat" and move on. When you last saw the word is worth hearing only when you ask. Write such facts as a `dl` and name it with `aria-details`:

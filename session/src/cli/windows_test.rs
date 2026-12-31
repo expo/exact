@@ -36,7 +36,7 @@ pub trait WindowsTestHost {
     fn screenshot(&mut self, id: &str, rect: [u32; 4]) -> Result<Shot, Problem>;
 }
 
-pub type Start = Box<dyn Fn() -> Result<Box<dyn WindowsTestHost>, String>>;
+pub type Start = Box<dyn Fn(Option<(&str, &Path)>) -> Result<Box<dyn WindowsTestHost>, String>>;
 pub(super) type Publish = fn(&Path, &Path) -> Result<Start, Unpublished>;
 
 pub fn windows_test(request: &Request, publish: Publish) -> Outcome {
@@ -44,6 +44,7 @@ pub fn windows_test(request: &Request, publish: Publish) -> Outcome {
 }
 
 enum Action<'a> {
+    Display(&'a str, String),
     Input(&'a str, WindowsInput<'a>),
     Check(&'a str, &'a Step),
     Screenshot(&'a str, [u32; 4], &'a str, Option<u8>),
@@ -62,6 +63,7 @@ impl<'a> Action<'a> {
         screenshots: &mut BTreeMap<&'a str, Shot>,
     ) -> Result<(), Problem> {
         match self {
+            Self::Display(..) => Ok(()), // Supplied before launch.
             Self::Input(id, input) => {
                 let verb = match input {
                     WindowsInput::Tap => "tap",
@@ -150,7 +152,23 @@ fn admit(
             format!("requires a host from {}", test.hosts.join(", ")),
         ));
     }
-    test.steps.iter().map(action).collect()
+    test.steps.iter().enumerate().map(|(index, step)| {
+        match step {
+            Step::AnswerCall { source, body, span } => {
+                #[derive(serde::Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Display {
+                    image: String,
+                }
+                if index != 0 {
+                    return Err((*span, format!("Put the answer for {source:?} first so captureScreens can run at startup.")));
+                }
+                let display: Display = serde_json::from_str(body).map_err(|_| (*span, format!(r#"Windows tests can answer only captureScreens. Give {source:?} a PNG beside the test, for example `with {{"image":"display.png"}}`."#)))?;
+                Ok(Action::Display(source, display.image))
+            }
+            _ => action(step),
+        }
+    }).collect()
 }
 
 fn action(step: &Step) -> Result<Action<'_>, (contract_syntax::Span, String)> {
@@ -262,13 +280,31 @@ pub(super) fn run(
                 continue;
             }
         };
+        let display = if let Some(Action::Display(source, image)) = steps.first() {
+            let Some(path) = case
+                .root
+                .canonicalize()
+                .ok()
+                .and_then(|root| crate::test_driver::fixture(&root, image))
+            else {
+                result.unknown = Some((
+                    test.steps[0].span(),
+                    format!("Put {image:?} beside the test file."),
+                ));
+                continue;
+            };
+            Some((*source, path))
+        } else {
+            None
+        };
         let published =
             built.get_or_insert_with(|| case.publish(app, "windows", findings, publish));
         let mut window = match published
             .as_ref()
             .map_err(Clone::clone)
-            .and_then(|(start, _)| start())
-        {
+            .and_then(|(start, _)| {
+                start(display.as_ref().map(|(name, path)| (*name, path.as_path())))
+            }) {
             Ok(window) => window,
             Err(why) => {
                 result.unknown = Some((test.span, why));
@@ -293,6 +329,44 @@ pub(super) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn screen_answer_precedes_launch() {
+        let file = contract_syntax::parse(
+            r#"test "overlay" on windows:
+  answer call "captureScreens" with {"image":"display.png"}
+  tap "stage" drag 360 220 from 40 40 mouse
+"#,
+        )
+        .unwrap();
+        let mut test = file.tests.into_iter().next().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("display.png"), b"fixture").unwrap();
+        let case = Case {
+            root: dir.path(),
+            source: "",
+            test: &test,
+        };
+        let rows = run(
+            |_, _| {
+                Ok(Box::new(|path| {
+                    assert_eq!(std::fs::read(path.unwrap().1).unwrap(), b"fixture");
+                    Ok(Box::new(Meter(0)))
+                }))
+            },
+            dir.path(),
+            &[case],
+            &mut Vec::new(),
+        );
+        assert_eq!(rows[0].0.unknown, None);
+        assert_eq!(rows[0].1, ["drag stage"]);
+        if let Step::AnswerCall { source, .. } = &mut test.steps[0] {
+            *source = "snap".into();
+        }
+        assert!(admit(&test).is_ok());
+        test.steps.reverse();
+        assert!(admit(&test).is_err());
+    }
 
     #[test]
     fn windows_plans_edits_keys_drags_and_control_checks() {
@@ -421,7 +495,7 @@ test "bad key":
             .map(|test| Case { root, source, test })
             .collect();
         let rows = run(
-            |_, _| Ok(Box::new(|| Ok(Box::new(Meter(0))))),
+            |_, _| Ok(Box::new(|_| Ok(Box::new(Meter(0))))),
             root,
             &cases,
             &mut vec![],
@@ -497,7 +571,7 @@ test "moved":
             .map(|test| Case { root, source, test })
             .collect();
         let rows = run(
-            |_, _| Ok(Box::new(|| Ok(Box::new(Meter(0))))),
+            |_, _| Ok(Box::new(|_| Ok(Box::new(Meter(0))))),
             root,
             &cases,
             &mut vec![],
@@ -540,7 +614,7 @@ test "secret":
             .map(|test| Case { root, source, test })
             .collect();
         let rows = run(
-            |_, _| Ok(Box::new(|| Ok(Box::new(Window)))),
+            |_, _| Ok(Box::new(|_| Ok(Box::new(Window)))),
             root,
             &cases,
             &mut vec![],

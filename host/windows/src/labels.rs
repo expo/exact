@@ -1124,9 +1124,14 @@ fn heading(view: &View<'_>, id: u32, text: &str) -> (Runs, Style) {
 impl Native for Labels {
     #[cfg(feature = "dialog-blur")]
     fn blur_backdrop(&mut self, frame: &mut Frame, radius: f32) {
-        if !self.composes() {
-            crate::backdrop::blur(frame, radius, self.grid, self.blur);
+        #[cfg(all(windows, feature = "uniform"))]
+        if let Some(uniform) = &mut self.uniform {
+            if self.blur {
+                uniform.blur(frame, radius * self.grid.scale().1);
+            }
+            return;
         }
+        crate::backdrop::blur(frame, radius, self.grid, self.blur);
     }
 
     #[cfg(feature = "titlebar")]
@@ -1159,15 +1164,22 @@ impl Native for Labels {
     }
 
     #[cfg(all(windows, feature = "uniform"))]
-    fn delegate_scoped(&mut self, id: u32, kind: Kind, _: Rect, palette: Palette) -> bool {
+    fn delegate_scoped(&mut self, _: u32, kind: Kind, _: Rect, palette: Palette) -> bool {
         let uniform = self.uniform.as_mut();
-        uniform.is_some_and(|uniform| uniform.draws(id, kind, palette))
+        uniform.is_some_and(|uniform| uniform.draws(kind, palette))
     }
 
     #[cfg(all(windows, feature = "uniform"))]
     fn lift(&mut self, frame: &mut Frame, boxes: &[(u32, (f32, f32))]) {
         if let Some(uniform) = &mut self.uniform {
             uniform.lift(frame, boxes);
+        }
+    }
+
+    #[cfg(all(windows, feature = "uniform"))]
+    fn shows(&mut self, id: u32, kind: Kind, seen: Rect, hides: bool) {
+        if let Some(uniform) = &mut self.uniform {
+            uniform.shows(id, kind, seen, hides);
         }
     }
 

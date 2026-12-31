@@ -735,6 +735,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "-exact-accessibility-action" => Prop(AccessibilityAction),
         "-exact-rotor" => Prop(ListRotor),
         "-exact-input-labels" => Prop(AccessibilityInputLabels),
+        "-exact-accessibility-drag-points" => Prop(AccessibilityDragPoints),
+        "-exact-accessibility-drop-points" => Prop(AccessibilityDropPoints),
         "-exact-accessibility-activation-point" => Prop(AccessibilityActivationPoint),
         "-exact-accessibility-value" => Prop(AccessibilityValue),
         "action" => Prop(Action),
@@ -751,6 +753,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "-exact-visibility-priority" => Prop(VisibilityPriority),
         "-exact-bar-axis" => Prop(BarAxis),
         "-exact-button-role" => Prop(ButtonRole),
+        "-exact-prevents-app-termination" => Prop(PreventsAppTermination),
         "-exact-severity" => Prop(Severity),
         "aria-keyshortcuts" => Prop(AccessibilityKeyShortcuts),
         "aria-description" => Prop(AccessibilityHint),
@@ -1079,6 +1082,12 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "accessibilityDefaultFocus" => "-exact-accessibility-default-focus",
         "accessibilityInputLabels" | "accessibilityUserInputLabels" => "-exact-input-labels",
         "accessibilityActivationPoint" => "-exact-accessibility-activation-point",
+        "accessibilityDragPoints" | "accessibilityDragSourceDescriptors" => {
+            "-exact-accessibility-drag-points"
+        }
+        "accessibilityDropPoints" | "accessibilityDropPointDescriptors" => {
+            "-exact-accessibility-drop-points"
+        }
         "accessibilityValue" => "-exact-accessibility-value",
         "listOnly" => "-exact-list-only",
         "neutralValue" => "-exact-neutral-value",

@@ -482,3 +482,155 @@ if(same(row,retry,first))throw Error('reused a refused version');
 "#
     ));
 }
+
+#[test]
+fn repeated_readers_recheck_the_field_that_changed() {
+    let (_temp, mut request) = crate::regressions_tests::fixture(
+        r#"type Screen = { width: number }
+type Reading = { id: number, name: string, height: number }
+source latest() -> Reading[]:
+  url "https://numbers.example/rows"
+component App:
+  resource screen = exactViewport() as shape Screen
+  resource readings = latest() as shape Reading[]
+  action update:
+    refresh readings
+  view:
+    column:
+      text `${screen.width}`
+      button "Refresh" press=update
+      text match readings.at(readings.length - 1) { case some(r) => `${r.height}`, case none => "Loading" }
+      for i in range(222) key=i:
+        column:
+          for j in [i] key=j:
+            text match readings.at(j) { case some(r) => `${r.name} ${r.height}`, case none => "Waiting" }
+"#,
+    );
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    let (_, after_equality) = html.split_once("&&shapeSameInputs(a,b));").unwrap();
+    let (runtime, _) = after_equality.split_once("const bindingCache=").unwrap();
+    let check = r#"
+let reads=0;
+const cacheEqual=(a,b)=>{reads++;return Object.is(a,b)||Array.isArray(a)&&Array.isArray(b)&&shapeSameInputs(a,b)};
+const a=Array.from({length:256},(_,i)=>[i]),b=a.slice();
+b[255]=[-0];
+for(let i=0;i<20;i++){
+  if(cacheEqual([a],[b])||cacheEqual([b],[a]))throw Error('changed');
+}
+if(reads>=512)throw Error('prefix');
+const first=Array(257).fill(0);
+if(cacheEqual(first,first.with(0,-0)))throw Error('first field');
+const shorter=Array(64).fill(0);
+if(cacheEqual(shorter,shorter.with(1,1)))throw Error('collision');
+b[255]=[255];
+if(!cacheEqual(a,b))throw Error('stale');
+b[255]=[-0];
+if(cacheEqual(a,b)||!cacheEqual(b,b.slice()))throw Error('different pair');
+b[255]=[255];
+b[0]=[NaN];
+if(cacheEqual(a,b))throw Error('earlier change');
+const deep=n=>n?[...Array(63).fill(0),deep(n-1)]:[1];
+const x=deep(12),y=deep(12);
+if(cacheEqual(shorter,shorter.with(63,1)))throw Error('tail');
+reads=0;
+if(!cacheEqual(x,y)||reads>2000)throw Error('nested');
+"#;
+    crate::tests::run_js(&format!("{runtime}{check}"));
+}
+
+#[test]
+fn a_row_compares_only_the_positions_it_reads() {
+    let compiled = contract::compile(
+        r#"component App:
+  state prices = [1, 2]
+  derive head = first(prices) ?? 0
+  derive same = prices.at(0) ?? 0
+  derive second = prices.at(1) ?? 0
+  derive last = prices.at(-1) ?? 0
+  derive count = prices.length
+  derive dynamic = prices.at(prices.length) ?? 0
+  derive nested = first([1].map(i => prices)) ?? []
+  derive sliced = first(prices.slice(1, 2)) ?? 0
+  derive picked = [1].map(i => prices.at(1) ?? 0)
+  derive many = prices.length > 1
+  action add:
+    prices = prices.concat([3])
+  view:
+    button `${prices.length}` press=add
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let scope = Scope::default();
+    let codes = |ids: &[usize]| {
+        ids.iter()
+            .map(|&i| plan.derives[i].body)
+            .collect::<Vec<_>>()
+    };
+    let read = |ids: &[usize]| {
+        let view = inputs(&plan, codes(ids), &scope).unwrap();
+        // The first expression guards the rows while the view is covered.
+        let guard = codes(&ids[..1]);
+        let members =
+            version_inputs(&plan, guard, &scope, Version::Membership(&view), false).unwrap();
+        assert!(members.values.iter().all(|input| view.contains(input)));
+        view
+    };
+    assert_eq!(read(&[0, 1]), ["s0?.[0]"]);
+    assert_eq!(read(&[2]), ["s0?.[1]"]);
+    assert_eq!(read(&[3]), ["s0?.at(-1)"]);
+    assert_eq!(read(&[0, 4]), ["s0?.[0]", "s0?.length"]);
+    assert_eq!(read(&[9, 0]), ["s0?.[0]", "s0?.length>1"]);
+    for whole in [5, 6, 7, 8] {
+        assert_eq!(read(&[whole]), ["s0"], "derive {whole}");
+        assert_eq!(read(&[0, whole]), ["s0"], "derive {whole}");
+    }
+}
+
+#[test]
+fn appending_a_price_keeps_the_rows_that_read_the_first() {
+    use crate::component_factories::component_dom;
+    let page = crate::expr_tests::build(
+        r#"component App:
+  state prices = [2, 3]
+  action add:
+    prices = prices.concat([prices.length])
+  action raise:
+    prices = [5].concat(prices.slice(1))
+  action clear:
+    prices = []
+  view:
+    column:
+      button "Add" press=add
+      button "Raise" press=raise
+      button "Clear" press=clear
+      text `${prices.length}`
+      for i in [1, 2] key=i:
+        button press=add:
+          text `${i * (first(prices) ?? 7)}`
+"#,
+    )
+    .unwrap();
+    component_dom::run(
+        &component_dom::extract_scripts(&page),
+        r#"
+const assert = require('node:assert/strict');
+const [add, raise, clear, ...rows] = buttons(root);
+const shown = () => walk(root).slice(3);
+let kept = rows.map(n => n._row);
+assert.ok(kept.every(Boolean));
+const same = () => rows.map((n, i) => n._row === kept[i]);
+add.onclick(ev());
+assert.deepEqual([shown(), same()], [['3', '2', '4'], [true, true]]);
+raise.onclick(ev());
+assert.deepEqual([shown(), same()], [['3', '5', '10'], [false, false]]);
+clear.onclick(ev());
+assert.deepEqual(shown(), ['0', '7', '14']);
+kept = rows.map(n => n._row);
+add.onclick(ev());
+assert.deepEqual([shown(), same()], [['1', '0', '0'], [false, false]]);
+"#,
+    );
+}

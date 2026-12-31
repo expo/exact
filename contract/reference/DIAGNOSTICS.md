@@ -5766,6 +5766,7 @@ component App:
 `pages=` on route `…` produces `…`, which collides with a declared `redirect`
 `pages=` on route `…` produces `…`, which collides with a page of route `…`
 `pages=` on route `…` produces `…`, which collides with literal route `…`
+… Remove this page from … or declare … first.
 ```
 
 ### `route-pages-duplicate`
@@ -8158,6 +8159,7 @@ component App:
 ### `lower-list-height`
 
 ```text
+Use a positive number for `estimated-item-width` or write `estimated-item-width="fit(3)"` with a whole count from 1 to 65535
 `initial-item-count` is one literal whole number of rows, 1 to 64
 `item-height` was the deleted windowed list's; write `virtualized=true estimated-item-height=N`, which measures every row
 row height hints belong on `list`
@@ -9353,31 +9355,6 @@ component App:
 4:33 warning [lower-shared-twice] `sharedElement="label"` is also on the element at line 5, and they show together. A name moves only while one element on the screen has it, so none of them moves. Give each its own name, or show one at a time
 ```
 
-### `lower-signed-out-answer`
-
-```contract
-type Orders = { title: string }
-source getOrders(token: string) -> Orders:
-  url "https://notes.example/orders?of={token}"
-routes nav:
-  tab home "/"
-  login "/login"
-component App:
-  state token = "" persist
-  resource orders = getOrders(token) as shape Orders
-  action signOut():
-    token = ""
-    nav = reset(nav, "/login")
-  view:
-    column navigationKey=`${top(nav).id}`:
-      text orders.title
-      button "Sign out" press=signOut
-```
-
-```text
-9:3 warning [lower-signed-out-answer] after a sign-out the next person sees what `orders` loaded for the one who left, until a new answer arrives, or for good if that request fails. The request reads `token`, which `signOut` clears. Add `when token != ""`, which removes the answer as soon as it is false
-```
-
 ### `lower-single-tab`
 
 ```text
@@ -10482,6 +10459,7 @@ Use … with scheduleLocal in the same app.
 `…` does not support the `…` slice on `…`. ……
 `…` slice `…` is not supported on `…`: …
 iOS cannot run the `…` launch module or read `moduleConfig.…`. Move `…` from `launch` to `host.macos.launch` in app.json, which iOS does not read.
+linux loads `exact:secrets` only in an app with `dataActor`. Remove the import from this target's entry, or name the sources that use the secret in `dataActor` in app.json.
 … cannot load `exact:secrets`. Remove the import from this target's entry.
 … is not supported on `…`: …
 ```
@@ -10611,7 +10589,7 @@ component A:
 ### `contract-ts-driver`
 
 ```text
-A confined dataActor needs bytecode alone for iOS or macOS. Rebuild without --map.
+A confined dataActor needs bytecode alone for iOS, Linux or macOS. Rebuild without --map.
 The installed exact-ts-build is older than this build of Exact and cannot compile this app.ts. Run this from the clone: cargo install --locked --force --path js/ts-build --root "…"
 expected a stateless native bytecode profile
 invalid TypeScript driver refusal
@@ -10651,7 +10629,7 @@ Read the full message for this ID in the compiler output for your program.
 ### `contract-typescript-unsupported`
 
 ```text
-The watch entry cannot run `app.ts` to answer `…`. Move this call to the phone or use Contract state or bundled data on the watch.
+The watch entry cannot run `app.ts` to answer `…`. Export it from `watchos.ts` or use Contract state or bundled data on the watch.
 The … entry does not support TypeScript data modules. Build the main app without `--entry` to use `app.ts`.
 ```
 
@@ -11142,7 +11120,8 @@ Read the full message for this ID in the compiler output for your program.
 
 ```text
 /dataActor: Declare `…` as an app source in Contract and export it from app.ts.
-/dataActor: Remove dataActor from app.json, or move its sources to app.ts; a data actor cannot use app.rs.
+/dataActor: Only an iOS or macOS app whose collection belongs to an account can use dataActor beside a collection. Remove dataActor or the collection.
+/dataActor: Remove dataActor from app.json, or move its sources to app.ts; a data actor is for app.ts (… keeps its own state).
 /dataActor: Remove dataActor or use runtime rendering. A session actor cannot run during render=build.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
 Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
@@ -11532,7 +11511,7 @@ For `requestPermission("accelerometer", …)`, declare the canvas name under `wo
 ### `share-file-target`
 
 ```text
-`…` cannot share files yet. Share them only where the `canShareFiles` field of `exactPage()` is true. It is false here, even with `fs.read`. Share text with `text=` or a picture with `files=["#id"]`.
+`…` cannot share files yet in an app with a collection. Share them only where the `canShareFiles` field of `exactPage()` is true. It is false here, even with `fs.read`. Share text with `text=` or a picture with `files=["#id"]`.
 `…` needs an app file under `app:/data`, `app:/cache` or `app:/tmp` with a matching `fs.read` grant in app.json. Add a line such as `fs.read app:/data` to `grants`, or share the contents with `text=`.
 ```
 

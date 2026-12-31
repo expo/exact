@@ -248,7 +248,7 @@ component App
 }
 
 #[test]
-fn self_moving_local_inset_refuses_without_publishing_intermediate_positions() {
+fn a_self_moving_local_inset_settles_without_publishing_intermediate_positions() {
     let plan = compile(
         r#"
 routes nav
@@ -282,14 +282,14 @@ component App
     assert_eq!(engine.scroll_padding(revision, port).unwrap().left, 16.);
     report.safe_area.left = 42.;
     report.safe_area.top = 62.;
-    // A cover box alternates between top=0 (62 exposed) and top=62 (0 exposed).
-    assert_eq!(
-        engine.update_owner(id, Some(report)),
-        Verdict::CommitRefused
-    );
+    // The box alternates between top=0 (62 exposed) and top=62 (0 exposed), and keeps the latter.
+    assert_eq!(engine.update_owner(id, Some(report)), Verdict::Accepted);
+    sync_snapshot(&mut engine, &mut scene);
     assert!(engine.take_revision().unwrap().is_none());
-    assert_eq!(engine.local_safe_area(id).unwrap().left, 16.);
-    assert_eq!(engine.scroll_padding(revision, port).unwrap().left, 16.);
+    assert_eq!(node_frame(&mut engine, &scene, "moving").1, 62.);
+    assert_eq!(engine.local_safe_area(id).unwrap().left, 42.);
+    let revision = scene.header.revision;
+    assert_eq!(engine.scroll_padding(revision, port).unwrap().left, 42.);
     assert_eq!(engine.update_owner(id, None), Verdict::Accepted);
     sync_snapshot(&mut engine, &mut scene);
     assert_eq!(engine.local_safe_area(id), None);
@@ -323,8 +323,8 @@ component App
             view aspect-ratio="1" testId="square"
         view padding-left="var(--exact-safe-area-inset-left, 0px)" testId="padded"
           text "wwww wwww wwww wwww wwww wwww wwww wwww wwww wwww wwww wwww wwww wwww" testId="words"
-      view position="absolute" top=0
-        view position="relative" top="var(--exact-safe-area-inset-top, 0px)"
+      view position="absolute" top=0 display="grid" width="calc(3000px - 100 * var(--exact-safe-area-inset-top, 0px))" grid-template-columns="repeat(auto-fill, 1px)"
+        view grid-column="-3000 / 2000"
 "#,
     );
     let sample = |width, left, top| {
@@ -347,7 +347,7 @@ component App
     let wide = sample(874., 0., 0.);
     assert_eq!(page.0.resize_with_sample(wide), Verdict::Accepted);
     frames(&mut page);
-    // The last box moves away from the top inset it reads, so this size never settles.
+    // The top inset takes the last grid's width, and its item then needs more tracks than a grid has.
     let refused = sample(402., 0., 62.);
     assert_eq!(page.0.resize_with_sample(refused), Verdict::CommitRefused);
     let last = sample(437., 62., 0.);
@@ -387,8 +387,8 @@ component App
           text "wwww"
       view padding-left="var(--exact-safe-area-inset-left, 0px)" testId="padded"
         text "wwww wwww wwww wwww"
-      view position="absolute" top=0
-        view position="relative" top="var(--exact-safe-area-inset-top, 0px)"
+      view position="absolute" top=0 display="grid" width="calc(3000px - 100 * var(--exact-safe-area-inset-top, 0px))" grid-template-columns="repeat(auto-fill, 1px)"
+        view grid-column="-3000 / 2000"
       button "Change" testId="change" position="absolute" press=change
 "#,
     );
@@ -404,7 +404,7 @@ component App
     resize(&mut engine, &mut scene, 250.);
     resize(&mut engine, &mut scene, 261.);
     super::inspector::press(&mut engine, &mut scene, "change");
-    // The last box moves away from the top inset it reads, so this size never settles.
+    // The top inset takes the last grid's width, and its item then needs more tracks than a grid has.
     let mut refused = sample_at(200., 300.);
     (refused.safe_area.left, refused.safe_area.top) = (20., 62.);
     assert_eq!(engine.resize_with_sample(refused), Verdict::CommitRefused);

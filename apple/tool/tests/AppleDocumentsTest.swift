@@ -4,6 +4,8 @@ import Foundation
 struct CallContext {}
 struct LocalDocuments_ReadTextArgs { let id: String }
 struct LocalDocuments_WriteTextArgs { let id: String, text: String }
+struct LocalDocuments_CreateDocumentArgs { let name: String, mime: String, startIn: String? }
+struct LocalDocuments_ExportDocumentArgs { let id: String, path: String }
 struct LocalDocuments_OpenDocumentsArgs { let startIn: String?, types: [String], multiple: Bool }
 struct ChosenDocument {
   let id: String, name: String, mime: String, folder: Bool, access: String, size: Int64?,
@@ -95,6 +97,47 @@ private final class Presenter: NSObject, NSFilePresenter {
     let saved = try await module.writeText(context: call, args: edit)
     let after = try handle.readToEnd()
     precondition(saved && after == Data("é".utf8))
+    for (name, mime, shown) in [
+      ("Words", "text/csv", "Words.csv"), ("Words.txt", "text/csv", "Words.txt"),
+      ("Words", "x/unknown", "Words"),
+    ] {
+      let offered = try DocumentsModule.fileName(name, mime: mime)
+      precondition(offered == shown, "\(name) as \(mime) is \(offered)")
+    }
+    for name in ["", ".", "..", "a/b"] {
+      do {
+        _ = try DocumentsModule.fileName(name, mime: "text/csv")
+        preconditionFailure("Accepted the name \(name)")
+      } catch ModuleCallError.invalidArgument(field: "name", detail: _) {}
+    }
+    for path in [
+      "words.csv", "app:/tmp/a", "app:/data/", "app:/data/../a", "app:/data//a", "app:/data/%2e",
+    ] {
+      do {
+        _ = try DocumentsModule.appFile(path, in: "/tmp")
+        preconditionFailure("Accepted the path \(path)")
+      } catch ModuleCallError.invalidArgument(field: "path", detail: _) {}
+    }
+    guard let place = realpath(folder.path, nil) else { preconditionFailure("No test folder") }
+    module.support = String(cString: place)
+    free(place)
+    let source = try DocumentsModule.appFile("app:/data/words.csv", in: module.support)
+    try files.createDirectory(
+      at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let large = Data((0..<(3 << 20) + 7).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+    try large.write(to: source)
+    let export = LocalDocuments_ExportDocumentArgs(id: id, path: "app:/data/words.csv")
+    let exported = try await module.exportDocument(context: call, args: export)
+    let copy = try Data(contentsOf: url)
+    precondition(exported && copy == large)
+    try Data("short".utf8).write(to: source)
+    let shortened = try await module.exportDocument(context: call, args: export)
+    let short = try Data(contentsOf: url)
+    precondition(shortened && short == Data("short".utf8), "An export kept the end of the document")
+    let missing = LocalDocuments_ExportDocumentArgs(id: id, path: "app:/data/none.csv")
+    let nothing = try? await module.exportDocument(context: call, args: missing)
+    let unchanged = try Data(contentsOf: url)
+    precondition(nothing == nil && unchanged == short, "A failed export emptied the document")
     try files.setAttributes([.posixPermissions: 0], ofItemAtPath: url.path)
     let denied = try? await module.readText(context: call, args: .init(id: id))
     let refused = try? await module.writeText(context: call, args: edit)

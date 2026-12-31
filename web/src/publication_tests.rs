@@ -30,6 +30,7 @@ fn appending_tab_keys_does_not_double_a_large_document() {
     let mut html = vec![b'x'; size];
     let script = crate::tab_keys::Script {
         keys: Some(crate::tab_keys::Keys::Tabs),
+        groups: [true; exact_kernel_style::ROLE_KEYS.len()],
         press: false,
         menu: false,
         fieldset: false,
@@ -646,8 +647,7 @@ fn markdown_selects_only_the_requested_block_controls() {
             |error| error.contains(r#"Use format(id, "moveBlockUp") with a Markdown textarea"#)
         ));
     }
-    let editor = base64::engine::general_purpose::STANDARD
-        .encode(include_bytes!(concat!(env!("OUT_DIR"), "/editor.wasm")));
+    let editor = base64::engine::general_purpose::STANDARD.encode(exact_web_readers::editor());
     assert!(ordinary.contains(&editor));
     assert!(!ordinary.contains("move_block"));
     assert!(ordinary.contains("fieldCommand"));

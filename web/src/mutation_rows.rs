@@ -74,7 +74,9 @@ pub(super) fn hooks(
         row_hooks
             .attrs
             .insert_str(0, "if(name==='scrollLeft'||name==='scrollTop')continue;");
-        row_hooks.record.push_str("scrollOffsets(node,row.attrs);");
+        row_hooks
+            .record
+            .push_str("if(row.offsets)scrollOffsets(node,row.attrs);");
     }
     row_hooks.window_rows = census.list_windows.enabled();
     row_hooks.window_items = census.list_windows.patch_items;
@@ -207,6 +209,7 @@ pub(super) fn hooks(
     let mount = crate::projection::props::idref::field::mount(plan);
     row_hooks.hosted = mount.hosted;
     row_hooks.embedded = mount.embedded;
+    row_hooks.styled_markdown = mount.styled_markdown;
     row_hooks.pointer_fields = mount.pointer_fields;
     row_hooks.formats = events::selects_formats(plan);
     row_hooks.choices = events::chooses_several(plan);

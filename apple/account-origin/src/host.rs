@@ -125,6 +125,8 @@ where
     profile: Option<(String, url::Url)>,
     #[cfg(feature = "app-sources")]
     app: Option<crate::app::App>,
+    #[cfg(exact_app_library)]
+    pub(crate) libraries: crate::app_code::Libraries,
     #[cfg(feature = "account-sockets")]
     pub(crate) sockets: Option<exact_apple_session::actor_sockets::Transport>,
     carrier: Arc<dyn Carrier>,
@@ -200,6 +202,8 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
             profile: None,
             #[cfg(feature = "app-sources")]
             app: None,
+            #[cfg(exact_app_library)]
+            libraries: crate::app_code::Libraries::new(wake.clone()),
             #[cfg(feature = "account-sockets")]
             sockets: None,
             store: None,
@@ -335,6 +339,10 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
         if let Some(landed) = self.starting.as_ref().and_then(|(start, _)| start.take()) {
             let (_, launch) = self.starting.take().expect("the start lands once");
             let launched = landed.and_then(|read| {
+                #[cfg(exact_app_library)]
+                if let Ok(plan) = AccountEngine::running_plan(&read.envelope) {
+                    self.libraries.set_plan(&plan);
+                }
                 #[cfg(feature = "app-sources")]
                 if let Some(script) = read.script {
                     self.app = Some(crate::app::App::new(
@@ -376,6 +384,13 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
             .auth
             .as_ref()
             .expect("an open door has a configuration");
+        #[cfg(exact_app_library)]
+        for (capability, reply) in self.libraries.answers() {
+            let verdict = door.deliver(&capability, reply);
+            if verdict == Verdict::ReplyRefused {
+                self.stale += 1;
+            }
+        }
         let completions = self.inbox.take();
         #[cfg(feature = "app-sources")]
         let completions = completions.into_iter().chain(
@@ -581,9 +596,15 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
             }
         }
         let cancelled = W::cancelled(door, &self.shown);
-        let calls = door.take_calls();
-        #[cfg(feature = "app-sources")]
+        #[cfg_attr(not(exact_app_library), allow(unused_mut))]
+        let mut calls = door.take_calls();
+        #[cfg(any(feature = "app-sources", exact_app_library))]
         let scope = (door.generation(), door.snapshot().generation);
+        #[cfg(exact_app_library)]
+        {
+            self.libraries.follow(scope);
+            self.libraries.take(&mut calls);
+        }
         #[cfg(feature = "account-actor")]
         let epoch = W::navigation_epoch(door);
         #[cfg(feature = "app-sources")]

@@ -50,11 +50,12 @@ delivery_assets() {
             # that change and the keyboard's focus for all plans.
             case $name in
                 has-focus-stops | has-live-options | has-pan | has-route-sheets) ;;
+                has-app-sources) printf 'app-sources=%s\n' "$app_ibc" ;;
                 *) printf '%s=%s\n' "${name#has-}" "$answer" ;;
             esac
         done 3< "$stage/plan-queries"
         # The build can add these to what the plan asked for.
-        printf 'fonts=%s\ntier2-text=%s\n' "$has_fonts" "$has_tier2"
+        printf 'fonts=%s\ntier2-text=%s\napp-code=%s\n' "$has_fonts" "$has_tier2" "$has_app_code"
         [ -z "${EXACT_EVENT_STREAMS-}" ] || printf 'event-streams=%s\n' "$(printf '%s' "$EXACT_EVENT_STREAMS" | tr '\n' ';')"
         # The least API and the module count follow from the module sources. The general engine
         # encodes the outlines of all plans.

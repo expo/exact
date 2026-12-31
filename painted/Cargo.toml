@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 exact-scene = { path = "../scene" }
+exact-schema = { path = "../kernel/schema" }
 
 [dev-dependencies]
 contract = { path = "../contract/cli" }

@@ -73,6 +73,27 @@ pub fn run_script() -> Result<(), String> {
     )
 }
 
+#[cfg(feature = "app-code")]
+pub fn run_app_code<const HTTP: bool>(commands: bool) -> Result<(), String> {
+    let provider = if cfg!(feature = "script") {
+        #[cfg(feature = "script")]
+        {
+            api::Provider::AccountScript
+        }
+        #[cfg(not(feature = "script"))]
+        unreachable!()
+    } else {
+        api::Provider::account(commands && cfg!(feature = "commands"))
+    };
+    let _ = HTTP;
+    run_with(
+        provider,
+        commands,
+        #[cfg(feature = "providers")]
+        None,
+    )
+}
+
 /// The program that an app with the clipboard builds for itself. `identity` is the digest of its
 /// package.
 #[cfg(feature = "providers")]
@@ -114,6 +135,19 @@ fn run_with(
     let connected = linked
         .map(|(_, linked)| start::connect(&app, &plan, linked))
         .transpose()?;
+    #[cfg(feature = "app-code")]
+    let app_code = if let Some(code) = &app.app_code {
+        let lib = path.with_file_name(api::app_code::FILE);
+        code.check(&lib)?;
+        Some((
+            plan.clone(),
+            lib,
+            code.digest_bytes()?,
+            cfg!(feature = "app-code-http") && code.http,
+        ))
+    } else {
+        None
+    };
     if arg == Some("--verify") {
         return Ok(());
     }
@@ -160,6 +194,8 @@ fn run_with(
     let answers = Answers {
         #[cfg(feature = "script")]
         script,
+        #[cfg(feature = "app-code")]
+        app_code,
         #[cfg(feature = "providers")]
         services,
     };
