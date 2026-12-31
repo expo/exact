@@ -153,6 +153,11 @@ extension SessionView {
     }
   }
 
+  func macTier(_ snapshot: Snapshot, _ node: ExactSceneNode) -> SceneTier {
+    let tier = snapshot.tier(node)
+    return tier != .nothing && macDrawsBoxAlone(self, snapshot, node) ? .nothing : tier
+  }
+
   // The session owns the scene roots. Only layout-only nodes flatten into their parent.
   private func orderedDirectChildren(
     of parent: NSView, in snapshot: Snapshot, revision: Revision
@@ -170,6 +175,7 @@ extension SessionView {
     } else if let owner = (parent as? SceneBoxView)?.nodeId ?? macScrollDocumentNode(parent)
       ?? (parent as? MacBoxContent)?.owner?.nodeId
     {
+      if let known = macChildViews(self, snapshot, owner, in: parent) { return known }
       snapshot.withChildren(owner) { $0.forEach(collect) }
     } else {
       for id in snapshot.all {
