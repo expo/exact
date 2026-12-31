@@ -782,6 +782,12 @@ impl NativeTables {
             #[cfg(feature = "desktop-audio")]
             "handlers.event.ended" | "handlers.event.error" => self.desktop_audio,
             #[cfg(feature = "desktop-audio")]
+            "handlers.event.play" | "handlers.event.playing" | "handlers.event.pause" => {
+                self.desktop_video && self.media_time
+            }
+            #[cfg(feature = "desktop-audio")]
+            "handlers.event.seeked" => self.desktop_video && self.media_seek,
+            #[cfg(feature = "desktop-audio")]
             "command.fastSeek" => self.media_seek,
             #[cfg(feature = "desktop-audio")]
             "handlers.event.ratechange" => self.media_rate,
@@ -873,6 +879,10 @@ impl NativeTables {
     pub(crate) fn media_target_error(&self, event: EventKind) -> Option<&'static str> {
         use EventKind::*;
         match event {
+            Play | Playing | Pause if self.desktop_video && self.media_time => {
+                Some("handlers.player-target")
+            }
+            Seeked if self.desktop_video && self.media_seek => Some("handlers.seeked-target"),
             Ended => Some("handlers.ended-target"),
             Timeupdate | Durationchange if self.media_time => Some("handlers.media-time-target"),
             Ratechange if self.media_rate => Some("handlers.media-rate-target"),

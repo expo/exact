@@ -190,6 +190,8 @@ impl Step {
                 "{host} tests do not support `burst`. To hold replies between inputs, remove any `on` list and run `exact test` without a host."
             )),
             Self::Drag { release: Some(_), .. } => "drag … release",
+            Self::Capture { error, .. } if error.is_empty() => "answer capture",
+            Self::Capture { .. } => "fail capture",
             Self::FailCall { .. } if host != "web" => "fail call",
             _ => self.secret_step()?.0,
         };
@@ -480,6 +482,25 @@ pub enum Step {
         kind: Option<FetchFailure>,
         /// How many matching fetches fail; `None`, every one until `pass`.
         times: Option<u32>,
+        /// Where.
+        span: Span,
+    },
+    /// Answer one pending screenshot of a canvas or frame.
+    Capture {
+        /// Element id in the command.
+        id: String,
+        /// Requested file.
+        path: String,
+        /// Origin and extent in layout units.
+        clip: Option<[f64; 4]>,
+        /// Pixel width, zero on failure.
+        width: u32,
+        /// Pixel height, zero on failure.
+        height: u32,
+        /// Exception name, empty on success.
+        error: String,
+        /// Exception message.
+        message: String,
         /// Where.
         span: Span,
     },

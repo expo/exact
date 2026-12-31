@@ -981,6 +981,8 @@ prefer visibility-state hidden
 stored secret "auth.token" "fixture-canary"
 expect stored secret "auth.token" none
 fail secret "auth.token" as unavailable
+answer capture "ink" "app:/tmp/a.png" with 64x32
+fail capture "ink" "app:/tmp/a.png" with "UnknownError"
 emit "id" done with 1
 release emit first
 answer socket "wss://a.test/" with [at 0 "a"]

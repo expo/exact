@@ -691,12 +691,22 @@ fn detail_search_requires_a_header_search_and_a_named_result_root() {
 }
 
 #[test]
-fn a_stacked_search_field_belongs_to_a_header() {
+fn search_bar_placement_requires_a_projected_search_field() {
     let source = r#"column:
       header:
         input type="search" aria-label="Find" searchBarPlacement="stacked""#;
     let choice = source.replace("\"stacked\"", "(1 > 0 ? \"stacked\" : \"automatic\")");
+    let button = source.replace("stacked", "button");
+    let toolbar = |s: &str| {
+        s.replace(
+            "header:",
+            r#"row role="toolbar" toolbarPlacement="bottom":"#,
+        )
+    };
     for mapped in [false, true] {
+        lower(&button, mapped).unwrap();
+        lower(&toolbar(&button), mapped).unwrap();
+        lower(&toolbar(&choice.replace("stacked", "button")), mapped).unwrap();
         lower(source, mapped).unwrap();
         lower(&choice, mapped).unwrap();
         lower(
@@ -708,8 +718,16 @@ fn a_stacked_search_field_belongs_to_a_header() {
             source.replace("header:", "row:"),
             source.replace("\"search\"", "\"text\""),
             source.replace("stacked", "drawer"),
+            button.replace("header:", "row:"),
+            toolbar(&button.replace("\"search\"", "\"text\"")),
+            toolbar(&button).replace(r#"role="toolbar" "#, ""),
+            toolbar(source),
+            toolbar(&choice),
+            toolbar(&button.replace("        input", "        row:\n          input")),
         ] {
-            let errs = lower(&bad, mapped).err().expect("invalid placement");
+            let errs = lower(&bad, mapped)
+                .err()
+                .unwrap_or_else(|| panic!("accepted {bad}"));
             assert!(
                 errs.iter()
                     .any(|e| e.message.contains("searchBarPlacement")),

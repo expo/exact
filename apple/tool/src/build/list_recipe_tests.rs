@@ -303,10 +303,11 @@ fn a_world_refuses_a_strip_at_check_and_build() {
 "#,
     )
     .unwrap();
+    let manifest = serde_json::json!({"worlds": {"world": "exact-game-vector-swarm"}});
     let mut selected = Selected::of(&BuildAction::Link);
     selected.set_worlds(true);
     let failure = selected
-        .configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, false))
+        .configure_plan_providers(&plan, &manifest, (false, false, false))
         .unwrap_err();
     let errors = crate::admit::admit_ios_plan(&plan, dir.path(), false).unwrap_err();
     let refusal = errors
