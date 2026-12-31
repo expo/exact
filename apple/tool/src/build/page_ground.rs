@@ -159,7 +159,10 @@ pub(super) fn emit_sheet_ground(out: &mut String, hooks: &super::SwiftHooks) {
     );
     out.when(
         hooks.page_grounds,
-        r"  if entry.presentation == ScenePresentation.fullscreen.rawValue { return entry }
+        r"  if entry.presentation == ScenePresentation.fullscreen.rawValue {
+    // UIKit keeps the presenter behind an overlay across appearance changes.
+    return needsFullscreenBackdrop(host, id) ? nil : entry
+  }
   if entry.modal_group == 0 && entry.column != 3 {
     // UIKit's material shows through the page of a sidebar.
     let material = host.controllers[entry.visit]?.viewIfLoaded?.backgroundColor == .clear

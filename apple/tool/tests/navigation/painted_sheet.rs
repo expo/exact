@@ -72,48 +72,9 @@ fn a_painted_stack_stays_inside_its_sheet() -> Result<()> {
             }
         }
     }
+    mixed_fullscreen_reveals_presenter_in_dark_mode(&mut device)?;
     fullscreen_background_reaches_both_edges(&mut device)?;
-    transparent_fullscreen_keeps_the_presenting_page_visible(&mut device)?;
     device.delete()
-}
-
-fn transparent_fullscreen_keeps_the_presenting_page_visible(device: &mut Simulator) -> Result<()> {
-    let source = fixture(
-        "painted-fullscreen",
-        include_str!("painted_fullscreen.contract"),
-    );
-    let product = build::build_app_from(
-        Options {
-            simulator: true,
-            development: true,
-            reference: false,
-        },
-        "painted-fullscreen",
-        &source,
-    )?;
-    let record = walk(
-        device,
-        &product,
-        "/",
-        &[json!({"press":"Show overlay"})],
-        "",
-    )?;
-    let row = last(&record);
-    assert_eq!(row["refusal"], "");
-    assert!(
-        row["labels"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|label| { label["text"] == "Dismiss" && label["shown"] == true }),
-        "overlay did not open"
-    );
-    let pixel = samples(&record, &[[120., 210.]])[0];
-    assert!(
-        near(pixel, [20, 101, 187]),
-        "expected blue behind overlay, saw {pixel:?}"
-    );
-    Ok(())
 }
 
 fn first_sheet_preserves_the_home_link_frame(device: &mut Simulator) -> Result<()> {
@@ -200,43 +161,100 @@ fn pushed_visit_changes_presenter(device: &mut Simulator) -> Result<()> {
     Ok(())
 }
 
+fn fullscreen_product(name: &str, background: &str, development: bool) -> Result<build::Product> {
+    let mut app = include_str!("painted_fullscreen.contract").to_owned();
+    if background != "transparent" {
+        app = app
+            .replace(" viewport-fit=\"cover\"", "")
+            .replace(" navigationBar=\"none\"", "")
+            .replace("transparent", background);
+    }
+    build::build_app_from(
+        Options {
+            simulator: true,
+            development,
+            reference: false,
+        },
+        name,
+        &fixture(name, &app),
+    )
+}
+
 fn fullscreen_background_reaches_both_edges(device: &mut Simulator) -> Result<()> {
-    let app = include_str!("painted_fullscreen.contract")
-        .replace(" viewport-fit=\"cover\"", "")
-        .replace(" navigationBar=\"none\"", "")
-        .replace("transparent", "#f6f4ec");
-    let source = fixture("fullscreen-ground", &app);
     for development in [false, true] {
-        let product = build::build_app_from(
-            Options {
-                simulator: true,
-                development,
-                reference: false,
-            },
-            "fullscreen-ground",
-            &source,
-        )?;
-        for style in ["dark", "light"] {
-            appearance(device, style)?;
-            let record = walk(
-                device,
-                &product,
-                "/",
-                &[json!({"press":"Show overlay"})],
-                "",
-            )?;
-            let row = last(&record);
-            assert_eq!(row["refusal"], "");
-            let path = std::path::Path::new(row["screenshot"].as_str().unwrap());
-            let shot = super::super::Screenshot::open(path);
-            let pixels =
-                [24, shot.height / 3, shot.height - 24].map(|y| shot.pixel(shot.width / 4, y));
-            assert_eq!(
-                pixels,
-                [[246, 244, 236]; 3],
-                "development={development} {style}"
-            );
+        for (name, background, expected) in [
+            ("fullscreen-ground", "#f6f4ec", [246, 244, 236]),
+            ("painted-fullscreen", "transparent", [20, 101, 187]),
+        ] {
+            let product = fullscreen_product(name, background, development)?;
+            for style in ["dark", "light"] {
+                appearance(device, style)?;
+                let record = walk_capturing(
+                    device,
+                    &product,
+                    "/",
+                    &[json!({"press":"Show overlay"})],
+                    "",
+                    |index| index == 1,
+                )?;
+                let row = last(&record);
+                assert_eq!(row["refusal"], "");
+                assert_eq!(row["hits"]["Dismiss"], "Dismiss");
+                if background != "transparent" {
+                    assert_eq!(row["sheetContentFrame"], row["sheetGuide"]);
+                    assert!(row["sheetGuide"][1].as_f64().unwrap() > 0.);
+                }
+                let path = std::path::Path::new(row["screenshot"].as_str().unwrap());
+                let shot = super::super::Screenshot::open(path);
+                let pixels =
+                    [24, shot.height / 3, shot.height - 24].map(|y| shot.pixel(shot.width / 4, y));
+                assert_eq!(
+                    pixels, [expected; 3],
+                    "{name} development={development} {style}"
+                );
+            }
         }
     }
+    Ok(())
+}
+
+fn mixed_fullscreen_reveals_presenter_in_dark_mode(device: &mut Simulator) -> Result<()> {
+    let product = fullscreen_product("mixed", "light-dark(#f6f4ec, transparent)", false)?;
+    appearance(device, "light")?;
+    super::super::walk_with_capture(
+        device,
+        &product,
+        "/",
+        &[json!({"press":"Show overlay"})],
+        "",
+        &[],
+        |device, name, _, index, _| {
+            if index == 0 {
+                return Ok(None);
+            }
+            let sample = || -> Result<_> {
+                let path = device.screenshot(name)?;
+                let shot = super::super::Screenshot::open(&path);
+                Ok((path, shot))
+            };
+            let (_, light) = sample()?;
+            let x = light.width / 4;
+            assert_eq!(light.pixel(x, light.height / 3), [246, 244, 236]);
+            assert_eq!(light.pixel(x, light.height - 24), [20, 101, 187]);
+            appearance(device, "dark")?;
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                let (path, dark) = sample()?;
+                let pixel = dark.pixel(x, dark.height / 3);
+                if near(pixel, [20, 101, 187]) {
+                    return Ok(Some(path));
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "expected blue behind overlay, saw {pixel:?}"
+                );
+            }
+        },
+    )?;
     Ok(())
 }
