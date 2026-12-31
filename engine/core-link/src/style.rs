@@ -318,7 +318,7 @@ impl Roles {
 
 fn has_accent_scope(plan: &Plan) -> bool {
     plan.bindings
-        .iter()
+        .unique_iter()
         .any(|b| b.is_style(StyleId::AccentColor))
 }
 
@@ -549,20 +549,29 @@ fn set(
     }
     #[cfg(any(not(exact_core_product), exact_box_transforms))]
     if id == K::Transform {
-        use exact_kernel_style::svg::TransformList;
+        use exact_core_plan::paint::BoxMatrix;
+        use exact_kernel_style::style::space::Transform;
         // An `svg` part has its own grammar, and the vector catalogue reads it.
         let text = value.as_str().unwrap_or("none");
-        return Some(
-            TransformList::parse(text).map_or(Declaration::Clear, |list| {
-                Declaration::TransformList(
-                    exact_core_plan::paint::BoxList {
-                        text: text.to_owned().into(),
-                        matrix: list.matrix().map(f32::to_bits),
-                    }
-                    .into(),
-                )
-            }),
-        );
+        return Some(Transform::parse(text).map_or(Declaration::Clear, |list| {
+            let matrix = match list {
+                Transform::Affine(list) => BoxMatrix::Affine(list.matrix().map(f32::to_bits)),
+                Transform::Tilt {
+                    degrees,
+                    perspective,
+                } => BoxMatrix::Tilt(
+                    degrees.to_bits(),
+                    perspective.map_or(0., |px| 1. / px.max(1.)).to_bits(),
+                ),
+            };
+            Declaration::TransformList(
+                exact_core_plan::paint::BoxList {
+                    text: text.to_owned().into(),
+                    matrix,
+                }
+                .into(),
+            )
+        }));
     }
     if let Some(field) = super::paint::field(id.name()) {
         if matches!(value, Value::Option(None)) || unsets(binding.id, value) {

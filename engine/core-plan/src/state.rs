@@ -324,6 +324,8 @@ pub(crate) mod visits;
 pub use guards::{RouteOps, TabGuardVerdict};
 #[cfg(exact_live_reads)]
 mod feeds;
+#[cfg(feature = "app-modules")]
+mod iterators;
 pub(crate) mod rows;
 pub(crate) mod scheduled;
 mod settlement;

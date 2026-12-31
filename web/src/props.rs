@@ -351,7 +351,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::SeekforwardOffset | P::ColorSpace | P::ColorType | P::StatusBarStyle | P::StatusBarAnimation |
         P::Wakelock | P::MidiInputs | P::NavigationInitialDetent |
         P::Start | P::End |
-        P::Partition | P::MessageOrigins | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy |
+        P::Partition | P::FrameNavigation | P::MessageOrigins | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy |
         P::ParagraphDirs | P::NavigationHistory | P::ReturnPresses | P::SystemBarsHidden |
         P::AccessibilityDefaultFocus | P::AccessibilityInputLabels | P::AccessibilityActivationPoint | P::AccessibilityDropPoints | P::AccessibilityDragPoints | P::AccessibilityValue | P::ButtonRole | P::NeutralValue | P::EnabledMin | P::EnabledMax | P::SliderThumbless | P::Severity | P::Alpha |
         P::SvgRelativeFontWeight | P::GlassInteractive | P::Tip | P::TipMessage |

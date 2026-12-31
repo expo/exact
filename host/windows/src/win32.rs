@@ -94,6 +94,8 @@ use engine::engine;
 
 const STOPPED: u32 = WM_APP + 1;
 const CAPTION: u32 = WM_APP + 4;
+#[cfg(feature = "app-code")]
+const PLATFORM_MAIN: u32 = WM_APP + 55;
 #[cfg(feature = "post-attention")]
 const ATTENTION: u32 = WM_APP + 10;
 #[cfg(feature = "copy-text")]
@@ -334,7 +336,75 @@ pub unsafe fn client_size(hwnd: HWND) -> Result<(u32, u32), String> {
 #[cfg(feature = "slider")]
 pub(super) type Drag = std::sync::Arc<std::sync::Mutex<Option<i32>>>;
 
+#[cfg(feature = "app-code")]
+struct Win32MainQueue {
+    inner: std::sync::Arc<
+        std::sync::Mutex<Option<(isize, Vec<display::app_code::PendingMainClosure>)>>,
+    >,
+}
+
+#[cfg(feature = "app-code")]
+impl Win32MainQueue {
+    fn new(hwnd: HWND) -> Self {
+        Self {
+            inner: std::sync::Arc::new(std::sync::Mutex::new(Some((hwnd as isize, Vec::new())))),
+        }
+    }
+
+    fn hook(&self) -> display::app_code::DesktopPlatformMainHook {
+        let inner = self.inner.clone();
+        std::sync::Arc::new(move |closure, done| {
+            let pending = display::app_code::PendingMainClosure::new(closure, done);
+            let target = {
+                let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+                // One message drains the whole queue, so a burst cannot fill the window's own.
+                guard.as_mut().and_then(|(hwnd, queue)| {
+                    queue.push(pending);
+                    (queue.len() == 1).then_some(*hwnd)
+                })
+            };
+            if let Some(hwnd) = target {
+                if unsafe { PostMessageW(hwnd as HWND, PLATFORM_MAIN, 0, 0) } == 0 {
+                    // Window message queue is gone; cancel queued jobs if still present.
+                    let leftover = {
+                        let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.take().map(|(_, q)| q).unwrap_or_default()
+                    };
+                    for job in leftover {
+                        job.cancel("Win32 window closed");
+                    }
+                }
+            }
+        })
+    }
+
+    fn drain(&self, hwnd: HWND) {
+        let jobs = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .as_mut()
+                .map(|(_, q)| std::mem::take(q))
+                .unwrap_or_default()
+        };
+        for job in jobs {
+            job.run_windows(hwnd.cast());
+        }
+    }
+
+    fn close(&self) {
+        let leftover = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            guard.take().map(|(_, q)| q).unwrap_or_default()
+        };
+        for job in leftover {
+            job.cancel("Win32 window closed");
+        }
+    }
+}
+
 struct Port {
+    #[cfg(feature = "app-code")]
+    platform_main: Win32MainQueue,
     #[cfg(feature = "appearance")]
     settings: Option<windows::UI::ViewManagement::UISettings>,
     #[cfg(feature = "taskbar-badge")]
@@ -406,6 +476,8 @@ impl Port {
 
 impl Drop for Port {
     fn drop(&mut self) {
+        #[cfg(feature = "app-code")]
+        self.platform_main.close();
         // Free the chord first, while the window can still answer it.
         #[cfg(feature = "global-shortcuts")]
         drop(self.hotkey.take());
@@ -536,9 +608,17 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let (guard, decisions) = closing::pair(app.program.guarded);
     #[cfg(feature = "global-shortcuts")]
     let mut app = app;
+    #[cfg(feature = "app-code")]
+    let platform_main = {
+        let queue = Win32MainQueue::new(hwnd);
+        app.calls.attach_platform_main(queue.hook());
+        queue
+    };
     #[cfg(feature = "system-theme")]
     let settings = theme::settings().ok();
     let port = Box::new(Port {
+        #[cfg(feature = "app-code")]
+        platform_main,
         #[cfg(feature = "appearance")]
         settings: settings.clone(),
         #[cfg(feature = "taskbar-badge")]
@@ -1109,12 +1189,19 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             #[cfg(feature = "storage")]
             finish(hwnd);
         }
+        #[cfg(feature = "app-code")]
+        PLATFORM_MAIN => {
+            (*sender).platform_main.drain(hwnd);
+            return 0;
+        }
         STOPPED => {
             // The loop of an open menu does not end with the thread's own.
             EndMenu();
             PostQuitMessage(0);
         }
         WM_NCDESTROY => {
+            #[cfg(feature = "app-code")]
+            (*sender).platform_main.close();
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             return DefWindowProcW(hwnd, message, wparam, lparam);
         }

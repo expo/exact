@@ -77,7 +77,7 @@ fn seeded_live_gtk_only_admits_declared_state_and_owned_commands() {
     .is_err());
 }
 
-pub(in super::super) fn publish(
+pub(in crate::desktop) fn publish(
     f: &Fixture,
     app: &Installation,
     seq: u64,

@@ -692,6 +692,15 @@ impl Cache {
         })
     }
 
+    /// The source of the last picture that this image showed.
+    #[cfg(feature = "uniform")]
+    pub fn last(&self, scene: &exact_scene::Snapshot, row: &ImageNodeRow) -> Option<&str> {
+        let generation = scene.item(row.node)?.node.generation;
+        self.displayed
+            .get(&(row.node, generation))
+            .map(String::as_str)
+    }
+
     /// The state of the picture of `row` itself.
     fn own(&self, row: &ImageNodeRow) -> Option<&State> {
         let source = self.opening.source(row);

@@ -459,7 +459,7 @@ On the web, the colours and lines need a browser with the [CSS Custom Highlight 
 
 In a Windows contrast theme, the system supplies the text and background colours. Italics, weight and lines still apply.
 
-Android, Linux and Windows refuse `decorations` on a `text`. On Linux, an app with a Rust drawing, live activities or signed updates refuses them too, and so does one with `openWindow()` beside native modules or the clipboard. A Markdown editor and a `text` or field with `atoms` have paint of their own, so they refuse it everywhere.
+Android, Linux and Windows refuse `decorations` on a `text`. On Linux, an app with server regions or a game refuses them too, and so does one with `openWindow()` beside native modules or the clipboard. A Linux app with live activities or signed updates needs [a presenter that paints them](platforms/linux.md#decorations-beside-updates-or-activities). A Markdown editor and a `text` or field with `atoms` have paint of their own, so they refuse it everywhere.
 
 A Linux app that posts reminders can use `decorations` on a field. This one needs `"packages": ["@exact/notifications"]` and the grant `notifications.deliver` in `app.json`:
 
@@ -2302,9 +2302,27 @@ component App
     iframe src="data:text/html,<p id='page'>Page 1</p><button onclick='page.textContent=`Page 2`'>Turn</button> <a href='https://example.com/'>Notes</a>" sandbox="allow-scripts" height=200 navigate=follow
 ```
 
-A script that clicks a link by itself gets no report. It can use a person’s press to click a different link, so check `e.destination` before opening it. On iOS and macOS, the first navigation within half a second of a tap or click in that frame can report a same-frame HTTP or HTTPS link or form. A later script cannot reuse the press. On Windows a new window or a change of `location` during a press can also produce a report.
+By default, a script that clicks a link by itself gets no report. It can use a person’s press to click a different link, so check `e.destination` before opening it. On iOS and macOS, the first navigation within half a second of a tap or click in that frame can report a same-frame HTTP or HTTPS link or form. A later script cannot reuse the press. On Windows a new window or a change of `location` during a press can also produce a report.
 
 Use `sandbox="allow-scripts"` only with scripts you trust. On iOS it requires `navigate=`. On macOS, Windows and Linux you can use `message=` instead or together with `navigate=`.
+
+On Android, add `-exact-navigation="all"` to hear about attempts to leave a message without a press. Put `preventDefault()` before any branch. The message stays visible. This example shows `automatic https://example.com/next` for the refresh and opens the browser only for a press on **Read more**.
+
+```contract
+component App
+  state last = ""
+  action went(e: FrameNavigation)
+    preventDefault()
+    last = e.navigationType + " " + e.destination
+    if e.navigationType == "push" && e.destination == "https://example.com/"
+      openURL(e.destination)
+  view
+    column
+      iframe src="data:text/html,<meta http-equiv='refresh' content='0;url=https://example.com/next'><a href='https://example.com/'>Read more</a>" sandbox="" navigate=went -exact-navigation="all" height=120
+      text last
+```
+
+A meta refresh or a script setting `location` without a gesture reports `"automatic"`. WebView reports a gesture as `"push"`, even when a script uses the press to choose the address. Check both fields before opening it. The same rules apply with `sandbox="allow-scripts"`. Form reports still omit field values. Omit `-exact-navigation` to keep automatic attempts out of the action.
 
 On Android, you can decide which addresses an HTTPS page opens in the frame. Use `sandbox=""`, `sandbox="allow-scripts"` or a [partition](#give-a-tab-its-own-storage) such as `partition="persist:work"`. Omit `messageOrigins` and `newwindow=`. Links that ask for a new window go through the same tab. Put `preventDefault()` before any branch. Android stops each top-level HTTP or HTTPS navigation that WebView reports. To approve a destination, start a fresh GET with `navigate`.
 

@@ -93,13 +93,14 @@ fn selections<'a>(page: &'a mut Page, census: &'a mut Census) -> [&'a mut bool; 
 }
 
 // Replay enables the flags captured for this script and preserves earlier selections.
-type ScriptFlags<T> = [T; 20];
+type ScriptFlags<T> = [T; 21];
 
 fn script_flags(facts: &Facts) -> ScriptFlags<&Cell<bool>> {
     [
         &facts.expr_finite,
         &facts.list_maximum,
         &facts.flat_view,
+        &facts.open_row_edits,
         &facts.view_each,
         &facts.covered_regions,
         &facts.member_collection,

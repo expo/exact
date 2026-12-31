@@ -467,7 +467,12 @@ A token can name a colour of iOS, macOS or the web, and ends with the colours fo
 
 ```text
 theme
-  board.line = -exact-platform-color(ios systemTealColor, macos systemTealColor, web CanvasText, light-dark(#30b0c7, #40c8e0))
+  board.line = -exact-platform-color(ios systemTealColor, macos systemMintColor, web CanvasText, light-dark(#30b0c7, #40c8e0))
+  AccentColor = -exact-platform-color(macos controlAccentColor, ios tintColor, #123456)
+```
+
+```text
+canvas surface=board(line=color("board.line"), dot=color("AccentColor")) width=320 height=180
 ```
 
 Use the Objective-C class property name from `UIColor` for `ios` and `NSColor` for `macos`.
@@ -475,11 +480,16 @@ Forma checks each name against its platform's list, including names in a `when` 
 For example, if you write `ios systemTelColor`, `exact check` suggests `systemTealColor`.
 Your app supplies the assets you name with `named:`.
 
-`color("board.line")` gives a surface on the web `CanvasText`. On every native host the surface and a
-box take the last argument, here `light-dark(#30b0c7, #40c8e0)`. That includes iOS and macOS, also
-when the token names one of their colours, such as `ios systemTealColor`. For a colour that follows
-the person's device, pass a role: `color("-exact-label")` is the system's label colour on iOS and
-macOS, and comes from the wallpaper's palette on Android.
+On iOS the line takes UIKit’s teal and the dot takes the view’s tint. On macOS they take
+AppKit’s mint and the system accent. The nearest `accent-color` sets the dot. An inner
+`accent-color="auto"` restores the design’s `AccentColor`. On iOS, a token that names
+`tintColor` follows the local accent in the canvas’s colour scheme. With `auto` it takes
+the window’s tint. The canvas reads the colours again when the appearance, contrast or
+accent changes. On the web the line takes `CanvasText`.
+
+Android, Linux and Windows use the last argument. So do iOS and macOS if the token omits
+that platform or the named asset is missing. A native box or text still takes the last
+argument on every host. To match a box and a canvas, give both a `light-dark()` pair.
 
 ## Hear fingers, the mouse and keys
 

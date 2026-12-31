@@ -10,6 +10,7 @@ name = "exact-apple-tool"
 path = "src/main.rs"
 
 [dependencies]
+exact-forma = { path = "../../forma" }
 exact-shader-build = { path = "../../toolchain/shader" }
 exact-auth-oauth = { path = "../../auth/oauth" }
 exact-library-build = { path = "../../app-library/build" }

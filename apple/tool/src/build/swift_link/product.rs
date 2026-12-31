@@ -316,6 +316,7 @@ pub(super) fn link_and_finalize(
         hooks.resident, "the development host", "LiveReload.swift" => ["LiveDevReloader"];
         hooks.app_http && (hooks.ibex_carrier || !hooks.app_code) && hooks.has_script_background_tasks(), "background_tasks and `exact:http`", "WakeHTTP.swift" => ["WakeHTTP", "exact_wake_http_install", "exact_wake_http_cancel", "exact_wake_http_free"];
         hooks.app_code && hooks.app_services.any(), "compiled app services", "LibraryServices.swift" => ["ExactLibraryServicesHost", "exact_library_services_install"];
+        hooks.app_code && hooks.app_services.streams, "compiled app streams", "StreamFramePacer.swift" => ["ExactStreamFramePacer", "exact_mac_calls_pump_frame"];
         hooks.app_code && hooks.app_services.transfers, "compiled app background transfers", "LibraryHttpTransfers.swift" => ["LibraryBackgroundTransferManager", "exactHandleLibraryBackgroundURLSession"];
         hooks.app_code && hooks.app_services.sockets, "compiled app WebSockets", "LibrarySockets.swift" => ["LibrarySocketsPool", "exact_library_sockets_install"];
         hooks.app_upload, "an uploaded app file", "HttpUpload.swift" => ["HttpUpload"];
@@ -383,17 +384,20 @@ pub(super) fn link_and_finalize(
     }
     opts.minimum_os = ctx.minimum_os.to_owned();
     ctx.own.apply_plist(&mut opts);
-    if ctx.own.config.app_services.secrets {
-        if let Some(desc) = ctx
+    if ctx.hooks.app_code || ctx.own.config.app_services.any() {
+        if let Some(perms) = ctx
             .manifest
             .json
-            .pointer("/apple/permissions/NSFaceIDUsageDescription")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.trim().is_empty())
+            .pointer("/apple/permissions")
+            .and_then(|v| v.as_object())
         {
-            opts.usage_descriptions
-                .entry("NSFaceIDUsageDescription".into())
-                .or_insert_with(|| desc.to_owned());
+            for (key, value) in perms {
+                if let Some(desc) = value.as_str().filter(|s| !s.trim().is_empty()) {
+                    opts.usage_descriptions
+                        .entry(key.clone())
+                        .or_insert_with(|| desc.to_owned());
+                }
+            }
         }
     }
     widgets::package(ctx, &mut opts, &entitlements)?;

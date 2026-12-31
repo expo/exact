@@ -9,6 +9,7 @@ struct Heard {
   var clock = [Double]()
   var reads = 0
   var scheme: UInt64 = 0
+  var platform: UInt64 = 0
   var accent: UInt64 = 0
   var shaderArgs = [UInt8]()
   var posts: [(String, String)] = []
@@ -26,12 +27,16 @@ nonisolated(unsafe) private var given: [UInt8] = []
 func exact_session_surface_args(
   _ session: OpaquePointer, _ node: UInt32, _ generation: UInt32,
   _ length: UnsafeMutablePointer<Int>, _ pans: UnsafeMutablePointer<UInt32>,
-  _ context: UnsafeMutableRawPointer, _ colour: (UnsafeMutableRawPointer?, UInt32) -> UInt64
+  _ context: UnsafeMutableRawPointer,
+  _ colour: (UnsafeMutableRawPointer?, UInt32, UnsafePointer<UInt8>?, Int) -> UInt64
 ) -> UnsafePointer<UInt8>? {
   heard.reads += 1
   if node == 1 {
-    heard.scheme = colour(context, 0)
-    heard.accent = colour(context, .max)
+    heard.scheme = colour(context, 0, nil, 0)
+    heard.accent = colour(context, .max, nil, 0)
+    heard.platform = Array("controlAccentColor".utf8).withUnsafeBufferPointer {
+      colour(context, .max - 1, $0.baseAddress, $0.count)
+    }
     given = Array("1-\(String(heard.accent, radix: 16))".utf8)
   } else {
     given = node == 0 ? heard.shaderArgs : Array("\(node)".utf8)
@@ -119,3 +124,7 @@ struct ExactSceneColourScope {
 }
 
 enum SceneFlag { static let fieldEditable: UInt32 = 256, disabled: UInt32 = 1 }
+
+extension NSColor {
+  @objc class var fixtureAccent: NSColor { .magenta }
+}

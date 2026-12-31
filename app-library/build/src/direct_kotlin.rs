@@ -118,6 +118,7 @@ pub(crate) fn parse_kotlin_export_header(text: &str) -> Result<ExportDecl, Strin
         app_type,
         sources,
         direct,
+        stream_sources: std::collections::BTreeMap::new(),
     })
 }
 

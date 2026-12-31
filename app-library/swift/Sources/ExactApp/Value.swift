@@ -175,14 +175,14 @@ extension ExactUnit: ExactContractValue {
 }
 
 extension Optional: ExactContractValue where Wrapped: ExactContractValue {
-  public func toExactValue() -> Value {
+  public func toExactValue() -> ExactApp.Value {
     switch self {
     case .none: return .none
     case .some(let value): return .some(value.toExactValue())
     }
   }
 
-  public static func fromExactValue(_ value: Value) -> Wrapped?? {
+  public static func fromExactValue(_ value: ExactApp.Value) -> Wrapped?? {
     guard case .option(let inner) = value else { return nil }
     guard let inner else { return .some(nil) }
     guard let decoded = Wrapped.fromExactValue(inner) else { return nil }

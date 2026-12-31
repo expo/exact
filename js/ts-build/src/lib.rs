@@ -30,7 +30,7 @@ pub use exact_js_admit::{
     app_grant_export, check_app_grants, GrantExport, GrantedCapabilities, CONVEX,
     CONVEX_NEEDS_ACTOR, CONVEX_NEEDS_MODULE,
 };
-pub use local::bundle_local_esm;
+pub use local::{bundle_local_esm, other_declaration};
 pub use snapshot::watch_hoisted_inputs;
 pub use web::{bundle_app_sources, factory_esm, AppBundleCache, Factory, RustBuild, RustModule};
 
