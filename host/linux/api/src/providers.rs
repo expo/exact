@@ -250,10 +250,8 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
         _ => return Err("Missing Linux module binding".into()),
     };
     if data.has_queries() {
-        if data.collection.is_some() || data.module.is_some() || reminders(plan) {
-            return Err(
-                "Linux Rust queries need an app without a collection, app.ts and reminders.".into(),
-            );
+        if data.collection.is_some() || data.module.is_some() {
+            return Err("Linux Rust queries need an app without a collection or app.ts.".into());
         }
         if !exact_core_plan::has_app_sources(plan) {
             return Err(
@@ -422,6 +420,8 @@ pub fn decode(bytes: &[u8], expected: [u8; 32]) -> Result<(App, Plan), String> {
 pub struct Saved {
     /// None if the session has no folder for the app's data.
     pub root: Option<std::path::PathBuf>,
+    /// The read grants of a worker when no module provides the folder.
+    pub reads: Option<std::sync::Arc<str>>,
     pub decoders: std::collections::BTreeMap<String, Decoder>,
 }
 

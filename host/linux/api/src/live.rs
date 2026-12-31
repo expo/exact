@@ -29,9 +29,31 @@ pub fn keeps_files(app: &App) -> bool {
     grants(app).lines().any(|line| line.starts_with("fs."))
 }
 
+/// Give the window the same picture paths that the worker can read.
+#[cfg(feature = "providers")]
+pub fn open_pictures(app: &mut App, folder: std::path::PathBuf) {
+    if app.images.folder.is_some() {
+        return;
+    }
+    let reads = grants(app)
+        .lines()
+        .filter(|line| line.starts_with("fs.read "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if !reads.is_empty() {
+        app.images.folder = Some(Box::new(providers::Saved {
+            root: Some(folder),
+            reads: Some(reads.into()),
+            decoders: Default::default(),
+        }));
+    }
+}
+
 /// Each ends the protocol of a presenter that sends requests beside live queries.
 pub const READS: &str = "+reads";
 pub const SENDS: &str = "+sends";
+
+pub const TRANSFERS: &str = "+transfers";
 
 /// Ends the protocol of a presenter that moves boxes beside live queries.
 pub const MOTION: &str = "+motion";
@@ -51,7 +73,15 @@ pub fn window_parts(app: &App, plan: &Plan) -> Vec<(&'static str, &'static str)>
     };
     let moves = interactions(plan, false).motion;
     let moves = moves.then_some((MOTION, MOTION_REPAIR));
-    transport.into_iter().chain(moves).collect()
+    let transfers = exact_core_plan::native_tables::plan_uses_transfers(plan).then_some((
+        TRANSFERS,
+        "Install the Linux query presenter with the `transfers` Cargo feature for drop targets.",
+    ));
+    transport
+        .into_iter()
+        .chain(moves)
+        .chain(transfers)
+        .collect()
 }
 
 pub fn receipt(app: &App) -> Option<&Receipt> {
@@ -116,7 +146,8 @@ pub fn drawing(app: &App) -> Option<(&activity::Drawing, bool)> {
 /// A context menu alone is an optional part of the smaller presenters.
 pub(super) fn provider(_app: &App, _plan: &Plan) -> Provider {
     #[cfg(feature = "query-clock")]
-    if presenter::needs_commands(_plan)
+    if exact_core_plan::native_tables::plan_uses_transfers(_plan)
+        || presenter::needs_commands(_plan)
         || cfg!(feature = "tray") && status_item(_plan)
         || interactions(_plan, false).motion
         || transport(_app, _plan) != Transport::Offline

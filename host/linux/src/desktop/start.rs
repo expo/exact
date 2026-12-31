@@ -56,6 +56,8 @@ pub fn run_queries(provider: api::Provider) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .with_file_name(api::live::FILE);
     let (app, plan) = bundle.decode(|data| api::live::decode(data, &file, provider))?;
+    #[cfg(feature = "query-files")]
+    let app = query_pictures(app)?;
     entry.admit(&plan)?;
     if dev && !app.dev {
         return Err("wrong Linux query launch mode".into());
@@ -84,6 +86,8 @@ pub fn run_query_windows() -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .with_file_name(api::live::FILE);
     let (app, plan) = bundle.decode(|data| api::live::decode(data, &file, provider))?;
+    #[cfg(feature = "query-files")]
+    let app = query_pictures(app)?;
     if dev && !app.dev {
         return Err("wrong Linux query launch mode".into());
     }
@@ -155,6 +159,15 @@ pub(super) fn linked_transport(
         return Err("This Linux presenter lacks the required HTTP transport".into());
     }
     Ok(transport)
+}
+
+#[cfg(feature = "query-files")]
+fn query_pictures(mut app: api::App) -> Result<api::App, String> {
+    if api::live::keeps_files(&app) {
+        let folder = data_dir(&app)?;
+        api::live::open_pictures(&mut app, folder);
+    }
+    Ok(app)
 }
 
 /// What the live queries of `app` may ask for.
@@ -361,6 +374,8 @@ pub(super) fn show_providers(
         size,
     } = launch;
     app.images.open_saved(&plan, data_dir(&app).ok());
+    #[cfg(feature = "query-files")]
+    let mut app = query_pictures(app)?;
     entry.check(&plan)?;
     if dev && !app.dev {
         return Err("wrong Linux module launch mode".into());
