@@ -61,6 +61,12 @@ const OWN: &[Own] = &[
         moved: &[],
     },
     Own {
+        name: "runs",
+        page: "runs",
+        size: [200, 186],
+        moved: &[],
+    },
+    Own {
         name: "vector",
         page: "vector",
         size: [200, 168],
@@ -256,14 +262,18 @@ fn plan_list(plan: exact_plan::Plan) -> Result<Listed, String> {
     Ok((with_scene(plan, exact_painted::read)?, vectors))
 }
 
-fn with_scene<R>(plan: exact_plan::Plan, read: impl FnOnce(&Snapshot) -> R) -> R {
-    let session = support::start_with(plan, |engine| {
+fn opened(plan: exact_plan::Plan) -> support::Harness {
+    support::start_with(plan, |engine| {
         let driver = || {
             let shaper = Rc::new(RefCell::new(BundledShaper::default()));
             exact_core_layout::driver_all_with_inline(shaper)
         };
         engine.set_tier2_layout_factory(Box::new(driver), Box::new(()));
-    });
+    })
+}
+
+fn with_scene<R>(plan: exact_plan::Plan, read: impl FnOnce(&Snapshot) -> R) -> R {
+    let session = opened(plan);
     let mut tables = session.snapshot().tables();
     let nodes = session.engine.style_snapshot().unwrap();
     let mut casts = vec![];
@@ -847,6 +857,7 @@ fn each_colour_of_the_platforms_is_the_hosts() {
         text "c" color="-exact-system-red"
         text "d"
         text "E" color="light-dark(#111111, #222222)" text-transform="uppercase"
+        text "f" color="#000000"
       image "photo" width=9 height=9 alt="" -exact-tint-color="-exact-system-green"
 "##;
     let plan = contract::compile(page).unwrap();
@@ -890,9 +901,48 @@ fn each_colour_of_the_platforms_is_the_hosts() {
         shown(ColourRole::SystemRed),
         0xffffffff,
         0x222222ff,
+        0x000000ff,
         shown(ColourRole::SystemGreen),
     ];
     assert_eq!(colours, expected);
+}
+
+/// The text around a run is not published again when only the run's background changes. A text whose runs
+/// have no background is published as it is on other hosts.
+#[test]
+fn a_background_that_comes_later_has_its_box() {
+    let page = r##"component Late:
+  state late = false
+  action mark:
+    late = !late
+  view:
+    column width=200:
+      button "Mark" appearance="none" press=mark testId="mark"
+      text:
+        text "Order 1042 is "
+        text "late" background-color=(late ? "#ffd60a" : "transparent")
+      text:
+        text "Read the "
+        text "rules" color="#ff0000" opacity=0.5
+"##;
+    let mut app = opened(contract::compile(page).unwrap());
+    let grounds = |app: &support::Harness| {
+        let read = exact_painted::read(app.snapshot()).unwrap();
+        assert!(read.display.iter().all(|drawing| drawing.unread.is_none()));
+        let decors = read.display.iter().filter_map(|it| it.decor.as_ref());
+        let runs = decors.flat_map(|decor| &decor.runs);
+        let grounds = runs.map(|run| (run.paint.background_light, run.pieces.len()));
+        grounds.collect::<Vec<_>>()
+    };
+    let lines = app.snapshot().rows::<exact_scene::GlyphLines>().values();
+    let boxes = lines.map(|(_, wire)| exact_scene::run_boxes::read(wire).unwrap().len());
+    // The first is the text of the button.
+    assert_eq!(boxes.collect::<Vec<_>>(), [0, 1, 0]);
+    assert_eq!(grounds(&app), []);
+    support::press(&mut app, "mark");
+    assert_eq!(grounds(&app), [(0xffd60aff, 1)]);
+    support::press(&mut app, "mark");
+    assert_eq!(grounds(&app), []);
 }
 
 /// So the page that the keyboard moves has the pixels of one that is laid out at each height.
@@ -1318,22 +1368,4 @@ fn seeded_vector_a_pixel_to_the_right_is_refused() {
         }
     };
     refused("vector", |_| (), fault);
-}
-
-/// Glyph lines carry a run's text and not its box.
-#[test]
-#[ignore = "runs with the pages' engine"]
-fn seeded_run_with_its_own_background_is_refused() {
-    let page = |style: &str| {
-        let run = format!("        text \"b\"{style}\n");
-        let (read, _) = page_list(&format!(
-            "component Run:\n  view:\n    column:\n      text:\n        text \"a\"\n{run}"
-        ))
-        .unwrap();
-        let named = read.display.iter().filter_map(|drawing| drawing.unread);
-        named.collect::<Vec<_>>()
-    };
-    assert_eq!(page(""), [""; 0]);
-    let named = page(" background-color=\"#ff0000\"");
-    assert_eq!(named, [exact_painted::RUN]);
 }

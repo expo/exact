@@ -270,10 +270,14 @@ pub(crate) fn document(
         false,
         plan.facts.development,
     );
+    let unsent = (!plan.mutations.is_empty()).then_some(!crate::admission::auth::declared(&draft));
     let send = if eager {
-        let response = response_body(RESPONSE, true, keep_headers, plan.has_pictures())?;
+        let response = response_body(RESPONSE, true, keep_headers, plan.has_pictures(), unsent)?;
         let response = crate::live_reads::tagged(plan, response);
-        format!("return fetch(request.url,options){response};")
+        format!(
+            "{}return fetch(request.url,options){response};",
+            proof_capture(unsent)
+        )
     } else {
         // Observe a rejection until adoption. Unclaimed requests never read the body.
         "const reply=fetch(request.url,options);reply.catch(()=>{});return reply;".into()
@@ -1086,13 +1090,22 @@ pub(crate) fn wire_transport(
     } else {
         format!("const requestFor=(source,args)=>{factory};")
     };
+    // Authenticated sends may wait for a lock or a worker.
+    let unsent = transport.mutations.then_some(!transport.account);
     let normalized = launch || normalized || transport.pictures;
     // Only a deferred boot needs to wake on settlement before adoption.
     let mut response = if transport.eager {
         String::new()
     } else {
-        response_body(RESPONSE, normalized, keep_headers, transport.pictures)?
+        response_body(
+            RESPONSE,
+            normalized,
+            keep_headers,
+            transport.pictures,
+            unsent,
+        )?
     };
+    let before = pick(!transport.eager, proof_capture(unsent));
     let settle = if transport.pictures {
         "settlePicture"
     } else {
@@ -1104,7 +1117,7 @@ pub(crate) fn wire_transport(
     );
     let carrier = if transport.startup {
         let sender = if launch {
-            format!("function sendRequest(entry,referrer,held){{const {{capability,request,forced=false}}=entry;(held?.reply??fetchRequest(request,entry.controller=new AbortController(),forced,referrer)){response};}}")
+            format!("function sendRequest(entry,referrer,held){{const {{capability,request,forced=false}}=entry;{before}(held?.reply??fetchRequest(request,entry.controller=new AbortController(),forced,referrer)){response};}}")
         } else {
             let options = request_options(
                 ",referrer",
@@ -1112,7 +1125,7 @@ pub(crate) fn wire_transport(
                 transport.bare,
                 transport.development,
             );
-            format!("function sendRequest(entry,referrer){{const {{capability,request,forced=false}}=entry,controller=entry.controller=new AbortController();{options}fetch(request.url,options){response};}}")
+            format!("function sendRequest(entry,referrer){{const {{capability,request,forced=false}}=entry,controller=entry.controller=new AbortController();{options}{before}fetch(request.url,options){response};}}")
         };
         startup_carrier(&sender, launch, transport)
     } else {
@@ -1132,7 +1145,7 @@ pub(crate) fn wire_transport(
             );
             format!("{options}fetch(request.url,options)")
         };
-        format!("function carry(capability,request,controller,forced){{/*split-reads.early*/{send}{response};}}")
+        format!("function carry(capability,request,controller,forced){{/*split-reads.early*/{before}{send}{response};}}")
     };
     let grant = if transport.startup {
         ";book.set(capability,Object.assign(entry,{capability,status:'Pending'}));"
@@ -1265,11 +1278,20 @@ fn request_options(referrer: &str, timeouts: bool, bare: bool, development: bool
     format!("{limit}const options={{method:request.method,headers:request.headers,body:request.body||undefined,signal:controller.signal,redirect:'error',credentials:'omit'{referrer}}};{cache}")
 }
 
+fn proof_capture(unsent: Option<bool>) -> &'static str {
+    match unsent {
+        Some(true) => "let u=navigator.onLine===false;",
+        Some(false) => "let u=false;",
+        None => "",
+    }
+}
+
 fn response_body(
     template: &str,
     normalized: bool,
     keep_headers: bool,
     pictures: bool,
+    unsent: Option<bool>,
 ) -> Result<String, String> {
     for (marker, count) in [
         ("/*reply{*/", 4),
@@ -1288,7 +1310,19 @@ fn response_body(
     }
     let body = super::select_template(template.trim_end(), "keep-headers", keep_headers);
     let body = super::select_template(&body, "picture", pictures);
-    Ok(super::select_template(&body, "reply", !normalized))
+    let mut body = super::select_template(&body, "reply", !normalized);
+    // Booleans hold the pre-fetch proof; zero records received headers.
+    body.patch("/*request.received*/", pick(unsent.is_some(), "u=0;"))?;
+    if unsent == Some(true) {
+        body = body.replace("'Network'", "u&&'Unsent'||'Network'");
+    }
+    if unsent.is_some() {
+        body = body.replace(
+            "kind:error.kind||",
+            "kind:u===0&&error.kind==='Unsent'?'Network':error.kind||",
+        );
+    }
+    Ok(body)
 }
 
 #[cfg(test)]

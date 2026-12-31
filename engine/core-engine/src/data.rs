@@ -963,14 +963,25 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             (failure.http_reason)(&self.plan, row, &body)
                         });
                     let message = format!("{source}: HTTP {status} from {origin}");
-                    let mut failure = WorkFailure::new("error", &message, &reason);
+                    let code = if matches!(target, WorkTarget::Mutation { .. })
+                        && matches!(status, 502 | 504)
+                        && reason.is_empty()
+                    {
+                        "unknown"
+                    } else {
+                        "error"
+                    };
+                    let mut failure = WorkFailure::new(code, &message, &reason);
                     failure.1 = refused;
                     Err(failure)
                 }
             }
             (true, Some(Reply::Failed { kind, message })) => {
                 let code = match kind {
-                    FailureKind::Network => "offline",
+                    FailureKind::Network if matches!(target, WorkTarget::Mutation { .. }) => {
+                        "unknown"
+                    }
+                    FailureKind::Network | FailureKind::Unsent => "offline",
                     FailureKind::Timeout => "timeout",
                     FailureKind::Refused => "refused",
                     FailureKind::Status | FailureKind::Decode => "error",

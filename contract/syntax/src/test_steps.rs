@@ -94,7 +94,7 @@ macro_rules! concat_words {
     ($first:literal $(, $rest:literal)*) => { concat!($first $(, ", ", $rest)*) };
 }
 
-failure_words!(FetchFailure { Timeout => "timeout", Refused => "refused", Status => "status", Decode => "decode" });
+failure_words!(FetchFailure { Timeout => "timeout", Refused => "refused", Status => "status", Decode => "decode", Unsent => "unsent" });
 failure_words!(CallFailureKind { UnknownSource => "unknown-source", BadArguments => "bad-arguments", Unavailable => "unavailable" });
 
 /// A failed app call, either a protocol failure or an application error.

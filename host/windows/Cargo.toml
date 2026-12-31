@@ -130,7 +130,7 @@ uniform = [
     "forms",
     "motion",
     "display/drawn-elsewhere",
-    "dep:exact-core-engine",
+    "exact-core-engine/uniform",
     "dep:exact-core-layout",
     "dep:exact-uniform",
     "dep:exact-uniform-windows",
