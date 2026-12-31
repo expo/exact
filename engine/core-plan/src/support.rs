@@ -404,8 +404,10 @@ pub(crate) fn moves_no_box(key: &str) -> bool {
 
 /// Contract validates this declaration and the browser reads it. A native plan
 /// keeps the wire binding for indexing, with no admission key or presenter.
+pub(crate) const BROWSER_ONLY: exact_schema::StyleId = exact_schema::StyleId::TouchCallout;
+
 pub(crate) fn browser_only(b: &exact_plan::BindingsRow) -> bool {
-    crate::BindingKey::is_style(b, exact_schema::StyleId::TouchCallout)
+    crate::BindingKey::is_style(b, BROWSER_ONLY)
 }
 
 pub(crate) fn binding(kind: exact_plan::BindingKind, id: u16) -> Option<Lower> {

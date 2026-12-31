@@ -624,26 +624,18 @@ impl Host {
         );
         if hooks.vectors {
             selected.select_vector_features(plan);
-            let uikit = &selected.config.uikit;
             files.swift(true, "vectors/Host");
-            files.group("vectors/swift", &["VectorRecord", "VectorView"]);
-            files.swift(uikit.vector_gradients, "vectors/swift/VectorGradients");
-            files.swift(hooks.vector_loops, "vectors/swift/VectorLoops");
-            if hooks.vector_motion {
-                files.group("vectors/swift", &["VectorMotion", "VectorDashes"]);
-                files.swift(true, "vectors/Timing");
-                files.swift(true, "transform/TransitionTiming");
-            }
-            let colours = !hooks.vector_colours.is_empty();
-            if colours {
-                *swift += &super::system_colours::swift(&hooks.vector_colours);
-            }
-            bindings.required_flags.extend(swift_defines([
-                (uikit.vector_clips, "VECTOR_CLIPS"),
-                (uikit.vector_gradients, "VECTOR_GRADIENTS"),
-                (hooks.vector_motion, "VECTOR_DASHES"),
-                (colours, "VECTOR_SYSTEM_COLOURS"),
-            ]));
+            files.swift(hooks.vector_motion, "vectors/Timing");
+            files.swift(hooks.vector_motion, "transform/TransitionTiming");
+            bindings
+                .required_flags
+                .extend(swift_defines(super::vectors::reader(
+                    &selected.config.uikit,
+                    hooks,
+                    false,
+                    files,
+                    swift,
+                )));
         }
         files.swift(self.host_visits, "embedding/HostVisits");
         files.swift(self.title_sizing, "embedding/TitleSurface");

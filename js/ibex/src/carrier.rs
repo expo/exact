@@ -186,14 +186,8 @@ impl IbexAppCarrier {
         verify_ibc_bytes(&ibc_bytes).map_err(|e| e.to_string())?;
         let mut sources = BTreeMap::new();
         let mut shapes = PlanShapes::new(&plan);
-        for row in &plan.sources {
+        for row in plan.app_sources() {
             let name = plan.str(row.name);
-            if exact_plan::host_owned_source(name)
-                || plan.module_named(name).is_some()
-                || plan.fetch_named(name).is_some()
-            {
-                continue;
-            }
             let start = row.params.start as usize;
             let end = start + row.params.len as usize;
             let params: Vec<_> = plan

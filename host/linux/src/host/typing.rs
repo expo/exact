@@ -498,6 +498,7 @@ impl<
     ///    keeps it.
     /// 3. With reorder steps enabled, Ctrl+Up or Ctrl+Down moves a focused handle's row.
     /// 4. With `focus-groups`, an arrow, Home or End moves the focus within its toolbar or grid.
+    ///    An arrow in a radio group focuses and presses the next button.
     /// 5. The key does what it does on the web. Tab moves the focus to the next stop and
     ///    Shift+Tab to the one before. A key that types joins a focused field's text, and
     ///    Backspace takes its last character. Enter and Space press a focused control.
@@ -551,7 +552,7 @@ impl<
             return Ok(self.after());
         }
         #[cfg(feature = "focus-groups")]
-        if self.group_key(name, held) {
+        if self.group_key(name, held)? {
             self.settle()?;
             return Ok(self.after());
         }
@@ -596,8 +597,9 @@ impl<
     /// Tab: the focus moves to the next stop, or with `back` to the one before, and from
     /// the last around to the first. The stops with a positive `tabindex` come first, from
     /// the lowest, and the others follow in the page's order. From a focus that is no stop
-    /// it goes on from that node's place in the page, and so it does after the focused node
-    /// has gone, with `dialogs`. With `focus-groups`, a toolbar and a grid are one stop each.
+    /// it goes on from that node's place in the page. With `dialogs`, Tab resumes from
+    /// that place even after the focused node is gone. With `focus-groups`, a toolbar,
+    /// a grid and a radio group are one stop each.
     pub fn tab(&mut self, back: bool) {
         let order = self.snapshot.all_reading_order();
         #[cfg_attr(not(feature = "focus-groups"), expect(unused_mut))]

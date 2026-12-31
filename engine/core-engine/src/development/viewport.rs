@@ -211,6 +211,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             self.settle_offline_images(writes, &mut image_rounds)?;
             self.reveal_rows(&mut followed);
+            self.forget_removed_dialogs();
             if let Some(mut sizes) = self.inspect.dev.as_mut().unwrap().sizes.take() {
                 let resized = self.resize_listeners(&mut sizes, writes);
                 self.inspect.dev.as_mut().unwrap().sizes = Some(sizes);

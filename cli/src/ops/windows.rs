@@ -90,7 +90,7 @@ fn verify_runner(
             "In a new PowerShell window at the root of the Exact source, set \
              `$env:CARGO_ENCODED_RUSTFLAGS = '-Ctarget-feature=+crt-static'`, run \
              `cargo build --release -p exact-windows-app --bin {program}{features}` \
-             and copy `target/release/{program}.exe` to {}.",
+             and copy `{program}.exe` from the `release` folder of Cargo's target directory to {}.",
             path.display()
         )
     };
