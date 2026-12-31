@@ -3138,6 +3138,9 @@
             "ios": {
               "$ref": "#/$defs/placementPolicy"
             },
+            "watchos": {
+              "$ref": "#/$defs/placementPolicy"
+            },
             "macos": {
               "$ref": "#/$defs/placementPolicy"
             },

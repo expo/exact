@@ -1005,3 +1005,61 @@ impl App {{
     );
     server.join().unwrap();
 }
+
+#[test]
+#[ignore = "links the workout watch app with Xcode and the TypeScript tools"]
+fn watch_typescript_workout() {
+    let fixture = root().join("host/trials/watchos/workout");
+    let scratch = tempfile::tempdir().unwrap();
+    let app = scratch.path();
+    for file in ["app.json", "app.contract", "app.ts", "routine.json"] {
+        fs::copy(fixture.join(file), app.join(file)).unwrap();
+    }
+    let manifest = contract::Manifest::read(app).unwrap();
+    let entry = manifest.watch().unwrap().unwrap();
+    let phone = PlistOptions::minimal("dev.exact.workout", "Workout");
+    let source = fs::read_to_string(fixture.join(&entry.source)).unwrap();
+    let watch = app.join(&entry.source);
+    fs::write(&watch, &source).unwrap();
+    let plain = plan(app, &entry).unwrap();
+    let mut flags = Vec::new();
+    plain.features(&mut flags);
+    assert!(!flags.iter().any(|flag| flag.contains("ibex")));
+    let progress = source
+        .replace(
+            "  derive clock",
+            "  resource fraction = completed(step, current.length) as shape number\n  derive clock",
+        )
+        .replace("column gap=18", "list gap=16")
+        .replace(
+            "text title",
+            "text title\n      progress value=fraction max=1 height=10",
+        );
+    fs::write(&watch, &progress).unwrap();
+    let errors = compile(app, &entry).err().unwrap();
+    assert!(errors[0].message.contains("completed"));
+    let ts = app.join("watchos.ts");
+    fs::write(&ts, "export function wrong() { return 0; }").unwrap();
+    let errors = compile(app, &entry).err().unwrap();
+    assert!(errors[0].message.contains("watchos.ts"));
+    let completed = "export function completed(step: number, sets: number): number {
+  return sets > 0 ? step / sets : 0;
+}";
+    fs::write(&ts, completed).unwrap();
+    for placement in ["main", "worker"] {
+        let mut json = manifest.json.clone();
+        json["typescript"] = json!({"platforms":{"watchos":{"placement":placement}}});
+        fs::write(app.join("app.json"), json.to_string()).unwrap();
+        if placement == "worker" {
+            let mutation = progress.replace("  action advance:", "  mutation checked as shape number\n  action advance:\n    send checked = countSet(step)");
+            fs::write(&watch, mutation).unwrap();
+            fs::write(&ts, format!("{completed}\nexport function countSet(step: number): number {{ return step + 1; }}")).unwrap();
+        }
+        let product = plan(app, &entry).unwrap();
+        let script = product.script.as_ref().unwrap();
+        assert_eq!(script.worker, placement == "worker");
+        let out = root().join("target/watch-typescript").join(placement);
+        let bundle = for_host(Some(app), &manifest, &entry, &product, &phone, &out).unwrap();
+        assert_eq!(fs::read(bundle.join("watch.ibc")).unwrap(), script.bytes);
+    }
+}

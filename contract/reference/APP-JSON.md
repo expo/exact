@@ -897,7 +897,33 @@ The [workout example](../../host/trials/watchos/workout/) reads the same `routin
 build time in both entries. The phone computes the total in TypeScript and can add reps, which
 it sends. The watch advances through the rep targets on each Done press and keeps the targets that
 a workout started with. It returns the finished sets to the phone. Between two sets it counts down a 60-second rest and plays a haptic at the
-end. A watch call to an app source in a TypeScript project fails the build with the source name.
+end.
+
+To compute the completed fraction on the watch, add `watchos.ts` beside `app.ts`.
+
+```ts
+export function completed(step: number, sets: number): number {
+  return sets > 0 ? step / sets : 0;
+}
+```
+
+In the workout's `watch.contract`, add this resource after `derive current`.
+
+```contract
+  resource fraction = completed(step, current.length) as shape number
+```
+
+Change the view's `column gap=18 padding=6:` to `list gap=16 padding=6:` so it can scroll.
+Add `progress value=fraction max=1 height=10` just below `text title`. With the two built-in
+sets, the first Done press fills half the bar, even with the phone off.
+
+Export all the watch's app sources from `watchos.ts`. Both entries can import shared helpers.
+Keep state in Contract. Each resource or mutation call starts with fresh module state.
+The watch entry can use local functions without host grants. Keep requests, secrets and
+the session data actor on the phone. Use `watch.sync` to send ordinary values to the watch.
+The build ships bytecode and an interpreter only when the watch calls TypeScript.
+To run these calls on a worker, set
+`"typescript": {"platforms": {"watchos": {"placement": "worker"}}}` in `app.json`.
 
 Build from an Exact checkout on an Apple silicon Mac with Xcode and the
 [TypeScript tools](../../docs/site/pages/start.md#typescript-tools). In your app's directory, run
@@ -922,9 +948,9 @@ Install the iPhone app on a simulator and its `Watch/<Name>.app` on the paired w
 
 From a checkout, `exact dev ios` also starts the watch app if the iPhone simulator is paired with a
 booted watch simulator. Pair them once with `xcrun simctl pair <watch udid> <iPhone udid>`, and
-start the watch with `xcrun simctl boot <watch udid>`. After an edit of the watch app, a save
-builds and starts it again. With `watch.sync`, the checkout builds the phone app with its
-own bundle ID so the two apps can exchange saved state. This takes longer on the first build.
+start the watch with `xcrun simctl boot <watch udid>`. Saving a change to the watch plan or its
+TypeScript bytecode rebuilds and restarts the watch app. With `watch.sync`, the checkout builds
+the phone app with its own bundle ID so the two apps can exchange saved state. This takes longer on the first build.
 
 For a watch, run `rustup target add aarch64-apple-watchos` and
 `exact build ios --sdk device --unsigned`. The watch app's bundle ID needs a provisioning profile of its
