@@ -704,7 +704,7 @@ pub(super) fn keyframe_anim_row(
     #[cfg(exact_android_canvas)]
     let pivot = paint.scale_origin;
     #[cfg(all(exact_android_canvas, exact_box_transforms))]
-    let pivot = pivot.filter(|_| box_list(paint).is_none());
+    let pivot = pivot.filter(|_| transform::box_list(paint).is_none());
     let map_entries = |slice: &[AnimEntry]| -> Vec<WireAnim> {
         slice
             .iter()

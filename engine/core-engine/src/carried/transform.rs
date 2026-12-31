@@ -1,5 +1,5 @@
 #[cfg(exact_box_transforms)]
-fn box_list(
+pub(super) fn box_list(
     p: &exact_core_plan::paint::PaintInputs<'_>,
 ) -> Option<exact_core_plan::paint::BoxMatrix> {
     p.transform_list.map(|list| list.matrix).or_else(|| {
