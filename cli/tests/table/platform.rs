@@ -1185,6 +1185,38 @@ fn tvos_checks_the_game_before_packaging() {
     assert_eq!(good.exit_code, 0, "{:?}", good.findings);
     for (bad, reason) in [
         (hud.replace("arena", "other"), "other"),
+        (
+            format!("{} filter=\"brightness(2)\"\n", hud.trim_end()),
+            "filter",
+        ),
+        (
+            r#"type Answer = { title: string }
+source write() -> Answer:
+  url "https://requests.example/write"
+  method "POST"
+component Game:
+  mutation saved as shape Answer
+  action save:
+    send saved = write()
+  view:
+    canvas surface=arena() width="100%" height="100%":
+      button "Save" press=save
+"#
+            .into(),
+            "send",
+        ),
+        (
+            hud.replace("  view:", "  state n = 0 persist\n  view:"),
+            "persist",
+        ),
+        (format!("{} role=\"heading\"\n", hud.trim_end()), "role"),
+        (
+            format!(
+                "{} white-space=\"nowrap\" text-fit=\"shrink 90%\"\n",
+                hud.trim_end()
+            ),
+            "text-fit",
+        ),
         (hud.replace("100%", "50%"), "100%"),
         (
             hud.replace("text \"Ready\"", "input aria-label=\"Name\""),
@@ -1193,7 +1225,7 @@ fn tvos_checks_the_game_before_packaging() {
     ] {
         for command in ["exact check tvos", "exact build tvos --sdk simulator"] {
             let out = check(command, &bad);
-            assert_ne!(out.exit_code, 0);
+            assert_eq!(out.exit_code, 1, "{command} accepted {bad}");
             assert!(
                 out.findings.iter().any(|d| d.message.contains(reason)),
                 "{:?}",
@@ -1201,4 +1233,47 @@ fn tvos_checks_the_game_before_packaging() {
             );
         }
     }
+}
+
+#[test]
+fn tvos_refuses_unsupported_options_before_reading_the_app() {
+    for option in ["--strict", "--out Game.ipa"] {
+        let command = format!("exact build tvos --sdk simulator {option}");
+        assert_eq!(run(&command, &[]).0.exit_code, 2, "{command}");
+    }
+}
+
+#[test]
+#[ignore = "Requires Xcode, Metal and the aarch64-apple-tvos-sim target"]
+fn tvos_packages_the_generated_manifest_with_encoded_flags() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    std::fs::create_dir(app.join(".shells")).unwrap();
+    std::fs::write(app.join(".shells/app-source.sha256"), "none").unwrap();
+    std::fs::write(
+        app.join(".shells/app.json"),
+        r#"{"app":{"id":"org.exact.game","name":"Game"},"worlds":{"arena":"chronobounce"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.contract"),
+        r#"component Game:
+  action reset:
+    postMessage("reset", "arena")
+  view:
+    canvas surface=arena() width="100%" height="100%":
+      button "Reset" press=reset
+"#,
+    )
+    .unwrap();
+    let mut build = std::process::Command::new(env!("CARGO_BIN_EXE_exact"));
+    build
+        .current_dir(app)
+        .env("CARGO_ENCODED_RUSTFLAGS", "")
+        .args(["build", "tvos", "--sdk", "simulator"]);
+    let missing = build.env("EXACT_APPLE_TOOLS", app).output().unwrap();
+    assert_eq!(missing.status.code(), Some(3), "{missing:?}");
+    let packaged = build.env_remove("EXACT_APPLE_TOOLS").output().unwrap();
+    assert!(packaged.status.success(), "{packaged:?}");
+    assert!(app.join(".exact/build/tvos/Game.app/Score").is_file());
 }

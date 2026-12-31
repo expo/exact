@@ -6,10 +6,7 @@ pub(super) fn build(request: &Request) -> Outcome {
         .args
         .iter()
         .any(|(&k, v)| v.is_some() && !matches!(k, "sdk" | "out" | "variant"))
-        || request
-            .flags
-            .iter()
-            .any(|(&k, &v)| v && !matches!(k, "json" | "strict"));
+        || request.flags.iter().any(|(&k, &v)| v && k != "json");
     if unsupported || request.string("sdk") != Some("simulator") {
         return Outcome::refused(vec![Diagnostic::new(ids::CLI_ARGUMENT_MALFORMED,
             "Use exact build tvos --sdk simulator with optional --out and --variant. Device archives are unavailable.")]);
@@ -40,6 +37,6 @@ pub(super) fn build(request: &Request) -> Outcome {
             }),
             format!("Built {}", bundle.display()),
         ),
-        Err(reason) => source_finding("tvos", reason.to_string()),
+        Err(reason) => reason.outcome_of(request.argv.clone()),
     }
 }

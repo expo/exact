@@ -156,7 +156,8 @@ private final class Board: UIViewController {
           button = UIButton(type: .system)
           button.addTarget(self, action: #selector(selectPoint(_:)), for: .primaryActionTriggered)
         }
-        if button.currentTitle != item.title || button.bounds.size != item.frame.size {
+        let title = button.configuration?.attributedTitle.map { String($0.characters) }
+        if title != item.title || button.bounds.size != item.frame.size {
           var style = UIButton.Configuration.filled()
           style.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 6)
           let font = UIFont.preferredFont(forTextStyle: .body)
