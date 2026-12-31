@@ -149,20 +149,50 @@ class SlabAccess private constructor(
     }
 }
 
-internal class PlatformAutoHold(
-    private val runtime: Runtime,
+internal fun platformReachabilityFence(ref: Any?) {}
+
+internal class PlatformAutoHold private constructor(
+    private val runtime: Runtime?,
     private val originTurn: Long,
     val handle: Long,
+    private val isDirectScope: Boolean,
 ) {
-    fun checkValid() {}
-    fun release() {}
+    private var invalidated = false
+
+    internal constructor(runtime: Runtime, originTurn: Long, handle: Long) :
+        this(runtime, originTurn, handle, isDirectScope = false)
+
+    fun checkValid() {
+        if (invalidated) {
+            if (isDirectScope) {
+                throw IllegalStateException(
+                    "these rows were only valid during the direct call; copy with toList() or toOwned()"
+                )
+            }
+            throw IllegalStateException("this table was released or its library closed")
+        }
+    }
+
+    fun release() {
+        invalidated = true
+    }
+
     fun passthroughValue(): Value? {
+        checkValid()
+        val rt = runtime ?: return null
         // Same-turn pass-through avoids copying the table back across linear memory.
-        return if (runtime.shared.isOnTurnThread() && runtime.currentTurn == originTurn) {
+        return if (rt.shared.isOnTurnThread() && rt.currentTurn == originTurn) {
             Value.TableHandle(handle)
         } else {
             null
         }
+    }
+
+    companion object {
+        internal fun forDirect(): PlatformAutoHold =
+            PlatformAutoHold(null, 0L, 0L, isDirectScope = true)
+
+        internal fun forNativeSlab(handle: Long): PlatformAutoHold? = null
     }
 }
 

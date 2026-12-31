@@ -122,7 +122,13 @@ const APP_JSON: &str = r#"{
   "code": {
     "swift": {
       "packages": ["Packages/PhoneKit"],
-      "frameworks": ["Accelerate", "CryptoKit", "UIKit"]
+      "frameworks": ["Accelerate", "CryptoKit", "UIKit"],
+      "ios": {
+        "infoPlist": {
+          "ExactPhoneCheckKey": { "env": "EXACT_PHONE_CHECK_SWIFT_KEY" },
+          "LSApplicationQueriesSchemes": ["exactphonecheck"]
+        }
+      }
     }
   }
 }"#;
@@ -265,11 +271,16 @@ final class App {
       var ed = tbl.edit()
       try ed.set(0, Order(price: 100.0, quantity: 2.0, active: true, name: "edited"))
       let updated = ed.finish()
+      let detachedRows: Rows<Order> = try {
+        var tmp = TableBuilder<Order>(capacity: 1)
+        try tmp.push(Order(price: 7.0, quantity: 3.0, active: true, name: "kept-row"))
+        return tmp.finish().rows
+      }()
       let ok = Int(sum) == 913039 && kept.count == 1288 && row0.name == "order-0"
-        && updated[0].name == "edited"
+        && updated[0].name == "edited" && detachedRows[0].name == "kept-row"
       return record(
         "tables",
-        "rows=\(tbl.count) sum=\(Int(sum)) kept=\(kept.count) edited=\(updated[0].name)",
+        "rows=\(tbl.count) sum=\(Int(sum)) kept=\(kept.count) edited=\(updated[0].name) detached=\(detachedRows[0].name)",
         ok: ok
       )
     } catch {
@@ -323,8 +334,10 @@ final class App {
     vDSP_dotprD(&a, 1, &b, 1, &dot, 4)
     let osVer = ProcessInfo.processInfo.operatingSystemVersionString
     let uiColor = UIColor.systemBlue
+    let plistKey = Bundle.main.object(forInfoDictionaryKey: "ExactPhoneCheckKey") as? String ?? ""
     let ok = !hexPrefix.isEmpty && dot == 300.0 && !osVer.isEmpty && !uiColor.description.isEmpty
-    return record("framework", "sha256=\(hexPrefix) vdsp=\(Int(dot)) os=\(osVer)", ok: ok)
+      && plistKey == "swift-env-key-ok"
+    return record("framework", "sha256=\(hexPrefix) vdsp=\(Int(dot)) plist=\(plistKey) os=\(osVer)", ok: ok)
   }
 
   private func probeTimers() async -> ProbeLine {
@@ -536,11 +549,19 @@ public func phoneKitSummary() -> String {
     fs::write(app.join("app.ts"), APP_TS).unwrap();
     fs::write(app.join("app.swift"), APP_SWIFT).unwrap();
 
+    std::env::set_var("EXACT_PHONE_CHECK_SWIFT_KEY", "swift-env-key-ok");
     let product = build::build_simulator_app("phone-check-swift", &app.join("app.contract"))
         .expect("build standalone release iOS Simulator app for Swift");
+    std::env::remove_var("EXACT_PHONE_CHECK_SWIFT_KEY");
 
     let dest_bundle = repo_root().join("target/phone-check/ios/PhoneCheckSwift.app");
     copy_bundle(&product.bundle, &dest_bundle);
+    let plutil_status = std::process::Command::new("/usr/bin/plutil")
+        .args(["-lint", "-s"])
+        .arg(dest_bundle.join("Info.plist"))
+        .status()
+        .expect("run plutil -lint");
+    assert!(plutil_status.success(), "Info.plist failed plutil -lint");
     eprintln!("staged release iOS bundle at {}", dest_bundle.display());
 
     let expected_checks = [
@@ -601,7 +622,7 @@ public func phoneKitSummary() -> String {
             }
         });
 
-        let deadline = Instant::now() + Duration::from_secs(60);
+        let deadline = Instant::now() + Duration::from_secs(120);
         let mut all_lines = Vec::new();
         let mut done = false;
         while Instant::now() < deadline {

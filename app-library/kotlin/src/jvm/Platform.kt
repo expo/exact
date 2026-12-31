@@ -2,6 +2,7 @@
 package exact.app
 
 import java.lang.ref.PhantomReference
+import java.lang.ref.Reference
 import java.lang.ref.ReferenceQueue
 import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
@@ -159,13 +160,23 @@ class SlabAccess private constructor(
     }
 }
 
-internal class PlatformAutoHold(
-    private val shared: SharedState,
+internal fun platformReachabilityFence(ref: Any?) {
+    Reference.reachabilityFence(ref)
+}
+
+internal class PlatformAutoHold private constructor(
+    private val shared: SharedState?,
     val handle: Long,
+    private val isDirectScope: Boolean,
+    private val isNativeSlab: Boolean,
 ) {
-    @Volatile private var invalidated = shared.autoInvalidated
+    @Volatile private var invalidated = shared?.autoInvalidated ?: false
     internal var phantom: AutoHoldPhantom? = null
     internal var weakRef: WeakReference<PlatformAutoHold>? = null
+    private var nativePhantom: NativeSlabPhantom? = null
+
+    internal constructor(shared: SharedState, handle: Long) :
+        this(shared, handle, isDirectScope = false, isNativeSlab = false)
 
     fun markInvalidated() {
         invalidated = true
@@ -173,6 +184,11 @@ internal class PlatformAutoHold(
 
     fun checkValid() {
         if (invalidated) {
+            if (isDirectScope) {
+                throw IllegalStateException(
+                    "these rows were only valid during the direct call; copy with toList() or toOwned()"
+                )
+            }
             throw IllegalStateException("this table was released or its library closed")
         }
     }
@@ -180,18 +196,77 @@ internal class PlatformAutoHold(
     fun release() {
         if (invalidated) return
         invalidated = true
+        if (isDirectScope) return
+        if (isNativeSlab) {
+            val np = nativePhantom
+            nativePhantom = null
+            releaseNativeSlab(handle, np)
+            return
+        }
         val p = phantom
         phantom = null
         val w = weakRef
         weakRef = null
-        shared.releaseAutoHold(handle, p, w)
+        shared?.releaseAutoHold(handle, p, w)
     }
 
     fun passthroughValue(): Value? {
         checkValid()
+        if (shared == null) return null
         return Value.AutoHeldTable(this)
     }
+
+    companion object {
+        private val nativeLock = Any()
+        private val nativeRefQueue = ReferenceQueue<PlatformAutoHold>()
+        private val nativePhantoms = HashSet<NativeSlabPhantom>()
+
+        internal fun forDirect(): PlatformAutoHold =
+            PlatformAutoHold(null, 0L, isDirectScope = true, isNativeSlab = false)
+
+        internal fun forNativeSlab(handle: Long): PlatformAutoHold? {
+            if (handle == 0L) return null
+            pollNativeSlabs()
+            JniBridge.retainView(handle)
+            val hold = PlatformAutoHold(null, handle, isDirectScope = false, isNativeSlab = true)
+            val phantom = NativeSlabPhantom(hold, nativeRefQueue, handle)
+            hold.nativePhantom = phantom
+            synchronized(nativeLock) { nativePhantoms.add(phantom) }
+            return hold
+        }
+
+        private fun releaseNativeSlab(handle: Long, phantom: NativeSlabPhantom?) {
+            val shouldDrop = synchronized(nativeLock) {
+                if (phantom != null) {
+                    val removed = nativePhantoms.remove(phantom)
+                    phantom.clear()
+                    removed
+                } else {
+                    false
+                }
+            }
+            if (shouldDrop) JniBridge.dropView(handle)
+        }
+
+        internal fun pollNativeSlabs() {
+            while (true) {
+                val ref = nativeRefQueue.poll() as? NativeSlabPhantom ?: break
+                val shouldDrop = synchronized(nativeLock) {
+                    val removed = nativePhantoms.remove(ref)
+                    ref.clear()
+                    removed
+                }
+                if (shouldDrop) JniBridge.dropView(ref.handle)
+            }
+        }
+    }
 }
+
+private class NativeSlabPhantom(
+    referent: PlatformAutoHold,
+    queue: ReferenceQueue<PlatformAutoHold>,
+    val handle: Long,
+) : PhantomReference<PlatformAutoHold>(referent, queue)
 
 internal class AutoHoldPhantom(
     referent: PlatformAutoHold,
@@ -685,6 +760,7 @@ internal class SharedState(
     }
 
     fun pollAutoHolds() {
+        PlatformAutoHold.pollNativeSlabs()
         var shouldWake = false
         while (true) {
             val ref = autoRefQueue.poll() as? AutoHoldPhantom ?: break
@@ -1010,12 +1086,26 @@ internal object JniBridge {
     @JvmStatic
     private external fun nativeCloseFd(fd: Int)
 
+    @JvmStatic
+    private external fun nativeRetainView(handle: Long)
+
+    @JvmStatic
+    private external fun nativeDropView(handle: Long)
+
     internal fun wake(wakeFnPtr: Long, hostContextPtr: Long, opening: Long) {
         nativeWake(wakeFnPtr, hostContextPtr, opening)
     }
 
     internal fun closeFd(fd: Int) {
         nativeCloseFd(fd)
+    }
+
+    internal fun retainView(handle: Long) {
+        if (handle != 0L) nativeRetainView(handle)
+    }
+
+    internal fun dropView(handle: Long) {
+        if (handle != 0L) nativeDropView(handle)
     }
 
     /**

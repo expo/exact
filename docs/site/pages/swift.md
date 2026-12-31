@@ -150,7 +150,9 @@ A test answers the requests of `app.swift` as it does those of `app.ts`. See [An
 | `enum Draft = Clean \| Editing(text: string)` | `enum Draft { case clean; case editing(text: String) }` |
 | `T[]` | `Table<T>` if `T` is a flat record of numbers, booleans, and strings, otherwise `[T]` |
 
-A `Table<T>` and `Rows<T>` both conform to `RandomAccessCollection` and share rows with Exact without a copy. Iterate with `for row in trips`, index with `trips[0]`, chain standard collection methods such as `trips.filter { $0.km > 5 }.sorted { $0.name < $1.name }`, or materialize owned copies with `trips.toArray()`. Each element returned from a `Table<T>` retains the backing slab so escaped results stay valid even if the temporary `Table<T>` drops, and `table.edit()` copies on write whenever any copy or row reference shares the slab (or mutates in place when uniquely owned). Build a table on any thread with `TableBuilder<T>(capacity:)` or `try Table(rows)`.
+A `Table<T>` and `Rows<T>` both conform to `RandomAccessCollection` and share rows with Exact without a copy. Iterate with `for row in trips`, index with `trips[0]`, chain standard collection methods such as `trips.filter { $0.km > 5 }.sorted { $0.name < $1.name }`, or materialize owned copies with `trips.toArray()`. Both `table.rows` and every element returned from a `Table<T>` retain the backing slab so escaped views and rows stay valid even after the temporary `Table<T>` drops, and `table.edit()` copies on write whenever any copy, `Rows<T>` view, or row reference shares the slab (or mutates in place when uniquely owned). Build a table on any thread with `TableBuilder<T>(capacity:)` or `try Table(rows)`.
+
+A `Rows<T>` passed to a synchronous direct function is valid only while that direct call runs; copy with `toArray()` or `Row.toOwned()` to keep values after it returns.
 
 You can keep a `Table<T>` across an `await`, in a property of your `App` class, or read it on another thread. Passing a received `Table<T>` straight back returns its handle without copying any bytes. A table holds up to 4 GiB, limited only by IBSL v1's 32-bit offsets and device memory.
 
@@ -281,7 +283,16 @@ To use Swift packages, add either a standard `Package.swift` beside `app.swift` 
       "ios": {
         "frameworks": ["CoreML", "HealthKit"],
         "infoPlist": {
-          "NSHealthShareUsageDescription": "Read workout distance to summarize trips."
+          "NSHealthShareUsageDescription": "Read workout distance to summarize trips.",
+          "MapsAPIKey": { "env": "MAPS_API_KEY" }
+        },
+        "entitlements": {
+          "com.apple.developer.healthkit": true
+        }
+      },
+      "watchos": {
+        "infoPlist": {
+          "NSHealthShareUsageDescription": "Read heart rate during workouts."
         },
         "entitlements": {
           "com.apple.developer.healthkit": true
@@ -301,7 +312,7 @@ To use Swift packages, add either a standard `Package.swift` beside `app.swift` 
 - Local SwiftPM packages are inspected via `swift package dump-package`, so edits inside custom target `path:` directories, resources, headers, or binary artifacts trigger rebuilds.
 - SwiftPM packages with resources (`Bundle.module` `.bundle`s), multi-slice dynamic or static `.xcframework` binary targets, C/C++ targets, and Swift macro compiler plugins are built, embedded, signed, and linked automatically. `-lc++` is linked only when a package contains C++ sources.
 - System frameworks listed in `code.swift.frameworks` (plus optional `libraries` and `flags`, with optional `ios`, `macos`, and `watchos` overrides) link into the app and into hostless `exact test`.
-- `code.swift.infoPlist` and `code.swift.entitlements` (top-level or under `ios` / `macos`) merge into the app's `Info.plist` and code-signing entitlements on iOS and macOS, while preserving Exact's required keys.
+- `code.swift.infoPlist` and `code.swift.entitlements` (top-level or under `ios`, `macos`, and `watchos`) merge into the app's `Info.plist` and code-signing entitlements on device and Simulator builds without duplicate keys: array keys (`UIBackgroundModes`, `LSApplicationQueriesSchemes`, `BGTaskSchedulerPermittedIdentifiers`, `UIAppFonts`, `com.apple.security.application-groups`, `keychain-access-groups`, `com.apple.developer.associated-domains`) union with Exact's entries, and scalar or dictionary keys override Exact's default. Any string value can read a build-time environment variable with `{"env": "VAR"}` so API keys stay out of `app.json`; an unset variable fails the build.
 - You can `import UIKit`, `import SwiftUI`, `import CoreML`, `import HealthKit`, `import CryptoKit`, `import Accelerate`, or any other Apple SDK framework directly in `app.swift`. Presenting native `SwiftUI` or `UIKit` views from `app.swift` waits for platform window and view-controller handles (step 5c).
 
 ## Timers, clock, and randomness
@@ -477,7 +488,9 @@ export function report(least: number): string {
 }
 ```
 
-To export both sources and direct functions from one file, write `let exactApp = exactExport(App.self, "trips", "addTrip", direct: "total")`. Direct functions take numbers, booleans, strings, `Rows<T>`, or `Table<T>`, and return a number, boolean, flat record, or `Table<T>`. Throw `DirectError(code)` to report a non-zero error code to TypeScript.
+To export both sources and direct functions from one file, write `let exactApp = exactExport(App.self, "trips", "addTrip", direct: "total")`. Direct functions take numbers, booleans, strings, `Rows<T>`, or `Table<T>`, and return a number, boolean, flat record, or `Table<T>`; returning `String` or `Void` is refused at build time with a message saying so. Throw `DirectError(code)` to report a non-zero error code to TypeScript.
+
+A `Rows<T>` parameter passed to a direct function (and any `RowRef` read from it) is valid only for the duration of that call; accessing it after the call returns traps. Copy what needs to outlive the call with `orders.toArray()` or `order.toOwned()`, or take `Table<T>` instead.
 
 ## Minimum system versions
 

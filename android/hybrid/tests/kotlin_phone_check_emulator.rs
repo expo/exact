@@ -324,7 +324,10 @@ const APP_JSON: &str = r#"{
     "kotlin": {
       "dependencies": [
         "com.squareup.okhttp3:okhttp:5.5.1"
-      ]
+      ],
+      "manifestPlaceholders": {
+        "phoneCheckKey": { "env": "EXACT_PHONE_CHECK_KT_KEY" }
+      }
     }
   }
 }"#;
@@ -462,9 +465,15 @@ class App {
         val ed = tbl.edit()
         ed.set(0, Order(price = 100.0, quantity = 2.0, active = true, name = "edited"))
         val updated = ed.finish()
+        val detachedRows: Rows<Order> = run {
+            val tmp = TableBuilder(Order, 1)
+            tmp.push(Order(price = 7.0, quantity = 3.0, active = true, name = "kept-row"))
+            tmp.finish().rows()
+        }
         val ok = tbl is List<Order> && tbl is RandomAccess && sum.toLong() == 913039L &&
-            kept.size == 1288 && keptOrders!![0].name == "order-0" && updated[0].name == "edited"
-        record("tables", "rows=${tbl.size} sum=${sum.toLong()} kept=${kept.size} edited=${updated[0].name}", ok)
+            kept.size == 1288 && keptOrders!![0].name == "order-0" && updated[0].name == "edited" &&
+            detachedRows[0].name == "kept-row"
+        record("tables", "rows=${tbl.size} sum=${sum.toLong()} kept=${kept.size} edited=${updated[0].name} detached=${detachedRows[0].name}", ok)
     } catch (t: Throwable) {
         record("tables", "${t.javaClass.simpleName}: ${t.message}", false)
     }
@@ -505,8 +514,15 @@ class App {
         val ctx = androidContext<Context>()
         val encoded = Base64.encodeToString("exact-kotlin".toByteArray(), Base64.NO_WRAP)
         val decoded = String(Base64.decode(encoded, Base64.DEFAULT))
-        val ok = ctx.packageName == "dev.exact.appcode" && Build.VERSION.SDK_INT >= 29 && decoded == "exact-kotlin"
-        record("framework", "api=${Build.VERSION.SDK_INT} pkg=${ctx.packageName} b64=$decoded", ok)
+        val appInfo = ctx.packageManager.getApplicationInfo(
+            ctx.packageName,
+            android.content.pm.PackageManager.GET_META_DATA,
+        )
+        val metaVal = appInfo.metaData?.getString("dev.exact.PHONE_CHECK_KEY") ?: ""
+        val largeHeap = (appInfo.flags and android.content.pm.ApplicationInfo.FLAG_LARGE_HEAP) != 0
+        val ok = ctx.packageName == "dev.exact.appcode" && Build.VERSION.SDK_INT >= 29 &&
+            decoded == "exact-kotlin" && metaVal == "kotlin-env-key-ok" && largeHeap
+        record("framework", "api=${Build.VERSION.SDK_INT} pkg=${ctx.packageName} b64=$decoded meta=$metaVal largeHeap=$largeHeap", ok)
     } catch (t: Throwable) {
         record("framework", "${t.javaClass.simpleName}: ${t.message}", false)
     }
@@ -670,6 +686,16 @@ fn kotlin_standalone_release_phone_check_on_android_emulator() {
     fs::write(app_dir.join("app.contract"), CONTRACT).unwrap();
     fs::write(app_dir.join("app.ts"), APP_TS).unwrap();
     fs::write(app_dir.join("app.kt"), APP_KT).unwrap();
+    fs::write(
+        app_dir.join("AndroidManifest.xml"),
+        r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application android:largeHeap="true">
+    <meta-data android:name="dev.exact.PHONE_CHECK_KEY" android:value="${phoneCheckKey}" />
+  </application>
+</manifest>
+"#,
+    )
+    .unwrap();
 
     // 1. Resolve Maven dependencies and write kotlin.lock.json.
     let tmp_so = work_dir.join("dev-lock.so");
@@ -680,6 +706,7 @@ fn kotlin_standalone_release_phone_check_on_android_emulator() {
         .args(["aarch64-linux-android", "29", "dev"])
         .arg(&tmp_so)
         .env("EXACT_ROOT", &root)
+        .env("EXACT_PHONE_CHECK_KT_KEY", "kotlin-env-key-ok")
         .output()
         .expect("resolve kotlin.lock.json");
     assert!(
@@ -727,7 +754,8 @@ fn kotlin_standalone_release_phone_check_on_android_emulator() {
         ])
         .arg(&out_apk)
         .env("EXACT_APP_CODE_WORK", &work_dir)
-        .env("EXACT_TS_TOOLS_DIR", &ts_tools_dir);
+        .env("EXACT_TS_TOOLS_DIR", &ts_tools_dir)
+        .env("EXACT_PHONE_CHECK_KT_KEY", "kotlin-env-key-ok");
     if let Some(p) = extra_gradle.as_deref() {
         let cur = std::env::var("PATH").unwrap_or_default();
         build_cmd.env("PATH", format!("{}:{cur}", p.display()));

@@ -1071,4 +1071,96 @@ fn sneaky() -> exact_types::Best {
             "{dup_err}"
         );
     }
+
+    #[test]
+    fn swift_and_kotlin_direct_refuse_string_and_nothing_returns_explicitly() {
+        let shapes = classify_shapes(&contract_syntax::parse(CONTRACT).unwrap().shapes).unwrap();
+
+        // Swift direct functions returning String or nothing (omitted, `()`, `Void`).
+        for (src, expect_a, expect_b) in [
+            (
+                "let exactApp = exactExport(direct: \"greet\")\nfunc greet() -> String { \"hi\" }\n",
+                "String",
+                "cannot return",
+            ),
+            (
+                "let exactApp = exactExport(direct: \"greet\")\nfunc greet() -> Swift.String { \"hi\" }\n",
+                "String",
+                "cannot return",
+            ),
+            (
+                "let exactApp = exactExport(direct: \"ping\")\nfunc ping() {}\n",
+                "nothing",
+                "Void",
+            ),
+            (
+                "let exactApp = exactExport(direct: \"ping\")\nfunc ping() throws {}\n",
+                "nothing",
+                "Void",
+            ),
+            (
+                "let exactApp = exactExport(direct: \"ping\")\nfunc ping() -> Void {}\n",
+                "nothing",
+                "Void",
+            ),
+            (
+                "let exactApp = exactExport(direct: \"ping\")\nfunc ping() -> () {}\n",
+                "nothing",
+                "Void",
+            ),
+        ] {
+            let decl = crate::direct_swift::parse_swift_export_header(src).unwrap();
+            let err = crate::direct_swift::inspect_swift_direct(src, &decl, &shapes)
+                .err()
+                .expect("Swift direct returning String/Void must fail");
+            assert!(
+                err.contains(expect_a)
+                    && err.contains(expect_b)
+                    && !err.contains("not a flat Contract record")
+                    && !err.contains("``"),
+                "unexpected Swift error for `{src}`: {err}"
+            );
+        }
+
+        // Kotlin direct functions returning String or nothing (omitted, `Unit`).
+        for (src, expect_a, expect_b) in [
+            (
+                "val exactApp = exactExport(direct = listOf(\"greet\"))\nfun greet(): String = \"hi\"\n",
+                "String",
+                "cannot return",
+            ),
+            (
+                "val exactApp = exactExport(direct = listOf(\"greet\"))\nfun greet(): kotlin.String = \"hi\"\n",
+                "String",
+                "cannot return",
+            ),
+            (
+                "val exactApp = exactExport(direct = listOf(\"ping\"))\nfun ping() {}\n",
+                "nothing",
+                "Unit",
+            ),
+            (
+                "val exactApp = exactExport(direct = listOf(\"ping\"))\nfun ping(): Unit {}\n",
+                "nothing",
+                "Unit",
+            ),
+            (
+                "val exactApp = exactExport(direct = listOf(\"ping\"))\nfun ping(): kotlin.Unit {}\n",
+                "nothing",
+                "Unit",
+            ),
+        ] {
+            let decl = crate::direct_kotlin::parse_kotlin_export_header(src).unwrap();
+            let err = crate::direct_kotlin::inspect_kotlin_direct(src, &decl, &shapes)
+                .err()
+                .expect("Kotlin direct returning String/Unit must fail");
+            assert!(
+                err.contains(expect_a)
+                    && err.contains(expect_b)
+                    && !err.contains("not a flat Contract record")
+                    && !err.contains("``"),
+                "unexpected Kotlin error for `{src}`: {err}"
+            );
+        }
+    }
 }

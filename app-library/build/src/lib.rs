@@ -74,7 +74,7 @@ pub use host_test::{build_host_libraries, BuiltHostLibrary};
 pub use kotlin::{
     check_kotlin_tools, check_kotlin_wasm_tools, kotlin_types_source, KotlinDevCompiler,
 };
-pub use kotlin_maven::cmp_maven_version;
+pub use kotlin_maven::{cmp_maven_version, kotlin_manifest_placeholders};
 pub use laser::{find_laser, laser_types_source, REQUIRED_LASER_COMMIT, REQUIRED_LASER_SHORT};
 pub use services::{check_service_grants, services_need, ServicesNeed};
 pub use swift::swift_types_source;

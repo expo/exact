@@ -306,10 +306,22 @@ fn parse_swift_return(
     shapes: &ContractShapes,
 ) -> Result<DirectReturn, String> {
     let compact: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
-    if compact == "Double" {
+    if compact.is_empty() || matches!(compact.as_str(), "()" | "Void" | "Swift.Void") {
+        return Err(sig_err(
+            fn_name,
+            "cannot return nothing (`Void`); direct functions must return `Double`, `Bool`, a flat Contract record, or `Table<Record>`",
+        ));
+    }
+    if matches!(compact.as_str(), "String" | "Swift.String") {
+        return Err(sig_err(
+            fn_name,
+            "cannot return `String`; direct functions return `Double`, `Bool`, a flat Contract record, or `Table<Record>` (export it as a source to return text)",
+        ));
+    }
+    if matches!(compact.as_str(), "Double" | "Swift.Double") {
         return Ok(DirectReturn::Number);
     }
-    if compact == "Bool" {
+    if matches!(compact.as_str(), "Bool" | "Swift.Bool") {
         return Ok(DirectReturn::Bool);
     }
     if let Some(rec) = strip_generic(&compact, &["ExactApp.Table<", "Table<"]) {

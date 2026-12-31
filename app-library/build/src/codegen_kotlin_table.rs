@@ -107,12 +107,17 @@ pub(crate) fn emit_table_record_body(
                 if col.nullable {
                     let _ = writeln!(
                         out,
-                        "    val {kf}: Double? get() {{ val _s = _exactSrc ?: return _f{idx}; _s.checkValid(); return if (slabIsNull(_s.access, _exactRowOff, {idx})) null else _s.access.getDoubleLE(_exactRowOff + {off}) }}"
+                        "    val {kf}: Double? get() = _exactSrc?.readNullableDouble(_exactRowOff, {idx}, {off}) ?: _f{idx}"
+                    );
+                } else if off == 0 {
+                    let _ = writeln!(
+                        out,
+                        "    val {kf}: Double get() = _exactSrc?.readDouble(_exactRowOff) ?: _f{idx}"
                     );
                 } else {
                     let _ = writeln!(
                         out,
-                        "    val {kf}: Double get() {{ val _s = _exactSrc ?: return _f{idx}; _s.checkValid(); return _s.access.getDoubleLE(_exactRowOff + {off}) }}"
+                        "    val {kf}: Double get() = _exactSrc?.readDouble(_exactRowOff + {off}) ?: _f{idx}"
                     );
                 }
             }
@@ -120,12 +125,17 @@ pub(crate) fn emit_table_record_body(
                 if col.nullable {
                     let _ = writeln!(
                         out,
-                        "    val {kf}: Boolean? get() {{ val _s = _exactSrc ?: return _f{idx}; _s.checkValid(); return if (slabIsNull(_s.access, _exactRowOff, {idx})) null else (_s.access.getIntLE(_exactRowOff + {off}) != 0) }}"
+                        "    val {kf}: Boolean? get() = _exactSrc?.readNullableBool(_exactRowOff, {idx}, {off}) ?: _f{idx}"
+                    );
+                } else if off == 0 {
+                    let _ = writeln!(
+                        out,
+                        "    val {kf}: Boolean get() = _exactSrc?.readBool(_exactRowOff) ?: _f{idx}"
                     );
                 } else {
                     let _ = writeln!(
                         out,
-                        "    val {kf}: Boolean get() {{ val _s = _exactSrc ?: return _f{idx}; _s.checkValid(); return _s.access.getIntLE(_exactRowOff + {off}) != 0 }}"
+                        "    val {kf}: Boolean get() = _exactSrc?.readBool(_exactRowOff + {off}) ?: _f{idx}"
                     );
                 }
             }
@@ -135,26 +145,26 @@ pub(crate) fn emit_table_record_body(
                     if col.nullable {
                         let _ = writeln!(
                             out,
-                            "    val {kf}: {ety}? get() {{ val _c = _f{idx}; if (_c !== SlabUnset) return _c as {ety}?; val _s = _exactSrc!!; _s.checkValid(); val _v = if (slabIsNull(_s.access, _exactRowOff, {idx})) null else ({ety}.fromRaw(slabReadString(_s.access, _exactRowOff, _s.poolOffset, _s.poolLen, {off})) ?: {ety}.defaultValue); _f{idx} = _v; return _v }}"
+                            "    val {kf}: {ety}? get() {{ val _c = _f{idx}; if (_c !== SlabUnset) return _c as {ety}?; val _v = _exactSrc!!.readNullableString(_exactRowOff, {idx}, {off})?.let {{ {ety}.fromRaw(it) ?: {ety}.defaultValue }}; _f{idx} = _v; return _v }}"
                         );
                     } else {
                         let _ = writeln!(
                             out,
-                            "    val {kf}: {ety} get() {{ val _c = _f{idx}; if (_c != null) return _c; val _s = _exactSrc!!; _s.checkValid(); val _v = {ety}.fromRaw(slabReadString(_s.access, _exactRowOff, _s.poolOffset, _s.poolLen, {off})) ?: {ety}.defaultValue; _f{idx} = _v; return _v }}"
+                            "    val {kf}: {ety} get() {{ val _c = _f{idx}; if (_c != null) return _c; val _v = {ety}.fromRaw(_exactSrc!!.readString(_exactRowOff, {off})) ?: {ety}.defaultValue; _f{idx} = _v; return _v }}"
                         );
                     }
                 } else if col.nullable {
                     let _ = writeln!(
                         out,
-                        "    val {kf}: {kty} get() {{ val _c = _f{idx}; if (_c !== SlabUnset) return _c as {kty}; val _s = _exactSrc!!; _s.checkValid(); val _v = if (slabIsNull(_s.access, _exactRowOff, {idx})) null else slabReadString(_s.access, _exactRowOff, _s.poolOffset, _s.poolLen, {off}); _f{idx} = _v; return _v }}"
+                        "    val {kf}: {kty} get() {{ val _c = _f{idx}; if (_c !== SlabUnset) return _c as {kty}; val _v = _exactSrc!!.readNullableString(_exactRowOff, {idx}, {off}); _f{idx} = _v; return _v }}"
                     );
                 } else {
                     let raw_f = raw_ident(&f.name);
                     let _ = writeln!(
                         out,
-                        "    val {kf}: {kty} get() {{ val _c = _f{idx}; if (_c != null) return _c; val _s = _exactSrc!!; _s.checkValid(); val _v = slabReadString(_s.access, _exactRowOff, _s.poolOffset, _s.poolLen, {off}); _f{idx} = _v; return _v }}\n\
-                         \x20   val {raw_f}ByteLength: Int get() {{ val _s = _exactSrc; if (_s != null && _f{idx} == null) {{ _s.checkValid(); return slabReadStringLength(_s.access, _exactRowOff, {off}) }}; return utf8ByteLength({kf}) }}\n\
-                         \x20   fun {raw_f}ByteAt(_exactIdx: Int): Byte {{ val _s = _exactSrc; if (_s != null && _f{idx} == null) {{ _s.checkValid(); return slabReadStringByte(_s.access, _exactRowOff, _s.poolOffset, _s.poolLen, {off}, _exactIdx) }}; return {kf}.encodeToByteArray()[_exactIdx] }}"
+                        "    val {kf}: {kty} get() {{ val _c = _f{idx}; if (_c != null) return _c; val _v = _exactSrc!!.readString(_exactRowOff, {off}); _f{idx} = _v; return _v }}\n\
+                         \x20   val {raw_f}ByteLength: Int get() {{ val _s = _exactSrc; if (_s != null && _f{idx} == null) return _s.readStringLength(_exactRowOff, {off}); return utf8ByteLength({kf}) }}\n\
+                         \x20   fun {raw_f}ByteAt(_exactIdx: Int): Byte {{ val _s = _exactSrc; if (_s != null && _f{idx} == null) return _s.readStringByte(_exactRowOff, {off}, _exactIdx); return {kf}.encodeToByteArray()[_exactIdx] }}"
                     );
                 }
             }
@@ -184,7 +194,7 @@ pub(crate) fn emit_table_record_body(
         .collect();
     let _ = writeln!(
         out,
-        "    fun toOwned(): {ty} = if (_exactSrc == null) this else {ty}({})",
+        "    fun toOwned(): {ty} {{ val _s = _exactSrc ?: return this; _s.checkValid(); val _v = {ty}({}); _s.keepAlive(); return _v }}",
         named_args.join(", ")
     );
     let _ = writeln!(
@@ -274,11 +284,11 @@ pub(crate) fn emit_row_schema_impl(out: &mut String, r: &RecordIr, tbl: &TableIr
             }
         } else if col.nullable {
             byte_terms.push(format!(
-                "(row._exactSrc?.let {{ _s -> if (row._f{idx} === SlabUnset) {{ _s.checkValid(); if (slabIsNull(_s.access, row._exactRowOff, {idx})) 0 else slabReadStringLength(_s.access, row._exactRowOff, {off}) }} else (row._f{idx} as String?)?.let {{ utf8ByteLength(it) }} ?: 0 }} ?: (row.{kf}?.let {{ utf8ByteLength(it) }} ?: 0))"
+                "(row._exactSrc?.let {{ _s -> if (row._f{idx} === SlabUnset) {{ _s.checkValid(); val _v = if (slabIsNull(_s.access, row._exactRowOff, {idx})) 0 else slabReadStringLength(_s.access, row._exactRowOff, {off}); _s.keepAlive(); _v }} else (row._f{idx} as String?)?.let {{ utf8ByteLength(it) }} ?: 0 }} ?: (row.{kf}?.let {{ utf8ByteLength(it) }} ?: 0))"
             ));
         } else {
             byte_terms.push(format!(
-                "(row._exactSrc?.let {{ _s -> if (row._f{idx} == null) {{ _s.checkValid(); slabReadStringLength(_s.access, row._exactRowOff, {off}) }} else utf8ByteLength(row._f{idx}!!) }} ?: utf8ByteLength(row.{kf}))"
+                "(row._exactSrc?.let {{ _s -> if (row._f{idx} == null) {{ _s.checkValid(); val _v = slabReadStringLength(_s.access, row._exactRowOff, {off}); _s.keepAlive(); _v }} else utf8ByteLength(row._f{idx}!!) }} ?: utf8ByteLength(row.{kf}))"
             ));
         }
     }
@@ -337,12 +347,12 @@ pub(crate) fn emit_row_schema_impl(out: &mut String, r: &RecordIr, tbl: &TableIr
                 } else if col.nullable {
                     let _ = writeln!(
                         out,
-                        "            val _s{idx} = row._exactSrc; if (_s{idx} != null && row._f{idx} === SlabUnset) {{ _s{idx}.checkValid(); if (slabIsNull(_s{idx}.access, row._exactRowOff, {idx})) writer.setNull({idx}) else writer.copySlabString({off}, _s{idx}.access, row._exactRowOff, _s{idx}.poolOffset, _s{idx}.poolLen, {off}) }} else {{ val v{idx} = row.{kf}; if (v{idx} != null) writer.writeString({off}, v{idx}) else writer.setNull({idx}) }}"
+                        "            val _s{idx} = row._exactSrc; if (_s{idx} != null && row._f{idx} === SlabUnset) {{ _s{idx}.checkValid(); if (slabIsNull(_s{idx}.access, row._exactRowOff, {idx})) writer.setNull({idx}) else writer.copySlabString({off}, _s{idx}.access, row._exactRowOff, _s{idx}.poolOffset, _s{idx}.poolLen, {off}); _s{idx}.keepAlive() }} else {{ val v{idx} = row.{kf}; if (v{idx} != null) writer.writeString({off}, v{idx}) else writer.setNull({idx}) }}"
                     );
                 } else {
                     let _ = writeln!(
                         out,
-                        "            val _s{idx} = row._exactSrc; if (_s{idx} != null && row._f{idx} == null) {{ _s{idx}.checkValid(); writer.copySlabString({off}, _s{idx}.access, row._exactRowOff, _s{idx}.poolOffset, _s{idx}.poolLen, {off}) }} else {{ writer.writeString({off}, row.{kf}) }}"
+                        "            val _s{idx} = row._exactSrc; if (_s{idx} != null && row._f{idx} == null) {{ _s{idx}.checkValid(); writer.copySlabString({off}, _s{idx}.access, row._exactRowOff, _s{idx}.poolOffset, _s{idx}.poolLen, {off}); _s{idx}.keepAlive() }} else {{ writer.writeString({off}, row.{kf}) }}"
                     );
                 }
             }

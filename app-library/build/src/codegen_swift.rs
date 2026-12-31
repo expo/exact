@@ -793,9 +793,9 @@ fn emit_row_conformance(out: &mut String, r: &RecordIr, tbl: &TableIr) {
         "  public struct RowRef: @unchecked Sendable {\n\
          \x20   @usableFromInline internal let rowBase: UnsafeRawPointer\n\
          \x20   @usableFromInline internal let pool: UnsafeRawBufferPointer\n\
-         \x20   @usableFromInline internal let owner: SlabOwner?\n\
+         \x20   @usableFromInline internal let owner: SlabOwner\n\
          \x20   @inlinable @inline(__always)\n\
-         \x20   internal init(rowBase: UnsafeRawPointer, pool: UnsafeRawBufferPointer, owner: SlabOwner?) {\n\
+         \x20   internal init(rowBase: UnsafeRawPointer, pool: UnsafeRawBufferPointer, owner: SlabOwner) {\n\
          \x20     self.rowBase = rowBase\n\
          \x20     self.pool = pool\n\
          \x20     self.owner = owner\n\
@@ -812,12 +812,12 @@ fn emit_row_conformance(out: &mut String, r: &RecordIr, tbl: &TableIr) {
                 if col.nullable {
                     let _ = writeln!(
                         out,
-                        "    @inlinable @inline(__always) public var {fname}: Double? {{ slabIsNull(rowBase, column: {idx}) ? nil : slabReadDouble(rowBase, offset: {off}) }}"
+                        "    @inlinable @inline(__always) public var {fname}: Double? {{ slabCheckValid(owner); return withExtendedLifetime(owner) {{ slabIsNull(rowBase, column: {idx}) ? nil : slabReadDouble(rowBase, offset: {off}) }} }}"
                     );
                 } else {
                     let _ = writeln!(
                         out,
-                        "    @inlinable @inline(__always) public var {fname}: Double {{ slabReadDouble(rowBase, offset: {off}) }}"
+                        "    @inlinable @inline(__always) public var {fname}: Double {{ slabCheckValid(owner); return withExtendedLifetime(owner) {{ slabReadDouble(rowBase, offset: {off}) }} }}"
                     );
                 }
             }
@@ -825,12 +825,12 @@ fn emit_row_conformance(out: &mut String, r: &RecordIr, tbl: &TableIr) {
                 if col.nullable {
                     let _ = writeln!(
                         out,
-                        "    @inlinable @inline(__always) public var {fname}: Bool? {{ slabIsNull(rowBase, column: {idx}) ? nil : slabReadBool(rowBase, offset: {off}) }}"
+                        "    @inlinable @inline(__always) public var {fname}: Bool? {{ slabCheckValid(owner); return withExtendedLifetime(owner) {{ slabIsNull(rowBase, column: {idx}) ? nil : slabReadBool(rowBase, offset: {off}) }} }}"
                     );
                 } else {
                     let _ = writeln!(
                         out,
-                        "    @inlinable @inline(__always) public var {fname}: Bool {{ slabReadBool(rowBase, offset: {off}) }}"
+                        "    @inlinable @inline(__always) public var {fname}: Bool {{ slabCheckValid(owner); return withExtendedLifetime(owner) {{ slabReadBool(rowBase, offset: {off}) }} }}"
                     );
                 }
             }
@@ -840,32 +840,32 @@ fn emit_row_conformance(out: &mut String, r: &RecordIr, tbl: &TableIr) {
                     if col.nullable {
                         let _ = writeln!(
                             out,
-                            "    @inlinable @inline(__always) public var {fname}: {ety}? {{ slabIsNull(rowBase, column: {idx}) ? nil : ({ety}(rawValue: slabReadString(rowBase, pool: pool, offset: {off})) ?? {ety}.defaultValue) }}"
+                            "    @inlinable @inline(__always) public var {fname}: {ety}? {{ slabCheckValid(owner); return withExtendedLifetime(owner) {{ slabIsNull(rowBase, column: {idx}) ? nil : ({ety}(rawValue: slabReadString(rowBase, pool: pool, offset: {off})) ?? {ety}.defaultValue) }} }}"
                         );
                     } else {
                         let _ = writeln!(
                             out,
-                            "    @inlinable @inline(__always) public var {fname}: {ety} {{ {ety}(rawValue: slabReadString(rowBase, pool: pool, offset: {off})) ?? {ety}.defaultValue }}"
+                            "    @inlinable @inline(__always) public var {fname}: {ety} {{ slabCheckValid(owner); return withExtendedLifetime(owner) {{ {ety}(rawValue: slabReadString(rowBase, pool: pool, offset: {off})) ?? {ety}.defaultValue }} }}"
                         );
                     }
                 } else if col.nullable {
                     let _ = writeln!(
                         out,
-                        "    @inlinable @inline(__always) public var {fname}: {fty} {{ slabIsNull(rowBase, column: {idx}) ? nil : slabReadString(rowBase, pool: pool, offset: {off}) }}"
+                        "    @inlinable @inline(__always) public var {fname}: {fty} {{ slabCheckValid(owner); return withExtendedLifetime(owner) {{ slabIsNull(rowBase, column: {idx}) ? nil : slabReadString(rowBase, pool: pool, offset: {off}) }} }}"
                     );
                     let _ = writeln!(
                         out,
-                        "    @inlinable @inline(__always) public var {}UTF8: UnsafeBufferPointer<UInt8>? {{ slabIsNull(rowBase, column: {idx}) ? nil : slabReadStringBytes(rowBase, pool: pool, offset: {off}) }}",
+                        "    @inlinable @inline(__always) public var {}UTF8: UnsafeBufferPointer<UInt8>? {{ slabCheckValid(owner); return withExtendedLifetime(owner) {{ slabIsNull(rowBase, column: {idx}) ? nil : slabReadStringBytes(rowBase, pool: pool, offset: {off}) }} }}",
                         raw_ident(&f.name)
                     );
                 } else {
                     let _ = writeln!(
                         out,
-                        "    @inlinable @inline(__always) public var {fname}: {fty} {{ slabReadString(rowBase, pool: pool, offset: {off}) }}"
+                        "    @inlinable @inline(__always) public var {fname}: {fty} {{ slabCheckValid(owner); return withExtendedLifetime(owner) {{ slabReadString(rowBase, pool: pool, offset: {off}) }} }}"
                     );
                     let _ = writeln!(
                         out,
-                        "    @inlinable @inline(__always) public var {}UTF8: UnsafeBufferPointer<UInt8> {{ slabReadStringBytes(rowBase, pool: pool, offset: {off}) }}",
+                        "    @inlinable @inline(__always) public var {}UTF8: UnsafeBufferPointer<UInt8> {{ slabCheckValid(owner); return withExtendedLifetime(owner) {{ slabReadStringBytes(rowBase, pool: pool, offset: {off}) }} }}",
                         raw_ident(&f.name)
                     );
                 }
@@ -883,14 +883,14 @@ fn emit_row_conformance(out: &mut String, r: &RecordIr, tbl: &TableIr) {
         .collect();
     let _ = writeln!(
         out,
-        "    @inlinable public func toOwned() -> {ty} {{ {ty}({}) }}\n  }}\n",
+        "    @inlinable public func toOwned() -> {ty} {{ slabCheckValid(owner); return withExtendedLifetime(owner) {{ {ty}({}) }} }}\n  }}\n",
         to_owned_args.join(", ")
     );
 
     let _ = writeln!(
         out,
         "  @inlinable @inline(__always)\n\
-         \x20 public static func readRow(rowBase: UnsafeRawPointer, pool: UnsafeRawBufferPointer, owner: SlabOwner?) -> RowRef {{\n\
+         \x20 public static func readRow(rowBase: UnsafeRawPointer, pool: UnsafeRawBufferPointer, owner: SlabOwner) -> RowRef {{\n\
          \x20   RowRef(rowBase: rowBase, pool: pool, owner: owner)\n\
          \x20 }}\n\
          \x20 @inlinable public static func toOwned(_ row: RowRef) -> {ty} {{ row.toOwned() }}"
@@ -1227,7 +1227,7 @@ fn emit_direct_trampoline(out: &mut String, f: &DirectFnIr, labels: &[Option<Str
                 } else {
                     let _ = writeln!(
                         out,
-                        "  guard let a{i} = Rows<{rty}>.openDirect(args[{i}].view) else {{ return exactErrTable }}"
+                        "  guard let (a{i}, s{i}) = Rows<{rty}>._openDirectScoped(args[{i}].view) else {{ return exactErrTable }}\n  defer {{ s{i}.invalidate() }}"
                     );
                 }
             }

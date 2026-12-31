@@ -1158,7 +1158,7 @@ for abi in $(printf '%s' "$abis" | tr ',' ' '); do
     fi
 done
 
-if [ "$app_code_kotlin" = 1 ] && [ -f "$app_code_work/kotlin/kotlin-deps.json" ]; then
+if [ "$app_code_kotlin" = 1 ] && { [ -f "$app_code_work/kotlin/kotlin-deps.json" ] || [ -f "$app_dir/AndroidManifest.xml" ]; }; then
     kotlin_base_manifest="$root/android/hybrid/app/src/main/AndroidManifest.xml"
     if [ -f "$nv_stage/src/AndroidManifest.xml" ]; then
         kotlin_base_manifest="$nv_stage/src/AndroidManifest.xml"
@@ -1167,7 +1167,7 @@ if [ "$app_code_kotlin" = 1 ] && [ -f "$app_code_work/kotlin/kotlin-deps.json" ]
         host_tool exact-android-tool merge-kotlin-aars \
         "$app_code_work/kotlin" "$nv_stage/src" "$stage" "$kotlin_base_manifest" \
         "$pkg" "$api_level" "$abis" "${app_code_secrets:-0}" "${app_code_background:-0}" \
-        "$dex_kotlin_stdlib"
+        "$dex_kotlin_stdlib" "$app_dir"
 fi
 
 echo "[3/6] Compiling Kotlin/Java sources..." >&3

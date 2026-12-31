@@ -1329,7 +1329,6 @@ fn verify_folder(
         options.apk_version(manifest)?.verify(&tree)?;
     }
     native_extraction(&tree)?;
-    check_cleartext(&tree, expected.allow_cleartext)?;
     if draws {
         // An app whose library draws only shaders runs without Vulkan too.
         check_vulkan(
@@ -1367,7 +1366,7 @@ fn verify_folder(
         (Some(app), Some(manifest)) => crate::app_code::plain_http(app, &manifest.json)?,
         _ => exact_grants::PlainHttp::NONE,
     };
-    native_views::network::verify_with_app_code(
+    crate::app_code_aars::verify_cleartext_and_network(
         &tree,
         &entries,
         ibc_bytes,
@@ -1376,6 +1375,8 @@ fn verify_folder(
             exact_core_plan::native_tables::video_start(&decoded_plan),
         ),
         expected.allow_cleartext,
+        options.app_dir.as_deref(),
+        kotlin_aars.as_ref(),
         |file| tools.compiled_xml(file),
     )?;
     let apk = delivery::Apk {

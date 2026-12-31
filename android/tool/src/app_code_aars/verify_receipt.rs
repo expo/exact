@@ -1,8 +1,46 @@
 use super::{hex, KotlinAarsReceipt, RECEIPT_ASSET};
 use crate::native_views::resources::Receipt as ResourceReceipt;
-use crate::Result;
-use std::collections::HashSet;
+use crate::{verify, Result};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
+
+pub(crate) fn verify_cleartext_and_network(
+    tree: &str,
+    entries: &HashMap<&str, &[u8]>,
+    ibc_bytes: Option<&[u8]>,
+    app_code_plain_http: &exact_grants::PlainHttp,
+    allow_cleartext: bool,
+    app_dir: Option<&Path>,
+    kotlin_aars: Option<&KotlinAarsReceipt>,
+    read_xml: impl FnOnce(&str) -> Result<String>,
+) -> Result<()> {
+    let author_cleartext = kotlin_aars.is_some_and(|k| k.author_cleartext);
+    if author_cleartext {
+        if let Some(app) = app_dir {
+            reject_if!(!app.join("AndroidManifest.xml").is_file() =>
+                "{RECEIPT_ASSET} claims author cleartext without AndroidManifest.xml beside app.kt");
+        }
+    }
+    crate::hybrid_verify::check_cleartext(tree, allow_cleartext || author_cleartext)?;
+    if kotlin_aars.is_some_and(|k| k.custom_network_security_config) {
+        let named = verify::attribute(
+            tree,
+            "      E: application ",
+            "networkSecurityConfig(0x01010527)",
+        );
+        reject_if!(named.is_none_or(|v| v.is_empty()) =>
+            "{RECEIPT_ASSET} declares custom networkSecurityConfig, but AndroidManifest.xml omits it");
+        return Ok(());
+    }
+    crate::native_views::network::verify_with_app_code(
+        tree,
+        entries,
+        ibc_bytes,
+        app_code_plain_http,
+        allow_cleartext,
+        read_xml,
+    )
+}
 
 pub(crate) fn parse_and_verify_resources(
     bytes: Option<&[u8]>,

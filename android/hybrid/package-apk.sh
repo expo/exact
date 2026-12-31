@@ -31,17 +31,18 @@ if lib_bg == '1':
         xml = xml.replace('<application', '<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />\n    <application', 1)
     if 'exact.android.LibraryBackgroundService' not in xml:
         xml = xml.replace('</application>', '    <service android:name="exact.android.LibraryBackgroundService" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />\n    </application>')
-if cleartext == '1':
+if cleartext == '1' and 'android:usesCleartextTraffic=' not in xml:
     xml = xml.replace('<application', '<application android:usesCleartextTraffic="true"', 1)
 # `with_television` in the verifier makes the same edit for a relinked host.
 if icon and Path(icon, 'drawable-xhdpi').exists():
     features = ''.join(f'<uses-feature android:name="android.{name}" android:required="false" />\n    '
                        for name in ['hardware.touchscreen', 'software.leanback'])
     launcher = '<category android:name="android.intent.category.LAUNCHER" />'
-    xml = xml.replace('<application', features + '<application android:banner="@drawable/exact_tv_banner"', 1)
+    banner_attr = '' if 'android:banner=' in xml else ' android:banner="@drawable/exact_tv_banner"'
+    xml = xml.replace('<application', features + f'<application{banner_attr}', 1)
     # Each alternate icon has a launcher entry.
     xml = xml.replace(launcher, launcher + launcher.replace('LAUNCHER', 'LEANBACK_LAUNCHER'))
-if icon and Path(icon, 'mipmap-anydpi-v26').exists():
+if icon and Path(icon, 'mipmap-anydpi-v26').exists() and 'android:icon=' not in xml:
     xml = xml.replace('<application', '<application android:icon="@mipmap/exact_app_icon"', 1)
 Path(output).write_text(xml.replace('"EXACT_APP_NAME"', quoteattr(label)))
 PYEOF

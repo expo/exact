@@ -113,6 +113,10 @@ pub fn render_kotlin_jni_entry_c(
     if !ir.direct_functions.is_empty() {
         out.push_str(
             "    if (ok) {\n\
+             \x20       jclass jni_bridge = find_app_class(env, loader, \"exact/app/JniBridge\", \"exact.app.JniBridge\");\n\
+             \x20       if (jni_bridge == NULL || !register_bridge_natives(env, jni_bridge)) { ok = false; }\n\
+             \x20   }\n\
+             \x20   if (ok) {\n\
              \x20       jclass br = find_app_class(env, loader, \"ExactDirectBridge\", \"ExactDirectBridge\");\n\
              \x20       if (br == NULL) { ok = false; } else {\n\
              \x20           g_direct_bridge_cls = (jclass)(*env)->NewGlobalRef(env, br);\n\

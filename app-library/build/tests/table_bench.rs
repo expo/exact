@@ -59,7 +59,7 @@ use exact_types::Order;
 #[derive(Default)]
 struct BenchApp;
 
-exact_app::export!(BenchApp: sumTurn, buildTurn, filterSortTurn; sum_direct, build_direct, build_array_direct);
+exact_app::export!(BenchApp: sumTurn, buildTurn, filterSortTurn; sum_direct, build_direct, build_array_direct, empty_direct);
 
 impl BenchApp {
     async fn sum_turn(&self, orders: Table<Order>) -> Result<f64, Error> {
@@ -91,6 +91,10 @@ fn sum_direct(orders: Rows<'_, Order>) -> f64 {
         }
     }
     total
+}
+
+fn empty_direct(_orders: Rows<'_, Order>) -> f64 {
+    0.0
 }
 
 fn build_direct(n: f64) -> Table<Order> {
@@ -156,6 +160,10 @@ func sumDirect(_ orders: Rows<Order>) -> Double {
     return total
 }
 
+func emptyDirect(_ orders: Rows<Order>) -> Double {
+    0.0
+}
+
 func buildDirect(_ n: Double) throws -> Table<Order> {
     let count = Int(n)
     var b = TableBuilder<Order>(capacity: count)
@@ -185,7 +193,7 @@ func buildArrayDirect(_ n: Double) throws -> Table<Order> {
     return try Table(rows)
 }
 
-let exactApp = exactExport(BenchApp.self, "sumTurn", "buildTurn", "filterSortTurn", direct: "sumDirect", "buildDirect", "buildArrayDirect")
+let exactApp = exactExport(BenchApp.self, "sumTurn", "buildTurn", "filterSortTurn", direct: "sumDirect", "buildDirect", "buildArrayDirect", "emptyDirect")
 "#;
 
 const BENCH_KOTLIN_BEFORE: &str = r#"import exact.app.*
@@ -220,6 +228,8 @@ fun sumDirect(orders: Rows<Order>): Double {
     return total
 }
 
+fun emptyDirect(orders: Rows<Order>): Double = 0.0
+
 fun buildDirect(n: Double): Table<Order> {
     val count = n.toInt()
     val b = TableBuilder(Order, count)
@@ -248,7 +258,7 @@ fun buildArrayDirect(n: Double): Table<Order> {
     return Table.fromList(Order, rows)
 }
 
-val exactApp = exactExport(::BenchApp, "sumTurn", "buildTurn", "filterSortTurn", direct = listOf("sumDirect", "buildDirect", "buildArrayDirect"))
+val exactApp = exactExport(::BenchApp, "sumTurn", "buildTurn", "filterSortTurn", direct = listOf("sumDirect", "buildDirect", "buildArrayDirect", "emptyDirect"))
 "#;
 
 const BENCH_DRIVER_C: &str = r#"#define _POSIX_C_SOURCE 200809L
@@ -326,12 +336,13 @@ int main(int argc, char **argv) {
     entry_fn fn = (entry_fn)dlsym(dl, entry_sym);
     if (!fn) { fprintf(stderr, "dlsym %s: %s\n", entry_sym, dlerror()); return 3; }
     const exact_library *lib = fn(NULL);
-    if (!lib || lib->function_count < 3) { fprintf(stderr, "bad lib (%zu fns)\n", lib ? lib->function_count : 0); return 4; }
+    if (!lib || lib->function_count < 4) { fprintf(stderr, "bad lib (%zu fns)\n", lib ? lib->function_count : 0); return 4; }
 
     typedef int32_t (*direct_fn)(const exact_direct_arg *, void *);
     direct_fn sum_direct = (direct_fn)lib->functions[0];
     direct_fn build_direct = (direct_fn)lib->functions[1];
     direct_fn build_arr_direct = (direct_fn)lib->functions[2];
+    direct_fn empty_direct = (direct_fn)lib->functions[3];
 
     /* Build a canonical 4,096-row IBSL v1 slab using the library's own buildDirect. */
     exact_direct_arg n_arg = {0}; n_arg.number = 4096.0;
@@ -436,9 +447,21 @@ int main(int argc, char **argv) {
     qsort(times, SAMPLES, sizeof(double), cmp_d);
     double fs_p50 = times[SAMPLES/2], fs_p95 = times[SAMPLES*95/100];
 
-    printf("BENCH %-7s (slab=%zuB sum=%.0f kept=%.0f): direct_read=%.2f/%.2fus | turn_read=%.2f/%.2fus | build_builder=%.2f/%.2fus | build_list=%.2f/%.2fus | filter_sort=%.2f/%.2fus\n",
+    /* 6. Empty direct call taking Rows<Order> (nanoseconds) */
+    double empty_res = 0.0;
+    if (empty_direct(&v_arg, &empty_res) != 0) { fprintf(stderr, "emptyDirect failed\n"); return 11; }
+    for (int i = 0; i < WARMUP * 10; i++) empty_direct(&v_arg, &empty_res);
+    for (int i = 0; i < SAMPLES; i++) {
+        double t0 = now_us();
+        for (int k = 0; k < 1000; k++) empty_direct(&v_arg, &empty_res);
+        times[i] = (now_us() - t0); /* us per 1000 calls == ns per call */
+    }
+    qsort(times, SAMPLES, sizeof(double), cmp_d);
+    double emp_p50 = times[SAMPLES/2], emp_p95 = times[SAMPLES*95/100];
+
+    printf("BENCH %-7s (slab=%zuB sum=%.0f kept=%.0f): empty_direct=%.1f/%.1fns | direct_read=%.2f/%.2fus | turn_read=%.2f/%.2fus | build_builder=%.2f/%.2fus | build_list=%.2f/%.2fus | filter_sort=%.2f/%.2fus\n",
         label, slab_len, direct_res, fs_res,
-        dir_p50, dir_p95, turn_p50, turn_p95, bld_p50, bld_p95, arr_p50, arr_p95, fs_p50, fs_p95);
+        emp_p50, emp_p95, dir_p50, dir_p95, turn_p50, turn_p95, bld_p50, bld_p95, arr_p50, arr_p95, fs_p50, fs_p95);
 
     lib->close(app);
     free(slab);

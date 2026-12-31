@@ -32,6 +32,13 @@ const DEFAULT_REPOS: &[&str] = &[
 pub(crate) const LOCK_FILE: &str = "kotlin.lock.json";
 const GRADLE_METADATA_MARKER: &str = "published-with-gradle-metadata";
 
+/// One manifest placeholder value under `code.kotlin.manifestPlaceholders`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ManifestPlaceholder {
+    Literal(String),
+    Env(String),
+}
+
 /// Parsed `code.kotlin` settings from `<app>/app.json`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct KotlinConfig {
@@ -42,6 +49,7 @@ pub(crate) struct KotlinConfig {
     pub(crate) plugins: Vec<String>,
     pub(crate) coroutines: Option<bool>,
     pub(crate) flags: Vec<String>,
+    pub(crate) manifest_placeholders: BTreeMap<String, ManifestPlaceholder>,
     pub(crate) watch: Vec<PathBuf>,
 }
 
@@ -178,24 +186,28 @@ impl Coord {
 
 /// Loads `code.kotlin` (plus matching host override) from `<app>/app.json`.
 pub(crate) fn load_kotlin_config(app: &Path, target: &str) -> Result<KotlinConfig, String> {
-    let manifest_path = app.join("app.json");
+    let app_canon = app.canonicalize().unwrap_or_else(|_| app.to_path_buf());
+    let mut cfg = KotlinConfig::default();
+    let author_manifest = app_canon.join("AndroidManifest.xml");
+    if author_manifest.is_file() {
+        cfg.watch.push(author_manifest);
+    }
+    let manifest_path = app_canon.join("app.json");
     if !manifest_path.is_file() {
-        return Ok(KotlinConfig::default());
+        return Ok(cfg);
     }
     let text = fs::read_to_string(&manifest_path)
         .map_err(|e| format!("{}: {e}", manifest_path.display()))?;
     let json: Value =
         serde_json::from_str(&text).map_err(|e| format!("app.json could not be parsed: {e}"))?;
     let Some(section) = json.pointer("/code/kotlin") else {
-        return Ok(KotlinConfig::default());
+        return Ok(cfg);
     };
     let obj = section
         .as_object()
         .ok_or_else(|| "app.json: `code.kotlin` must be an object.".to_owned())?;
 
-    let app_canon = app.canonicalize().unwrap_or_else(|_| app.to_path_buf());
-    let mut cfg = KotlinConfig::default();
-    cfg.watch.push(app_canon.join("app.json"));
+    cfg.watch.push(manifest_path);
     merge_kotlin_layer(&app_canon, "kotlin", obj, &mut cfg)?;
 
     let host_key = if target.starts_with("wasm32") {
@@ -216,6 +228,25 @@ pub(crate) fn load_kotlin_config(app: &Path, target: &str) -> Result<KotlinConfi
     let dedup: BTreeSet<PathBuf> = cfg.watch.into_iter().collect();
     cfg.watch = dedup.into_iter().collect();
     Ok(cfg)
+}
+
+/// Resolves Android `code.kotlin[.android].manifestPlaceholders` from `<app>/app.json`, expanding
+/// `{"env": "VAR"}` entries from the process environment.
+pub fn kotlin_manifest_placeholders(app: &Path) -> Result<BTreeMap<String, String>, String> {
+    let cfg = load_kotlin_config(app, "aarch64-linux-android")?;
+    let mut resolved = BTreeMap::new();
+    for (k, v) in cfg.manifest_placeholders {
+        let val = match v {
+            ManifestPlaceholder::Literal(s) => s,
+            ManifestPlaceholder::Env(var) => std::env::var(&var).map_err(|_| {
+                format!(
+                    "app.json: `code.kotlin.manifestPlaceholders.{k}` reads environment variable `{var}`, which is not set."
+                )
+            })?,
+        };
+        resolved.insert(k, val);
+    }
+    Ok(resolved)
 }
 
 fn merge_kotlin_layer(
@@ -320,6 +351,54 @@ fn merge_kotlin_layer(
                 ));
             }
             out.flags.push(f.to_owned());
+        }
+    }
+    if let Some(phs) = obj.get("manifestPlaceholders") {
+        let map = phs.as_object().ok_or_else(|| {
+            format!("app.json: `code.{ctx}.manifestPlaceholders` must be an object.")
+        })?;
+        for (k, v) in map {
+            if k == "applicationId" {
+                return Err(format!(
+                    "app.json: `code.{ctx}.manifestPlaceholders` cannot override `applicationId`; set `app.id` or `host.android.package` instead."
+                ));
+            }
+            if k.is_empty()
+                || !k
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+            {
+                return Err(format!(
+                    "app.json: invalid manifest placeholder name `{k}` under `code.{ctx}.manifestPlaceholders`."
+                ));
+            }
+            let parsed = if let Some(s) = v.as_str() {
+                ManifestPlaceholder::Literal(s.to_owned())
+            } else if let Some(inner) = v.as_object() {
+                if inner.len() == 1 {
+                    if let Some(env_name) = inner.get("env").and_then(Value::as_str) {
+                        if env_name.trim().is_empty() {
+                            return Err(format!(
+                                "app.json: `code.{ctx}.manifestPlaceholders.{k}.env` cannot be empty."
+                            ));
+                        }
+                        ManifestPlaceholder::Env(env_name.to_owned())
+                    } else {
+                        return Err(format!(
+                            "app.json: `code.{ctx}.manifestPlaceholders.{k}` must be a string or `{{\"env\": \"VAR\"}}`."
+                        ));
+                    }
+                } else {
+                    return Err(format!(
+                        "app.json: `code.{ctx}.manifestPlaceholders.{k}` must be a string or `{{\"env\": \"VAR\"}}`."
+                    ));
+                }
+            } else {
+                return Err(format!(
+                    "app.json: `code.{ctx}.manifestPlaceholders.{k}` must be a string or `{{\"env\": \"VAR\"}}`."
+                ));
+            };
+            out.manifest_placeholders.insert(k.clone(), parsed);
         }
     }
     Ok(())

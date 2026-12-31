@@ -19,8 +19,12 @@ use std::process::Command;
 pub(crate) const RECEIPT_ASSET: &str = "assets/ExactKotlinAars.json";
 mod manifest;
 mod verify_receipt;
-use manifest::{looks_like_class_name, merge_manifests, MergedManifest};
-pub(crate) use verify_receipt::{parse_and_verify_resources, verify_components_and_services};
+#[cfg(test)]
+use manifest::merge_manifests;
+use manifest::{looks_like_class_name, merge_manifests_with_author, MergedManifest};
+pub(crate) use verify_receipt::{
+    parse_and_verify_resources, verify_cleartext_and_network, verify_components_and_services,
+};
 
 /// Signed-in-APK verification receipt for Kotlin AAR contributions.
 /// Only accepted by `verify-hybrid` when compiled `app.kt` code is present (P9).
@@ -37,6 +41,10 @@ pub(crate) struct KotlinAarsReceipt {
     pub(crate) services: BTreeMap<String, Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) components: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) custom_network_security_config: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) author_cleartext: bool,
 }
 
 impl KotlinAarsReceipt {
@@ -46,6 +54,8 @@ impl KotlinAarsReceipt {
             && self.natives.is_empty()
             && self.services.is_empty()
             && self.components.is_none()
+            && !self.custom_network_security_config
+            && !self.author_cleartext
     }
 }
 
@@ -87,6 +97,7 @@ struct ExactLibArtifact {
 }
 
 pub struct MergeArgs<'a> {
+    pub app_dir: Option<&'a Path>,
     pub kotlin_work: &'a Path,
     pub nv_src: &'a Path,
     pub stage: &'a Path,
@@ -99,17 +110,36 @@ pub struct MergeArgs<'a> {
     pub kotlin_stdlib: &'a Path,
 }
 
-/// Merges `app.kt` AAR manifests, resources, assets, services, JNI, and R8 rules into `stage`,
-/// resolves version conflicts against Exact's own Android modules, and deduplicates JAR classes.
+/// Merges `app.kt` AAR manifests, resources, assets, services, JNI, R8 rules, and an optional
+/// author `<app_dir>/AndroidManifest.xml` into `stage`, resolves version conflicts against Exact's
+/// own Android modules, and deduplicates JAR classes.
 pub fn merge_kotlin_aars(args: &MergeArgs<'_>) -> Result<()> {
     let deps_path = args.kotlin_work.join("kotlin-deps.json");
-    if !deps_path.is_file() {
+    let has_deps = deps_path.is_file();
+    let author_manifest = args
+        .app_dir
+        .map(|d| d.join("AndroidManifest.xml"))
+        .filter(|p| p.is_file());
+    if !has_deps && author_manifest.is_none() {
         return Ok(());
     }
-    let text =
-        fs::read_to_string(&deps_path).map_err(|e| format!("{}: {e}", deps_path.display()))?;
-    let deps: DepsManifest =
-        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", deps_path.display()))?;
+    let deps_text = if has_deps {
+        Some(fs::read_to_string(&deps_path).map_err(|e| format!("{}: {e}", deps_path.display()))?)
+    } else {
+        None
+    };
+    let deps: DepsManifest = match &deps_text {
+        Some(text) => {
+            serde_json::from_str(text).map_err(|e| format!("{}: {e}", deps_path.display()))?
+        }
+        None => DepsManifest {
+            artifacts: Vec::new(),
+        },
+    };
+    let placeholders = match args.app_dir {
+        Some(app) => exact_library_build::kotlin_manifest_placeholders(app)?,
+        None => BTreeMap::new(),
+    };
 
     let out_dir = args.stage.join("kotlin-aars");
     fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
@@ -156,11 +186,17 @@ pub fn merge_kotlin_aars(args: &MergeArgs<'_>) -> Result<()> {
         }
     }
 
-    // 2. Merge AAR manifests onto `base_manifest`.
+    // 2. Merge AAR manifests and optional author `<app_dir>/AndroidManifest.xml` onto `base_manifest`.
     let base_xml = fs::read_to_string(args.base_manifest)
         .map_err(|e| format!("{}: {e}", args.base_manifest.display()))?;
-    let merged_manifest =
-        merge_manifests(&base_xml, &active_artifacts, args.package, args.api_level)?;
+    let merged_manifest = merge_manifests_with_author(
+        &base_xml,
+        &active_artifacts,
+        author_manifest.as_deref(),
+        &placeholders,
+        args.package,
+        args.api_level,
+    )?;
 
     let mut keep_rules = String::new();
     for cls in &merged_manifest.keep_classes {
@@ -168,7 +204,11 @@ pub fn merge_kotlin_aars(args: &MergeArgs<'_>) -> Result<()> {
     }
 
     // 3. Merge AAR `assets/`.
-    let mut receipt = KotlinAarsReceipt::default();
+    let mut receipt = KotlinAarsReceipt {
+        custom_network_security_config: merged_manifest.custom_network_security_config,
+        author_cleartext: merged_manifest.author_cleartext,
+        ..KotlinAarsReceipt::default()
+    };
     merge_assets(&active_artifacts, args.stage, &mut receipt)?;
 
     // 4. Merge AAR `META-INF/services/`.
@@ -224,87 +264,91 @@ pub fn merge_kotlin_aars(args: &MergeArgs<'_>) -> Result<()> {
     write_lines(&out_dir.join("proguard.list"), &proguard_list)?;
 
     // 8. Deduplicate classes across `kotlin-stdlib`, kept `$nv_stage/src/*.jar`, core app JARs,
-    //    and active Kotlin dependency JARs so R8/D8 never sees a class defined twice.
-    let mut seen_classes: BTreeSet<String> = BTreeSet::new();
-    collect_jar_classes(args.kotlin_stdlib, &mut seen_classes)?;
+    //    and active Kotlin dependency JARs when Maven deps are present so R8/D8 never sees a class
+    //    defined twice. When only `<app_dir>/AndroidManifest.xml` was merged without Maven deps,
+    //    leave `r8-jars.list` absent so `build.sh` feeds core app JARs directly.
+    if let Some(text) = &deps_text {
+        let mut seen_classes: BTreeSet<String> = BTreeSet::new();
+        collect_jar_classes(args.kotlin_stdlib, &mut seen_classes)?;
 
-    // Kept Exact module JARs (those NOT superseded by a newer Kotlin dependency) take ownership of
-    // their classes.
-    if args.nv_src.is_dir() {
-        let mut nv_jars: Vec<PathBuf> = fs::read_dir(args.nv_src)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("jar"))
-            .collect();
-        nv_jars.sort();
-        for jar in nv_jars {
-            if !dropped_nv_jars.contains(&jar) {
-                collect_jar_classes(&jar, &mut seen_classes)?;
+        // Kept Exact module JARs (those NOT superseded by a newer Kotlin dependency) take ownership of
+        // their classes.
+        if args.nv_src.is_dir() {
+            let mut nv_jars: Vec<PathBuf> = fs::read_dir(args.nv_src)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("jar"))
+                .collect();
+            nv_jars.sort();
+            for jar in nv_jars {
+                if !dropped_nv_jars.contains(&jar) {
+                    collect_jar_classes(&jar, &mut seen_classes)?;
+                }
             }
         }
-    }
 
-    // Core Exact Kotlin app JARs come first, followed by active dependency JARs and generated R.jar.
-    let mut candidate_jars: Vec<PathBuf> = Vec::new();
-    for core in ["exact-app.jar", "exact-types.jar", "app.jar"] {
-        let p = args.kotlin_work.join(core);
-        if p.is_file() {
-            candidate_jars.push(p);
-        }
-    }
-    // Also include bridge jars (e.g. `exact-coroutines`) that are staged as `dep-*.jar` outside
-    // `kotlin-deps.json` artifacts.
-    let mut active_dep_jar_set: BTreeSet<PathBuf> = BTreeSet::new();
-    for art in &active_artifacts {
-        for j in &art.jars {
-            let p = PathBuf::from(j);
+        // Core Exact Kotlin app JARs come first, followed by active dependency JARs and generated R.jar.
+        let mut candidate_jars: Vec<PathBuf> = Vec::new();
+        for core in ["exact-app.jar", "exact-types.jar", "app.jar"] {
+            let p = args.kotlin_work.join(core);
             if p.is_file() {
-                active_dep_jar_set.insert(p.clone());
                 candidate_jars.push(p);
             }
         }
-    }
-    // Pick up any staged `dep-*.jar` that wasn't tracked under an excluded older artifact (such as
-    // `exact-coroutines.jar` or compiler plugin runtime jars).
-    let mut all_tracked_jars: BTreeSet<PathBuf> = BTreeSet::new();
-    let deps_all: DepsManifest = serde_json::from_str(&text).unwrap();
-    for art in &deps_all.artifacts {
-        for j in &art.jars {
-            all_tracked_jars.insert(PathBuf::from(j));
+        // Also include bridge jars (e.g. `exact-coroutines`) that are staged as `dep-*.jar` outside
+        // `kotlin-deps.json` artifacts.
+        let mut active_dep_jar_set: BTreeSet<PathBuf> = BTreeSet::new();
+        for art in &active_artifacts {
+            for j in &art.jars {
+                let p = PathBuf::from(j);
+                if p.is_file() {
+                    active_dep_jar_set.insert(p.clone());
+                    candidate_jars.push(p);
+                }
+            }
         }
-    }
-    if let Ok(entries) = fs::read_dir(args.kotlin_work) {
-        let mut extras: Vec<PathBuf> = entries
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| {
-                p.is_file()
-                    && p.extension().and_then(|s| s.to_str()) == Some("jar")
-                    && !matches!(
-                        p.file_name().and_then(|s| s.to_str()),
-                        Some("exact-app.jar" | "exact-types.jar" | "app.jar")
-                    )
-                    && !all_tracked_jars.contains(p)
-                    && !active_dep_jar_set.contains(p)
-            })
-            .collect();
-        extras.sort();
-        candidate_jars.extend(extras);
-    }
-    candidate_jars.extend(extra_jars);
+        // Pick up any staged `dep-*.jar` that wasn't tracked under an excluded older artifact (such as
+        // `exact-coroutines.jar` or compiler plugin runtime jars).
+        let mut all_tracked_jars: BTreeSet<PathBuf> = BTreeSet::new();
+        let deps_all: DepsManifest = serde_json::from_str(text).unwrap();
+        for art in &deps_all.artifacts {
+            for j in &art.jars {
+                all_tracked_jars.insert(PathBuf::from(j));
+            }
+        }
+        if let Ok(entries) = fs::read_dir(args.kotlin_work) {
+            let mut extras: Vec<PathBuf> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.is_file()
+                        && p.extension().and_then(|s| s.to_str()) == Some("jar")
+                        && !matches!(
+                            p.file_name().and_then(|s| s.to_str()),
+                            Some("exact-app.jar" | "exact-types.jar" | "app.jar")
+                        )
+                        && !all_tracked_jars.contains(p)
+                        && !active_dep_jar_set.contains(p)
+                })
+                .collect();
+            extras.sort();
+            candidate_jars.extend(extras);
+        }
+        candidate_jars.extend(extra_jars);
 
-    let dedup_dir = out_dir.join("dedup-jars");
-    let mut r8_jars: Vec<PathBuf> = Vec::new();
-    for (idx, jar) in candidate_jars.into_iter().enumerate() {
-        if let Some(final_jar) = deduplicate_jar(&jar, idx, &dedup_dir, &mut seen_classes)? {
-            r8_jars.push(final_jar);
+        let dedup_dir = out_dir.join("dedup-jars");
+        let mut r8_jars: Vec<PathBuf> = Vec::new();
+        for (idx, jar) in candidate_jars.into_iter().enumerate() {
+            if let Some(final_jar) = deduplicate_jar(&jar, idx, &dedup_dir, &mut seen_classes)? {
+                r8_jars.push(final_jar);
+            }
         }
+        write_lines(&out_dir.join("r8-jars.list"), &r8_jars)?;
+        let dropped_list: Vec<PathBuf> = dropped_nv_jars.into_iter().collect();
+        write_lines(&out_dir.join("drop-nv-jars.list"), &dropped_list)?;
     }
-    write_lines(&out_dir.join("r8-jars.list"), &r8_jars)?;
-    let dropped_list: Vec<PathBuf> = dropped_nv_jars.into_iter().collect();
-    write_lines(&out_dir.join("drop-nv-jars.list"), &dropped_list)?;
 
     // 9. Emit `assets/ExactKotlinAars.json` ONLY when Kotlin AARs actually contributed APK entries
     //    or manifest components (zero bytes when unused, P9).
@@ -989,290 +1033,4 @@ fn build_stored_zip(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
 // --- Verification helpers called by `hybrid_verify` ---
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn manifest_merger_merges_startup_provider_and_expands_placeholders() {
-        let base = r#"<?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="EXACT_PACKAGE">
-    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36" />
-    <application android:label="EXACT_APP_NAME">
-        <activity android:name="exact.android.ExactActivity" android:exported="true" />
-    </application>
-</manifest>"#;
-        let dir = tempfile::tempdir().unwrap();
-        let m1 = dir.path().join("m1.xml");
-        let m2 = dir.path().join("m2.xml");
-        fs::write(
-            &m1,
-            r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools"
-    package="com.squareup.okhttp3">
-  <application>
-    <provider android:name="androidx.startup.InitializationProvider"
-        android:authorities="${applicationId}.androidx-startup"
-        android:exported="false"
-        tools:node="merge">
-      <meta-data android:name="okhttp3.internal.platform.android.AndroidPlatformInitializer"
-          android:value="androidx.startup" />
-    </provider>
-  </application>
-</manifest>"#,
-        )
-        .unwrap();
-        fs::write(
-            &m2,
-            r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools"
-    package="androidx.room">
-  <application>
-    <provider android:name="androidx.startup.InitializationProvider"
-        android:authorities="${applicationId}.androidx-startup"
-        android:exported="false"
-        tools:node="merge">
-      <meta-data android:name="androidx.room.RoomInitializer"
-          android:value="androidx.startup" />
-    </provider>
-    <service android:name=".MultiInstanceInvalidationService" android:exported="false" />
-  </application>
-</manifest>"#,
-        )
-        .unwrap();
-
-        let mk = |coord: &str, m: &Path| DepArtifact {
-            coordinate: coord.into(),
-            group: "g".into(),
-            artifact: "a".into(),
-            version: "1.0".into(),
-            packaging: "aar".into(),
-            jars: vec![],
-            manifest: Some(m.display().to_string()),
-            res_dir: None,
-            assets_dir: None,
-            services_dir: None,
-            proguard_files: vec![],
-            jni_libs: BTreeMap::new(),
-        };
-        let merged = merge_manifests(
-            base,
-            &[mk("okhttp:5.5.1", &m1), mk("room:2.8.5", &m2)],
-            "dev.exact.demo",
-            29,
-        )
-        .unwrap();
-        assert!(merged.changed);
-        assert_eq!(
-            merged
-                .xml
-                .matches("androidx.startup.InitializationProvider")
-                .count(),
-            1,
-            "{}",
-            merged.xml
-        );
-        assert!(merged.xml.contains("dev.exact.demo.androidx-startup"));
-        assert!(merged.xml.contains("AndroidPlatformInitializer"));
-        assert!(merged.xml.contains("androidx.room.RoomInitializer"));
-        assert!(merged
-            .xml
-            .contains("androidx.room.MultiInstanceInvalidationService"));
-        assert!(!merged.xml.contains("tools:node"));
-        assert!(merged
-            .keep_classes
-            .contains("androidx.startup.InitializationProvider"));
-        assert!(merged
-            .keep_classes
-            .contains("okhttp3.internal.platform.android.AndroidPlatformInitializer"));
-        assert!(merged
-            .keep_classes
-            .contains("androidx.room.MultiInstanceInvalidationService"));
-    }
-
-    #[test]
-    fn manifest_merger_refuses_conflicting_component_attributes_naming_packages() {
-        let base = r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="EXACT_PACKAGE"><application></application></manifest>"#;
-        let dir = tempfile::tempdir().unwrap();
-        let m1 = dir.path().join("m1.xml");
-        let m2 = dir.path().join("m2.xml");
-        fs::write(
-            &m1,
-            r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.a">
-  <application><service android:name="com.shared.Svc" android:exported="true" /></application>
-</manifest>"#,
-        )
-        .unwrap();
-        fs::write(
-            &m2,
-            r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.b">
-  <application><service android:name="com.shared.Svc" android:exported="false" /></application>
-</manifest>"#,
-        )
-        .unwrap();
-        let mk = |coord: &str, m: &Path| DepArtifact {
-            coordinate: coord.into(),
-            group: "g".into(),
-            artifact: "a".into(),
-            version: "1.0".into(),
-            packaging: "aar".into(),
-            jars: vec![],
-            manifest: Some(m.display().to_string()),
-            res_dir: None,
-            assets_dir: None,
-            services_dir: None,
-            proguard_files: vec![],
-            jni_libs: BTreeMap::new(),
-        };
-        let err = merge_manifests(
-            base,
-            &[mk("pkg-a:1.0", &m1), mk("pkg-b:1.0", &m2)],
-            "dev.exact.demo",
-            29,
-        )
-        .err()
-        .unwrap();
-        assert!(
-            err.contains("pkg-a:1.0") && err.contains("pkg-b:1.0"),
-            "{err}"
-        );
-    }
-
-    #[test]
-    fn jar_deduplication_keeps_first_winner_and_strips_duplicate_classes() {
-        let dir = tempfile::tempdir().unwrap();
-        let j1 = dir.path().join("winner.jar");
-        let j2 = dir.path().join("partial.jar");
-        let j3 = dir.path().join("alldup.jar");
-        fs::write(
-            &j1,
-            build_stored_zip(&[("com/a/Shared.class", b"v2".to_vec())]),
-        )
-        .unwrap();
-        fs::write(
-            &j2,
-            build_stored_zip(&[
-                ("com/a/Shared.class", b"v1".to_vec()),
-                ("com/a/OnlyInPartial.class", b"keep".to_vec()),
-            ]),
-        )
-        .unwrap();
-        fs::write(
-            &j3,
-            build_stored_zip(&[("com/a/Shared.class", b"v0".to_vec())]),
-        )
-        .unwrap();
-
-        let mut seen = BTreeSet::new();
-        let dedup_dir = dir.path().join("dedup");
-        let r1 = deduplicate_jar(&j1, 0, &dedup_dir, &mut seen)
-            .unwrap()
-            .unwrap();
-        assert_eq!(r1, j1);
-        let r2 = deduplicate_jar(&j2, 1, &dedup_dir, &mut seen)
-            .unwrap()
-            .unwrap();
-        assert_ne!(r2, j2);
-        let r2_bytes = fs::read(&r2).unwrap();
-        let r2_entries = verify::library_entries(&r2_bytes).unwrap();
-        assert!(!r2_entries.contains_key("com/a/Shared.class"));
-        assert!(r2_entries.contains_key("com/a/OnlyInPartial.class"));
-        assert!(deduplicate_jar(&j3, 2, &dedup_dir, &mut seen)
-            .unwrap()
-            .is_none());
-    }
-
-    #[test]
-    fn exact_overlap_resolution_keeps_higher_version_in_both_directions() {
-        for (kotlin_ver, expect_drop_nv) in [("1.12.1", false), ("1.18.0", true)] {
-            let dir = tempfile::tempdir().unwrap();
-            let kotlin_work = dir.path().join("kotlin");
-            let nv_src = dir.path().join("nv_src");
-            let stage = dir.path().join("stage");
-            fs::create_dir_all(&kotlin_work).unwrap();
-            fs::create_dir_all(&nv_src).unwrap();
-            fs::create_dir_all(&stage).unwrap();
-
-            let stdlib = dir.path().join("stdlib.jar");
-            fs::write(
-                &stdlib,
-                build_stored_zip(&[("kotlin/Unit.class", b"u".to_vec())]),
-            )
-            .unwrap();
-            let nv_jar = nv_src.join("deadbeef.jar");
-            fs::write(
-                &nv_jar,
-                build_stored_zip(&[("androidx/webkit/WebViewCompat.class", b"1.16.0".to_vec())]),
-            )
-            .unwrap();
-            fs::write(
-                nv_src.join("ExactLibraries.json"),
-                r#"{"artifacts":[{"module":"androidx.webkit:webkit","version":"1.16.0","jars":{"classes.jar":"deadbeef"}}]}"#,
-            )
-            .unwrap();
-
-            let kt_jar = dir.path().join("kt-webkit.jar");
-            fs::write(
-                &kt_jar,
-                build_stored_zip(&[(
-                    "androidx/webkit/WebViewCompat.class",
-                    kotlin_ver.as_bytes().to_vec(),
-                )]),
-            )
-            .unwrap();
-            fs::write(
-                kotlin_work.join("kotlin-deps.json"),
-                serde_json::json!({
-                    "artifacts": [{
-                        "coordinate": format!("androidx.webkit:webkit:{kotlin_ver}"),
-                        "group": "androidx.webkit",
-                        "artifact": "webkit",
-                        "version": kotlin_ver,
-                        "packaging": "aar",
-                        "jars": [kt_jar.display().to_string()],
-                        "manifest": null,
-                        "res_dir": null,
-                        "assets_dir": null,
-                        "services_dir": null,
-                        "proguard_files": [],
-                        "jni_libs": {}
-                    }]
-                })
-                .to_string(),
-            )
-            .unwrap();
-            let base_manifest = dir.path().join("AndroidManifest.xml");
-            fs::write(
-                &base_manifest,
-                r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="EXACT_PACKAGE"><application /></manifest>"#,
-            )
-            .unwrap();
-
-            merge_kotlin_aars(&MergeArgs {
-                kotlin_work: &kotlin_work,
-                nv_src: &nv_src,
-                stage: &stage,
-                base_manifest: &base_manifest,
-                package: "dev.exact.overlap",
-                api_level: 29,
-                abis: "arm64-v8a",
-                lib_secrets: false,
-                lib_bg: false,
-                kotlin_stdlib: &stdlib,
-            })
-            .unwrap();
-
-            let dropped = fs::read_to_string(stage.join("kotlin-aars/drop-nv-jars.list")).unwrap();
-            let kept = fs::read_to_string(stage.join("kotlin-aars/r8-jars.list")).unwrap();
-            assert_eq!(
-                dropped.contains("deadbeef.jar"),
-                expect_drop_nv,
-                "ver={kotlin_ver} dropped={dropped:?}"
-            );
-            assert_eq!(
-                kept.contains("kt-webkit.jar"),
-                expect_drop_nv,
-                "ver={kotlin_ver} kept={kept:?}"
-            );
-        }
-    }
-}
+mod tests;

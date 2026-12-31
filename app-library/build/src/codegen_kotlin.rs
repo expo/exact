@@ -140,6 +140,19 @@ fn emit_jvm_direct_bridge_fn_indexed(out: &mut String, idx: usize, f: &DirectFnI
         );
     }
 
+    let mut borrowed_rows: Vec<usize> = Vec::new();
+    for (i, p) in f.params.iter().enumerate() {
+        if let DirectParamIr::Table {
+            record,
+            owned: false,
+            ..
+        } = p
+        {
+            let rty = kt_ident(record);
+            let _ = writeln!(out, "        var _rows{i}: Rows<{rty}>? = null");
+            borrowed_rows.push(i);
+        }
+    }
     out.push_str("        return try {\n");
     let mut call_args = Vec::with_capacity(f.params.len());
     for (i, p) in f.params.iter().enumerate() {
@@ -162,7 +175,8 @@ fn emit_jvm_direct_bridge_fn_indexed(out: &mut String, idx: usize, f: &DirectFnI
                 } else {
                     let _ = writeln!(
                         out,
-                        "            val a{i} = Rows.openDirect({rty}, SlabAccess.fromDirectBuffer(bb{i})) ?: {}",
+                        "            val a{i} = Rows.openDirect({rty}, SlabAccess.fromDirectBuffer(bb{i})) ?: {}\n\
+                         \x20           _rows{i} = a{i}",
                         if is_table_ret {
                             "run { outMeta[0] = EXACT_ERR_TABLE.toLong(); return null }"
                         } else {
@@ -240,8 +254,7 @@ fn emit_jvm_direct_bridge_fn_indexed(out: &mut String, idx: usize, f: &DirectFnI
              \x20       } catch (_: Throwable) {\n\
              \x20           outMeta[0] = EXACT_ERR_INVALID.toLong()\n\
              \x20           null\n\
-             \x20       }\n\
-             \x20   }\n",
+             \x20       }",
         );
     } else {
         out.push_str(
@@ -249,10 +262,19 @@ fn emit_jvm_direct_bridge_fn_indexed(out: &mut String, idx: usize, f: &DirectFnI
              \x20           if (e.code != 0) e.code else EXACT_ERR_INVALID\n\
              \x20       } catch (_: Throwable) {\n\
              \x20           EXACT_ERR_INVALID\n\
-             \x20       }\n\
-             \x20   }\n",
+             \x20       }",
         );
     }
+    if !borrowed_rows.is_empty() {
+        out.push_str(" finally {\n");
+        for i in &borrowed_rows {
+            let _ = writeln!(out, "            _rows{i}?.invalidateDirect()");
+        }
+        out.push_str("        }\n");
+    } else {
+        out.push('\n');
+    }
+    out.push_str("    }\n");
 }
 
 fn emit_wasm_direct_export(out: &mut String, f: &DirectFnIr) {
@@ -266,6 +288,19 @@ fn emit_wasm_direct_export(out: &mut String, f: &DirectFnIr) {
     );
     if !f.params.is_empty() {
         out.push_str("    if (argsPtr == 0) return EXACT_ERR_INVALID\n");
+    }
+    let mut borrowed_rows: Vec<usize> = Vec::new();
+    for (i, p) in f.params.iter().enumerate() {
+        if let DirectParamIr::Table {
+            record,
+            owned: false,
+            ..
+        } = p
+        {
+            let rty = kt_ident(record);
+            let _ = writeln!(out, "    var _rows{i}: Rows<{rty}>? = null");
+            borrowed_rows.push(i);
+        }
     }
     out.push_str("    return try {\n");
     let mut call_args = Vec::with_capacity(f.params.len());
@@ -297,7 +332,8 @@ fn emit_wasm_direct_export(out: &mut String, f: &DirectFnIr) {
                 } else {
                     let _ = writeln!(
                         out,
-                        "        val a{i} = WasmDirect.readRows({rty}, argsPtr, {i}) ?: return EXACT_ERR_TABLE"
+                        "        val a{i} = WasmDirect.readRows({rty}, argsPtr, {i}) ?: return EXACT_ERR_TABLE\n\
+                         \x20       _rows{i} = a{i}"
                     );
                 }
             }
@@ -354,9 +390,18 @@ fn emit_wasm_direct_export(out: &mut String, f: &DirectFnIr) {
          \x20       if (e.code != 0) e.code else EXACT_ERR_INVALID\n\
          \x20   } catch (_: Throwable) {\n\
          \x20       EXACT_ERR_INVALID\n\
-         \x20   }\n\
-         }\n\n",
+         \x20   }",
     );
+    if !borrowed_rows.is_empty() {
+        out.push_str(" finally {\n");
+        for i in &borrowed_rows {
+            let _ = writeln!(out, "        _rows{i}?.invalidateDirect()");
+        }
+        out.push_str("    }\n");
+    } else {
+        out.push('\n');
+    }
+    out.push_str("}\n\n");
 }
 
 fn emit_generated_app(out: &mut String, class_name: &str, ir: &AppIr, with_jvm_exports: bool) {

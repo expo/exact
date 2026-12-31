@@ -411,16 +411,42 @@ public protocol ExactRow: Sendable {
   static var rowStride: Int { get }
   static var hasNullMask: Bool { get }
 
-  static func readRow(rowBase: UnsafeRawPointer, pool: UnsafeRawBufferPointer, owner: SlabOwner?)
+  static func readRow(rowBase: UnsafeRawPointer, pool: UnsafeRawBufferPointer, owner: SlabOwner)
     -> RowRef
   static func toOwned(_ row: RowRef) -> Self
   var utf8ByteCount: Int { get }
   func writeRow(into writer: inout SlabRowWriter) throws
 }
 
-/// Common reference-counted owner base class for `SlabBox` and `ExactHoldBox` so `Table<Row>` and
-/// `RowRef` hold a single concrete class reference with no existential boxing.
-public class SlabOwner: @unchecked Sendable {}
+/// Common reference-counted owner base class for `SlabBox`, `ExactHoldBox`, and `_DirectSlabScope`
+/// so `Table<Row>`, `Rows<Row>`, and `RowRef` hold a single concrete class reference with no
+/// existential boxing.
+public class SlabOwner: @unchecked Sendable {
+  @usableFromInline internal final var isValid: Bool = true
+  @usableFromInline internal static let unowned = SlabOwner()
+  @inlinable public init() {}
+}
+
+/// Scope guard created for each borrowed `Rows<Row>` direct-call parameter and invalidated when
+/// the direct function returns so stored `Rows` or `RowRef` values trap instead of reading freed
+/// memory.
+public final class _DirectSlabScope: SlabOwner, @unchecked Sendable {
+  @inlinable public override init() { super.init() }
+  @inlinable @inline(__always) public func invalidate() { isValid = false }
+}
+
+@usableFromInline @inline(never)
+internal func _slabDirectCallExpired() -> Never {
+  fatalError(
+    "these rows were only valid during the direct call; copy with toArray() or Row.toOwned()")
+}
+
+@inlinable @inline(__always)
+public func slabCheckValid(_ owner: SlabOwner) {
+  if !owner.isValid {
+    _slabDirectCallExpired()
+  }
+}
 
 /// Reference-counted 8-byte-aligned owned IBSL v1 byte image.
 ///
@@ -555,14 +581,21 @@ public final class ExactHoldBox: SlabOwner, @unchecked Sendable {
 }
 
 /// Zero-copy read-only random-access view over an IBSL v1 table (used in direct calls and `Table`).
+///
+/// A `Rows` obtained from `table.rows` retains its owning `Table` for as long as the view or any
+/// `RowRef` from it lives. A `Rows` passed to a synchronous direct function is valid only during
+/// that direct call; copy it with `toArray()` or copy individual rows with `Row.toOwned()` before
+/// keeping them after the call returns.
 public struct Rows<Row: ExactRow>: RandomAccessCollection {
   @usableFromInline internal let rowsBase: UnsafeRawPointer?
   @usableFromInline internal let pool: UnsafeRawBufferPointer
+  @usableFromInline internal let owner: SlabOwner
   public let count: Int
 
   @inlinable
-  internal init(bytes: UnsafeRawBufferPointer, header: SlabHeader) {
+  internal init(bytes: UnsafeRawBufferPointer, header: SlabHeader, owner: SlabOwner) {
     self.count = header.rowCount
+    self.owner = owner
     if header.rowCount > 0, let base = bytes.baseAddress {
       self.rowsBase = base.advanced(by: header.rowsOffset)
     } else {
@@ -578,9 +611,15 @@ public struct Rows<Row: ExactRow>: RandomAccessCollection {
   }
 
   @inlinable
-  internal init(rowsBase: UnsafeRawPointer?, pool: UnsafeRawBufferPointer, count: Int) {
+  internal init(
+    rowsBase: UnsafeRawPointer?,
+    pool: UnsafeRawBufferPointer,
+    owner: SlabOwner,
+    count: Int
+  ) {
     self.rowsBase = rowsBase
     self.pool = pool
+    self.owner = owner
     self.count = count
   }
 
@@ -596,7 +635,25 @@ public struct Rows<Row: ExactRow>: RandomAccessCollection {
         hasNullMask: Row.hasNullMask
       )
     else { return nil }
-    return Rows(bytes: buf, header: header)
+    return Rows(bytes: buf, header: header, owner: SlabOwner.unowned)
+  }
+
+  /// Opens a direct-call `exact_view` in O(1) with a scope guard that the generated bridge
+  /// invalidates when the direct call returns.
+  @inlinable @inline(__always)
+  public static func _openDirectScoped(_ view: exact_view) -> (Rows<Row>, _DirectSlabScope)? {
+    guard view.bytes.length >= slabHeaderBytes, let data = view.bytes.data else { return nil }
+    let buf = UnsafeRawBufferPointer(start: data, count: view.bytes.length)
+    guard
+      let header = SlabHeader.open(
+        buf,
+        schemaId: Row.schemaId,
+        rowStride: Row.rowStride,
+        hasNullMask: Row.hasNullMask
+      )
+    else { return nil }
+    let scope = _DirectSlabScope()
+    return (Rows(bytes: buf, header: header, owner: scope), scope)
   }
 
   @inlinable @inline(__always) public var startIndex: Int { 0 }
@@ -605,25 +662,30 @@ public struct Rows<Row: ExactRow>: RandomAccessCollection {
 
   @inlinable @inline(__always)
   public subscript(index: Int) -> Row.RowRef {
+    slabCheckValid(owner)
     precondition(index >= 0 && index < count, "row index \(index) out of range 0..<\(count)")
     let rowBase = rowsBase!.advanced(by: index &* Row.rowStride)
-    return Row.readRow(rowBase: rowBase, pool: pool, owner: nil)
+    return Row.readRow(rowBase: rowBase, pool: pool, owner: owner)
   }
 
   @inlinable @inline(__always)
   public func get(_ index: Int) -> Row.RowRef? {
+    slabCheckValid(owner)
     guard index >= 0 && index < count else { return nil }
     return self[index]
   }
 
   @inlinable
   public func toArray() -> [Row] {
-    var result: [Row] = []
-    result.reserveCapacity(count)
-    for row in self {
-      result.append(Row.toOwned(row))
+    slabCheckValid(owner)
+    return withExtendedLifetime(owner) {
+      var result: [Row] = []
+      result.reserveCapacity(count)
+      for row in self {
+        result.append(Row.toOwned(row))
+      }
+      return result
     }
-    return result
   }
 }
 
@@ -870,7 +932,9 @@ public struct Table<Row: ExactRow>: @unchecked Sendable, RandomAccessCollection 
       box = owned
     } else {
       let hold = storage as! ExactHoldBox
-      box = SlabBox(copying: hold.rawBuffer, header: hold.header)
+      box = withExtendedLifetime(hold) {
+        SlabBox(copying: hold.rawBuffer, header: hold.header)
+      }
     }
     let handle = UInt64(UInt(bitPattern: Unmanaged.passRetained(box).toOpaque()))
     return exact_view(handle: handle, bytes: exact_bytes(data: box.data, length: box.length))
@@ -903,7 +967,7 @@ public struct Table<Row: ExactRow>: @unchecked Sendable, RandomAccessCollection 
 
   @inlinable @inline(__always)
   public var rows: Rows<Row> {
-    Rows(rowsBase: rowsBase, pool: pool, count: count)
+    Rows(rowsBase: rowsBase, pool: pool, owner: storage, count: count)
   }
 
   @inlinable @inline(__always)
@@ -926,7 +990,9 @@ public struct Table<Row: ExactRow>: @unchecked Sendable, RandomAccessCollection 
 
   /// Copies the raw IBSL v1 slab bytes.
   public func copyBytes() -> [UInt8] {
-    Array(rawBuffer)
+    withExtendedLifetime(storage) {
+      Array(rawBuffer)
+    }
   }
 
   /// Returns an editor for mutating rows; edits in place without copying when this `Table` holds
@@ -939,13 +1005,17 @@ public struct Table<Row: ExactRow>: @unchecked Sendable, RandomAccessCollection 
         return TableEditor(box: owned, inPlace: true)
       }
       return TableEditor(
-        box: SlabBox(copying: owned.rawBuffer, header: owned.header),
+        box: withExtendedLifetime(owned) {
+          SlabBox(copying: owned.rawBuffer, header: owned.header)
+        },
         inPlace: false
       )
     }
     let hold = ref as! ExactHoldBox
     return TableEditor(
-      box: SlabBox(copying: hold.rawBuffer, header: hold.header),
+      box: withExtendedLifetime(hold) {
+        SlabBox(copying: hold.rawBuffer, header: hold.header)
+      },
       inPlace: false
     )
   }
@@ -1097,7 +1167,10 @@ public struct TableEditor<Row: ExactRow> {
       throw ExactError.code("E_TABLE", "row index \(index) out of range")
     }
     if !isKnownUniquelyReferenced(&box) {
-      box = SlabBox(copying: box.rawBuffer, header: box.header)
+      let prev = box
+      box = withExtendedLifetime(prev) {
+        SlabBox(copying: prev.rawBuffer, header: prev.header)
+      }
     }
     let header = box.header
     var poolLen = header.poolEnd - header.poolOffset

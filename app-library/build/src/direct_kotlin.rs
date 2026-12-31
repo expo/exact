@@ -288,10 +288,22 @@ fn parse_kotlin_return(
     shapes: &ContractShapes,
 ) -> Result<DirectReturn, String> {
     let compact: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
-    if compact == "Double" {
+    if compact.is_empty() || matches!(compact.as_str(), "Unit" | "kotlin.Unit") {
+        return Err(sig_err(
+            fn_name,
+            "cannot return nothing (`Unit`); direct functions must return `Double`, `Boolean`, a flat Contract record, or `Table<Record>`",
+        ));
+    }
+    if matches!(compact.as_str(), "String" | "kotlin.String") {
+        return Err(sig_err(
+            fn_name,
+            "cannot return `String`; direct functions return `Double`, `Boolean`, a flat Contract record, or `Table<Record>` (export it as a source to return text)",
+        ));
+    }
+    if matches!(compact.as_str(), "Double" | "kotlin.Double") {
         return Ok(DirectReturn::Number);
     }
-    if compact == "Boolean" {
+    if matches!(compact.as_str(), "Boolean" | "kotlin.Boolean") {
         return Ok(DirectReturn::Bool);
     }
     if let Some(rec) = strip_generic(&compact, &["exact.app.Table<", "Table<"]) {

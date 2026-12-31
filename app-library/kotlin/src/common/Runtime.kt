@@ -833,6 +833,7 @@ internal class Runtime(val shared: SharedState) {
             // Close any passed-through Kept after writing `WORK_ANSWER_HANDLE` so `WORK_RELEASE`
             // follows it in this same batch without an extra turn.
             item.keptTable?.close()
+            platformReachabilityFence(item.autoHold)
         }
 
         val freeLimit = if (enforceBytes) (room - count).coerceAtLeast(0) else Int.MAX_VALUE

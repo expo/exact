@@ -70,6 +70,49 @@ fn simulator_embeds_push_mail_or_health_alone_without_modules() {
 }
 
 #[test]
+fn simulator_embeds_arbitrary_swift_code_entitlements_beyond_healthkit() {
+    if !Path::new("/usr/bin/derq").exists() {
+        eprintln!("skipped: /usr/bin/derq not present on this host");
+        return;
+    }
+    let manifest = contract::Manifest {
+        json: serde_json::json!({
+            "app": { "id": "dev.exact.nfc", "name": "Nfc" },
+            "code": {
+                "swift": {
+                    "entitlements": {
+                        "com.apple.developer.nfc.readersession.formats": ["NDEF"]
+                    }
+                }
+            }
+        }),
+        ..contract::Manifest::default()
+    };
+    let required = Entitlements::new(
+        &manifest,
+        "dev.exact.nfc",
+        SdkTarget::Simulator,
+        false,
+        false,
+        false,
+    );
+    let out = tempfile::tempdir().unwrap();
+    let bundle = out.path().join("Nfc.app");
+    let mut args = Vec::new();
+    let files = entitle_simulator(&mut args, &bundle, true, &required).unwrap();
+    assert!(
+        args.iter().any(|a| a == "__entitlements"),
+        "expected arbitrary code.swift.entitlements to embed on Simulator: {args:?}"
+    );
+    let xml = fs::read_to_string(out.path().join("Keychain.entitlements")).unwrap();
+    assert!(
+        xml.contains("com.apple.developer.nfc.readersession.formats"),
+        "{xml}"
+    );
+    files.remove().unwrap();
+}
+
+#[test]
 fn call_only_swift_module_embeds_and_cleans_simulator_keychain_entitlements() {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();

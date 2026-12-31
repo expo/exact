@@ -142,8 +142,78 @@ class SlabSource internal constructor(
     val poolLen: Int,
     internal val hold: PlatformAutoHold?,
 ) {
+    internal var directInvalidated: Boolean = false
+
     fun checkValid() {
+        if (directInvalidated) throwDirectInvalid()
         hold?.checkValid()
+    }
+
+    fun keepAlive() {
+        val h = hold
+        if (h != null) platformReachabilityFence(h)
+    }
+
+    fun readDouble(offset: Int): Double {
+        checkValid()
+        val v = access.getDoubleLE(offset)
+        keepAlive()
+        return v
+    }
+
+    fun readNullableDouble(rowOffset: Int, column: Int, offset: Int): Double? {
+        checkValid()
+        val v = if (slabIsNull(access, rowOffset, column)) null else access.getDoubleLE(rowOffset + offset)
+        keepAlive()
+        return v
+    }
+
+    fun readBool(offset: Int): Boolean {
+        checkValid()
+        val v = access.getIntLE(offset) != 0
+        keepAlive()
+        return v
+    }
+
+    fun readNullableBool(rowOffset: Int, column: Int, offset: Int): Boolean? {
+        checkValid()
+        val v = if (slabIsNull(access, rowOffset, column)) null else (access.getIntLE(rowOffset + offset) != 0)
+        keepAlive()
+        return v
+    }
+
+    fun readString(rowOffset: Int, offset: Int): String {
+        checkValid()
+        val v = slabReadString(access, rowOffset, poolOffset, poolLen, offset)
+        keepAlive()
+        return v
+    }
+
+    fun readNullableString(rowOffset: Int, column: Int, offset: Int): String? {
+        checkValid()
+        val v = if (slabIsNull(access, rowOffset, column)) null else slabReadString(access, rowOffset, poolOffset, poolLen, offset)
+        keepAlive()
+        return v
+    }
+
+    fun readStringLength(rowOffset: Int, offset: Int): Int {
+        checkValid()
+        val v = slabReadStringLength(access, rowOffset, offset)
+        keepAlive()
+        return v
+    }
+
+    fun readStringByte(rowOffset: Int, offset: Int, byteIndex: Int): Byte {
+        checkValid()
+        val v = slabReadStringByte(access, rowOffset, poolOffset, poolLen, offset, byteIndex)
+        keepAlive()
+        return v
+    }
+
+    private fun throwDirectInvalid(): Nothing {
+        throw IllegalStateException(
+            "these rows were only valid during the direct call; copy with toList() or toOwned()"
+        )
     }
 }
 
@@ -293,6 +363,7 @@ private class SlabIterator<R : Any>(
     override fun hasNext(): Boolean = rowOffset < endOffset
 
     override fun next(): R {
+        source.checkValid()
         val off = rowOffset
         if (off >= endOffset) throw NoSuchElementException()
         rowOffset = off + rowStride
@@ -301,43 +372,59 @@ private class SlabIterator<R : Any>(
 }
 
 /**
- * Zero-copy borrowed [List] view over an IBSL v1 table in direct functions (`Rows<Order>`).
+ * Zero-copy read-only [List] view over an IBSL v1 table (used in direct functions and [Table.rows]).
  *
  * Implements [List] and [RandomAccess] so standard `kotlin.collections` operations (`filter`,
  * `map`, `sortedBy`, `firstOrNull`, indexed access) work directly without copying untouched
- * columns. Each returned element reads lazily from the slab and stays valid for the direct call.
+ * columns. A [Rows] obtained from [Table.rows] retains its owning [Table] for as long as the view
+ * or any row from it stays reachable. A [Rows] passed to a synchronous direct function is valid
+ * only during that direct call; copy rows with [toList] or `toOwned()` before keeping them after
+ * return.
  */
 class Rows<R : Any> internal constructor(
     internal val schema: RowSchema<R>,
     internal val access: SlabAccess,
     internal val header: SlabHeader,
+    internal val source: SlabSource,
 ) : AbstractList<R>(), RandomAccess {
     private val rowsOffset: Int = header.rowsOffset
     private val rowStride: Int = schema.rowStride
-    internal val source: SlabSource = SlabSource(access, header.poolOffset, header.poolEnd - header.poolOffset, null)
 
     override val size: Int = header.rowCount
     val byteLength: Int get() = access.byteLength
 
+    /** Marks a direct-call borrowed view invalid when its direct bridge returns. */
+    fun invalidateDirect() {
+        source.directInvalidated = true
+    }
+
     override fun get(index: Int): R {
+        source.checkValid()
         if (index < 0 || index >= size) {
             throw IndexOutOfBoundsException("row index $index out of range 0..<$size")
         }
         return schema.readRow(source, rowsOffset + index * rowStride)
     }
 
-    override fun iterator(): Iterator<R> =
-        SlabIterator(schema, source, rowsOffset, rowStride, rowsOffset + size * rowStride)
+    override fun iterator(): Iterator<R> {
+        source.checkValid()
+        return SlabIterator(schema, source, rowsOffset, rowStride, rowsOffset + size * rowStride)
+    }
 
     fun rowAt(index: Int): R = schema.toOwned(get(index))
 
     fun toList(): List<R> {
+        source.checkValid()
         val n = size
         val out = ArrayList<R>(n)
         var off = rowsOffset
-        for (i in 0 until n) {
-            out.add(schema.toOwned(schema.readRow(source, off)))
-            off += rowStride
+        try {
+            for (i in 0 until n) {
+                out.add(schema.toOwned(schema.readRow(source, off)))
+                off += rowStride
+            }
+        } finally {
+            source.keepAlive()
         }
         return out
     }
@@ -346,7 +433,13 @@ class Rows<R : Any> internal constructor(
         fun <R : Any> openDirect(schema: RowSchema<R>, access: SlabAccess): Rows<R>? {
             val hdr = SlabHeader.open(access, schema.schemaId, schema.rowStride, schema.hasNullMask)
                 ?: return null
-            return Rows(schema, access, hdr)
+            val src = SlabSource(
+                access,
+                hdr.poolOffset,
+                hdr.poolEnd - hdr.poolOffset,
+                null,
+            )
+            return Rows(schema, access, hdr, src)
         }
     }
 }
@@ -378,7 +471,7 @@ class Table<R : Any> internal constructor(
 
     fun rows(): Rows<R> {
         autoHold?.checkValid()
-        return Rows(schema, access, header)
+        return Rows(schema, access, header, source)
     }
 
     override fun get(index: Int): R {
@@ -401,9 +494,13 @@ class Table<R : Any> internal constructor(
         val n = size
         val out = ArrayList<R>(n)
         var off = rowsOffset
-        for (i in 0 until n) {
-            out.add(schema.toOwned(schema.readRow(source, off)))
-            off += rowStride
+        try {
+            for (i in 0 until n) {
+                out.add(schema.toOwned(schema.readRow(source, off)))
+                off += rowStride
+            }
+        } finally {
+            source.keepAlive()
         }
         return out
     }
@@ -411,19 +508,37 @@ class Table<R : Any> internal constructor(
     /** Copies the raw IBSL v1 bytes of this table. */
     fun copyBytes(): ByteArray {
         autoHold?.checkValid()
-        return ownedBytes?.copyOf() ?: access.copyAllBytes()
+        return try {
+            ownedBytes?.copyOf() ?: access.copyAllBytes()
+        } finally {
+            source.keepAlive()
+        }
     }
 
     /** Internal ABI bridge for generated `ExactDirectBridge` return marshaling. */
-    fun directNativeHandle(): Long = nativeHandle
+    fun directNativeHandle(): Long {
+        autoHold?.checkValid()
+        return nativeHandle
+    }
 
     /** Internal ABI bridge for generated `ExactDirectBridge` return bytes. */
-    fun directBytes(): ByteArray = ownedBytes ?: access.copyAllBytes()
+    fun directBytes(): ByteArray {
+        autoHold?.checkValid()
+        return try {
+            ownedBytes ?: access.copyAllBytes()
+        } finally {
+            source.keepAlive()
+        }
+    }
 
     /** Opens a mutable copy-on-write editor for this table. */
     fun edit(): TableEditor<R> {
         autoHold?.checkValid()
-        val copy = ownedBytes?.copyOf() ?: access.copyAllBytes()
+        val copy = try {
+            ownedBytes?.copyOf() ?: access.copyAllBytes()
+        } finally {
+            source.keepAlive()
+        }
         return TableEditor(schema, copy, header)
     }
 
@@ -438,7 +553,12 @@ class Table<R : Any> internal constructor(
             val passthrough = autoHold.passthroughValue()
             if (passthrough != null) return passthrough
         }
-        return Value.Table(ownedBytes ?: access.copyAllBytes())
+        val bytes = try {
+            ownedBytes ?: access.copyAllBytes()
+        } finally {
+            source.keepAlive()
+        }
+        return Value.Table(bytes)
     }
 
     companion object {
@@ -536,12 +656,14 @@ class Table<R : Any> internal constructor(
         ): Table<R>? {
             val hdr = SlabHeader.open(access, schema.schemaId, schema.rowStride, schema.hasNullMask)
                 ?: return null
-            return if (handle != 0L) {
-                Table(schema, access, hdr, null, handle, null)
-            } else {
-                val copy = access.copyAllBytes()
-                Table(schema, SlabAccess.fromBytes(copy), hdr, copy, 0L, null)
+            if (handle != 0L) {
+                val hold = PlatformAutoHold.forNativeSlab(handle)
+                if (hold != null) {
+                    return Table(schema, access, hdr, null, handle, hold)
+                }
             }
+            val copy = access.copyAllBytes()
+            return Table(schema, SlabAccess.fromBytes(copy), hdr, copy, 0L, null)
         }
     }
 }

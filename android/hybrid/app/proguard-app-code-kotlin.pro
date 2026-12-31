@@ -3,6 +3,8 @@
 -keep class exact.app.JniBridge {
     private static native void nativeWake(long, long, long);
     private static native void nativeCloseFd(int);
+    private static native void nativeRetainView(long);
+    private static native void nativeDropView(long);
     public static void setAndroidContext(java.lang.Object);
     private static exact.app.JniSession openWithLoader(java.lang.String, java.lang.ClassLoader, long, long, long);
 }

@@ -153,7 +153,9 @@ On Android and in hostless `exact test`, both `Table<T>` and `Rows<T>` implement
 val longTrips = trips.filter { it.km > 5.0 }.sortedBy { it.name }
 ```
 
-Each element reads only the columns you access, caches decoded strings on first read so sorting decodes each surviving string once, supports `copy(...)`, destructuring, `equals`, and `hashCode`, and keeps the backing slab valid until `table.close()` or session close. Call `row.toOwned()` or `trips.toList()` to detach owned copies, `TableBuilder(Trip, capacity)` + `finish()` or `Table.fromList(Trip, list)` to build a table (copying untouched strings directly between slabs without decoding), or `val editor = trips.edit(); editor.set(0, trip); editor.finish()` to edit one.
+Each element reads only the columns you access, caches decoded strings on first read so sorting decodes each surviving string once, supports `copy(...)`, destructuring, `equals`, and `hashCode`, and retains the table's backing slab hold until `table.close()` or session close. `trips.rows()` retains the same slab hold, so rows stay valid even after the temporary `Table<T>` reference drops, and each buffer read fences the hold with `Reference.reachabilityFence` until the read finishes. Call `row.toOwned()` or `trips.toList()` to detach owned copies, `TableBuilder(Trip, capacity)` + `finish()` or `Table.fromList(Trip, list)` to build a table (copying untouched strings directly between slabs without decoding), or `val editor = trips.edit(); editor.set(0, trip); editor.finish()` to edit one.
+
+A `Rows<T>` passed to a synchronous direct function is valid only while that direct call runs; reading it or a row from it after the call returns throws `IllegalStateException`. Copy with `toList()` or `Row.toOwned()` to keep values after the call returns.
 
 Passing a received `Table<T>` straight back returns its handle without copying bytes. On Android, a table can be up to 2 GiB (JVM `ByteBuffer` limit); on the web, each turn batch is capped at 16 MiB and 256 MiB kept per opening.
 
@@ -293,14 +295,19 @@ On Android, `app.kt` is an ordinary Android Kotlin file:
         "https://repo1.maven.org/maven2",
         "https://dl.google.com/dl/android/maven2"
       ],
-      "plugins": ["allopen"]
+      "plugins": ["allopen"],
+      "manifestPlaceholders": {
+        "mapsApiKey": { "env": "MAPS_API_KEY" },
+        "authScheme": "com.example.sync"
+      }
     }
   }
 }
 ```
 
-Exact resolves transitive dependencies using Gradle `.module` variant metadata (`android-runtime-elements` / `android-api-elements` / `jvm-runtime`) and Maven POMs (`<parent>`, `<properties>`, `<dependencyManagement>` BOMs, version ranges, Maven version ordering, and `<exclusions>`, dropping dependencies of versions that lose conflict resolution), merges full `.aar` packages (`AndroidManifest.xml` providers/services/activities/permissions with `${applicationId}` substitution, `res/` compiled with `aapt2` and per-package `R.java`, `assets/`, `classes.jar`, `libs/*.jar`, consumer ProGuard rules, and `jni/<abi>/*.so`, deduplicating classes when a dependency overlaps Exact's own Android libraries), and writes SHA-256 checksums to `kotlin.lock.json` beside `app.kt`. Commit `kotlin.lock.json`; `--release` builds refuse to run if it is missing or out of sync.
+Exact resolves transitive dependencies using Gradle `.module` variant metadata (`android-runtime-elements` / `android-api-elements` / `jvm-runtime`) and Maven POMs (`<parent>`, `<properties>`, `<dependencyManagement>` BOMs, version ranges, Maven version ordering, and `<exclusions>`, dropping dependencies of versions that lose conflict resolution), merges full `.aar` packages (`AndroidManifest.xml`, `res/` compiled with `aapt2` and per-package `R.java`, `assets/`, `classes.jar`, `libs/*.jar`, consumer ProGuard rules, and `jni/<abi>/*.so`, deduplicating classes when a dependency overlaps Exact's own Android libraries), and writes SHA-256 checksums to `kotlin.lock.json` beside `app.kt`. Commit `kotlin.lock.json`; `--release` builds refuse to run if it is missing or out of sync.
 
+- **Manifest merging and your own `AndroidManifest.xml`:** Place an `AndroidManifest.xml` beside `app.kt` whenever an SDK needs a `<meta-data>` key, extra permissions, `<queries>`, `<application>` attributes (such as `android:networkSecurityConfig` or `android:largeHeap`), components, or Android manifest merger `tools:` rules (`tools:node="remove"`, `tools:node="replace"`, `tools:node="merge"`, `tools:replace`, `tools:remove`). It works with or without Maven dependencies, merges last with higher priority than AAR manifests and Exact's base manifest, and expands `${applicationId}` plus any values in `code.kotlin.manifestPlaceholders` (or `code.kotlin.android.manifestPlaceholders`), where values are literal strings or `{"env": "VAR"}` build-time environment lookups. AAR manifest merging is order-independent, merges standard root elements and `<application>` attributes, enforces `<uses-sdk android:maxSdkVersion>`, compares components against Exact's base manifest and modules so none is declared twice, keeps `activity-alias` targets across R8, and refuses unknown root elements, unresolved `${placeholder}` references, or conflicting attributes naming the packages.
 - **Compiler plugins:** `code.kotlin.plugins` accepts bundled zero-cost compiler plugins shipped with `kotlinc` (`serialization`, `parcelize`, `allopen`, `noarg`, `sam-with-receiver`, `atomicfu`, `power-assert`). KSP is not included because it requires a separate annotation-processing compiler pass and runtime toolchain.
 
 ## Timers, clock, and randomness
@@ -465,7 +472,9 @@ export function report(least: number): string {
 }
 ```
 
-To export both sources and direct functions from one file, write `val exactApp = exactExport(::App, "trips", "addTrip", direct = listOf("total"))`. Direct functions take numbers, booleans, strings, `Rows<T>`, or `Table<T>`, and return a number, boolean, flat record, or `Table<T>`.
+To export both sources and direct functions from one file, write `val exactApp = exactExport(::App, "trips", "addTrip", direct = listOf("total"))`. Direct functions take numbers, booleans, strings, `Rows<T>`, or `Table<T>`, and return a number, boolean, flat record, or `Table<T>`; returning `String` or `Unit` is refused at build time with a message saying so.
+
+A `Rows<T>` parameter passed to a direct function (and any row read from it) is valid only for the duration of that call; accessing it after the call returns throws `IllegalStateException`. Copy what needs to outlive the call with `orders.toList()` or `order.toOwned()`, or take `Table<T>` instead.
 
 ## Where it runs
 

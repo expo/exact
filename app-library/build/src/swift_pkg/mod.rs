@@ -249,15 +249,44 @@ fn validate_plist_map(map: &serde_json::Map<String, Value>, ctx: &str) -> Result
 fn validate_plist_value(val: &Value, ctx: &str) -> Result<(), String> {
     match val {
         Value::Null => Err(format!("app.json: `{ctx}` cannot be null.")),
-        Value::Bool(_) | Value::Number(_) | Value::String(_) => Ok(()),
+        Value::Bool(_) | Value::Number(_) => Ok(()),
+        Value::String(s) => validate_xml_string(s, ctx),
         Value::Array(items) => {
             for item in items {
                 validate_plist_value(item, ctx)?;
             }
             Ok(())
         }
-        Value::Object(map) => validate_plist_map(map, ctx),
+        Value::Object(map) => {
+            if map.len() == 1 {
+                if let Some(env_val) = map.get("env") {
+                    let ok = env_val.as_str().is_some_and(|s| !s.trim().is_empty());
+                    if !ok {
+                        return Err(format!(
+                            "app.json: `{ctx}.env` must be a non-empty environment variable name."
+                        ));
+                    }
+                    return Ok(());
+                }
+            }
+            validate_plist_map(map, ctx)
+        }
     }
+}
+
+fn validate_xml_string(s: &str, ctx: &str) -> Result<(), String> {
+    for code in s.chars().map(u32::from) {
+        let allowed = matches!(
+            code,
+            0x09 | 0x0A | 0x0D | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
+        );
+        if !allowed {
+            return Err(format!(
+                "app.json: `{ctx}` contains U+{code:04X}, which XML 1.0 forbids in property lists."
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn resolve_file(app: &Path, rel: &str, field: &str) -> Result<PathBuf, String> {
