@@ -59,7 +59,6 @@ function start(image){
   // Until then it hides what the browser has: the last picture, or a part of this one.
   const veil=(standIn||fades)&&hold(image,away);
   if(veil)held.push(veil);
-  if(image.complete)return failed();
   image.addEventListener('error',failed,{signal,once:true});
   image.addEventListener('load',async()=>{
     const waited=performance.now()-asked;
@@ -77,6 +76,8 @@ function start(image){
     }
     end.abort();
   },{signal,once:true});
+  // The `error` may still be on its way, and a decoder of the app can then answer it with a picture.
+  if(image.complete)failed();
 }
 function find(records){
   for(const {type,target,attributeName} of records??[]){

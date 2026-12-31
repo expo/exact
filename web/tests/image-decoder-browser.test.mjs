@@ -210,6 +210,33 @@ test('a stand-in waits for the decoder and fades to its picture', async () => {
   }
 }, 60_000);
 
+test.each([
+  ['gives way to the picture', 'Reduced', '80x40', BLUE],
+  ['stays when no decoder reads the picture', 'Damaged', 'error', [255, 0, 0]],
+])('a stand-in that starts between the refusal and its event %s', async (name, button, told, wanted) => {
+  const site = publish('gap-' + button, {'app.contract': standIn(single)});
+  const {page, log, colours, press, close} = await open(site, page => page.addInitScript(() => {
+    window.gaps = 0;
+    // The window hears the event before the decoder. The mutation starts the wait again before the next listener.
+    addEventListener('error', ({target, isTrusted}) => {
+      if (!isTrusted || target.dataset?.testid !== 'photo' || !target.complete || target.naturalWidth) return;
+      gaps++;
+      target.dataset.exactImageFade = target.dataset.exactImageFade;
+    }, true);
+  }));
+  try {
+    await log('2x1');
+    await until(() => page.getByTestId('photo').evaluate(image => !image.getAnimations().length), 'picture');
+    expect(await colours('photo', [[50, 50], [50, 10]])).toEqual([BLUE, [255, 255, 255]]);
+    await press(button);
+    await log('2x1 ' + told);
+    expect(await page.evaluate(() => gaps)).toBeGreaterThan(0);
+    await until(async () => (await colours('photo', [[50, 50]]))[0].join() === wanted.join(), 'last picture');
+  } finally {
+    await close();
+  }
+}, 60_000);
+
 test('only a page with a picture that needs the decoder loads it', async () => {
   const {asked, log, close} = await open(publish('readable', {'app.contract': readable}));
   try {
