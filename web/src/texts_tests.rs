@@ -276,3 +276,68 @@ component Badge(label: string):
         assert_eq!(detail.contains("fetch('/exact-texts/'"), asks, "{label}");
     }
 }
+
+/// More languages add names to the list that the page chooses from. Their texts and formats stay
+/// in a file for each language, whatever document opens and wherever its script is.
+#[test]
+fn the_first_load_has_nothing_of_an_inactive_language() {
+    let source = r#"routes nav:
+  home "/" render=build
+  second "/second" render=build
+component App:
+  state count = 1
+  action more:
+    count = count + 1
+  view:
+    column navigationKey=`${top(nav).id}`:
+      if top(nav).name == "home":
+        text t("add")
+        text formatDate("2026-12-24", 0, "month")
+        text formatNumber(count, "compact")
+        button "More" press=more
+        link "Second" href="/second"
+      else:
+        text relativeTime(count * 60000)
+        button "More" press=more
+"#;
+    // A text, a month, a compact number and a relative time.
+    let marks = |tag: &str| match tag {
+        "de" => ["SENTINEL-de", "Dezember", "Mio", "Minute"],
+        "ja" => ["SENTINEL-ja", "12月", "万", "分後"],
+        "ar" => ["SENTINEL-ar", "ديسمبر", "مليون", "دقيقة"],
+        _ => ["SENTINEL-ru", "декабрь", "млн", "минуту"],
+    };
+    let mut sizes = Vec::new();
+    for tags in [&["de"][..], &["de", "ja", "ar", "ru"]] {
+        let (_temp, mut request) = crate::regressions_tests::fixture(source);
+        request.development = false;
+        let strings = request.app.join("strings");
+        fs::create_dir(&strings).unwrap();
+        fs::write(strings.join("en.json"), r#"{"add":"Add"}"#).unwrap();
+        for tag in tags {
+            let table = format!(r#"{{"add":"SENTINEL-{tag}"}}"#);
+            fs::write(strings.join(format!("{tag}.json")), table).unwrap();
+        }
+        let site = crate::prepare(&request).unwrap();
+        let text = |file: &str| std::str::from_utf8(&site.files[file]).unwrap();
+        for tag in tags {
+            let own = text(&format!("exact-texts/{tag}.json"));
+            for mark in marks(tag) {
+                assert!(own.contains(mark), "{tag} {mark}: {own}");
+                for (file, bytes) in &site.files {
+                    let table = file.starts_with("exact-texts/");
+                    let shown = !table && String::from_utf8_lossy(bytes).contains(mark);
+                    assert!(!shown, "{file} has {mark}");
+                }
+            }
+        }
+        sizes.push(["index.html", "second/index.html"].map(|file| text(file).len()));
+    }
+    // Each tag is in the choice of the language, and a right-to-left one in that of the direction.
+    for (few, many) in std::iter::zip(sizes[0], sizes[1]) {
+        assert!(
+            many - few < 60,
+            "{few} bytes with 2 languages, {many} with 5"
+        );
+    }
+}

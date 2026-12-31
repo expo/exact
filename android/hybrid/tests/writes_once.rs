@@ -1,31 +1,60 @@
 //! The clients of the platform send a request again when a reused connection closes before the
 //! reply. The host lets them repeat a read and never a write. Only a device has these clients:
 //!
-//! `cargo test -p exact-android --test writes_once -- --ignored`
+//! `cargo test -p exact-android --test writes_once -- --ignored --exact a_write_whose_connection_closes_is_not_sent_again`
 
+#[path = "writes_once/failure_proof.rs"]
+mod failure_proof;
 #[path = "jvm/tools.rs"]
 mod tools;
 
 use std::{fs, path::Path, process::Command};
 
 /// A case the host has to get wrong with the fault, and the fault.
-const FAULTS: [(&str, &str, &str); 5] = [
-    ("Platform write POST 8", "if (writes) {", "if (false) {"),
-    ("Platform write POST 0", "if (chunkedEmpty) -1L else ", ""),
+const FAULTS: [(usize, &str, &str, &str); 9] = [
+    (1, "Platform write POST 8", "if (writes) {", "if (false) {"),
+    (1, "Platform write POST 0", "if (chunkedEmpty) -1L else ", ""),
     (
+        1,
         "Platform read POST 7",
         "RequestUploadProvider(body, writes)",
         "RequestUploadProvider(body, true)",
     ),
     (
+        1,
         "Platform write DELETE 0",
         "if (body.isNotEmpty() || writes) {\n                if",
         "if (body.isNotEmpty()) {\n                if",
     ),
     (
+        0,
         "Pooled write DELETE 0",
         "if (body.isNotEmpty() || writes) {\n                conn",
         "if (body.isNotEmpty()) {\n                conn",
+    ),
+    (
+        8,
+        "Library write POST bytes",
+        "if (writes) {\n            uploadDataSink.onRewindError(IOException(\"write request cannot be retried\"))\n        } else {\n            offset = 0",
+        "if (false) {\n            uploadDataSink.onRewindError(IOException(\"write request cannot be retried\"))\n        } else {\n            offset = 0",
+    ),
+    (
+        8,
+        "Library write POST empty",
+        "override fun getLength(): Long = if (chunkedEmpty) -1L else bytes.size.toLong()",
+        "override fun getLength(): Long = bytes.size.toLong()",
+    ),
+    (
+        8,
+        "Library write POST stream",
+        "writes && ((bodyKind == LIB_HTTP_BODY_STREAM && bodyLength == 0L) || fileProvider?.getLength() == 0L)",
+        "false",
+    ),
+    (
+        7,
+        "LibraryUrl write POST bytes",
+        "conn.setFixedLengthStreamingMode(bodyBytes.size.toLong())",
+        "Unit",
     ),
 ];
 
@@ -39,10 +68,16 @@ fn run(command: &mut Command) -> String {
     stdout
 }
 
-#[test]
-#[ignore = "sends requests on a connected Android device"]
-fn a_write_whose_connection_closes_is_not_sent_again() {
-    let level = Command::new("adb")
+fn adb() -> Command {
+    let serial = std::env::var("ANDROID_SERIAL")
+        .unwrap_or_else(|_| tools::unavailable("set ANDROID_SERIAL to the assigned device"));
+    let mut command = Command::new("adb");
+    command.args(["-s", &serial]);
+    command
+}
+
+fn require_http_engine() {
+    let level = adb()
         .args(["shell", "getprop", "ro.build.version.sdk"])
         .output();
     let level = level.map_or(String::new(), |out| {
@@ -51,6 +86,12 @@ fn a_write_whose_connection_closes_is_not_sent_again() {
     if level.trim().parse::<u32>().unwrap_or(0) < 34 {
         tools::unavailable("no device with API 34, or several without ANDROID_SERIAL");
     }
+}
+
+#[test]
+#[ignore = "sends requests on a connected Android device"]
+fn a_write_whose_connection_closes_is_not_sent_again() {
+    require_http_engine();
     let jdk = tools::Jdk::resolve(&["java"]);
     let android_jar = tools::android_jar(36, false);
     let (kotlinc, stdlib) = tools::kotlin(&jdk);
@@ -70,6 +111,13 @@ fn a_write_whose_connection_closes_is_not_sent_again() {
         host.join("HttpTransport.kt"),
         host.join("PlatformHttpEngineBackend.kt"),
         root.join("tests/writes_once/WritesOnce.kt"),
+        host.join("ibex/AppHttp.kt"),
+        host.join("ibex/AppUploadStub.kt"),
+        host.join("ibex/AppDownloadStub.kt"),
+        host.join("appcode/LibraryHttp.kt"),
+        host.join("appcode/LibraryHttpUrlPool.kt"),
+        host.join("appcode/LibraryHttpEngine.kt"),
+        root.join("tests/writes_once/AppFailureProof.kt"),
     ]
     .map(|path| fs::read_to_string(path).unwrap());
 
@@ -79,13 +127,17 @@ fn a_write_whose_connection_closes_is_not_sent_again() {
         .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-nowarn"])
         .arg("-cp")
         .arg(std::env::join_paths([&android_jar, &stdlib]).unwrap());
-    let cases = std::iter::once(("", "", "")).chain(FAULTS);
-    for (i, (_, from, to)) in cases.clone().enumerate() {
-        let found: usize = sources.iter().map(|code| code.matches(from).count()).sum();
+    let cases = std::iter::once((0, "", "", "")).chain(FAULTS);
+    for (i, (source, _, from, to)) in cases.clone().enumerate() {
+        let found = sources[source].matches(from).count();
         assert!(i == 0 || found == 1, "{from}: {found} places");
         for (j, code) in sources.iter().enumerate() {
             let package = format!("package exact.android.case{i}\n");
-            let code = code.replace(from, if i == 0 { from } else { to });
+            let code = if i == 0 || j != source {
+                code.clone()
+            } else {
+                code.replace(from, to)
+            };
             let file = dir.join(format!("Case{i}Source{j}.kt"));
             fs::write(&file, code.replacen("package exact.android\n", &package, 1)).unwrap();
             compile.arg(file);
@@ -104,18 +156,18 @@ fn a_write_whose_connection_closes_is_not_sent_again() {
         .arg("--output")
         .args([&dex, &jar, &stdlib]));
     let device = "/data/local/tmp/exact-writes-once.jar";
-    run(Command::new("adb").arg("push").arg(dex).arg(device));
+    run(adb().arg("push").arg(dex).arg(device));
     let shown: Vec<_> = (0..cases.clone().count())
         .map(|i| {
             // The file with `main` is the third source.
             let start = format!(
                 "CLASSPATH={device} app_process / exact.android.case{i}.Case{i}Source2Kt 2>&1; true"
             );
-            run(Command::new("adb").args(["shell", &start]))
+            run(adb().args(["shell", &start]))
         })
         .collect();
-    run(Command::new("adb").args(["shell", "rm", device]));
-    for ((case, from, _), shown) in cases.zip(shown) {
+    run(adb().args(["shell", "rm", device]));
+    for ((_, case, from, _), shown) in cases.zip(shown) {
         println!("{from:?}\n{shown}");
         assert_eq!(shown.contains("each write was sent once"), from.is_empty());
         let (client, request) = case.split_once(' ').unwrap_or_default();

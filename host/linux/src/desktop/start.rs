@@ -461,6 +461,28 @@ pub(super) fn show_providers(
     };
     #[cfg(any(feature = "origin", feature = "commands"))]
     let commands = module_commands || row_commands;
+    #[cfg(feature = "script-actor")]
+    let mut client = (!app.data_actor.is_empty())
+        .then(|| script::actor::Client::take(&mut app))
+        .transpose()?;
+    #[cfg(feature = "script-actor")]
+    let collected =
+        matches!(&app.payload, Some(api::Payload::Providers(data)) if data.collection.is_some());
+    #[cfg(feature = "script-actor")]
+    let (keeps_client, mut actor) = (client.is_some(), None);
+    #[cfg(not(feature = "script-actor"))]
+    let keeps_client = false;
+    #[cfg(feature = "app-code")]
+    let beside_code = app_code_lib.is_some();
+    #[cfg(not(feature = "app-code"))]
+    let beside_code = false;
+    #[cfg(feature = "script-actor")]
+    if let Some(client) = client.take_if(|_| !beside_code) {
+        let keep = client.keep();
+        actor = client.link(&mut calls, &plan, keep, collected)?;
+    }
+    #[cfg(not(feature = "script-actor"))]
+    let _ = beside_code;
     #[cfg(feature = "app-code")]
     #[cfg_attr(not(feature = "script"), allow(unused_variables))]
     let opened_app_code = if let Some((digest, path, code_http)) = app_code_lib {
@@ -474,9 +496,14 @@ pub(super) fn show_providers(
             cfg!(feature = "app-code-http") && code_http,
         )?
         .with_dev_nav(dev_nav);
+        #[cfg(all(feature = "script-actor", feature = "app-code-direct"))]
+        if let Some(client) = client.take() {
+            let keep = app_code.lending(client.keep());
+            actor = client.link(&mut calls, &plan, keep, collected)?;
+        }
         #[cfg(feature = "script")]
         if let Some(api::Payload::Providers(data)) = &app.payload {
-            if let Some(module) = &data.module {
+            if let Some(module) = data.module.as_ref().filter(|_| !keeps_client) {
                 #[cfg(feature = "app-code-direct")]
                 calls.run_script_with_libraries(&plan, module.clone(), app_code.libraries())?;
                 #[cfg(not(feature = "app-code-direct"))]
@@ -491,7 +518,7 @@ pub(super) fn show_providers(
     #[cfg(all(not(feature = "app-code"), feature = "script"))]
     let opened_app_code = false;
     #[cfg(feature = "script")]
-    if !opened_app_code {
+    if !opened_app_code && !keeps_client {
         if let Some(api::Payload::Providers(data)) = &app.payload {
             if let Some(module) = &data.module {
                 calls.run_script(&plan, module.clone())?;
@@ -536,8 +563,13 @@ pub(super) fn show_providers(
                 font,
                 channels,
                 dev,
-                Some(Box::new(|_, input| {
-                    Ok(script::CollectionCalls::linked(calls, input))
+                Some(Box::new(move |_, input| {
+                    let calls = script::CollectionCalls::linked(calls, input);
+                    #[cfg(feature = "script-actor")]
+                    if let Some(actor) = actor {
+                        return Ok(calls.keeping(actor));
+                    }
+                    Ok(calls)
                 })),
             )
         });

@@ -707,7 +707,7 @@ fn request_failures_are_delivered_and_the_declared_failed_state_is_shown() {
     let script = failed["counterexample"]["test_contract"].as_str().unwrap();
     assert!(script.contains("fail fetch \"https://fixture.example/item\" times 1"), "{script}");
     assert!(script.contains("expect tree has \"failure\""), "{script}");
-    assert!(held["detail"].as_str().unwrap().contains("5 failure outcomes"), "{held}");
+    assert!(held["detail"].as_str().unwrap().contains("6 failure outcomes"), "{held}");
     assert_eq!(held["evidence"]["kind"], "tested", "{held}");
 }
 
@@ -728,7 +728,7 @@ fn seeded_request_without_a_presentation_check_is_refused() {
         run_seeded(&app.0, &["verify", "--depth", "0"], Some("request-skips-presentation"));
     let claim = fact(&receipt, "requests");
     let why = request_failure_refuted(claim).unwrap_err();
-    assert!(why.contains("held") && why.contains("5 failure outcomes delivered"), "{why}");
+    assert!(why.contains("held") && why.contains("6 failure outcomes delivered"), "{why}");
     println!("{why}");
 }
 
@@ -1036,7 +1036,7 @@ fn seeded_an_unnamed_failure_cannot_mask_a_replayable_witness() {
     let why = failure_witness(held, shallow, deeper).unwrap_err();
     assert_eq!(deeper["verdict"], "unknown", "{why}");
     assert!(deeper["counterexample"].is_null(), "{why}");
-    assert!(deeper["detail"].as_str().unwrap().contains("10 failure outcomes delivered"), "{why}");
+    assert!(deeper["detail"].as_str().unwrap().contains("12 failure outcomes delivered"), "{why}");
     println!("{why}");
 }
 

@@ -1401,3 +1401,56 @@ fn a_send_reads_both_the_request_argument_and_the_local_key() {
         "{reads:?}"
     );
 }
+
+#[test]
+fn a_shared_screen_needs_the_stack_if_its_action_reads_it() {
+    let source = r#"routes nav:
+  tab home "/"
+  tab other "/other"
+  notfound
+component App:
+  view:
+    main:
+      for tab in nav.tabs key=tab.name:
+        Screen(tab=tab)
+        Screen(tab=tab)
+component Screen(tab: Tab):
+  state count = 0
+  action more:
+    count = count + 1
+  view:
+    button appearance="none" press=more:
+      text `${tab.name} ${count}`
+"#;
+    for (read, kind) in [
+        ("1", exact_plan::TypeKind::String),
+        ("tab.stack.length", exact_plan::TypeKind::Record),
+    ] {
+        let source = source.replace("count + 1", &format!("count + {read}"));
+        let (plan, _) = lower_with_census(&source, None, crate::ComponentTier::Frames, false);
+        assert_eq!(plan.component_uses.len(), 2);
+        let prop = plan.component_defs[0].props.start;
+        assert_eq!(plan.type_(plan.derives[prop as usize].ty).kind, kind);
+    }
+}
+
+#[test]
+fn a_user_defined_tab_keeps_its_numeric_name() {
+    let source = r#"type Tab = { name: number }
+component App:
+  view:
+    main:
+      Screen(tab=Tab(name=1))
+      Screen(tab=Tab(name=2))
+component Screen(tab: Tab):
+  view:
+    text `${tab.name + 1}`
+"#;
+    let (plan, _) = lower_with_census(source, None, crate::ComponentTier::Frames, false);
+    assert_eq!(plan.component_uses.len(), 2);
+    let prop = plan.component_defs[0].props.start;
+    assert_eq!(
+        plan.type_(plan.derives[prop as usize].ty).kind,
+        exact_plan::TypeKind::Record
+    );
+}

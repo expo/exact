@@ -512,9 +512,10 @@ where
                 continue;
             }
             let reply = match retryable {
+                // The earlier 401 refused application (RFC 9110 §15.5.2); no retry left this write with a server.
                 true => Reply::Failed {
-                    kind: FailureKind::Network,
-                    message: crate::work::scrubbed(FailureKind::Network),
+                    kind: FailureKind::Unsent,
+                    message: crate::work::scrubbed(FailureKind::Unsent),
                 },
                 false => parked.reply,
             };

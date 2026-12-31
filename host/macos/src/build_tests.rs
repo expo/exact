@@ -174,6 +174,7 @@ fn video_controls_require_a_dedicated_development_host() {
 #[test]
 fn seeded_workspace_and_popover_readers_match_the_release_archive() {
     let backdrop = include_str!("../../../apple/tool/tests/alerts/backdrop.contract");
+    let plain = "component App:\n  view:\n    dialog aria-label=\"Review\":\n      ::backdrop:\n        background-color=\"#0006\"\n      text \"Review\"";
     let modal = "component App:\n  view:\n    dialog popover=\"manual\" id=\"review\" aria-label=\"Review\":\n      text \"Review\"";
     let panel = include_str!("../tests/menus/sides.contract");
     let named = include_str!("../tests/menus/anchors.contract");
@@ -196,6 +197,7 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
         (&no_action, &config, false, true),
         (words, &config, true, true),
         (backdrop, &hello, false, false),
+        (plain, &hello, false, false),
         (modal, &hello, false, false),
         (panel, &hello, false, false),
         (named, &hello, false, false),
@@ -218,7 +220,10 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
             assert!(links.contains(&format!("macTableTypeSelect = {type_select}")));
         }
         for (flag, enabled) in [
-            ("exact_apple_backdrop", source == backdrop),
+            (
+                "exact_apple_backdrop",
+                source == backdrop || source == plain,
+            ),
             ("exact_mac_type_select", type_select),
             ("exact_popover_side", source == panel || source == named),
         ] {
@@ -227,9 +232,23 @@ fn seeded_workspace_and_popover_readers_match_the_release_archive() {
             assert_eq!(read("Bridge.h").contains(&define), enabled, "{flag}");
         }
         for code in ["class MacDialogBackdrop", "func macDialogAppearance("] {
-            assert_eq!(read("Links.swift").contains(code), source == backdrop);
+            assert_eq!(
+                read("Links.swift").contains(code),
+                source == backdrop || source == plain
+            );
+        }
+        for symbol in [
+            "backdropClasses",
+            "exact_snapshot_backdrop_colour",
+            "class MacBackdropTint",
+        ] {
+            assert_eq!(read("Links.swift").contains(symbol), source == backdrop);
         }
         let links = read("Links.swift");
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_backdrop_colour")),
+            source == backdrop
+        );
         assert_eq!(
             args.iter().any(|a| a.contains("exact_popovers")),
             source == modal
