@@ -83,6 +83,12 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     },
     AppleOnly {
         hosts: IOS,
+        used: exact_core_plan::title_menu,
+        site: |sites| sites.title_menu,
+        message: r#"cannot use toolbarPlacement="title-menu". Use a button with a popovertarget that opens a menu"#,
+    },
+    AppleOnly {
+        hosts: IOS,
         used: exact_core_plan::customizable_bar,
         site: |sites| sites.bar_customization,
         message: r#"cannot use toolbarPlacement="customizable". Remove the placement to keep the header buttons in their declared order"#,
