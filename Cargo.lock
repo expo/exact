@@ -1920,6 +1920,7 @@ dependencies = [
  "exact-schema",
  "exact-service-authority",
  "exact-service-http",
+ "exact-slab",
  "exact-text",
  "exact-text-coretext",
  "exact-text-typeset",
@@ -2199,6 +2200,7 @@ dependencies = [
 name = "exact-cli"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "contract",
  "contract-lower",
  "contract-syntax",

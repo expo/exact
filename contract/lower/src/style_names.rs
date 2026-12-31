@@ -391,6 +391,8 @@ define_style_names! {
     // @ref LLP 1077 §5 — declared rows CSS has no name for.
     ("-exact-symbol-rendering", "exact LLP 1077", AttrTarget::Styles(&[StyleId::SymbolRendering])),
     ("-exact-symbol-scale", "exact LLP 1077", AttrTarget::Styles(&[StyleId::SymbolScale])),
+    ("-exact-symbol-color-rendering-mode", "exact LLP 1077", AttrTarget::Styles(&[StyleId::SymbolColorRenderingMode])),
+    ("-exact-symbol-variable-value-mode", "exact LLP 1077", AttrTarget::Styles(&[StyleId::SymbolVariableValueMode])),
     ("-exact-symbol-variant", "exact LLP 1077", AttrTarget::Styles(&[StyleId::SymbolVariant])),
     ("-exact-allows-tightening", "exact LLP 1077", AttrTarget::Styles(&[StyleId::AllowsTightening])),
     ("-exact-max-text-size", "exact LLP 1172.015", AttrTarget::Styles(&[StyleId::MaxTextSize])),

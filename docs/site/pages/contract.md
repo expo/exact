@@ -461,7 +461,7 @@ A component's data has three kinds of name:
 
 ### Actions read the state before the action
 
-Every read in an action sees the state as it was when the action started, and every write takes effect when the action ends. So the compiler refuses a read of a state after the action writes it (`analyze-read-after-assign`). Use `let` to keep a value that later lines read. When an action that this one calls reads the state, pass it the value as an argument.
+Every read in an action sees the state as it was when the action started, and every write takes effect when the action ends. So the compiler refuses a read of a state after the action writes it (`analyze-read-after-assign`). Write the assignments, and the calls of actions that assign, at the end of the action. Use `let` for a new value that other lines need. When an action that this one calls reads the state, pass it the value as an argument.
 
 ```contract
 component App:
@@ -541,7 +541,21 @@ component Glossary(rows: string[], terms: string[]):
     text `${found.length}`
 ```
 
-The compiler warns (`lower-termination-bound`) when it cannot prove that a derive or an action stays within the limit, for example when a state list has no maximum length. The warning says at about how many rows the page can stop, or how many list steps the worst case takes, and names a derive that is charged for each item. A component's derive is also charged once for each time that one expression reads it, as in `${total} ${total == 1 ? "label" : "labels"}`. Pass that derive's value as an argument of a `fn`, or cap the list. To cap it, give the state a bounded type, as in `state items: Item[256] = []`, or limit the list with `slice` before you iterate over it. `exact check` gives one warning for each such input, with every place it reaches, so one edit can clear many of them. An `outlet` keeps every visit, and no edit can limit that, so only [`exact verify`](testing.md#walk-the-app-with-exact-verify) lists it. `split` can make a piece of each character, so give its text an end too, as in `text.slice(0, 1024).split(" ")`. When the text is split once for each row, the warning gives an end that fits the rows.
+The compiler warns (`lower-termination-bound`) when it cannot prove that a derive or an action stays within the limit, for example when a state list has no maximum length. The warning says at about how many rows the page can stop, or how many list steps the worst case takes, and names a derive that is charged for each item. A component's derive is also charged once for each time that one expression reads it, as in `${total} ${total == 1 ? "label" : "labels"}`. Pass that derive's value as an argument of a `fn`, or cap the list. To cap it, give the state a bounded type, as in `state items: Item[256] = []`, or limit the list with `slice` before you iterate over it. `exact check` gives one warning for each such input, with every place it reaches, so one edit can clear many of them. An `outlet` keeps every visit, and no edit can limit that, so only [`exact verify`](testing.md#walk-the-app-with-exact-verify) lists it. `split` can make a piece of each character, so give its text an end too, as in `text.slice(0, 1024).split(" ")`. When the text is split once for each row, the warning gives an end that fits the rows. For a table that a person pastes, end the text, the rows and each row:
+
+```contract
+// Spreadsheets on Windows end a line with a carriage return and a newline.
+fn cells(pasted: string) -> string[][] =
+  pasted.slice(0, 20000).replaceAll("\u000d\n", "\n").split("\n").slice(0, 200).map(row => row.slice(0, 200).split("\t").slice(0, 12))
+
+component App:
+  state pasted = ""
+  derive table = cells(pasted)
+  view:
+    column:
+      textarea aria-label="Paste a table" bind=pasted
+      text `${table.length}`
+```
 
 At run time, a derive that reads another derive nests one level, and the nesting stops at 64 levels.
 
@@ -694,6 +708,33 @@ component App:
       for r in rows key=r:
         row(height=48):
           text(`Row ${r}`)
+```
+
+On a page with a list, read a changing value only where you show it. Here the clock reads `ticks` above the grouped list. On each tick the engine updates that text and skips the bindings of all 240 rows. If each row shows the time too, each row needs an update.
+
+```contract
+routes nav:
+  home "/"
+  notfound render=build
+
+component App:
+  state ticks = 0
+  action tick:
+    ticks = ticks + 1
+  task clock when true key=ticks:
+    after(1000, tick)
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column position="absolute" inset=0:
+          text `Updated ${ticks}s ago` testId="clock"
+          list height=400 listStyle="inset-grouped":
+            for g in range(40) key=g:
+              section:
+                header:
+                  text `Group ${g}`
+                for r in range(6) key=r:
+                  text `Item ${r}` testId=`item-${g}-${r}`
 ```
 
 ## Components, providers and slots
@@ -1364,7 +1405,7 @@ component App:
 - `Image` is a built-in record with `src`, `width` and `height`. The two numbers are the picture's own size in pixels, and 0 until it arrives. A `type Image` of your own takes its place, and its source answers JSON.
 - `src` is good only while the resource holds the picture. The memory is freed when the item leaves the list, the `when` turns false or another picture replaces it. Read `src` from the resource in the view, and do not copy it to a `state` or save it.
 - For a list, give the resource only the items on screen. By default each one makes a request, even when it comes back into the list.
-- The picture is decoded away from the thread that draws. On Windows and Linux it can be a PNG, a JPEG or a WebP without animation, and a HEIC or AVIF where the computer has a decoder.
+- The picture is decoded away from the thread that draws. On Windows and Linux it can be a PNG, a JPEG or a WebP without animation, and a HEIC or AVIF where the computer has a decoder. On Linux, [a decoder in one of the app's modules](platforms/linux.md#show-heic-and-avif-photos) reads the formats that the computer cannot.
 - A reply that is an SVG, or that the device cannot decode, fails the resource with the code `error`, and one over 16 MiB with `refused`. On Windows and Linux a HEIC or AVIF over 8 MiB also fails with `error`. `failed` and `refresh` work as for any resource.
 - If the app passes a token, clear it at sign-out and empty the list or turn off the resource with `when`.
 - On iOS and macOS, an app with an account partition can leave the token to the data layer. Declare `source thumb(id: string) -> Image`, use `header "Authorization" "Bearer {secret:auth.access_token}"` and call `thumb(id)` for the signed-in account. The data layer refreshes once on a 401. Signing out releases the pictures.

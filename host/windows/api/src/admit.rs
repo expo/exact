@@ -8,11 +8,11 @@ use exact_core_plan::{
 };
 use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Plan, Value};
 use exact_schema::{NodeType, PropId, StyleId};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
 mod family;
 mod menus;
+pub(crate) mod protocol;
 mod styles;
 use menus::{Menus, MENU};
 use styles::{ANY, ONLY, UNFRAMED, VALUES};
@@ -372,27 +372,6 @@ const STANDARD: &[&str] = &[
     "appearance none on a radiogroup",
     "appearance none on a list",
 ];
-
-/// The engine compares the plan's own schema digest when it admits the plan.
-pub(crate) fn digest(runner: Runner, decorations: bool) -> String {
-    runner_digest(runner, STANDARD, decorations)
-}
-
-fn runner_digest(_runner: Runner, standard: &[&str], decorations: bool) -> String {
-    let fields = if decorations { "field decorations" } else { "" };
-    let lists =
-        format!("{ANY:?}{ONLY:?}{VALUES:?}{PROPS:?}{FIELD:?}{IMAGE:?}{VECTOR:?}{FRAME:?}{UNFRAMED:?}{MENU:?}{NODES:?}{CONTROLS:?}{FIELDS:?}{EVENTS:?}{COMMANDS:?}{GRANTS:?}{standard:?}{fields}");
-    #[cfg(feature = "video")]
-    let lists = if _runner == Runner::Video {
-        format!("{lists}{VIDEO:?}{MEDIA_EVENTS:?}{SEEK:?}")
-    } else {
-        lists
-    };
-    Sha256::digest(lists)[..8]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
 
 struct Report<'a> {
     plan: &'a Plan,
@@ -1481,17 +1460,5 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             let sites = found.into_iter().map(|(_, at)| at).collect();
             Err(vec![Refusal { message, sites }])
         }
-    }
-}
-
-#[test]
-fn runners_that_refuse_set_mode_have_a_different_protocol() {
-    let mut earlier = STANDARD.to_vec();
-    earlier.retain(|&rule| rule != "setMode");
-    for runner in [Runner::Plain, Runner::Standard] {
-        assert_ne!(
-            digest(runner, false),
-            runner_digest(runner, &earlier, false)
-        );
     }
 }

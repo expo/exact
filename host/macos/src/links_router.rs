@@ -153,7 +153,7 @@ extension SessionView {
     if selected.drag_links && hrefs {
         exact_apple_tool::build::emit_drag_files(swift, selected.drag_files, true);
         swift_sources!(swift; selected.drag_files => [include_str!("../swift/LinkFiles.swift")]
-            else "@MainActor func linkFileWriters(_ photos: [LinkPhoto]) -> [NSPasteboardWriting] { [] }\n");
+            else "@MainActor func linkFileWriters(_ offer: LinkOffer) -> [NSPasteboardWriting] { [] }\n");
     }
     swift_sources!(swift; selected.drag_links && hrefs => [
         include_str!("../../../apple/swift/LinkOffer.swift"),
