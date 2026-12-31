@@ -34,6 +34,9 @@ pub(super) struct Stage {
     /// A packaged picture that requires a decoder in a compiled Windows library.
     pub decoder_for: Option<String>,
     pub clipboard_rgba: bool,
+    pub clipboard_read_text: bool,
+    pub clipboard_rich: bool,
+    pub clipboard_kinds: bool,
     pub clipboard_read_image: bool,
     pub clipboard_write_image: bool,
     pub queries: Option<(exact_engine_carrier::live::Selection, Vec<String>)>,

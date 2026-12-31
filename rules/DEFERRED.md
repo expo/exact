@@ -258,7 +258,8 @@ than the beta still needs that reason answered.
   pending owner ratification, for the session client port. It covers one
   actor in ordinary standalone iOS and macOS development apps. The owner
   waiver of 2026-12-23 lets 1 to 32 sources share that actor, and
-  `exact test` runs it.
+  `exact test` runs it. The owner also released the Android session worker
+  for development. APK builds still refuse `dataActor`.
   In single-window iOS and macOS account development apps, the owner
   released shared in-memory state, grant-scoped requests with `exact:http`
   and incremental reads with `exact:fetch`, timers,

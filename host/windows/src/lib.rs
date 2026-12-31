@@ -62,6 +62,10 @@ mod artwork;
 mod choose;
 #[cfg(all(windows, feature = "clipboard-write"))]
 pub mod clipboard;
+#[cfg(all(windows, feature = "clipboard-read-image"))]
+use clipboard::data as clipboard_data;
+#[cfg(all(test, not(windows)))]
+mod clipboard_data;
 #[cfg(all(feature = "clipboard-read-image", any(windows, test)))]
 mod paste;
 #[cfg(feature = "artwork")]
@@ -183,6 +187,8 @@ pub use reads::Host;
 pub use sources::Sources;
 #[cfg(feature = "surfaces")]
 pub use sources::SurfaceLibrary;
+#[cfg(all(feature = "authored-tests", any(windows, test)))]
+mod authored;
 #[cfg(feature = "web-pictures")]
 mod detail;
 #[cfg(all(test, feature = "web-pictures"))]
@@ -744,7 +750,12 @@ impl Program {
         let linked = _calls.modules();
         #[cfg(not(feature = "modules"))]
         let linked = false;
-        if !linked && !plan.modules.is_empty() {
+        if !linked
+            && plan
+                .modules
+                .iter()
+                .any(|row| !exact_core_plan::clipboard_module(&plan, &row))
+        {
             return Err("Windows preview cannot load native modules".into());
         }
         let mut command = None;
@@ -765,7 +776,7 @@ impl Program {
             ("setRangeText", 2 | 4 | 5) if C::INPUTS != 0 => false,
             #[cfg(feature = "forms")]
             ("setSelectionRange", 3 | 4) | ("setRangeText", 2 | 4 | 5) if C::FORMS => false,
-            ("copyText", 1) if writer => false,
+            (name, 1) if writer && exact_core_plan::clipboard_command(&plan, name) => false,
             #[cfg(feature = "outside")]
             ("showFile", 2) if C::OUTSIDE && C::FILE_VIEWER => false,
             #[cfg(feature = "outside")]
@@ -978,9 +989,8 @@ pub struct Message {
     /// The menu of a button that the system closed, and the row that the person picked in it.
     #[cfg(all(windows, feature = "tray"))]
     popover: Option<win32::popover::Closed>,
-    /// The number of a test driver's request to keep the window still.
     #[cfg(all(windows, feature = "authored-tests"))]
-    hold: Option<usize>,
+    request: Option<win32::observations::Request>,
     window: Targets,
     version: u64,
     #[cfg(feature = "motion")]

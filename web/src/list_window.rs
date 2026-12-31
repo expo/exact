@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "list_window_lazy.rs"]
 mod lazy;
-pub(crate) use lazy::lazy_parent;
+pub(crate) use lazy::{lazy_parent, wire_recycling};
 mod runtime;
 pub(crate) use runtime::{runtime, Adoption, PREVIEW};
 
@@ -1209,37 +1209,6 @@ impl Selection {
 /// Whether an element that leaves the window can show another row.
 pub(crate) fn recycles(plan: &Plan) -> bool {
     windows(plan).values().any(|window| window.recycle)
-}
-
-/// Write the custom styles and the symbol of the row that a recycled element now shows.
-pub(crate) fn wire_recycling(
-    windows: &mut String,
-    plan: &Plan,
-    census: &crate::census::Census,
-    rows: crate::projection::nodes::LiveRows,
-) -> Result<(), String> {
-    if !census.list_windows.recycle {
-        return Ok(());
-    }
-    let artwork = crate::projection::nodes::reused_artwork(plan, rows);
-    windows.patch("/*list.artwork*/", artwork)?;
-    if !crate::expr::Helper::Custom.needed(plan) {
-        return Ok(());
-    }
-    // A recycled node changes owners even when both rows have a style attribute.
-    windows.after(
-        "function windowReuse(node,row){",
-        "if(node._customAttrs||row.attrs.$css)node.removeAttribute('style');node._customStyle=node._customAttrs=node._row=null;",
-    )?;
-    let mut step = crate::bindings::custom_step(plan).to_owned();
-    if census.sdui_document {
-        windows.after("function windowReuse(node,row){", "node._x3st=null;")?;
-        if !census.development {
-            let write = crate::sdui::publish::ROW_STYLE;
-            step.push_str(&format!("if(name==='style'){{{write}continue;}}"));
-        }
-    }
-    windows.after("const value=attrs[name];", &step)
 }
 
 #[cfg(test)]

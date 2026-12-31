@@ -1115,12 +1115,15 @@ fn the_convex_package_names_what_the_app_lacks() {
     let stateless = refusal(false);
     assert!(stateless.contains("`dataActor`"), "{stateless}");
 
-    let package = r#"{"name":"convex","version":"1.0.0","exports":{"./browser":"./browser.js","./server":"./browser.js"}}"#;
+    let package = r#"{"name":"convex","version":"1.0.0","exports":{"./browser":"./browser.js","./server":"./browser.js","./values":"./browser.js"}}"#;
     let write = |name: &str, text: &str| {
         fs::write(app.join("node_modules/convex").join(name), text).unwrap();
     };
     write("package.json", package);
-    write("browser.js", "export class ConvexClient {}");
+    write(
+        "browser.js",
+        "export class ConvexClient {}\nexport const convexToJson = 0",
+    );
     write("browser.d.ts", "export class ConvexClient {}");
     let misfit = refusal(true);
     assert!(misfit.contains("Run `bun add convex`"), "{misfit}");
