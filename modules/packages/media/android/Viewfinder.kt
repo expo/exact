@@ -76,7 +76,7 @@ internal class Finder(
     private var active = false
     private var asking = false
     private var denied = false
-    private var frameRate: String? = null
+    /*rate*/ private var frameRate: String? = null
     private var facing = "environment"
     var live: Preview? = null
         private set
@@ -117,7 +117,7 @@ internal class Finder(
             photo = null
         }
         if (expired) active = false
-        frameRate = props["frameRate"]
+        /*rate*/ frameRate = props["frameRate"]
         sync(previous != facing)
         if (expired) refuse("expired")
     }
@@ -127,7 +127,10 @@ internal class Finder(
     private fun sync(switched: Boolean = false) {
         val wanted = active && shown && !stopped && still.parent == null
         val current = live
-        if (wanted && current?.facing == facing) return current.setRate(frameRate)
+        if (wanted && current?.facing == facing) {
+            /*rate*/ current.setRate(frameRate)
+            return
+        }
         stop()
         if (!wanted) return release()
         if (shutter.active != null && shutter.active !== this) {
@@ -155,7 +158,7 @@ internal class Finder(
             }
         }
         preview.report = { if (live === preview) events.event("settingschange", it) }
-        preview.setRate(frameRate)
+        /*rate*/ preview.setRate(frameRate)
         live = preview
         view.addView(preview)
     }
@@ -250,10 +253,10 @@ internal open class Preview(
     protected var ready = false
     open val available get() = ready
     protected var streaming = false
-    protected open val controlsPreview get() = streaming
+    /*rate*/ protected open val controlsPreview get() = streaming
 
-    open fun setRate(value: String?) {}
-    protected open fun prepare(info: CameraCharacteristics, buffer: Size) {}
+    /*rate*/ open fun setRate(value: String?) {}
+    /*rate*/ protected open fun prepare(info: CameraCharacteristics, buffer: Size) {}
 
     protected open fun startPreview(session: CameraCaptureSession, request: CaptureRequest.Builder) {
         val repeating = request.build()
@@ -321,7 +324,7 @@ internal open class Preview(
                     if (surface !== target) return camera.close()
                     device = camera
                     try {
-                        prepare(info, buffer)
+                        /*rate*/ prepare(info, buffer)
                         onRequest = watchSettings(info, buffer)
                         configure(camera, surface)
                     } catch (_: Exception) { fail("failed") }

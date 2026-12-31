@@ -52,7 +52,7 @@ object CameraManager {
             CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP to StreamConfigurationMap(null),
         ),
     )
-    val preview = camera(CameraMetadata.LENS_FACING_BACK, 90, Range(15, 30), Range(60, 60))
+    val preview = camera(CameraMetadata.LENS_FACING_BACK, 90, Range(15, 30), Range(30, 60), Range(60, 60), Range(90, 90))
     var cameras = mapOf(
         "0" to camera(CameraMetadata.LENS_FACING_BACK, 90, Range(15, 30), Range(30, 30), Range(30, 60), Range(60, 60)),
         "1" to camera(CameraMetadata.LENS_FACING_FRONT, 270, Range(15, 30), Range(30, 30)),
@@ -92,7 +92,9 @@ class CameraDevice(val id: String, val callback: StateCallback) {
     var targets = emptyList<Surface>()
     val target get() = targets.lastOrNull()
 
-    fun createCaptureRequest(template: Int) = CaptureRequest.Builder()
+    var rejectRate = false
+    lateinit var builder: CaptureRequest.Builder
+    fun createCaptureRequest(template: Int) = CaptureRequest.Builder().also { builder = it }
     fun createCaptureSession(session: SessionConfiguration) {
         check(!closed)
         targets = emptyList()
@@ -127,6 +129,7 @@ class CameraCaptureSession(private val device: CameraDevice, private val outputs
         outputs.single().capture()
     }
     fun setRepeatingRequest(request: CaptureRequest, callback: Any?, handler: Handler?) {
+        require(!device.rejectRate)
         if (outputs.size == 1 && outputs.single().texture != null) device.rate = request.rate
         else check(request.rate == device.rate)
         check(request.targets.toSet() == outputs.toSet())

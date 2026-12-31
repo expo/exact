@@ -54,10 +54,8 @@ internal open class RatedPreview(activity: Activity, facing: String, refuse: (Pr
                 current = range
             } catch (_: IllegalArgumentException) {
                 // An unsupported live change leaves the previous request running.
-                if (!streaming) {
-                    request.set(key, default)
-                    super.startPreview(session, request)
-                }
+                request.set(key, current ?: default)
+                if (!streaming) super.startPreview(session, request)
             }
         }
         update = ::applyRate

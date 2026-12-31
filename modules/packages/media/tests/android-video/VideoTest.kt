@@ -281,6 +281,16 @@ private fun previewRate() {
         same(reported(), 30, "fallback")
         ask("60")
         same(reported(), 60, "live change")
+        ask("90")
+        same(camera.rate, Range(60, 60), "texture timing excludes 90 fps")
+        screen.finder.setProps(emptyMap())
+        same(camera.rate, Range(30, 30), "clear restores the template")
+        camera.rejectRate = true
+        ask("60")
+        camera.rejectRate = false
+        screen.finder.setProps(emptyMap())
+        same(camera.rate, Range(30, 30), "rejected change keeps the preview")
+        same(camera.builder.build().rate, camera.rate, "builder matches the running preview")
         check(app.camera === camera)
     } finally {
         screen.close()

@@ -242,6 +242,7 @@ fn still_camera_links_only_the_view_and_shutter() {
     assert!(!staged.join("MoviePreview.kt").exists());
     assert!(!staged.join("SharedTake.kt").exists());
     assert!(!staged.join("CameraReport.kt").exists());
+    assert!(!preview.contains("frameRate") && !preview.contains("setRate"));
     assert!(!staged.join("PreviewRate.kt").exists());
     assert!(!staged.join("RecordingFormats.kt").exists());
     assert!(!staged.join("StillPhoto.kt").exists());
