@@ -294,11 +294,20 @@ fn a_release_reads_the_first_safe_area_padding_on_the_first_launch() {
     let next = installed
         .replace("count == 1", "count > 0 && count < 3")
         .replace("24", r#""env(safe-area-inset-top)""#);
-    let (mut journey, origin, [bad, good]) = install_with(
+    let calc = next.replace("env(safe-area-inset-top)", "calc(33.333% + 8px)");
+    let overflow = next
+        .replace("padding-top", "margin-top")
+        .replace("env(safe-area-inset-top)", "-21474836.48%");
+    let (mut journey, origin, [damaged, unlinked, outside, good]) = install_with(
         dir.path(),
         "f3-update-lengths",
         installed,
-        [(&next, None), (&next, None)],
+        [
+            (&next, None),
+            (&calc, None),
+            (&overflow, None),
+            (&next, None),
+        ],
         "exact_delivery_is_staged",
         false,
         |sequence, plan| {
@@ -309,18 +318,30 @@ fn a_release_reads_the_first_safe_area_padding_on_the_first_launch() {
             }
         },
     );
-    origin.serve(bad.json());
-    let first = journey.launch();
-    assert_eq!(label_top(&first, "Today"), 24.);
-    journey.refused(1, None);
-    let refusal = journey.logged(&first, "refused the update");
-    eprintln!("{refusal}");
-    assert!(refusal.contains("style.value-unlinked"), "{refusal}");
-    journey.stop(&first);
+    for (count, release, property) in [
+        (1, damaged, "padding-top"),
+        (2, unlinked, "padding-top"),
+        (3, outside, "margin-top"),
+    ] {
+        origin.serve(release.json());
+        let running = journey.launch();
+        assert_eq!(label_top(&running, "Today"), 24.);
+        journey.refused(count, None);
+        let refusal = journey.logged(&running, "refused the update");
+        eprintln!("{refusal}");
+        assert!(
+            refusal.contains(&format!("View element 0, {property} at offset")),
+            "{refusal}"
+        );
+        if count == 1 {
+            assert!(refusal.contains("style.value-unlinked"), "{refusal}");
+        }
+        journey.stop(&running);
+    }
     origin.serve(good.json());
     let kept = journey.launch();
     assert_eq!(label_top(&kept, "Today"), 24.);
-    journey.until("sequence 3 staged", 30, |r| sequence(&r["a"]) == Some(3));
+    journey.until("sequence 5 staged", 30, |r| sequence(&r["a"]) == Some(5));
     journey.stop(&kept);
 
     origin.serve(Vec::new());
@@ -328,7 +349,7 @@ fn a_release_reads_the_first_safe_area_padding_on_the_first_launch() {
     // The default viewport already starts below the safe area.
     assert!(updated.tree["contentArea"][1].as_f64().unwrap() > 0.);
     assert_eq!(label_top(&updated, "Today"), 0.);
-    assert_eq!(sequence(&journey.record()["a"]), Some(3));
+    assert_eq!(sequence(&journey.record()["a"]), Some(5));
     journey.stop(&updated);
 }
 
