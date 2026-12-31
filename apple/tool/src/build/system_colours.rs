@@ -96,6 +96,11 @@ pub(super) fn backgrounds(roles: &BTreeSet<u8>) -> String {
 /// Both Apple hosts read the name from the same optional scene table. Only class
 /// properties in Forma's SDK list can reach the Objective-C runtime.
 pub fn emit_backdrop_colours(mac: bool, swift: &mut String) {
+    emit_colour_lookup(mac, swift);
+    swift.push_str("private func backdropName(_ snapshot: Snapshot, _ id: UInt32) -> String {\n  stringBytes { exact_snapshot_backdrop_colour(snapshot.raw, id, $0) }\n}\n");
+}
+
+fn emit_colour_lookup(mac: bool, swift: &mut String) {
     use std::fmt::Write;
     let native = if mac { "NSColor" } else { "UIColor" };
     let classes = exact_forma::apple_class_colours(mac).collect::<Vec<_>>();
@@ -108,9 +113,6 @@ pub fn emit_backdrop_colours(mac: bool, swift: &mut String) {
         swift,
         r#"
 private let backdropClasses = {classes:?}
-private func backdropName(_ snapshot: Snapshot, _ id: UInt32) -> String {{
-  stringBytes {{ exact_snapshot_backdrop_colour(snapshot.raw, id, $0) }}
-}}
 @MainActor private func backdropColour(_ name: String) -> {native}? {{
   if name.hasPrefix("named:") {{
     let asset = String(name.dropFirst(6))
@@ -123,6 +125,33 @@ private func backdropName(_ snapshot: Snapshot, _ id: UInt32) -> String {{
 }}"#
     )
     .unwrap();
+}
+
+/// A host that paints both a backdrop and a view needs only one class allowlist.
+pub fn emit_platform_paint(
+    mac: bool,
+    backdrop: bool,
+    scopes: bool,
+    uniform: bool,
+    swift: &mut String,
+) {
+    if !backdrop {
+        emit_colour_lookup(mac, swift);
+    }
+    swift.push_str(include_str!("../../../colours/PlatformPaint.swift"));
+    if uniform {
+        swift.push_str(include_str!("../../../colours/UniformPaint.swift"));
+    }
+    if mac {
+        swift.push_str(include_str!(
+            "../../../../host/macos/swift/PlatformPaint.swift"
+        ));
+    } else {
+        swift.push_str(include_str!("../../../colours/UIKitPaint.swift"));
+        if scopes {
+            swift.push_str(include_str!("../../../colours/ScopedTint.swift"));
+        }
+    }
 }
 
 #[cfg(test)]

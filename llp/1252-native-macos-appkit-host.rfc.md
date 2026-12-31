@@ -443,7 +443,7 @@ Only the primary window starts the check. The `mac_push` test serves a damaged
 file for a signed update, relaunches and then serves the intact file.
 
 A standalone Mac app with `delivery.json` can call `relaunch()`. Its signed
-capability selects the command and the observer of `staged` and `seq`.
+capability selects the command. The delegate checks its update store.
 Only a staged release requests termination. AppKit reviews the quit as
 usual. Cancellation drops the request. At approved termination the host
 captures the open windows and their fenced navigation and state records

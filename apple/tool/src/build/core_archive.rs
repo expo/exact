@@ -187,7 +187,10 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
             plan.ibex_carrier && plan.uikit.delivery_check,
             "exact_update_script",
         ),
-        (plan.uikit.delivery_check, "exact_delivery_check"),
+        (
+            plan.uikit.delivery_check || (plan.mac_updates && plan.mac_delivery_check),
+            "exact_delivery_check",
+        ),
         (plan.uikit.simulator_saves, "exact_phone_saves"),
         (plan.app_code, "exact_app_library"),
         (plan.app_direct, "exact_app_direct"),
@@ -430,6 +433,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_apple_hint_size"),
         (true, "exact_apple_backdrop"),
         (true, "exact_backdrop_colour"),
+        (true, "exact_platform_paint"),
         (true, "exact_resource_usage"),
         (true, "exact_glass_availability"),
         (true, "exact_screen_turn"),
@@ -706,6 +710,8 @@ pub struct CoreArchivePlan {
     pub appkit_host: bool,
     /// Inspect a staged plan with the installed Mac product's links.
     pub mac_updates: bool,
+    /// A signed Mac product can request a check or read its progress.
+    pub mac_delivery_check: bool,
     /// A virtualized AppKit list presents a local WebKit document on the worker.
     pub mac_reader: bool,
     /// An iOS app has documents of its own in an `iframe` (LLP 1253.002).
@@ -760,6 +766,7 @@ pub struct CoreArchivePlan {
     pub hint_size: bool,
     pub apple_backdrop: bool,
     pub backdrop_colour: bool,
+    pub platform_paint: bool,
     pub popover_side: bool,
     pub text_popover: bool,
     pub modal_panels: bool,
@@ -1064,6 +1071,8 @@ impl CoreArchivePlan {
             && !self.paint_order
             && !self.update_refusals
             && !self.bundle_version
+            // The no_std engine sends no optional field of an event.
+            && !self.event_facts
             && !self.root_settings
             && !self.restoration_state
             && !self.uikit.watch_state
@@ -1159,6 +1168,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.interest, "exact_interest"),
         (plan.apple_backdrop, "exact_apple_backdrop"),
         (plan.backdrop_colour, "exact_backdrop_colour"),
+        (plan.platform_paint, "exact_platform_paint"),
         (plan.popover_side, "exact_popover_side"),
         (plan.text_popover, "exact_text_popover"),
         (plan.modal_panels, "exact_popovers"),

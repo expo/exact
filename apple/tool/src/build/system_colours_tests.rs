@@ -315,3 +315,43 @@ component App:
         }
     }
 }
+
+#[test]
+fn platform_paint_links_only_the_host_and_properties_that_use_it() {
+    let plan = |view| {
+        contract::compile(&format!(
+            r#"theme:
+  dot="-exact-platform-color(ios systemTealColor, #ff00ff)"
+component Board:
+  view:
+    {view}
+"#
+        ))
+        .unwrap()
+    };
+    for (view, ios, mac) in [
+        (r##"text "Dot" color="#112233""##, false, false),
+        (r#"text "Dot" color="dot""#, true, false),
+        (r#"box background-color="dot""#, true, false),
+        (
+            r#"box background-color="-exact-platform-color(macos systemOrangeColor, #ff00ff)""#,
+            false,
+            true,
+        ),
+    ] {
+        let plan = plan(view);
+        for (host, expected) in [("ios", ios), ("macos", mac)] {
+            assert_eq!(
+                exact_core_plan::uses_platform_paint(&plan, host),
+                expected,
+                "{host}: {view}"
+            );
+        }
+    }
+    let mut swift = String::new();
+    emit_backdrop_colours(false, &mut swift);
+    emit_platform_paint(false, true, true, false, &mut swift);
+    assert_eq!(swift.matches("private let backdropClasses").count(), 1);
+    assert!(swift.contains("exact_snapshot_platform_paint"));
+    assert!(!swift.contains("exact_uniform_platform_paint"));
+}

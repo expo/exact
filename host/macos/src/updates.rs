@@ -254,8 +254,7 @@ pub(super) fn emit_checks(
     header: &mut String,
     swift: &mut String,
 ) {
-    let relaunch = delivery && selected.archive_plan.mac_relaunch;
-    if relaunch {
+    if delivery && selected.archive_plan.mac_relaunch {
         swift.push_str(include_str!("../swift/Relaunch.swift"));
         swift_sources!(swift; selected.multi_window => [r#"
 @MainActor private func reopenAuxiliary(_ app: ExactMacAppDelegate, _ saved: RelaunchWindow) {
@@ -280,7 +279,11 @@ let macRestoringUpdate = false
 "#,
         );
     }
-    if relaunch || delivery && selected.archive_plan.update_refusals {
+    if delivery
+        && (selected.staged_update
+            || selected.archive_plan.mac_delivery_check
+            || selected.archive_plan.update_refusals)
+    {
         selected
             .archive_plan
             .link_checks(selected.session_prefix(), header, swift);
@@ -303,6 +306,7 @@ extension SessionView {
     } else {
         swift.push_str(
             r#"
+@inline(__always) func drainDeliveryChecks(_: SessionView) {}
 @inline(__always) func observeMacUpdates(_: SessionView) {}
 @inline(__always) func stopMacUpdates(_: SessionView) {}
 "#,

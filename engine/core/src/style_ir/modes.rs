@@ -81,6 +81,8 @@ impl Modes {
                 let ink = match self.ink(token, style.mode) {
                     Some(StyleValue::Color(ink)) => [ink; 2],
                     Some(StyleValue::ColorPair(ink)) => ink,
+                    #[cfg(any(not(exact_core_product), exact_platform_paint))]
+                    Some(StyleValue::PlatformColor(_, ink)) => ink,
                     _ => return Err(MalformedStyle),
                 };
                 style.set_extension(line, StyleValue::ColorPair(ink))?;

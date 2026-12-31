@@ -45,13 +45,13 @@ private enum MacRelaunch {
 var macRestoringUpdate: Bool { CommandLine.arguments.dropFirst().first == MacRelaunch.flag }
 
 @MainActor func requestMacRelaunch(_ view: SessionView) {
-  guard let host = DeliveryHost.attached(to: view) else {
-    view.presentRefusal("relaunch() needs a working signed update store.")
-    return
-  }
   guard let app = NSApp.delegate as? ExactMacAppDelegate,
     objc_getAssociatedObject(app, MacRelaunch.key) == nil
   else { return }
+  guard let host = DeliveryHost.attached(to: app) else {
+    view.presentRefusal("relaunch() needs a working signed update store.")
+    return
+  }
   // Coalesce presses while checking. An unrelated quit must still exit normally.
   objc_setAssociatedObject(app, MacRelaunch.key, true, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   host.readStaged { [weak view] staged in

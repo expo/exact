@@ -11,7 +11,8 @@ impl Scene {
     /// one receipt to that of another. Then applies the receipts in order. One that removes only
     /// further pieces of an inline box does so in its turn: an earlier one can have just inserted
     /// the same piece.
-    pub(super) fn receive(&mut self, result: &RevalidationResult) {
+    pub(super) fn receive(&mut self, arena: &FragmentArena, result: &RevalidationResult) {
+        let geometry = |shown: &ShownBox| arena.with(shown.layout, |f| Geometry::from(f));
         let removes = |receipt: &LayoutReceipt, whole: bool| -> Vec<SceneKey> {
             let keys = receipt.ops.iter().filter_map(|op| match op {
                 ReceiptOp::Remove { key } => Some(*key),
@@ -35,12 +36,20 @@ impl Scene {
             }
             for op in &receipt.ops {
                 match op {
-                    ReceiptOp::Insert { key, record } => {
-                        self.0.insert(*key, record.clone());
+                    ReceiptOp::Insert {
+                        key,
+                        shown,
+                        placement,
+                    } => {
+                        let record = SceneRecord {
+                            geometry: geometry(shown),
+                            placement: *placement,
+                        };
+                        self.0.insert(*key, record);
                     }
                     ReceiptOp::Remove { .. } => {}
-                    ReceiptOp::Update { key, geometry } => {
-                        self.known(key).geometry = geometry.clone();
+                    ReceiptOp::Update { key, shown } => {
+                        self.known(key).geometry = geometry(shown);
                     }
                     ReceiptOp::Replace {
                         key,
@@ -80,7 +89,7 @@ impl Scene {
                     let placement = Placement {
                         parent: Some(key),
                         offset: child.offset,
-                        ordinal,
+                        ordinal: ordinal as u32,
                     };
                     left.push((child.fragment, placement));
                 }

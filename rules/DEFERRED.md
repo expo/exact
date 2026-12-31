@@ -423,7 +423,8 @@ than the beta still needs that reason answered.
   the four touch handlers and context menus, including the target, contact
   size, movement and lock keys. This includes Scroll Lock on a pointer on
   Android, Windows and the web. The owner also released `MouseEvent.isTrusted`
-  on Windows and the web under the same waiver.
+  on all six hosts, and the pointer record of `contextmenu` on Linux and
+  Windows, under the same waiver.
   On Windows the owner released `PointerEvent` and `HoverEvent` after the boolean on `hover`,
   and the target, contact size, movement and lock keys of a `PointerEvent`.
 

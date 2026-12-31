@@ -4,6 +4,21 @@ use super::*;
 use exact_plan::StackMemberKind;
 use std::path::Component as PathComponent;
 
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct DeclaredFont {
+    pub(crate) stack: StacksId,
+    /// Each face's heaviest weight (a variable face's range reaches it) and
+    /// whether it is italic.
+    pub(crate) faces: Vec<(u16, bool)>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct FontUse<F = DeclaredFont> {
+    pub(crate) font: F,
+    /// `None` when `font-style` computes and the compiler cannot inspect it.
+    pub(crate) italic: Option<bool>,
+}
+
 impl Lowerer<'_> {
     pub(super) fn declare_fonts(
         &mut self,

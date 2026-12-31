@@ -430,9 +430,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     sizes = Default::default();
                     displayed = paint::Palette::default();
                     design = None;
+                    cache.revoke(host);
                     #[cfg(feature = "commands")]
                     {
-                        cache.revoke(host);
                         pickers = input::Pickers::default();
                     }
                     // The window keeps its size, so the next screen needs the last one.
