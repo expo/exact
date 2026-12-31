@@ -359,7 +359,6 @@ impl Launches {
                     return;
                 };
                 shared.token.replace(token);
-                shared.window.unminimize();
                 shared.show();
             }
         });
@@ -416,6 +415,7 @@ impl Shared {
         if let Some(token) = self.token.take() {
             self.window.set_startup_id(&token);
         }
+        self.window.unminimize();
         self.window.present();
     }
 

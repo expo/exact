@@ -228,10 +228,18 @@ published('a change of direction during a smooth scroll leaves the items in plac
   for (const leftward of [false, true]) {
     await press(page, 'Start');
     await rest(page);
-    await press(page, 'Glide');
-    await page.waitForTimeout(150);
-    const at = await page.getByTestId('strip').evaluate(node => node.scrollLeft);
-    await press(page, 'Turn');
+    // Turn in the scroll event. A second trip to the browser can miss the glide.
+    const at = await page.getByTestId('strip').evaluate(async node => {
+      const click = name => [...document.querySelectorAll('button')].find(button => button.textContent === name).click();
+      const start = node.scrollLeft;
+      click('Glide');
+      do {
+        await new Promise(done => node.addEventListener('scroll', done, {once: true}));
+      } while (Math.abs(node.scrollLeft - start) < node.clientWidth);
+      const at = node.scrollLeft;
+      click('Turn');
+      return at;
+    });
     expect(Math.abs(at)).toBeGreaterThan(45_000);
     expect(Math.abs(at)).toBeLessThan(90_000);
     let seen = await rest(page);

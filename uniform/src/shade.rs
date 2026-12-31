@@ -447,6 +447,8 @@ pub(crate) fn soften(
             Item::Gradient(_) => return Err("a blur of a gradient".into()),
             Item::Border(_) => return Err("a blur of a border".into()),
             Item::Shadow(_) | Item::Shade(_) => return Err("a blur of a shadow".into()),
+            // A text that is blurred is not kept.
+            Item::Letters(_) => return Err("a blur of a kept text".into()),
         }
     }
     Ok(())
@@ -485,6 +487,8 @@ fn parts_of(page: &Page, item: &Item) -> Vec<Part> {
             vec![Part::of(&quad.outer, &quad.hole, quad.colour[3])]
         }
         Item::Glyph(it) => mask(MaskKey::Glyph(it.key), it.origin, it.colour[3]),
+        // What casts a shadow has no kept texts.
+        Item::Letters(_) => vec![],
         Item::Outlined(it) => mask(
             MaskKey::Outline(it.outline.clone()),
             it.origin,
@@ -640,6 +644,7 @@ impl Casting<'_> {
                 (quad.colour[3] > 0).then_some(quad.outer.edges)
             }
             Item::Glyph(it) => of(&MaskKey::Glyph(it.key), it.origin),
+            Item::Letters(_) => None,
             Item::Outlined(it) => of(&MaskKey::Outline(it.outline.clone()), it.origin),
             Item::Border(index) => Some(self.page.borders[*index as usize].outer.edges),
             Item::Image(index) => {

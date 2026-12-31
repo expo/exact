@@ -176,9 +176,8 @@ fn collection(
     if reminders && account {
         return Err("Use @exact/notifications with a device-local collection on Linux. Omit the account partition.".into());
     }
-    let packages =
-        api::providers::clipboard(plan.plan()) || api::providers::login_item(plan.plan());
-    if reminders || packages && !account {
+    let packages = api::providers::beside_collection(plan.plan());
+    if packages && !account {
         let app = providers::window(map, plan.plan(), dev, release, Some(bytes), used_code)?;
         return Ok((app, plan.plan().clone()));
     }

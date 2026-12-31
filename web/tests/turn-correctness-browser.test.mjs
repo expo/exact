@@ -654,8 +654,10 @@ for(const name of ['blur-guard-save','blur-guard-save-release']){
   expect(signedOut).toEqual(['/login','/login','/',['home','login'],'false',true,published('/login'),[]]);
   const [wrong]=await run('reset-save',s=>once(s,'n:routeTabNonce,u:routeTop()[2]',"n:routeTabNonce,u:'/'"));
   expect(wrong[6]).toEqual([['store','/login','/',true],['message','/login','/',true]]);
-  const [advanced]=await run('prepare',s=>once(s,'routeFenceNext=null;}','void 0;}'));
-  expect(advanced).toEqual(['/','/','/login',['home'],'true',true,published('/'),[]]);
+  // Skipping the check on an unchanged router also clears the guard's answer.
+  const [advanced]=await run('prepare',s=>once(s,'if(routeFenceNext&&published){const {next}=',
+   'if(routeFenceNext&&published&&nav.next>published.next){const {next}='));
+  expect(advanced).toEqual(['/','/','/login',['home'],'false',true,published('/'),[]]);
   const [retained]=await run('prepare-visit',s=>once(s,'nav.next<=next||','nav.next<=next||false&&'));
   expect(retained[5]).toBe(true);
   expect(retained[6]).toEqual(published('/detail'));

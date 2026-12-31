@@ -94,6 +94,14 @@ fn closed_input(event: exact_engine_api::Event) {
         Event::Pan { node, by } => {
             let _ = (node, by);
         }
+        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        Event::MotionEnd {
+            revision,
+            ticket,
+            finished,
+        } => {
+            let _ = (revision, ticket, finished);
+        }
         Event::KeyboardHeight { points } => {
             let _ = points;
         }

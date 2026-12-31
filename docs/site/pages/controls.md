@@ -52,7 +52,31 @@ component App:
       text status
 ```
 
-For a file input, call `showPicker` within five seconds of a press or menu choice. Each can open one picker. Enter or Space on the focused button counts as a press, as does a shortcut in the button’s `aria-keyshortcuts`. A key down also works except on Linux and Windows. For other pickers, call `showPicker` directly in the press handler.
+For a file input, call `showPicker` within five seconds of a press or menu choice. Each can open one picker. Enter or Space on the focused button counts as a press, as does a shortcut in the button’s `aria-keyshortcuts`. A key down counts too. On Linux and Windows, Escape and the repeats of a held key do not. A Linux app with a collection cannot use `keydown`.
+
+For other pickers, call `showPicker` directly in the press handler. On Linux and Windows a `keydown` action can open them too. On Windows a `color` input and a `select` open this way, but not while they have `display="none"`.
+
+```contract
+component App:
+  state tint = "#336699"
+  state status = "Press O to import or C for a color"
+  action choose(value: string):
+    tint = value
+  action hear(key: string):
+    if key == "o":
+      showPicker("notes")
+    if key == "c":
+      showPicker("tint")
+  action receive(files: Picked[]):
+    status = files.length.toString() + " selected"
+  view:
+    column keydown=hear:
+      text status
+      input id="tint" type="color" value=tint change=choose aria-label="Tint"
+      input id="notes" type="file" change=receive display="none" aria-label="Import notes"
+```
+
+A choice in the menu of a [panel icon on Linux](platforms/linux.md#put-an-icon-in-the-panel) or a [notification area icon on Windows](platforms/windows.md#put-an-icon-in-the-notification-area) brings the window to the front before the picker opens.
 
 A disabled or inert input opens nothing. When you choose files, `input` and then `change` receive them. On Cancel, only `cancel` runs. On iOS, macOS and Linux, focus returns to the button if it’s still visible and enabled. On Windows, using a shortcut leaves focus on the control that had it.
 
@@ -80,7 +104,7 @@ component App:
       text name
 ```
 
-On macOS and Windows, `showPicker` opens only file inputs. On macOS the panel opens as a sheet on the input’s window. A second call while the sheet is open does nothing.
+On macOS, `showPicker` opens only file inputs. The panel opens as a sheet on the input’s window. A second call while the sheet is open does nothing.
 
 On the web, call `showPicker` in the press handler and supply [`pickFiles` in a module](../../@main/web/DATA.md). The browser lets you choose the same file again.
 

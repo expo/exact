@@ -38,6 +38,17 @@ pub(crate) fn emit_uniform_links(selected: &SelectedPlan, swift: &mut String) {
     hooks! { swift, selected.uniform && selected.archive_plan.images;
         @MainActor "offerMacPicture(_ view: NSView)" => "(view as? SceneImageView)?.givePicture()";
     }
+    if selected.uniform && selected.archive_plan.image_fade {
+        swift.push_str(
+            r#"@MainActor func fadesDrawing(_ view: SceneImageView, _ seconds: Float) -> Bool {
+  let above = sequence(first: view as NSView, next: \.superview).lazy
+  let host = above.compactMap { $0 as? SessionView }.first
+  host.flatMap(UniformPages.of)?.arrives(view.nodeId, in: seconds)
+  return true
+}
+"#,
+        );
+    }
     hooks! { swift, selected.uniform && selected.scroll;
         @MainActor "uniformScroller(_ view: NSView) -> (NSView, NSView)?" =>
             ["{ (view as? SceneScrollView).map { ($0.contentView, $0.flippedDoc) } }"], "nil";

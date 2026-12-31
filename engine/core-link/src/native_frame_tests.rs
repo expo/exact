@@ -23,7 +23,7 @@ fn bundled_page_refuses_navigation_without_changing_its_sandbox() {
 }
 
 #[test]
-fn android_frames_require_an_unconditional_veto_and_a_sandbox() {
+fn android_frames_require_an_unconditional_veto_in_a_sandbox_or_tab() {
     let source = r#"component App
   state last = ""
   action went(e: FrameNavigation)
@@ -42,7 +42,22 @@ fn android_frames_require_an_unconditional_veto_and_a_sandbox() {
     for page in [&passive, &vetoed] {
         check(&page.replace("data:text/html,Hello", "https://example.com/")).unwrap();
     }
+    let tab = passive.replace(
+        r#""data:text/html,Hello" sandbox="""#,
+        r#""https://example.com/" partition="persist:work""#,
+    );
+    check(&tab).unwrap();
     for bad in [
+        tab.replace("https://example.com/", "http://example.com/"),
+        tab.replace(
+            "  view\n",
+            "  action window(e: FrameNewWindow)\n    last = e.url\n  view\n",
+        )
+        .replace("navigate=went", "navigate=went newwindow=window"),
+        tab.replace(
+            "preventDefault()",
+            "if e.url == last\n      preventDefault()",
+        ),
         passive.replace("data:text/html,Hello", "http://example.com/"),
         passive.replace(r#" sandbox="""#, ""),
         passive.replace(

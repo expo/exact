@@ -1198,12 +1198,7 @@ impl Loader<'_, '_> {
                     || linked
                         && (host == "linux"
                             || host == "ios"
-                                && reader.name == local::calls::PACKAGE_ID
-                                && self
-                                    .units
-                                    .iter()
-                                    .flat_map(|u| u.file.collections())
-                                    .all(|c| c.partition.is_none()))
+                                && reader.name == local::calls::PACKAGE_ID)
                     || crate::module_targets::call_refusal(reader.name, name, host).is_some()
                     // The other hosts hear a click only in an app without a collection.
                     || (host, reader.name, name)
@@ -1212,8 +1207,6 @@ impl Loader<'_, '_> {
                     continue;
                 }
                 let message = match (host, reader.name, name) {
-                    ("ios", local::calls::PACKAGE_ID, _) =>
-                        "An iOS account collection needs an active scene to restore the login before it can verify a call's recipient. Remove callEvents or use it with a local collection.".to_owned(),
                     ("ios", local::NOTIFICATIONS, local::PUSH_MESSAGE) =>
                         "An iOS collection cannot track HTTP requests from pushmessage before a window opens. Remove pushmessage or use a standalone iOS app with one window.".to_owned(),
                     _ if linked => {
