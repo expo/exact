@@ -74,14 +74,7 @@ pub(super) fn draw(
         };
         art(subject, parts[0].current);
     } else if let Some(meta) = view.companion.node(id) {
-        let source = meta.image_source.as_deref();
-        // A video shows its poster, and `image_source` names the movie.
-        #[cfg(feature = "video-feed")]
-        let source = match view.companion.videos.get(&id) {
-            Some(video) => video.poster.as_deref(),
-            None => source,
-        };
-        if let Some(source) = source {
+        if let Some(source) = still(view.companion, &id, meta) {
             let place = Place {
                 size: (rect.w, rect.h),
                 fit: meta.object_fit,

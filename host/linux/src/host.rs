@@ -1344,17 +1344,9 @@ impl<
         let Some(pictures) = self.pictures.as_mut() else {
             return;
         };
-        let mut held: Vec<&str> = self
-            .companion
-            .nodes
-            .iter()
-            .filter_map(|(_id, m)| {
-                #[cfg(feature = "video-feed")]
-                if let Some(video) = self.companion.videos.get(_id) {
-                    return video.poster.as_deref();
-                }
-                m.image_source.as_deref()
-            })
+        let nodes = self.companion.nodes.iter();
+        let mut held: Vec<&str> = nodes
+            .filter_map(|(id, meta)| crate::paint::still(&self.companion, id, meta))
             .collect();
         #[cfg(feature = "video-feed")]
         let frames = crate::paint::video_keys(&self.companion);
