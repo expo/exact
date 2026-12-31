@@ -3,15 +3,19 @@ use super::{ellipsis::ONE_LINE, *};
 use exact_core::style_ir::{Direction, StylePropId as P, StyleValue as V};
 use exact_scene::exgl::ExglDocument;
 
-/// Each glyph advances 16 points.
-struct Every(DeterministicShaper);
+/// Each glyph is as wide as its font is large.
+struct Every;
+
+fn of(font: FontId) -> DeterministicShaper {
+    DeterministicShaper { em: font.size() }
+}
 
 impl Shaper for Every {
     fn shape(&mut self, req: &ShapeRequest<'_>) -> ShapedRun {
-        self.0.shape(req)
+        of(req.font).shape(req)
     }
     fn metrics(&mut self, font: FontId) -> FontMetrics {
-        self.0.metrics(font)
+        of(font).metrics(font)
     }
     fn fallback(
         &mut self,
@@ -19,13 +23,13 @@ impl Shaper for Every {
         style: &FontStyle,
         lang: Lang,
     ) -> Vec<(Range<usize>, FontId)> {
-        self.0.fallback(text, style, lang)
+        of(style.font).fallback(text, style, lang)
     }
     fn word_boundaries(&mut self, _: &str, _: Lang) -> Option<Segmentation> {
         None
     }
     fn capabilities(&self) -> ShaperCapabilities {
-        self.0.capabilities()
+        of(FontId(0)).capabilities()
     }
     fn shows_every_text(&self) -> bool {
         true
@@ -33,7 +37,7 @@ impl Shaper for Every {
 }
 
 fn shown(text: &str, rules: &[(P, V)]) -> ExglDocument {
-    let (mut session, root) = label_session_with(Every(DeterministicShaper::default()));
+    let (mut session, root) = label_session_with(Every);
     let slot = label(&mut session, root, text, rules.iter().copied());
     lines(&session, slot)
 }
@@ -58,7 +62,7 @@ fn lines_with_room_between_them_keep_their_height() {
 #[test]
 fn a_text_has_room_only_between_the_lines_that_it_shows() {
     let height = |text: &str, rules: &[(P, V)]| {
-        let (mut session, root) = label_session_with(Every(DeterministicShaper::default()));
+        let (mut session, root) = label_session_with(Every);
         let slot = label(&mut session, root, text, rules.iter().copied());
         session.layout_output(slot).unwrap().rect.height
     };
@@ -76,7 +80,7 @@ fn a_text_has_room_only_between_the_lines_that_it_shows() {
 #[test]
 fn an_edited_text_with_room_has_the_lines_of_a_new_one() {
     let room = [(P::LINE_HEIGHT, V::Length(!(4 * 64)))];
-    let (mut session, root) = label_session_with(Every(DeterministicShaper::default()));
+    let (mut session, root) = label_session_with(Every);
     let slot = label(
         &mut session,
         root,
@@ -153,7 +157,7 @@ fn the_words_of_a_text_that_is_a_row_stand_as_its_item() {
 
 #[test]
 fn a_text_that_would_hyphenate_has_lines_of_glyphs() {
-    let shaper = Rc::new(RefCell::new(Every(DeterministicShaper::default())));
+    let shaper = Rc::new(RefCell::new(Every));
     let driver = attach_shaper_with_label_breaks(driver_all_tier2(), shaper, Some(2)).unwrap();
     let mut session = exact_core::CoreSession::new(1);
     session.set_layout_driver(Some(driver));
@@ -163,4 +167,156 @@ fn a_text_that_would_hyphenate_has_lines_of_glyphs() {
         .unwrap();
     let slot = label(&mut session, root, "Item", [(P::HYPHENS, V::Keyword(2))]);
     assert!(session.glyph_lines(slot).is_some());
+}
+
+#[test]
+fn a_text_that_shrinks_has_lines_of_glyphs_at_the_size_that_fits() {
+    let shaper = Rc::new(RefCell::new(Every));
+    let driver = crate::with_text_fit(driver_all_with_inline(shaper)).unwrap();
+    let mut session = exact_core::CoreSession::new(1);
+    session.set_layout_driver(Some(driver));
+    let space = Constraints::new(165 * 64, 600 * 64);
+    let root = session
+        .turn(|t| t.layout_node("", None, LayoutKind::Container, space, text_site([])))
+        .unwrap();
+    let nowrap = (P::WHITE_SPACE, V::Keyword(2));
+    let fit = (P::TEXT_FIT, V::Factor(50_f32.to_bits()));
+    let padding = (P::PAD_LEFT, V::Length(5 * 64));
+    let slot = label(
+        &mut session,
+        root,
+        "Wednesday morning",
+        [nowrap, fit, padding],
+    );
+    let one = |session: &exact_core::CoreSession| {
+        let document = lines(session, slot);
+        let [line] = &document.lines[..] else {
+            panic!("{document:?}")
+        };
+        let [run] = &line.runs[..] else {
+            panic!("{document:?}")
+        };
+        (
+            line.origin_x,
+            line.used,
+            f32::from_bits(run.size_bits),
+            line.height,
+        )
+    };
+    // 17 letters, each as wide as the font is large.
+    let (left, used, size, height) = one(&session);
+    assert_eq!(left, 5.);
+    assert!((159.0..=160.).contains(&used), "{used}");
+    assert!((9.4..9.42).contains(&size), "{size}");
+    let output = session.layout_output(slot).unwrap();
+    assert_eq!(output.rect.height as f32 / 64., height);
+    assert_eq!(output.font_size as f32 / 64., size);
+
+    session.turn(|t| t.set_text(slot, "Friday")).unwrap();
+    let (_, used, size, _) = one(&session);
+    assert_eq!((used, size), (6. * 16., 16.));
+
+    // At its smallest it stays one line, however long that is.
+    session
+        .turn(|t| t.set_text(slot, "A very long morning in September"))
+        .unwrap();
+    let (_, used, size, _) = one(&session);
+    assert_eq!((used, size), (32. * 8., 8.));
+
+    // Lines that wrap shrink until they fit their number.
+    let clamp = (P::LINE_CLAMP, V::Integer(2));
+    let slot = label(&mut session, root, "One two three four five", [clamp, fit]);
+    let document = lines(&session, slot);
+    assert_eq!(document.lines.len(), 2);
+    let shown: usize = document
+        .lines
+        .iter()
+        .map(|it| it.runs.iter().map(|run| run.glyphs.len()).sum::<usize>())
+        .sum();
+    assert_eq!(shown, "One two three four five".len() - 1);
+}
+
+#[test]
+fn a_trimmed_text_ends_at_the_edges_of_its_letters() {
+    let shaper = Rc::new(RefCell::new(Every));
+    let driver = crate::with_text_fit(driver_all_with_inline(shaper)).unwrap();
+    let mut session = exact_core::CoreSession::new(1);
+    session.set_layout_driver(Some(driver));
+    let space = Constraints::new(165 * 64, 600 * 64);
+    let root = session
+        .turn(|t| t.layout_node("", None, LayoutKind::Container, space, text_site([])))
+        .unwrap();
+    let line = (P::LINE_HEIGHT, V::Length(30 * 64));
+    // 12.8 above the baseline and 3.2 below it, in a line of 30: 7 on both sides of them.
+    let mut check = |text: &str, rules: &[(P, V)], first: f32, height: f32| {
+        let rules = [&[line], rules].concat();
+        let slot = label(&mut session, root, text, rules.clone());
+        let document = lines(&session, slot);
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 0.04, "{a} and not {b}: {rules:?}");
+        near(document.lines[0].origin_y, first);
+        for at in document.lines.windows(2) {
+            assert_eq!(at[1].origin_y - at[0].origin_y, 30.);
+        }
+        let rect = session.layout_output(slot).unwrap().rect;
+        near(rect.height as f32 / 64., height);
+    };
+    let trim = |which| (P::TEXT_BOX_TRIM, V::Keyword(which));
+    let [text, alphabetic] = [1, 4].map(|edge| (P::TEXT_BOX_EDGE, V::Keyword(edge)));
+    let two = "One two three";
+    check(two, &[], 0., 60.);
+    check(two, &[trim(1), text], -7., 53.);
+    check(two, &[trim(2), text], 0., 53.);
+    check(two, &[trim(3), text], -7., 46.);
+    check(two, &[trim(3), alphabetic], -7., 42.8);
+    let clamp = (P::LINE_CLAMP, V::Integer(1));
+    check(two, &[trim(3), text, clamp], -7., 16.);
+    let nowrap = (P::WHITE_SPACE, V::Keyword(2));
+    let fit = (P::TEXT_FIT, V::Factor(50_f32.to_bits()));
+    let half = (P::WIDTH, V::Length(24 * 64));
+    // Half as large, and the line is as high as it was.
+    check("One", &[trim(3), alphabetic, nowrap, fit, half], -11., 6.4);
+}
+
+#[test]
+fn a_trimmed_text_that_changes_has_the_lines_of_a_new_one() {
+    let long = "One two three four five six seven";
+    let rules = |width: i32| {
+        [
+            (P::LINE_HEIGHT, V::Length(30 * 64)),
+            (P::TEXT_BOX_TRIM, V::Keyword(3)),
+            (P::TEXT_BOX_EDGE, V::Keyword(4)),
+            (P::WIDTH, V::Length(width * 64)),
+        ]
+    };
+    let shown = |session: &exact_core::CoreSession, slot| {
+        let height = session.layout_output(slot).unwrap().rect.height;
+        (lines(session, slot), height)
+    };
+    let new = |text: &str, width| {
+        let (mut session, root) = label_session_with(Every);
+        let slot = label(&mut session, root, text, rules(width));
+        shown(&session, slot)
+    };
+    let (mut session, root) = label_session_with(Every);
+    let slot = label(&mut session, root, long, rules(160));
+    assert_eq!(shown(&session, slot).0.lines.len(), 4);
+    // In its last line, by one line more and less, in its first line, and to one line and back.
+    for text in [
+        "One two three four five six eight",
+        "One two three four five six eight nine",
+        "One two three four five six",
+        "Two two three four five six",
+        "One",
+        long,
+    ] {
+        session.turn(|t| t.set_text(slot, text)).unwrap();
+        assert_eq!(shown(&session, slot), new(text, 160), "{text}");
+    }
+    for width in [100, 160, 600, 161, 100, 160] {
+        let rule = StyleOperand::Value(V::Length(width * 64));
+        session
+            .turn(|t| t.set_style_value(slot, P::WIDTH, Some(rule)))
+            .unwrap();
+        assert_eq!(shown(&session, slot), new(long, width), "{width}");
+    }
 }

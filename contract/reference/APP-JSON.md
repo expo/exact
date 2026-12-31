@@ -175,11 +175,11 @@ In an app with this setting, `exact check ios` and `exact check macos` refuse an
 Leave the key out, or write `"platform"`, for an app that is refused because of this setting. Do the same for an app that needs something that the renderer leaves out:
 
 - **On every platform:** the background, border and corners of a `text` inside another `text`. Its words are drawn.
-- **On every platform:** a `text` with `text-fit` or a vertical `writing-mode`. On iOS and macOS it is shown in the platform's font.
+- **On iOS and macOS:** a `text` with a vertical `writing-mode`. It is shown in the platform's font.
 
 The app's log names each of these after `The uniform renderer leaves this out:`. The log does not name these, which are missing too:
 
-- **On every platform:** the hyphens that `hyphens="auto"` adds, and what `text-box` trims. A soft hyphen in the text works.
+- **On iOS and macOS:** the hyphens that `hyphens="auto"` adds. A soft hyphen in the text works.
 - **On iOS and macOS:** the course of a `transition` of a colour or an opacity that a state such as `:hover` sets. These change at once.
 - **On Android:** the course of a `transition` of `stroke-dashoffset` in an `svg`. The dashes change at once.
 - **On iOS:** what scrolls, in the shadow of a `drop-shadow()` on an element around it.

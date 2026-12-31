@@ -47,6 +47,7 @@ type PlanKey = (bool, bool, bool, Lang);
 struct Instance {
     variation: ShaperInstance,
     metrics: FontMetrics,
+    cap_height: f32,
     plans: HashMap<PlanKey, ShapePlan>,
 }
 
@@ -74,6 +75,7 @@ impl Instance {
                 ideographic_baseline: -descent,
                 hanging_baseline: ascent,
             },
+            cap_height: metrics.cap_height.unwrap_or(ascent),
             plans: HashMap::new(),
         }
     }
@@ -341,6 +343,15 @@ impl Shaper for BundledShaper {
         }
         let font = Face::requested(font, 400).at(font.size());
         self.instance(font).metrics
+    }
+
+    fn cap_height(&mut self, font: FontId) -> f32 {
+        if let (Some(platform), Some(index)) = (&self.platform, Face::of(font.0).platform()) {
+            let font = FontId(index).at_size(font.size());
+            return platform.borrow_mut().cap_height(font);
+        }
+        let font = Face::requested(font, 400).at(font.size());
+        self.instance(font).cap_height
     }
 
     fn primary(&mut self, style: &FontStyle) -> FontId {

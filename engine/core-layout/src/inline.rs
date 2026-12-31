@@ -3,7 +3,14 @@
 //! so Tier-1 plans link zero inline shaping or wire-encoding overhead (`P9`).
 use super::*;
 use core::ops::Range;
-use exact_core::style_ir::named::line_and_room;
+use exact_core::{
+    layout_seam::FontSize,
+    style_ir::{named::line_and_room, TypographyRows},
+};
+
+#[cfg(exact_text_fit)]
+#[path = "inline_fit.rs"]
+mod fit;
 
 /// Session-local slot populated once by [`attach_shaper`] before the first layout turn.
 pub(crate) type LateShaperSlot = Rc<RefCell<Option<Rc<RefCell<dyn Shaper>>>>>;
@@ -59,6 +66,9 @@ pub(crate) struct InlineState {
     /// The value of `hyphens` that the host's paragraph is for, where it has some texts of its own.
     native_hyphens: Option<u16>,
     shows_every_text: bool,
+    /// What a text that shrinks is measured by, where the lines of the engine show it.
+    #[cfg(exact_text_fit)]
+    pub(crate) fits_by: Option<Rc<RefCell<exact_core::layout_seam::TextSource>>>,
     pub(crate) shaper: Rc<RefCell<dyn Shaper>>,
     // Only drivers with a shaper link the glyph encoder and width search (P9).
     pub(crate) glyph_lines: fn(&CoreLayoutDriver, SlotId, u8) -> Option<String>,
@@ -73,6 +83,8 @@ impl InlineState {
     fn new(shaper: Rc<RefCell<dyn Shaper>>) -> Self {
         let shows_every_text = shaper.borrow().shows_every_text();
         Self {
+            #[cfg(exact_text_fit)]
+            fits_by: shows_every_text.then(|| fit::measurer(&shaper)),
             shaper,
             shows_every_text,
             native_hyphens: None,
@@ -238,6 +250,14 @@ fn overflow_wrap(code: u8) -> OverflowWrap {
     }
 }
 
+fn language(shaper: &mut dyn Shaper, language: exact_core::style_ir::Language) -> Lang {
+    if !exact_core::style_ir::TEXT_LANGUAGE {
+        return Lang::default();
+    }
+    let language = exact_schema::Language::from_bytes(language.bytes());
+    shaper.language(language.tag())
+}
+
 /// Where the words of a text stand across it when it is a flex container: they are its one item.
 fn item_align(style: &ComputedStyle) -> TextAlign {
     use exact_core::style_ir::{Align, Display, FlexDirection};
@@ -256,15 +276,8 @@ fn item_align(style: &ComputedStyle) -> TextAlign {
     }
 }
 
-/// Convert a core `ComputedStyle` into a Tier-2 `exact_layout::TextStyle`.
-pub(crate) fn text_style(kind: LayoutKind, style: &ComputedStyle, lang: Lang) -> TextStyle {
-    let size = font_size(kind, style).points();
-    let weight = match (style.text.weight, style.text.start.weight) {
-        (0, 0) => 400,
-        (0, start) => start,
-        (own, _) => own,
-    };
-    let text_align = match style.text.alignment {
+fn text_align(style: &ComputedStyle) -> TextAlign {
+    match style.text.alignment {
         0 => item_align(style),
         1 => TextAlign::Left,
         2 => TextAlign::Center,
@@ -272,10 +285,45 @@ pub(crate) fn text_style(kind: LayoutKind, style: &ComputedStyle, lang: Lang) ->
         4 => TextAlign::Justify,
         6 => TextAlign::End,
         _ => TextAlign::Start,
+    }
+}
+
+/// Convert a core `ComputedStyle` into a Tier-2 `exact_layout::TextStyle`.
+pub(crate) fn text_style(kind: LayoutKind, style: &ComputedStyle, lang: Lang) -> TextStyle {
+    TextStyle {
+        text_align: text_align(style),
+        ..font_style(font_size(kind, style), &style.typography(), lang)
+    }
+}
+
+/// The style of a text whose box ends where `text-box` says.
+fn trimmed(shaper: &mut dyn Shaper, style: TextStyle, typo: &TypographyRows) -> TextStyle {
+    let (trim, edge) = (typo.text_box_trim(), typo.text_box_edge());
+    if trim == 0 {
+        return style;
+    }
+    let font = shaper.primary(&style.font);
+    let metrics = shaper.metrics(font);
+    let over = match edge {
+        2 | 5 => shaper.cap_height(font),
+        3 | 6 => metrics.x_height,
+        _ => metrics.ascent,
     };
-    let typo = style.typography();
-    let white_space = white_space(typo.whitespace);
-    let (line_height, room) = lines(style.text.start.line_height(size));
+    let under = if edge < 4 { metrics.descent } else { 0. };
+    let at = |edge, distance| px_unit(distance).filter(|_| trim & edge != 0);
+    let properties = TextProperties {
+        trim: [at(1, over), at(2, under)],
+        ..style.properties.as_deref().cloned().unwrap_or_default()
+    };
+    TextStyle {
+        properties: Some(properties.into()),
+        ..style
+    }
+}
+
+fn font_style(font: FontSize, typo: &TypographyRows, lang: Lang) -> TextStyle {
+    let size = font.points();
+    let (line_height, room) = lines(font.leading());
     let text_wrap = if typo.text_wrap_style == 1 {
         TextWrap::Balance
     } else {
@@ -291,15 +339,14 @@ pub(crate) fn text_style(kind: LayoutKind, style: &ComputedStyle, lang: Lang) ->
     });
     TextStyle {
         font: FontStyle {
-            font: face_font_id(style.text.face, size),
+            font: face_font_id(font.face, size),
             size,
-            weight,
-            features: features(letter_spacing, style.text.face.numeric),
+            weight: font.weight,
+            features: features(letter_spacing, font.face.numeric),
         },
-        white_space,
+        white_space: white_space(typo.whitespace),
         text_wrap,
         overflow_wrap: overflow_wrap(typo.overflow_wrap),
-        text_align,
         letter_spacing,
         line_height,
         lang,
@@ -589,12 +636,23 @@ pub(super) fn clamped(lines: &[LineRecord], limit: usize, end: impl FnOnce() -> 
 
 impl CoreLayoutDriver {
     fn language(&self, language: exact_core::style_ir::Language) -> Lang {
+        let shaper = self
+            .inline
+            .as_ref()
+            .map(|inline| inline.shaper.borrow_mut());
+        shaper.map_or(Lang::default(), |mut shaper| {
+            crate::inline::language(&mut *shaper, language)
+        })
+    }
+
+    fn paragraph_style(&self, kind: LayoutKind, style: &ComputedStyle) -> TextStyle {
+        let typo = style.typography();
+        let own = text_style(kind, style, self.language(typo.language));
         match &self.inline {
-            Some(inline) if exact_core::style_ir::TEXT_LANGUAGE => {
-                let language = exact_schema::Language::from_bytes(language.bytes());
-                inline.shaper.borrow_mut().language(language.tag())
+            Some(inline) if inline.shows_every_text => {
+                trimmed(&mut *inline.shaper.borrow_mut(), own, &typo)
             }
-            _ => Lang::default(),
+            _ => own,
         }
     }
 
@@ -681,9 +739,8 @@ impl CoreLayoutDriver {
             return;
         }
         if kind == LayoutKind::Text {
-            let lang = self.language(style.typography().language);
-            self.job
-                .txn_set_text_style(key, text_style(kind, style, lang));
+            let own = self.paragraph_style(kind, style);
+            self.job.txn_set_text_style(key, own);
             self.job
                 .txn_set_paragraph_limit(key, core::num::NonZeroU32::new(style.typography().clamp));
             Self::set_transformed_text(&mut self.job, key, text, style.text_transform());
@@ -726,7 +783,7 @@ impl CoreLayoutDriver {
         if !self.is_tier2_text(kind, style) {
             return;
         }
-        let base_ts = text_style(kind, style, self.language(style.typography().language));
+        let base_ts = self.paragraph_style(kind, style);
         self.job
             .txn_set_paragraph_limit(key, core::num::NonZeroU32::new(style.typography().clamp));
         if let Some((runs, children)) = self
@@ -757,7 +814,7 @@ impl CoreLayoutDriver {
         if !self.is_tier2_text(kind, style) {
             return;
         }
-        let base_ts = text_style(kind, style, self.language(style.typography().language));
+        let base_ts = self.paragraph_style(kind, style);
         self.job.txn_set_text_style(key, base_ts.clone());
         self.job
             .txn_set_paragraph_limit(key, core::num::NonZeroU32::new(style.typography().clamp));
@@ -927,17 +984,29 @@ impl CoreLayoutDriver {
 
     fn encode_slot_glyph_lines(&self, id: SlotId, extra_decorations: u8) -> Option<String> {
         let inline = self.inline.as_ref()?;
-        let lines_id = *inline.lines.get(&id)?;
         let meta = self.nodes.find(&slot_key(id))?;
-        if !self.is_tier2_text(meta.kind, &meta.style) {
+        let runs = self.text_runs.get(&id).filter(|r| !r.is_empty());
+        let size = font_size(meta.kind, &meta.style).points();
+        #[cfg(exact_text_fit)]
+        let fitted = match inline.shows_every_text {
+            true => self.fitted(&inline.shaper, id, meta),
+            false => None,
+        };
+        #[cfg(exact_text_fit)]
+        let (runs, size, fitted) = match &fitted {
+            Some(it) => (it.runs.as_deref(), it.size, Some(&it.lines[..])),
+            None => (runs.map(|runs| &**runs), size, None),
+        };
+        #[cfg(not(exact_text_fit))]
+        let fitted: Option<&[LineRecord]> = None;
+        let lines_id = inline.lines.get(&id).copied();
+        if fitted.is_none() && (lines_id.is_none() || !self.is_tier2_text(meta.kind, &meta.style)) {
             return None;
         }
-        let runs = self.text_runs.get(&id).filter(|r| !r.is_empty());
         if meta.kind != LayoutKind::Text && !(meta.kind == LayoutKind::AbsentText && runs.is_some())
         {
             return None;
         }
-        let size = font_size(meta.kind, &meta.style).points();
         let default_decorations = meta.style.text_decoration_line() | extra_decorations;
         let rtl = meta.style.direction == exact_core::style_ir::Direction::Rtl;
         let mut run_styles: Vec<RunPresentation> = Vec::new();
@@ -978,7 +1047,7 @@ impl CoreLayoutDriver {
         let width = (meta.size.width.raw() - insets).max(0) as f32 / 64.;
         let env_rev = inline.env_revision;
         let shaper_rc = &inline.shaper;
-        Some(self.job.with_lines(lines_id, |records| {
+        let encode = |records: &[LineRecord]| {
             let clamped_truncated = clamped(records, clamp_limit, || source_text.len());
             let single_line_overflow = single_line_ellipsis
                 && width > 0.
@@ -1021,7 +1090,11 @@ impl CoreLayoutDriver {
                 &run_styles,
                 ellipsis.as_ref(),
             )
-        }))
+        };
+        Some(match fitted {
+            Some(records) => encode(records),
+            None => self.job.with_lines(lines_id?, encode),
+        })
     }
 }
 
