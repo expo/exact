@@ -458,6 +458,11 @@ fn rules(
     [under, over]
 }
 
+/// As `at.floor() as i32`, without the function that `f32::floor` calls on x86-64.
+fn floor(at: f32) -> i32 {
+    (at as i32).saturating_sub(i32::from(at as i32 as f32 > at))
+}
+
 /// The glyphs of a text whose box has its top left corner at `corner`, in points. A glyph
 /// stands on a quarter of a device pixel across and a whole one down, so that a line's letters
 /// keep their spacing and share a sharp baseline. `inks` gets the items that have `colour`, as their
@@ -503,8 +508,8 @@ fn glyphs(
                     None => continue,
                 }
             }
-            let quarters = ((corner[0] + glyph.x) * scale * 4. + 0.5).floor() as i32;
-            let baseline = ((corner[1] + glyph.y) * scale + 0.5).floor() as i32;
+            let quarters = floor((corner[0] + glyph.x) * scale * 4. + 0.5);
+            let baseline = floor((corner[1] + glyph.y) * scale + 0.5);
             let key = GlyphKey {
                 face,
                 glyph: glyph.gid,
