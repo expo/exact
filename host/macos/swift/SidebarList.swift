@@ -153,10 +153,17 @@ extension UserDefaults {
       || !revision.route_sources.isEmpty || !revision.removals.isEmpty
     trackingChanged = false
     for list in lists.union(columns.keys) {
-      guard changed || touches(scene, list, touched) else { continue }
+      guard changed || touches(scene, list, touched) else {
+        if let column = columns[list], let detail = column.visibleDetail,
+          touches(scene, detail, touched)
+        {
+          column.linkDetail(host, scene)
+        }
+        continue
+      }
       if scene.node(list) == nil { lists.remove(list) }
       let shown = lists.contains(list) ? pane(host, scene, list) : nil
-      guard let (entry, detail) = shown, let page = host.views[entry.node],
+      guard let (entry, detail, visible) = shown, let page = host.views[entry.node],
         let scroll = host.views[list] as? SceneScrollView
       else {
         if let column = columns.removeValue(forKey: list) {
@@ -170,8 +177,10 @@ extension UserDefaults {
       let column = columns[list] ?? MacSidebarColumn()
       columns[list] = column
       if entering && !host.isWindowKey { refreshSidebarInk(host, scene, list) }
+      column.visibleDetail = visible
       column.display(
         host, scene, page, scroll, detail, full: fillsWindow(host, scene, entry), resized: resized)
+      column.linkDetail(host, scene)
     }
     guard let edges else { return }
     let full = columns.values.contains { $0.inWindow }
@@ -191,7 +200,7 @@ extension UserDefaults {
 
   /// The page that holds the list and the first page beside it.
   private func pane(_ host: SessionView, _ scene: Snapshot, _ list: UInt32) -> (
-    ExactSceneEntry, ExactSceneEntry
+    ExactSceneEntry, ExactSceneEntry, UInt32?
   )? {
     let entries = scene.entries
     let above = Set(sequence(first: list) { UInt32(exactly: scene.parent($0)) })
@@ -203,12 +212,13 @@ extension UserDefaults {
       let chrome: ExactSceneChrome = scene.row(entry.node, .chrome), chrome.scroll == list
     else { return nil }
     // Retained visits in another tab can have the same outlet, column and order.
-    let detail = entries.lazy.filter {
+    let pages = entries.lazy.filter {
       $0.modal_group == 0 && $0.outlet == entry.outlet && $0.column == entry.column + 1
         && entryPresentedStack($0) == entryPresentedStack(entry)
-    }.min { $0.stackOrder < $1.stackOrder }
-    guard let detail else { return nil }
-    return (entry, detail)
+    }
+    guard let detail = pages.min(by: { $0.stackOrder < $1.stackOrder }) else { return nil }
+    // The first visit selects the row, but a push replaces the accessible page.
+    return (entry, detail, pages.first { host.routeRoots.visible.contains($0.node) }?.node)
   }
 }
 
@@ -230,7 +240,42 @@ extension UserDefaults {
     if !focused { prefix = "" }
   }
 
+  fileprivate var visibleDetail: UInt32?
+  private weak var linkedRow: NSView?
+  private weak var linkedControl: NSView?
+
+  fileprivate func linkDetail(_ host: SessionView, _ scene: Snapshot) {
+    guard let row = plate.row, let window = row.window, row.isAccessibilityElement(),
+      !row.isHiddenOrHasHiddenAncestor, !scene.isAccessibilityHidden(row.nodeId),
+      let detail = visibleDetail
+    else { return unlink() }
+    var stack = [detail]
+    while let id = stack.popLast() {
+      guard !scene.isAccessibilityHidden(id) else { continue }
+      if let control = host.keyView(id, in: scene, owner: window), control.isAccessibilityElement()
+      {
+        guard linkedRow !== row || linkedControl !== control else { return }
+        unlink()
+        linkedRow = row
+        linkedControl = control
+        row.setAccessibilityLinkedUIElements([control])
+        control.setAccessibilityLinkedUIElements([row])
+        return
+      }
+      stack.append(contentsOf: scene.children(id).reversed())
+    }
+    unlink()
+  }
+
+  private func unlink() {
+    linkedRow?.setAccessibilityLinkedUIElements(nil)
+    linkedControl?.setAccessibilityLinkedUIElements(nil)
+    linkedRow = nil
+    linkedControl = nil
+  }
+
   fileprivate func clear() {
+    unlink()
     backing?.removeFromSuperview()
     mark(nil, nil)
   }

@@ -37,6 +37,16 @@ extension ExactMacAppDelegate {
       return page == "\(deck)" && plates.count == 1 && plates[0].superview === row(deck).superview
         && plates[0].frame == row(deck).frame && row(deck).isAccessibilitySelected()
     }
+    func linked(_ view: NSView, to other: NSView?) -> Bool {
+      let links = view.accessibilityLinkedUIElements() ?? []
+      guard let other else { return links.isEmpty }
+      return links.count == 1 && links.first as? NSView === other
+    }
+    func checkLinks(_ deck: Int) {
+      let cards = view("cards")!
+      check(linked(row(deck), to: cards), "row misses Cards")
+      check(linked(cards, to: row(deck)), "Cards misses row")
+    }
     func click(_ row: SceneControlView) {
       let point = row.convert(NSPoint(x: row.bounds.midX, y: row.bounds.midY), to: nil)
       for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
@@ -170,6 +180,7 @@ extension ExactMacAppDelegate {
     // Clicks and window activation both affect the selected row.
     click(row(2))
     until("click") { selects(2) }
+    checkLinks(2)
     let plate = effects(host, .selection)[0]
     check(window.firstResponder === list.flippedDoc, "a click focuses the list")
     func emphasized(_ active: Bool) -> Bool {
@@ -199,18 +210,22 @@ extension ExactMacAppDelegate {
     press("twice")
     until("duplicate link") { !row(2).isAccessibilitySelected() }
     check(effects(host, .selection).isEmpty, "a selection with two matches")
+    check(linked(row(2), to: nil) && linked(view("cards")!, to: nil), "ambiguous link")
     check(row(2).appearance?.name == .aqua, "deselection restores the authored scheme")
     press("twice")
     until("unique link") { selects(2) }
     press("card")
     until("pushed card") { view("return") != nil }
     check(row(2).isAccessibilitySelected(), "a push changed the selected deck")
+    check(linked(row(2), to: view("return")), "push left the covered page linked")
+    check(linked(view("return")!, to: row(2)), "Back misses row")
     press("return")
     until("back to the deck") { view("return") == nil && selects(2) }
 
     press("cards")
     until("cards URL") { view("cards-page") != nil }
     check(selects(2), "cards lost the selected deck")
+    check(linked(row(2), to: nil), "text-only page has a link")
     checkEditor()
     up()
     until("original destination") { selects(2) && view("card") != nil }
@@ -247,6 +262,8 @@ extension ExactMacAppDelegate {
     down()
     until("Down twice") { selects(4) }
     check(!row(2).isAccessibilitySelected(), "the old row stays selected")
+    check(linked(row(2), to: nil), "old row still linked")
+    checkLinks(4)
     up()
     until("Up") { selects(3) }
     check(window.firstResponder === list.flippedDoc, "the page took the keys")
@@ -424,12 +441,16 @@ extension ExactMacAppDelegate {
     press("switch")
     until("original scroller") { selects(23) }
 
+    checkLinks(23)
+    let expandedCards = view("cards")!
     // A folded split loses its selection until the columns reappear.
     window.setContentSize(NSSize(width: 500, height: 480))
     until("one column") { effects(host, .sidebar).isEmpty && effects(host, .selection).isEmpty }
     check(!row(23).isAccessibilitySelected(), "a selection in one column")
+    check(linked(row(23), to: nil) && linked(expandedCards, to: nil), "folded link")
     window.setContentSize(NSSize(width: 900, height: 480))
     until("two columns again") { selects(23) }
+    checkLinks(23)
 
     // Both tabs retain a page in the second column. Only the active one can select a row.
     press("collections")
