@@ -12,13 +12,15 @@ struct Request {
     cap: DoorCapability,
     shape: exact_js_value::Shape,
     sequence: u64,
+    stream: bool,
+    start: Option<(String, Vec<u8>)>,
 }
 
 #[derive(Default)]
 pub(crate) struct Providers {
     next: u64,
     live: BTreeMap<u64, Request>,
-    ready: Vec<Notice>,
+    ready: Vec<u64>,
 }
 
 impl Providers {
@@ -32,14 +34,10 @@ impl Providers {
                 return false;
             }
             if !door.module_admitted(&request.cap) {
-                self.ready.push(Notice::Cancel(*id));
+                self.ready.push(*id);
                 return false;
             }
             true
-        });
-        self.ready.retain(|n| match n {
-            Notice::Cancel(_) => true,
-            Notice::Start { id, .. } => self.live.contains_key(id),
         });
         calls.retain(|call| {
             let admitted = door.module_admitted(&call.capability);
@@ -70,17 +68,14 @@ impl Providers {
                     cap: call.capability.clone(),
                     shape,
                     sequence: 0,
+                    stream: row.live,
+                    start: Some((
+                        format!("{}.{}", plan.str(row.package), plan.str(row.declared)),
+                        args,
+                    )),
                 },
             );
-            self.ready.push(Notice::Start {
-                id: self.next,
-                stamp: AccountEngine::info(call.capability.engine()),
-                stream: row.live,
-                gesture: false,
-                origin: None,
-                target: format!("{}.{}", plan.str(row.package), plan.str(row.declared)),
-                args,
-            });
+            self.ready.push(self.next);
             false
         });
     }
@@ -108,7 +103,28 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Modules
     }
 
     fn take(&mut self) -> Vec<Notice> {
-        std::mem::take(&mut self.providers.ready)
+        if self.door.as_ref().is_some_and(|door| door.contended()) {
+            return Vec::new();
+        }
+        self.providers
+            .ready
+            .drain(..)
+            .map(|id| {
+                let Some(request) = self.providers.live.get(&id) else {
+                    return Notice::Cancel(id);
+                };
+                let (target, args) = request.start.as_ref().expect("not yet dispatched");
+                Notice::Start {
+                    id,
+                    stamp: AccountEngine::info(request.cap.engine()),
+                    stream: request.stream,
+                    gesture: false,
+                    origin: None,
+                    target: target.clone(),
+                    args: args.clone(),
+                }
+            })
+            .collect()
     }
 
     fn issuer(&mut self, id: u64) -> Option<&str> {
@@ -125,8 +141,17 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Modules
         };
         let verdict = match op {
             Operation::Live => {
-                if door.accepts_module(&request.cap) {
+                // A running reader sends each sample through deliver_step, which
+                // queues it under contention and checks the login before delivery.
+                if request.stream && request.start.is_none() {
+                    return door.module_admitted(&request.cap);
+                }
+                if !door.contended() && door.accepts_module(&request.cap) {
+                    request.start = None;
                     return true;
+                }
+                if door.contended() && request.start.is_some() {
+                    self.providers.ready.push(id);
                 }
                 self.wake();
                 return false;

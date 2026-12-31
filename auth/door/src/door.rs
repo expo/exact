@@ -837,7 +837,11 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
 
     #[cfg(feature = "account-modules")]
     pub fn accepts_module(&mut self, cap: &DoorCapability) -> bool {
-        self.module_admitted(cap) && self.call_registration().is_some()
+        self.follow();
+        !self.contended
+            && self.phase() == Phase::Inside
+            && !self.leaving()
+            && self.module_admitted(cap)
     }
 
     #[cfg(feature = "account-modules")]

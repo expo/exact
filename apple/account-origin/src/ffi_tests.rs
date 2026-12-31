@@ -352,9 +352,15 @@ fn call_events_follow_the_committed_login() {
         .perform(*id, Operation::Sample(&sample("token"))));
     host.settle();
     assert_eq!(host.carrier.bearers().len(), 1);
+    // An overlapping writer can hold the credential lease between samples.
+    let backend = world.backend();
+    let lease = exact_secrets::LeasedBackend::lease(&backend).unwrap();
+    assert!(host.origin.perform(*id, Operation::Live));
     assert!(host
         .origin
         .perform(*id, Operation::Sample(&sample("incoming"))));
+    assert!(host.origin.take().is_empty());
+    drop(lease);
     host.settle();
     let sent = host.origin.take();
     let [Notice::Start {
@@ -370,6 +376,13 @@ fn call_events_follow_the_committed_login() {
     assert!(
         matches!(host.engine().slot("history"), Some(exact_plan::Value::List(rows)) if rows.len()==1)
     );
+    let lease = exact_secrets::LeasedBackend::lease(&backend).unwrap();
+    assert!(!host.origin.perform(*signal, Operation::Live));
+    assert!(host.origin.take().is_empty());
+    drop(lease);
+    host.settle();
+    assert!(matches!(host.origin.take().as_slice(), [Notice::Start { id, .. }] if id == signal));
+    assert!(host.origin.perform(*signal, Operation::Live));
     world.sign_out_elsewhere();
     assert!(!host
         .origin
