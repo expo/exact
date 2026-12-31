@@ -6,13 +6,14 @@ use serde_json::json;
 use std::fs;
 use std::path::Path;
 
+fn simctl(args: &[&str]) -> String {
+    let mut full = vec!["simctl"];
+    full.extend_from_slice(args);
+    run("xcrun", &strings(&full)).unwrap()
+}
+
 fn make_watch_sim(name: &str) -> String {
-    let json_cmd = |sub| {
-        serde_json::from_str::<Value>(
-            &run("xcrun", &strings(&["simctl", "list", sub, "-j"])).unwrap(),
-        )
-        .unwrap()
-    };
+    let json_cmd = |sub| serde_json::from_str::<Value>(&simctl(&["list", sub, "-j"])).unwrap();
     let runtime = json_cmd("runtimes")["runtimes"]
         .as_array()
         .unwrap()
@@ -31,15 +32,11 @@ fn make_watch_sim(name: &str) -> String {
         .find(|id| id.contains("Apple-Watch"))
         .expect("installed Apple Watch device type")
         .to_owned();
-    let udid = run(
-        "xcrun",
-        &strings(&["simctl", "create", name, &devicetype, &runtime]),
-    )
-    .unwrap()
-    .trim()
-    .to_owned();
-    run("xcrun", &strings(&["simctl", "boot", &udid])).unwrap();
-    run("xcrun", &strings(&["simctl", "bootstatus", &udid])).unwrap();
+    let udid = simctl(&["create", name, &devicetype, &runtime])
+        .trim()
+        .to_owned();
+    let _ = simctl(&["boot", &udid]);
+    let _ = simctl(&["bootstatus", &udid]);
     udid
 }
 
@@ -327,11 +324,7 @@ fn build_and_run_watch_probe(
     run_swift(&args, out).unwrap();
     sections.remove().unwrap();
     publication::sign_simulator(&probe_bundle).unwrap();
-    run(
-        "xcrun",
-        &strings(&["simctl", "spawn", udid, probe_exe.to_str().unwrap()]),
-    )
-    .unwrap()
+    simctl(&["spawn", udid, probe_exe.to_str().unwrap()])
 }
 
 #[cfg(target_os = "macos")]
@@ -344,7 +337,13 @@ fn watch_simulator_runs_all_five_services_rust_c_release_and_benchmarks() {
     let triple = format!("arm64-apple-watchos{MINIMUM_OS}{}", plat.suffix);
 
     let plain_dir = tempfile::tempdir().unwrap();
-    write_minimal_watch_app(plain_dir.path(), "org.example.watchp9", "WatchP9", "hello", "use exact_app::Error;\nexact_app::export!(App: hello);\n#[derive(Default)] struct App;\nimpl App { async fn hello(&self) -> Result<String, Error> { Ok(\"ok\".into()) } }\n");
+    write_minimal_watch_app(
+        plain_dir.path(),
+        "org.example.watchp9",
+        "WatchP9",
+        "hello",
+        "use exact_app::Error;\nexact_app::export!(App: hello);\n#[derive(Default)] struct App;\nimpl App { async fn hello(&self) -> Result<String, Error> { Ok(\"ok\".into()) } }\n",
+    );
     let (plain_bundle, plain_prod) = build_watch_bundle_mode(
         plain_dir.path(),
         "org.example.watchp9",
@@ -352,62 +351,57 @@ fn watch_simulator_runs_all_five_services_rust_c_release_and_benchmarks() {
         true,
         &plain_dir.path().join("out"),
     );
-    assert!(!plain_prod.services.any());
     let plain_exe = plain_bundle.join("WatchP9");
     let plain_bytes = fs::metadata(&plain_exe).unwrap().len();
     assert!(
-        !run("xcrun", &["nm".into(), plain_exe.display().to_string()])
-            .unwrap()
-            .contains("exact_library_services_install")
+        !plain_prod.services.any()
+            && !run("xcrun", &["nm".into(), plain_exe.display().to_string()])
+                .unwrap()
+                .contains("exact_library_services_install")
     );
     println!("[WATCH_P9] plain_release_exe_bytes={plain_bytes} services_linked=false");
 
-    let write_svc_app = |dir: &Path,
-                         id: &str,
-                         name: &str,
-                         contract: &str,
-                         code_name: &str,
-                         code: &str| {
-        fs::create_dir_all(dir.join("assets")).unwrap();
-        fs::write(dir.join("assets/watch-probe.txt"), "watch-asset-ok").unwrap();
-        fs::write(dir.join("app.json"), json!({
-            "app": {"id": id, "name": name},
-            "grants": ["secret.keep token", "secret.keep hw_key", "secret.keep hw_peer", "background.sync"],
-            "background_tasks": [{ "id": "sync", "kind": "refresh", "handler": "bgTick" }],
-            "watch": {"component": "WatchSvc", "source": "watch.contract"}
-        }).to_string()).unwrap();
-        fs::write(dir.join("watch.contract"), contract).unwrap();
-        fs::write(dir.join("app.contract"), contract).unwrap();
-        fs::write(dir.join(code_name), code).unwrap();
+    let build_svc = |id: &str, name: &str, contract: &str, file: &str, code: &str, rel: bool| {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("assets")).unwrap();
+        fs::write(dir.path().join("assets/watch-probe.txt"), "watch-asset-ok").unwrap();
+        fs::write(
+            dir.path().join("app.json"),
+            json!({
+                "app": {"id": id, "name": name},
+                "grants": ["secret.keep token", "secret.keep hw_key", "secret.keep hw_peer", "background.sync"],
+                "background_tasks": [{ "id": "sync", "kind": "refresh", "handler": "bgTick" }],
+                "watch": {"component": "WatchSvc", "source": "watch.contract"}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(dir.path().join("watch.contract"), contract).unwrap();
+        fs::write(dir.path().join("app.contract"), contract).unwrap();
+        fs::write(dir.path().join(file), code).unwrap();
+        let out = dir.path().join("out");
+        let (bundle, prod) = build_watch_bundle_mode(dir.path(), id, name, rel, &out);
+        assert!(
+            prod.services.timers
+                && prod.services.life
+                && prod.services.secrets
+                && prod.services.files
+                && prod.services.background
+        );
+        (dir, out, bundle, prod)
     };
     let rs_contract = format!("{WATCH_CONTRACT_BASE}  mutation benchOut as shape string\n  derive benchText = match benchOut {{ case some(v) => v, case none => \"\" }}\n  action runBenchAction:\n    send benchOut = runBench()\n  view:\n    column gap=4:\n      text t\n      text l\n      text s\n      text f\n      text b\n      text bg\n      text benchText\n      button \"Bench\" press=runBenchAction\n");
     let c_contract = format!("{WATCH_CONTRACT_BASE}  view:\n    column gap=4:\n      text t\n      text l\n      text s\n      text f\n      text b\n      text bg\n");
 
-    let rs_dir = tempfile::tempdir().unwrap();
-    write_svc_app(
-        rs_dir.path(),
+    let (_rs_dir, rs_out, rs_bundle, rs_prod) = build_svc(
         "org.example.watchsvcrs",
         "WatchSvcRs",
         &rs_contract,
         "app.rs",
         WATCH_SERVICES_RS,
-    );
-    let rs_out = rs_dir.path().join("out");
-    let (rs_bundle, rs_prod) = build_watch_bundle_mode(
-        rs_dir.path(),
-        "org.example.watchsvcrs",
-        "WatchSvcRs",
         true,
-        &rs_out,
     );
-    assert!(
-        rs_prod.services.timers
-            && rs_prod.services.life
-            && rs_prod.services.secrets
-            && rs_prod.services.files
-            && rs_prod.services.background
-            && rs_bundle.join("assets/watch-probe.txt").is_file()
-    );
+    assert!(rs_bundle.join("assets/watch-probe.txt").is_file());
     run(
         "/usr/bin/codesign",
         &strings(&[
@@ -422,25 +416,9 @@ fn watch_simulator_runs_all_five_services_rust_c_release_and_benchmarks() {
         "[WATCH_RELEASE] rust_watch_release_exe_bytes={}",
         fs::metadata(rs_bundle.join("WatchSvcRs")).unwrap().len()
     );
-    run(
-        "xcrun",
-        &strings(&["simctl", "install", &udid, rs_bundle.to_str().unwrap()]),
-    )
-    .unwrap();
-    println!(
-        "[WATCH_RELEASE] launched bundle: {}",
-        run(
-            "xcrun",
-            &strings(&[
-                "simctl",
-                "launch",
-                &udid,
-                "org.example.watchsvcrs.watchkitapp"
-            ])
-        )
-        .unwrap()
-        .trim()
-    );
+    let _ = simctl(&["install", &udid, rs_bundle.to_str().unwrap()]);
+    let launched = simctl(&["launch", &udid, "org.example.watchsvcrs.watchkitapp"]);
+    println!("[WATCH_RELEASE] launched bundle: {}", launched.trim());
     let _ = run(
         "xcrun",
         &strings(&[
@@ -535,29 +513,13 @@ final class ProbeDelegate: ExactWatchServicesDelegate, @unchecked Sendable { var
             && rs_out_txt.contains("WATCH_BENCH ")
     );
 
-    let c_dir = tempfile::tempdir().unwrap();
-    write_svc_app(
-        c_dir.path(),
+    let (_c_dir, c_out, c_bundle, c_prod) = build_svc(
         "org.example.watchsvcc",
         "WatchSvcC",
         &c_contract,
         "app.c",
         WATCH_SERVICES_C,
-    );
-    let c_out = c_dir.path().join("out");
-    let (c_bundle, c_prod) = build_watch_bundle_mode(
-        c_dir.path(),
-        "org.example.watchsvcc",
-        "WatchSvcC",
         false,
-        &c_out,
-    );
-    assert!(
-        c_prod.services.timers
-            && c_prod.services.life
-            && c_prod.services.secrets
-            && c_prod.services.files
-            && c_prod.services.background
     );
     let c_init = format!("let driver = WatchDriver(plan: URL(fileURLWithPath: {:?}), measure: measureText, size: WatchSize(width: 198, height: 242, font: 17))", c_bundle.join("watch.plan").display().to_string());
     let c_check = r#"if texts.contains("C_TIMERS_OK") && texts.contains("C_LIFE_OK") && texts.contains("C_SECRETS_OK") && texts.contains("C_FILES_OK") && texts.contains("C_BG:system-relaunch") { guard exactWatchRunBackground(source: "bgTick", cancel: ExactBgCancel()) else { exit(2) }; print("WATCH_C_OK:" + texts.joined(separator: "|")); return }"#;

@@ -26,11 +26,15 @@ use std::{
     ptr,
     sync::{
         atomic::{AtomicU64, Ordering},
-        mpsc, Arc, Mutex, Weak,
+        mpsc, Arc, Mutex, MutexGuard, Weak,
     },
     thread::{self, JoinHandle},
     time::Instant,
 };
+
+pub(super) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 const DEFAULT_IDLE_MS: u64 = 60_000;
 pub(super) const INITIAL_READ_BUF: usize = 16 * 1024;
@@ -114,7 +118,7 @@ pub(super) struct Shared {
 
 impl Shared {
     fn enqueue_cmd(&self, cmd: SoupCmd) {
-        let mut q = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+        let mut q = lock(&self.queue);
         if !q.loop_alive {
             drop(q);
             drop_unconsumed_cmd(self.api, cmd);
@@ -162,19 +166,19 @@ impl Shared {
     }
 
     fn current_gen(&self, id: u64) -> Option<u64> {
-        let active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        let active = lock(&self.active);
         (!active.closed)
             .then(|| active.handles.get(&id).map(|(g, _)| *g))
             .flatten()
     }
 
     pub(super) fn is_live(&self, id: u64, gen: u64) -> bool {
-        let active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        let active = lock(&self.active);
         !active.closed && active.handles.get(&id).is_some_and(|(g, _)| *g == gen)
     }
 
     pub(super) fn finish_remove(&self, id: u64, gen: u64) -> bool {
-        let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+        let mut active = lock(&self.active);
         if !active.closed && active.handles.get(&id).is_some_and(|(g, _)| *g == gen) {
             active.handles.remove(&id);
             true
@@ -187,7 +191,7 @@ impl Shared {
 impl Drop for Shared {
     fn drop(&mut self) {
         let (leftover, cmd_src) = {
-            let mut q = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+            let mut q = lock(&self.queue);
             q.loop_alive = false;
             (
                 std::mem::take(&mut q.cmds),
@@ -390,11 +394,7 @@ fn open_with_options_inner(
             (api.g_source_attach)(cmd_src, ctx);
             (api.g_source_unref)(cmd_src);
             (api.g_source_attach)(sweep_src, ctx);
-            shared
-                .queue
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .cmd_src = cmd_owned;
+            lock(&shared.queue).cmd_src = cmd_owned;
             worker_state.borrow_mut().sweep_src = sweep_src;
 
             let shared_worker = shared.clone();
@@ -425,7 +425,7 @@ fn shutdown_worker_loop(
 ) {
     let api = shared.api;
     {
-        let mut q = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+        let mut q = lock(&shared.queue);
         q.loop_alive = false;
         if !q.cmd_src.is_null() {
             unsafe { (api.g_source_destroy)(q.cmd_src) };
@@ -470,13 +470,7 @@ impl AsyncHttpClient for SoupClient {
         let api = self.shared.api;
         let cancellable = unsafe { (api.g_cancellable_new)() };
         if cancellable.is_null() {
-            if !self
-                .shared
-                .active
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .closed
-            {
+            if !lock(&self.shared.active).closed {
                 on_event(HopEvent::Failed(HopError::new(
                     NetErrorKind::Other,
                     "g_cancellable_new failed",
@@ -486,7 +480,7 @@ impl AsyncHttpClient for SoupClient {
         }
         let gen = self.shared.next_gen.fetch_add(1, Ordering::Relaxed);
         let prev = {
-            let mut active = self.shared.active.lock().unwrap_or_else(|e| e.into_inner());
+            let mut active = lock(&self.shared.active);
             if active.closed {
                 drop(active);
                 drop(GObj(api, cancellable));
@@ -524,14 +518,7 @@ impl AsyncHttpClient for SoupClient {
     }
 
     fn cancel(&self, id: u64) {
-        let removed = self
-            .shared
-            .active
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .handles
-            .remove(&id);
-        if let Some((gen, cancel)) = removed {
+        if let Some((gen, cancel)) = lock(&self.shared.active).handles.remove(&id) {
             cancel.cancel();
             self.shared.enqueue_cmd(SoupCmd::Cancel(id, gen));
         }
@@ -541,7 +528,7 @@ impl AsyncHttpClient for SoupClient {
 impl Drop for SoupClient {
     fn drop(&mut self) {
         let pending = {
-            let mut active = self.shared.active.lock().unwrap_or_else(|e| e.into_inner());
+            let mut active = lock(&self.shared.active);
             active.closed = true;
             std::mem::take(&mut active.handles)
         };
@@ -549,7 +536,7 @@ impl Drop for SoupClient {
             cancel.cancel();
         }
         self.shared.enqueue_cmd(SoupCmd::Quit);
-        if let Some(handle) = self.worker.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        if let Some(handle) = lock(&self.worker).take() {
             if handle.thread().id() != thread::current().id() {
                 let _ = handle.join();
             }
@@ -611,7 +598,7 @@ pub(super) fn drain_cmd_queue(shared: &Arc<Shared>) -> bool {
     }
     let mut keep_source = true;
     let batch: Vec<SoupCmd> = {
-        let mut q = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+        let mut q = lock(&shared.queue);
         if !q.loop_alive {
             worker_cell(shared).borrow_mut().draining = false;
             return false;
@@ -622,7 +609,7 @@ pub(super) fn drain_cmd_queue(shared: &Arc<Shared>) -> bool {
     for cmd in batch {
         match cmd {
             SoupCmd::Quit => {
-                let mut q = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+                let mut q = lock(&shared.queue);
                 q.loop_alive = false;
                 if !q.cmd_src.is_null() {
                     unsafe { (shared.api.g_source_destroy)(q.cmd_src) };

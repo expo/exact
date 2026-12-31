@@ -10,13 +10,13 @@ mod common;
 use common::{
     bench_files_common, bench_pair, build_suite_row, call_text, median_us, open_suite_app, p95_us,
     verify_b6_bg_frame_latency, verify_bg_row, verify_files_row, verify_life_focus,
-    verify_secrets_roundtrip, verify_timers_row, wait_for_watch_hit, BuiltSuiteApp,
+    verify_secrets_roundtrip, verify_timers_row, verify_watch_dirs, BuiltSuiteApp,
 };
 use exact_library_build::Host as BuildHost;
 use exact_linux::{
     app_code_services::{
         clean_background_schedules,
-        service_files::{DirAssetBackend, FileChange, HostFileService, PickedBackend},
+        service_files::PickedBackend,
         service_secrets::native::{HardwareKeyStore, KeyOptions, NativeSecretStore, SecretOptions},
         service_timers::OsTimerScheduler,
         windows_background, windows_files, windows_secrets,
@@ -29,21 +29,16 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     ptr,
-    sync::{mpsc, Arc, Mutex},
+    sync::{mpsc, Arc},
     time::{Duration, Instant},
 };
 use windows::{
     core::{w, PCWSTR, PWSTR},
     Win32::{
-        Foundation::{CloseHandle, LocalFree, HLOCAL, LPARAM, WPARAM},
-        Security::{
-            Credentials::{
-                CredDeleteW, CredFree, CredReadW, CredWriteW, CREDENTIALW,
-                CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC,
-            },
-            Cryptography::{
-                CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
-            },
+        Foundation::{CloseHandle, LPARAM, WPARAM},
+        Security::Credentials::{
+            CredDeleteW, CredFree, CredReadW, CredWriteW, CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE,
+            CRED_TYPE_GENERIC,
         },
         System::{
             Power::{
@@ -156,6 +151,7 @@ fn bench_windows_secrets(dpapi_dir: &Path) {
         dpapi_dir.to_path_buf(),
     );
     let opts = SecretOptions::default();
+    let target_str = "exact:dev.exact.bench.direct:k";
     bench_pair(
         "WIN_BENCH",
         if use_cred {
@@ -164,52 +160,25 @@ fn bench_windows_secrets(dpapi_dir: &Path) {
             "secrets_256b_dpapi"
         },
         20,
-        || unsafe {
+        || {
             if use_cred {
-                CredWriteW(&cred, 0).unwrap();
-                let mut out = ptr::null_mut();
-                CredReadW(PCWSTR(target.as_ptr()), CRED_TYPE_GENERIC, None, &mut out).unwrap();
-                CredFree(out.cast());
-                CredDeleteW(PCWSTR(target.as_ptr()), CRED_TYPE_GENERIC, None).unwrap();
+                unsafe {
+                    CredWriteW(&cred, 0).unwrap();
+                    let mut out = ptr::null_mut();
+                    CredReadW(PCWSTR(target.as_ptr()), CRED_TYPE_GENERIC, None, &mut out).unwrap();
+                    CredFree(out.cast());
+                    CredDeleteW(PCWSTR(target.as_ptr()), CRED_TYPE_GENERIC, None).unwrap();
+                }
             } else {
-                let ib = CRYPT_INTEGER_BLOB {
-                    cbData: payload_d.len() as u32,
-                    pbData: payload_d.as_mut_ptr(),
-                };
-                let mut ob = CRYPT_INTEGER_BLOB::default();
-                CryptProtectData(
-                    &ib,
-                    PCWSTR(target.as_ptr()),
-                    None,
-                    None,
-                    None,
-                    CRYPTPROTECT_UI_FORBIDDEN,
-                    &mut ob,
-                )
-                .unwrap();
-                fs::write(
-                    &df,
-                    std::slice::from_raw_parts(ob.pbData, ob.cbData as usize),
-                )
-                .unwrap();
-                let _ = LocalFree(Some(HLOCAL(ob.pbData.cast())));
-                let mut enc = fs::read(&df).unwrap();
-                let di = CRYPT_INTEGER_BLOB {
-                    cbData: enc.len() as u32,
-                    pbData: enc.as_mut_ptr(),
-                };
-                let mut do_ = CRYPT_INTEGER_BLOB::default();
-                CryptUnprotectData(
-                    &di,
-                    None,
-                    None,
-                    None,
-                    None,
-                    CRYPTPROTECT_UI_FORBIDDEN,
-                    &mut do_,
-                )
-                .unwrap();
-                let _ = LocalFree(Some(HLOCAL(do_.pbData.cast())));
+                let enc = windows_secrets::dpapi_crypt(true, target_str, &payload_d).unwrap();
+                fs::write(&df, &enc).unwrap();
+                let raw = fs::read(&df).unwrap();
+                assert_eq!(
+                    windows_secrets::dpapi_crypt(false, target_str, &raw)
+                        .unwrap()
+                        .len(),
+                    payload_d.len()
+                );
                 let _ = fs::remove_file(&df);
             }
         },
@@ -399,18 +368,13 @@ fn windows_five_services_rust_c_and_benchmarks() {
         let folders = windows_files::windows_app_folders("dev.exact.win.watch", false, None);
         let watch_dir = folders.data.join("watch-dir");
         fs::create_dir_all(&watch_dir).unwrap();
-        let changes = Arc::new(Mutex::new(Vec::<FileChange>::new()));
-        let cb = changes.clone();
-        let svc = HostFileService::new(
+        verify_watch_dirs(
             folders,
-            Arc::new(DirAssetBackend::new(None)),
             Arc::new(picker2),
-            move |ev| cb.lock().unwrap().push(ev),
+            &[watch_dir.clone()],
+            true,
+            &watch_dir.join("changed.txt"),
         );
-        let _wid = svc.watch(&watch_dir, true).unwrap();
-        fs::write(watch_dir.join("changed.txt"), b"hello-win").unwrap();
-        wait_for_watch_hit(&changes, "changed.txt");
-        svc.unwatch_all();
         println!("[WIN_NATIVE_HOOKS] hwnd_message_power_session=ok bookmark_relaunch=ok read_directory_changes_w=ok");
     }
 

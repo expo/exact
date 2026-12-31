@@ -38,6 +38,13 @@ fn fail_gen(
     (w.remove_gen(id, gen).unwrap(), HopEvent::Failed(err))
 }
 
+fn err_conn() -> HopError {
+    HopError::new(
+        NetErrorKind::NoConnection,
+        "Connection terminated unexpectedly",
+    )
+}
+
 fn finish_err(shared: &Arc<Shared>, entry: InFlight, err: HopError) {
     finish_entry_outside_borrow(shared, entry, Some(HopEvent::Failed(err)));
 }
@@ -47,10 +54,7 @@ fn finish_with_error(shared: &Arc<Shared>, id: u64, gen: u64, kind: NetErrorKind
         let err = if e.timed_out {
             timeout_err()
         } else if e.restarted_write {
-            HopError::new(
-                NetErrorKind::NoConnection,
-                "Connection terminated unexpectedly",
-            )
+            err_conn()
         } else {
             HopError::new(kind, detail)
         };
@@ -61,11 +65,7 @@ fn finish_with_error(shared: &Arc<Shared>, id: u64, gen: u64, kind: NetErrorKind
 fn submit_disk_or_fail(shared: &Arc<Shared>, id: u64, gen: u64, job: DiskJob) {
     if shared.submit_disk(job).is_err() {
         if let Some(e) = worker_cell(shared).borrow_mut().remove_gen(id, gen) {
-            finish_err(
-                shared,
-                e,
-                HopError::new(NetErrorKind::Other, "HTTP disk worker stopped"),
-            );
+            finish_err(shared, e, other_err("HTTP disk worker stopped"));
         }
     }
 }
@@ -233,10 +233,7 @@ fn process_read_bytes(
             }
             if hit_eof {
                 let ev = if expected.is_some_and(|exp| exp != received) {
-                    HopEvent::Failed(HopError::new(
-                        NetErrorKind::NoConnection,
-                        "Connection terminated unexpectedly",
-                    ))
+                    HopEvent::Failed(err_conn())
                 } else {
                     HopEvent::Chunk { bytes, done: true }
                 };
@@ -469,15 +466,7 @@ fn finish_eof_outside_borrow(shared: &Arc<Shared>, id: u64, gen: u64) {
         if e.timed_out {
             Err(fail_gen(&mut w, id, gen, timeout_err()))
         } else if e.expected_len.is_some_and(|exp| exp != e.received_bytes) {
-            Err(fail_gen(
-                &mut w,
-                id,
-                gen,
-                HopError::new(
-                    NetErrorKind::NoConnection,
-                    "Connection terminated unexpectedly",
-                ),
-            ))
+            Err(fail_gen(&mut w, id, gen, err_conn()))
         } else {
             match &mut e.dest {
                 DestMode::Stream {
@@ -535,11 +524,12 @@ pub(super) fn handle_disk_done(shared: &Arc<Shared>, id: u64, gen: u64, res: Dis
                     Action::Finish(e, None, HopEvent::Failed(timeout_err()), None)
                 }
                 Some(e) => match r {
-                    Ok(n) => {
-                        let p =
-                            (n > 0 && e.report_progress).then_some((n, e.expected_len.or(Some(n))));
-                        Action::Finish(e, p, HopEvent::FileDone { bytes_written: n }, None)
-                    }
+                    Ok(n) => Action::Finish(
+                        e,
+                        (n > 0 && e.report_progress).then_some((n, e.expected_len.or(Some(n)))),
+                        HopEvent::FileDone { bytes_written: n },
+                        None,
+                    ),
                     Err(why) => Action::Finish(e, None, HopEvent::Failed(other_err(why)), None),
                 },
             },
@@ -610,13 +600,12 @@ pub(super) fn handle_disk_done(shared: &Arc<Shared>, id: u64, gen: u64, res: Dis
                         }
                         Ok(n) => {
                             *remaining = remaining.saturating_sub(n as u64);
-                            let eof = *remaining == 0;
-                            if eof {
+                            if *remaining == 0 {
                                 shared.drop_file_off_loop(file);
                             } else {
                                 *slot = Some(file);
                             }
-                            mem.push_chunk(buf[..n].to_vec(), eof);
+                            mem.push_chunk(buf[..n].to_vec(), *remaining == 0);
                             *spare = buf;
                             w.reset_idle(api, id, gen);
                             Action::Pump
@@ -632,20 +621,9 @@ pub(super) fn handle_disk_done(shared: &Arc<Shared>, id: u64, gen: u64, res: Dis
                     Action::Pump
                 }
             }
-            DiskResult::CreatedStaging(r) => {
-                let Some(e) = w.get_gen_mut(id, gen) else {
-                    if let Ok(sf) = r {
-                        shared.drop_staging_off_loop(sf);
-                    }
-                    return;
-                };
-                e.disk_in_flight = false;
-                if e.timed_out {
-                    if let Ok(sf) = r {
-                        shared.drop_staging_off_loop(sf);
-                    }
-                    finish_failed(&mut w, timeout_err(), false)
-                } else {
+            DiskResult::CreatedStaging(r) => match w.get_gen_mut(id, gen) {
+                Some(e) if !e.timed_out => {
+                    e.disk_in_flight = false;
                     match r {
                         Ok(sf) => {
                             if let DestMode::File { staging, .. } = &mut e.dest {
@@ -656,20 +634,22 @@ pub(super) fn handle_disk_done(shared: &Arc<Shared>, id: u64, gen: u64, res: Dis
                         Err(why) => finish_failed(&mut w, other_err(why), false),
                     }
                 }
-            }
-            DiskResult::WroteStaging { staging, buf, res } => {
-                let Some(e) = w.get_gen_mut(id, gen) else {
-                    shared.drop_staging_off_loop(staging);
-                    return;
-                };
-                (e.disk_in_flight, e.read_buf) = (false, Some(buf));
-                if e.timed_out {
-                    shared.drop_staging_off_loop(staging);
-                    finish_failed(&mut w, timeout_err(), false)
-                } else if let Err(why) = res {
-                    shared.drop_staging_off_loop(staging);
-                    finish_failed(&mut w, other_err(why), false)
-                } else {
+                opt => {
+                    if let Ok(sf) = r {
+                        shared.drop_staging_off_loop(sf);
+                    }
+                    match opt {
+                        Some(e) => {
+                            e.disk_in_flight = false;
+                            finish_failed(&mut w, timeout_err(), false)
+                        }
+                        None => return,
+                    }
+                }
+            },
+            DiskResult::WroteStaging { staging, buf, res } => match w.get_gen_mut(id, gen) {
+                Some(e) if !e.timed_out && res.is_ok() => {
+                    (e.disk_in_flight, e.read_buf) = (false, Some(buf));
                     let (written, expected, rp) =
                         (staging.written(), e.expected_len, e.report_progress);
                     let mut prog = None;
@@ -692,7 +672,31 @@ pub(super) fn handle_disk_done(shared: &Arc<Shared>, id: u64, gen: u64, res: Dis
                     }
                     Action::Read(prog)
                 }
-            }
+                opt => {
+                    shared.drop_staging_off_loop(staging);
+                    match opt {
+                        Some(e) => {
+                            (e.disk_in_flight, e.read_buf) = (false, Some(buf));
+                            let err = if e.timed_out {
+                                timeout_err()
+                            } else {
+                                other_err(res.unwrap_err())
+                            };
+                            finish_failed(&mut w, err, false)
+                        }
+                        None => return,
+                    }
+                }
+            },
+        }
+    };
+    let emit_prog = |cb: &OnHopEvent, bytes_done, bytes_total| {
+        if shared.is_live(id, gen) {
+            cb(HopEvent::Progress {
+                upload: false,
+                bytes_done,
+                bytes_total,
+            });
         }
     };
     match act {
@@ -705,14 +709,8 @@ pub(super) fn handle_disk_done(shared: &Arc<Shared>, id: u64, gen: u64, res: Dis
         }
         Action::Pump => pump_upload_demand(shared, id, gen),
         Action::Read(prog) => {
-            if let Some((cb, bytes_done, bytes_total)) = prog {
-                if shared.is_live(id, gen) {
-                    cb(HopEvent::Progress {
-                        upload: false,
-                        bytes_done,
-                        bytes_total,
-                    });
-                }
+            if let Some((cb, d, t)) = prog {
+                emit_prog(&cb, d, t);
             }
             if shared.is_live(id, gen) {
                 begin_read_outside_borrow(shared, id, gen);
@@ -722,14 +720,8 @@ pub(super) fn handle_disk_done(shared: &Arc<Shared>, id: u64, gen: u64, res: Dis
             if let Some(cr) = cancel_ref {
                 unsafe { (api.g_cancellable_cancel)(cr.1) };
             }
-            if let Some((bytes_done, bytes_total)) = prog {
-                if shared.is_live(id, gen) {
-                    (e.on_event)(HopEvent::Progress {
-                        upload: false,
-                        bytes_done,
-                        bytes_total,
-                    });
-                }
+            if let Some((d, t)) = prog {
+                emit_prog(&e.on_event, d, t);
             }
             finish_entry_outside_borrow(shared, e, Some(ev));
         }

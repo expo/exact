@@ -11,7 +11,7 @@ use ::exact_linux;
 use common::{
     bench_files_common, bench_pair, build_suite_row, call_text, encode_args, median_us,
     open_suite_app, p95_us, verify_b6_bg_frame_latency, verify_bg_row, verify_files_row,
-    verify_life_focus, verify_secrets_roundtrip, verify_timers_row, wait_for_watch_hit,
+    verify_life_focus, verify_secrets_roundtrip, verify_timers_row, verify_watch_dirs, wait_until,
     BuiltSuiteApp,
 };
 use dbus_mock::{dir_contains_bytes, PrivateDbusMock};
@@ -19,7 +19,7 @@ use exact_library_build::Host as BuildHost;
 use exact_linux::{
     app_code_services::{
         linux_background, linux_files, linux_secrets, linux_tpm,
-        service_files::{DirAssetBackend, FileChange, HostFileService, PickRequest, PickedBackend},
+        service_files::{PickRequest, PickedBackend},
         service_secrets::native::{
             HardwareKeyStore, KeyOptions, NativeSecretStore, SecretOptions, UnlockPolicy,
         },
@@ -34,7 +34,7 @@ use std::{
     os::unix::ffi::OsStringExt,
     path::PathBuf,
     ptr,
-    sync::{mpsc, Arc, Mutex},
+    sync::{mpsc, Arc},
     time::{Duration, Instant},
 };
 
@@ -80,10 +80,13 @@ fn bench_linux_timers() {
                 tv_nsec: (delay_ms as i64) * 1_000_000,
             },
         };
-        for w in 0..3u64 {
+        let arm_read = || {
             assert_eq!(unsafe { timerfd_settime(fd, 0, &spec, ptr::null_mut()) }, 0);
             let mut exp = 0u64;
             assert_eq!(unsafe { read(fd, (&raw mut exp).cast(), 8) }, 8);
+        };
+        for w in 0..3u64 {
+            arm_read();
             sched.set(w + 1, delay);
             let _ = rx.recv_timeout(Duration::from_secs(2)).unwrap();
         }
@@ -184,8 +187,10 @@ fn bench_linux_secrets() {
     let store = linux_secrets::LinuxSecretServiceStore::new("dev.exact.bench.sec".into(), false);
     let (opts, payload) = (SecretOptions::default(), vec![b'S'; 1024]);
     store.write("bench", &payload, &opts).unwrap();
-    let _ = store.read("bench", &opts).unwrap();
-    store.delete("bench", &opts).unwrap();
+    let _ = (
+        store.read("bench", &opts).unwrap(),
+        store.delete("bench", &opts).unwrap(),
+    );
 
     let svc = Service::open_sync(
         Service::static_type(),
@@ -326,9 +331,11 @@ fn linux_five_services_rust_c_and_benchmarks() {
     linux_secrets::probe_secret_service().unwrap();
     linux_files::probe_desktop_portal().unwrap();
     {
-        let prod = linux_secrets::LinuxSecretServiceStore::new("dev.exact.b11.sec".into(), false);
-        let dev = linux_secrets::LinuxSecretServiceStore::new("dev.exact.b11.sec".into(), true);
-        let def = SecretOptions::default();
+        let (prod, dev, def) = (
+            linux_secrets::LinuxSecretServiceStore::new("dev.exact.b11.sec".into(), false),
+            linux_secrets::LinuxSecretServiceStore::new("dev.exact.b11.sec".into(), true),
+            SecretOptions::default(),
+        );
         assert_eq!(
             prod.write(
                 "tok",
@@ -363,8 +370,7 @@ fn linux_five_services_rust_c_and_benchmarks() {
 
         {
             let mut s = mock.state();
-            s.collection_locked = true;
-            s.unlock_blocks = true;
+            (s.collection_locked, s.unlock_blocks) = (true, true);
         }
         let cs = Arc::new(linux_secrets::LinuxSecretServiceStore::new(
             "dev.exact.b11.cancel".into(),
@@ -392,8 +398,7 @@ fn linux_five_services_rust_c_and_benchmarks() {
         t.join().unwrap();
         {
             let mut s = mock.state();
-            s.unlock_blocks = false;
-            s.collection_locked = false;
+            (s.unlock_blocks, s.collection_locked) = (false, false);
         }
         prod.delete("iso", &def).unwrap();
         dev.delete("iso", &def).unwrap();
@@ -417,11 +422,7 @@ fn linux_five_services_rust_c_and_benchmarks() {
             assert!(mock.state().inhibit_count > before && mock.all_inhibitors_released());
             for (sleep, want) in [(true, "background"), (false, "foreground")] {
                 mock.emit_prepare_for_sleep(sleep);
-                let dl = Instant::now() + Duration::from_secs(5);
-                while call_text(&mut app, "lifeStatus", vec![]) != want {
-                    assert!(Instant::now() < dl);
-                    std::thread::sleep(Duration::from_millis(15));
-                }
+                wait_until(want, || call_text(&mut app, "lifeStatus", vec![]) == want);
             }
             app.window_active(false);
             assert_eq!(call_text(&mut app, "lifeStatus", vec![]), "background");
@@ -447,10 +448,8 @@ fn linux_five_services_rust_c_and_benchmarks() {
         verify_secrets_roundtrip(secrets, linux_tpm::probe_tpm().is_ok(), || {
             assert_eq!(dir_contains_bytes(xdg_root.path(), b"after-reload"), None);
         });
-
-        let files = build_suite_row("files", lang, BuildHost::Linux, "linux", release);
         verify_files_row(
-            &files,
+            &build_suite_row("files", lang, BuildHost::Linux, "linux", release),
             Some(&data_home.join("exact/apps/dev.exact.suite.files/private/notes/hello.txt")),
         );
 
@@ -495,8 +494,7 @@ fn linux_five_services_rust_c_and_benchmarks() {
         fs::write(&picked, "portal-persisted-content").unwrap();
         {
             let mut s = mock.state();
-            s.portal_paths = vec![picked.clone()];
-            s.portal_cancel = false;
+            (s.portal_paths, s.portal_cancel) = (vec![picked.clone()], false);
         }
         let app_data = data_home.join("exact/apps/dev.exact.portal.test");
         fs::create_dir_all(&app_data).unwrap();
@@ -587,23 +585,20 @@ fn linux_five_services_rust_c_and_benchmarks() {
 
         let folders = linux_files::xdg_app_folders("dev.exact.inotify.test", false, None);
         let root = folders.data.join("many-dirs");
-        for i in 0..150 {
-            fs::create_dir_all(root.join(format!("d{i:03}"))).unwrap();
-        }
-        let changes = Arc::new(Mutex::new(Vec::<FileChange>::new()));
-        let cb = changes.clone();
-        let svc = HostFileService::new(
+        let dirs: Vec<PathBuf> = (0..150)
+            .map(|i| {
+                let d = root.join(format!("d{i:03}"));
+                fs::create_dir_all(&d).unwrap();
+                d
+            })
+            .collect();
+        verify_watch_dirs(
             folders,
-            Arc::new(DirAssetBackend::new(None)),
             Arc::new(picker2),
-            move |ev| cb.lock().unwrap().push(ev),
+            &dirs,
+            false,
+            &root.join("d149/ping.txt"),
         );
-        for i in 0..150 {
-            svc.watch(&root.join(format!("d{i:03}")), false).unwrap();
-        }
-        fs::write(root.join("d149/ping.txt"), b"hi").unwrap();
-        wait_for_watch_hit(&changes, "ping.txt");
-        svc.unwatch_all();
         println!("[LINUX_PORTAL_INOTIFY] portal_bookmark_relaunch=ok inotify_150_dirs=ok");
     }
 
@@ -623,7 +618,6 @@ fn linux_five_services_rust_c_and_benchmarks() {
         rust_bg_built.as_ref().unwrap(),
         PathBuf::from("/bin/true"),
     );
-
     bench_linux_timers();
     bench_linux_life(&mock.address, rust_life_built.as_ref().unwrap());
     bench_linux_secrets();

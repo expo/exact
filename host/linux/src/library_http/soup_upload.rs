@@ -1,6 +1,7 @@
 //! Zero-pipe userspace `GInputStream` + `GPollableInputStream` subclass and response destination
 //! state for Linux `libsoup-3.0` (LLP 1279 step 5b & step 5d B.21).
 
+use super::soup::lock;
 use super::soup_ffi::*;
 use super::staging::StagingFile;
 use exact_service_http::{HopBody, HopError, HopEvent, HopRequest, NetErrorKind};
@@ -128,7 +129,7 @@ impl MemUploadStream {
     }
 
     pub(super) fn push_chunk(&self, bytes: Vec<u8>, eof: bool) {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = lock(&self.inner);
         if inner.cancelled {
             return;
         }
@@ -150,7 +151,7 @@ impl MemUploadStream {
     }
 
     pub(super) fn mark_cancelled(&self) {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = lock(&self.inner);
         inner.cancelled = true;
         inner.pending.clear();
         inner.front_off = 0;
@@ -162,7 +163,7 @@ impl MemUploadStream {
     }
 
     pub(super) fn take_status(&self) -> (usize, u64, bool, bool, Option<HopEvent>) {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = lock(&self.inner);
         inner.drain_notified = false;
         let active = std::mem::take(&mut inner.had_activity);
         let force_prog = inner.eof && inner.queued_bytes == 0;
@@ -309,12 +310,7 @@ unsafe extern "C" fn finalize_waiter_source(source: *mut c_void) {
     if !raw.is_null() {
         *slot = ptr::null_mut();
         let state = Box::from_raw(raw.cast::<Arc<MemUploadStream>>());
-        state
-            .inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .waiters
-            .retain(|&p| p != source);
+        lock(&state.inner).waiters.retain(|&p| p != source);
     }
 }
 
@@ -327,7 +323,7 @@ unsafe extern "C" fn pollable_create_source(
     let Some(state) = state_ref(stream) else {
         return ptr::null_mut();
     };
-    let mut inner = state.inner.lock().unwrap_or_else(|e| e.into_inner());
+    let mut inner = lock(&state.inner);
     let api = inner.api;
     let child = (api.g_source_new)(&WAITER_SOURCE_FUNCS, GSOURCE_ALLOC_BYTES);
     *child
@@ -436,7 +432,7 @@ unsafe extern "C" fn pollable_read_nonblocking(
         return 0;
     };
     let (res, notify) = {
-        let mut inner = state.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = lock(&state.inner);
         let api = inner.api;
         read_locked(
             state,
@@ -473,7 +469,7 @@ unsafe extern "C" fn stream_read_fn(
         return 0;
     };
     let (res, notify) = {
-        let mut inner = state.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = lock(&state.inner);
         loop {
             if let Some(pair) =
                 read_locked(state, &mut inner, buffer.cast(), count, cancellable, error)

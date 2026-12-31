@@ -59,9 +59,9 @@ pub fn build_suite_row(
     for f in ["app.contract", "app.json", code_file] {
         fs::copy(src.join(f), app_dir.join(f)).unwrap();
     }
-    let manifest_json: serde_json::Value =
+    let manifest: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(app_dir.join("app.json")).unwrap()).unwrap();
-    let app_id = manifest_json["app"]["id"]
+    let app_id = manifest["app"]["id"]
         .as_str()
         .unwrap_or("dev.exact.suite")
         .to_owned();
@@ -71,8 +71,7 @@ pub fn build_suite_row(
     else {
         panic!("expected ordinary plan for {row}");
     };
-    let plans =
-        contract::app_code_plans(&app_dir, Some(&plan), Some(target_name)).expect("app_code_plans");
+    let plans = contract::app_code_plans(&app_dir, Some(&plan), Some(target_name)).unwrap();
     let lib_path = work_dir.join(exact_library_build::library_file(host));
     build_shared(
         &app_dir,
@@ -80,7 +79,7 @@ pub fn build_suite_row(
         &work_dir.join("build"),
         host,
         exact_toolchain_api::TARGET,
-        &manifest_json,
+        &manifest,
         Some(&plans),
         release,
         &lib_path,
@@ -121,20 +120,45 @@ pub fn p95_us(samples: &mut [f64]) -> f64 {
     samples[idx.min(samples.len() - 1)]
 }
 
-pub fn wait_for_watch_hit(changes: &Mutex<Vec<FileChange>>, suffix: &str) {
+pub fn wait_until(what: &str, mut cond: impl FnMut() -> bool) {
     let dl = Instant::now() + Duration::from_secs(5);
-    while !changes
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|c| c.path.ends_with(suffix))
-    {
-        assert!(
-            Instant::now() < dl,
-            "timed out waiting for watch event {suffix}"
-        );
+    while !cond() {
+        assert!(Instant::now() < dl, "timed out waiting for {what}");
         std::thread::sleep(Duration::from_millis(15));
     }
+}
+
+pub fn wait_for_watch_hit(changes: &Mutex<Vec<FileChange>>, suffix: &str) {
+    wait_until(&format!("watch event {suffix}"), || {
+        changes
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| c.path.ends_with(suffix))
+    });
+}
+
+pub fn verify_watch_dirs(
+    folders: AppFolders,
+    picker: Arc<dyn PickedBackend>,
+    dirs: &[PathBuf],
+    recursive: bool,
+    ping_file: &Path,
+) {
+    let changes = Arc::new(Mutex::new(Vec::<FileChange>::new()));
+    let cb = changes.clone();
+    let svc = HostFileService::new(
+        folders,
+        Arc::new(DirAssetBackend::new(None)),
+        picker,
+        move |ev| cb.lock().unwrap().push(ev),
+    );
+    for d in dirs {
+        svc.watch(d, recursive).unwrap();
+    }
+    fs::write(ping_file, b"ping").unwrap();
+    wait_for_watch_hit(&changes, ping_file.file_name().unwrap().to_str().unwrap());
+    svc.unwatch_all();
 }
 
 pub fn verify_timers_row(built: &BuiltSuiteApp) {
@@ -159,14 +183,9 @@ pub fn verify_life_focus(app: &mut AppCode) {
 pub fn verify_secrets_roundtrip(built: &BuiltSuiteApp, has_tpm: bool, after_save: impl FnOnce()) {
     let mut app = open_suite_app(built, None);
     let _ = call_text(&mut app, "secretOp", vec![Value::from("delete")]);
-    assert_eq!(
-        call_text(&mut app, "secretOp", vec![Value::from("read")]),
-        "missing"
-    );
-    assert_eq!(
-        call_text(&mut app, "secretOp", vec![Value::from("save")]),
-        "saved"
-    );
+    for (op, want) in [("read", "missing"), ("save", "saved")] {
+        assert_eq!(call_text(&mut app, "secretOp", vec![Value::from(op)]), want);
+    }
     drop(app);
 
     let mut app2 = open_suite_app(built, None);
@@ -175,23 +194,17 @@ pub fn verify_secrets_roundtrip(built: &BuiltSuiteApp, has_tpm: bool, after_save
         "after-reload"
     );
     after_save();
-    assert_eq!(
-        call_text(&mut app2, "secretOp", vec![Value::from("big")]),
-        "big:73728"
-    );
-    assert_eq!(
-        call_text(&mut app2, "secretOp", vec![Value::from("denied")]),
-        "denied"
-    );
-    assert_eq!(
-        call_text(&mut app2, "secretOp", vec![Value::from("delete")]),
-        "deleted"
-    );
-    assert_eq!(
-        call_text(&mut app2, "secretOp", vec![Value::from("read")]),
-        "missing"
-    );
-
+    for (op, want) in [
+        ("big", "big:73728"),
+        ("denied", "denied"),
+        ("delete", "deleted"),
+        ("read", "missing"),
+    ] {
+        assert_eq!(
+            call_text(&mut app2, "secretOp", vec![Value::from(op)]),
+            want
+        );
+    }
     let keys_res = app2.run_source_blocking(
         "secretOp",
         &encode_args(vec![Value::from("keys")]),
@@ -207,38 +220,31 @@ pub fn verify_secrets_roundtrip(built: &BuiltSuiteApp, has_tpm: bool, after_save
 pub fn verify_files_row(built: &BuiltSuiteApp, expected_written: Option<&Path>) {
     let mut app = open_suite_app(built, None);
     let _ = call_text(&mut app, "fileOp", vec![Value::from("remove")]);
-    assert_eq!(
-        call_text(&mut app, "fileOp", vec![Value::from("read")]),
-        "missing"
-    );
-    assert_eq!(
-        call_text(&mut app, "fileOp", vec![Value::from("write")]),
-        "wrote"
-    );
+    for (op, want) in [("read", "missing"), ("write", "wrote")] {
+        assert_eq!(call_text(&mut app, "fileOp", vec![Value::from(op)]), want);
+    }
     if let Some(p) = expected_written {
         assert_eq!(fs::read_to_string(p).unwrap(), "from-files");
     }
-    assert_eq!(
-        call_text(&mut app, "fileOp", vec![Value::from("read")]),
-        "from-files"
-    );
-    assert_eq!(
-        call_text(&mut app, "fileOp", vec![Value::from("list")]),
-        "hello.txt"
-    );
-    assert_eq!(
-        call_text(&mut app, "fileOp", vec![Value::from("remove")]),
-        "removed"
-    );
-    assert_eq!(
-        call_text(&mut app, "fileOp", vec![Value::from("read")]),
-        "missing"
-    );
+    for (op, want) in [
+        ("read", "from-files"),
+        ("list", "hello.txt"),
+        ("remove", "removed"),
+        ("read", "missing"),
+    ] {
+        assert_eq!(call_text(&mut app, "fileOp", vec![Value::from(op)]), want);
+    }
 }
 
 pub fn verify_b6_bg_frame_latency(tag: &str, built: &BuiltSuiteApp, exe: PathBuf) {
-    let app = open_suite_app(built, Some(exe));
-    let mut host = Host::boot(built.plan.clone(), "/", app, (), (640, 480)).unwrap();
+    let mut host = Host::boot(
+        built.plan.clone(),
+        "/",
+        open_suite_app(built, Some(exe)),
+        (),
+        (640, 480),
+    )
+    .unwrap();
     let press_id = |h: &mut Host<AppCode, ()>, id: &str| {
         let node = h.find(id).unwrap_or_else(|| panic!("missing testId {id}"));
         h.press(node).unwrap();
