@@ -224,6 +224,15 @@ impl App {
                 "Set a dotted app.id in app.json so showFile reads only this app's folder.".into(),
             );
         }
+        #[cfg(feature = "share")]
+        if exact_core_plan::share_required(plan)
+            && self.preview_reads().next().is_some()
+            && !valid_id(&self.id)
+        {
+            return Err(
+                "Set a dotted app.id in app.json so share reads only this app's folder.".into(),
+            );
+        }
         if self.id == UNNAMED && keeps(self, plan) {
             return Err("Set app.id in app.json, so that what this app saves is its own.".into());
         }
@@ -246,6 +255,10 @@ impl App {
 
 /// The id of an app without an `app.json`. Many apps can have it.
 pub(crate) const UNNAMED: &str = "local.exact.app";
+
+/// Starts [`App::providers`] when `share` is the only reason for a program of the app's own.
+#[cfg(feature = "modules")]
+pub const SHARES: &str = "share:";
 
 /// Read the app's identity and window from `app.json`.
 pub fn describe(root: &Path, dev: bool) -> Result<App, String> {
@@ -360,7 +373,10 @@ pub fn keeps(app: &App, plan: &Plan) -> bool {
     }
     // A native module can write files of its own there.
     #[cfg(feature = "modules")]
-    let modules = app.providers.is_some();
+    let modules = app
+        .providers
+        .as_deref()
+        .is_some_and(|id| !id.starts_with(SHARES));
     #[cfg(not(feature = "modules"))]
     let modules = false;
     app.window.keep_running
