@@ -19,10 +19,6 @@ pub mod soup;
 #[cfg(target_os = "linux")]
 mod soup_ffi;
 #[cfg(target_os = "linux")]
-mod soup_read;
-#[cfg(target_os = "linux")]
-mod soup_stream;
-#[cfg(target_os = "linux")]
 mod soup_upload;
 pub mod staging;
 #[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
