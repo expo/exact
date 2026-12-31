@@ -393,6 +393,7 @@ fn a_box_with_padding_and_no_room_shows_a_version_without_a_width() {
 fn a_percentage_does_not_count_for_the_width_of_a_version() {
     // It would be of the box, whose width comes from the version.
     for style in [
+        r#"width="100%""#,
         r#"margin-left="100%""#,
         r#"margin-left="-150%""#,
         r#"padding-left="100%""#,
@@ -487,4 +488,67 @@ fn a_box_that_was_away_chooses_when_it_comes_back() {
     assert_eq!(widths(&mut app), [0., 0.]);
     app.press("toggle");
     assert_eq!(widths(&mut app), [0., 20.]);
+}
+
+#[test]
+fn a_box_with_one_version_is_contained_too() {
+    let mut app = App::open(
+        r#"component App:
+  view:
+    view:
+      row width=60:
+        view -exact-view-that-fits="horizontal" testId="box":
+          view width=100 height=10 testId="first"
+"#,
+    );
+    assert_eq!(app.shown(&["first"]), ["first"]);
+    assert_eq!(app.width("box"), 60.);
+}
+
+#[test]
+fn a_box_that_does_not_settle_shows_its_last_version() {
+    // The square takes its width from the height of the version, so each version leaves less room
+    // than it needs, until the one before the last. The number of layouts ends the search.
+    let versions: String = (1..30)
+        .map(|i| (1210 - 20 * i, 20 * i))
+        .chain([(100, 600), (100, 10)])
+        .enumerate()
+        .map(|(i, (width, height))| {
+            format!("          view width={width} height={height} testId=\"v{i}\"\n")
+        })
+        .collect();
+    let mut app = App::open(&format!(
+        r#"component App:
+  state wide = 2000
+  action narrow:
+    wide = 1200
+  view:
+    column:
+      button "n" press=narrow testId="narrow"
+      view display="grid" grid-template-columns="auto 1fr" width=wide:
+        view aspect-ratio=1
+        view -exact-view-that-fits="horizontal":
+{versions}"#
+    ));
+    let ids = ["v0", "v1", "v28", "v29", "v30"];
+    assert_eq!(app.shown(&ids), ["v0"]);
+    app.press("narrow");
+    assert_eq!(app.shown(&ids), ["v30"]);
+}
+
+#[test]
+fn boxes_in_one_another_all_choose() {
+    const DEPTH: usize = 12;
+    let mut source = String::from("component App:\n  view:\n    view width=100:\n");
+    let mut pad = " ".repeat(6);
+    for i in 0..DEPTH {
+        source += &format!("{pad}view -exact-view-that-fits=\"horizontal\":\n");
+        pad += "  ";
+        source += &format!("{pad}view width={} height=10 testId=\"v{i}\"\n", 300 - i);
+    }
+    source += &format!("{pad}view width=60 height=10 testId=\"inside\"\n");
+    source += &format!("{pad}view height=10 testId=\"last\"\n");
+    let mut app = App::open(&source);
+    assert_eq!(app.width("inside"), 60.);
+    assert_eq!(app.width("last"), 0.);
 }

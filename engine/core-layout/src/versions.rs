@@ -128,6 +128,19 @@ impl CoreLayoutDriver {
         boxes.into_iter().map(|(_, id, key)| (id, key)).collect()
     }
 
+    /// How many boxes that choose are inside one another at most.
+    pub(super) fn choosing_depth(&self) -> usize {
+        let Some(state) = self.versions() else {
+            return 0;
+        };
+        let around = |&id: &SlotId| {
+            core::iter::successors(Some(id), |&id| self.parent_of(id))
+                .filter(|id| state.boxes.contains_key(id))
+                .count()
+        };
+        state.boxes.keys().map(around).max().unwrap_or_default()
+    }
+
     fn parent_of(&self, id: SlotId) -> Option<SlotId> {
         self.nodes.find(&slot_key(id))?.parent
     }
@@ -195,7 +208,7 @@ impl CoreLayoutDriver {
                 if edited && version.read != Some(self.job.tree().epoch(key)) {
                     version.read = None;
                 }
-                if version.read.is_none() && laid_out && i < last {
+                if version.read.is_none() && laid_out && (i == 0 || i < last) {
                     version.stand = Stand::Measured;
                 }
                 if held.is_none_or(|v| (v.stand, v.read) != (version.stand, version.read)) {
@@ -208,12 +221,21 @@ impl CoreLayoutDriver {
 
     /// After a layout: read the widths that it measured and choose. Whether the boxes have to be
     /// laid out again. `chosen` holds the choices of this flush. A later one only goes on to a
-    /// further version, so that a box whose width follows its own height cannot alternate.
+    /// further version, so that a box whose width follows its own height cannot alternate. With
+    /// `settle` this is the last choice of the flush: a box that has not come to rest shows its last
+    /// version.
     pub(super) fn choose_versions(
         &mut self,
         chosen: &mut BTreeMap<SlotId, usize>,
+        settle: bool,
     ) -> Result<bool, CoreFault> {
         let mut changed = false;
+        // Versions that stand at their natural widths are below one another, and their heights can
+        // take room from a box. A choice made here does not bind the next one.
+        let measuring = self.versions().is_some_and(|state| {
+            let mut stands = state.of.values().map(|version| version.stand);
+            stands.any(|stand| stand == Stand::Measured)
+        });
         let mut outdated = BTreeSet::new();
         for (owner, key) in self.choosing().into_iter().rev() {
             if !matches!(self.nodes.find(&slot_key(owner)), Some(meta) if meta.participates) {
@@ -223,7 +245,8 @@ impl CoreLayoutDriver {
             let last = versions.len().saturating_sub(1);
             let room = self.content_width(key);
             let mut waits = false;
-            for &(id, key) in &versions[..last] {
+            // The width of the box needs the first version, also where that is the last one.
+            for &(id, key) in &versions[..last.max(1).min(versions.len())] {
                 let state = self.versions();
                 let Some(mut version) = state.and_then(|state| state.of.get(&id)).copied() else {
                     continue;
@@ -240,33 +263,37 @@ impl CoreLayoutDriver {
                     self.versions_mut().of.insert(id, version);
                 }
             }
-            if waits {
+            if waits && !settle {
                 continue;
             }
-            let natural = (last > 0).then(|| self.width_of(versions[0].0)).flatten();
+            let natural = versions.first().and_then(|v| self.width_of(v.0));
             if self.versions().and_then(|s| s.boxes.get(&owner)) != Some(&natural) {
                 self.versions_mut().boxes.insert(owner, natural);
                 self.restyle_slot(owner)?;
                 self.measure_around(owner, &mut outdated);
                 changed = true;
-                continue;
+                waits = true;
             }
             // The versions of a box around this one can be at their natural width.
-            if self.in_measured(owner) {
+            waits |= self.in_measured(owner);
+            if waits && !settle {
                 continue;
             }
             let fits = |&(id, _): &(SlotId, NodeKey)| self.width_of(id).is_some_and(|w| w <= room);
             let first = versions[..last].iter().position(fits).unwrap_or(last);
-            let at = chosen.entry(owner).or_default();
-            *at = first.max(*at).min(last);
+            let held = chosen.get(&owner).copied().unwrap_or_default();
+            let at = if settle && (waits || first > held) {
+                last
+            } else {
+                first.max(held).min(last)
+            };
+            if !measuring {
+                chosen.insert(owner, at);
+            }
             for (i, &(id, _)) in versions.iter().enumerate() {
                 let state = self.versions().and_then(|s| s.of.get(&id)).copied();
                 let Some(mut version) = state else { continue };
-                version.stand = if i == *at {
-                    Stand::Shown
-                } else {
-                    Stand::Hidden
-                };
+                version.stand = if i == at { Stand::Shown } else { Stand::Hidden };
                 changed |= self.stand(id, version)?;
             }
         }

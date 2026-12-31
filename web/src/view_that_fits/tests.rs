@@ -52,8 +52,5 @@ fn an_embedded_module_stops_watching_when_it_ends() {
             .filter_map(|f| std::fs::read_to_string(f.unwrap().path()).ok())
             .collect::<String>()
     );
-    assert!(
-        styles.contains("[data-exact-view-that-fits=measure]"),
-        "{styles}"
-    );
+    assert!(styles.contains("[data-exact-fit-measure]"), "{styles}");
 }

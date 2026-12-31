@@ -2,6 +2,10 @@
 // A box shows the first of its children that fits its width, or else the last one. Its own natural
 // width is that of the first child, so its width never depends on the choice.
 const root=/*root*/null,name='data-exact-view-that-fits',shown='data-exact-fits',apart='dialog,[popover]',known=new Map(),
+  // What a turn writes to a box, its attributes and its style, holds nothing of this script: the
+  // script has attributes of its own, and each box has a rule for its natural width.
+  settled='data-exact-fit',measuring='data-exact-fit-measure',intrinsic='contain-intrinsic-inline-size',
+  sheet=new CSSStyleSheet(),
   sizes=new ResizeObserver(()=>refit([...known.keys()].filter(moved),requestAnimationFrame));
 // Forgets the changes that this script makes. A page that never changes has no need of it.
 let settle=()=>{};
@@ -18,8 +22,18 @@ function around(box){
   const {fontFamily,fontSize,fontWeight,fontStyle,fontStretch,letterSpacing,wordSpacing}=getComputedStyle(box);
   return [width(box),innerWidth,fontFamily,fontSize,fontWeight,fontStyle,fontStretch,letterSpacing,wordSpacing].join();
 }
-const moved=box=>box.isConnected&&around(box)!==known.get(box);
+const moved=box=>box.isConnected&&around(box)!==known.get(box).around;
 const depth=box=>{let n=0;while(box=box.parentElement)n++;return n;};
+function add(box){
+  // Another module on the page has a script and boxes of its own.
+  const id=Math.random();
+  const rule=sheet.cssRules[sheet.insertRule(`[${settled}="${id}"]{}`,sheet.cssRules.length)];
+  known.set(box,{id,rule,around:''});
+}
+function drop(box){
+  sheet.deleteRule([...sheet.cssRules].indexOf(known.get(box).rule));
+  known.delete(box);
+}
 function choose(box,at){
   box.versions.forEach((version,i)=>version.toggleAttribute(shown,i===at));
   box.at=at;
@@ -32,7 +46,10 @@ function fit(boxes){
   // that is hidden for another reason has none.
   const order=levels.filter(Boolean).map(level=>{
     level=level.filter(({box})=>box.getClientRects().length);
-    for(const {box} of level)box.setAttribute(name,'measure');
+    for(const {box} of level){
+      box.setAttribute(settled,known.get(box).id);
+      box.setAttribute(measuring,'');
+    }
     return level;
   }).reverse();
   // The width of a box inside a version counts for that version.
@@ -41,14 +58,15 @@ function fit(boxes){
       item.versions=[...item.box.children].filter(version=>!version.matches(apart)&&getComputedStyle(version).display!=='none');
       item.widths=getComputedStyle(item.box).gridTemplateColumns.split(' ').map(px);
     }
-    for(const {box,widths} of level)box.style.containIntrinsicInlineSize=(widths[0]??0)+'px';
+    for(const {box,widths} of level)known.get(box).rule.style.setProperty(intrinsic,(widths[0]??0)+'px','important');
   }
   for(const level of order.reverse()){
     for(const item of level)choose(item,0);
-    for(const {box} of level)box.setAttribute(name,'chosen');
+    for(const {box} of level)box.removeAttribute(measuring);
     // A choice can add or remove a scrollbar. A box then only goes on to a later version, so that
-    // it cannot alternate between two.
-    for(let more=true;more;){
+    // it cannot alternate between two. One that has not come to rest after eight layouts shows its
+    // last version, as in the shared engine.
+    for(let more=true,left=8;more;left--){
       const next=level.map(({box,widths,versions,at})=>{
         const room=width(box)+.02,first=widths.findIndex(natural=>natural<=room);
         return Math.max(at,Math.min(first<0?1e9:first,versions.length-1));
@@ -56,7 +74,7 @@ function fit(boxes){
       more=false;
       level.forEach((item,i)=>{
         if(next[i]>item.at){
-          choose(item,next[i]);
+          choose(item,left>1?next[i]:item.versions.length-1);
           more=true;
         }
       });
@@ -66,24 +84,27 @@ function fit(boxes){
 function refit(boxes,observing=now=>now()){
   // A choice can show or hide the boxes inside the versions, so they choose with it.
   const changed=new Set(boxes);
-  boxes=[...known.keys()].filter(box=>box.isConnected&&(changed.has(box)||boxes.some(outer=>outer.contains(box))));
+  boxes=[...known.keys()].filter(box=>box.isConnected&&box.hasAttribute(name)&&(changed.has(box)||boxes.some(outer=>outer.contains(box))));
   if(!boxes.length)return;
+  const sheets=root.getRootNode().adoptedStyleSheets;
+  if(!sheets.includes(sheet))sheets.push(sheet);
   // The browser reports an error for a size that changes while it delivers sizes, so those are observed
   // again in the next frame.
   sizes.disconnect();
   fit(boxes);
-  for(const box of boxes)known.set(box,around(box));
+  for(const box of boxes)known.get(box).around=around(box);
   settle();
   observing(observe);
 }
 function observe(){
-  for(const box of known.keys())if(box.isConnected)sizes.observe(box);
-  else known.delete(box);
+  // A row of a windowed list can be given to an item without a box.
+  for(const box of known.keys())if(box.isConnected&&box.hasAttribute(name))sizes.observe(box);
+  else drop(box);
   if(known.size)sizes.observe(document.documentElement);
 }
 function find(){
   const added=[...root.querySelectorAll(`[${name}]`)].filter(box=>!known.has(box));
-  for(const box of added)known.set(box,'');
+  for(const box of added)add(box);
   refit(added);
 }
 function change(rows){
@@ -92,7 +113,7 @@ function change(rows){
     if(box.contains(target)||type==='attributes'&&target.contains(box)&&moved(box))boxes.add(box);
   }
   refit([...boxes]);
-  if(rows.some(row=>row.type==='childList'))find();
+  if(rows.some(row=>row.type==='childList'||row.attributeName===name))find();
 }
 const all=()=>refit([...known.keys()]);
 // WebKit can resolve ready without sending loadingdone.

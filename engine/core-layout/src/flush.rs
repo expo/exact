@@ -364,6 +364,9 @@ impl CoreLayoutDriver {
         let mut chosen = BTreeMap::new();
         #[cfg(exact_view_that_fits)]
         self.measure_versions(true)?;
+        // A box inside a version needs layouts of its own to be measured and to choose.
+        #[cfg(exact_view_that_fits)]
+        let mut choices = MAX_PASSES * self.choosing_depth();
         let (mut pass, mut first) = (1, true);
         loop {
             let res = self
@@ -467,8 +470,11 @@ impl CoreLayoutDriver {
             }
             // What reads the layout below waits for the versions that stay.
             #[cfg(exact_view_that_fits)]
-            if self.choose_versions(&mut chosen)? {
-                self.measure_versions(false)?;
+            if choices > 0 && self.choose_versions(&mut chosen, choices == 1)? {
+                choices -= 1;
+                if choices > 0 {
+                    self.measure_versions(false)?;
+                }
                 continue;
             }
             #[cfg(exact_native_slots)]

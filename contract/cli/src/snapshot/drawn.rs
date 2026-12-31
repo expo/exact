@@ -607,6 +607,11 @@ component Card:
                 6,
                 "does not cut a box",
             ),
+            (
+                "view -exact-view-that-fits=\"horizontal\"\n  text title\n  text \"b\"",
+                6,
+                "does not choose among versions",
+            ),
         ] {
             let found = refusals(view);
             assert!(

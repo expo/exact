@@ -249,6 +249,116 @@ for (const [name, last, steps] of [
   expect(await page.evaluate(() => seen)).toEqual(versions);
 }), 60000);
 
+// The boxes of the shared engine's tests (engine/core-engine/tests/contract/view_that_fits.rs).
+const percentages = ['width="100%"', 'margin-left="100%"', 'padding-left="100%"', 'min-width="150%"', 'max-width="50%"'];
+test('a percentage does not count for the width of a version', () => open('percentages', `component App:
+  view:
+    column:
+${percentages.map((style, i) => `      row width=5000:
+        view -exact-view-that-fits="horizontal" testId="box${i}":
+          view ${style} testId="first${i}":
+            view width=100 height=10
+          view width=20 height=10 testId="second${i}"
+`).join('')}      row width=60:
+        view -exact-view-that-fits="horizontal" testId="one":
+          view width=100 height=10
+`, [], async page => {
+  await frames(page);
+  for (const [i, style] of percentages.entries()) {
+    expect(await width(page, `box${i}`), style).toBe(100);
+    expect(await page.getByTestId(`second${i}`).isVisible(), style).toBe(false);
+  }
+  // One version is contained too.
+  expect(await width(page, 'one')).toBe(60);
+}), 60000);
+
+const chain = [...Array.from({ length: 29 }, (_, i) => [1190 - 20 * i, 20 * i + 20]), [100, 600], [100, 10]];
+test('a box that does not settle shows its last version', () => open('chain', `component App:
+  state wide = 2000
+  action narrow:
+    wide = 1200
+  view:
+    column:
+      button "n" press=narrow testId="to-narrow"
+      view display="grid" grid-template-columns="auto 1fr" width=wide:
+        view aspect-ratio=1
+        view -exact-view-that-fits="horizontal":
+${chain.map(([w, h], i) => `          view width=${w} height=${h} testId="v${i}"\n`).join('')}`, [], async page => {
+  await frames(page);
+  expect(await shown(page, 'v0', 'v29', 'v30')).toEqual(['v0']);
+  await press(page, 'narrow');
+  expect(await shown(page, 'v0', 'v29', 'v30')).toEqual(['v30']);
+}), 60000);
+
+test('a turn that writes the style of a box leaves its choice and its width', () => open('turn', `component App:
+  state thick = false
+  state there = true
+  action pad:
+    thick = !thick
+  action toggle:
+    there = !there
+  view:
+    column:
+      button "pad" press=pad testId="to-pad"
+      button "toggle" press=toggle testId="to-toggle"
+      row width=90:
+        view -exact-view-that-fits="horizontal" testId="box" padding-top=(thick ? 2 : 1) display=(there ? "block" : "none"):
+          view width=100 height=10 testId="full"
+          view width=20 height=10 testId="short"
+      row:
+        view -exact-view-that-fits="horizontal" testId="natural" padding-top=(thick ? 2 : 1) display=(there ? "block" : "none"):
+          view width=100 height=10
+          view width=20 height=10
+`, [], async page => {
+  await frames(page);
+  // The turn runs in the click. What the page has before anything else runs is what the turn left.
+  const click = id => page.evaluate(id => {
+    const at = id => document.querySelector(`[data-testid="${id}"]`);
+    at(id).click();
+    const shown = ['full', 'short'].filter(id => at(id).getClientRects().length);
+    return [getComputedStyle(at('box')).paddingTop, shown.join(), at('natural').getBoundingClientRect().width];
+  }, id);
+  expect(await click('to-pad')).toEqual(['2px', 'short', 100]);
+  await frames(page);
+  await click('to-toggle');
+  await frames(page);
+  expect((await click('to-pad'))[1]).toBe('');
+  await frames(page);
+  expect(await click('to-toggle')).toEqual(['1px', 'short', 100]);
+}), 60000);
+
+test('a windowed row can be given to an item with a box and to one without', () => open('window', `component App:
+  view:
+    list virtualized=true height=200 estimated-item-height=20 testId="list":
+      for i in range(400) key=i:
+        column height=20 width=90:
+          if i % 40 < 20:
+            view -exact-view-that-fits="horizontal":
+              view width=100 height=20
+              text \`fits \${i}\`
+          else:
+            view:
+              view width=10 height=10
+              text \`plain \${i}\`
+`, [], async page => {
+  const wrong = () => page.getByTestId('list').evaluate(list => {
+    const words = [...list.querySelectorAll('*')].filter(node => !node.childElementCount && /^(fits|plain) \d+$/.test(node.textContent));
+    return words.flatMap(word => {
+      const row = word.parentElement, [first, second] = [...row.children].map(node => node.getClientRects().length);
+      const fits = word.textContent.startsWith('fits');
+      return first === (fits ? 0 : 1) && second === 1 && getComputedStyle(row).display === 'block' ? [] : [word.textContent];
+    }).concat(words.length ? [] : ['no rows']);
+  });
+  await frames(page);
+  expect(await wrong()).toEqual([]);
+  for (const top of [400, 800, 600, 1300, 0, 2100, 500]) {
+    await page.getByTestId('list').evaluate((list, top) => list.scrollTop = top, top);
+    await frames(page);
+    await frames(page);
+    expect(await wrong(), `${top}`).toEqual([]);
+  }
+}), 60000);
+
 test('an embedded module that has ended leaves no listener', async () => {
   const app = join(work, 'embed'), site = join(app, 'out');
   mkdirSync(app);
