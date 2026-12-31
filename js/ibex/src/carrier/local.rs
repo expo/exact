@@ -1281,6 +1281,51 @@ mod tests {
         assert!(!failure(&mut start(&open(source), 1.)).is_empty());
     }
 
+    /// A function can ask for a value ahead, and close that stream once the page has the last one.
+    #[test]
+    fn a_value_for_a_stream_that_closed_meanwhile_is_dropped() {
+        let source = r#"
+            let done;
+            const open = () => __exact_turn_host("@stream local/probe#wait", "{}");
+            export async function* run(id) {
+                const first = open();
+                yield id;
+                __exact_turn_host("@close", first);
+                const reply = new Promise(resolve => { done = resolve; });
+                open();
+                yield await reply;
+            }
+            export function __exactLocalPump() {
+                const text = __exact_turn_host("poll", "");
+                if (text) done(JSON.parse(text.slice(text.indexOf(":") + 2))[0]);
+                return !!text;
+            }
+        "#;
+        let mut b = PlanBuilder::new(0, 0);
+        let num = b.primitive(TypeKind::Number);
+        b.source("run", &[num], num);
+        let wait = b.source("wait", &[], num);
+        let probe = ("probe", "local/probe");
+        b.module(wait, probe, "wait", false, true, "", "", "");
+        let ibc = compile_module("probe.ts", source).unwrap().bytes;
+        let config = EngineConfig::default();
+        let carrier = IbexAppCarrier::from_plan(b.finish().unwrap(), ibc, config).unwrap();
+        let carrier = carrier.with_local_streams();
+        let sent = |n: f64| Ok(Value::list(vec![Value::Number(n)]).to_bytes());
+
+        let (mut call, first) = start_pending(&carrier, 1.);
+        assert_eq!(call.take_value(), Some((1, Value::Number(1.).to_bytes())));
+        call.complete(first, sent(7.)).unwrap();
+        call.pull();
+        let requests = call.take_requests();
+        let [closed, second] = requests.as_slice() else {
+            panic!("expected two requests, got {requests:?}")
+        };
+        assert_eq!((closed.id, &*closed.operation), (first, CLOSE));
+        call.complete(second.id, sent(8.)).unwrap();
+        assert_eq!(call.take_value(), Some((2, Value::Number(8.).to_bytes())));
+    }
+
     /// Both failures of a local call that has no room for its bytes name the memory and the size.
     #[test]
     fn a_local_call_without_room_for_its_bytes_names_the_memory_and_the_size() {

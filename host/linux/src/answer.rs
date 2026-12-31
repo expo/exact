@@ -22,7 +22,7 @@ pub(crate) enum Mail {
     #[cfg(any(test, feature = "services"))]
     Sent(u64, Arc<crate::providers::Line>),
     /// The value that this call of app.ts has now.
-    #[cfg(feature = "script-worker")]
+    #[cfg(all(any(test, feature = "services"), feature = "script-worker"))]
     Read(u64, Read),
     /// The app's data source asks for its live queries to be read again.
     #[cfg(any(feature = "queries", feature = "linked-queries"))]
@@ -37,7 +37,7 @@ pub(crate) enum Mail {
 }
 
 /// One value of a function that returned an async iterator.
-#[cfg(feature = "script-worker")]
+#[cfg(all(any(test, feature = "services"), feature = "script-worker"))]
 pub(crate) struct Read {
     /// It counts from one.
     pub sequence: u64,
@@ -56,7 +56,7 @@ impl Mail {
         if let Self::Sent(..) = self {
             return true;
         }
-        #[cfg(feature = "script-worker")]
+        #[cfg(all(any(test, feature = "services"), feature = "script-worker"))]
         if let Self::Read(..) = self {
             return true;
         }

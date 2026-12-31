@@ -59,7 +59,7 @@ impl<
     }
 
     /// Show a value of a function of app.ts, and ask for the next one.
-    #[cfg(feature = "script-worker")]
+    #[cfg(all(feature = "services", feature = "script-worker"))]
     pub(super) fn show_read(&mut self, call: u64, read: crate::answer::Read) {
         let Some(capability) = self.asked.get(&call).cloned() else {
             return;
@@ -75,7 +75,7 @@ impl<
     }
 
     /// Whether the page took the value. If not, the call has failed.
-    #[cfg(any(feature = "services", feature = "script-worker"))]
+    #[cfg(feature = "services")]
     fn show_value(
         &mut self,
         call: u64,

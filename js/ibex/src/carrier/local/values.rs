@@ -37,8 +37,8 @@ impl LocalCall {
             let Some((id, reply)) = self.late.pop_front() else {
                 return;
             };
-            self.complete_reply(id, reply)
-                .expect("the call runs and asked for the reply once");
+            // The function can have closed the stream that this value is for.
+            let _ = self.complete_reply(id, reply);
         }
     }
 }

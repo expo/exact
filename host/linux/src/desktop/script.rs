@@ -361,7 +361,7 @@ impl<C: Clone> CollectionCalls<C> {
                     }
                 }
                 // `exact build` refuses app.ts that reads a stream beside a collection.
-                #[cfg(feature = "script-worker")]
+                #[cfg(all(feature = "providers", feature = "script-worker"))]
                 Mail::Read(id, _) => {
                     self.worker.cancel(id);
                     let why =
