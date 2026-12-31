@@ -7,6 +7,7 @@ fn covered_rows_without_locals_share_one_set_of_removed_paths() {
     ))
     .unwrap();
     let runtime = scope_runtime(&Plan::new(&compiled), "", None);
+    assert!(!runtime.contains("deriveCache"));
     let checks = r#"
 const gone='[[1,2]]',nested='[[1,2],[3,4]]',sibling='[[1,20]]';
 const scope={entries:new Set(['b|n0|'+nested,'r|1|'+sibling,'d|2|'+nested]),
@@ -55,8 +56,8 @@ const empty=scopeCapture('empty',()=>0).scope;
 scopeKeep('again',empty);
 check(0,1);
 for(let i=0;i<2;i++)scopeCapture('child'+i,()=>{
-  scopeUse('b','row');
-  scopeUse('b','row');
+  scopeUse('b|row');
+  scopeUse('b|row');
   routeLocal(0,'[[0,1]]');
   routeLocal(0,'[[0,1]]');
 });
@@ -315,6 +316,80 @@ const assert = require('node:assert/strict');
 assert.deepEqual(walk(root), ['Pick', 'On', 'On', 'Pick', 'Off']);
 buttons(root)[1].onclick(ev());
 assert.deepEqual(walk(root), ['Pick', 'Off', 'Off', 'Pick', 'On']);
+"#,
+    );
+}
+
+#[test]
+fn covered_rows_take_the_key_and_position_from_the_traversal() {
+    let compiled = contract::compile(
+        r#"type Group = { id: number, values: number[] }
+routes nav:
+  tab home "/"
+  tab away "/away"
+  notfound
+component App:
+  state groups = [Group(id=5, values=[9, 9])]
+  view:
+    column:
+      for group, outer in groups key=group.id:
+        for value, inner in group.values key=inner:
+          text (value + outer).toString()
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    let mut scope = Scope::default();
+    scope.flat = true;
+    let mut membership = members::Membership::default();
+    let rows = members::tree(&plan, None, None, &scope, &mut membership).unwrap();
+    let code = rows.join(",");
+    assert!(
+        code.contains("v=>v[0]") && !code.contains(".map("),
+        "{code}"
+    );
+    crate::tests::run_js(&format!(
+        r#"const k="",items=[],s0=[[5,[9,9]]];
+function each(rows,key,emit){{return rows.flatMap((v,i)=>emit(v,key(v,null,i)+':0',null,i))}}
+const paths=[{code}].map(s=>JSON.parse(s.slice(2)).map(pair=>pair[1]).join('/'));
+if(paths.join()!=="5:0,5:0/0:0,5:0/1:0")throw Error(paths);"#
+    ));
+}
+
+#[test]
+fn a_local_write_reuses_the_other_keyed_rows() {
+    use crate::component_factories::component_dom;
+
+    let page = crate::expr_tests::build(
+        r#"component App:
+  view:
+    column:
+      for n in range(3) key=n:
+        Counter(start=n)
+
+component Counter(start: number):
+  state count = start
+  action add:
+    count = count + 1
+  view:
+    button press=add:
+      text count.toString()
+"#,
+    )
+    .unwrap();
+    component_dom::run(
+        &component_dom::extract_scripts(&page),
+        r#"
+const assert = require('node:assert/strict');
+const [a,b,c] = buttons(root);
+const first=a._row, last=c._row;
+assert.ok(first && last);
+b.onclick(ev());
+assert.deepEqual(walk(root), ['0','2','2']);
+const after = buttons(root);
+assert.equal(after[0]._row, first);
+assert.equal(after[2]._row, last);
 "#,
     );
 }

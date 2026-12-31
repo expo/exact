@@ -12,7 +12,31 @@ use exact_motion::{
     Change, Engine, Property, TimingFunction, Transition, TransitionProperty, Transitions, Value,
 };
 
-pub(crate) use exact_motion::native::transition as android_transition;
+pub(crate) fn android_transition(
+    property: TransitionProperty,
+    curve: i32,
+    duration: f64,
+    delay: f64,
+    parameters: [f64; 4],
+) -> Option<Transition> {
+    // The canvas widens f32 seconds to f64. Recover a whole millisecond only
+    // when it encodes to exactly the same word, so 600ms ends at 0.6s.
+    let seconds = |value: f64| {
+        let whole = (value * 1000.).round() / 1000.;
+        if f64::from(whole as f32) == value {
+            whole
+        } else {
+            value
+        }
+    };
+    exact_motion::native::transition(
+        property,
+        curve,
+        seconds(duration),
+        seconds(delay),
+        parameters,
+    )
+}
 
 /// The properties of a gesture that an authored `transition` can time, in the order of their rows.
 const CLOCKED: [Property; 3] = [Property::Translate, Property::Scale, Property::Rotate];
