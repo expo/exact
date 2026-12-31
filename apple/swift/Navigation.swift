@@ -1002,11 +1002,13 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
             if content.isOpaque == clear { content.isOpaque = !clear }
           }
         } else {
-          target = nav.view.superview ?? target
+          if let held = nav.view.superview, held.isDescendant(of: self) { target = held }
         }
       #else
-        let target = placed?.0 ?? self
+        var target = placed?.0 ?? self
       #endif
+      // An app draws a message over the pages as a sibling after them, in the outlet's own view.
+      if placed != nil, let own = views[outlet] { target = own }
       let inserting = nav.view.superview !== target
       if inserting || !tabbedDelta { orderParents.insert(ObjectIdentifier(target)) }
       if inserting {

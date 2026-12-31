@@ -943,6 +943,7 @@ fn check_sibling_hits(walk: &Value) -> Result<()> {
         states[0]["stack"]["navigationFrame"].is_array(),
         "navigation view is absent"
     );
+    assert!(states.iter().all(|s| s["hits"]["Beside"] == "Beside"));
     for state in &states[1..] {
         assert_eq!(
             state["stack"]["navigationFrame"],
