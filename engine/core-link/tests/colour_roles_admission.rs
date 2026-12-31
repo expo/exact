@@ -1096,7 +1096,12 @@ fn a_platform_colour_of_a_design_links() {
             "text \"Label\" color=\"INK\"",
             "text \"Label\" text-decoration-line=\"underline\" text-decoration-color=\"INK\"",
             "canvas surface=board(a=color(\"INK\")) width=8 height=8",
+            "box width=8 height=8 background-image=\"linear-gradient(INK, #000000)\"",
         ] {
+            // No product links a gradient of `AccentColor`, whatever colour the design gives it.
+            if token == "AccentColor" && node.contains("gradient") {
+                continue;
+            }
             let node = node.replace("INK", token);
             let source = format!("component App:\n  view:\n    column:\n      {node}\n");
             std::fs::write(&app, source).unwrap();
