@@ -525,6 +525,7 @@ fn reminders_link_with_the_apps_name_and_icon() {
     ] {
         assert!(module.contains(part), "{part} in {module}");
     }
+    assert!(!module.contains("permission"), "{module}");
     assert_eq!(stage.files["src/reminders/icon.png"], icon);
     let schema: exact_module_schema::ModuleSchema =
         serde_json::from_slice(&stage.files["src/reminders/schema.json"]).unwrap();
@@ -543,6 +544,17 @@ fn reminders_link_with_the_apps_name_and_icon() {
     let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);
     let sender = format!("ID: &str = \"{}-dev\"", &long[..124]);
     assert!(module.contains(&sender), "{module}");
+    // Only an app that asks links the read of the person's choice.
+    let asking = section.split("```contract\n").nth(2).unwrap();
+    let asking = asking.split("```").next().unwrap();
+    fs::write(root.join("app.contract"), asking).unwrap();
+    let (stage, _) = link("com.example.notes", "", true);
+    let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);
+    assert!(
+        module.contains(".map(|package| package.with_permission(|_| allowed(ID)))"),
+        "{module}"
+    );
+
     let badge = guide_block("use setAppBadge, clearAppBadge");
     fs::write(root.join("app.contract"), badge).unwrap();
     let (stage, manifest) = link("com.example.notes", "", false);

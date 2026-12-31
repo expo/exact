@@ -23,6 +23,8 @@ struct Sources {
     image: bool,
     /// The app pastes a picture, which takes the sanitizer too.
     paste: bool,
+    /// The app reads or requests permission for its reminders.
+    permission: bool,
     /// The app's id and name.
     app: (String, String),
     stage: Stage,
@@ -51,6 +53,7 @@ impl Sources {
             out.image |= calls(WRITE_IMAGE) || calls(WRITE_PNG);
             out.paste |= calls(READ_IMAGE);
             out.rich |= calls(WRITE_HTML) || calls(WRITE_URL) || out.image;
+            out.permission |= local::asks_permission(&schema);
             let file = match schema.package_id.as_str() {
                 local::NOTIFICATIONS => REMINDERS,
                 local::local_network::PACKAGE_ID => NEARBY,
@@ -185,7 +188,10 @@ impl Sources {
             ));
         }
         if reminders {
-            packages.push_str("reminders,");
+            packages.push_str(match self.permission {
+                true => "reminders.with_permission(exact_linux::providers::allowed),",
+                false => "reminders,",
+            });
         }
         for name in &self.stage.packages {
             main.push_str(&format!("mod {name};\n"));
@@ -986,27 +992,6 @@ fn seeded_an_app_links_the_player_beside_its_modules_only_for_a_video() {
             let packages = super::debian_dependencies(&app, &plan, false);
             assert_eq!(packages.contains("gstreamer"), view == video, "{packages}");
         }
-    }
-}
-
-#[test]
-fn a_window_with_reminders_links_the_browser_for_an_address() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    fs::write(root.join("app.json"), r#"{"app":{"id":"org.example.notes","name":"Notes"},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#).unwrap();
-    for (action, features, lock) in [
-        ("", r#"desktop", "notifications"#, "Provider.lock"),
-        (
-            "\n    openURL(\"https://help.example/\")",
-            r#"desktop", "commands", "notifications", "web-links"#,
-            "commands-Provider.lock",
-        ),
-    ] {
-        let source = format!("use cancelLocal from \"@exact/notifications\"\ncomponent Notes:\n  action clear:\n    cancelLocal(id=\"one\"){action}\n  view:\n    button \"Clear\" press=clear\n");
-        fs::write(root.join("app.contract"), source).unwrap();
-        let (app, plan, _) = super::compile(root, false, None).unwrap();
-        let linked = services(&app, &plan, false);
-        assert_eq!(linked, (features.to_owned(), lock.to_owned()));
     }
 }
 

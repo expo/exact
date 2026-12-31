@@ -152,6 +152,8 @@ pub(crate) mod login;
 mod nearby;
 #[cfg(feature = "notifications")]
 pub(crate) mod notifications;
+#[cfg(feature = "notifications")]
+pub use notifications::allowed;
 #[cfg(all(test, feature = "notifications"))]
 mod portal_tests;
 #[cfg(feature = "reminders")]

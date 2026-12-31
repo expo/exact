@@ -265,6 +265,7 @@ fn reminders(
     stage.toasts = schema.slices.iter().any(|s| s.name != "badge");
     let mut source = String::from("use exact_windows_app::modules::Package;\n");
     let mut provider = "None".to_owned();
+    let mut permission = "";
     if stage.toasts {
         source.push_str(&toast_sender(stage, root, app)?);
         provider = "Box::new(Reminders(Toasts::new(ID, NAME, ICON)))".into();
@@ -272,13 +273,17 @@ fn reminders(
             provider = format!("Some({provider})");
         }
     }
+    if local::asks_permission(&schema) {
+        source.push_str("use exact_windows_app::modules::reminders::allowed;\n");
+        permission = ".map(|package| package.with_permission(|_| allowed(ID)))";
+    }
     if stage.taskbar_badge {
         source.push_str("use exact_windows_app::modules::badge;\n");
         provider = format!("Box::new(badge::Badges(badge::set, {provider}))");
     }
     source.push_str(&format!(
         r#"pub fn package() -> Result<Package, String> {{
-    Package::linked(include_bytes!("schema.json"), || {provider})
+    Package::linked(include_bytes!("schema.json"), || {provider}){permission}
 }}
 "#
     ));

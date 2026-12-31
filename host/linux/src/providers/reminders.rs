@@ -53,15 +53,61 @@ impl Delivery {
     }
 }
 
+fn asks_permission(operation: &str) -> bool {
+    matches!(operation, local::STATUS | local::REQUEST_PERMISSION)
+}
+
 /// The portal can acknowledge a post before the desktop assigns it an id. Send only
-/// the last valid call per id in a turn. The badge calls share the absent id.
+/// the last valid call per id in a turn. The badge calls share the absent id. A question
+/// about permission needs its own answer and replaces nothing.
 pub(super) fn queue(jobs: &mut Vec<Job>, job: Job) {
-    for prior in &mut *jobs {
-        if prior.arguments.get("id") == job.arguments.get("id") {
-            prior.superseded = true;
+    if !asks_permission(&job.operation) {
+        for prior in &mut *jobs {
+            if !asks_permission(&prior.operation)
+                && prior.arguments.get("id") == job.arguments.get("id")
+            {
+                prior.superseded = true;
+            }
         }
     }
     jobs.push(job);
+}
+
+/// Answers both permission calls with what `read` finds. These desktops have no prompt.
+struct Permission<F> {
+    read: F,
+    reminders: Box<dyn Service>,
+}
+
+impl<F: Fn(&Context) -> Option<bool> + Send> Service for Permission<F> {
+    fn invoke(&mut self, ctx: &Context, operation: &str, args: &Fields) -> Result<Json, String> {
+        if !asks_permission(operation) {
+            return self.reminders.invoke(ctx, operation, args);
+        }
+        let shows = (self.read)(ctx);
+        let state = match shows {
+            Some(true) => "granted",
+            _ => "denied",
+        };
+        Ok(serde_json::json!({"available": shows.is_some(), "state": state}))
+    }
+}
+
+impl Package {
+    /// Only an app that asks for permission links this. `read` says whether the system shows
+    /// the app's reminders, and `None` where nothing shows any.
+    pub fn with_permission(self, read: impl Fn(&Context) -> Option<bool> + Send + 'static) -> Self {
+        let open = self.open;
+        Self {
+            open: Box::new(move || {
+                Box::new(Permission {
+                    read,
+                    reminders: open(),
+                })
+            }),
+            ..self
+        }
+    }
 }
 
 impl Context {

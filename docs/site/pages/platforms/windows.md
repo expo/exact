@@ -370,7 +370,30 @@ Windows keeps a toast in the notification center after the app ends. A click on 
 
 The app needs no installer for this. Its first reminder writes `app.name` and the largest square PNG in `icons` under `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\<app.id>`, where Windows looks up the sender of a toast. `exact dev windows` uses `<app.id>-dev`. Deleting the app's folder leaves the key, so an uninstaller should delete it.
 
-Windows asks for no permission. If the person turns the app's notifications off in **Settings → System → Notifications**, no toast appears and the app is not told. You can also call `scheduleLocal` with `id`, `title` and optional `body`, and `cancelLocal` with `id`, from `app.ts`. `exact test --target windows` shows no toast.
+Windows asks for no permission. If the person turns the app's notifications off in **Settings → System → Notifications**, no toast appears. To tell them, read the choice and read it again when they come back to the window:
+
+```contract
+use scheduleLocal, notificationStatus, NotificationStatus from "@exact/notifications"
+type Page = { hasFocus: bool }
+component App:
+  resource page = exactPage() as shape Page
+  resource permission = notificationStatus() as shape NotificationStatus
+  action checkAgain:
+    refresh permission
+  action remind:
+    scheduleLocal(id="note-42", title="Review the draft")
+  task returned when page.hasFocus key=page.hasFocus:
+    change(checkAgain)
+  view:
+    column gap=8:
+      if permission.state == "denied":
+        text "Turn on notifications for this app in Settings to get reminders."
+      button "Remind me" press=remind
+```
+
+`permission.state` is `"granted"` or `"denied"`, never `"prompt"`. The same code runs on [the other hosts](../../../@main/modules/PACKAGES.md#exactnotifications), where the answer can also be `"prompt"`.
+
+You can also call `scheduleLocal` with `id`, `title` and optional `body`, and `cancelLocal` with `id`, from `app.ts`. `exact test --target windows` shows no toast.
 
 The build compiles the program on your computer, so it needs the tools that [an app's own module](#call-win32) needs.
 
