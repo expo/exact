@@ -245,6 +245,8 @@ pub(super) fn engine<C: crate::Sources>(
         };
         #[cfg(feature = "authored-tests")]
         let (mut delivered, mut hold, mut dragging) = (Some(0), None, false);
+        #[cfg(feature = "authored-tests")]
+        let (mut client, mut changes) = ([size.0, size.1, dpi], Vec::new());
         let mut input = targets.capture(Input::Tick);
         let mut pending = None;
         #[cfg(feature = "app-code")]
@@ -319,6 +321,8 @@ pub(super) fn engine<C: crate::Sources>(
             if matches!(input.input, Input::Size(..) | Input::Resize(..)) {
                 minimized_at = input.minimized_at;
             }
+            #[cfg(feature = "authored-tests")]
+            crate::authored::resize(&mut client, &mut changes, &input.input);
             match input.input {
                 Input::Size(w, h) | Input::Resize((w, h), _) => minimized = w == 0 || h == 0,
                 _ => (),
@@ -522,7 +526,7 @@ pub(super) fn engine<C: crate::Sources>(
             }
             // The window has its messages about fields and documents by now.
             #[cfg(feature = "authored-tests")]
-            if observations::publish(&display, handle, delivered, !elsewhere, hold)? {
+            if observations::publish(&display, handle, delivered, !elsewhere, hold, &changes)? {
                 observations::keep_still(hold.take())?;
             }
             let clock = start.elapsed();
