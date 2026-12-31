@@ -2194,11 +2194,11 @@ On iOS 17 and later the report inherits the app’s appearance and text
 size. On iOS 16, use explicit colours and font sizes if they must match
 the screen.
 
-On macOS the report uses the window’s appearance. Use the default AppKit
-renderer. Build from source without a collection. On iOS, also leave out
-Canvas and world. To introduce a template in an update, first ship a
-binary that includes one. In a view shared with other platforms, guard
-the template and its share action with
+On macOS the report uses the window’s appearance. Build from source
+without a collection. On iOS, also leave out Canvas and world. To
+introduce a template in an update, first ship a binary that includes one.
+In a view shared with other platforms, guard the template and its share
+action with
 `if page.platform == "ios" || page.platform == "macos":`. On Android,
 share a visible element instead.
 

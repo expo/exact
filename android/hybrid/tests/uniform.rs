@@ -273,6 +273,16 @@ fn page_for_android(mut page: String) -> String {
         let end = "      row:\n".len() + inner.map(str::len).sum::<usize>();
         page.replace_range(from..from + end, "");
     }
+    // Android copies no picture of an element.
+    for (from, to) in [
+        ("use readImage", "routes nav:"),
+        ("  mutation pasted", "  view:"),
+        ("      row id=\"card\"", "      list listStyle"),
+    ] {
+        let from = page.find(from).unwrap();
+        let end = from + page[from..].find(to).unwrap();
+        page.replace_range(from..end, "");
+    }
     page
 }
 
