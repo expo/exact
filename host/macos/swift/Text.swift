@@ -651,6 +651,7 @@ struct MacLabelText: Hashable {
 struct MacLabel: Hashable {
   // Synthesized equality compares inexpensive style fields before the text and runs.
   let alignment: NSTextAlignment
+  let direction: NSWritingDirection
   let decoration: UInt32
   let spacing: Float
   let lineHeight: CGFloat?
@@ -745,9 +746,9 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
 
   func configure(
     text: String, font: NSFont, lightInk: UInt32, darkInk: UInt32, hasInk: Bool,
-    alignment: NSTextAlignment, decoration: UInt32, spacing: Float, lineHeight: CGFloat?,
-    clamp: Int, ellipsis: Bool, keepsEnd: Bool = false, tightening: Bool? = nil,
-    whitespace: UInt32,
+    alignment: NSTextAlignment, direction: NSWritingDirection = .natural, decoration: UInt32,
+    spacing: Float, lineHeight: CGFloat?, clamp: Int, ellipsis: Bool, keepsEnd: Bool = false,
+    tightening: Bool? = nil, whitespace: UInt32,
     paint: ExactScenePaint? = nil,
     runs: MacInlineRuns = MacInlineRuns(), insets: NSEdgeInsets = NSEdgeInsets(),
     smoothing: MacSmoothing = MacSmoothing(), lineInk: TextLineInk = TextLineInk(),
@@ -756,8 +757,8 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     let displayed = shownText(runs.joined) ?? normalizeMacWhitespace(text, whitespace: whitespace)
     let effectiveClamp = macWhitespaceIsNowrap(whitespace) ? 1 : clamp
     let next = MacLabel(
-      alignment: alignment, decoration: decoration, spacing: spacing, lineHeight: lineHeight,
-      clamp: effectiveClamp,
+      alignment: alignment, direction: direction, decoration: decoration, spacing: spacing,
+      lineHeight: lineHeight, clamp: effectiveClamp,
       clips: !macWhitespaceWraps(whitespace) && !(ellipsis && effectiveClamp == 1),
       ellipsis: ellipsis, keepsEnd: keepsEnd, tightening: tightening,
       inset: CGPoint(x: insets.left, y: insets.top),
@@ -801,7 +802,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     -> NSAttributedString
   {
     let style = label.lineHeight.map(macParagraphStyle) ?? NSMutableParagraphStyle()
-    style.alignment = label.alignment
+    (style.alignment, style.baseWritingDirection) = (label.alignment, label.direction)
     if label.ellipsis {
       style.allowsDefaultTighteningForTruncation =
         label.tightening ?? (label.spacing == 0 && !hasSpacedRun(label.runs))
@@ -935,6 +936,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
   )? {
     guard macosHasScroll || macosHasTypography, label.runs.joined == nil,
       label.lineHeight == nil, label.decoration == 0,
+      label.direction == .natural || ascii && label.direction == .leftToRight,
       label.text.utf8.count <= 256, ascii || !macNeedsTextFrame(label.text)
     else { return nil }
     let attrs: CFDictionary =
@@ -1054,6 +1056,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       attributedString: text.attributedSubstring(
         from: NSRange(location: start, length: end - start)))
     let paragraph = NSMutableParagraphStyle()
+    paragraph.baseWritingDirection = label.direction
     (paragraph.alignment, paragraph.lineBreakMode, paragraph.allowsDefaultTighteningForTruncation) =
       (label.alignment, .byTruncatingTail, label.tightens)
     // AppKit positions the baseline using every font before the first
@@ -1097,6 +1100,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       return
     }
     let paragraph = NSMutableParagraphStyle()
+    paragraph.baseWritingDirection = label.direction
     (paragraph.alignment, paragraph.lineBreakMode, paragraph.allowsDefaultTighteningForTruncation) =
       (
         label.alignment, label.cutsMiddle ? .byTruncatingMiddle : .byTruncatingTail,
