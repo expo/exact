@@ -75,7 +75,10 @@ pub(super) fn check(
 
     let sources = match options.app_dir.as_deref() {
         Some(app) => {
-            if let Ok(Some((app_code::Language::Kotlin, _))) = app_code::detect(app) {
+            if app_code::detect_all(app)
+                .ok()
+                .is_some_and(|v| v.iter().any(|(l, _)| *l == app_code::Language::Kotlin))
+            {
                 for keep in [
                     "exact.app.JniBridge",
                     "exact.app.JniSession",

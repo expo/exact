@@ -735,6 +735,17 @@ unsafe fn modifiers() -> Held {
     }
 }
 
+#[cfg(feature = "copy-text")]
+unsafe fn in_foreground(hwnd: HWND) -> bool {
+    GetForegroundWindow() == hwnd && holds(hwnd, GetFocus()) && IsWindowVisible(hwnd) != 0
+}
+
+/// The text editor is a child that holds the focus while its field does.
+#[cfg(feature = "copy-text")]
+unsafe fn holds(hwnd: HWND, focus: HWND) -> bool {
+    focus == hwnd || cfg!(feature = "forms") && IsChild(hwnd, focus) != 0
+}
+
 unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let sender = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Port;
     if sender.is_null() {
@@ -870,12 +881,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
         );
     }
     #[cfg(feature = "copy-text")]
-    let foreground = || {
-        let focus = GetFocus();
-        // The text editor is a child that holds the focus while its field does.
-        let focused = focus == hwnd || cfg!(feature = "forms") && IsChild(hwnd, focus) != 0;
-        GetForegroundWindow() == hwnd && focused && IsWindowVisible(hwnd) != 0
-    };
+    let foreground = || in_foreground(hwnd);
     #[cfg(feature = "controls")]
     if message == options::FAILED {
         options::report(hwnd, wparam);
@@ -919,7 +925,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     }
     #[cfg(feature = "copy-text")]
     match message {
-        WM_KILLFOCUS | WM_CANCELMODE | WM_CLOSE | WM_ENDSESSION => {
+        _ if copies::expires(message, wparam, |focus| holds(hwnd, focus as HWND)) => {
             let mut pending = targets.copies.lock().unwrap();
             pending.cancel();
             #[cfg(feature = "text-export")]

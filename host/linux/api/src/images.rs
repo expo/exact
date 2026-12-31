@@ -320,6 +320,12 @@ impl Images {
         !self.urls.is_empty() || !self.origins.is_empty()
     }
 
+    /// Whether a picture comes from an `https` address.
+    pub fn secure(&self) -> bool {
+        let mut places = self.urls.iter().chain(&self.origins);
+        places.any(|place| place.starts_with("https://"))
+    }
+
     pub fn permits(&self, url: &str) -> bool {
         read_url(url)
             && (self.urls.contains(url) || origin(url).is_some_and(|o| self.origins.contains(o)))

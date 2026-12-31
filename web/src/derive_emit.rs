@@ -214,6 +214,24 @@ pub(super) fn instantiate_callees(
     out
 }
 
+// The step counter follows the group flag even if the page never shares groups.
+pub(super) fn call_end(nested: bool, steps: bool) -> &'static str {
+    match (nested, steps) {
+        (true, true) => ",1,$run));}",
+        (false, true) => ",0,$run));}",
+        (true, false) => ",1);}",
+        (false, false) => ");}",
+    }
+}
+
+pub(super) fn return_prefix(steps: bool, unsettled: bool) -> &'static str {
+    match (steps, unsettled) {
+        (true, true) => "return $derive(true,$run=>",
+        (true, false) => "return $derive(false,$run=>",
+        (false, _) => "return ",
+    }
+}
+
 impl StructuredDerive {
     fn raw_len(&self, id: u32) -> usize {
         let id_len = digits_len(id as usize);
@@ -234,23 +252,12 @@ impl StructuredDerive {
             let sl = digits_len(self.route_slots[pos]);
             len += "const s".len() + sl + "=routeLocal(".len() + sl + ",k).value;".len();
         }
-        if self.list_steps {
-            len += "return $derive('".len()
-                + id_len
-                + "|'+k,".len()
-                + if self.unsettled { 4 } else { 5 }
-                + ",$run=>".len();
-        } else {
-            len += "return ".len();
-        }
+        len += return_prefix(self.list_steps, self.unsettled).len();
         len += "derived(".len()
             + id_len
             + ",k,".len()
             + instantiated_len(&self.deps_template, &self.callees, &self.route_slots, None)
             + ",()=>".len();
-        if self.list_steps {
-            len += "$run(()=>".len();
-        }
         if self.development {
             len += "($wd(),".len() + id_len;
         }
@@ -268,17 +275,7 @@ impl StructuredDerive {
         if self.development {
             len += 1;
         }
-        if self.list_steps {
-            len += 1;
-        }
-        if self.nested {
-            len += ",1".len();
-        }
-        len += 1;
-        if self.list_steps {
-            len += 1;
-        }
-        len += ";}".len();
+        len += call_end(self.nested, self.list_steps).len();
         len
     }
 
@@ -304,11 +301,7 @@ impl StructuredDerive {
             let s = self.route_slots[pos];
             let _ = write!(out, "const s{s}=routeLocal({s},k).value;");
         }
-        if self.list_steps {
-            let _ = write!(out, "return $derive('{id}|'+k,{},$run=>", self.unsettled);
-        } else {
-            out.push_str("return ");
-        }
+        out.push_str(return_prefix(self.list_steps, self.unsettled));
         let _ = write!(out, "derived({id},k,");
         write_instantiated(
             out,
@@ -318,9 +311,6 @@ impl StructuredDerive {
             None,
         );
         out.push_str(",()=>");
-        if self.list_steps {
-            out.push_str("$run(()=>");
-        }
         if self.development {
             let _ = write!(out, "($wd({id}),");
         }
@@ -347,17 +337,7 @@ impl StructuredDerive {
         if self.development {
             out.push(')');
         }
-        if self.list_steps {
-            out.push(')');
-        }
-        if self.nested {
-            out.push_str(",1");
-        }
-        out.push(')');
-        if self.list_steps {
-            out.push(')');
-        }
-        out.push_str(";}");
+        out.push_str(call_end(self.nested, self.list_steps));
     }
 
     fn template_len(
@@ -398,13 +378,7 @@ impl StructuredDerive {
             let pl = digits_len(pos);
             len += "const $r".len() + pl + "=routeLocal($s".len() + pl + ",k).value;".len();
         }
-        if self.list_steps {
-            len += "return $derive($id+'|'+k,".len()
-                + if self.unsettled { 4 } else { 5 }
-                + ",$run=>".len();
-        } else {
-            len += "return ".len();
-        }
+        len += return_prefix(self.list_steps, self.unsettled).len();
         len += "derived($id,k,".len()
             + instantiated_len(
                 &self.deps_template,
@@ -413,9 +387,6 @@ impl StructuredDerive {
                 Some(callee_modes),
             )
             + ",()=>".len();
-        if self.list_steps {
-            len += "$run(()=>".len();
-        }
         if self.development {
             len += "($wd($id),".len();
         }
@@ -441,17 +412,7 @@ impl StructuredDerive {
         if self.development {
             len += 1;
         }
-        if self.list_steps {
-            len += 1;
-        }
-        if self.nested {
-            len += ",1".len();
-        }
-        len += 1;
-        if self.list_steps {
-            len += 1;
-        }
-        len += ";}".len();
+        len += call_end(self.nested, self.list_steps).len();
         len
     }
 
@@ -495,11 +456,7 @@ impl StructuredDerive {
         for &pos in self.route_slot_decls.iter() {
             let _ = write!(out, "const $r{pos}=routeLocal($s{pos},k).value;");
         }
-        if self.list_steps {
-            let _ = write!(out, "return $derive($id+'|'+k,{},$run=>", self.unsettled);
-        } else {
-            out.push_str("return ");
-        }
+        out.push_str(return_prefix(self.list_steps, self.unsettled));
         out.push_str("derived($id,k,");
         write_instantiated(
             out,
@@ -509,9 +466,6 @@ impl StructuredDerive {
             Some(callee_modes),
         );
         out.push_str(",()=>");
-        if self.list_steps {
-            out.push_str("$run(()=>");
-        }
         if self.development {
             out.push_str("($wd($id),");
         }
@@ -541,17 +495,7 @@ impl StructuredDerive {
         if self.development {
             out.push(')');
         }
-        if self.list_steps {
-            out.push(')');
-        }
-        if self.nested {
-            out.push_str(",1");
-        }
-        out.push(')');
-        if self.list_steps {
-            out.push(')');
-        }
-        out.push_str(";}");
+        out.push_str(call_end(self.nested, self.list_steps));
     }
 
     fn label_arg<'a>(&'a self, label_prefix: Option<&str>) -> &'a str {

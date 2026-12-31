@@ -705,16 +705,20 @@ pub(super) fn finite_lower(
             if let Some(slot) = value.slot {
                 names.extend(crate::option_color::tokens(cx.plan, slot).map(String::from));
             }
-            let mut arms = String::new();
+            let mut colours = Vec::with_capacity(names.len());
             for text in names {
                 let css = map(&Value::str(&text)).map_err(|e| {
                     format!(
                         "{row} can receive {text:?}; write a colour such as \"transparent\" ({e})"
                     )
                 })?;
-                let key = crate::resource::quote(&text);
-                arms.push_str(&format!("if(v==={key})return {css};"));
+                colours.push((text, css));
             }
+            // JavaScript compares strings by UTF-16 code unit.
+            if colours.len() > PALETTE_GROUP {
+                colours.sort_unstable_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+            }
+            let arms = colour_cases(&colours);
             Ok(format!(
                 "((v)=>{{{arms}if(typeof v!=='string'||!/^#[0-9a-fA-F]{{6}}$/.test(v))throw Error('Expected #RRGGBB for {row}, got '+v);return '{name}:'+v+';{reset}'}})({})",
                 value.js
@@ -769,6 +773,29 @@ pub(super) fn finite_lower(
         crate::derive::flush_pending_in_js(plan, &pending, &js)?;
     }
     Ok((js, traps))
+}
+
+const PALETTE_GROUP: usize = 16;
+
+// Search one short group of literal keys. A miss falls through to the hex check.
+fn colour_cases(colours: &[(String, String)]) -> String {
+    use crate::resource::{comma, quote};
+    if colours.len() < 4 {
+        return colours
+            .iter()
+            .map(|(key, css)| format!("if(v==={})return {css};", quote(key)))
+            .collect();
+    }
+    if colours.len() <= PALETTE_GROUP {
+        let keys = comma(colours.iter().map(|(key, _)| quote(key)));
+        let css = comma(colours.iter().map(|(_, css)| css));
+        return format!("{{const i=[{keys}].indexOf(v);if(i>=0)return [{css}][i];}}");
+    }
+    let (left, right) = colours.split_at(colours.len() / 2);
+    let pivot = quote(&right[0].0);
+    let left = colour_cases(left);
+    let right = colour_cases(right);
+    format!("if(typeof v==='string'&&v<{pivot}){{{left}}}else{{{right}}}")
 }
 
 /// Helper for `LoadDerive` under `scope.lazy_conditions`: returns a lazy `Entry` that calls
