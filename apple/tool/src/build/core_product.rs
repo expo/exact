@@ -340,8 +340,8 @@ impl Selected {
             self.config.reader_links = !reader::listeners(plan, EventKind::Navigate).is_empty();
             self.config.reader_place = !reader::listeners(plan, EventKind::Scroll).is_empty()
                 || reader::opens_at_a_place(plan);
-            self.config.document_commands = exact_core_plan::document_commands_required(plan);
         }
+        self.config.document_commands = reader::document_commands(plan);
         if let Some((_, message)) = exact_apple_stamp::classify::unlinked_field_decorations(plan) {
             reject_if!(!per_app => message.into());
             self.config.field_decorations = true;

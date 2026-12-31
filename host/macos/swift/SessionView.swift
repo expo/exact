@@ -705,6 +705,7 @@ final class SessionView: SessionViewBase {
       }
     case 66: clearMacDocumentSelection(self)
     case 80...85: videoSeek.apply(self, kind, arg)
+    case 103 where macOpenEditorFind(self, arg): return
     case 86...89, 103: frameCommands.apply(self, kind, arg)
     case 3: blurMacNode(activeFocusedMacNodeId())
     default:

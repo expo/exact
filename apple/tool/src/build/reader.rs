@@ -8,6 +8,15 @@ use exact_plan::{EventKind, Plan};
 use exact_schema::{NodeType, PropId};
 use std::{fmt::Write, fs, path::Path, path::PathBuf};
 
+/// Both Apple hosts send Find through the document command stream, even without a reader.
+pub fn document_commands(plan: &Plan) -> bool {
+    if exact_core_link::reader::selected(plan) {
+        exact_core_plan::document_commands_required(plan)
+    } else {
+        exact_core_plan::native_tables::editor_find(plan) && exact_core_plan::opens_find(plan)
+    }
+}
+
 /// One-based declaration numbers, shared by all instances of a frame.
 pub fn listeners(plan: &Plan, event: EventKind) -> Vec<usize> {
     exact_core_plan::native_tables::listeners(plan, event)

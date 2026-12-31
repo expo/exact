@@ -93,6 +93,10 @@ impl SwiftHooks {
         config.editor_find = textarea && enabled(exact_core_plan::native_tables::editor_find);
         if config.editor_find {
             sources.group("keyboard", &["TextAreaFind", "FindEscape"]);
+            if enabled(exact_core_plan::opens_find) {
+                sources.focus(true);
+                sources.swift(true, "keyboard/OpenEditorFind");
+            }
         }
         self.field_decorations = config.field_decorations;
         sources.swift(

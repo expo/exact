@@ -41,8 +41,11 @@ extension ExactMacAppDelegate {
     until("edit") { text("note") == "x" + note && macEditsSettled(host) }
     area.moveToEndOfDocument(nil)
     until("end") { area.visibleRect.minY > 0 }
-    key("f", 3)
+    let other = host.views[id("other")!] as! SceneTextAreaScroll
+    precondition(window.makeFirstResponder(other.textArea))
+    precondition(host.performAccessiblePress(id("find")!))
     until("open") { scroll.isFindBarVisible && window.firstResponder !== area }
+    precondition(!other.isFindBarVisible)
     let query = window.firstResponder as! NSTextView
     query.selectAll(nil)
     query.insertText("needle", replacementRange: query.selectedRange())

@@ -8,6 +8,7 @@ fn open_find_admission_matches_the_archive() {
     let dir = tempfile::tempdir().unwrap();
     for frame in [
         "",
+        r#"      textarea id="chapter" bind=target aria-label="Note" -exact-find=true"#,
         r#"      iframe "data:text/html,Hello" id="chapter" sandbox="" height=300"#,
     ] {
         let source = format!(

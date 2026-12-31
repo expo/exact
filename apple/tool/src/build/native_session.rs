@@ -580,6 +580,7 @@ impl Host {
                 (hooks.control_focus, "exact_control_focus"),
                 (number, "exact_number_field"),
                 (editor_find, "exact_editor_find"),
+                (commands.documents, "exact_document_commands"),
                 (exact_core_plan::pinches(plan), "exact_pinch"),
                 (
                     exact_core_plan::presentation::conditional_pan(plan),
@@ -806,6 +807,10 @@ impl Host {
         if hooks.field {
             files.swift(hooks.field_length, "controls/FieldLength");
             files.swift(editor_find, "keyboard/TextAreaFind");
+            if editor_find && exact_core_plan::opens_find(plan) {
+                files.focus(true);
+                files.swift(true, "keyboard/OpenEditorFind");
+            }
             let refuses = hooks.field_length || selection::field_refuses(plan);
             files.swift(refuses, "controls/FieldPaste");
             files.swift(refuses, "controls/FieldLimit");

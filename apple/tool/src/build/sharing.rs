@@ -206,8 +206,7 @@ pub(super) fn select(
         player: exact_core_plan::any_command(plan, |name, _| {
             name == "fastSeek" || name.ends_with("PictureInPicture")
         }),
-        documents: exact_core_link::reader::selected(plan)
-            && exact_core_plan::document_commands_required(plan),
+        documents: super::reader::document_commands(plan),
         key_surface: exact_core_link::plan_uses_field_commands(plan)
             && (crate::selection::key_box(plan)
                 || crate::selection::key_canvas(plan)

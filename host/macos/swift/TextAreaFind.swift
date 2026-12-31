@@ -9,6 +9,17 @@ extension SceneTextAreaView {
   }
 }
 
+@MainActor func macOpenEditorFind(_ host: SessionView, _ id: UInt32) -> Bool {
+  guard let area = (host.views[id] as? SceneTextAreaScroll)?.textArea else { return false }
+  guard area.usesFindBar, !area.hasMarkedText(), host.focusMacNodeById(id, notifyEngine: true),
+    area.window?.firstResponder === area
+  else { return true }
+  let item = NSMenuItem()
+  item.tag = NSTextFinder.Action.showFindInterface.rawValue
+  area.performTextFinderAction(item)
+  return true
+}
+
 @MainActor func macReleaseFindBar(_ scroll: NSScrollView) {
   guard scroll.findBarView != nil else { return }
   scroll.isFindBarVisible = false
