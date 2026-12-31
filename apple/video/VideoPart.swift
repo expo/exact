@@ -2,13 +2,14 @@ import AVFoundation
 
 /// What watches one player for its part. It stops when it is released.
 private final class PartObservers {
-  let player: AVPlayer
+  let player: AVQueuePlayer
   var center: [NSObjectProtocol] = []
   var rate: NSKeyValueObservation?
   /// Hears when a part ends whose next part starts there.
   var seam: Any?
+  var queued: (item: AVPlayerItem, change: NSKeyValueObservation)?
 
-  init(_ player: AVPlayer) { self.player = player }
+  init(_ player: AVQueuePlayer) { self.player = player }
 
   func dropSeam() {
     if let seam { player.removeTimeObserver(seam) }
@@ -22,8 +23,7 @@ private final class PartObservers {
 }
 
 /// Plays the part of a file between `startTime` and `endTime`, and then the part that the app set
-/// meanwhile. One item plays them all: a queue of items leaves the same gap before a part from
-/// elsewhere, and a floating window and the reports follow one item. Both Apple hosts share this.
+/// meanwhile. Both Apple hosts keep the same player and layer across a change of part.
 @MainActor private final class VideoPart {
   struct Span: Equatable {
     var start = 0.0
@@ -75,7 +75,7 @@ private final class PartObservers {
   }
 
   /// A player for another file starts with the part that the app asks for.
-  func enter(_ player: AVPlayer?) {
+  func enter(_ player: AVQueuePlayer?) {
     starts = false
     (span, next, rests, moves, observers) = (asked, nil, false, false, nil)
     guard let player else { return }
@@ -83,7 +83,7 @@ private final class PartObservers {
     follow()
   }
 
-  private func watch(_ player: AVPlayer) {
+  private func watch(_ player: AVQueuePlayer) {
     let observers = PartObservers(player)
     func observe(
       _ name: Notification.Name, _ handle: @escaping @MainActor (VideoPart) -> Void
@@ -126,6 +126,7 @@ private final class PartObservers {
     guard asked != (next ?? span) else {
       return rests && loops && !paused ? (span.start, true) : nil
     }
+    discardQueued()
     next = nil
     guard asked != span else { return nil }
     if !paused && !rests {
@@ -139,6 +140,8 @@ private final class PartObservers {
   /// Where a move to `time` ends. One into the next part starts that part at once.
   func within(_ time: Double) -> Double {
     crossed()
+    // A seek can finish the current part itself. Requeue on arrival if it still has time left.
+    discardQueued()
     if let next, next.contains(time) { (span, self.next) = (next, nil) }
     rests = view.player?.rate == 0 && time >= span.end
     moves = true
@@ -150,16 +153,50 @@ private final class PartObservers {
     return min(max(first, time), end - 0.001)
   }
 
+  private func discardQueued() {
+    guard let observers, let queued = observers.queued else { return }
+    observers.queued = nil
+    observers.player.actionAtItemEnd = .pause
+    observers.player.remove(queued.item)
+  }
+
+  /// Seeking before insertion lets the queue decode the new picture while the old part plays.
+  private func prepare(_ next: Span, after item: AVPlayerItem) {
+    guard let observers, observers.queued == nil,
+      let asset = item.asset as? AVURLAsset, asset.url.isFileURL,
+      next.start < item.duration.seconds,
+      item.currentTime().seconds < min(span.end, item.duration.seconds) - 0.001
+    else { return }
+    let queue = observers.player
+    let target = AVPlayerItem(asset: asset)
+    guard queue.canInsert(target, after: item) else { return }
+    if next.end.isFinite {
+      target.forwardPlaybackEndTime = CMTime(seconds: next.end - 0.001, preferredTimescale: 90_000)
+    }
+    let start = CMTime(seconds: next.start, preferredTimescale: 90_000)
+    target.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero) { _ in }
+    let change = queue.observe(\.currentItem) { [weak self, weak target] _, _ in
+      DispatchQueue.main.async {
+        guard let self, let target, self.observers?.queued?.item === target else { return }
+        self.crossed()
+      }
+    }
+    observers.queued = (target, change)
+    queue.insert(target, after: item)
+  }
+
   /// Brings the end of the item and what happens there in line with the parts.
   func follow() {
     guard let player = observers?.player, let item = player.currentItem else { return }
     observers?.dropSeam()
     let joined = next.map(span.meets) ?? false
-    // The frame that starts at the end does not show.
-    let end = (joined ? next!.end : span.end) - 0.001
+    if let next, !joined, !moves, !rests { prepare(next, after: item) }
+    let queued = observers?.queued != nil
+    // A stop holds the last picture. An advancing queue needs the full audio interval.
+    let end = (joined ? next!.end : span.end) - (queued ? 0 : 0.001)
     // Stop the clock at the boundary even when the main queue is busy. Setting .pause
     // while the player already stands at the end can drop the item from the queue.
-    player.actionAtItemEnd = rests || moves ? .none : .pause
+    player.actionAtItemEnd = rests || moves ? .none : (queued ? .advance : .pause)
     // An item ends at once if it is past its new end, so on the way back that waits for the
     // arrival.
     if item.status != .readyToPlay || item.currentTime().seconds < end {
@@ -197,9 +234,16 @@ private final class PartObservers {
 
   /// The player went on into the next part. An update of the view can come before the word of that.
   private func crossed() {
-    guard let next, span.meets(next), !moves,
-      let time = observers?.player.currentTime().seconds, time >= span.end - 0.001
-    else { return }
+    guard let next, let observers, !moves else { return }
+    if let queued = observers.queued {
+      guard observers.player.currentItem === queued.item else { return }
+      observers.queued = nil
+      observers.player.actionAtItemEnd = .pause
+    } else {
+      guard span.meets(next), observers.player.currentTime().seconds >= span.end - 0.001 else {
+        return
+      }
+    }
     advance(to: next)
   }
 
@@ -210,6 +254,10 @@ private final class PartObservers {
 
   private func reachedEnd() {
     guard view.resumeAt == nil else { return }
+    if let queued = observers?.queued {
+      guard queued.item === observers?.player.currentItem else { return }
+      crossed()
+    }
     if let next {
       advance(to: next)
     } else if !loops {
@@ -224,6 +272,7 @@ private final class PartObservers {
 
   /// The system's own controls move the player anywhere in the file.
   private func jumped() {
+    crossed()
     guard view.resumeAt == nil, let time = observers?.player.currentTime().seconds,
       time < span.start - 0.2 || time > span.end + 0.1
     else { return }
@@ -239,7 +288,7 @@ private final class PartObservers {
   objc_setAssociatedObject(view, VideoPart.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
 }
 @MainActor func playsPart(_ view: SceneVideoView) -> Bool { VideoPart.of(view) != nil }
-@MainActor func enterPart(_ view: SceneVideoView, _ player: AVPlayer?) {
+@MainActor func enterPart(_ view: SceneVideoView, _ player: AVQueuePlayer?) {
   VideoPart.of(view)?.enter(player)
 }
 @MainActor func followVideoPart(_ view: SceneVideoView) { VideoPart.of(view)?.follow() }

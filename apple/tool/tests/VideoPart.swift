@@ -27,8 +27,9 @@ let videoReturns: Notification.Name? = nil
     }
     let now = CACurrentMediaTime()
     let time = output!.frames.itemTime(forHostTime: now)
+    var display = CMTime.invalid
     guard output!.frames.hasNewPixelBuffer(forItemTime: time),
-      let picture = output!.frames.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil)
+      let picture = output!.frames.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: &display)
     else { return }
     CVPixelBufferLockBaseAddress(picture, .readOnly)
     defer { CVPixelBufferUnlockBaseAddress(picture, .readOnly) }
@@ -37,7 +38,11 @@ let videoReturns: Notification.Name? = nil
     let row = CVPixelBufferGetHeight(picture) / 2 * CVPixelBufferGetBytesPerRow(picture)
     let number =
       (0..<8).reduce(0) { $0 * 2 + (bytes[row + ($1 * field + field / 2) * 4] > 127 ? 1 : 0) } - 1
-    if number >= 0, frames.last?.number != number { frames.append((number, now)) }
+    precondition(number >= 0, "black frame")
+    if frames.last?.number != number {
+      // At normal speed the picture was due this far before the poll.
+      frames.append((number, now - (time - display).seconds))
+    }
   }
 
   func run(_ seconds: Double) {
@@ -124,7 +129,9 @@ let videoReturns: Notification.Name? = nil
     window.isHidden = false
     var updates: [Double] = []
     var ends: [Double] = []
+    var starts = 0
     let record: (SceneNativeEvent, Double, String) -> Void = { [self] event, seconds, _ in
+      if event == .playing { starts += 1 }
       if event == .seeked { return }
       if event == .timeupdate {
         updates.append(seconds)
@@ -212,8 +219,25 @@ let videoReturns: Notification.Name? = nil
       play(1, 2)
       past(40)
       ends = []
+      starts = 0
+      let queue = view.player!
+      precondition(queue.items().count == 1)
       author(next.0, next.1)
+      let prepared = queue.items().last
+      precondition(queue.items().count == 2, "no next picture prepared")
+      precondition(queue.currentItem?.forwardPlaybackEndTime.seconds == 2)
+      precondition(prepared?.currentTime().seconds == next.0, "wrong opening time")
       ended(2)
+      precondition(queue === player && queue.currentItem === prepared && queue.items().count == 1)
+      precondition(queue === view.playerLayer.player && starts == 0, "restarted between parts")
+      // On a busy machine a poll can miss pictures on either side. Compare their
+      // display times after allowing for the number of source frames between them.
+      let index = frames.firstIndex { !(30...59).contains($0.number) }!
+      let first = frames[index]
+      let last = frames[index - 1]
+      let skipped = 59 - last.number + first.number - shown[0]
+      let interval = (first.at - last.at) * 30 - Double(skipped)
+      precondition((0...2).contains(interval), "jump took \(interval) frames")
       precondition(ends == [2, next.1], "end times \(ends)")
       expect([[30, 59], shown], ["play", "ended", "ended"], "a part from elsewhere")
     }
@@ -233,7 +257,13 @@ let videoReturns: Notification.Name? = nil
     // The app changes its mind before the part ends.
     play(0, 1)
     past(5)
+    let queue = view.player!
+    for index in 0..<10 {
+      author(index.isMultiple(of: 2) ? 2 : 3, 4)
+      precondition(player === queue && queue.items().count == 2 && player.isMuted)
+    }
     author(1, 2)
+    precondition(queue.items().count == 1)
     author(0, 1)
     ended()
     expect([[0, 29]], ["play", "ended"], "a next part that was taken back")
@@ -241,21 +271,27 @@ let videoReturns: Notification.Name? = nil
     past(5)
     author(1, 2)
     author(3, 4)
+    ended(2)
+    expect([[0, 29], [90, 119]], ["play", "ended", "ended"], "a next part that was replaced")
+
+    // With no next part announced, the decoder must hold the last frame until the seek.
+    play(0, 1)
     past(20)
-    // Delay the end notification. The decoder must hold the last frame until the seek.
     let limit = Date(timeIntervalSinceNow: 2)
     while player.rate != 0, player.currentTime().seconds < 1.05, Date() < limit {
       usleep(2_000)
     }
     precondition(player.currentTime().seconds <= 1, "the player ran past the part")
+    author(3, 4)
     ended(2)
-    expect([[0, 29], [90, 119]], ["play", "ended", "ended"], "a next part that was replaced")
+    expect([[0, 29], [90, 119]], ["play", "ended", "ended"], "a late part")
 
     // A time in the next part starts it at once.
     play(0, 1)
     past(5)
     author(3, 4)
     view.seek(to: 3.5)
+    precondition(queue.items().count == 1)
     ended()
     precondition(runs().first![1] < 29, "the first part went on: \(runs())")
     frames = Array(frames.drop { $0.number < 90 })
@@ -268,6 +304,12 @@ let videoReturns: Notification.Name? = nil
     ended()
     precondition(frames.last?.number == 29 && player.rate == 0, "\(runs())")
     precondition(log == ["play", "ended"], "\(log)")
+    play(0, 1)
+    past(5)
+    author(3, 4)
+    view.seek(to: 1)
+    ended(2)
+    precondition(frames.last?.number == 119 && queue.items().count == 1, "seek at a queued end")
     play(0, 1)
     past(5)
     author(8, 9)
