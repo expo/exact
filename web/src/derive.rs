@@ -862,13 +862,17 @@ pub(crate) fn read(plan: &Plan, mut id: u32, scope: &Scope, field: bool) -> Resu
     ))
 }
 
-/// Define only the deferred `pending` derives whose `d<id>` reference actually survived in `js`.
+/// Define and return the pending derives whose `d<id>` reference survived in `js`.
 /// Derives queued during `expr::finite()` probing that were unfolded into static CSS or
 /// discarded on probe fallback are dropped without lowering or entering `derive_functions`.
-pub(crate) fn flush_pending_in_js(plan: &Plan, pending: &Pending, js: &str) -> Result<(), String> {
+pub(crate) fn flush_pending_in_js(
+    plan: &Plan,
+    pending: &Pending,
+    js: &str,
+) -> Result<Vec<u32>, String> {
     let mut queued = pending.borrow_mut();
     if queued.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let mut retained = BTreeSet::new();
     emit::collect_derive_ident_refs(js, &mut retained, None);
@@ -877,12 +881,12 @@ pub(crate) fn flush_pending_in_js(plan: &Plan, pending: &Pending, js: &str) -> R
         .filter(|id| retained.contains(id))
         .collect();
     drop(queued);
-    for id in to_define {
+    for &id in &to_define {
         if !plan.facts.derive_functions.borrow().contains_key(&id) {
             define(plan, id)?;
         }
     }
-    Ok(())
+    Ok(to_define)
 }
 
 pub(crate) fn row_predicate(plan: &Plan, id: usize, remaining: &mut usize) -> bool {
