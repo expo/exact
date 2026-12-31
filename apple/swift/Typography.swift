@@ -17,7 +17,7 @@ func typographyBaseline(_ font: UIFont, _ height: CGFloat?) -> CGFloat {
   _: some NSAttributedString, _: @autoclosure () -> UIFont
 ) -> CGFloat? { nil }
 @inline(__always) func strutted<T: NSAttributedString>(
-  _ text: T, _: @autoclosure () -> UIFont, _: UInt32, editorWidth: Float? = nil
+  _ text: T, _: @autoclosure () -> UIFont, _: UInt32
 ) -> T { text }
 @inline(__always) func normalLines(
   _: some UILabel, _: UILabel, _: CGFloat

@@ -5763,7 +5763,12 @@ DirectWrite supplies its own boundaries independently of the bitmap feature.
 By default use the first run for a paragraph. Center a single line on a button.
 Read the first baseline and round the measured extent up to whole layout pixels.
 Use [ink bounds](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/ns-dwrite-dwrite_overhang_metrics)
-with two pixels for rasterization. On the first software draw allocate a
+with two pixels for rasterization. For a label with an underline or
+line-through on any run, include the text bounds before scaling.
+DirectWrite omits both decorations from glyph ink. Check the underline
+on a word without descenders at 96, 144 and 240 DPI
+(`seeded_underlines_survive_display_scaling`).
+On the first software draw allocate a
 256 KiB color bitmap and a 256 KiB readback buffer for the window. Use
 1,024 × 64 tiles to draw a short centered line in an 800-pixel window
 in one pass. Align the columns

@@ -443,7 +443,8 @@ private class FrameClient(
         return try {
             // WebView skips shouldOverrideUrlLoading for POST. Stop forms before submission.
             val headers = if (page.veto) {
-                mapOf("Content-Security-Policy" to "sandbox allow-popups; form-action 'none'; frame-src 'none'; object-src 'none'")
+                val scripts = if (page.scripts) " allow-scripts" else ""
+                mapOf("Content-Security-Policy" to "sandbox allow-popups$scripts; form-action 'none'; frame-src 'none'; object-src 'none'")
             } else emptyMap()
             WebResourceResponse("text/html", "UTF-8", 200, "OK", headers, page.inlineHtml().inputStream())
         } catch (_: IllegalArgumentException) {

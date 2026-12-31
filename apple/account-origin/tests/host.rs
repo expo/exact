@@ -930,6 +930,20 @@ fn actor_https_connects_to_the_admitted_peer_with_the_original_name() {
 import Foundation
 @_cdecl("exact_account_origin_proxy")
 func proxy(_ done: UnsafeRawPointer?) -> UInt16 { UInt16(CommandLine.arguments[2])! }
+@_cdecl("exact_account_origin_streaming")
+func streaming(_ done: UnsafeRawPointer?) -> Bool { false }
+@_cdecl("exact_account_origin_part")
+func part(_ done: UnsafeMutableRawPointer?, _ status: UInt16, _ bytes: UnsafePointer<UInt8>?, _ count: Int) -> Bool {
+  fatalError("A buffered request must not open a reader")
+}
+
+let tasks = AccountOriginTasks(answered: { _, _, _, _ in }, ceiling: 1)
+let delegate = ActorReply(tasks, UnsafeMutableRawPointer(bitPattern: 1)!)
+let url = URL(string: "http://localhost")!
+let invalid = HTTPURLResponse(url: url, statusCode: 0, httpVersion: nil, headerFields: nil)!
+delegate.urlSession(.shared, dataTask: URLSession.shared.dataTask(with: url), didReceive: invalid) {
+  precondition($0 == .cancel)
+}
 
 let host = AccountOriginHost(entries: entries, planPath: { "/plan" }, environment: [:],
   protectedData: Notification.Name("protected"), becameActive: Notification.Name("active"))
@@ -961,6 +975,7 @@ heard!.release!(heard!.context)
         id: 1,
         picture: None,
         peer: Some(peer),
+        stream: None,
         method: "GET".into(),
         url: "https://account.invalid/api/me".into(),
         headers: vec![],

@@ -9,7 +9,7 @@ use exact_kernel_style::style::{
 };
 use exact_kernel_style::{StyleId, StyleMask, StyleProps};
 
-/// Removing the grip alone leaves a right-to-left strip that cannot be windowed.
+/// Removing the grip alone can leave a right-to-left strip that Android and Linux do not window.
 pub fn strip_reorder_refusal(target: &str, span: Span) -> LowerError {
     LowerError {
         id: "lower-collection-reorder",
@@ -17,7 +17,7 @@ pub fn strip_reorder_refusal(target: &str, span: Span) -> LowerError {
         message: format!(
             "{target} cannot reorder a horizontal strip. Target iOS or macOS, or remove `reorderdrop` and `reorderFor`. \
              To keep every clip mounted, also remove `virtualized` and options such as `estimated-item-width`. \
-             Where virtualized strips are supported, use `direction=\"ltr\"` to keep virtualization."
+             On Android and Linux, a strip that stays virtualized needs `direction=\"ltr\"` if the app can run from right to left."
         ),
     }
 }
@@ -798,7 +798,7 @@ impl Lowerer<'_> {
         ))
     }
 
-    /// The state of a list that its `delete` or its menu reads: whether a row is selected.
+    /// Return, Delete and menu commands need at least one selected row.
     pub(super) fn selection_binding(
         &mut self,
         reader: &Attr,
@@ -903,6 +903,20 @@ impl Lowerer<'_> {
                 );
             }
             self.check_row_keys(bind, children, scope)?;
+        }
+        if let Some(press) = literal(attrs, "press").filter(|_| tag == "list") {
+            let primary = self
+                .handler_target(press)
+                .is_ok_and(|(_, _, _, tys)| Ty::list_action(tys));
+            let bound = literal(attrs, "bind").is_some();
+            if primary
+                && (!bound
+                    || !self
+                        .row_key(children, scope)
+                        .is_some_and(|ty| ty.is_string()))
+            {
+                return err("lower-handler-type", "A list press with a `ListActionEvent` needs `bind` and string row keys. Bind a virtualized list to its string selection.", press.span);
+            }
         }
         let reorder = literal(attrs, "reorderdrop");
         if let Some(reorder) = reorder.filter(|_| !virtualized && !grouped) {
@@ -1231,7 +1245,6 @@ impl Lowerer<'_> {
             let refusal = match a.name.as_str() {
                 "flex-wrap" if string(a) != Some("nowrap") => Some("a wrapping virtualized list is a grid, which is not windowed"),
                 "justify-content" if !matches!(string(a), Some("flex-start" | "normal")) => Some("main-axis alignment would move the items' starts; space items with a margin on the row root"),
-                "direction" if !strip_drop && string(a) == Some("rtl") => Some("a right-to-left virtualized row list is not windowed yet; its `scrollLeft` counts from the right edge"),
                 _ => None,
             };
             if let Some(reason) = refusal {

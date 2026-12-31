@@ -13,6 +13,8 @@ use exact_plan::{Opcode, TypeKind};
 type Checked<T> = Result<T, String>;
 
 const COLD_TRANSPORT_MIN_VIEW_ROWS: usize = 1200;
+/// The elements of a document whose start can be a long task on a phone.
+const LARGE_START: usize = 500;
 pub(crate) const BIND_STYLE: &str =
     "if(name==='style'){hostBindStyle(node,row.attrs['data-site'],value);continue;}";
 
@@ -26,6 +28,11 @@ pub(crate) fn large_view(shell: &Plan) -> bool {
             .filter(|b| !crate::projection::props::hatch(b))
             .count()
         >= COLD_TRANSPORT_MIN_VIEW_ROWS
+}
+
+/// Whether the document shows enough elements that its start should pause.
+pub(crate) fn large_start(page: &Page) -> bool {
+    page.keyed >= LARGE_START
 }
 
 /// What the stages of a script ask about its page and the build.
@@ -734,8 +741,16 @@ pub(crate) fn script(
         adoption = crate::viewport_list::adopt_own_site(adoption, development, symbols)?;
     }
     let mut runtime = crate::control_emission::parts(&runtime, &[("adoption", &adoption)])?;
-    let cooperative = fast_adopt && platform && data_module;
-    census.cooperative_boot |= cooperative;
+    // The script of a whole document pauses by itself. An embed or a fragment starts at once for
+    // the page around it, and so does a page whose action must hear the window.
+    let whole = !cold
+        && !crate::events::hears_window(plan)
+        && !census.split_regions
+        && !plan.facts.tx_split
+        && census.embed.is_none()
+        && census.fragment.is_none();
+    let cooperative = fast_adopt && platform && (data_module || whole && large_start(page));
+    census.cooperative_boot |= cooperative && data_module;
     if routed {
         let keep_rows = local && !deferred_local || transport.after_history;
         runtime = route_turn(plan, runtime, [local, bare], keep_rows)?;
@@ -1064,6 +1079,10 @@ pub(crate) fn script(
                 scoped_ids && crate::projection::props::idref::shared_suffix(plan),
             ),
         )?;
+        if census.list_windows.recycle {
+            windows.patch("node._press(e)", row_hooks.press)?;
+            stages::press_door(&mut windows, &row_hooks, retire)?;
+        }
         crate::list_window::wire_recycling(&mut windows, plan, census, page.boot.rows)?;
         js.push_str(&windows);
     }
@@ -1253,6 +1272,7 @@ mod stages;
 mod tail;
 #[path = "mutation_turn.rs"]
 mod turn;
+pub(crate) use boot::listen_before_start;
 pub(crate) use gates::{
     can_cycle_gates, guard_gates, guarded, keyed_gate, order_route_gates, repeat_page_gates,
     resource_gate, unread_router,

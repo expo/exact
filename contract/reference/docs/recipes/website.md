@@ -28,7 +28,10 @@ either command with `--json > dist.json` followed by
 per-document Content Security Policy (see `web/AUTHORING.md`). Add
 `--page-data https://example.com`, with the origin visitors open, to send the JSON a page asks for
 first in the page itself, where that JSON is the same for every visitor who isn't signed in. Configure static hosts to serve
-`404.html` with HTTP status 404 for unknown paths.
+`404.html` with HTTP status 404 for unknown paths. An address with a parameter, such as `/entries/one`,
+also needs a rewrite to the document that `routes.json` names for its pattern. A plain file server
+such as `python3 -m http.server` answers it with 404. See
+[routes with parameters](https://github.com/expo/exact/blob/main/web/AUTHORING.md#routes-with-parameters).
 
 ## The markup
 

@@ -178,6 +178,11 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
         (plan.app_code, "exact_app_library"),
         (plan.app_direct, "exact_app_direct"),
         (plan.app_http, "exact_app_http"),
+        (plan.app_services.timers, "exact_app_timers"),
+        (plan.app_services.life, "exact_app_life"),
+        (plan.app_services.secrets, "exact_app_library_secrets"),
+        (plan.app_services.files, "exact_app_files"),
+        (plan.app_services.background, "exact_app_background"),
         (plan.module_emissions, "exact_module_emissions"),
         (plan.uikit.push_wakes, "exact_push_wakes"),
         (plan.app_upload, "exact_app_upload"),
@@ -257,10 +262,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
             ),
             (plan.uikit.bundled_plan, "exact_bundled_plan"),
             (plan.uikit.delivery_check, "exact_delivery_check"),
-            (
-                plan.appkit_host && plan.any_expression,
-                "exact_check_update",
-            ),
+            (plan.mac_updates, "exact_check_update"),
             (fixed && !plan.markdown_runs, "exact_no_markdown"),
             (fixed && !plan.uikit.section_rows, "exact_no_section_rows"),
             (product && !plan.timer_delays, "exact_literal_timers"),
@@ -668,6 +670,8 @@ pub struct CoreArchivePlan {
     pub debug_info: bool,
     /// Enable `Host::Appkit` snapshot validation in `apple/src/snapshot.rs` (`LLP 1258.001` D1).
     pub appkit_host: bool,
+    /// Inspect a staged plan with the installed Mac product's links.
+    pub mac_updates: bool,
     /// A virtualized AppKit list presents a local WebKit document on the worker.
     pub mac_reader: bool,
     /// An iOS app has documents of its own in an `iframe` (LLP 1253.002).
@@ -698,6 +702,7 @@ pub struct CoreArchivePlan {
     pub list_strip: bool,
     pub list_pins: bool,
     pub list_selection: bool,
+    pub list_primary: bool,
     pub selection_events: bool,
     pub scroll_drags: bool,
     pub snap_changes: bool,
@@ -754,6 +759,8 @@ pub struct CoreArchivePlan {
     pub ibex_carrier: bool,
     /// The app has a library of its own code (LLP 1279).
     pub app_code: bool,
+    /// Step 5a compiled app-code host services linked pay-for-what-you-use (P9).
+    pub app_services: exact_library_build::ServicesNeed,
     /// `app.ts` imports direct functions or tables from `app.rs` (`exact:app` / `exact:table`).
     pub app_direct: bool,
     pub app_http: bool,
@@ -774,7 +781,7 @@ pub struct CoreArchivePlan {
     pub shared_streams: bool,
     pub lossless_changes: bool,
     pub app_module_views: bool,
-    /// The windows of a signed-in app share its account origin (LLP 1172.009.001).
+    /// The local or account collection shares one writer across windows (LLP 1172.009.001).
     pub account_windows: bool,
     pub clipboard_writer: bool,
     /// The `clipboard-html` feature links both sanitizers without the host command writer.
@@ -971,7 +978,7 @@ impl CoreArchivePlan {
             Reach::Development
         } else if self.any_expression {
             Reach::Expressions
-        } else if self.uikit.delivery_check {
+        } else if self.uikit.delivery_check || self.mac_updates {
             Reach::Updates
         } else {
             Reach::Plan
@@ -1144,6 +1151,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.list_strip, "exact_list_strip"),
         (plan.list_pins, "exact_list_pins"),
         (plan.list_selection, "exact_list_selection"),
+        (plan.list_primary, "exact_list_primary"),
         (plan.pane_choice, "exact_pane_choice"),
         (plan.confirm_leave, "exact_leave_reply"),
         (plan.range_frames, "exact_range_frames"),

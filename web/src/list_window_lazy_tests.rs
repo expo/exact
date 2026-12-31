@@ -258,7 +258,7 @@ if(table.bytes!==limit)throw Error('exact key budget');
 }
 
 #[test]
-fn stateless_virtual_list_admits_lazy_and_recycle_while_controls_refuse_recycle() {
+fn stateless_rows_with_buttons_recycle_but_a_checkbox_only_allows_lazy_rendering() {
     let routed = r##"
 routes nav:
   tab feed "/"
@@ -359,8 +359,8 @@ component Clock:
         "input type=\"checkbox\" checked=active aria-label=\"Check\"\n      text item.title",
     );
     let w2 = window(&with_control);
-    assert!(w2.lazy, "control row still admits lazy evaluation");
-    assert!(!w2.recycle, "control row must refuse slot recycling");
+    assert!(w2.lazy, "checkbox row still admits lazy evaluation");
+    assert!(!w2.recycle, "checkbox row must refuse slot recycling");
 }
 
 #[test]
