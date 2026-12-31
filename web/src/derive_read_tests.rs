@@ -666,3 +666,43 @@ fn effects_reach_both_sides_of_a_cycle_before_reuse() {
     assert!(effects(&plan, pick).range);
     assert!(plan.facts.effects.borrow()[&alias].range);
 }
+
+#[test]
+fn scalar_resource_reads_follow_replies_without_cache_entries() {
+    let compiled = contract::compile(
+        r#"type Gauge = { reading: number }
+source sample() -> Gauge:
+  url "https://example.org/sample"
+component App:
+  resource gauge = sample() as shape Gauge else empty(reading=0)
+  derive level = gauge.reading
+  derive ready = !pending(gauge)
+  derive adjusted = level + 1
+  view:
+    column:
+      if ready:
+        text adjusted.toString()
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    for id in 0..3 {
+        define(&plan, id).unwrap();
+    }
+    crate::tests::run_js(&format!(
+        r#"{}{}
+const resources = [{{value:[-0],pending:true}}];
+if (!Object.is(d0(''),-0) || d1('')) throw Error('initial');
+resources[0] = {{value:[42],pending:false}};
+if (d0('')!==42 || !d1('') || d2('')!==43) throw Error('reply');
+if (deriveCache.size!==1) throw Error('cached resource field');
+resources[0].value = [Infinity];
+let failure;
+try {{ d0(''); }} catch(e) {{ failure = e; }}
+if (!failure?.message.includes('NonFiniteValue')) throw Error('unchecked number');
+"#,
+        prelude(&plan),
+        runtime(false, false, false)
+    ));
+}

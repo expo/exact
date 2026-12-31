@@ -789,15 +789,14 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
         let d = &plan.derives[id as usize];
         let joined = d.owner.is_some() && crate::routes::joined(plan);
         let thunk = crate::expr::capture_thunk(plan, d);
-        let release_scalar = joined
+        let release = !plan.facts.development && !plan.facts.test_hooks;
+        let release_scalar = release
             && !thunk
-            && !plan.facts.development
-            && !plan.facts.test_hooks
             && matches!(
                 plan.type_(d.ty).kind,
                 TypeKind::Bool | TypeKind::String | TypeKind::Number
             );
-        let field = release_scalar && row_field(plan, d.body);
+        let field = joined && release_scalar && row_field(plan, d.body);
         let mut declared = Scope::at_arm(plan, d.owner);
         declared.turns = true;
         declared.shares_fns = true;
@@ -837,34 +836,35 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             crate::shapes::environment(plan, &declared).join(",")
         });
         let comma = if params.is_empty() { "" } else { "," };
-        // A row projection and its negation each depend on just one value.
+        // A projection and its negation each depend on just one value.
         let mut ops = instructions(plan.code(d.body)).map(Result::unwrap);
-        let direct = joined
-            && !thunk
+        let direct = !thunk
             && ops.next().is_some_and(|op| match op.op {
-                Opcode::LoadItem | Opcode::LoadIndex => true,
-                Opcode::LoadDerive => eager_input(plan, op.args[0] as u32),
+                Opcode::LoadResource | Opcode::PendingResource | Opcode::FailedResource => {
+                    d.owner.is_none() && release_scalar
+                }
+                Opcode::LoadItem | Opcode::LoadIndex => joined,
+                Opcode::LoadDerive => joined && eager_input(plan, op.args[0] as u32),
                 _ => false,
             })
             && ops.all(|op| matches!(op.op, Opcode::Field | Opcode::Not | Opcode::Return));
         // A scalar field already reads the cached record to check for a change.
-        let root_field = d.owner.is_none()
+        let root_field = release_scalar
+            && d.owner.is_none()
             && !d.unsettled
             && !declared.ordered
-            && matches!(
-                plan.type_(d.ty).kind,
-                TypeKind::Bool | TypeKind::Number | TypeKind::String
-            )
             && matches!(crate::plan::pair(plan, d.body), Some([load, field])
                 if load.op == Opcode::LoadDerive && field.op == Opcode::Field
                     && settled_root(plan, load.args[0] as usize));
-        let direct_row = release_scalar && (field || direct || row_scalar(plan, d.body, &mut 64))
+        let direct_row = release_scalar
+            && (field || direct || joined && row_scalar(plan, d.body, &mut 64))
             || joined
                 && !thunk
                 && frames
                 && !crate::expr::Helper::ListSteps.needed(plan)
                 && item_or_derive(plan, d.body)
-            || release_scalar
+            || joined
+                && release_scalar
                 && frames
                 && plan.type_(d.ty).kind == TypeKind::String
                 && !declared.ordered
@@ -881,10 +881,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             }) && none_test(&mut ops)
                 && ops.map(|i| i.op).eq([Opcode::Return])
         };
-        let checked = !uncached
-            && !plan.facts.development
-            && !plan.facts.test_hooks
-            && (root_field || direct_row || presence);
+        let checked = !uncached && release && (root_field || direct_row || presence);
         // A scalar still owns its slots even when it needs no cache entry.
         // A direct projection reads them through its source.
         // Record `routeLocal` declarations in exact emission order (reusing `callee_cap.route_slots`).
