@@ -257,6 +257,8 @@ fn a_shared_list_has_the_width_that_each_call_gives_it() {
         .replace("Feed:", "Feed(w: number):")
         .replace("90:", "90 width=w:");
     let outer = "component Outer:\n  slot\n  view:\n    row:\n      Feed():\n        children\n";
+    let root = "component Outer:\n  slot\n  view:\n    Feed():\n      children\n";
+    let sizes = "component Outer(w: number):\n  slot\n  view:\n    row:\n      Feed(w=w):\n        children\n";
     let boxed = list("height=90:\n      view height=40 width=30:\n        children");
     let flex = list("height=90 flex-grow=1 flex-basis=0 min-width=0:\n      children");
     let two = |first: &str, second: &str| format!("    column:\n{first}{second}");
@@ -294,6 +296,36 @@ fn a_shared_list_has_the_width_that_each_call_gives_it() {
             boxed,
             false,
         ),
+        (
+            "a component around the list in a row and in a column",
+            two(&row("Outer()", wide), &column("Outer()")),
+            feed.clone() + root,
+            false,
+        ),
+        (
+            "narrow rows in the row only",
+            two(&row("Outer()", "text \"a\""), &row("Outer()", wide)),
+            feed.clone() + root,
+            true,
+        ),
+        (
+            "a width through another component",
+            two(&row("Outer(w=100)", "text \"a\""), &row("Outer(w=0)", wide)),
+            sized.clone() + sizes,
+            false,
+        ),
+        (
+            "no width through another component",
+            two(&row("Outer(w=100)", wide), &row("Outer(w=0)", "text \"a\"")),
+            sized.clone() + sizes,
+            true,
+        ),
+        (
+            "two components that share a row",
+            panes.replace("Feed", "Outer"),
+            flex.clone() + root,
+            false,
+        ),
         ("two panes that share a row", panes.into(), flex, false),
         (
             "a width from each call",
@@ -317,6 +349,52 @@ fn a_shared_list_has_the_width_that_each_call_gives_it() {
         assert_eq!(refused, missing(&copied), "{name}");
         for host in refused {
             assert_eq!(host.contains("list.eager-cross-size"), narrow, "{name}");
+        }
+    }
+}
+
+/// A host checks an element with a `position` by the boxes around the first place of the
+/// `children`, so a call that has one shares only where every place is alike.
+#[test]
+fn a_child_with_a_position_is_checked_at_each_place() {
+    let ends = |look: &str, other: &str| {
+        format!("if end:\n  list{look}:\n    children\nelse:\n  {other}:\n    children")
+    };
+    let outer = "component Outer(end: bool):\n  slot\n  view:\n    column:\n      text \"o\"\n      Feed(end=end):\n        children\n";
+    let absolute = "view position=\"absolute\" top=2 width=4 height=4";
+    let offset = "view position=\"relative\" top=off height=4";
+    let viewport = Some("layout.positioned-viewport-geometry");
+    let percent = Some("layout.positioned-percent-block-offset");
+    let column =
+        "if end:\n  scroll height=90:\n    children\nelse:\n  column:\n    column:\n      children"
+            .to_owned();
+    for (body, child, shared, refused) in [
+        (column.clone(), absolute, false, viewport),
+        (column.clone(), "view class=Over height=4", false, viewport),
+        (column, "view height=4", true, None),
+        (ends(" height=90", "list"), offset, false, percent),
+        (ends("", "list"), offset, true, percent),
+        (ends("", "list"), absolute, true, None),
+    ] {
+        let source = page(&body, "text \"a\"")
+            .replace("text \"d\"", child)
+            .replace("state end", "state off = \"10%\"\n  state end")
+            + "style Over:\n  position=\"absolute\"\n";
+        for source in [
+            source.clone(),
+            source.replace("      Feed(end", "      Outer(end") + outer,
+        ] {
+            let [ours, theirs] = both_forms(&source);
+            let feeds = ours.component_uses.iter();
+            let feeds = feeds.filter(|call| ours.component_name(call.def) == "Feed");
+            assert_eq!(feeds.count() > 0, shared, "{source}");
+            let missing_here = missing(&ours);
+            assert_eq!(missing_here, missing(&theirs), "{source}");
+            let expected: BTreeSet<_> = refused.map(str::to_owned).into_iter().collect();
+            assert!(
+                missing_here.iter().all(|host| *host == expected),
+                "{source}\n{missing_here:?}"
+            );
         }
     }
 }

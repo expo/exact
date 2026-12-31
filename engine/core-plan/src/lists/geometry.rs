@@ -2,7 +2,7 @@
 use super::*;
 use alloc::collections::{BTreeMap, BTreeSet};
 use exact_core::SmallSort;
-use exact_plan::{ComponentDefsId, ComponentSlotsRow, ComponentUsesId};
+use exact_plan::{ComponentSlotsRow, ComponentUsesId};
 
 fn outermost(p: &Plan, arm: Option<ArmsId>) -> Option<ArmsId> {
     core::iter::successors(arm, |&a| p.region(p.arm(a).region).arm).last()
@@ -399,12 +399,12 @@ fn directly(
     parent == Some(port) || parent.is_none() && arm.is_some() && fills.contains(&arm)
 }
 
-/// Whether a row takes only such values. A prop takes the arguments of every call, or of `call`
-/// alone.
+/// Whether a row takes only such values. A prop takes the arguments of the calls in `path`, or of
+/// every call where the path has none of its component.
 fn given<const COMPONENTS: bool>(
     p: &Plan,
     b: &BindingsRow,
-    call: Option<ComponentUsesId>,
+    path: &[ComponentUsesId],
     allows: &dyn Fn(&Value) -> bool,
 ) -> bool {
     if every_value(p, b, allows) {
@@ -416,47 +416,82 @@ fn given<const COMPONENTS: bool>(
     let prop = crate::direct(&p.code_at(b.expr), exact_plan::Opcode::LoadDerive);
     prop.and_then(|derive| p.component_prop(derive))
         .is_some_and(|(def, index)| {
-            calls_of(p, def, call).all(|id| {
+            calls_of(p, p.component_def(def).arm, path).all(|id| {
                 let arg = p.component_use(id).args.iter().nth(index as usize);
                 arg.is_some_and(|arg| {
                     let b = BindingsRow {
                         expr: p.arg(arg).expr,
                         ..*b
                     };
-                    given::<COMPONENTS>(p, &b, None, allows)
+                    given::<COMPONENTS>(p, &b, path, allows)
                 })
             })
         })
 }
 
-/// Every call of a component, or `call` alone.
-fn calls_of(
-    p: &Plan,
-    def: ComponentDefsId,
-    call: Option<ComponentUsesId>,
-) -> impl Iterator<Item = ComponentUsesId> + '_ {
-    (0..p.component_uses.len() as u32)
-        .map(ComponentUsesId)
-        .filter(move |&id| p.component_use(id).def == def && call.is_none_or(|c| c == id))
+fn body_of(p: &Plan, call: ComponentUsesId) -> ArmsId {
+    p.component_def(p.component_use(call).def).arm
 }
 
-fn positive_width<const COMPONENTS: bool>(
+/// The call of `body` in `path`, or every call of it.
+fn calls_of<'a>(
+    p: &'a Plan,
+    body: ArmsId,
+    path: &'a [ComponentUsesId],
+) -> impl Iterator<Item = ComponentUsesId> + 'a {
+    let known = path.iter().copied().find(|&id| body_of(p, id) == body);
+    (0..p.component_uses.len() as u32)
+        .map(ComponentUsesId)
+        .filter(move |&id| known.map_or_else(|| body_of(p, id) == body, |call| call == id))
+}
+
+/// Whether `holds` for a mount of the site: for the call of the body that has it, the call of the
+/// body that has that call, and so on. A shorter path stands for all its mounts, so the calls
+/// around it matter only where it holds.
+fn in_some_mount<const COMPONENTS: bool>(
     p: &Plan,
-    id: NodesId,
-    call: Option<ComponentUsesId>,
+    (parent, arm): (Option<NodesId>, Option<ArmsId>),
+    path: &mut Vec<ComponentUsesId>,
+    holds: &dyn Fn(&[ComponentUsesId]) -> bool,
 ) -> bool {
-    [StyleId::Width, StyleId::MinWidth].into_iter().any(|k| {
-        style(p, id, k).is_some_and(|b| {
-            given::<COMPONENTS>(p, &b, call, &|v| fixed(v).is_some_and(|n| n > 0.))
+    if !holds(path) {
+        return false;
+    }
+    if !COMPONENTS {
+        return true;
+    }
+    let mut owner = outermost(p, arm.or_else(|| p.node(parent?).arm));
+    // The `children` of a call belong to the body that has the call.
+    while let Some(frame) =
+        (p.component_use_frames.iter()).find(|f| owner.is_some() && f.slot_arm == owner)
+    {
+        let call = p.component_use(frame.use_id);
+        owner = outermost(p, call.arm.or_else(|| p.node(call.parent?).arm));
+    }
+    owner.is_none_or(|body| {
+        calls_of(p, body, &[]).any(|id| {
+            let call = p.component_use(id);
+            path.push(id);
+            let found = in_some_mount::<COMPONENTS>(p, (call.parent, call.arm), path, holds);
+            path.pop();
+            found
         })
     })
 }
 
-/// Whether the rows give the list a width in every mount, or in those of `call` alone.
+fn positive_width<const COMPONENTS: bool>(p: &Plan, id: NodesId, path: &[ComponentUsesId]) -> bool {
+    [StyleId::Width, StyleId::MinWidth].into_iter().any(|k| {
+        style(p, id, k).is_some_and(|b| {
+            given::<COMPONENTS>(p, &b, path, &|v| fixed(v).is_some_and(|n| n > 0.))
+        })
+    })
+}
+
+/// Whether the rows give the list a width in every mount that has `path`.
 fn rows_have_width<const COMPONENTS: bool>(
     p: &Plan,
     port: NodesId,
-    call: Option<ComponentUsesId>,
+    path: &[ComponentUsesId],
     fills: &mut Vec<Option<ArmsId>>,
 ) -> bool {
     // A slot in the last `children` belongs to the component that wrote them.
@@ -465,9 +500,9 @@ fn rows_have_width<const COMPONENTS: bool>(
         Some(fill) => s.parent.is_none() && fill.is_some() && s.arm == *fill,
     };
     if let Some(slot) = p.component_slots.iter().filter(|_| COMPONENTS).find(next) {
-        return calls_of(p, slot.def, call).all(|id| {
+        return calls_of(p, p.component_def(slot.def).arm, path).all(|id| {
             fills.push(p.use_frame(id).and_then(|f| f.slot_arm));
-            let wide = rows_have_width::<COMPONENTS>(p, port, None, fills);
+            let wide = rows_have_width::<COMPONENTS>(p, port, path, fills);
             fills.pop();
             wide
         });
@@ -477,7 +512,7 @@ fn rows_have_width<const COMPONENTS: bool>(
     }
     p.nodes.iter().enumerate().all(|(i, n)| {
         !directly(port, fills, n.parent, n.arm)
-            || positive_width::<COMPONENTS>(p, NodesId(i as u32), None)
+            || positive_width::<COMPONENTS>(p, NodesId(i as u32), path)
     })
 }
 
@@ -602,74 +637,80 @@ fn flex_units(p: &Plan, id: NodesId, role: FlexRole) -> Option<i32> {
     }
 }
 
-/// Whether the port gets a width from a row at the root of the page. With a `call`, the port is
-/// the root of its body.
+/// Whether the port gets a width from a row at the root of the page. The port can be the root of
+/// the body that the first call in `path` mounts, and that call the root of the next.
 fn positive_flex_width<const COMPONENTS: bool>(
     p: &Plan,
     port: NodesId,
-    call: Option<ComponentUsesId>,
+    path: &[ComponentUsesId],
 ) -> bool {
-    let row = match call {
-        Some(call) => p.component_use(call).parent,
-        None => p.node(port).parent,
-    };
+    let (mut row, mut arm, mut item) = (p.node(port).parent, p.node(port).arm, None);
+    for &id in path {
+        if row.is_some() || arm != Some(body_of(p, id)) {
+            break;
+        }
+        let call = p.component_use(id);
+        (row, arm, item) = (call.parent, call.arm, Some(id));
+    }
     let Some(row) = row else {
         return false;
     };
     let root = p.node(row);
-    // A region or a slot can add items that this does not count.
-    let added = |parent: Option<NodesId>, arm: Option<ArmsId>| {
-        p.regions.iter().any(|r| (r.parent, r.arm) == (parent, arm))
-            || (p.component_slots.iter()).any(|s| (s.parent, s.arm) == (parent, arm))
-    };
-    if root.parent.is_some()
-        || root.arm.is_some()
-        || root.node_type != NodeType::View as u8
-        || added(Some(row), None)
-    {
+    if root.parent.is_some() || root.arm.is_some() || root.node_type != NodeType::View as u8 {
         return false;
     }
     let Some(row_width) = flex_units(p, row, FlexRole::Row) else {
         return false;
     };
     let mut available = row_width;
-    let mut fits = |held: Option<ComponentUsesId>, parent, arm| {
-        let nodes = p.nodes.iter().enumerate();
-        nodes
-            .filter(|(_, n)| (n.parent, n.arm) == (parent, arm))
-            .all(|(i, node)| {
-                let id = NodesId(i as u32);
-                let role = if id == port && held == call {
-                    FlexRole::Port(row_width)
-                } else {
-                    FlexRole::Sibling
-                };
-                let ty = NodeType::from_wire(node.node_type);
-                matches!(ty, Some(NodeType::View | NodeType::List))
-                    && flex_units(p, id, role).is_some_and(|required| {
-                        available -= required;
-                        available >= 0
-                    })
-            })
-    };
-    if !fits(None, Some(row), None) {
-        return false;
+    // The items of the row, and for each call there the root of its body.
+    let mut sites = vec![(None, Some(row), None)];
+    while let Some((held, parent, arm)) = sites.pop() {
+        let here = |p: Option<NodesId>, a: Option<ArmsId>| p == parent && a == arm;
+        // A region or a slot can add items that this does not count.
+        if p.regions.iter().any(|r| here(r.parent, r.arm))
+            || p.component_slots.iter().any(|s| here(s.parent, s.arm))
+        {
+            return false;
+        }
+        for (i, node) in p
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| here(n.parent, n.arm))
+        {
+            let id = NodesId(i as u32);
+            let role = if id == port && held == item {
+                FlexRole::Port(row_width)
+            } else {
+                FlexRole::Sibling
+            };
+            let ty = NodeType::from_wire(node.node_type);
+            if !matches!(ty, Some(NodeType::View | NodeType::List)) {
+                return false;
+            }
+            let Some(required) = flex_units(p, id, role) else {
+                return false;
+            };
+            available -= required;
+            if available < 0 {
+                return false;
+            }
+        }
+        for (i, call) in p
+            .component_uses
+            .iter()
+            .enumerate()
+            .filter(|(_, u)| here(u.parent, u.arm))
+        {
+            if !COMPONENTS {
+                return false;
+            }
+            let id = ComponentUsesId(i as u32);
+            sites.push((held.or(Some(id)), None, Some(p.component_def(call.def).arm)));
+        }
     }
-    let calls = p.component_uses.iter().enumerate();
-    let mut calls = calls.filter(|(_, u)| u.parent == Some(row));
-    if !COMPONENTS {
-        return calls.next().is_none();
-    }
-    // Each call adds the root of its body.
-    calls.all(|(i, u)| {
-        let body = Some(p.component_def(u.def).arm);
-        !added(None, body)
-            && !p
-                .component_uses
-                .iter()
-                .any(|u| u.parent.is_none() && u.arm == body)
-            && fits(Some(ComponentUsesId(i as u32)), None, body)
-    })
+    true
 }
 
 pub(super) fn box_shape<const COMPONENTS: bool, const SELECT: u32>(
@@ -693,7 +734,6 @@ pub(super) fn box_shape<const COMPONENTS: bool, const SELECT: u32>(
     };
     // Each call of a component can put its list into another element.
     let parents = |parent, arm| mounts.ancestors_until(parent, arm, None, |_, _, _| true);
-    let across = |parent, arm| parents(parent, arm).into_iter().any(|id| lays_out(id).1);
     let places = parents(node.parent, node.arm);
     let root_list = places.is_empty();
     let (mut flex, mut horizontal, mut block) = (false, false, root_list);
@@ -703,33 +743,30 @@ pub(super) fn box_shape<const COMPONENTS: bool, const SELECT: u32>(
     if !window {
         // A zero-area child cannot supply a scrollable overflow rectangle. Its
         // height still contributes to the current engine's eager content size.
-        let narrow = |row: bool, call| {
+        let narrow = |path: &[ComponentUsesId]| {
+            // Where the list is the root of a body, the element around the call is its parent.
+            let (mut parent, mut arm) = (node.parent, node.arm);
+            for &id in path {
+                if crate::sites::enclosing_site(p, parent, arm).is_some()
+                    || outermost(p, arm) != Some(body_of(p, id))
+                {
+                    break;
+                }
+                let call = p.component_use(id);
+                (parent, arm) = (call.parent, call.arm);
+            }
+            let row = parents(parent, arm).into_iter().any(|id| lays_out(id).1);
             let possibly_zero = || {
                 style(p, id, StyleId::Width)
-                    .is_some_and(|b| !given::<COMPONENTS>(p, &b, call, &|v| fixed(v) != Some(0.)))
+                    .is_some_and(|b| !given::<COMPONENTS>(p, &b, path, &|v| fixed(v) != Some(0.)))
             };
             (row || possibly_zero())
-                && !positive_width::<COMPONENTS>(p, id, call)
-                && !rows_have_width::<COMPONENTS>(p, id, call, &mut Vec::new())
-                && !(row && positive_flex_width::<COMPONENTS>(p, id, call))
+                && !positive_width::<COMPONENTS>(p, id, path)
+                && !rows_have_width::<COMPONENTS>(p, id, path, &mut Vec::new())
+                && !(row && positive_flex_width::<COMPONENTS>(p, id, path))
         };
-        // Where the list is the root of a body, the element around each call is its parent.
-        let body = (COMPONENTS && crate::sites::enclosing(p, id).is_none())
-            .then(|| outermost(p, node.arm))
-            .flatten();
-        let mut calls = (0..p.component_uses.len() as u32)
-            .map(ComponentUsesId)
-            .filter(|&call| Some(p.component_def(p.component_use(call).def).arm) == body)
-            .peekable();
-        let refused = if calls.peek().is_none() {
-            narrow(horizontal, None)
-        } else {
-            calls.any(|id| {
-                let call = p.component_use(id);
-                narrow(across(call.parent, call.arm), Some(id))
-            })
-        };
-        if refused {
+        let site = (node.parent, node.arm);
+        if in_some_mount::<COMPONENTS>(p, site, &mut Vec::new(), &narrow) {
             count("list.eager-cross-size".into(), AdmissionSite::Node(id));
         }
     }
