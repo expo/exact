@@ -724,6 +724,8 @@ component App:
             Some(ibc.bytes),
         )
         .unwrap();
+        #[cfg(exact_app_library)]
+        session.install_no_app_libraries(0);
         let mut mirror = wire::Mirror::default();
         mirror.apply(&session.take_and_acknowledge_delta().unwrap());
         let frames = session.take_local_calls();

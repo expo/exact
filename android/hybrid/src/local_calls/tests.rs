@@ -85,6 +85,8 @@ fn boot(collect: &str, worker: bool) -> Session {
         Some(code.bytes),
     )
     .unwrap();
+    #[cfg(exact_app_library)]
+    session.install_no_app_libraries(0);
     session.take_and_acknowledge_delta().unwrap();
     session
 }
@@ -116,6 +118,7 @@ fn shown(session: &Session, expected: &str) {
 
 fn reader(session: &mut Session) -> u64 {
     let bytes = session.take_local_calls();
+    assert!(bytes.len() >= 20, "the script did not open a reader");
     assert_eq!(
         bytes.len(),
         4 + u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize
@@ -250,9 +253,9 @@ fn retiring_a_resource_at_a_yield_or_an_await_runs_finally_once() {
     for yielding in [false, true] {
         let mut session = boot(
             r#"async function* collect() {
-            try { for await (const value of samples()) yield value; }
-            finally { console.log("closed"); }
-        }"#,
+                try { for await (const value of samples()) yield value; }
+                finally { console.log("closed"); }
+            }"#,
             false,
         );
         let id = reader(&mut session);
