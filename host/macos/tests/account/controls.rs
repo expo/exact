@@ -162,11 +162,12 @@ final class OneModule: ExactModule {
         "{refusal:?}"
     );
 
-    json["packages"][1] = "@exact/clipboard".into();
+    let clipboard = exact_module_schema::local::clipboard::PACKAGE_ID;
+    json["packages"][1] = clipboard.into();
     json["grants"] = serde_json::json!(["clipboard.read"]);
     fs::write(&manifest, json.to_string()).unwrap();
     add(
-        r#"clipboardKinds, ClipboardKinds from "@exact/clipboard""#,
+        &format!(r#"clipboardKinds, ClipboardKinds from "{clipboard}""#),
         "kinds = clipboardKinds() as shape ClipboardKinds",
     );
     let error = compile_mapped_app(None, dir, None)
