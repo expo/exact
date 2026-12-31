@@ -183,7 +183,7 @@ fn multi_run_tier1_leaf_measures_distinct_runs_and_rolls_back() {
     // Seeded refusal: invalid run size fails loudly and rolls back cleanly to prior runs.
     let bad_runs = vec![OwnedTextRun {
         text: "bad".into(),
-        size: 0.,
+        size: -1.,
         weight: 400,
         face: TextFace::default(),
         leading: None,

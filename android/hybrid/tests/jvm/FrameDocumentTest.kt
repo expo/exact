@@ -73,13 +73,13 @@ internal object FrameDocumentTest {
         check(web.url == "https://example.com/slow")
         repeat(2) { command(3) }
         check(taken().single().second.contains("\nAbortError\nstopLoading\n"))
-        fun request(url: String, main: Boolean = true, pressed: Boolean = true, redirect: Boolean = false) =
+        fun request(url: String, main: Boolean = true, pressed: Boolean = true, redirect: Boolean = false, method: String = "GET") =
             object : android.webkit.WebResourceRequest {
                 override fun getUrl() = android.net.Uri.parse(url)
                 override fun isForMainFrame() = main
                 override fun hasGesture() = pressed
                 override fun isRedirect() = redirect
-                override fun getMethod() = "GET"
+                override fun getMethod() = method
                 override fun getRequestHeaders() = emptyMap<String, String>()
             }
         val missing = "https://example.com/missing"
@@ -164,6 +164,10 @@ internal object FrameDocumentTest {
         host.sync()
         val tab = (root.getChildAt(0) as android.widget.FrameLayout).getChildAt(0) as android.webkit.WebView
         val policyClient = tab.webViewClient
+        check(policyClient.shouldInterceptRequest(tab, request(next)) == null)
+        check(policyClient.shouldInterceptRequest(tab, request(next, main = false, method = "POST")) == null)
+        check(policyClient.shouldInterceptRequest(tab, request(next, method = "POST"))?.statusCode == 204)
+        check(taken() == listOf(line(1, 8, declared.trim(), "$next\n\n\n")))
         check(!policyClient.shouldOverrideUrlLoading(tab, request(next, main = false)))
         for ((bits, navigation) in listOf(
             64 to request(next),

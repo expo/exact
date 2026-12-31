@@ -496,7 +496,7 @@ impl<'a> RouteIndex<'a> {
     }
 }
 
-pub(crate) fn valid_path_text(value: &str) -> bool {
+pub fn valid_path_text(value: &str) -> bool {
     !matches!(value, "" | "." | "..") && !value.contains(['/', '\\', '\0'])
 }
 

@@ -1,5 +1,17 @@
 import UIKit
 
+// A live edit can change the line before the scene has spans for the new text.
+// Carry the ranges that UIKit moved with the edit across the paragraph change.
+@MainActor func setFieldParagraph(_ field: LineTextField, _ style: NSParagraphStyle) {
+  let prior = field.attributedText
+  field.defaultTextAttributes[.paragraphStyle] = style
+  guard let prior, prior.containsFieldPaint, let host = field.textInputHost else { return }
+  let painted = NSMutableAttributedString(attributedString: prior)
+  painted.addAttribute(
+    .paragraphStyle, value: style, range: NSRange(location: 0, length: prior.length))
+  field.installPaint(painted, host)
+}
+
 extension UITextField {
   func applyDecorations() {
     guard let host = textInputHost, let scene = host.snapshot, let id = UInt32(exactly: tag),
@@ -20,6 +32,8 @@ extension UITextField {
       host.refuse("Invalid field decoration spans")
       return
     }
+    // Setting a paragraph style after painting would erase the span colours.
+    (self as? LineTextField)?.fitLine()
     let base = defaultTextAttributes
     let painted = NSMutableAttributedString(string: text, attributes: base)
     painted.paintSpans(spans, controlColour)
@@ -27,6 +41,10 @@ extension UITextField {
       painted.addAttribute(
         .fieldPaint, value: true, range: NSRange(location: 0, length: painted.length))
     }
+    installPaint(painted, host)
+  }
+
+  fileprivate func installPaint(_ painted: NSAttributedString, _ host: SessionView) {
     guard attributedText != painted else { return }
     let selection = textInputSelection
     if isFirstResponder, let range = textRange(from: beginningOfDocument, to: endOfDocument) {
@@ -46,7 +64,7 @@ extension UITextField {
     if let selection, selection != textInputSelection {
       selectedTextRange = textInputRange(selection)
     }
-    if isFirstResponder { typingAttributes = base }
+    if isFirstResponder { typingAttributes = defaultTextAttributes }
   }
 }
 

@@ -698,11 +698,12 @@ fn an_edit_reaches_a_layout_that_measured_a_box_before_the_one_that_placed_it() 
     assert_fresh(node(root(300., 200.), vec![page]), &edits);
 }
 
-/// In the last turn but one, a run of the clipped column joins one from before that turn. It takes the
-/// place of what a run between the two asked of the table, whose record is then incomplete. When a
-/// later run asks more, it still is: a debug build asserts that.
+/// In the last turn but one, a run of the clipped column takes the number of one from before that
+/// turn. The column has asked its table in between, and what it measured then still stands. The
+/// table's next run has to share the number of that one (`joins_standing`), or its record names a
+/// layout that the column did not place: a debug build asserts that.
 #[test]
-fn a_record_that_lost_a_question_to_an_older_run_stays_incomplete() {
+fn a_table_measured_by_a_run_in_between_is_placed_as_its_record_says() {
     let auto = LengthValue::Auto;
     let percent = LengthValue::Percent;
     let least = BoxStyle {

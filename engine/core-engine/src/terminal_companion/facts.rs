@@ -756,8 +756,12 @@ pub(super) fn popover(
     windows: bool,
 ) -> Option<Box<terminal_menus::Popover>> {
     let (target, hide) = menu_action(columns)?;
-    let root = windows && target.is_none();
+    let root = target.is_none();
     let menu = root && row.properties.has_role_token("menu");
+    // Other hosts with panels link them with context menus.
+    let panels = windows || cfg!(feature = "shortcut-menu");
+    let panels = panels && root && !menu && !row.properties.has_role_token("tooltip");
+    let kind = text(columns, PropId::Popover).filter(|_| panels);
     let area = plan
         .node(exact_plan::NodesId(site))
         .bindings
@@ -770,12 +774,13 @@ pub(super) fn popover(
             exact_schema::PositionArea::from_name(binding.direct_text(plan)?.trim())
         });
     Some(Box::new(terminal_menus::Popover {
-        system_menu: menu,
+        system_menu: windows && menu,
         anchored: root
+            && (windows || panels)
             && columns.is_some_and(|set| set.get(PropId::PositionAnchor as u16).is_some()),
-        panel: (root && !menu && !row.properties.has_role_token("tooltip")).then(|| {
+        panel: (panels && (windows || kind.as_deref() != Some("hint"))).then(|| {
             terminal_menus::Panel {
-                manual: text(columns, PropId::Popover).as_deref() == Some("manual"),
+                manual: kind.as_deref() == Some("manual"),
                 default_surface: carried_bool(columns, PropId::DefaultSurface),
             }
         }),

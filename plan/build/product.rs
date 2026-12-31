@@ -28,6 +28,7 @@ pub struct Selection {
     pub surface_colors: bool,
     pub restoration_state: bool,
     pub skipped_lists: bool,
+    pub kept_mutations: bool,
     pub code_shapes: bool,
 }
 
@@ -60,6 +61,7 @@ impl Selection {
             surface_colors: links.contains(code_links::SURFACE_COLORS),
             restoration_state: links.contains(code_links::RESTORATION_STATE),
             skipped_lists: links.contains(code_links::SKIPPED_LISTS),
+            kept_mutations: links.contains(code_links::KEPT_MUTATIONS),
             code_shapes: links.contains(code_links::CODE_SHAPES),
         }
     }
@@ -125,6 +127,10 @@ pub fn selected(plan: &str) -> Selection {
     if selection.skipped_lists {
         println!("cargo:rustc-cfg=exact_skipped_lists");
     }
+    println!("cargo:rustc-check-cfg=cfg(exact_kept_mutations)");
+    if selection.kept_mutations {
+        println!("cargo:rustc-cfg=exact_kept_mutations");
+    }
     // Shapes are read in parts, as pages are.
     println!("cargo:rustc-check-cfg=cfg(exact_code_shapes)");
     if selection.code_shapes && !selection.flat {
@@ -162,6 +168,7 @@ fn readers(plan: &str) -> Selection {
         dials: code.dials,
         surface_colors: false,
         restoration_state: std::env::var_os("CARGO_CFG_EXACT_RESTORATION_STATE").is_some(),
+        kept_mutations: std::env::var_os("CARGO_CFG_EXACT_KEPT_MUTATIONS").is_some(),
     };
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
@@ -224,6 +231,10 @@ fn readers(plan: &str) -> Selection {
         };
         return Selection {
             surface_colors: general,
+            kept_mutations: general
+                && (std::env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
+                    || std::env::var_os("CARGO_CFG_EXACT_CORE_DYNAMIC").is_some()
+                    || std::env::var_os("CARGO_CFG_EXACT_KEPT_MUTATIONS").is_some()),
             restoration_state: general
                 && (std::env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
                     || std::env::var_os("CARGO_CFG_EXACT_CORE_DYNAMIC").is_some()

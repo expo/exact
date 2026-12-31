@@ -18,6 +18,7 @@ paths = [
     "engine/core-engine/src/input/media.rs",
     "engine/core-engine/src/native/decorations.rs",
     "engine/core-engine/src/publication.rs",
+    "engine/core-engine/src/publication/labels.rs",
     "engine/core-engine/src/publication/project.rs",
     "engine/core-engine/src/publication/sites.rs",
     "engine/core-engine/src/publication/typeset.rs",

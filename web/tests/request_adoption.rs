@@ -413,3 +413,114 @@ fn publish_request_adoption() {
         }
     }
 }
+
+/// An app whose reads of `app.ts` the host answers (LLP 1153.004 §9). `keyed` also reads one
+/// answer for each item of a list, with a record among the arguments. The browser asks for the pages
+/// of `paged` and the values of `stream` and `shared`, which no host can answer.
+#[test]
+fn publish_public_sources() {
+    let temp = tempfile::tempdir().unwrap();
+    let out = std::env::var_os("EXACT_REQUEST_ADOPTION_OUT")
+        .map_or_else(|| temp.path().join("out"), PathBuf::from);
+    let source = include_str!("request-public/app.contract");
+    let size =
+        "type Size = {\n  width: number,\n  unit: string,\n  note: string?,\n}\ncomponent App:";
+    let costs = r#"  resource costs = price(id, Size(width=-0.0000005, unit="\"é", note=none)) for id in (open ? ["1", "2"] : []) as shape number
+  action again"#;
+    let shown = r#"        text costs.map(cost => `${cost}`).join(" ") testId="costs"
+        SaveButton()"#;
+    let keyed = replace(
+        source,
+        &[
+            ("component App:", size),
+            ("  action again", costs),
+            ("        SaveButton()", shown),
+        ],
+    );
+    let paged = replace(
+        source,
+        &[
+            ("  title: string,", "  title: string,\n  next: string?,"),
+            (
+                "lookup(route.params.id) when open as shape Detail else empty()",
+                "lookup(cursor ?? route.params.id)\n    pages cursor: string\n    next page => page.next\n    limit 3\n    when open\n    as shape Detail",
+            ),
+            ("text item.title", "text item.map(page => page.title).join(\" \")"),
+        ],
+    );
+    let live = replace(source, &[("render=build", "render=client")]);
+    let app = include_str!("request-public/app.ts");
+    let pages = "export async function lookup(id: string) { return {title: `Browser ${id}`, next: null}; }\n";
+    let stream = "import {titles} from \"local/link\";\nexport async function* lookup(id: string) { for await (const title of titles()) yield {title: `${title} ${id}`}; }\n";
+    let manifest = include_str!("request-public/app.json");
+    let linked = manifest.replacen('{', r#"{"packages":["local/link"],"#, 1);
+    let shared = manifest.replacen(
+        '{',
+        r#"{"dataActor":{"scope":"session-reset","sources":["lookup"]},"#,
+        1,
+    );
+    for (name, source, app_ts, manifest, public) in [
+        ("public", source, app, manifest, &["lookup"][..]),
+        ("public-keyed", &keyed, app, manifest, &["lookup", "price"]),
+        ("public-part", &keyed, app, manifest, &["lookup"]),
+        ("public-paged", &paged, pages, manifest, &[]),
+        ("public-stream", &live, stream, &linked, &[]),
+        ("public-shared", &live, app, &shared, &[]),
+    ] {
+        let app = temp.path().join(name);
+        fs::create_dir_all(app.join("modules/link/web")).unwrap();
+        for (file, text) in [
+            ("app.contract", source),
+            ("app.ts", app_ts),
+            ("app.json", manifest),
+            (
+                "modules/link/module.contract",
+                "module:\n  stream titles: string latest-value\n",
+            ),
+            (
+                "modules/link/web/index.mjs",
+                "export async function* titles() { yield 'Browser'; await new Promise(() => {}); }\n",
+            ),
+        ] {
+            fs::write(app.join(file), text).unwrap();
+        }
+        let built = build(&Build {
+            app: app.clone(),
+            out: out.join(name),
+            development: false,
+            fragment: None,
+        });
+        assert_eq!(built.exit_code, 0, "{built:?}");
+        let server = request::prepare_public(&app, public).unwrap_or_else(|e| panic!("{e:?}"));
+        for page in ["answered", "failed"] {
+            let answer = request::render_public(
+                &server,
+                "/details/7",
+                LIMITS,
+                |get| -> std::io::Result<request::Upstream<std::io::Empty>> {
+                    panic!("unexpected GET {}", get.url)
+                },
+                |ask| match (page, ask.source) {
+                    ("failed", "lookup") => Err(request::CallFailure::new(
+                        request::CallFailureKind::Unavailable,
+                        "not in the map",
+                    )),
+                    (_, "lookup") => {
+                        Ok(json!({"title": format!("Host {}", ask.args[0].as_str().unwrap())}))
+                    }
+                    _ => Ok(json!(
+                        ask.args[0].as_str().unwrap().parse::<f64>().unwrap() * 100.0
+                    )),
+                },
+            )
+            .unwrap();
+            assert_eq!((answer.status, &answer.refusal), (200, &None), "{name}");
+            let left_out = matches!(
+                name,
+                "public-part" | "public-paged" | "public-stream" | "public-shared"
+            );
+            assert_eq!(answer.left_out.len(), usize::from(left_out), "{name}");
+            fs::write(out.join(format!("{name}-{page}.html")), answer.html).unwrap();
+        }
+    }
+}

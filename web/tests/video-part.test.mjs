@@ -30,7 +30,7 @@ beforeAll(() => {
 `);
   publish(second, join(work, 'starts'));
   const options = {
-    hostname: '127.0.0.1', port: 0,
+    port: 0,
     async fetch(request) {
       const {pathname} = new URL(request.url);
       if (pathname === '/remote') return new Response(Bun.file(join(work, 'remote/index.html')));
@@ -50,7 +50,7 @@ beforeAll(() => {
       return new Response(file.slice(from, to + 1), {status: 206, headers});
     },
   };
-  server = Bun.serve(options);
+  server = Bun.serve({hostname: '127.0.0.1', ...options});
   writeFileSync(join(second, 'app.contract'), `component App:
   state start = 47 / 30
   state log = ""
@@ -86,7 +86,7 @@ beforeAll(() => {
   const made = Bun.spawnSync(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2',
     '-subj', '/CN=127.0.0.1', '-keyout', key, '-out', cert]);
   if (made.exitCode) throw Error(made.stderr.toString());
-  secure = Bun.serve({...options, tls: {key: Bun.file(key), cert: Bun.file(cert)}});
+  secure = Bun.serve({hostname: '127.0.0.1', ...options, tls: {key: Bun.file(key), cert: Bun.file(cert)}});
   // The first ended action queues the return while the second part starts.
   writeFileSync(join(second, 'app.contract'), `component App:
   state start = 0

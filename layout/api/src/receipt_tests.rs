@@ -36,7 +36,7 @@ fn a_sliding_window_keeps_only_its_leading_edges_pending() {
             }
             let receipt = job.step(&mut Budget::new(32)).unwrap();
             let mut scene = fresh_walk(&arena, old);
-            apply_receipt(&mut scene, &receipt).unwrap();
+            apply_receipt(&mut scene, &arena, &receipt).unwrap();
             assert_eq!(scene, fresh_walk(&arena, new));
         }
     }
@@ -67,7 +67,7 @@ fn a_rotated_window_matches_sparse_keys_across_the_page_threshold() {
         };
         assert_eq!(receipt.ops.len(), ids.len());
         let mut scene = fresh_walk(&arena, old);
-        apply_receipt(&mut scene, &receipt).unwrap();
+        apply_receipt(&mut scene, &arena, &receipt).unwrap();
         assert_eq!(scene, fresh_walk(&arena, new));
     }
 }
@@ -138,7 +138,7 @@ fn a_diff_yields_while_indexing_many_sparse_edges() {
     let mut scene = fresh_walk(&arena, old);
     loop {
         if let Some(receipt) = job.step(&mut Budget::new(1)) {
-            apply_receipt(&mut scene, &receipt).unwrap();
+            apply_receipt(&mut scene, &arena, &receipt).unwrap();
             break;
         }
     }
@@ -180,7 +180,7 @@ fn a_stationary_parent_still_compares_live_descendants() {
     let mut scene = fresh_walk(&arena, root);
     scene.records.get_mut(&(node, 0)).unwrap().geometry =
         arena.with(replacement, |f| Geometry::from(f));
-    apply_receipt(&mut scene, &receipt).unwrap();
+    apply_receipt(&mut scene, &arena, &receipt).unwrap();
     assert_eq!(scene, fresh_walk(&arena, root));
 }
 
@@ -289,7 +289,7 @@ fn the_first_charge_compares_as_a_job_does() {
             assert_eq!(budget.spent, 1);
             assert_eq!(begun.unwrap_or_else(|job| finish(*job)), whole);
             let mut scene = fresh_walk(&arena, old);
-            apply_receipt(&mut scene, &whole).unwrap();
+            apply_receipt(&mut scene, &arena, &whole).unwrap();
             assert_eq!(scene, fresh_walk(&arena, new));
         }
     }
@@ -350,44 +350,36 @@ fn a_charge_ends_at_its_limit_inside_short_lists() {
     }
 }
 
-/// One release step frees at most 32 operations or one receipt, whether the layout made
-/// one long receipt or many short ones.
+/// One release step frees one receipt of a long list.
 #[test]
 fn a_long_list_of_receipts_is_freed_in_parts() {
-    use alloc::rc::Rc;
-    let scroll = Rc::new(ScrollGeometry::default());
-    for (receipts, ops, steps) in [(1, 1000, 32), (300, 1, 300), (300, 0, 300), (8, 32, 0)] {
+    for (receipts, steps) in [(8, 0..=0), (300, 300..=301)] {
         let arena = FragmentArena::default();
         let root = fragment(&arena, 0, &[]);
         let node = arena.get(root).node;
-        let op = ReceiptOp::Update {
-            key: (node, 0),
-            geometry: Geometry {
-                scroll: Some(scroll.clone()),
-                ..Default::default()
-            },
-        };
         let mut list = Receipts::default();
         for at in 0..receipts {
             let receipt = LayoutReceipt {
                 base_root: None,
                 new_root: root,
-                ops: vec![op.clone(); ops],
+                ops: Vec::new(),
             };
             list.receive(&arena, receipts - at - 1, (node, false, receipt));
         }
-        drop(op);
         drop(list);
-        let mut held = Rc::strong_count(&scroll);
         let mut taken = 0;
         while !arena.release_queue().is_empty() {
-            arena.release_queue().drain(1);
-            let left = Rc::strong_count(&scroll);
-            assert!(held - left <= 32, "a step freed {} operations", held - left);
-            (held, taken) = (left, taken + 1);
+            taken += arena.release_queue().drain(1);
         }
-        assert_eq!(held, 1, "{receipts} receipts of {ops} operations");
-        assert!(taken >= steps, "{receipts} receipts freed in {taken} steps");
-        assert!(steps > 0 || taken == 0, "a short list is freed at once");
+        assert!(
+            steps.contains(&taken),
+            "{receipts} receipts freed in {taken} steps"
+        );
     }
+}
+
+/// A page's first layout has an operation for each box.
+#[test]
+fn an_operation_is_small() {
+    assert!(core::mem::size_of::<ReceiptOp>() <= 60);
 }

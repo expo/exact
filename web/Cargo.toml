@@ -45,6 +45,7 @@ exact-motion = { path = "../motion" }
 exact-module-schema = { path = "../modules/schema" }
 exact-js-api = { path = "../js/api" }
 exact-js-ts-build = { path = "../js/ts-build" }
+exact-js-value = { path = "../js/value" }
 exact-library-build = { path = "../app-library/build" }
 exact-library-session = { path = "../app-library/session", features = ["host-load"] }
 exact-slab = { path = "../app-library/slab", features = ["plan"] }

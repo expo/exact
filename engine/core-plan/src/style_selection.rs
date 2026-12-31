@@ -323,6 +323,50 @@ pub fn selectable_group(
             || labels_runs(p, id) && !crate::tier2::needs_tier2_text(p))
 }
 
+/// Whether a list makes one selection of the text in its rows (LLP 1252.000 D4).
+pub fn selects_rows(p: &Plan, node: &NodesRow) -> bool {
+    node.node_type == NodeType::List as u8 && requests_text_selection(p, node)
+}
+
+pub fn uses_row_text(p: &Plan) -> bool {
+    p.nodes.iter().any(|node| selects_rows(p, &node))
+}
+
+/// The lists whose selection has the text of this node. A scroller inside a row does not end it.
+fn selecting_lists<'m, const SELECT: u32>(
+    mounts: &'m Mounts<'_, SELECT>,
+    node: &NodesRow,
+) -> impl Iterator<Item = NodesId> + 'm {
+    let p = mounts.plan;
+    let boundary = |at, _, _| {
+        use NodeType::{ScrollView, View};
+        let node = p.node(at);
+        !matches!(NodeType::from_wire(node.node_type), Some(View | ScrollView))
+            || crate::sites::press_handler(p, &node)
+            || selection_boundary(p, at, false).is_some()
+    };
+    mounts
+        .ancestors_until(node.parent, node.arm, None, boundary)
+        .into_iter()
+        .filter(|&at| selects_rows(p, &p.node(at)))
+}
+
+/// The paragraphs in the selection of a list.
+#[cfg(exact_list_text)]
+pub(crate) fn list_paragraphs<const SELECT: u32>(
+    p: &Plan,
+    list: NodesId,
+) -> alloc::collections::BTreeSet<u32> {
+    let mut cache = Default::default();
+    let mounts = Mounts::<SELECT>::new(p, &mut cache);
+    let mut reader = reader_test::<SELECT>(p, AdmissionHost::AppKit, true);
+    (0..p.nodes.len() as u32)
+        .filter(|&i| {
+            reader(NodesId(i)) && selecting_lists(&mounts, &p.node(NodesId(i))).any(|at| at == list)
+        })
+        .collect()
+}
+
 /// Explicit exclusions and inner groups stop traversal. A selectable
 /// paragraph already has its own native presenter.
 pub(super) fn selection_boundary(p: &Plan, id: NodesId, uikit: bool) -> Option<bool> {
@@ -334,7 +378,9 @@ pub(super) fn selection_boundary(p: &Plan, id: NodesId, uikit: bool) -> Option<b
         match b.direct_text(p) {
             Some("none") => Some(false),
             Some("text")
-                if node.node_type == NodeType::View as u8 || uikit && labels_runs(p, id) =>
+                if node.node_type == NodeType::View as u8
+                    || uikit && labels_runs(p, id)
+                    || !uikit && selects_rows(p, &node) =>
             {
                 Some(true)
             }
@@ -421,7 +467,8 @@ fn reader_test<const SELECT: u32>(
                         && (article || passive(p, &parent))
                 })
         };
-        (host == AppKit && inherits(false) || !groups_only && inherits(true))
+        let grouped = || inherits(false) || selecting_lists(&mounts, &node).next().is_some();
+        (host == AppKit && grouped() || !groups_only && inherits(true))
             && (leaf(id)
                 || !split
                     .get_or_insert_with(|| crate::runs::split_paragraphs(&mounts))

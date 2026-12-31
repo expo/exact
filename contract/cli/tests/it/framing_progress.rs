@@ -79,6 +79,20 @@ fn progress_names_each_phase_and_changes_no_other_output() {
     assert_eq!(census.stdout, plain.stdout);
     assert_eq!(others, final_census);
     assert!(records.iter().all(|r| r["provisional"] == true));
+    let first = &records[0];
+    assert_eq!(first["site_product"], 1024);
+    let calls = first["calls"].as_array().unwrap();
+    assert_eq!(calls.len(), 5);
+    for (index, call) in calls.iter().enumerate() {
+        assert_eq!(call["name"], "Wrap");
+        assert_eq!(call["line"], index + 7);
+        let sites = call["sites"].as_array().unwrap();
+        assert_eq!(sites.len(), 4);
+        for site in sites {
+            let line = site["line"].as_u64().unwrap() as usize;
+            assert_eq!(source.lines().nth(line - 1).unwrap().trim(), "children");
+        }
+    }
     let phases: Vec<&str> = records.iter().filter_map(|r| r["phase"].as_str()).collect();
     assert_eq!(phases[..2], ["check", "admit"], "{phases:?}");
     assert_eq!(phases.last(), Some(&"lower"), "{phases:?}");
@@ -101,6 +115,7 @@ fn progress_names_what_multiplies_in_a_page_that_is_refused() {
         !others.iter().any(|l| l.contains("EXACT_FRAMING_CENSUS")),
         "{others:?}"
     );
+    assert_eq!(records[0]["site_product"], 65_536);
     let sites: Vec<u64> = records
         .iter()
         .take_while(|r| r["expanded"].is_null())
@@ -115,4 +130,37 @@ fn progress_names_what_multiplies_in_a_page_that_is_refused() {
     assert_eq!(last["fills"][0]["line"], leaf);
     assert_eq!(last["fills"][0]["copies"], 4_096);
     assert!(last["fills"].as_array().unwrap().len() <= 5);
+}
+
+/// The refusal needs neither the copies past the look ahead nor the checks after it. One of
+/// these walks each fill again without a limit, so it would not end at this depth. An error
+/// found before the limit is still reported.
+#[test]
+fn a_page_far_past_the_copy_limit_is_refused_after_one_expansion() {
+    let leaf = "text(\"secret words\")";
+    let pad = "  ".repeat(3 + 14);
+    let wide = format!("column:\n{}", format!("{pad}  {leaf}\n").repeat(8));
+    let source = page(14).replace(leaf, wide.trim_end()).replacen(
+        "    column:\n",
+        "    column:\n      Missing()\n",
+        1,
+    );
+    let refused = check(&source, Some("progress"));
+    assert!(!refused.status.success());
+    let answer: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    let errors = answer["diagnostics"].as_array().unwrap();
+    let ids: Vec<_> = errors.iter().map(|e| e["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["syntax-unknown-component", "syntax-inline-copies"]);
+    let line = source.lines().position(|l| l == format!("{pad}column:"));
+    assert_eq!(errors[1]["line"], line.unwrap() + 1);
+    let message = errors[1]["message"].as_str().unwrap();
+    assert!(message.contains("several places: `Wrap`."), "{message}");
+
+    let (records, _) = split(&refused);
+    let expansions: Vec<&Value> = records.iter().filter(|r| r["sites"].is_u64()).collect();
+    let ended = expansions.iter().filter(|r| !r["expanded"].is_null());
+    assert_eq!(ended.count(), 1, "{records:?}");
+    assert!(expansions
+        .iter()
+        .all(|r| r["sites"].as_u64() <= Some(8_192)));
 }

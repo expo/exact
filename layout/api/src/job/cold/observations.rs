@@ -366,7 +366,7 @@ impl<T: LayoutTree> Asking<'_, T> {
         // the turn, which `Unmatched` does not, and questions of a measuring frame rest on that.
         for node in unmatched {
             if let Some(obs) = self.state.caches.observation_mut(&node) {
-                if matches!(obs.missed, Missed::Asked | Missed::Later) {
+                if obs.missed == Missed::Asked {
                     obs.missed = Missed::Unmatched;
                 }
             }

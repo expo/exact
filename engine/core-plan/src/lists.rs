@@ -18,12 +18,16 @@ pub(super) fn lookup(key: &str) -> Option<Lower> {
 use crate::code::{Scan, Value as Literal};
 use crate::vocab::{NodeType, PropId, StyleId};
 use crate::{AdmissionHost, AdmissionSite};
-use alloc::{collections::BTreeSet, rc::Rc};
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
+use core::cell::OnceCell;
 use exact_plan::{ArmsId, BindingKind, BindingsRow, EventKind, NodesId, Plan, RegionKind, Value};
 mod margin;
 use margin::Margin;
 mod geometry;
-use geometry::{box_shape, row_geometry, single_row_template};
+use geometry::{box_shape, each_row, row_geometry};
 pub use geometry::{names_share, spells};
 
 // Check even the arms that have not mounted. A component can supply
@@ -289,12 +293,16 @@ pub fn drops_several(p: &Plan, node: &exact_plan::NodesRow) -> bool {
 /// Whether the row element of this loop can be disabled.
 #[cfg(exact_list_selection)]
 pub(crate) fn refuses_rows(p: &Plan, region: u32) -> bool {
-    let list = p.regions[region as usize].parent;
+    let list = loop_list(p, &p.regions[region as usize]);
+    let arm = p.regions[region as usize].arms.start;
     let refuses =
         |(_, b): (_, BindingsRow)| option(&b, PropId::Disabled) || option(&b, PropId::Inert);
-    (0..p.nodes.len() as u32)
-        .map(NodesId)
-        .any(|id| crate::sites::enclosing(p, id) == list && binding_sites(p, id).any(refuses))
+    (0..p.nodes.len() as u32).map(NodesId).any(|id| {
+        let around = crate::sites::enclosing(p, id);
+        // The rows of a call have no element of its own around them.
+        let row = around.map_or(p.node(id).arm == Some(ArmsId(arm)), |_| around == list);
+        row && binding_sites(p, id).any(refuses)
+    })
 }
 
 pub fn uses_window(p: &Plan) -> bool {
@@ -420,7 +428,12 @@ pub fn written_leftward(p: &Plan, id: NodesId) -> Option<bool> {
 
 /// Whether a flex row places an item apart from its neighbours in the collection.
 fn orders_rows(p: &Plan, id: NodesId) -> bool {
-    single_row_template(p, id).is_ok_and(|(_, row)| style(p, row, StyleId::Order).is_some())
+    let mut ordered = false;
+    each_row::<true>(p, id, |row| {
+        ordered |= style(p, row, StyleId::Order).is_some()
+    })
+    .is_ok()
+        && ordered
 }
 
 /// What a windowed list declares that its host does not window. A host without horizontal
@@ -657,7 +670,7 @@ pub(crate) fn section_rows(p: &Plan, region: u32) -> Option<(u32, u32)> {
 /// Whether `region` repeats the rows of a section and its list windows them.
 pub(crate) fn windows_section(p: &Plan, region: u32) -> bool {
     section_rows(p, region)
-        .and_then(|(list, _)| p.regions[list as usize].parent)
+        .and_then(|(list, _)| loop_list(p, &p.regions[list as usize]))
         .is_some_and(|list| enabled(p, list) && has_style(p, list))
 }
 
@@ -786,6 +799,22 @@ impl Options {
         }
     }
 
+    /// Read how the rows of a mounted window take their size. Admission checks them separately.
+    pub fn read_rows(&mut self, p: &Plan, region: u32) {
+        let size = if self.across() {
+            StyleId::Width
+        } else {
+            StyleId::Height
+        };
+        let arm = ArmsId(p.regions[region as usize].arms.start);
+        self.percentage_height = (0..p.nodes.len() as u32)
+            .map(NodesId)
+            .find(|&id| p.node(id).parent.is_none() && p.node(id).arm == Some(arm))
+            .and_then(|row| unique_style_binding(p, row, size))
+            .and_then(|b| unthemed_literal(p, &b))
+            .is_some_and(|v| v.as_str().is_some_and(|s| s.ends_with('%')));
+    }
+
     pub fn read(
         p: &Plan,
         id: NodesId,
@@ -797,22 +826,16 @@ impl Options {
             ScrollFollowEnd, ScrollStart,
         };
         let horizontal = ACROSS && runs_across(p, id);
-        let (size, estimated) = if horizontal {
-            (StyleId::Width, EstimatedItemWidth)
+        let estimated = if horizontal {
+            EstimatedItemWidth
         } else {
-            (StyleId::Height, EstimatedItemHeight)
+            EstimatedItemHeight
         };
 
         let mut opt = Self {
             estimate: 32.0,
             horizontal,
-            // Only a mounted window sizes its rows. Admission checks the template separately.
-            percentage_height: matches!(follow, Follow::Mount(_))
-                && single_row_template(p, id)
-                    .ok()
-                    .and_then(|(_, row)| unique_style_binding(p, row, size))
-                    .and_then(|b| unthemed_literal(p, &b))
-                    .is_some_and(|v| v.as_str().is_some_and(|s| s.ends_with('%'))),
+            percentage_height: false,
             initial: 0,
             margin: Margin::default(),
             follow_end: false,
@@ -962,14 +985,48 @@ fn unique_style_binding(p: &Plan, id: NodesId, key: StyleId) -> Option<BindingsR
     values.next().filter(|_| values.next().is_none())
 }
 
+/// The list around each loop: the element that holds it, or for the loop in the `children` of a
+/// call, the virtualized list that holds them in the body. A body draws such `children` once.
+pub fn loop_lists(p: &Plan) -> impl Fn(&exact_plan::RegionsRow) -> Option<NodesId> + '_ {
+    let lists = move || {
+        let mut fills = BTreeMap::new();
+        for slot in &p.component_slots {
+            let Some(list) = slot.parent.filter(|&id| enabled(p, id)) else {
+                continue;
+            };
+            for frame in &p.component_use_frames {
+                if let Some(fill) = frame.slot_arm {
+                    if p.component_use(frame.use_id).def == slot.def {
+                        fills.insert(fill, list);
+                    }
+                }
+            }
+        }
+        fills
+    };
+    // A plan whose loops all stand in elements looks at no slot.
+    let fills = OnceCell::new();
+    move |row| {
+        let filled = || row.arm.filter(|_| row.kind == RegionKind::Each);
+        let list = || fills.get_or_init(lists).get(&filled()?).copied();
+        row.parent.or_else(list)
+    }
+}
+
+/// [`loop_lists`] for one loop.
+pub(crate) fn loop_list(p: &Plan, row: &exact_plan::RegionsRow) -> Option<NodesId> {
+    row.parent.or_else(|| loop_lists(p)(row))
+}
+
 /// The keyed regions for which mount installs a window renderer.
 pub(crate) fn window_regions<'a>(
     p: &'a Plan,
     links: &'a crate::Links,
 ) -> impl Iterator<Item = (u32, NodesId)> + 'a {
     let contextual = crate::theme::contextual(*links);
+    let list = loop_lists(p);
     p.regions.iter().enumerate().filter_map(move |(i, row)| {
-        let id = row.parent?;
+        let id = list(row)?;
         (enabled(p, id) && !(contextual && fallback_eager(p, id, links))).then_some((i as u32, id))
     })
 }
@@ -1097,8 +1154,10 @@ pub(super) fn inspect<const SELECT: u32>(
     }
     let row_err = if links.regions.is_none_or(|r| r.kept.is_none()) {
         Some("list.window-content")
+    } else if const { SELECT & crate::COMPONENTS != 0 } {
+        each_row::<true>(p, id, |_| ()).err()
     } else {
-        single_row_template(p, id).err()
+        each_row::<false>(p, id, |_| ()).err()
     };
     if let Some(r) = row_err {
         count(r.into(), AdmissionSite::Node(id));

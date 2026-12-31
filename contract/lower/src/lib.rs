@@ -29,6 +29,8 @@ pub use asserts::{compile_assert_plan, compile_route_pages_plan, AssertItem, Rou
 mod atoms;
 mod attrs;
 mod bar_words;
+mod binding_rows;
+pub(crate) use binding_rows::{prop_row, style_row, IMPLIED};
 mod box_transform;
 mod bundled;
 mod labelled_by;
@@ -79,12 +81,14 @@ pub use entry::{
 mod error;
 pub mod expr;
 mod fetches;
+mod kept_mutations;
 pub use fetches::{header_secrets, send_using};
 mod disclosure;
 mod fields;
 mod fieldset;
 mod font_axes;
 mod fonts;
+use fonts::{DeclaredFont, FontUse};
 pub mod formats;
 mod frames;
 pub use frames::app_file;
@@ -255,34 +259,6 @@ use exact_plan::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-
-/// A row the compiler implies, which no author wrote (LLP 1115.000 D2): a
-/// tag's fixed row, a heading's style, a sheet's row, one derived from
-/// another. Whether a row is written is said where it is emitted, never
-/// worked out afterwards: an attribute's row takes [`Attr::written`].
-pub(crate) const IMPLIED: bool = false;
-
-/// A style row, `written` when its author wrote it on this node.
-pub(crate) fn style_row(id: StyleId, expr: Code, written: bool) -> BindingsRow {
-    let (kind, id) = (BindingKind::Style, id as u16);
-    BindingsRow {
-        kind,
-        id,
-        expr,
-        written,
-    }
-}
-
-/// A prop row, `written` as a style row is.
-pub(crate) fn prop_row(id: exact_kernel_style::PropId, expr: Code, written: bool) -> BindingsRow {
-    let (kind, id) = (BindingKind::Prop, id as u16);
-    BindingsRow {
-        kind,
-        id,
-        expr,
-        written,
-    }
-}
 
 pub(crate) struct Lowerer<'a> {
     file: &'a File,
@@ -481,21 +457,6 @@ struct Inside {
     bottom_toolbar_parent: bool,
     in_window_toolbar: bool,
     route_entry_var: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-struct DeclaredFont {
-    stack: StacksId,
-    /// Each face's heaviest weight (a variable face's range reaches it) and
-    /// whether it is italic.
-    faces: Vec<(u16, bool)>,
-}
-
-#[derive(Debug, Clone)]
-struct FontUse<F = DeclaredFont> {
-    font: F,
-    /// `None` when `font-style` computes and the compiler cannot inspect it.
-    italic: Option<bool>,
 }
 
 impl From<LowerError> for Vec<LowerError> {
@@ -893,6 +854,7 @@ fn lower_body<'a>(
         l.b.set_derive_body(l.derives[i], code);
     }
     let has_account_partition = file.collections().iter().any(|c| c.partition.is_some());
+    l.kept_mutations(root, &scope)?;
     l.resource_args(root, &scope, &ex.owned, has_account_partition)?;
     // @ref LLP 1048.003 D6 — a declared placeholder is a row of its own,
     // after every authored row; its arguments read no state.
@@ -1185,6 +1147,9 @@ fn lower_body<'a>(
     }
     l.lower_component_bodies()?;
     l.visit_timers(ex)?;
+    if l.language_documents()? {
+        l.locale_slot()?;
+    }
     l.bake_texts()?;
     l.finish_transform_motion();
     // A refusal said after the elements' (none yet): never a plan beside it.

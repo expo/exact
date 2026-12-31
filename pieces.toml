@@ -9148,3 +9148,10 @@ check = "cargo test -p exact-service-files"
 seeded = "cargo test -p exact-service-files seeded_"
 interface = "services/files/src/lib.rs"
 ceiling = 600
+
+[[piece]]
+path = "engine/kept"
+check = "cargo test -p exact-kept"
+seeded = "cargo test -p exact-kept seeded_"
+interface = "engine/kept/src/lib.rs"
+ceiling = 1000

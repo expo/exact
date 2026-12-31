@@ -1,6 +1,4 @@
-@inline(__always) private func resizeEditorLines<T>(
-  _: @autoclosure () -> T, available: @autoclosure () -> CGFloat
-) {}
+@inline(__always) private func resizeEditorLines<T>(_: @autoclosure () -> T) {}
 @inline(__always) private func editorFallback<T>(_: T, _: @autoclosure () -> Bool) {}
 
 class MacGrowingArea: MacGrowingBase {
@@ -11,24 +9,14 @@ class MacGrowingArea: MacGrowingBase {
   var growingHeight: CGFloat? {
     didSet {
       if (oldValue == nil) != (growingHeight == nil) {
-        resizeLinesToViewport()
         enclosingScrollView?.scrollerStyle = NSScroller.preferredScrollerStyle
       }
       if growingHeight != oldValue { refit() }
     }
   }
 
-  override var textContainerInset: NSSize {
-    didSet {
-      if textContainerInset.height != oldValue.height { resizeLinesToViewport() }
-    }
-  }
-
   override var minSize: NSSize {
-    didSet {
-      refit()
-      resizeLinesToViewport()
-    }
+    didSet { refit() }
   }
 
   private func refit() {
@@ -38,14 +26,7 @@ class MacGrowingArea: MacGrowingBase {
 
   override func setFrameSize(_ size: NSSize) {
     super.setFrameSize(fitted(size))
-    resizeLinesToViewport()
-  }
-
-  private func resizeLinesToViewport() {
-    resizeEditorLines(
-      textLayoutManager,
-      available: growsWithText
-        ? .infinity : minSize.height - 2 * textContainerInset.height)
+    resizeEditorLines(textLayoutManager)
   }
 
   private func fitted(_ size: NSSize) -> NSSize {
@@ -68,7 +49,7 @@ class MacGrowingArea: MacGrowingBase {
   }
 
   // Layout owns the frame. TextKit owns the document and scrolls inside the frame.
-  func applyGrowingEditor(_ style: ExactSceneTextStyle?, grows: Bool = true) {
+  func applyGrowingEditor(_ style: ExactSceneTextStyle?, grows: Bool = true, size: CGFloat = 0) {
     guard !hasMarkedText() else { return }
     defer { selectionWatch.refresh() }
     let authored = style.flatMap { $0.line_height_set == 0 ? nil : CGFloat($0.line_height) }
@@ -86,7 +67,7 @@ class MacGrowingArea: MacGrowingBase {
       height = fixed ?? line?.height ?? 0
     }
     editorFallback(textLayoutManager, fallback)
-    resizeLinesToViewport()
+    resizeEditorLines(textLayoutManager)
     let leadingEnabled = !fallback && !(own != nil && height > 0)
     if textLayoutManager?.usesFontLeading != leadingEnabled {
       textLayoutManager?.usesFontLeading = leadingEnabled
@@ -129,7 +110,16 @@ class MacGrowingArea: MacGrowingBase {
     }
     if let prompt = placeholderField, prompt.superview != nil, prompt.layer?.opacity == 1 {
       let label = NSMutableAttributedString(attributedString: prompt.attributedStringValue)
-      for (key, value) in attributes { apply(key, value, to: label) }
+      if size > 0 && size != authoredStyle?.font.pointSize {
+        // A fixed editor line can clip a larger hint or lower a smaller one.
+        let hint = NSMutableParagraphStyle()
+        hint.alignment = alignment
+        apply(.paragraphStyle, hint, to: label)
+        apply(.baselineOffset, nil, to: label)
+        apply(.kern, kern, to: label)
+      } else {
+        for (key, value) in attributes { apply(key, value, to: label) }
+      }
       if prompt.attributedStringValue != label { prompt.attributedStringValue = label }
     }
   }

@@ -1,5 +1,14 @@
 import UIKit
 
+private final class PillDrag: NSObject, UITextDragRequest {
+  let dragRange: UITextRange
+  init(_ range: UITextRange) { dragRange = range }
+  let isSelected = true
+  let suggestedItems: [UIDragItem] = []
+  let existingItems: [UIDragItem] = []
+  var dragSession: any UIDragSession { fatalError("no live drag") }
+}
+
 /// Moves a caret, deletes, undoes and composes around the pills of a field.
 @MainActor final class FieldAtomChecks {
   private weak var host: SessionView?
@@ -10,7 +19,7 @@ import UIKit
   init(_ host: SessionView) {
     self.host = host
     host.overrideUserInterfaceStyle = .light
-    wait({ self.labels().count == 2 }) { self.typePlain() }
+    wait({ self.labels().count == 2 }) { self.transfers() }
   }
 
   private func view(_ name: String) -> UIView? {
@@ -92,6 +101,44 @@ import UIKit
     }.count > 20
   }
 
+  private func transfers() {
+    guard let reader = view("reader") as? UITextView else {
+      check(false, "no reader")
+      return typePlain()
+    }
+    reader.selectAll(nil)
+    plain.selectedRange = NSRange(6..<10)
+    drag(reader, "By Sam Lee", "By \(sam)") {
+      self.drag(self.plain, "Ann Lee", "@ann") { self.typePlain() }
+    }
+  }
+
+  private func drag(
+    _ view: UITextView, _ label: String, _ source: String, _ next: @escaping () -> Void
+  ) {
+    guard let range = view.selectedTextRange,
+      let items = view.textDragDelegate?.textDraggableView?(view, itemsForDrag: PillDrag(range)),
+      items.count == 1, let provider = items.first?.itemProvider
+    else {
+      check(false, "no drag for \(source)")
+      return next()
+    }
+    Task {
+      let plain = await withCheckedContinuation { done in
+        provider.loadObject(ofClass: NSString.self) { text, _ in
+          done.resume(returning: text as? String)
+        }
+      }
+      let token = await withCheckedContinuation { done in
+        provider.loadDataRepresentation(forTypeIdentifier: "dev.exact.atom-source") { data, _ in
+          done.resume(returning: data)
+        }
+      }
+      check(plain == label && token == Data(source.utf8), "drag \(source)")
+      next()
+    }
+  }
+
   /// A plain field draws its tokens, and every other character is text.
   private func typePlain() {
     let plain = plain
@@ -102,9 +149,29 @@ import UIKit
     plain.insertText(" ")
     check(labels(plain) == ["Ann Lee", "Ann Lee"], "a typed token \(labels(plain))")
     // UIKit undoes the edits of one event together.
+    wait({ true }) { self.pasteInsidePill(plain, literal) }
+  }
+
+  private func pasteInsidePill(_ plain: UITextView, _ literal: String) {
+    for (target, replacement) in [(NSRange(7..<9), "new"), (caret(8), "@annnew")] {
+      guard let field = plain as? TextInputView, let part = field.textInputRange(target),
+        let delegate = plain.pasteDelegate
+      else {
+        check(false, "no paste delegate")
+        break
+      }
+      let result = delegate.textPasteConfigurationSupporting?(
+        plain, performPasteOf: NSAttributedString(string: "new"), to: part)
+      check(
+        plain.text == "*Ask* \(replacement) # [Sam](who:1) @ann "
+          && result.flatMap { plain.text(in: $0) } == "new",
+        "paste at \(target) left \(plain.text!)")
+      plain.undoManager?.undo()
+      check(plain.text == literal + " ", "partial undo \(plain.text!)")
+    }
     wait({ true }) {
       self.deletePlain(plain, "\(literal) ")
-      self.open()
+      self.pasteMention()
     }
   }
 
@@ -113,13 +180,30 @@ import UIKit
     plain.selectedRange = caret(NSMaxRange(ann))
     plain.deleteBackward()
     check(plain.selectedRange == ann, "Backspace selects \(plain.selectedRange)")
-    plain.deleteBackward()
+    plain.cut(nil)
+    check(UIPasteboard.general.string == "Ann Lee", "cut \(UIPasteboard.general.string ?? "")")
     let left = plain.text.replacingOccurrences(of: "  ", with: " ")
-    check(left == "*Ask* # [Sam](who:1) @ann ", "plain deletion \(left)")
+    check(left == "*Ask* # [Sam](who:1) @ann ", "plain cut \(left)")
     plain.undoManager?.undo()
     check(plain.text == source && labels(plain).count == 2, "plain undo \(plain.text!)")
     let said = plain.accessibilityValue ?? ""
     check(said.hasPrefix("*Ask* Ann from home # [Sam](who:1)"), "plain speech \(said)")
+  }
+
+  private func pasteMention() {
+    let area = area
+    let draft = area.text!
+    check(area.becomeFirstResponder(), "no focus for paste")
+    area.selectedRange = at("Ask")
+    area.paste(nil)
+    wait({ area.text != draft }) {
+      self.check(
+        area.text == draft.replacingOccurrences(of: "Ask", with: "@ann")
+          && self.labels().first == "Ann Lee", "mention paste \(area.text!)")
+      area.undoManager?.undo()
+      self.check(area.text == draft, "mention undo \(area.text!)")
+      self.wait({ self.value == draft }) { self.open() }
+    }
   }
 
   private func open() {
@@ -189,9 +273,24 @@ import UIKit
     area.selectedRange = at(sam)
     area.copy(nil)
     let copied = UIPasteboard.general.string ?? "nothing"
-    check(copied == sam, "copied \(copied)")
+    let token = UIPasteboard.general.data(forPasteboardType: "dev.exact.atom-source")
+    check(copied == "Sam Lee" && token == Data(sam.utf8), "copied \(copied)")
     let spoken = area.accessibilityValue ?? ""
     check(spoken.contains("蚊Sam from work蚊! now") && spoken.contains("by Kim"), "speech \(spoken)")
+    let original = area.text!
+    area.selectedRange = at(kim)
+    area.paste(nil)
+    wait({ area.text != original }) {
+      self.check(
+        area.text == original.replacingOccurrences(of: self.kim, with: self.sam),
+        "paste \(area.text!)")
+      area.undoManager?.undo()
+      self.check(area.text == original, "paste undo \(area.text!)")
+      self.afterPaste(area)
+    }
+  }
+
+  private func afterPaste(_ area: UITextView) {
     wait({ self.pictured() && self.value == area.text }) {
       self.check(self.pictured(), "no picture")
       self.check(self.value == area.text, "the value is \(self.value)")
@@ -248,8 +347,30 @@ import UIKit
       self.check(self.labels().isEmpty, "a pill in a composition: \(self.labels())")
       self.area.unmarkText()
       self.check(self.labels() == ["Samuel"], "a kept composition: \(self.labels())")
+      self.recyclePlain()
       self.finish()
     }
+  }
+
+  private func recyclePlain() {
+    guard let host, let other = view("empty") as? UITextView else {
+      return check(false, "no empty field")
+    }
+    let reused = plain
+    let id = UInt32(other.tag)
+    let old = UInt32(reused.tag)
+    defer {
+      reused.tag = Int(old)
+      host.views[old] = reused
+      host.views[id] = other
+    }
+    check(reused.pasteDelegate === host && other.pasteDelegate == nil, "initial delegates")
+    host.views[old] = nil
+    host.resetRecycledInput(old, reused)
+    host.views[id] = reused
+    reused.tag = Int(id)
+    host.controlFace(id)
+    check(reused.pasteDelegate == nil && reused.textDragDelegate == nil, "stale paste delegate")
   }
 
   private func press(_ name: String) {

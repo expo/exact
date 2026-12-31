@@ -2,6 +2,9 @@
 # Linked only by macOS builds and CLI macOS orchestration; zero bytes in iOS, Android, and Web products (P9).
 [package]
 name = "exact-macos"
+# Add new suites to tests/all.rs. Keep suites that open windows or have short time limits separate, and those that
+# a job selects by target.
+autotests = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -52,3 +55,59 @@ exact-js-api = { path = "../../js/api" }
 exact-engine-api = { path = "../../engine/api" }
 exact-core-engine = { path = "../../engine/core-engine", features = ["shape-values"] }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "app_code_combine"
+path = "tests/app_code_combine.rs"
+
+[[test]]
+name = "app_modules"
+path = "tests/app_modules.rs"
+
+[[test]]
+name = "appkit_hardware"
+path = "tests/appkit_hardware.rs"
+
+[[test]]
+name = "event_streams"
+path = "tests/event_streams.rs"
+
+[[test]]
+name = "fieldbook"
+path = "tests/fieldbook.rs"
+
+[[test]]
+name = "ibex"
+path = "tests/ibex.rs"
+
+[[test]]
+name = "links"
+path = "tests/links/main.rs"
+
+[[test]]
+name = "navigation_insets"
+path = "tests/navigation_insets.rs"
+
+[[test]]
+name = "reader"
+path = "tests/reader.rs"
+
+[[test]]
+name = "socket_streams"
+path = "tests/socket_streams.rs"
+
+[[test]]
+name = "surface_panes"
+path = "tests/surface_panes.rs"
+
+[[test]]
+name = "wakelock"
+path = "tests/wakelock.rs"
+
+[[test]]
+name = "worker"
+path = "tests/worker.rs"
