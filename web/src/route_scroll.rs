@@ -232,14 +232,15 @@ if(saved||!restore&&!still)place(window,page?._offsets?.scrollLeft??left,page?._
   const node=document.getElementById(part);
   if(r.contains(node)&&routeVisible(node))node.scrollIntoView({behavior:'instant'});
 }/*}no-parts*//*}embed*//*}stack-hash*//*document-scroll{*/routePagesLeft=null;
-/*}else{*//*}document-scroll*/if(saved&&/*scroll-peers{*//*pending-panes{*//*}else{*/!movedPanes&&/*}pending-panes*//*}else{*//*}scroll-peers*/(Math.abs(scrollX-left)>=1||Math.abs(scrollY-top)>=1))/*split-top{*/waiting=outside=true/*}else{*/waiting=true/*}split-top*/;/*split-top{*/scrollOutside=outside;routeScrollPreserved=waiting?skip:undefined;/*}else{*//*}split-top*//*pending-panes{*/backFrame=0;/*}else{*//*}pending-panes*/routeScrollWaiting=waiting?/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/:null;if(waiting){routeScrollObserver.observe(r,{subtree:true,childList:true,attributes:true,characterData:true});routeScrollObserver.observe(document.head,{childList:true});}});}
+/*}else{*//*}document-scroll*/if(saved&&/*scroll-peers{*//*pending-panes{*//*document-scroll{*/!movedPanes?.has(window)&&/*}else{*//*}document-scroll*//*}else{*/!movedPanes&&/*}pending-panes*//*}else{*//*}scroll-peers*/(Math.abs(scrollX-left)>=1||Math.abs(scrollY-top)>=1))/*split-top{*/waiting=outside=true/*}else{*/waiting=true/*}split-top*/;/*split-top{*/scrollOutside=outside;routeScrollPreserved=waiting?skip:undefined;/*}else{*//*}split-top*//*pending-panes{*/backFrame=0;/*}else{*//*}pending-panes*/routeScrollWaiting=waiting?/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/:null;if(waiting){routeScrollObserver.observe(r,{subtree:true,childList:true,attributes:true,characterData:true});routeScrollObserver.observe(document.head,{childList:true});}});}
 function /*scroll-task{*/scrollCancel/*}else{*/routeScrollCancel/*}scroll-task*/(/*scroll-peers{*/event/*}else{*//*}scroll-peers*/){
  /*scroll-peers{*/if(event&&(/*pending-panes{*/pending||backFrame===routeScrollEpoch||/*}else{*//*}pending-panes*/scrollWait())){
    const pane=event.target.closest?.(/*split-top{*/scrollers/*}else{*//*retained-scroll{*/scrollers/*}else{*/routeScrollQuery/*}retained-scroll*//*}split-top*//*own-boxes*/);
    if(pane){
      /*pending-panes{*/if(pending&&!pending.panes?.has(routeTop()))pending.panes=new WeakSet([routeTop()]);
      /*}else{*//*}pending-panes*/const panes=/*pending-panes{*/pending?.panes??/*}else{*//*}pending-panes*/(movedPanes??=new WeakSet());
-     if(panes.has(pane))return;
+     /*pending-panes{*//*document-scroll{*/if(pane.matches('$page'))panes.add(window);
+     /*}else{*//*}document-scroll*//*}else{*//*}pending-panes*/if(panes.has(pane))return;
      for(let n=pane;n;n=n.parentElement)panes.add(n);
      /*pending-panes{*/if(!pending){
        if(scrollWait())routeScrollRestore(true);
