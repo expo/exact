@@ -389,6 +389,18 @@ fn android_visibility_uses_the_last_matching_time() {
 #[test]
 fn apple_visibility_links_a_clock_only_for_timed_changes() {
     use exact_plan::code_links::VISIBILITY_MOTION;
+    let label = contract::compile(
+        r#"component App:
+  view:
+    text "Label" visibility="hidden" transition="visibility 600ms"
+"#,
+    )
+    .unwrap();
+    for emit in [crate::emit_uikit, crate::emit_appkit] {
+        assert!(emit(&label, false, false, true, false)
+            .unwrap()
+            .contains(VISIBILITY_MOTION));
+    }
     for (list, timed) in [
         ("translate 600ms", false),
         ("visibility 0s", false),
@@ -464,5 +476,32 @@ fn apple_visibility_requires_a_closed_target_and_reports_bad_slide_timing() {
             .find(|b| b.is_style(exact_core_plan::vocab::StyleId::Transition))
             .unwrap();
         assert_eq!(refused_transitions(&plan, &binding), names);
+    }
+}
+
+#[test]
+fn apple_visibility_cannot_complete_as_a_layer_animation() {
+    for target in ["drawer", "slide"] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state open = true
+  action advance:
+    open = true
+  action close:
+    open = false
+    motion("{target}", then=advance)
+  view:
+    column:
+      button "Close" id="slide" press=close
+      column id="drawer" visibility=(open ? "visible" : "hidden") transition="visibility 600ms"
+"#
+        ))
+        .unwrap();
+        for emit in [crate::emit_uikit, crate::emit_appkit] {
+            assert_eq!(
+                emit(&plan, false, false, true, false).is_err(),
+                target == "drawer"
+            );
+        }
     }
 }

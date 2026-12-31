@@ -35,7 +35,18 @@ pub(crate) fn timing(value: &exact_plan::Value) -> Option<[f64; 2]> {
     let text = crate::presentation::transition_text(value)?;
     let list = exact_motion::Transitions::parse(text).ok()?;
     let t = list.matching(exact_motion::Property::Visibility)?;
-    t.starts().then_some([t.delay * 1000., t.duration * 1000.])
+    // Undo the parser's seconds conversion without moving a whole-millisecond
+    // deadline one floating-point step past the corresponding clock tick.
+    let ms = |seconds: f64| {
+        let value = seconds * 1000.;
+        let nearest = value.round();
+        if (value - nearest).abs() <= 2. * f64::EPSILON * value.abs() {
+            nearest
+        } else {
+            value
+        }
+    };
+    t.starts().then_some([ms(t.delay), ms(t.duration)])
 }
 
 #[cfg(exact_core_no_std)]
@@ -59,6 +70,49 @@ pub fn timed(p: &Plan) -> bool {
     p.nodes.iter().any(|n| timed_list(p, &n).is_some())
 }
 
+/// A hidden layer keeps the transform from which its next transition starts.
+pub fn keeps_transform(p: &Plan, declaration: u32) -> bool {
+    cfg!(exact_visibility_motion) && timed_list(p, &p.node(NodesId(declaration))).is_some()
+}
+
+// Apple completion groups watch layer animations. A scene deadline cannot
+// complete a ticket, so allow only waits known to name a different element.
+fn awaited(p: &Plan, node: &NodesRow) -> bool {
+    let Some(id) = node_bindings(p, node).rfind(|b| b.is_prop(PropId::Id)) else {
+        return false;
+    };
+    if !crate::uses_motion_results(p) {
+        return false;
+    }
+    let name = id.direct_text(p);
+    let mut waits = false;
+    p.each_code(&mut |code| {
+        use exact_plan::{Opcode, StrId};
+        let mut literal = None;
+        let mut joins = alloc::collections::BTreeSet::new();
+        for op in exact_plan::bytecode::instructions(&p.code_at(code)).flatten() {
+            if matches!(
+                op.op,
+                Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone
+            ) {
+                joins.insert(op.args[0] as usize);
+            }
+            if op.op == Opcode::Command
+                && p.str(StrId(op.args[0] as u32))
+                    .starts_with(exact_plan::MOTION_THEN)
+            {
+                waits |= op.args[1] != 1
+                    || joins.contains(&op.pc)
+                    || literal.is_none()
+                    || name.is_none()
+                    || literal == name;
+            }
+            literal = (op.op == Opcode::Str).then(|| p.str(StrId(op.args[0] as u32)));
+        }
+    });
+    waits
+}
+
 /// A timed change needs one known target on a box the scene can hide.
 pub fn apple_transition(
     p: &Plan,
@@ -77,6 +131,7 @@ pub fn apple_transition(
         crate::binding_closed_values(p, &v, |value| word(value.as_str()?).map(|_| ())).is_some()
     }) && own.next().is_none()
         && projected()
+        && !awaited(p, node)
 }
 
 /// Whether any binding of the plan sets it.

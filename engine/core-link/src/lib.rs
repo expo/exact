@@ -377,7 +377,8 @@ fn link_product<const EMIT: bool>(
     if any || p.fetches.iter().any(|row| !p.str(row.body).is_empty()) {
         out.push_str(exact_plan::code_links::REQUEST_BODIES);
     }
-    let timed_panel = visible && !android && exact_core_plan::visibility::timed(p);
+    let timed_panel = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
+        && exact_core_plan::visibility::timed(p);
     if any || timed_panel {
         out.push_str(exact_plan::code_links::VISIBILITY_MOTION);
     }

@@ -21,6 +21,7 @@ pub(super) struct Panels {
     // Fixed sites have no repeated-row declaration. Only retain the timed ones.
     fixed: Rc<BTreeMap<SlotId, u32>>,
     timings: Rc<BTreeMap<(u32, Option<u32>), [f64; 2]>>,
+    pub(super) reduced: bool,
     active: Ordered<SlotId, Panel>,
     // Nonnegative clock samples have the same order as their bits.
     pending: Ordered<(u64, SlotId), ()>,
@@ -76,6 +77,7 @@ impl Panels {
         turn: &mut Turn<'_>,
         columns: &'static crate::ColumnLink,
         now: f64,
+        still: bool,
     ) -> Result<bool, CoreFault> {
         let mut values = BTreeMap::new();
         let mut choices = BTreeMap::new();
@@ -107,7 +109,7 @@ impl Panels {
             }
         }
         for (&(bits, id), _) in self.pending.iter() {
-            if f64::from_bits(bits) > now {
+            if !self.reduced && f64::from_bits(bits) > now {
                 break;
             }
             changed.insert(id);
@@ -137,7 +139,10 @@ impl Panels {
             if let Some(choice) = choices.get(&id) {
                 panel.choice = *choice;
             }
-            let timing = self.timings.get(&(d, panel.choice));
+            let timing = self
+                .timings
+                .get(&(d, panel.choice))
+                .filter(|_| !self.reduced && !(still && values.contains_key(&id)));
             if let Some(&target) = values.get(&id) {
                 let before = panel.target.replace(target);
                 if before != Some(target) {

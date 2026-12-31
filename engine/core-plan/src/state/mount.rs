@@ -353,7 +353,9 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                     crate::live_time::LiveTimes::new(columns, host_facts.as_ref())
                 });
             let rows = session.styles.as_ref().and_then(|s| s.paint());
-            state.live_times = Some(Box::new(times.with_panels(p, order, rows)?));
+            let mut times = times.with_panels(p, order, rows)?;
+            times.preferences(viewport_sample.preferences);
+            state.live_times = Some(Box::new(times));
         }
     }
     // A slot initializer can read the locale before its row exists. The launch

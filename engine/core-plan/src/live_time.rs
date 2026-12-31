@@ -381,6 +381,13 @@ impl LiveTimes {
         Ok(self)
     }
 
+    #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
+    pub(crate) fn preferences(&mut self, bits: u32) {
+        if let Some(panels) = &mut self.panels {
+            panels.reduced = bits & 1 != 0;
+        }
+    }
+
     pub(crate) fn due(&self) -> Option<f64> {
         #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
         if let Some(at) = self.panels.as_ref().and_then(|panels| panels.due()) {
@@ -422,6 +429,17 @@ impl LiveTimes {
         now_ms: f64,
         context: &TimeContext,
     ) -> Result<(Self, bool), CoreFault> {
+        self.stage_update(turn, names, now_ms, context, false)
+    }
+
+    pub(crate) fn stage_update(
+        &self,
+        turn: &mut Turn<'_>,
+        names: &mut exact_core::scene_names::Names,
+        now_ms: f64,
+        context: &TimeContext,
+        _still: bool,
+    ) -> Result<(Self, bool), CoreFault> {
         if !cfg!(exact_live_time) {
             return Err(CoreFault::InvalidPlan);
         }
@@ -429,7 +447,7 @@ impl LiveTimes {
         let mut mutated = false;
         #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
         if let Some(panels) = &mut next.panels {
-            mutated = panels.stage(turn, self.columns, now_ms)?;
+            mutated = panels.stage(turn, self.columns, now_ms, _still)?;
         }
         #[cfg(any(test, exact_preview_clock))]
         let now_ms = self

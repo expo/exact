@@ -281,6 +281,11 @@ fn apple_visibility_changes_paint_input_and_reading_order_on_one_deadline() {
         assert_eq!(send(&mut engine, advance(1.)), Verdict::Accepted);
         super::present(&mut engine, &mut scene);
         check(&scene, false);
+        #[cfg(exact_native)]
+        assert_eq!(
+            scene.row::<exact_scene::Transform>(panel).unwrap().0.tx,
+            100.
+        );
         assert_eq!(
             send(&mut engine, Event::Press { node: settings }),
             Verdict::Dropped
@@ -308,7 +313,7 @@ fn apple_visibility_duration_ends_at_unmount() {
       button "Toggle" testId="toggle" press=toggle
       button "Mount" testId="mount" press=mount
       if mounted:
-        text "x" testId="label" visibility=(open ? "visible" : "hidden") transition="visibility 600ms"
+        text "x" testId="label" visibility=(open ? "visible" : "hidden") transition=(open ? "none" : "visibility 350ms")
 "#).unwrap();
     for mac in [true, false] {
         let links = apple_scene(mac);
@@ -324,7 +329,7 @@ fn apple_visibility_duration_ends_at_unmount() {
             assert_eq!(engine.run(), Verdict::Accepted);
         };
         press(&mut engine, toggle);
-        assert_eq!(engine.deadline().unwrap().at_ms, 600.);
+        assert_eq!(engine.deadline().unwrap().at_ms, 350.);
         press(&mut engine, mount);
         super::present(&mut engine, &mut scene);
         assert!(engine.deadline().is_none());
@@ -457,5 +462,54 @@ fn apple_visibility_keeps_running_unless_the_list_becomes_none() {
             }
         }
         assert_eq!(engine.deadline().is_some(), waiting, "{list}");
+    }
+}
+
+#[test]
+fn apple_visibility_respects_still_updates() {
+    still_panel(false);
+}
+
+#[test]
+fn apple_visibility_respects_reduce_motion() {
+    still_panel(true);
+}
+
+fn still_panel(reduced: bool) {
+    for mac in [false, true] {
+        let policy = if reduced {
+            ""
+        } else {
+            r#"motion(transition="none")"#
+        };
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state open = true
+  action close:
+    {policy}
+    open = false
+  view:
+    column:
+      button "Close" testId="close" press=close
+      text "x" testId="label" visibility=(open ? "visible" : "hidden") transition="visibility 600ms"
+"#
+        ))
+        .unwrap();
+        let mut engine =
+            exact_core_engine::CoreEngine::selected(&plan, 1, host(VIEWPORT), apple_scene(mac))
+                .unwrap();
+        engine.open("/").unwrap();
+        if reduced {
+            engine.resize_preferences(1);
+        }
+        let mut scene = Snapshot::default();
+        super::present(&mut engine, &mut scene);
+        let node = super::find(&mut engine, "close").unwrap();
+        let label = super::find(&mut engine, "label").unwrap();
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        assert!(engine.deadline().is_none(), "reduced={reduced}");
+        super::present(&mut engine, &mut scene);
+        assert!(scene.row::<Text>(label).is_none());
     }
 }
