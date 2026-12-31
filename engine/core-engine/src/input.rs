@@ -349,6 +349,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             (node.flags & exact_scene::flag::DISABLED == 0 || kind == E::Toggle)
                 && (!scene.inert(t.node)
                     || chrome && scene.accepts_target(t)
+                    // The window toolbar reports its display mode under its own cover.
+                    || cfg!(all(exact_host_appkit, any(not(exact_core_product), exact_bar_placement)))
+                        && kind == E::ControlChange
+                        && scene.role(t.node) == Some(exact_scene::Role::Toolbar)
+                        && scene.row::<exact_scene::Covered>(t.node).is_some()
+                        && !scene.authored_inert(t.node)
+                        && scene.parent(t.node).is_some_and(|parent| {
+                            scene.row::<exact_scene::Chrome>(parent).is_some() && !scene.inert(parent)
+                        })
                     || matches!(kind, E::Load | E::Message)
                         && matches!(Kind::of(node.kind), Some(Kind::NativeView | Kind::WebView))
                         && !scene.authored_inert(t.node)

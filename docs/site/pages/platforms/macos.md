@@ -361,6 +361,31 @@ component App:
 
 The other hosts refuse `"window"`, and iOS also refuses `role="toolbar"` on this row. With the two choices above, every other host draws the row in the page.
 
+To start with text under the icons, put `value="both"` on the window toolbar row. Use `"icons"` for icons alone or `"labels"` for text alone. Omit `value` to keep the usual appearance. AppKit shows icons alone in a compact toolbar.
+
+The choice in **Customize Toolbar** takes precedence the next time a window opens with the same row `id`. Use a different `id` for a toolbar with its own preferences.
+
+The optional `change` handler receives the mode AppKit shows and each subsequent choice. If every button starts with `display="none"`, the first report waits for a visible button. While a modal dialog covers the window or the row is inactive, the toolbar holds the latest choice and reports it when the row becomes active again.
+
+Keep `value` literal so a redraw leaves the choice alone. In a shared view, you can select the starting mode by platform with `value=(page.platform == "macos" ? "both" : "")` alongside the placement above.
+
+```contract
+component App:
+  state mode = ""
+  state archived = false
+  action report(value: string):
+    mode = value
+  action archive:
+    archived = true
+  view:
+    main:
+      row role="toolbar" toolbarPlacement="window" id="study" value="both" change=report:
+        button id="archive" disabled=archived press=archive display="flex" align-items="center" justify-content="center" gap=8:
+          image "symbol:sf/archivebox" width=18 height=18
+          text "Archive"
+      text mode
+```
+
 On macOS, add `-exact-menu="view"` to the toolbar button to put the same command in the View menu. Bind `aria-pressed` on that button and `aria-expanded` on a section heading to the same value. Both buttons call the same action.
 
 ```contract app.contract

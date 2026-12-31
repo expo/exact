@@ -144,15 +144,26 @@ pub(crate) fn app_reply(plan: &Plan, row: &exact_plan::ResourcesRow) -> Option<&
 
 /// Whether a mutation sends to a function of app.ts.
 pub(crate) fn sends_app(plan: &Plan, mutation: usize) -> bool {
-    let bytes = plan.code_bytes();
-    let answers =
-        |name: &str| plan.facts.app_module.has_source(name) && plan.module_named(name).is_none();
-    let mut ops = exact_plan::bytecode::instructions(&bytes).flatten();
-    ops.any(|op| {
-        op.op == exact_plan::Opcode::Send
-            && op.args[0] as usize == mutation
-            && answers(plan.str(exact_plan::StrId(op.args[1] as u32)))
-    })
+    let module = &plan.facts.app_module;
+    if module.exports.is_empty() {
+        return false;
+    }
+    let mutations = plan.facts.app_mutations.get_or_init(|| {
+        let mut found = std::collections::BTreeSet::new();
+        for op in exact_plan::bytecode::instructions(&plan.code_bytes()).flatten() {
+            if op.op == exact_plan::Opcode::Send && (op.args[0] as usize) < plan.mutations.len() {
+                let name = plan.str(exact_plan::StrId(op.args[1] as u32));
+                if module.has_source(name) && plan.module_named(name).is_none() {
+                    found.insert(op.args[0] as usize);
+                    if found.len() == plan.mutations.len() {
+                        break;
+                    }
+                }
+            }
+        }
+        found
+    });
+    mutations.contains(&mutation)
 }
 
 /// Whether app.ts can answer a resource or a mutation with a record.

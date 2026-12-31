@@ -316,7 +316,15 @@ pub(crate) fn lookup_for(
             None
         }
         "command.showPopover" | "command.togglePopover" | "command.hidePopover" if !apple => None,
-        "style.symbol_effect" | "style.symbol_scale" | "style.symbol_value" if !apple => None,
+        "style.symbol_effect"
+        | "style.symbol_scale"
+        | "style.symbol_color_rendering_mode"
+        | "style.symbol_variable_value_mode"
+        | "style.symbol_value"
+            if !apple =>
+        {
+            None
+        }
         "style.resize" if !apple => None,
         "style.overscroll_behavior_y" if !appkit => None,
         "style.content_transition"

@@ -939,7 +939,10 @@ struct MacPointerInput {
     }
 
     if selected.worker_engine
-        && (selected.host_commands || selected.dialogs || selected.ordered_keys)
+        && (selected.host_commands
+            || selected.dialogs
+            || selected.ordered_keys
+            || selected.archive_plan.toolbar_changes)
     {
         header.push_str("void exact_worker_take_window_updates(void *, const ExactSceneAcknowledgement *, void *, void (*)(void *, uint32_t, uint32_t, uint32_t, uint64_t, uint32_t, uint32_t, uint32_t, const double *));\n");
         let replacements = selected.archive_plan.mac_replacements;
@@ -954,6 +957,12 @@ struct MacPointerInput {
             selected.archive_plan.restart_session => [include_str!("../swift/WorkerRestart.swift")];
             !selected.dialogs => ["@inline(__always) func applyWorkerDialog(_ host: SessionView, _ update: AppWindowUpdates.Update) {}\n"];
             true => ["@MainActor func applyWorkerHostCommand(_ host: SessionView, _ update: AppWindowUpdates.Update, _ reveal: inout MacReveal) {\n"];
+            selected.archive_plan.toolbar_changes => [r#"  if update.kind == 134 {
+    let owner = host.toolbarHostStorage as? MacToolbarHost
+    (owner?.savedToolbar as? MacSavedToolbar)?.finishReport(update.request, update.arg != 0)
+    return
+  }
+"#];
             selected.ordered_keys => ["  if update.kind == 9 { return host.shortcutInput.finish(host, update.request, prevented: update.arg != 0) }\n"];
             selected.context_menus && selected.dialogs => [r#"  if update.kind == 4 {
     (host.menuHostStorage as? MacMenuHost)?.resolveMenu(update.request)
