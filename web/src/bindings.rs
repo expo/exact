@@ -152,6 +152,36 @@ pub(crate) fn retained_each(plan: &Plan) -> bool {
         r.kind == exact_plan::RegionKind::Each && crate::regions::included(plan, r.parent, r.arm)
     })
 }
+
+/// Only retained rows can repeat the comparison of a fresh surface list.
+pub(crate) fn compares_surface_lists(plan: &Plan) -> bool {
+    plan.regions.iter().any(|row| {
+        if row.kind != exact_plan::RegionKind::Each
+            || !crate::regions::included(plan, row.parent, row.arm)
+        {
+            return false;
+        }
+        let arms = row.arms.iter();
+        let reads = arms
+            .flat_map(|arm| codes(plan, None, Some(arm)).0)
+            .collect();
+        let mut found = false;
+        crate::active::visit(plan, reads, |ops, _| {
+            found |= ops.windows(2).any(|pair| {
+                if pair[0].op != Opcode::LoadResource || pair[1].op != Opcode::Field {
+                    return false;
+                }
+                let resource = &plan.resources[pair[0].args[0] as usize];
+                plan.str(resource.source) == exact_plan_analysis::surface_record::SOURCE
+                    && plan
+                        .field_type(resource.ty, pair[1].args[0] as usize)
+                        .is_some_and(|ty| plan.type_(ty).kind == exact_plan::TypeKind::List)
+            });
+        });
+        found
+    })
+}
+
 pub(crate) fn scoped(plan: &Plan) -> bool {
     plan.facts.cold_region.is_none()
         && !crate::binding_elide::passive_lists(plan)
@@ -311,7 +341,8 @@ impl ValueBinding {
         let Some((id, inputs)) = self.cache else {
             return self.js;
         };
-        let id = format!("\"binding:{}\"", runtime_id(plan, id));
+        // Numeric ids identify values. Named structural rows own child scopes.
+        let id = runtime_id(plan, id).to_string();
         // The inputs already include any forwarded values. Only a miss can
         // need the enclosing rows, and only if the callback refers to them.
         if inputs.separate_frame {
@@ -356,7 +387,11 @@ fn prepare_value(
     if crate::binding_elide::elide_value_binding(plan, code, scope, census.development)? {
         return Ok(ValueBinding::plain(value));
     }
-    let inputs = crate::derive::binding_inputs(plan, code, scope)?;
+    let inputs = crate::derive::printed_inputs(plan, code, scope, !census.development)?;
+    // A cache hit would evaluate the entire value to check its only input.
+    if matches!(inputs.values.as_slice(), [input] if input == &value) {
+        return Ok(ValueBinding::plain(value));
+    }
     Ok(ValueBinding {
         js: value,
         cache: Some((id, inputs)),
@@ -571,6 +606,10 @@ fn comparison_key(
     }
 }
 
+pub(crate) fn instance_version(index: usize) -> String {
+    format!("$bv[{index}]")
+}
+
 fn version_inputs(
     plan: &Plan,
     codes: Vec<Code>,
@@ -590,7 +629,7 @@ fn version_inputs(
     let mut comparisons = BTreeMap::new();
     let mut choices = Vec::new();
     let mut pending = codes;
-    let mut derives = BTreeSet::new();
+    let mut derives = BTreeMap::new();
     let mut seen = BTreeSet::new();
     while let Some(code) = pending.pop() {
         if !seen.insert((code.offset, code.len)) {
@@ -618,12 +657,19 @@ fn version_inputs(
                     record_count(crate::derive::call(plan, id, scope)?, presence);
                     continue;
                 }
-                if !derives.insert(id) {
+                let field = ops
+                    .peek()
+                    .filter(|next| next.op == Opcode::Field)
+                    .map(|next| next.args[0]);
+                if let Some((_, prior)) = derives.get_mut(&id) {
+                    if *prior != field {
+                        *prior = None;
+                    }
                     continue;
                 }
                 let body = plan.derives[id as usize].body;
                 let effects = crate::derive::effects(plan, body);
-                if !crate::derive::validates(plan, id) {
+                let input = if !crate::derive::validates(plan, id) {
                     if let Some((field, selection, rest)) =
                         row_choice(plan, scope, &plan.derives[id as usize], kind)
                     {
@@ -632,19 +678,18 @@ fn version_inputs(
                     } else if effects.nonliteral {
                         pending.push(body);
                     }
+                    None
                 } else if kind != Version::Resource || effects.resource {
-                    values.insert(crate::derive::call(plan, id, scope)?);
-                }
+                    Some(crate::derive::call(plan, id, scope)?)
+                } else {
+                    None
+                };
+                derives.insert(id, (input, field));
                 continue;
             }
-            if crate::active::uses_resource(i.op) {
-                if !matches!(kind, Version::Membership(_)) {
-                    pending.extend(crate::active::resource_inputs(
-                        plan,
-                        &plan.resources[id as usize],
-                    ));
-                }
-            } else if kind == Version::Resource {
+            // A new request can keep the previous answer. Only the value or
+            // status the view reads belongs in its cache key.
+            if kind == Version::Resource && !crate::active::uses_resource(i.op) {
                 continue;
             }
             let value = match i.op {
@@ -662,7 +707,7 @@ fn version_inputs(
                         .binary_search(&id)
                         .map_err(|_| missing::why(plan, id, code))?;
                     if plan.instance_value(id) {
-                        format!("$bv[{index}]")
+                        instance_version(index)
                     } else if let Some(presence) =
                         count.filter(|_| plan.slots[id as usize].owner.is_none())
                     {
@@ -707,8 +752,21 @@ fn version_inputs(
             values.insert(value);
         }
     }
-    for (index, fields) in slots {
-        let slot = format!("s{index}");
+    if kind == Version::Resource {
+        for (input, _) in derives.values().filter(|(_, field)| field.is_some()) {
+            values.extend(input.iter().cloned());
+        }
+    }
+    let records = slots
+        .into_iter()
+        .map(|(index, fields)| (format!("s{index}"), fields))
+        .chain(derives.into_values().filter_map(|(input, field)| {
+            let input = input?;
+            // A visit can read another field of the same derived record.
+            let fields = field.map(|key| BTreeSet::from([key]));
+            Some((input, fields))
+        }));
+    for (slot, fields) in records {
         if let Some(fields) = fields {
             let narrow = fields.iter().map(|key| format!("{slot}?.[{key}]"));
             // Keep the covered inputs a suffix of the visible ones. A text
@@ -1166,12 +1224,13 @@ pub(crate) fn cache_runtime(
     // Leaf updates also wire the region store.
     let regions = facts.covered_regions.get() || shared || facts.development || leaves;
     // Retirement and rollback must agree on which caches exist.
+    let known_derives = !facts.derive_functions.borrow().is_empty();
     let binding_only = !regions
         && scopes
         && plan.router.is_none()
         && !plan.component_uses.is_empty()
         && !journal
-        && facts.derive_functions.borrow().is_empty();
+        && !known_derives;
     facts.binding_only.set(binding_only);
     // The only region returned a kept group. No other cache owns it.
     let single =
@@ -1191,6 +1250,8 @@ pub(crate) fn cache_runtime(
             ("root", root_only && facts.flat_view.get() && !viewport),
             ("leaves", leaves),
             ("viewport", viewport),
+            // Later callbacks can still register the first derive.
+            ("known-derives", known_derives),
             ("derives", !binding_only),
             (
                 "region-cache",
@@ -1309,6 +1370,7 @@ pub(crate) fn scope_runtime(plan: &Plan, instances: &str, slots: Option<usize>) 
                 "fast",
                 locals && !facts.development && crate::tx_opt::fast_scopes(plan),
             ),
+            ("derives", crate::derive::needed(plan)),
             ("binding-only", facts.binding_only.get()),
             ("viewport", viewport),
             (

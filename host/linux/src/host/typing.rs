@@ -596,8 +596,8 @@ impl<
     /// Tab: the focus moves to the next stop, or with `back` to the one before, and from
     /// the last around to the first. The stops with a positive `tabindex` come first, from
     /// the lowest, and the others follow in the page's order. From a focus that is no stop
-    /// it goes on from that node's place in the page. With `focus-groups`, a toolbar and a
-    /// grid are one stop each.
+    /// it goes on from that node's place in the page, and so it does after the focused node
+    /// has gone, with `dialogs`. With `focus-groups`, a toolbar and a grid are one stop each.
     pub fn tab(&mut self, back: bool) {
         let order = self.snapshot.all_reading_order();
         #[cfg_attr(not(feature = "focus-groups"), expect(unused_mut))]
@@ -607,9 +607,15 @@ impl<
         let targets: super::focus::NodeSet = nodes.into_iter().collect();
         let mut stops = Vec::with_capacity(targets.len());
         let mut from = None;
+        // Where Tab starts, and whether the element that had the focus still stands there.
+        let start = self.focus.map(|node| (node, true));
+        #[cfg(feature = "dialogs")]
+        let start = start.or_else(|| self.tab_start());
+        let stands = start.is_none_or(|start| start.1);
+        let start = start.map(|start| start.0);
         for (at, node) in order.into_iter().enumerate() {
             let stop = targets.contains(&node);
-            if stop || self.focus == Some(node) {
+            if stop || start == Some(node) {
                 let rank = self.tab_index(node).filter(|&index| index > 0);
                 #[cfg(feature = "focus-groups")]
                 let rank = rank.filter(|_| !members.contains(&node));
@@ -617,8 +623,8 @@ impl<
                 if stop {
                     stops.push((place, node));
                 }
-                if self.focus == Some(node) {
-                    from = Some(place);
+                if start == Some(node) {
+                    from = Some(if stands { place } else { (i64::MAX, at) });
                 }
             }
         }
@@ -627,7 +633,10 @@ impl<
         self.radio_stops(&mut stops, back);
         let next = match (from, back) {
             (Some(from), false) => stops.iter().find(|stop| stop.0 > from).or(stops.first()),
-            (Some(from), true) => stops.iter().rfind(|stop| stop.0 < from).or(stops.last()),
+            (Some(from), true) => stops
+                .iter()
+                .rfind(|stop| stop.0 < from || !stands && stop.0 == from)
+                .or(stops.last()),
             (None, false) => stops.first(),
             (None, true) => stops.last(),
         };

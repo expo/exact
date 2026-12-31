@@ -2,10 +2,10 @@
 use super::{Click, Context, Notifier};
 use std::{collections::VecDeque, fs, path::Path, ptr::null_mut, sync::Mutex};
 use windows::{
-    core::{Error, HRESULT, HSTRING},
+    core::{Error, Interface, HRESULT, HSTRING},
     Data::Xml::Dom::XmlDocument,
-    Foundation::TypedEventHandler,
-    UI::Notifications::{ToastNotification, ToastNotificationManager},
+    Foundation::{IPropertyValue, TypedEventHandler},
+    UI::Notifications::{ToastActivatedEventArgs, ToastNotification, ToastNotificationManager},
 };
 use windows_sys::Win32::{
     Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS},
@@ -135,9 +135,27 @@ fn toast(tag: &str, xml: &str, click: Click) -> windows::core::Result<ToastNotif
     toast.SetTag(&HSTRING::from(tag))?;
     toast.SetGroup(&HSTRING::from(GROUP))?;
     let click = Mutex::new(Some(click));
-    toast.Activated(&TypedEventHandler::new(move |_, _| {
+    toast.Activated(&TypedEventHandler::<
+        ToastNotification,
+        windows::core::IInspectable,
+    >::new(move |_, args| {
+        let mut argument = HSTRING::new();
+        let mut reply = HSTRING::new();
+        if let Some(args) = args.as_ref() {
+            let args = args.cast::<ToastActivatedEventArgs>()?;
+            argument = args.Arguments()?;
+            if argument.to_string().starts_with("reply-") {
+                let input = args.UserInput()?;
+                if input.HasKey(&argument)? {
+                    reply = input
+                        .Lookup(&argument)?
+                        .cast::<IPropertyValue>()?
+                        .GetString()?;
+                }
+            }
+        }
         if let Some(click) = click.lock().unwrap().take() {
-            click();
+            click(&argument.to_string(), &reply.to_string());
         }
         Ok(())
     }))?;
@@ -206,17 +224,19 @@ mod tests {
         (code == ERROR_SUCCESS).then(|| String::from_utf16_lossy(&value[..bytes as usize / 2 - 1]))
     }
 
+    struct Cleanup(String);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, wide(&self.0).as_ptr()) };
+        }
+    }
+
     #[test]
     fn registration_follows_the_program_and_leaves_no_stale_icon() {
-        struct Cleanup(String);
-        impl Drop for Cleanup {
-            fn drop(&mut self) {
-                unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, wide(&self.0).as_ptr()) };
-            }
-        }
-        let key = Cleanup(format!(r"Software\ExactToastTest-{}", std::process::id()));
+        let key = format!(r"Software\ExactToastTest-{}", std::process::id());
+        assert!(!known(&key));
+        let key = Cleanup(key);
         let icon = Path::new(r"C:\My tools\画像.png");
-        assert!(!known(&key.0));
         // A new profile has no key for any sender.
         assert!(!known(&format!(r"{}\sender", key.0)));
         register(&key.0, "Notes", Some(icon)).unwrap();
@@ -233,10 +253,36 @@ mod tests {
     /// The system parses the document. Nothing is shown.
     #[test]
     fn windows_reads_the_document_and_the_tag() {
-        let xml = crate::reminders::xml("Tea & <b>milk</b>\u{1}", Some("at 5\nor 6"));
-        let toast = toast("review", &xml, Box::new(|| ())).unwrap();
+        let xml = crate::reminders::xml("Tea & <b>milk</b>\u{1}", Some("at 5\nor 6"), &[]);
+        let toast = toast("review", &xml, Box::new(|_, _| ())).unwrap();
         assert_eq!(toast.Tag().unwrap(), "review");
         let text = toast.Content().unwrap().InnerText().unwrap().to_string();
         assert_eq!(text, "Tea & <b>milk</b> at 5\nor 6");
+    }
+
+    /// On a Windows desktop, type 42 in the toast and press Send.
+    #[test]
+    #[ignore = "shows a toast and waits for a person to reply"]
+    fn reply_from_a_windows_toast() -> windows::core::Result<()> {
+        let id = format!("org.exact.ToastTest.{}", std::process::id());
+        let key = format!(r"Software\Classes\AppUserModelId\{id}");
+        assert!(!known(&key));
+        let key = Cleanup(key);
+        register(&key.0, "Toast test", None).unwrap();
+        let button = serde_json::json!({
+            "title":"Reply", "placeholder":"Type 42", "textInputButtonTitle":"Send"
+        });
+        let xml = super::super::xml("Type 42 and press Send", None, &[button]);
+        let (send, recv) = std::sync::mpsc::channel();
+        let click: Click = Box::new(move |argument, reply| {
+            let _ = send.send((argument.to_owned(), reply.to_owned()));
+        });
+        let toast = toast("test", &xml, click)?;
+        let notifier = ToastNotificationManager::CreateToastNotifierWithId(&id.into())?;
+        notifier.Show(&toast)?;
+        let answer = recv.recv_timeout(std::time::Duration::from_secs(60));
+        notifier.Hide(&toast)?;
+        assert_eq!(answer.unwrap(), ("reply-0".to_owned(), "42".to_owned()));
+        Ok(())
     }
 }

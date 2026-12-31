@@ -942,6 +942,21 @@ component Recipe(name: string):
 - `notfound render=build` shows a "Page not found" screen for a path that no route matches. `notfound render=build MyNotFound` shows your own component. The web needs `render=build` on this line. Without the line, the app opens no screen for such a path, and the web answers with a plain "Not found".
 - `render=build` on a route prerenders it as a static HTML page on the web (see [Resources and mutations](#resources-and-mutations) for `pages=`).
 
+### Keep the item in the route
+
+A screen that shows one item takes its id from the route, as `recipe "/recipes/:name"` does above. Do not keep the id in an ordinary root state that the action sets beside the `push`:
+
+```contract-fragment
+// The screen returns without its recipe.
+action open(name: string):
+  chosen = name
+  nav = push(nav, path("recipe"))
+```
+
+iOS and Android bring the stack of screens back after the system has ended the app in the background, and the web opens the address again on a reload. An ordinary `state` starts from its declared value. `chosen` is then empty under a screen that needs it, so a line such as "Opening recipe…" stays for good. macOS brings the screens back only in an app with [`restore` state](data.md#keep-a-value-with-its-window), and Linux and Windows start at the first screen, so a try on those hosts does not show the fault.
+
+With the name in the path, the screen returns with its item, and a link can open it too. Look the item up from `name`, and say so when it no longer exists. For a value that belongs to the window and not to the address, such as an unsaved filter, write `restore` on the state. To test the return, start a [test](testing.md) with `at "/recipes/Ramen"` and expect the name on the screen.
+
 ### Move between screens
 
 A router is a value. An action moves to another screen by assigning a new router to `nav`.

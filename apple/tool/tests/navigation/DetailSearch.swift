@@ -354,25 +354,28 @@ func checkSearchPlacement() {
   window.rootViewController = host.navigation[1]
   window.isHidden = false
   let item = source.navigationItem
-  func request(stacked: Bool, keepBar: Bool = false) {
-    scene.searchFlags = 4 | (stacked ? 1 << 16 : 0) | (keepBar ? 1 << 27 : 0)
+  func request(stacked: Bool, button: Bool = false, keepBar: Bool = false) {
+    scene.searchFlags =
+      4 | (stacked ? 1 << 16 : 0) | (button ? 1 << 28 : 0) | (keepBar ? 1 << 27 : 0)
     var touched = Set<UInt32>()
     var gates = Set<UInt32>()
     var geometry = [UInt32]()
     prepareHeaderSearch(host, scene, Revision(), true, &touched, &gates, &geometry)
   }
-  func settle(stacked: Bool, _ failure: String) {
-    let bar = item.searchController!.searchBar
+  func waitForPlacement(_ failure: String, _ placed: () -> Bool) {
     let limit = Date(timeIntervalSinceNow: 5)
-    let placed = {
-      bar.searchTextField.window != nil && (item.searchBarPlacement == .stacked) == stacked
-    }
     // No app lays the window out in this process.
     while !placed(), Date() < limit {
       window.layoutIfNeeded()
       RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
     }
     precondition(placed(), failure)
+  }
+  func settle(stacked: Bool, _ failure: String) {
+    let bar = item.searchController!.searchBar
+    waitForPlacement(failure) {
+      bar.searchTextField.window != nil && (item.searchBarPlacement == .stacked) == stacked
+    }
     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
     let editor = bar.searchTextField
     precondition(host.views[12] === editor, "the search lost its editor on the way")
@@ -395,6 +398,19 @@ func checkSearchPlacement() {
   search.delegate?.didDismissSearchController?(search)
   settle(stacked: true, "a closed search kept its old place")
   precondition(!search.hidesNavigationBarDuringPresentation, "dismissal lost the bar request")
+  for button in [true, false] {
+    search.isActive = true
+    let previous = item.preferredSearchBarPlacement
+    request(stacked: false, button: button)
+    precondition(item.preferredSearchBarPlacement == previous, "an open button search moved")
+    search.isActive = false
+    search.delegate?.didDismissSearchController?(search)
+    let expected: UINavigationItem.SearchBarPlacement = button ? .integratedButton : .automatic
+    waitForPlacement("dismissal lost the button request") {
+      item.preferredSearchBarPlacement == expected
+        && (item.searchBarPlacement == .integratedButton) == button
+    }
+  }
   precondition(item.searchController === search)
 }
 

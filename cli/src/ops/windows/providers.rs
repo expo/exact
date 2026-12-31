@@ -515,6 +515,9 @@ pub(super) fn link(
             digest: Some(digest),
         };
     }
+    if release {
+        super::image::check_libraries(folder)?;
+    }
     let uniform = uniform(root)?;
     let app_code = app.app_code.as_ref().map(|code| (app.script, code.http));
     let (mut stage, manifest) = program_for(

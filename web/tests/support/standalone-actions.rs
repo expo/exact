@@ -1102,7 +1102,7 @@ fn standalone_actions_match_recorded_turns() {
             json!(["0"]),
             json!(["1"]),
             "finite((v0*s1.length),",
-            "derived(0,k,[s0,s1?.length],",
+            "derived('d|0|',[s0,s1?.length],",
         ),
         (
             hidden_handler,
