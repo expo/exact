@@ -307,6 +307,41 @@ fn a_button_that_is_on_looks_so() {
 }
 
 #[test]
+fn a_row_of_tabs_or_radio_buttons_is_a_track_with_the_chosen_one_raised() {
+    let rows = |list: &str, item: &str, attrs: &str, at: [&str; 3]| {
+        let on = if item == "tab" {
+            "aria-selected"
+        } else {
+            "aria-checked"
+        };
+        let [row, first, second] = at;
+        let button = format!("        button \"A\" role=\"{item}\" {on}");
+        style(&format!(
+            "      row role=\"{list}\" aria-label=\"Range\" {attrs} {row}:\n{button}=true {first}\n{button}=false {second}\n"
+        ))
+    };
+    let at = "testId=\"at\"";
+    let places = [[at, "", ""], ["", at, ""], ["", "", at]];
+    for (list, item) in [("tablist", "tab"), ("radiogroup", "radio")] {
+        let part = |attrs| places.map(|at| rows(list, item, attrs, at));
+        let [track, chosen, other] = part("");
+        assert_eq!(track.padding_left, Dimension::Points(2.), "{list}");
+        assert_eq!(
+            other.background_color,
+            StyleProps::default().background_color
+        );
+        assert_ne!(chosen.background_color, track.background_color);
+        assert_eq!(chosen.text_color, other.text_color);
+        let [small, ..] = part("-exact-control-size=\"small\"");
+        assert_ne!(small.border_radius_top_left, track.border_radius_top_left);
+        // Buttons that stand apart are buttons.
+        let [apart, chosen, other] = part("gap=8");
+        assert_eq!(apart.padding_left, Dimension::Points(0.), "{list}");
+        assert_ne!(chosen.text_color, other.text_color);
+    }
+}
+
+#[test]
 fn a_look_is_that_of_its_group_or_of_the_apps_choice() {
     let save = |attrs: &str| style(&button(attrs));
     let mini = save("-exact-control-size=\"mini\"");

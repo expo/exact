@@ -4,7 +4,7 @@
 
 use crate::attrs::{result_arms, sizing};
 use crate::{LowerError, Lowerer};
-use contract_syntax::{Attr, BinOp, Expr, Span};
+use contract_syntax::{Attr, BinOp, Expr, Node, Span};
 
 type Rows = &'static [(&'static str, &'static str)];
 
@@ -66,6 +66,50 @@ const SIZES: Sheet = &[
             ("font-size", "15px"),
             ("padding", "8px 14px"),
             ("border-radius", "10px"),
+        ],
+    ),
+];
+
+/// The same for a segment, which has a border and stands two points inside its track.
+const SEGMENT_SIZES: Sheet = &[
+    (
+        "mini",
+        &[
+            ("font-size", "12px"),
+            ("padding", "0px 8px"),
+            ("border-radius", "4px"),
+        ],
+    ),
+    (
+        "small",
+        &[
+            ("font-size", "13px"),
+            ("padding", "1px 10px"),
+            ("border-radius", "6px"),
+        ],
+    ),
+    (
+        "large",
+        &[
+            ("font-size", "17px"),
+            ("padding", "11px 20px"),
+            ("border-radius", "12px"),
+        ],
+    ),
+    (
+        "extra-large",
+        &[
+            ("font-size", "19px"),
+            ("padding", "15px 24px"),
+            ("border-radius", "14px"),
+        ],
+    ),
+    (
+        "medium",
+        &[
+            ("font-size", "15px"),
+            ("padding", "5px 14px"),
+            ("border-radius", "8px"),
         ],
     ),
 ];
@@ -156,6 +200,31 @@ const DESTRUCTIVE: Sheet = &[
     ("fill", &[(":destructive background-color", RED)]),
     ("ua", &[(":destructive color", RED)]),
 ];
+
+/// A segment, and the one that is chosen, raised in the track.
+const SEGMENT: Rows = &[
+    ("color", INK),
+    ("flex-grow", "1"),
+    ("border", "1px solid transparent"),
+    (":checked background-color", "light-dark(#ffffff, #6a6a74)"),
+    (":checked border-color", "light-dark(#1b1b1f2e, #1b1b1f00)"),
+    (":disabled opacity", "0.4"),
+    (
+        ":active background-color",
+        "light-dark(#ffffff99, #6a6a7499)",
+    ),
+    (":hover opacity", "0.85"),
+];
+
+/// What a row of segments is around them.
+const TRACK: Rows = &[("background-color", WASH), ("padding", "2px")];
+
+/// Marks what a track hands to its segments. No attribute has this name.
+const IN_TRACK: &str = "ua:segment";
+
+pub(crate) fn in_track(span: Span) -> Attr {
+    row(IN_TRACK, Expr::Bool(true, span))
+}
 
 const INK: &str = "light-dark(#1b1b1f, #f4f4f6)";
 const PAPER: &str = "light-dark(#ffffff, #1b1b1f)";
@@ -330,9 +399,12 @@ impl Lowerer<'_> {
     /// A button whose look is not the author's own.
     pub(crate) fn drawn_button(&self, attrs: &[&Attr], span: Span) -> Result<Drawn, LowerError> {
         let said = |name: &str| attrs.iter().rfind(|a| a.name == name).copied();
+        let mut around = self.inherited_styles.iter().flatten();
+        let segment = around.any(|a| a.name == IN_TRACK);
         let mut rows: Vec<_> = fixed(BUTTON, span).collect();
         let size = self.resolved_size("button", said(sizing::SIZE), &self.inherited_styles)?;
-        add(&mut rows, SIZES, size.as_ref(), |size| size, span)?;
+        let sizes = if segment { SEGMENT_SIZES } else { SIZES };
+        add(&mut rows, sizes, size.as_ref(), |size| size, span)?;
         if let Some(corner) = said("-exact-corner-style") {
             add(&mut rows, CORNERS, Some(corner), |corner| corner, span)?;
         }
@@ -345,21 +417,25 @@ impl Lowerer<'_> {
         let destructive =
             said("destructive").is_some_and(|a| !matches!(a.value, Expr::Bool(false, _)));
         let key = if on { look_off } else { look };
-        add(&mut rows, LOOKS, style, key, span)?;
-        if on {
-            rows.retain(|a| !a.name.starts_with(":disabled"));
-            rows.extend(fixed(ON, span));
-        }
-        if destructive {
-            add(&mut rows, DESTRUCTIVE, style, key, span)?;
-        }
-        let filled_or_chosen = style.is_some_and(|a| match &a.value {
-            Expr::Str(style, _) => destructive && key(style) == "fill",
-            _ => true,
-        });
-        if on || filled_or_chosen {
-            rows.retain(|a| !a.name.starts_with(":hover") && !a.name.starts_with(":active"));
-            rows.extend(fixed(TOUCHED, span));
+        if segment {
+            rows.extend(fixed(SEGMENT, span));
+        } else {
+            add(&mut rows, LOOKS, style, key, span)?;
+            if on {
+                rows.retain(|a| !a.name.starts_with(":disabled"));
+                rows.extend(fixed(ON, span));
+            }
+            if destructive {
+                add(&mut rows, DESTRUCTIVE, style, key, span)?;
+            }
+            let filled_or_chosen = style.is_some_and(|a| match &a.value {
+                Expr::Str(style, _) => destructive && key(style) == "fill",
+                _ => true,
+            });
+            if on || filled_or_chosen {
+                rows.retain(|a| !a.name.starts_with(":hover") && !a.name.starts_with(":active"));
+                rows.extend(fixed(TOUCHED, span));
+            }
         }
         // That state is the cell's.
         if self.row_depth == 1 {
@@ -369,5 +445,52 @@ impl Lowerer<'_> {
             rows,
             caption: caption(attrs, span),
         })
+    }
+
+    /// The rows of a row whose tabs or radio buttons are one control: a track, with the chosen one
+    /// raised in it. They touch, hold only a title or a symbol, and say nothing of their looks.
+    pub(crate) fn track(
+        &self,
+        tag: &str,
+        attrs: &[&Attr],
+        children: &[Node],
+        span: Span,
+    ) -> Result<Option<Vec<Attr>>, LowerError> {
+        let said = |name: &str| {
+            attrs
+                .iter()
+                .rfind(|a| a.name == name)
+                .and_then(|a| match &a.value {
+                    Expr::Str(value, _) => Some(&**value),
+                    _ => None,
+                })
+        };
+        let (item, faces): (_, &[_]) = match said("role") {
+            Some("tablist") => ("tab", &[(1, 0)]),
+            Some("radiogroup") => ("radio", &[(1, 0), (0, 1)]),
+            _ => return Ok(None),
+        };
+        let row = tag == "row"
+            && said("aria-orientation") != Some("vertical")
+            && attrs
+                .iter()
+                .all(|a| sizing::plain_segment(a) && a.name != "flex-direction")
+            && !self.platform_presents();
+        let mut plain = |rows: &[&Attr], children: &[Node]| {
+            let own = |a: &&Attr| matches!(&*a.name, "buttonStyle" | "-exact-corner-style");
+            let held = crate::controls::face_counts(self, children, false).ok()?;
+            let plain = !rows.iter().any(own) && held.iter().all(|face| faces.contains(face));
+            plain.then_some(())
+        };
+        if !row || self.segment_count(children, item, &mut plain).unwrap_or(0) < 2 {
+            return Ok(None);
+        }
+        let size = attrs.iter().rfind(|a| a.name == sizing::SIZE).copied();
+        let size = self.resolved_size(tag, size, &self.inherited_styles)?;
+        let mut rows = Vec::new();
+        add(&mut rows, SIZES, size.as_ref(), |size| size, span)?;
+        rows.retain(|a| a.name == "border-radius");
+        rows.extend(fixed(TRACK, span));
+        Ok(Some(rows))
     }
 }

@@ -311,6 +311,13 @@ impl Lowerer<'_> {
             undrawn = attrs.iter().filter(|a| !face(a)).cloned().collect();
             &undrawn
         } else {
+            if self.cx.drawn_controls {
+                let said: Vec<_> = class.iter().chain(attrs).collect();
+                if let Some(track) = self.track(tag, &said, children, *span)? {
+                    sheet.splice(0..0, track);
+                    carried.push(crate::drawn::in_track(*span));
+                }
+            }
             attrs
         };
         // @ref LLP 1084 D7 — the platform's separator under a grouped row; a
