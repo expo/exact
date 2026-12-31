@@ -64,8 +64,18 @@ impl<
                 return;
             }
         }
+        let return_to = self.focus.and_then(|id| {
+            let mut panels = self.menus.stack.iter().rev();
+            let from = panels.find(|b| {
+                self.companion.panel(b.root.node).is_some() && self.inside(id, b.root.node)
+            })?;
+            Some(from.opener.node)
+        });
         let manual = |id| self.companion.panel(id).is_some_and(|p| p.manual);
         if self.menus.activate_with(binding, manual) {
+            if let Some(opener) = return_to {
+                self.return_panel_focus(self.focus, opener);
+            }
             self.project_panes();
             self.stale = true;
         }
@@ -80,7 +90,7 @@ impl<
 
     /// A press outside keeps its own target. The opener itself toggles on release.
     #[cfg(feature = "status-item")]
-    pub(super) fn dismiss_outside_panel(&mut self, x: f32, y: f32) {
+    pub(super) fn dismiss_outside_panel(&mut self, x: f32, y: f32, before: Option<u32>) {
         let Some(depth) = self.last_automatic() else {
             return;
         };
@@ -98,13 +108,12 @@ impl<
         if !inside {
             self.dismiss_menu(depth);
             if self.focus.is_none() {
-                self.set_focus(Some(opener));
+                self.return_panel_focus(before, opener);
             }
         }
     }
 
-    /// A panel without a visible anchor was left out of this frame. Retire it so scrolling
-    /// back cannot reopen it.
+    /// Retire a panel when its anchor leaves view, even while the panel is display:none.
     #[cfg(feature = "status-item")]
     pub fn settle_panel(&mut self) {
         let mut depth = 0;
@@ -113,7 +122,7 @@ impl<
             if self.companion.panel(root).is_some()
                 && self
                     .presented()
-                    .is_some_and(|p| !p.controls.iter().any(|c| c.node == root))
+                    .is_some_and(|p| p.menu_anchor(&self.companion, open).is_none())
             {
                 self.dismiss_menu(depth);
             } else {
@@ -223,7 +232,7 @@ impl<
             // Only the system opens a submenu. Its live rows, like those of a status
             // item, are never pressable on the page.
             if owner.binding.root != menu.binding.root {
-                self.run(node, Event::Press { node })?;
+                self.press_command(node, Event::Press { node })?;
             } else {
                 self.press(node)?;
             }
@@ -271,15 +280,18 @@ impl<
         let panel = self.companion.panel(open.root.node).is_some();
         let opener = open.opener.node;
         self.menus.dismiss_branch(depth);
-        if panel
-            && self
-                .focus
-                .is_some_and(|id| self.menus.hidden(&self.snapshot, &self.companion, id))
-        {
-            self.set_focus(Some(opener));
+        if panel {
+            self.return_panel_focus(self.focus, opener);
         }
         self.project_panes();
         self.stale = true;
+    }
+
+    fn return_panel_focus(&mut self, from: Option<u32>, opener: u32) {
+        let hidden = |id| self.menus.hidden(&self.snapshot, &self.companion, id);
+        if from.is_some_and(hidden) {
+            self.set_focus((!hidden(opener)).then_some(opener));
+        }
     }
 
     pub(super) fn close_dialog(&mut self, id: &str, request: bool) -> Result<(), String> {

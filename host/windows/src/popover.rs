@@ -28,9 +28,9 @@ pub struct Shown {
 }
 
 impl Shown {
-    /// The same opening needs a fresh system menu after a move or a change of rows.
-    pub fn replaces(&self, shown: &Self) -> bool {
-        self.menu.serial == shown.menu.serial && self != shown
+    /// Publishing a move can race with Escape. Resume only if the host ended tracking.
+    pub fn resumes(&self, shown: &Self, ended_by_host: bool) -> bool {
+        ended_by_host && self.menu.serial == shown.menu.serial
     }
 }
 

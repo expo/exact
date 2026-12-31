@@ -120,6 +120,7 @@ fn seeded_a_menu_shows_its_rows_and_a_choice_acts_once() {
     // The answer of an earlier menu, and a row whose element is another one now.
     let earlier = menu;
     let menu = press_open(&mut display);
+    assert!(!menu.resumes(&earlier, true));
     close(&mut display, &earlier, Some(0));
     assert_eq!(display.popover().as_ref(), Some(&menu));
     let row = menu.menu.rows[0].as_ref().unwrap();
@@ -149,7 +150,7 @@ fn seeded_a_menu_stands_at_its_named_box_and_then_at_its_button() {
     let [x, y, w, h] = bounds(&display, "open");
     let menu = press_open(&mut display);
     let first = menu.clone();
-    assert!(!menu.replaces(&first));
+    assert!(!menu.resumes(&first, false));
     let field = menu.beside.unwrap();
     assert_eq!((field.w, field.h, field.x), (300, 60, x));
     assert!(field.y + field.h < y);
@@ -163,7 +164,10 @@ fn seeded_a_menu_stands_at_its_named_box_and_then_at_its_button() {
     show(&mut display);
     let menu = display.popover().unwrap();
     let [x, y, w, h] = bounds(&display, "open");
-    assert!(menu.replaces(&first));
+    assert_ne!(menu, first);
+    // Escape can precede delivery of the message about the move.
+    assert!(!menu.resumes(&first, false));
+    assert!(menu.resumes(&first, true));
     let beside = menu.beside.unwrap();
     assert_eq!([beside.x, beside.y, beside.w, beside.h], [x, y, w, h]);
     assert_eq!(menu.down, (y + h, Edge::Near));
@@ -560,7 +564,7 @@ fn only_a_live_submenu_choice_acts() {
             d.host.press(d.host.find("lock").unwrap()).unwrap();
             show(&mut d);
             let updated = d.popover().unwrap();
-            assert!(updated.replaces(&shown));
+            assert!(updated.resumes(&shown, true));
             assert_eq!(rows(&updated), ["More off", "Pin"]);
         }
         for _ in 0..2 {
@@ -727,13 +731,7 @@ fn toggling_a_panel_by_shortcut_returns_focus_from_its_field() {
     let mut d = open(&source);
     click(&mut d, "pick");
     click(&mut d, "date");
-    let field = d.forms().active.unwrap().face.field;
-    let held = Held {
-        control: true,
-        ..Held::default()
-    };
-    let key = d.targets().field_key(field, "Enter", held, false);
-    d.deliver(key, |f, _| Ok(f)).unwrap();
+    shortcut(&mut d);
     assert!(!visible(&d, "date"));
     assert_eq!(d.host.focus(), d.host.find("pick"));
 }
@@ -842,4 +840,129 @@ fn removing_an_opener_leaves_an_independent_panel_visible() {
     click(&mut d, "two");
     assert!(!visible(&d, "one") && visible(&d, "two"));
     assert_eq!(d.host.focus(), d.host.find("two"));
+}
+
+#[test]
+fn a_default_panel_surface_is_below_the_composited_content() {
+    struct Sheets(Option<u32>);
+    impl exact_windows::paint::Native for Sheets {
+        fn composes(&self) -> bool {
+            true
+        }
+
+        fn lift(&mut self, frame: &mut exact_windows::Frame, boxes: &[(u32, (f32, f32))]) {
+            if let [(_, (x, y))] = boxes {
+                self.0 = frame.pixel(*x as i32 + 20, *y as i32 + 8);
+            }
+            frame.materialize();
+            frame.pixels.fill(0);
+        }
+    }
+
+    let mut d = open(PANEL);
+    click(&mut d, "pick");
+    let mut sheets = Sheets(None);
+    d.host
+        .stage_native(Vec::new(), &mut sheets, |_| Default::default());
+    assert_eq!(sheets.0, Some(0xffffffff));
+}
+
+fn shortcut(d: &mut Display<Standard>) {
+    let field = d.forms().active.unwrap().face.field;
+    let held = Held {
+        control: true,
+        ..Held::default()
+    };
+    let key = d.targets().field_key(field, "Enter", held, false);
+    d.deliver(key, |f, _| Ok(f)).unwrap();
+}
+
+#[test]
+fn a_background_press_does_not_send_page_focus_to_the_opener() {
+    let source = PANEL.replace(
+        "testId=\"pick\"",
+        "testId=\"pick\" aria-keyshortcuts=\"Control+Enter\"",
+    );
+    let mut d = open(&format!(
+        "{source}      input aria-label=\"Outside\" testId=\"outside\" margin-top=200\n"
+    ));
+    click(&mut d, "outside");
+    shortcut(&mut d);
+    assert!(visible(&d, "date"));
+    assert_eq!(d.host.focus(), d.host.find("outside"));
+    press(&mut d, 380, 380);
+    assert!(!visible(&d, "date"));
+    assert_eq!(d.host.focus(), None);
+}
+
+#[test]
+fn a_shortcut_replacing_a_panel_releases_its_field() {
+    for role in ["", "role=\"menu\""] {
+        let mut d = open(&format!(
+            r#"{PANEL}      button "More" popovertarget="more" aria-keyshortcuts="Control+Enter"
+      column id="more" popover="auto" {role}:
+        button "Next" testId="next"
+"#
+        ));
+        click(&mut d, "pick");
+        click(&mut d, "date");
+        shortcut(&mut d);
+        assert!(!visible(&d, "date"));
+        assert!(visible(&d, "next") || d.popover().is_some());
+        assert_eq!(d.host.focus(), d.host.find("pick"), "{role}");
+        assert!(d.forms().active.is_none());
+    }
+}
+
+#[test]
+fn a_panel_hidden_by_display_returns_while_its_anchor_remains() {
+    let source = PANELS
+        .replace(
+            "  view:",
+            "  state hidden = false\n  action toggle:\n    hidden = !hidden\n  view:",
+        )
+        .replace(
+            "id=\"panel1\"",
+            "id=\"panel1\" display=(hidden ? \"none\" : \"flex\")",
+        )
+        .replace("button \"Two\"", "button \"Two\" press=toggle");
+    let mut d = open(&source);
+    click(&mut d, "first");
+    click(&mut d, "second");
+    click(&mut d, "two");
+    assert!(!visible(&d, "one"));
+    click(&mut d, "two");
+    assert!(visible(&d, "one"));
+}
+
+#[test]
+fn a_submenu_choice_can_close_the_panel_that_opened_the_menu() {
+    let mut d = open(
+        r#"component App:
+  state saves = 0
+  action save:
+    saves = saves + 1
+  view:
+    column:
+      button "Filter" popovertarget="filter" testId="pick"
+      column id="filter" popover="manual" width=160 padding=12:
+        button "Order" popovertarget="order" testId="order"
+      column id="order" popover="auto" role="menu":
+        button "More" popovertarget="more"
+        column id="more" popover="auto" role="menu":
+          button "Save" press=save popovertarget="filter" popovertargetaction="hide"
+      text `Count ${saves}` testId="said"
+"#,
+    );
+    click(&mut d, "pick");
+    click(&mut d, "order");
+    let menu = d.popover().unwrap().menu;
+    let row = menu.children[0].rows[0].as_ref().unwrap();
+    d.host
+        .close_menu(menu.serial, Some((row.node, row.generation)))
+        .unwrap();
+    show(&mut d);
+    assert_eq!(said(&d), "Count 1");
+    assert!(!visible(&d, "order"));
+    assert_eq!(d.host.focus(), d.host.find("pick"));
 }

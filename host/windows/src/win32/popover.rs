@@ -16,9 +16,16 @@ pub(crate) struct Slot(Mutex<State>);
 #[derive(Default)]
 struct State {
     next: Option<Arc<Shown>>,
-    /// The menu on the display and the number of the last one that closed.
-    open: Option<Arc<Shown>>,
-    closed: u64,
+    tracking: Tracking,
+}
+
+#[derive(Default)]
+enum Tracking {
+    #[default]
+    Idle,
+    Open(Arc<Shown>),
+    Refreshing,
+    Closed(u64),
 }
 
 pub(crate) struct Closed {
@@ -56,20 +63,22 @@ pub(super) unsafe fn show(
 ) -> Option<Message> {
     let shown = {
         let mut state = targets.popover.0.lock().unwrap();
-        if let Some(open) = &state.open {
-            let changed = state.next.as_ref() != Some(open);
-            drop(state);
-            // TrackPopupMenuEx has its own message loop. End it to move the menu.
-            if changed {
-                EndMenu();
+        match &state.tracking {
+            Tracking::Open(open) => {
+                let changed = state.next.as_ref() != Some(open);
+                drop(state);
+                // Only this window thread dispatches messages inside TrackPopupMenuEx.
+                if changed && EndMenu() != 0 {
+                    targets.popover.0.lock().unwrap().tracking = Tracking::Refreshing;
+                }
+                return None;
             }
-            return None;
+            Tracking::Refreshing => return None,
+            Tracking::Closed(serial) if state.next.as_ref()?.menu.serial == *serial => return None,
+            _ => {}
         }
-        let shown = state
-            .next
-            .clone()
-            .filter(|n| n.menu.serial != state.closed)?;
-        state.open = Some(shown.clone());
+        let shown = state.next.clone()?;
+        state.tracking = Tracking::Open(shown.clone());
         shown
     };
     // The menu loop dispatches window messages. It must own no locks.
@@ -77,13 +86,15 @@ pub(super) unsafe fn show(
     let serial = shown.menu.serial;
     let (waits, moved) = {
         let mut state = targets.popover.0.lock().unwrap();
-        state.open = None;
+        let ended = matches!(state.tracking, Tracking::Refreshing);
         let next = state.next.as_deref();
-        let moved = row.is_none() && next.is_some_and(|n| n.replaces(&shown));
+        let moved = row.is_none() && next.is_some_and(|n| n.resumes(&shown, ended));
         let waits = moved || next.is_some_and(|n| n.menu.serial != serial);
-        if !moved {
-            state.closed = serial;
-        }
+        state.tracking = if moved {
+            Tracking::Idle
+        } else {
+            Tracking::Closed(serial)
+        };
         (waits, moved)
     };
     if waits {
