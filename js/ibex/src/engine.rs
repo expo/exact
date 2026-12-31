@@ -562,6 +562,9 @@ impl IbexEngine {
             grants,
         )
         .map_err(|e| self.map_vm_error(e, Some(&init_vm)))?;
+        #[cfg(apple_locale)]
+        crate::web_events::locale::install(&mut init_vm, verified.ibc)
+            .map_err(|e| self.map_vm_error(e, Some(&init_vm)))?;
         if self.web_events {
             crate::web_events::install_web_events(&mut init_vm)
                 .map_err(|e| self.map_vm_error(e, Some(&init_vm)))?;
@@ -801,6 +804,9 @@ impl IbexEngine {
         vm.host_env_mut().rng = Some(turn_rng);
         clock::bind(&mut vm, grants.clock, &self.clock, self.counters.clone());
         let _slots = install_prelude_globals(&mut vm, callbacks, grants)
+            .map_err(|e| self.map_vm_error(e, Some(&vm)))?;
+        #[cfg(apple_locale)]
+        crate::web_events::locale::install(&mut vm, ibc_bytes)
             .map_err(|e| self.map_vm_error(e, Some(&vm)))?;
         if self.web_events {
             crate::web_events::install_web_events(&mut vm)

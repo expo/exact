@@ -21,6 +21,7 @@ pub(crate) struct Locals {
     data_properties: HashSet<usize>,
     pub uses_intl: bool,
     pub native_intl: Option<super::Finding>,
+    pub locale: Option<super::Finding>,
     pub view_comparisons: HashSet<usize>,
     pub crypto_probes: HashSet<usize>,
     pub crypto_calls: HashSet<usize>,
@@ -881,7 +882,11 @@ fn intl_usage(src: &str, semantic: &Semantic<'_>, known: &[Option<Fact>], locals
             }
             _ => super::INTL_UNAVAILABLE,
         };
-        locals.native_intl = Some(super::Finding {
+        let locale = symbol == "Intl.Locale";
+        if locale && locals.locale.is_some() {
+            continue;
+        }
+        let finding = super::Finding {
             symbol,
             line: 1 + src.as_bytes()[..start]
                 .iter()
@@ -895,8 +900,13 @@ fn intl_usage(src: &str, semantic: &Semantic<'_>, known: &[Option<Fact>], locals
             shorthand_key: false,
             disposition: super::Disposition::Refused,
             reason,
-        });
-        break;
+        };
+        if locale {
+            locals.locale = Some(finding);
+        } else {
+            locals.native_intl = Some(finding);
+            break;
+        }
     }
 }
 

@@ -141,14 +141,17 @@ impl<'a> Bundle<'a> {
 
     /// Return the bundle manifest flag and the first use that needs a native formatter.
     pub fn intl(&self) -> (bool, Option<&Finding>) {
-        if let Some(locals) = self.locals.get() {
-            return (locals.uses_intl, locals.native_intl.as_ref());
-        }
-        if !locals::might_use_intl(self.src) {
+        self.intl_for_host(false)
+    }
+
+    /// Supplying Locale never licenses a later formatter or DisplayNames.
+    pub fn intl_for_host(&self, locale: bool) -> (bool, Option<&Finding>) {
+        if self.locals.get().is_none() && !locals::might_use_intl(self.src) {
             return (false, None);
         }
         let locals = self.locals();
-        (locals.uses_intl, locals.native_intl.as_ref())
+        let required = if locale { None } else { locals.locale.as_ref() };
+        (locals.uses_intl, required.or(locals.native_intl.as_ref()))
     }
 
     /// Byte offset of a call whose argument failed the proof for this lookup.

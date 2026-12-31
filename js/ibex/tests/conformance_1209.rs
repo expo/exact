@@ -1051,7 +1051,11 @@ fn a_fixed_build_holds_normalize_only_for_a_program_that_names_it() {
 #[test]
 fn seeded_digest_links_require_a_granted_call() {
     use exact_plan::code_links::{NO_DIGEST, NO_NORMALIZE, NO_URL};
-    let links = |body: &str, grants| fixed_links(body, grants).replace(NO_NORMALIZE, "");
+    let links = |body: &str, grants| {
+        fixed_links(body, grants)
+            .replace(NO_NORMALIZE, "")
+            .replace(exact_plan::code_links::NO_LOCALE, "")
+    };
     let crypto = StatelessGrants::CRYPTO_RANDOM;
     let digest = "return crypto.subtle.digest(key, new Uint8Array(1))";
     assert!(links(digest, StatelessGrants::CLOCK).contains(NO_DIGEST));
@@ -1384,4 +1388,54 @@ fn seeded_view_name_reads_and_crypto_probe() {
         Value::str("true,false,false,true,vcn,function")
     );
     assert_eq!(out.entropy_draws, 0);
+}
+
+#[cfg(target_vendor = "apple")]
+#[test]
+fn locale_reaches_every_native_realm() {
+    let module = compile_module(
+        "picker.js",
+        r#"
+        export function check() {
+            const results = ["ja", "en-GB", "zh-Hant", "sr-Latn", "pt"].map(tag => {
+                const l = new Intl.Locale(tag).maximize()
+                return [l.language, l.script, l.region].join("-") + ":" + l.minimize()
+            })
+            const l = new Intl.Locale("EN-lATn-gb")
+            results.push(l.baseName, l.toString(), new Intl.Locale("iw").language)
+            for (const invalid of ["", "en_US", "en--GB", "abcd", "bad-tag", "en-x"]) {
+                try { new Intl.Locale(invalid); return invalid }
+                catch (e) { if (!(e instanceof RangeError)) return "wrong error" }
+            }
+            return results.join("|")
+        }
+        "#,
+    )
+    .unwrap();
+    let expected = Value::str("ja-Jpan-JP:ja|en-Latn-GB:en-GB|zh-Hant-TW:zh-TW|sr-Latn-RS:sr-Latn|pt-Latn-BR:pt|en-Latn-GB|en-Latn-GB|he");
+    each_native_realm(&module, |call| {
+        for _ in 0..2 {
+            assert_eq!(call("check").unwrap(), expected);
+        }
+    });
+    let mut engine = IbexEngine::new(EngineConfig::default()).unwrap();
+    for _ in 0..2 {
+        let outcome = engine.call_stateless(&module, "check", &[], None).unwrap();
+        assert_eq!(Value::from_bytes(&outcome.value_bytes).unwrap(), expected);
+        assert!(engine.release_idle_vm());
+    }
+}
+
+#[test]
+fn locale_links_require_the_global_and_constructor() {
+    let selected = |body| {
+        !fixed_links(body, StatelessGrants::CLOCK).contains(exact_plan::code_links::NO_LOCALE)
+    };
+    assert!(!selected("return text.trim()"));
+    assert!(!selected("return typeof Intl"));
+    assert!(!selected("return text.Locale"));
+    assert!(selected("return new Intl.Locale(text).language"));
+    assert!(selected(
+        "return new Intl['Locale'](text).maximize().region"
+    ));
 }

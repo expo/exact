@@ -145,7 +145,7 @@ pub(super) fn resolve_for_host(
             &declarations.text,
             &expected,
             !development,
-            &env,
+            &env.with_system_locale(),
             &actor,
             &reserved,
             direct_surface.as_ref(),

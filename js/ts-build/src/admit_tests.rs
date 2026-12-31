@@ -175,6 +175,7 @@ fn stateless_counts_runtime_keys_without_rewriting_the_bundle() {
         Default::default(),
         &Default::default(),
         super::Publication::Stateless,
+        false,
     )
     .unwrap();
     assert_eq!(output, src);
@@ -202,6 +203,7 @@ fn stateless_keeps_app_and_unmapped_refusals() {
                 Default::default(),
                 &Default::default(),
                 confined,
+                false,
             )
             .err()
             .unwrap()
