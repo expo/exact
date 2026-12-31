@@ -861,3 +861,44 @@ if (!failure?.message.includes('NonFiniteValue')) throw Error('unchecked number'
         runtime(false, false, false)
     ));
 }
+
+#[test]
+fn a_shared_flag_can_short_circuit_a_row() {
+    let compiled = contract::compile(
+        r#"type Stock = { ready: bool, reserved: bool }
+type Settings = { show: bool }
+component App:
+  state settings = Settings(show=true)
+  state stock = [Stock(ready=true, reserved=false)]
+  derive visible = settings.show
+  action toggle:
+    settings = Settings(show=!visible)
+  view:
+    column:
+      button "Toggle" press=toggle
+      for item, i in stock key=i:
+        let available = item.ready && !item.reserved
+        let display = visible && available
+        text (display ? "Available" : "")
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.joined.set(true).unwrap();
+    plan.facts.derive_cache.set(true);
+    define(&plan, 2).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{}{}
+let s0=[true];
+const show = (key, ready, reserved) => d2(key, [[ready, reserved], 0]);
+if (!show("a", true, false) || show("b", true, true)) throw Error("bad initial row");
+s0=[false];
+if (d2("a", [null])) throw Error("stale flag");
+s0=[true];
+if (show("a", false, false) || !show("b", true, false)) throw Error("stale row");
+if (deriveCache.size) throw Error("unexpected cache entry");
+"#,
+        prelude(&plan),
+        runtime(false, false, false),
+    ));
+}

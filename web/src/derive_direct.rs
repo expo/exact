@@ -68,8 +68,17 @@ pub(super) fn row_scalar(plan: &Plan, body: Code, remaining: &mut usize) -> bool
                     )
             }
             LoadDerive => {
-                let child = &plan.derives[i.args[0] as usize];
-                child.owner.is_some()
+                let id = i.args[0] as usize;
+                let child = &plan.derives[id];
+                // The switch already has a direct reader. Count the field
+                // against this row's budget and leave the other arm lazy.
+                let switch = i.pc == 0
+                    && super::settled_root(plan, id)
+                    && super::eager_input(plan, id as u32)
+                    && plan.type_(child.ty).kind == TypeKind::Bool
+                    && matches!(crate::plan::pair(plan, child.body), Option::Some([load, field])
+                        if matches!(load.op, LoadSlot | LoadResource) && field.op == Field);
+                (child.owner.is_some() || switch)
                     && (matches!(plan.type_(child.ty).kind, TypeKind::Bool | TypeKind::String)
                         || plan.type_(child.ty).kind == TypeKind::Number
                             && !effects(plan, child.body).instance)
