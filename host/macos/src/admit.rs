@@ -323,23 +323,34 @@ pub(super) fn plan_refusals(
                 r.sites.insert(AdmissionSite::Node(id));
             }
         };
-        if node.bindings.iter().any(|b| {
-            plan.binding(b)
-                .is_style(exact_schema::StyleId::ContentTransition)
-        }) && (node.node_type != NodeType::Text as u8
-            || !leaf(id)
-            || !exact_apple_stamp::classify::numeric_label(&mounts, &node)
-            || exact_core_plan::selectable_text::<{ u32::MAX }>(
-                plan,
-                id,
-                exact_core_plan::AdmissionHost::AppKit,
-            ))
-        {
-            refuse(
-                "style.content_transition".into(),
-                "AppKit rolls digits on a single text element.".into(),
-                exact_apple_stamp::classify::NUMERIC_HINT,
-            );
+        let active_style = |style| {
+            node.bindings.iter().any(|id| {
+                let binding = plan.binding(id);
+                binding.is_style(style) && binding.direct_text(plan) != Some("none")
+            })
+        };
+        if active_style(exact_schema::StyleId::ContentTransition) {
+            if active_style(exact_schema::StyleId::TextShadow) {
+                refuse(
+                    "style.content_transition".into(),
+                    "AppKit cannot cast a text shadow from rolling digits.".into(),
+                    "Remove `-exact-content-transition` to keep the shadow or remove `text-shadow` to roll the digits.",
+                );
+            } else if node.node_type != NodeType::Text as u8
+                || !leaf(id)
+                || !exact_apple_stamp::classify::numeric_label(&mounts, &node)
+                || exact_core_plan::selectable_text::<{ u32::MAX }>(
+                    plan,
+                    id,
+                    exact_core_plan::AdmissionHost::AppKit,
+                )
+            {
+                refuse(
+                    "style.content_transition".into(),
+                    "AppKit rolls digits on a single text element.".into(),
+                    exact_apple_stamp::classify::NUMERIC_HINT,
+                );
+            }
         }
         if is_origin
             && exact_core_plan::literal_text(plan, &node, PropId::NativeViewModuleName).is_some_and(
@@ -1007,6 +1018,11 @@ pub fn refusal_guidance<'a>(
     key: &str,
     sites: impl IntoIterator<Item = &'a AdmissionSite>,
 ) -> Option<String> {
+    if matches!(key, "value.style.text_shadow" | "value.style.shadow_clip") {
+        return Some(
+            "Apply `text-shadow` to a standalone text label with visible overflow.".into(),
+        );
+    }
     if key == "value.style.animation_timeline" {
         return Some("On macOS, use `view()` or `view(x)` to follow the element. For insets, name a `view-timeline`. To follow a scroller or horizontal swipe, use the name from `scroll-timeline` or `-exact-drag-timeline`.".into());
     }

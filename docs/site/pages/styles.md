@@ -762,7 +762,7 @@ A part block styles a piece of an element that has no element of its own. Write 
 
 | Part | On | Rows |
 | --- | --- | --- |
-| `::placeholder` | A text field | `color` |
+| `::placeholder` | A text field | `color`, and `font-size` on the web |
 | `::selection` | Text | `color`, `background-color` |
 | `::slider-track`, `::slider-fill` | `input type="range"` | `background-color`, and the track's `height` |
 | `::slider-thumb` | `input type="range"` | `width`, `background-color`, `box-shadow`, and a `transition` of `box-shadow`. `:hover::slider-thumb` and `:active::slider-thumb` take `box-shadow`. |
@@ -791,9 +791,22 @@ A placeholder colour can follow state, such as `color=(invalid ? "#bc002d" : "#6
 
 This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses `::selection`.
 
+On the web, set `font-size` in `::placeholder` on an `input` or `textarea`, directly or in a shared `style`. The search hint below stays at 16px while the entered text follows the reader’s body size. Use a relative size such as `"0.875rem"` or a text style such as `"-exact-footnote"` to let the hint scale too.
+
+```contract
+component App:
+  state query = ""
+  action change(value: string):
+    query = value
+  view:
+    input value=query input=change placeholder="Search by title or author" aria-label="Search" font="-exact-body":
+      ::placeholder:
+        font-size=16
+```
+
 | Part | Web | iOS | macOS | Android | Linux |
 | --- | --- | --- | --- | --- | --- |
-| `::placeholder` | Yes | Yes | Yes | Yes | Yes |
+| `::placeholder` | Colour and size | Colour | Colour | Colour | Colour |
 | `::selection` | Yes | Not yet | Not yet | Not yet | Refused |
 | `::slider-*` | Yes | Not yet | Not yet | All but `box-shadow` and `transition` | Refused |
 | `::backdrop` | Yes | Painted panels | Panel previews | Yes | The colour |

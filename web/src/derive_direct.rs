@@ -229,6 +229,52 @@ pub(super) fn row_field(plan: &Plan, body: Code) -> bool {
     !local
 }
 
+// Follow the false path of an initial field test. A lowered conjunction
+// can pass that false value through a local to the next test.
+pub(super) fn row_guard(
+    plan: &Plan,
+    scope: &super::Scope,
+    d: &exact_plan::DerivesRow,
+) -> Option<String> {
+    use Opcode::{BindLocal, Bool, DropLocal, Field, JumpIfFalse, LoadItem, LoadLocal, Return};
+    if plan.type_(d.ty).kind != TypeKind::Bool {
+        return None;
+    }
+    let mut ops = instructions(plan.code(d.body)).map(Result::unwrap);
+    let (item, field) = (ops.next()?, ops.next()?);
+    if (item.op, field.op) != (LoadItem, Field) || effects(plan, d.body).instance {
+        return None;
+    }
+    let mut value = ops.next()?;
+    loop {
+        let bound = value.op == BindLocal;
+        if bound {
+            let read = ops.next()?;
+            if read.op != LoadLocal || read.args[0] != 0 {
+                return None;
+            }
+            value = ops.next()?;
+        }
+        if value.op != JumpIfFalse {
+            return None;
+        }
+        let target = value.args[0] as usize;
+        let saved = ops.find(|i| i.pc == target)?;
+        let expected = if bound { LoadLocal } else { Bool };
+        if saved.op != expected || saved.args[0] != 0 {
+            return None;
+        }
+        if bound && ops.next()?.op != DropLocal {
+            return None;
+        }
+        value = ops.next()?;
+        if value.op == Return {
+            let row = scope.item(plan, item.args[0])?;
+            return Some(format!("if(!{row}[{}])return false;", field.args[0]));
+        }
+    }
+}
+
 // A direct list gives the exact record layout for this frame. A map
 // can change that layout, and an option frame has no list subject.
 fn item_width(plan: &Plan, scope: &super::Scope, depth: u64) -> Option<usize> {
@@ -266,15 +312,17 @@ impl super::Projection {
             .strip_suffix(']')?
             .parse::<u32>()
             .ok()?;
-        match op {
-            Opcode::LoadItem => item_width(plan, scope, operand + u64::from(offset)),
+        let ty = match op {
+            Opcode::LoadItem => return item_width(plan, scope, operand + u64::from(offset)),
+            Opcode::LoadSlot => plan.slots[operand as usize].ty,
             Opcode::LoadDerive
                 if scope.component_def.is_none() && super::settled_root(plan, operand as usize) =>
             {
-                let ty = plan.type_(plan.derives[operand as usize].ty);
-                (ty.kind == TypeKind::Record && ty.fields.len > 1).then_some(ty.fields.len as usize)
+                plan.derives[operand as usize].ty
             }
-            _ => None,
-        }
+            _ => return None,
+        };
+        let ty = plan.type_(ty);
+        (ty.kind == TypeKind::Record && ty.fields.len > 1).then_some(ty.fields.len as usize)
     }
 }

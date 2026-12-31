@@ -727,6 +727,7 @@ impl View {
             let part = Part {
                 top: (top != PAGE).then_some(top),
                 apart: &apart,
+                pages_under: cfg!(target_os = "ios"),
                 varied: &varied,
                 materials: Some(&materials),
                 ..Part::default()

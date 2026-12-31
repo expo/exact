@@ -28,8 +28,7 @@ pub(super) fn setting(root: &Path, plan: &exact_plan::Plan) -> Result<Option<Set
     }
     if setting.is_some() && api::providers::reminders(plan) {
         return Err(
-            "To use scheduleLocal, cancelLocal or setAppBadge on Linux, omit host.linux.updates from app.json."
-                .into(),
+            "To use @exact/notifications on Linux, omit host.linux.updates from app.json.".into(),
         );
     }
     setting
