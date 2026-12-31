@@ -289,6 +289,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_android_selection)',
   'cfg(exact_android_groups)',
   'cfg(exact_selection_events)',
+  'cfg(exact_hint_size)',
   'cfg(exact_android_slider)',
   'cfg(exact_own_spinbutton)',
   'cfg(exact_vectors)',

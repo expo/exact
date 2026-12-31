@@ -70,10 +70,15 @@ impl Lowerer<'_> {
         let Some(a) = expanded.iter().find(|a| a.name == "-exact-video-cuts") else {
             return Ok(());
         };
-        if tag != "video" || !matches!(self.cx.shortcut_platform, None | Some("ios" | "macos")) {
+        if tag != "video"
+            || !matches!(
+                self.cx.shortcut_platform,
+                None | Some("ios" | "macos" | "linux")
+            )
+        {
             return err(
                 "lower-attr-tag",
-                "Remove `-exact-video-cuts` or use it on a video in a standalone iOS or macOS app.",
+                "Remove `-exact-video-cuts` or use it on a video in a standalone iOS or macOS app or in a Linux app.",
                 a.span,
             );
         }

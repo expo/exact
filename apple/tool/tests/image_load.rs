@@ -1296,6 +1296,14 @@ fn picture_callbacks_follow_only_cached_sizes() {
     let readers = exact_apple_tool::build::images::image_readers(false, false, true);
     let store = include_str!("../../image-pipeline/SourcePictures.swift");
     let checks = include_str!("images/PictureCache.swift");
+    let scheduler = dir.path().join("ImageDecodeScheduler.swift");
+    let source = include_str!("../../image-pipeline/ImageDecodeScheduler.swift");
+    assert_eq!(source.matches("task.resume()").count(), 2);
+    fs::write(
+        &scheduler,
+        source.replace("task.resume()", "answerRedirect(self, task)"),
+    )
+    .unwrap();
     fs::write(&main, format!("{readers}\n{store}\n{checks}")).unwrap();
     let status = Command::new("xcrun")
         .args([
@@ -1310,10 +1318,10 @@ fn picture_callbacks_follow_only_cached_sizes() {
         .args([
             "swift/ImageLoader.swift",
             "image-pipeline/ExactAppFiles.swift",
-            "image-pipeline/ImageDecodeScheduler.swift",
             "image-pipeline/ImageDiskCache.swift",
             "image-pipeline/ImagePixels.swift",
         ])
+        .arg(scheduler)
         .arg("-o")
         .arg(&bin)
         .status()

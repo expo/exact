@@ -84,7 +84,7 @@ fn a_snap_change_names_the_settled_element_on_supported_hosts() {
         )
         .0
     };
-    for host in ["web", "android", "ios", "macos"] {
+    for host in ["web", "android", "ios", "macos", "windows"] {
         let out = check(host, "scroll");
         assert!(out.findings.is_empty(), "{host}: {:?}", out.findings);
     }

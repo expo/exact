@@ -835,15 +835,15 @@ assert.equal(walk(root).at(-1), '3');
 }
 
 // The key on a page's root element lets the script cover the page below, so the script is the
-// one that separate components get.
+// one that separate components get. The routes scroll differently, so each has an arm of its own.
 #[test]
 fn two_routes_can_name_one_page_component() {
     let shared = r#"routes nav
   home "/" Page
     render=build
-  far "/far" Page
+  far "/far" Page scroll="lines"
     render=build
-  notfound Page
+  notfound Page scroll="address"
     render=build
 component App
   action open

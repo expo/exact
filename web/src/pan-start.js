@@ -1,3 +1,5 @@
+// Whether `el` keeps a contact on it from every pan around it.
+const stopsPan = el => el.dataset?.exactPanStart === 'none';
 // Whether a contact lands where `-exact-pan-start` lets the pan of `el` start.
 function startsPan(el, {clientX, clientY}) {
   let [side, length] = (el.dataset.exactPanStart ?? 'auto').split(' ');

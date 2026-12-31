@@ -254,3 +254,18 @@ fn a_start_rounds_to_the_nearest_millisecond_and_refuses_what_an_f64_cannot_coun
         assert_eq!(session_ms(at), ms, "{at}");
     }
 }
+
+#[test]
+fn a_start_compares_with_the_clock_across_a_wrap() {
+    let wrap = 4_294_967_296.;
+    for (now, start, since) in [
+        (1500.25, 1000., 500.25),
+        (999.5, 1000., -0.5),
+        (10., -5., 15.),
+        (wrap + 20., wrap - 30., 50.),
+        (wrap - 30., wrap + 20., -50.),
+    ] {
+        let start = session_ms(start).unwrap();
+        assert_eq!(since_start(now, start), since, "{now}");
+    }
+}

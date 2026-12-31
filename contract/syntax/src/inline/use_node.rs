@@ -708,7 +708,7 @@ fn prepare_use<'a>(
             routes
                 .rows
                 .iter()
-                .position(|r| r.name == visit.route)
+                .position(|r| r.name == visit.routes[0])
                 .map(|index| (routes, visit, index))
         });
     let routed = route.is_some();
@@ -748,7 +748,7 @@ fn prepare_use<'a>(
     if let Some((routes_decl, visit, _)) = route.filter(|_| !data_resources.is_empty()) {
         let entry_var = visit.entry.clone();
         let visits_expr =
-            super::routes::route_visits_expr(ctx.file, routes_decl, &visit.route, *span);
+            super::routes::route_visits_expr(ctx.file, routes_decl, &visit.routes, *span);
         // Actual arguments have already passed through every enclosing
         // component. Evaluate them with the resource family's visit as the binder.
         let visit_row = BTreeMap::from([(entry_var.clone(), "@rv".to_owned())]);
@@ -1116,8 +1116,15 @@ fn prepare_use<'a>(
                     &[],
                     &mut callbacks,
                 );
-            } else if let Some(Expr::Call(action, ..)) = child.map().get(&t.timer.1) {
+            } else if let Some(Expr::Call(action, held, _)) = child.map().get(&t.timer.1) {
                 task.timer.1.clone_from(action);
+                ctx.framed_task_calls.push((
+                    action.clone(),
+                    held.iter()
+                        .map(|e| with_lets(e.clone(), &ctx.lets))
+                        .collect(),
+                    owner,
+                ));
             }
             ctx.framed_tasks.push(task);
         }
@@ -1162,11 +1169,8 @@ fn prepare_use<'a>(
             nodes: default_nodes,
             named,
             subst: subst.map().clone(),
-            resources: subst
-                .resources
-                .filter(|r| r.row_operation.is_some())
-                .cloned()
-                .unwrap_or_default(),
+            // A screen reads a value by visit, but status calls still name the lifted resource.
+            resources: subst.resources.cloned().unwrap_or_default(),
             value_only: subst.value_only.clone(),
             provider_depth: ctx.provides.len(),
             exposes: c

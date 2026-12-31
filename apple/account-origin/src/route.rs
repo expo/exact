@@ -1,4 +1,4 @@
-//! Keep the destination the grant check resolved, including across a token retry.
+//! Keep the destinations the grant check resolved, including across a token retry.
 //! The door still sees the original URL when it chooses the bearer.
 use crate::{Answer, Request, SendDone};
 use exact_engine_api::FailureKind;
@@ -9,10 +9,10 @@ use std::os::unix::net::UnixStream;
 mod relay;
 
 pub(super) fn pin(mut request: Request, done: SendDone) -> Option<(Request, SendDone, u16)> {
-    let Some(peer) = request.peer else {
+    let Some(peers) = request.peers.take() else {
         return Some((request, done, 0));
     };
-    let Ok((proxy, cancel)) = route(&mut request, peer) else {
+    let Ok((proxy, cancel)) = route(&mut request, peers) else {
         done(Answer::Failed {
             kind: FailureKind::Refused,
             message: "Cannot connect to the admitted address".into(),
@@ -26,8 +26,12 @@ pub(super) fn pin(mut request: Request, done: SendDone) -> Option<(Request, Send
     Some((request, Box::new(finish), proxy))
 }
 
-fn route(request: &mut Request, peer: SocketAddr) -> std::io::Result<(u16, UnixStream)> {
+fn route(
+    request: &mut Request,
+    peers: std::sync::Arc<[SocketAddr]>,
+) -> std::io::Result<(u16, UnixStream)> {
     use std::io::ErrorKind::InvalidInput;
+    let peer = peers.first().ok_or(InvalidInput)?;
     let url = url::Url::parse(&request.url).map_err(|_| InvalidInput)?;
     let host = url.host_str().ok_or(InvalidInput)?;
     let (listener, direct) = relay::listen(url.scheme(), host, peer.ip())?;
@@ -43,7 +47,7 @@ fn route(request: &mut Request, peer: SocketAddr) -> std::io::Result<(u16, UnixS
     std::thread::Builder::new()
         .name("exact-account-relay".into())
         .spawn(move || {
-            let _ = relay::forward(listener, peer, direct, stop);
+            let _ = relay::forward(listener, &peers, direct, stop);
         })?;
     Ok((if direct { 0 } else { addr.port() }, cancel))
 }

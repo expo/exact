@@ -69,6 +69,9 @@ component App:
     let held = source.replace("text \"Bye\"", &format!("box {gesture}"));
     let why = admit(&held).unwrap_err();
     assert!(why.contains("A Linux box with a gesture plays no"), "{why}");
+    let exit = "-exact-exit-animation=(shown ? \"leave 1s both\" : \"leave 2s both\")";
+    let why = admit(&held.replace(exit, "-exact-animation-start-time=500")).unwrap_err();
+    assert!(why.contains("A Linux box with a gesture plays no"), "{why}");
 }
 
 #[test]

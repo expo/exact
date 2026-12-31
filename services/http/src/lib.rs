@@ -11,8 +11,10 @@ mod socket;
 pub mod transfer;
 pub mod upload;
 
-pub use address::check_resolved_ips;
 use address::crosses_local_network;
+pub use address::{
+    check_resolved_ips, is_disallowed_metadata_ip, is_globally_routable_ip, is_localhost,
+};
 use download::{Download, StagedFile, Written};
 use exact_grants::{origin_of, Operation};
 pub use exact_grants::{policy::APP_PRINCIPAL, HttpMethod, Origin};
@@ -167,6 +169,8 @@ pub enum CarrierError {
 pub struct HttpRequest {
     pub url: String,
     pub origin: Origin,
+    /// Other checked addresses for this hop, in connection order. Only use them before sending.
+    pub alternatives: Vec<IpAddr>,
     pub method: HttpMethod,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
@@ -174,6 +178,14 @@ pub struct HttpRequest {
     pub file: Option<Arc<FilePart>>,
     /// A file or a reader takes the body as it arrives. Use an idle timeout.
     pub streaming: bool,
+}
+
+impl HttpRequest {
+    pub fn peers(&self, first: IpAddr) -> impl Iterator<Item = std::net::SocketAddr> + '_ {
+        std::iter::once(first)
+            .chain(self.alternatives.iter().copied())
+            .map(|ip| (ip, self.origin.port).into())
+    }
 }
 
 /// Raw HTTP response returned by [`HttpTransport`].
@@ -584,17 +596,19 @@ impl ExactHttpCarrier {
                 .debit_response_bytes(&lease, 0)
                 .map_err(CarrierError::Denied)?;
             let ips = ips.map_err(CarrierError::Transport)?;
-            let ip = check_resolved_ips(
+            let mut alternatives = address::checked_addresses(
                 &self.session,
                 principal,
                 &current_origin,
                 current_method,
-                &ips,
+                ips,
             )?;
+            let ip = alternatives.remove(0);
 
             let req = HttpRequest {
                 url,
                 origin: current_origin,
+                alternatives,
                 method: current_method,
                 headers: current_headers,
                 body: current_body,

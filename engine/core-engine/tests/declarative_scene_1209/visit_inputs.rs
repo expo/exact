@@ -110,10 +110,12 @@ fn unavailable_inputs_name_the_binding_and_remedy() {
 
 #[test]
 fn separate_route_arms_cannot_share_input_slots() {
+    let (_, screen) = SEARCH.split_once("component Search:").unwrap();
     let source = SEARCH.replace(
         " Search\n",
-        " Search\n  other \"/other\" ?q: string = \"\" Search\n",
-    );
+        " Search\n  other \"/other\" ?q: string = \"\" Other\n",
+    ) + "\ncomponent Other:"
+        + screen;
     let mut plan = contract::compile(&source).unwrap();
     assert_eq!(plan.visit_inputs.len(), 4);
     let second = plan.visit_inputs[2].slot;
@@ -209,6 +211,50 @@ fn a_guarded_page_searches_with_its_own_draft() {
     edit_one_visit(&guarded());
 }
 
+/// Routes that open one screen share its view and its request, and each visit keeps its own draft.
+/// The wrapper's slot asks for the state of the screen's request.
+#[test]
+fn routes_of_one_screen_keep_their_visits_apart() {
+    let one = SEARCH
+        .replace(
+            "      text hits testId",
+            "      Frame():\n        if pending(hits):\n          text \"Loading\" testId=`loading-${visitId}`\n      text hits testId",
+        )
+        + "\ncomponent Frame:\n  slot\n  view:\n    column:\n      children\n";
+    let other = |i| format!("  other{i} \"/other{i}\" ?q: string = \"\" Search\n");
+    let others: String = (0..20).map(other).collect();
+    let several = one
+        .replace(" Search\n", &format!(" Search\n{others}"))
+        .replace(
+            r#"path("search", q="second")"#,
+            r#"path("other13", q="second")"#,
+        );
+    let sizes = [&one, &several].map(|source| {
+        let plan = contract::compile(source).unwrap();
+        (plan.nodes.len(), plan.slots.len(), plan.resources.len())
+    });
+    assert_eq!(sizes[0], sizes[1]);
+    edit_one_visit(&several);
+
+    // The home page is under the opened one.
+    let mut engine = visit_engine(&several);
+    engine.open("/other7?q=slow").unwrap();
+    present(&mut engine);
+    let slow = lookup(&mut engine, "slow");
+    assert_text(&mut engine, "loading-1", "Loading");
+    assert_eq!(engine.deliver(&slow, reply("Found")), Verdict::Accepted);
+    present(&mut engine);
+    assert_text(&mut engine, "hits-1", "Found");
+    assert_text(&mut engine, "hits-0", "");
+    let loading = Question::Find {
+        test_id: "loading-1".into(),
+    };
+    assert!(matches!(
+        engine.sync(loading).unwrap(),
+        Answered::Node(None)
+    ));
+}
+
 /// In an app every turn moves the clock, and a request then reads the inputs of all visits.
 #[test]
 fn a_guarded_page_asks_again_while_the_clock_moves() {
@@ -270,6 +316,7 @@ fn edit_one_visit(source: &str) {
     assert_text(&mut engine, "hits-0", "Notes");
 }
 
+#[track_caller]
 fn assert_text(engine: &mut CoreEngine, id: &str, value: &str) {
     let Answered::Node(Some(node)) = engine.sync(Question::Find { test_id: id.into() }).unwrap()
     else {

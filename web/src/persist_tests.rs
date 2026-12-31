@@ -51,7 +51,7 @@ fn on_page(source: &str, settings: &str, kept: &str, check: &str) -> String {
 }
 
 #[test]
-fn a_page_reads_kept_records_only_under_the_same_fields() {
+fn a_page_reads_kept_records_by_name() {
     let kept = on_page(
         GAMES,
         "",
@@ -64,6 +64,14 @@ fn a_page_reads_kept_records_only_under_the_same_fields() {
     assert_eq!(
         on_page(GAMES, "", &kept, read),
         r#"[[["a","b"],["c",null]],["a","b"]]"#
+    );
+    let reordered = GAMES.replace(
+        "  letter: string,\n  by: option<string>,",
+        "  by: option<string>,\n  letter: string,",
+    );
+    assert_eq!(
+        on_page(&reordered, "", &kept, read),
+        r#"[[["b","a"],[null,"c"]],["b","a"]]"#
     );
     let renamed = GAMES.replace("letter", "mark");
     let shorter = GAMES.replace("Cell[2] = []", "Cell[1] = []");
@@ -134,7 +142,7 @@ fn a_page_says_why_it_did_not_read_a_kept_value_and_shows_nothing_of_it() {
     let key = "exact:persist:v1:dev.exact.test:last";
     let kept = |text: &str| format!("[[{key:?},{text:?}]]");
     let why = format!("{key} was not read, so the state starts from its declared value.");
-    let other = r#"["?{letter:s,by:?s,seen:n,}",["Private",null,1]]"#;
+    let other = r#"["?{letter:n,by:?s,}",["Private",null]]"#;
     for text in [other, "Private"] {
         assert_eq!(
             on_page(GAMES, "", &kept(text), read),

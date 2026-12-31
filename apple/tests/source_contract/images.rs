@@ -10,13 +10,22 @@ fn apple_image_pipeline_concurrent_priority_lru_and_exic_invariants_hold_1240_00
     let disk = include_str!("../../image-pipeline/ImageDiskCache.swift");
     let raster = include_str!("../../row-raster/RowRasterHost.swift");
 
-    // D1: bounded concurrent priority decode, viewport priority propagation, redirect refusal & ceiling.
+    // D1: bounded concurrent priority decode, viewport priority propagation, redirect policy and byte ceiling.
     assert!(sched.contains("final class ImageDecodeScheduler"));
     assert!(sched.contains("attributes: .concurrent"));
     assert!(sched.contains("enum ImagePriority: Int"));
     assert!(sched.contains("willPerformHTTPRedirection"));
-    assert!(sched.contains("completionHandler(nil)"));
+    assert!(sched.contains("ImagePixels.redirect("));
     assert!(sched.contains("body-ceiling"));
+    assert!(sched.contains("flight.redirected = redirected"));
+    let decode = part(loader, "func decodeNext(", "\n  }");
+    assert!(
+        decode.contains("let store = !flight.fromDisk && !flight.noStore && !flight.redirected")
+    );
+    let finish = part(sched, "func finishFetch(", "\n  }");
+    assert!(finish.contains("if status == 304, !flight.redirected,"));
+    let background = part(sched, "func revalidateBackground(", "\n  }");
+    assert!(background.contains("guard !redirected, error == nil"));
     assert!(host.contains("view.setImagePriority("));
     assert!(view.contains("func setImagePriority("));
 
@@ -482,6 +491,7 @@ print("OK_RETRY_AFTER")
         .args([
             "swiftc",
             sched_file.to_str().unwrap(),
+            "image-pipeline/ImagePixels.swift",
             main_file.to_str().unwrap(),
             "-o",
             bin.to_str().unwrap(),

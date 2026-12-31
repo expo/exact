@@ -49,7 +49,7 @@ component Signup:
 
 ## Focus and selection
 
-`focus` and `blur` fire when a control gains and loses focus, and `autofocus=true` focuses a control when it appears. The `focus("id")` action moves focus to the element with that `id`, and `blur()` removes it.
+`focus` and `blur` fire when a control gains and loses focus, and `autofocus=true` focuses a control when it appears. The `focus("id")` action moves focus to the element with that `id`, and `blur()` removes it. An action can also [read what someone pastes](contract-grammar.md#clipboard).
 
 ```contract
 component Search:
@@ -1144,7 +1144,7 @@ When a keyed row arrives, leaves or changes height above the top edge of a verti
 
 A browser scrolls a page that is taller than its window. On iOS, Android and macOS the page stays still, so put one that can grow in `scroll width="100%" height="100%":`. `exact check ios`, `android` or `macos` warns when a `for` can make a page taller than its window and nothing around it scrolls. Ignore the warning if the rows always fit the smallest window. A list that ends in `.slice(0, 5)`, or fewer, has no warning.
 
-A `scroll` element scrolls its content. Its `scroll` event calls an action with the horizontal and vertical offsets, and `scrollend` fires when scrolling stops, except on Linux and Windows. `scrollIntoView("id")` scrolls an element into view.
+A `scroll` element scrolls its content. Its `scroll` event calls an action with the horizontal and vertical offsets, and `scrollend` fires when scrolling stops, except on Linux. `scrollIntoView("id")` scrolls an element into view.
 
 ```contract
 component Chapters:
@@ -1165,9 +1165,34 @@ component Chapters:
           text "The end" id="end"
 ```
 
-- Every host except Windows sends `scroll`. Windows refuses both `scroll` and `scrollend`. To load more rows there, use `reachend` on a [virtualized list](#long-and-grouped-lists).
+This page hides its bar while the notes move and shows where they stopped. Set the state only when it changes, because `scroll` runs on every step.
+
+```contract
+component Notes:
+  state moving = false
+  state offset = 0
+  state place = 0
+  action moved(x: number, y: number):
+    offset = y
+    if !moving:
+      moving = true
+  action rested:
+    moving = false
+    place = offset
+  view:
+    column width="100%" height=400:
+      scroll flex=1 min-height=0 scroll=moved scrollend=rested aria-label="Notes":
+        for n in range(40) key=n:
+          text `Note ${n + 1}` height=32
+      if !moving:
+        row height=40:
+          text `Stopped at ${round(place)}`
+```
+
+- Every host sends `scroll`. To load more rows near an end, use `reachend` on a [virtualized list](#long-and-grouped-lists).
+- On Windows, `scrollend` runs once nothing has moved the element for 120 milliseconds, and not while the person holds its scroll bar. Several turns of the wheel in a row are one movement.
 - On Linux, `scrollend` does not wait until scrolling stops. With a `scroll` action on the same element, it runs on each offset change. Without one it can miss the movement, so bind both. An app that shows a [module's view](../../@main/modules/AUTHORING.md#build-a-widget) gets no `scrollend` there.
-- On iOS, macOS, Android and Linux, a virtualized list reports movement along its list axis. For other scrollers, `scroll` follows the only axis that can scroll. If the content can scroll both ways, the action receives [one offset and zero for the other](geometry.md#is-there-more-below).
+- On iOS, macOS, Android, Linux and Windows, a virtualized list reports movement along its list axis. For other scrollers, `scroll` follows the only axis that can scroll. If the content can scroll both ways, the action receives [one offset and zero for the other](geometry.md#is-there-more-below).
 - `scroll` runs each time the reported position changes, whatever moved it: a finger, `scrollIntoView`, content that became too short, or rows that changed height above the visible ones in a virtualized list. A page that comes back at the position it had sends nothing. To react to a person alone, see [Follow until a person scrolls](#follow-until-a-person-scrolls).
 - Use `scrollIntoView("end")` for the last element in this example. For a virtualized row, use `scrollIntoView("list-id", key)`. The Android presenter handles both. Without `block` and `inline`, the element's top moves to the top of its scroller, and a sideways scroller moves only as far as it must. On Linux, `behavior="smooth"` animates the element form, and the keyed form moves at once. An app that draws its own Wayland window ignores `inline` and `behavior`. Windows always moves at once.
 - When two screens that stay mounted use the same `id`, `scrollIntoView` takes the one on the open screen.
@@ -1323,8 +1348,7 @@ On macOS, `scrolldragend` runs once on release or when a wheel without phases co
 The web, Linux and Windows send neither drag event.
 
 - `exact check web` warns at each drag handler, and fails only with `--strict`. The web build leaves both handlers out of the page, so you can share the view with native apps.
-- `exact check linux` refuses both attributes. Use `scroll` to follow movement.
-- `exact check windows` refuses both attributes, and also `scroll` and `scrollend`. To load more rows, use `reachend` on a virtualized `list`.
+- `exact check linux` and `exact check windows` refuse both attributes. Use `scroll` to follow movement, and on Windows `scrollend` for its end.
 
 In an app that also runs on Linux or Windows, put the list with these handlers under `if page.platform == "ios" || page.platform == "android" || page.platform == "macos":` and a list without them under `else:`. Get `page` from [`exactPage()`](../../@main/modules/BUILTINS.md).
 
@@ -1477,7 +1501,7 @@ On iOS, VoiceOver can announce the month a calendar scrolls to in place of the p
 
 ### Know which card a scroll rests on
 
-On the web, in standalone iOS apps, on macOS and on Android, `scrollsnapchange` runs once when a scroll with `scroll-snap-type` comes to rest on another element. Its action can take a `SnapEvent`, which names that element by its own `id` and by the key of the innermost `for` around it:
+On the web, in standalone iOS apps, on macOS, on Android and on Windows, `scrollsnapchange` runs once when a scroll with `scroll-snap-type` comes to rest on another element. Its action can take a `SnapEvent`, which names that element by its own `id` and by the key of the innermost `for` around it:
 
 ```contract
 component Shelf:
@@ -1499,10 +1523,10 @@ component Shelf:
 - `id` is empty when the element has none. Put `id=` on the element that has `scroll-snap-align`. `key` is `none` outside a `for`, and text for a number: `"7"`.
 - The event runs before `scrollend`. The element at the start is not reported, so give the state its first value yourself.
 - A scroll that ends on the same element sends no event. Neither does a book that arrives before the one shown.
-- When the element at rest is removed, a browser can report the next one at once. iOS, macOS and Android report it when the next scroll ends.
+- When the element at rest is removed, a browser can report the next one at once. iOS, macOS, Android and Windows report it when the next scroll ends.
 - In a browser without the event, Exact finds the element from the layout at `scrollend`.
 
-Linux and Windows do not send it yet, and `exact check` refuses it there by name.
+Linux does not send it yet, and `exact check` refuses it there by name.
 
 ### Show the shadows of a row of cards
 
@@ -2965,7 +2989,25 @@ component App:
           text taps.toString()
 ```
 
-On a `row`, `column` or `box`, choose between literal turns and `"none"`. Keep `translate`, `rotate` and `scale` separate. All four properties share the same `transform-origin`. Omit `perspective(800px)` to keep the edges the same height. Keep transitions and keyframes for `transform` off the tilted box.
+To hinge a card at its top edge, set `transform-origin="center top"` and turn it about X. A positive angle brings the bottom edge closer. Press the button where it appears to lay the card flat.
+
+```contract
+component App:
+  state tilted = true
+  action flatten:
+    tilted = false
+  view:
+    column padding=24:
+      column(
+        width=240, height=140, padding=12, justify-content="space-between",
+        background-color="#deefff", color="#183153", transform-origin="center top",
+        transform=(tilted ? "perspective(600px) rotateX(30deg)" : "none")
+      ):
+        text "Postcard"
+        button "Lay flat" press=flatten
+```
+
+On a `row`, `column` or `box`, choose between `"none"` and literal turns. Each turn takes one `rotateX()` or `rotateY()`. Put `perspective()` first to make the near edge look larger. Keep `translate`, `rotate` and `scale` separate. All four properties share the same `transform-origin`. Keep transitions and keyframes for `transform` off the tilted box.
 
 In a list, put the pan and the turn on the card inside the item. Leave room above and below it for the near edge to grow. On iOS, `pan` can share a box with the tilt. If you use `gesture="swipe(both, knee=64)"` or move a box with `transformDragFor`, put the tilt on a child of the moving box.
 
@@ -2993,6 +3035,35 @@ component App:
 The distance is measured from the element's own box, where it is on the screen when the finger lands. `inline-start` is the left side in left-to-right text and the right side in right-to-left text. A pan that has started continues outside the strip. A drag that starts elsewhere runs no pan handler of this element, and a `pan` on an element around it can take the drag. `auto`, the default, starts the pan anywhere. Write each value as a literal, on the element with `pan` and without a `gesture`.
 
 Changing the band during a drag affects the next contact. On iOS, a swipe from the edge of a pushed page still gives the system Back gesture priority.
+
+### Keep a pan off a button
+
+A drag that starts on a button moves the `pan` around it, and the button gets no press. A click still presses it. To keep the pan from starting on an element, give that element `-exact-pan-start="none"`. In this panel, a drag from the card or the blank area moves the panel. The toolbar stays out of the pan.
+
+```contract
+component App:
+  state shift = 0
+  state status = "Idle"
+  action move(dx: number, dy: number):
+    shift = shift + dx
+  action settle(vx: number, vy: number):
+    shift = 0
+    status = "Released"
+  action open:
+    status = "Opened"
+  action share:
+    status = "Shared"
+  view:
+    column width=300 height=200 touch-action="pan-y" translate=`${shift}px 0px`
+      pan=move
+      panrelease=settle
+      button "Open card" press=open height=80
+      row -exact-pan-start="none":
+        button "Share" press=share
+      text status
+```
+
+On iOS, macOS, Android and the web, put `none` on a layout box (such as a `box`, `row` or `column`) or a pressable element (such as a button or link). For text, a `scroll` or a `list`, put it on a `box` around the element. It stops each enclosing `pan` for contacts anywhere inside the box or control, even when the element is disabled. A `pan` inside it still works. The value can be a choice, such as `(locked ? "none" : "auto")`, and the host reads it when the finger or mouse lands. `touch-action` still decides how the page scrolls. To turn off the pan of the element itself, use a condition in `pan`.
 
 ### Turn a pan off
 

@@ -126,3 +126,30 @@ fn an_ios_update_needs_the_screen_orientation_reader() {
         check(next, &["orientationType", "orientationAngle"]);
     }
 }
+
+#[test]
+fn field_defaults_need_no_capability() {
+    let compile = |persist: &str, default: &str| {
+        contract::compile(&format!(
+        "type Item = {{ id: number, rating: number{default} }}\ncomponent App:\n  state cart: Item[5] = []{persist}\n  view:\n    text cart.length.toString()\n"
+    )).unwrap()
+    };
+    let ordinary = compile("", " = 4");
+    let saved = compile(" persist", " = 4");
+    let old = compile(" persist", "");
+    const WITHOUT_DEFAULTS: u128 = u128::MAX & !exact_plan::table_id::DEFAULT_MASK;
+    assert!(exact_plan::Plan::decode_admitted::<WITHOUT_DEFAULTS>(&old.encode()).is_ok());
+    assert!(exact_plan::Plan::decode_admitted::<WITHOUT_DEFAULTS>(&saved.encode()).is_err());
+    let manifest = signed::Fixture::new().manifest(&[]);
+    for prior in [&ordinary, &saved] {
+        assert_eq!(
+            stage(&ios_needs(prior), &saved, ios_needs(&saved)),
+            "staged"
+        );
+        check_ios_update(Some(prior), &saved, &manifest).unwrap();
+    }
+    assert!(check_ios_update(Some(&old), &saved, &manifest)
+        .unwrap_err()
+        .contains("new iOS build"));
+    check_ios_update(None, &saved, &manifest).unwrap();
+}
