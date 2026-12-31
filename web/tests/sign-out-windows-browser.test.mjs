@@ -1046,16 +1046,20 @@ component App:
   expect(await kept()).toBe(0);
 });
 
-published('an answer that races the call that signs out is not stored', 'windows-kept-race', `${session}source leave() -> Session:
+// In a queue, the first answer can reset while the next call still waits.
+for (const [what, name, queue, then] of [
+  ['the call that signs out', 'windows-kept-race', '', ''],
+  ['a call that waits in a queue', 'windows-kept-queue', ' queue\n    then done', '\n  action done:'],
+]) published(`an answer that races ${what} is not stored`, name, `${session}source leave() -> Session:
   method "POST"
   url "https://session.invalid/leave"
 routes nav:
   home "/" render=client
 component App:
   resource rows = getSession() as shape Session else empty() keep
-  mutation left as shape Session
+  mutation left as shape Session${queue}
   action out:
-    send left = leave()
+    send left = leave()${then}
     nav = reset(nav, "/")
   view:
     column:
@@ -1064,9 +1068,10 @@ component App:
 `, '/', async (page, mode) => {
   // Only a release keeps answers.
   if (mode === 'development') return;
-  const left = Promise.withResolvers();
+  const calls = [Promise.withResolvers(), Promise.withResolvers()];
+  let sent = 0;
   await page.context().route('https://session.invalid/**', async route => {
-    if (route.request().method() === 'POST') await left.promise;
+    if (route.request().method() === 'POST') await calls[sent++].promise;
     await route.fulfill({status: 200, json: {signedIn: true}, headers: cors});
   });
   const stored = () => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('exact:kept:')).length);
@@ -1075,10 +1080,14 @@ component App:
   expect(await stored()).toBe(1);
   const again = page.waitForResponse(response => response.request().method() === 'GET');
   await press(page, 'Sign out');
+  if (queue) {
+    await press(page, 'Sign out');
+    calls[0].resolve();
+  }
   await again;
   await page.getByText('Ann', {exact: true}).waitFor();
   expect(await stored()).toBe(0);
-  left.resolve();
+  for (const call of calls) call.resolve();
 });
 
 // `reset` ends a person's use of the app. Nothing that the server said to them before it is stored,

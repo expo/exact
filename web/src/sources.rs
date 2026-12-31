@@ -17,7 +17,7 @@ pub(crate) use failure_reads::{engine_words, failures, has_messages, misfit, Fai
 mod pages;
 #[path = "sources_reset.rs"]
 mod resets;
-pub(crate) use resets::{mark_reset, resets_rows};
+pub(crate) use resets::{mark_reset, may_reset, resets_rows};
 #[path = "sources_platform.rs"]
 mod platform_sources;
 #[path = "sources_requests.rs"]

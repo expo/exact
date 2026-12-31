@@ -15,14 +15,18 @@ fn first_values(plan: &Plan) -> Checked<String> {
     Ok(first)
 }
 
+/// Whether the app calls `reset` or a guard starts one. Development can move the router in ways that
+/// the app does not call.
+pub(crate) fn may_reset(plan: &Plan) -> bool {
+    crate::routes::declared(plan).reset || crate::routes::refusable_tabs(plan)
+}
+
 /// Whether this tab drops its answers in the turn of its own `reset`, or a field that takes the
 /// `reset` back has to restore those that the fence dropped.
 pub(crate) fn resets_rows(plan: &Plan) -> Checked<bool> {
-    // Development can move the router in ways that the app does not call.
-    let resets = crate::routes::declared(plan).reset || crate::routes::refusable_tabs(plan);
     let fenced = |&id: &u32| plan.str(plan.resources[id as usize].source) != "exactAccount";
     let restores = plan.facts.blur_redirects() && guard_sources(plan).iter().any(fenced);
-    Ok(plan.router.is_some() && resets && (restores || !first_values(plan)?.is_empty()))
+    Ok(plan.router.is_some() && may_reset(plan) && (restores || !first_values(plan)?.is_empty()))
 }
 
 /// Whether a `reset` ends answers or the client of `app.ts`, so the page tells one apart from

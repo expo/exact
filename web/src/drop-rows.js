@@ -4,7 +4,11 @@ const $first={/*first*/};
 function $dropRows(){
   const rows=[...resources.entries()].filter(([index,row])=>(row.family??index)in $first),open=rows.map(([,row])=>row.gate);
   for(const [,row]of rows)row.gate=()=>false;
+  // The gates at the end of the turn ask for what the turn refreshes, such as a guard's source.
+  const asks=[...forced];
+  forced.clear();
   /*gates*/
+  for(const index of asks)forced.add(index);
   for(const [i,[index,row]]of rows.entries()){
     row.gate=open[i];
     row.answered=null;

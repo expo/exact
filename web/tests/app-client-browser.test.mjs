@@ -1234,6 +1234,40 @@ component App:
   });
 }, 15000);
 
+for (const [what, manifest] of [['on an instance', { dataActor: { scope: 'session-reset', sources: ['session'] } }], ['alone', { dataActor: undefined }]]) {
+  test(`a reset asks the source of a guard that app.ts runs ${what}`, async () => {
+    site = published(app('guard-source-' + what.split(' ')[0], manifest, {
+      'app.contract': `type Session = { name: string }
+routes nav:
+  tab home "/"
+  tab notes "/notes"
+    when who.name != "" else redirect home
+component App:
+  resource who = session() as shape Session else empty()
+  resource plain = session() as shape Session else empty()
+  action leave:
+    nav = reset(nav, "/")
+  action open:
+    nav = go(nav, "/notes")
+  view:
+    column navigationKey=\`\${top(nav).id}\`:
+      text \`\${who.name}/\${pending(who)}/\${plain.name}\` testId="items"
+      button "Leave" press=leave
+      button "Notes" press=open
+`,
+      'app.ts': 'export async function session() { return { name: "ada" } }\n',
+    }));
+    await open(async ({ page, press, items, errors }) => {
+      await until('the answers', async () => await items() === 'ada/false/ada');
+      await press('Leave');
+      await until('the new answers', async () => await items() === 'ada/false/ada');
+      await press('Notes');
+      await page.waitForURL('**/notes');
+      expect(errors).toEqual([]);
+    });
+  }, 15000);
+}
+
 // Changes the script of a published page to report what it does.
 function instrument(site, code, reporting) {
   let found = 0;

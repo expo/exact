@@ -804,12 +804,12 @@ fn note_answers(plan: &Plan, fence: bool, forgets: bool) -> Checked<String> {
     if sources.is_empty() {
         return Ok(String::new());
     }
-    let (mut first, mut failed) = (String::new(), "row.failed".to_owned());
+    let (mut first, mut own) = (String::new(), String::new());
     for &id in &sources {
         let row = &plan.resources[id as usize];
         // The account states its own error, and a sign-out clears it.
         if plan.str(row.source) == "exactAccount" {
-            failed += &format!("&&i!=={id}");
+            own += &format!("&&i!=={id}");
             continue;
         }
         let value = exact_plan_analysis::resource_placeholder(plan, row, &[], false)
@@ -848,15 +848,22 @@ if(left.length<routeCalls.length){{routeCalls=left;routeAsk='now';saved.ended=tr
     } else {
         ("source", "")
     };
+    let clear = if crate::resource::sources::may_reset(plan) {
+        format!(
+            "if(row&&!source.fenced{own}){{row.value=({{{first}}})[i];row.pending=true;row.failed=false;row.failure=row.active=null;{forget}{hand_on}}}"
+        )
+    } else {
+        String::new()
+    };
     Ok(note
         + &format!(
             "routeSettled=new Set([{sources}].filter(i=>{{\
-const source=resources[i],row={row},first={{{first}}};\
-if(routeAsk){{if(row&&!source.fenced&&i in first){{row.value=first[i];row.pending=true;row.failed=false;row.failure=row.active=null;{forget}{hand_on}}}\
+const source=resources[i],row={row};\
+if(routeAsk){{{clear}\
 source.fenced=true;source.waits=routeAsk==='later';forced[source.waits?'delete':'add'](i);return false;}}\
 if(forced.has(i))source.waits=false;\
 else if(!source.waits&&row?.enabled&&!row.pending){{\
-if(source.fenced&&{failed}){{row.value=first[i];{forget}}}\
+if(source.fenced&&row.failed{own}){{row.value=({{{first}}})[i];{forget}}}\
 source.fenced=false;{hand_on}return true;}}\
 return routeSettled.has(i);}}));routeAsk=null;"
         ))
@@ -923,7 +930,7 @@ pub(super) fn guarded_turn(
     // The server can answer before it hears of a sign-out that is still on its way.
     forget.push_if(
         !plan.mutations.is_empty(),
-        "if(mutations.some(m=>m.active.length))for(const row of resources)keptAsked.delete(row.active?.request);",
+        "if(mutations.some(m=>m.active.length||m.waiting?.length))for(const row of resources)keptAsked.delete(row.active?.request);",
     );
     forget.push('}');
     let code = |codes: [(bool, &str); 5]| codes.map(|(on, code)| pick(on, code)).concat();
