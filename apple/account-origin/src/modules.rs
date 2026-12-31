@@ -34,7 +34,9 @@ impl Providers {
                 return false;
             }
             if !door.module_admitted(&request.cap) {
-                self.ready.push(*id);
+                if !self.ready.contains(id) {
+                    self.ready.push(*id);
+                }
                 return false;
             }
             true
@@ -109,12 +111,12 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Modules
         self.providers
             .ready
             .drain(..)
-            .map(|id| {
+            .filter_map(|id| {
                 let Some(request) = self.providers.live.get(&id) else {
-                    return Notice::Cancel(id);
+                    return Some(Notice::Cancel(id));
                 };
-                let (target, args) = request.start.as_ref().expect("not yet dispatched");
-                Notice::Start {
+                let (target, args) = request.start.as_ref()?;
+                Some(Notice::Start {
                     id,
                     stamp: AccountEngine::info(request.cap.engine()),
                     stream: request.stream,
@@ -122,7 +124,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Modules
                     origin: None,
                     target: target.clone(),
                     args: args.clone(),
-                }
+                })
             })
             .collect()
     }
@@ -150,7 +152,10 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> Modules
                     request.start = None;
                     return true;
                 }
-                if door.contended() && request.start.is_some() {
+                if door.contended()
+                    && request.start.is_some()
+                    && !self.providers.ready.contains(&id)
+                {
                     self.providers.ready.push(id);
                 }
                 self.wake();

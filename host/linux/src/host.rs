@@ -637,6 +637,20 @@ impl<
         exact_core_plan::access_actions(self.engine.plan())
     }
 
+    /// Bring an app's own spinbutton to `to`, or as near as its arrow keys do.
+    #[cfg(feature = "places")]
+    pub fn spin(&mut self, node: u32, to: f64) -> Result<(), String> {
+        let generation = self.live_generation(node);
+        exact_core_engine::spin_to(to, |key| {
+            if let Some(key) = key {
+                self.dispatch_key(Some(node), key, Held::NONE, false, 0)?;
+            }
+            // A frame can wait for the display, so `companion` may be behind.
+            let live = self.engine.node_generation(node) == generation && self.usable(node);
+            Ok(self.engine.spin_value(node).filter(|_| live))
+        })
+    }
+
     /// The node an author named with `id` or `testId`, in the applied revision.
     pub fn find(&self, name: &str) -> Option<u32> {
         self.companion.nodes.iter().find_map(|(&id, m)| {

@@ -163,15 +163,16 @@ struct CallEvent: Sendable {
       _ = try await events.next()
       fatalError("The retired reader received an answer")
     } catch is CancellationError {}
+    precondition(audio == [true, false])
     receiver.provider(kit, didDeactivate: AVAudioSession())
-    precondition(audio == [true])
+    precondition(audio == [true, false])
     first.destroy()
     let signedOut = await push("login")
     precondition(kit.ended.last == signedOut)
     let next = ExactCallsModule()
     var committed: String? = "new"
     bindCallRegistration(module, reader: next, registration: "new", current: { committed })
-    let fresh = next.receiver!.subscribe()!
+    var fresh: CallReceiver.Reader! = next.receiver!.subscribe()!
     let token = try await receiver.next(fresh)
     precondition(token?.token == "ff" && token?.registration == "new")
     await withCheckedContinuation { done in
@@ -215,6 +216,8 @@ struct CallEvent: Sendable {
     let other = await push("new")
     let event = try await receiver.next(fresh)
     precondition(event?.id == other.uuidString && event?.kind == "incoming")
+    receiver.provider(kit, perform: CXAnswerCallAction(other))
+    receiver.provider(kit, didActivate: AVAudioSession())
     let delayed = UUID()
     await withCheckedContinuation { done in
       receiver.registry.send([
@@ -229,6 +232,43 @@ struct CallEvent: Sendable {
       print("A delayed CallKit reply outlived the committed login")
       exit(1)
     }
+    precondition(audio == [true, false, true, false])
+    receiver.provider(kit, didDeactivate: AVAudioSession())
+    precondition(audio == [true, false, true, false])
+    fresh = nil
+    committed = "new"
+    let recovered = await push("new")
+    precondition(kit.updates.last?.0 == recovered)
+    var resumed = next.callEvents(context: CallContext()).makeAsyncIterator()
+    let incomingAgain = try await resumed.next()
+    precondition(incomingAgain?.id == recovered.uuidString && incomingAgain?.kind == "incoming")
+    receiver.provider(kit, perform: CXEndCallAction(recovered))
+    let decline = try await resumed.next()
+    precondition(decline?.kind == "decline", "Replayed a consumed token on push recovery")
+    committed = ""
+    let failed = await push("new")
+    precondition(kit.ended.contains(failed))
+    receiver.pushRegistry(
+      receiver.registry, didUpdate: PKPushCredentials(token: Data([0])), for: .voIP)
+    committed = "new"
+    receiver.pushRegistry(
+      receiver.registry, didUpdate: PKPushCredentials(token: Data([1])), for: .voIP)
+    let rotated = try await resumed.next()
+    precondition(rotated?.token == "01" && rotated?.registration == "new")
+    let following = await push("new")
+    let incomingAfterRotation = try await resumed.next()
+    precondition(incomingAfterRotation?.id == following.uuidString)
+    receiver.pushRegistry(
+      receiver.registry, didUpdate: PKPushCredentials(token: Data([2])), for: .voIP)
+    committed = ""
+    _ = await push("new")
+    committed = "new"
+    let retryCall = await push("new")
+    receiver.provider(kit, perform: CXEndCallAction(retryCall))
+    let incomingAfterRetry = try await resumed.next()
+    let unread = try await resumed.next()
+    precondition(incomingAfterRetry?.id == retryCall.uuidString)
+    precondition(unread?.token == "02" && unread?.registration == "new")
     bindCallRegistration(module, reader: nil, registration: nil, current: { "" })
     let cold = await push("restored")
     precondition(kit.ended.last != cold)
@@ -240,7 +280,12 @@ struct CallEvent: Sendable {
     var last = restored.callEvents(context: CallContext()).makeAsyncIterator()
     let registration = try await last.next()
     precondition(registration?.kind == "token" && registration?.registration == "restored")
+    let active = await push("restored")
+    receiver.provider(kit, perform: CXAnswerCallAction(active))
+    receiver.provider(kit, didActivate: AVAudioSession())
     module.destroy()
+    receiver.provider(kit, didDeactivate: AVAudioSession())
+    precondition(audio == [true, false, true, false, true, false], "Audio survived shutdown")
   }
 
   @MainActor static func checkDelayedRefusal() async throws {

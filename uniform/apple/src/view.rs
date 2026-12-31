@@ -2,7 +2,7 @@
 use crate::{
     courses::Courses,
     encoded::{Encoded, Raster},
-    fonts::{Drawn, Fonts, drawn},
+    fonts::{Drawn, Fonts, Lend, drawn},
     layers::{Gpu, Layers},
 };
 use exact_gpu_device::{Capabilities, Size};
@@ -10,13 +10,13 @@ use exact_gpu_metal::MetalDevice;
 use exact_motion::{Easing, TimingFunction, Transition, TransitionProperty, native};
 use exact_painted::{Part, Read};
 use exact_scene::{
-    Effect, Gesture, KeyframeAnim, Material, ParagraphLinks, PressFeedback, Revision, Site,
-    Snapshot, Transform, exgl, motion::press_flag,
+    ClipRect, Effect, Gesture, KeyframeAnim, Material, MenuCommand, ParagraphLinks, PressFeedback,
+    Revision, ScrollExtent, Site, Snapshot, Transform, exgl, flag, motion::press_flag,
 };
 use exact_uniform::{
-    Colours, Face, Letter, LetterKey, Look, Manner, Other, Page, Pictures, RasterKey, RowLine,
-    Said, Scheme, State, Texts, Tiles, Use, Vectors, Workers, hovered, in_scene, link_bytes,
-    lower_rest, outlined,
+    Colours, Face, Layer, Letter, LetterKey, Lettering, Look, Manner, Other, Page, Pictures,
+    RasterKey, RowLine, Said, Scheme, State, Texts, Tiles, Use, Vectors, Workers, hovered,
+    in_scene, link_bytes, lower_rest, outlined,
 };
 use exact_vector::shapes;
 use objc2::rc::Retained;
@@ -31,7 +31,12 @@ use std::{
     thread::JoinHandle,
 };
 
+mod ahead;
 mod still;
+#[cfg(test)]
+pub(crate) mod tests;
+
+use ahead::Asks;
 
 /// `QOS_CLASS_USER_INITIATED` of `<sys/qos.h>`, as the host's own decoder has: a person waits for
 /// the pictures of a page that opens.
@@ -96,8 +101,16 @@ struct Surface {
     apart: Vec<u32>,
     /// The pictures that it waits for.
     asked: HashSet<RasterKey>,
-    /// Whether the host has placed the layers that its own are beside or in since the last refresh.
+    /// What the last plan has it show.
+    plan: Vec<Layer>,
+    /// Whether it shows something else, or the host has placed the layers that its own are beside or in.
     placed: bool,
+    /// Whether a picture has come since it was last made.
+    came: bool,
+    /// How many plans of it another thread has made since the host last asked for it.
+    unseen: u32,
+    /// How the host last asked for it.
+    asks: Option<Asks>,
 }
 
 /// Where a scroller's content is.
@@ -116,6 +129,12 @@ impl Scroller {
     fn offset(&self, scale: f32) -> [i32; 2] {
         std::array::from_fn(|i| -((self.by[i] + self.wider[i]) * scale).round() as i32)
     }
+}
+
+/// How far, in device pixels, what a scroller holds has moved right and down.
+fn offset(scrollers: &HashMap<u32, Scroller>, node: u32, scale: f32) -> [i32; 2] {
+    let scroller = scrollers.get(&node);
+    scroller.map_or([0, 0], |scroller| scroller.offset(scale))
 }
 
 /// The host's views. `layer` gives the layer of the view that shows a node, or null.
@@ -149,6 +168,7 @@ pub struct View {
     vectors: Vectors,
     pictures: Pictures,
     texts: Texts,
+    kept: Lettering,
     fonts: Option<Fonts>,
     views: Option<Views>,
     workers: Workers<Encoded, Raster>,
@@ -157,6 +177,8 @@ pub struct View {
     far: HashSet<u32>,
     /// The nodes to be drawn in their own views, in order.
     apart: Vec<u32>,
+    /// Those that scroll.
+    scroll_nodes: Vec<u32>,
     /// What parts that ended drew with, for the next parts.
     spare: Vec<Tiles>,
     /// The same, while the GPU still draws their last frames.
@@ -169,11 +191,18 @@ pub struct View {
     /// Whether the person asks for visible borders, which the cards of grouped lists get.
     bordered: bool,
     states: Vec<(State, u32)>,
+    /// The elements that ended in a revision that the host does not have yet.
+    gone: Vec<u32>,
     courses: Courses,
     /// What the view has said that it does not draw.
     said: Said,
     /// Whether the page was refreshed or scrolled since the last [`Self::tidy`].
     moved: bool,
+    /// Whether another thread calls [`Self::plan`], and whether the last refreshes leave it something.
+    pub is_helped: bool,
+    leaves: bool,
+    /// Whether the host is to have all of the page now, and plans it itself.
+    pub hurries: bool,
 }
 
 impl Surface {
@@ -192,7 +221,11 @@ impl Surface {
             turning: None,
             apart: vec![],
             asked: HashSet::new(),
+            plan: vec![],
             placed: false,
+            came: false,
+            unseen: 0,
+            asks: None,
         }
     }
 
@@ -207,6 +240,12 @@ impl Surface {
             return [0.; 2];
         };
         [to[0] - x, to[1] - y]
+    }
+
+    /// Whether it shows all that it has to for what it was last made of, and a plan would change nothing.
+    fn rests(&self, asks: Asks, scrolled: impl Fn(u32) -> [i32; 2]) -> bool {
+        !(self.came || self.layers.is_drawing())
+            && self.tiles.rests(asks.size, asks.ground, scrolled)
     }
 }
 
@@ -236,6 +275,22 @@ impl System {
         let mut known = self.known.borrow_mut();
         let both = known.entry((role, idle));
         Some(*both.or_insert_with(|| [false, true].map(|dark| ask(role, dark, idle))))
+    }
+
+    /// Asks the host for every colour that a page can have, on its own thread.
+    fn learn(&self) {
+        if self.ask.is_some() && !self.is_known() {
+            for role in 1..=exact_schema::COLOR_ROLES.len() as u32 {
+                self.colour(role, false);
+                self.colour(role, true);
+            }
+        }
+    }
+
+    /// Whether no page can have a colour that the host is still to be asked for.
+    fn is_known(&self) -> bool {
+        let all = 2 * exact_schema::COLOR_ROLES.len();
+        self.raise.is_none() && (self.ask.is_none() || self.known.borrow().len() == all)
     }
 
     fn raised(&self, mut both: [u32; 2]) -> [u32; 2] {
@@ -296,6 +351,7 @@ fn looks(scene: &Snapshot, system: &System) -> Vec<Look> {
     let (of, all) = system.of(scene, false);
     let colours = Colours { of: &of, all };
     let ground = |node, own| colours.pair(node, Use::Ground, 0, own).unwrap_or(own);
+    let rest = |node| scene.row::<Effect>(node).map_or(1., |it| it.0.opacity);
     let mut looks = hovered(scene, colours);
     #[cfg(exact_focus_look)]
     for (row, _) in scene.rows::<exact_scene::FocusFeedback>().values() {
@@ -334,14 +390,35 @@ fn looks(scene: &Snapshot, system: &System) -> Vec<Look> {
             )));
         }
         if row.flags & press_flag::HAS_OPACITY != 0 {
-            let rest = scene.row::<Effect>(row.node);
-            let rest = rest.map_or(1., |(row, _)| row.opacity);
             let whole = row.flags & press_flag::OPACITY_ABSOLUTE != 0;
-            add(Other::Opacity(row.opacity * if whole { 1. } else { rest }));
+            let rest = if whole { 1. } else { rest(row.node) };
+            add(Other::Opacity(row.opacity * rest));
+        }
+    }
+    for (row, place) in scene.rows::<MenuCommand>().values() {
+        // A button that the app has disabled looks so already.
+        let flags = scene.item(row.node).map_or(0, |item| item.node.flags);
+        if flags & flag::DISABLED == 0 && place.starts_with("24:capture-text-from-camera") {
+            let off = Other::Opacity(0.4 * rest(row.node));
+            looks.push(Look {
+                state: State::Off,
+                ..Look::played(row.node, off)
+            });
         }
     }
     looks.sort_by_key(|look| look.node);
     looks
+}
+
+/// The nodes of a scene that clip what they hold and scroll it.
+fn scroll_nodes(scene: &Snapshot) -> Vec<u32> {
+    let scrolls = |node: &u32| {
+        let item = scene.item(*node);
+        item.is_some_and(|item| item.node.flags & flag::SCROLLS != 0)
+            || scene.row::<ScrollExtent>(*node).is_some()
+    };
+    let clippers = scene.rows::<ClipRect>().values().map(|(row, _)| row.node);
+    clippers.filter(scrolls).collect()
 }
 
 /// The nodes that [`View::apart`] gives.
@@ -436,6 +513,7 @@ impl View {
             surfaces: HashMap::from([(PAGE, Surface::open(tiles, root.clone(), root))]),
             far: HashSet::new(),
             apart: vec![],
+            scroll_nodes: vec![],
             spare: vec![],
             closing: vec![],
             scrollers: HashMap::new(),
@@ -443,9 +521,14 @@ impl View {
             lines: vec![],
             bordered: false,
             states: vec![],
+            gone: vec![],
+            kept: Lettering::default(),
             courses: Courses::default(),
             said: Said::default(),
             moved: false,
+            is_helped: false,
+            leaves: false,
+            hurries: false,
         })
     }
 
@@ -482,6 +565,11 @@ impl View {
         &self.apart
     }
 
+    /// The nodes that scroll.
+    pub fn scroll_nodes(&self) -> &[u32] {
+        &self.scroll_nodes
+    }
+
     /// Says where the corner of a part's top is in its layer, in points.
     pub fn place(&mut self, top: u32, corner: [f32; 2]) {
         let Some(surface) = self.surfaces.get_mut(&top) else {
@@ -513,10 +601,18 @@ impl View {
     /// Applies a revision of the scene. Fails when it is not based on the scene that is held, and
     /// then takes only a whole one.
     pub fn apply(&mut self, revision: &Revision) -> Result<(), String> {
+        self.letters(revision, true);
+        // The first page need not wait for this.
+        if revision.header.whole == 0 {
+            self.system.learn();
+        }
+        self.take(revision)
+    }
+
+    fn take(&mut self, revision: &Revision) -> Result<(), String> {
         for surface in self.surfaces.values_mut() {
             surface.changed = true;
         }
-        self.letters(revision);
         let elements: Vec<_> = self.states.iter().map(|it| self.element(it.1)).collect();
         let course = self.vectors.course.borrow();
         let drawn: HashMap<_, _> = course
@@ -535,6 +631,7 @@ impl View {
         self.looks = looks(&self.scene, &self.system);
         self.lines = lines(&self.scene, &self.system);
         self.apart = apart(&self.scene);
+        self.scroll_nodes = scroll_nodes(&self.scene);
         // The host says nothing more of an element that is gone, and another can get its number.
         let (mut states, mut elements) = (std::mem::take(&mut self.states), elements.into_iter());
         states.retain(|it| elements.next() == Some(self.element(it.1)));
@@ -553,6 +650,10 @@ impl View {
     /// Says whether an element is in a state, and whether what that changes may take its time. Whether
     /// that asks for a refresh.
     pub fn state(&mut self, state: State, element: u32, on: bool, moves: bool) -> bool {
+        // Another element can have its number.
+        if self.gone.contains(&element) {
+            return false;
+        }
         let known = self.states.iter().position(|it| *it == (state, element));
         match known {
             None if on => self.states.push((state, element)),
@@ -575,6 +676,10 @@ impl View {
 
     /// Has the picture of an image, which was given late, come over what stood in for it.
     pub fn arrives(&mut self, node: u32, seconds: f32) {
+        // Another element can have its number.
+        if self.gone.contains(&node) {
+            return;
+        }
         let look = Look::played(node, Other::Arrival(1.));
         let timing = TimingFunction::Easing(Easing::Linear);
         let timing = Transition::new(TransitionProperty::All, seconds.into(), timing);
@@ -582,6 +687,7 @@ impl View {
         // Another picture of the image can be on its way.
         self.courses.turn(&look, false, None, now);
         self.courses.turn(&look, true, Some(timing), now);
+        self.again();
     }
 
     /// How what a look changes comes and goes. None is at once.
@@ -609,17 +715,22 @@ impl View {
         )
     }
 
-    pub fn fonts(&mut self, fonts: Fonts) {
-        self.fonts = Some(fonts);
+    pub fn fonts(&mut self, context: *mut c_void, lend: Lend) {
+        if self.fonts.as_ref().is_none_or(|it| it.context != context) {
+            self.fonts = Some(Fonts::new(context, lend));
+        }
     }
 
     pub fn views(&mut self, views: Views) {
         self.views = Some(views);
     }
 
-    /// Takes what the revision's new lines have in the platform's fonts.
-    fn letters(&mut self, revision: &Revision) {
-        let Some(fonts) = &self.fonts else { return };
+    /// Takes what the revision's new lines have in the platform's fonts. Fails if the host has not given
+    /// one of these, unless it `can_ask`.
+    fn letters(&mut self, revision: &Revision, can_ask: bool) -> bool {
+        let Some(fonts) = &self.fonts else {
+            return can_ask;
+        };
         for row in &revision.glyph_lines {
             let start = row.wire_offset as usize;
             let wire = revision.utf8.get(start..start + row.wire_count as usize);
@@ -647,6 +758,9 @@ impl View {
                         continue;
                     }
                     if font.is_none() {
+                        if !can_ask && !fonts.has(key.face, key.size) {
+                            return false;
+                        }
                         font = fonts.font(key.face, key.size);
                     }
                     let Some(font) = &font else { break };
@@ -663,6 +777,7 @@ impl View {
                 }
             }
         }
+        true
     }
 
     /// Lowers the page again at the next refresh.
@@ -708,6 +823,7 @@ impl View {
             // A part lowers its page again for one that it lacks.
             self.again();
         }
+        self.surfaces.values_mut().for_each(|it| it.came = true);
         let number = self.pictures.insert(source, picture.size());
         self.workers.insert(number, picture);
     }
@@ -755,6 +871,7 @@ impl View {
                 self.closing.push((layers, tiles));
                 continue;
             }
+            layers.let_go(&mut self.gpu);
             self.gpu.end(&tiles.clear());
             self.gpu.submit(tiles.forget().commands);
             self.gpu.take_back(tiles.returned());
@@ -797,12 +914,18 @@ impl View {
             surface.layers.hide(&mut self.gpu, &mut surface.tiles);
         }
         self.gpu.hide();
+        self.kept = Lettering::default();
         exact_uniform::forget_letters();
     }
 
-    /// Draws what the refreshes since the last call asked for.
-    pub fn draw(&mut self) {
-        self.gpu.flush();
+    /// Draws what the refreshes since the last call asked for. Whether they leave a plan to
+    /// [`Self::plan`].
+    pub fn draw(&mut self) -> bool {
+        let leaves = std::mem::take(&mut self.leaves);
+        if !leaves {
+            self.gpu.flush();
+        }
+        leaves
     }
 
     /// Shows a part of the page as it is now, over `ground` or over what is behind its layer, in
@@ -827,11 +950,92 @@ impl View {
                 surface.layers.relabel(&self.gpu);
             }
         }
-        let now = CACurrentMediaTime();
-        self.courses.settle(now);
-        let Some(mut surface) = self.surfaces.remove(&top) else {
+        let asks = Asks {
+            size,
+            scale,
+            scheme,
+            ground,
+        };
+        // A scroll alone shows what the other thread has planned, unless that is not enough any more.
+        let goes_on = self.is_helped && !self.hurries && self.goes_on(top, asks);
+        if goes_on {
+            self.system.learn();
+        }
+        let made = match goes_on {
+            true => Some((false, self.surfaces[&top].shift(&self.scene, top))),
+            false => self.make(top, asks),
+        };
+        let Some((moves, shift)) = made else {
             return Again::No;
         };
+        let (surfaces, gpu) = (&mut self.surfaces, &mut self.gpu);
+        surfaces.get_mut(&top).expect("a part that is up").unseen = 0;
+        let (scrollers, scene) = (&self.scrollers, &self.scene);
+        let scrolled = |node: u32| offset(scrollers, node, scale);
+        let later = |gpu: &Gpu| match gpu.waits() {
+            _ if moves => Again::Moves,
+            true => Again::Later,
+            false => Again::No,
+        };
+        let surface = &surfaces[&top];
+        if !surface.placed && surface.rests(asks, scrolled) {
+            return later(gpu);
+        }
+        if goes_on && !surface.placed {
+            self.leaves = true;
+            return Again::Next;
+        }
+        let carrier = |node: u32| {
+            let [layer, whole] = scrollers.get(&node)?.layers.clone()?;
+            let (x, y, ..) = scene.window_frame(node)?;
+            Some((layer, whole, [x + shift[0], y + shift[1]].map(f64::from)))
+        };
+        let views = &self.views;
+        let whole = |node: &u32| match surfaces.get(node) {
+            Some(part) => Some(part.whole.clone()),
+            None => views.as_ref()?.layer(*node),
+        };
+        let parts: Vec<_> = surfaces[&top].apart.iter().map(whole).collect();
+        let surface = surfaces.get_mut(&top).expect("a part that is shown");
+        surface.placed = false;
+        let (layers, tiles) = (&mut surface.layers, &mut surface.tiles);
+        if goes_on {
+            layers.show(gpu, &surface.plan, ground, carrier, &parts);
+            if surface.rests(asks, scrolled) {
+                return later(gpu);
+            }
+            self.leaves = true;
+            return Again::Next;
+        }
+        layers.fit(size, scale.into());
+        let plan = layers.plan(gpu, tiles, ground, scrolled);
+        layers.show(gpu, &plan.layers, ground, carrier, &parts);
+        surface.plan = plan.layers;
+        surface.asked.extend(&plan.wanted);
+        let waits = !surface.asked.is_empty();
+        let busy = plan.busy || plan.late || waits || surface.layers.is_drawing();
+        self.workers.ask(plan.wanted);
+        match busy {
+            true => Again::Next,
+            false if !moves && !self.closing.is_empty() => Again::Later,
+            false => later(&self.gpu),
+        }
+    }
+
+    /// Makes the page of a part again if it changed. Whether something in it moves, and how far it is
+    /// from where the scene has it.
+    fn make(&mut self, top: u32, asks: Asks) -> Option<(bool, [f32; 2])> {
+        let Asks {
+            size,
+            scale,
+            scheme,
+            ..
+        } = asks;
+        let now = CACurrentMediaTime();
+        self.courses.settle(now);
+        let mut surface = self.surfaces.remove(&top)?;
+        (surface.asks, surface.came) = (Some(asks), false);
+        self.kept.swap();
         let links = !self.scene.rows::<ParagraphLinks>().is_empty();
         let turned = |(_, was): &(_, Scheme)| links && *was != scheme;
         if surface.changed || surface.read.as_ref().is_some_and(turned) {
@@ -867,10 +1071,7 @@ impl View {
             (surface.changed, surface.lowered) = (false, None);
         }
         let shift = surface.shift(&self.scene, top);
-        let scrolled = |node: u32| match self.scrollers.get(&node) {
-            Some(scroller) => scroller.offset(scale),
-            None => [0, 0],
-        };
+        let scrolled = |node: u32| offset(&self.scrollers, node, scale);
         let mut page = surface.turning.take();
         // An image whose picture has come needs the one before it no longer.
         let has_come =
@@ -907,51 +1108,11 @@ impl View {
                 self.say(why);
             }
         }
+        self.kept.swap();
         let moves = surface.moves || surface.turning.is_some();
         self.surfaces.insert(top, surface);
         self.give(GIVEN, None);
-        let (scrollers, scene, surfaces) = (&self.scrollers, &self.scene, &mut self.surfaces);
-        let scrolled = |node: u32| match scrollers.get(&node) {
-            Some(scroller) => scroller.offset(scale),
-            None => [0, 0],
-        };
-        let later = |gpu: &Gpu| match gpu.waits() {
-            _ if moves => Again::Moves,
-            true => Again::Later,
-            false => Again::No,
-        };
-        let surface = &surfaces[&top];
-        let rests = !surface.placed && !surface.layers.is_drawing();
-        if rests && surface.tiles.rests(size, ground, scrolled) {
-            return later(&self.gpu);
-        }
-        let carrier = |node: u32| {
-            let [layer, whole] = scrollers.get(&node)?.layers.clone()?;
-            let (x, y, ..) = scene.window_frame(node)?;
-            Some((layer, whole, [x + shift[0], y + shift[1]].map(f64::from)))
-        };
-        let views = &self.views;
-        let whole = |node: &u32| match surfaces.get(node) {
-            Some(part) => Some(part.whole.clone()),
-            None => views.as_ref()?.layer(*node),
-        };
-        let parts: Vec<_> = surfaces[&top].apart.iter().map(whole).collect();
-        let surface = surfaces.get_mut(&top).expect("a part that is shown");
-        surface.placed = false;
-        surface.layers.fit(size, scale.into());
-        let tiles = &mut surface.tiles;
-        let plan = surface
-            .layers
-            .refresh(&mut self.gpu, tiles, ground, scrolled, carrier, &parts);
-        surface.asked.extend(&plan.wanted);
-        let waits = !surface.asked.is_empty();
-        let busy = plan.busy || plan.late || waits || surface.layers.is_drawing();
-        self.workers.ask(plan.wanted);
-        match busy {
-            true => Again::Next,
-            false if !moves && !self.closing.is_empty() => Again::Later,
-            false => later(&self.gpu),
-        }
+        Some((moves, shift))
     }
 
     /// Gives the parts what the workers have made for them, and `still` what it asked for.
@@ -1062,388 +1223,5 @@ impl View {
         if self.said.is_new(&why) {
             eprintln!("The uniform renderer leaves this out: {why}");
         }
-    }
-}
-
-#[cfg(all(test, exact_focus_look))]
-#[test]
-fn keyboard_paint_is_separate_from_the_pointer_on_the_same_box() {
-    use exact_scene::{FocusFeedback, Item, Node, Producer, Side, Tables, motion::hover_flag};
-    let mut page = Tables::default();
-    page.roots.push(1);
-    page.items.push(Item {
-        node: Node {
-            node: 1,
-            generation: 1,
-            ..Default::default()
-        },
-        children: vec![],
-    });
-    #[cfg(exact_hover_look)]
-    {
-        use exact_scene::HoverFeedback;
-        let hover = HoverFeedback {
-            node: 1,
-            flags: hover_flag::HAS_OPACITY,
-            opacity: 0.25,
-            ..Default::default()
-        };
-        HoverFeedback::of_mut(&mut page.sides).insert(1, (hover, String::new()));
-    }
-    let focus = FocusFeedback {
-        node: 1,
-        flags: hover_flag::HAS_OPACITY | hover_flag::HAS_BG,
-        opacity: 0.75,
-        bg_light: 0xfacc15ff,
-        bg_dark: 0x854d0eff,
-        ..Default::default()
-    };
-    FocusFeedback::of_mut(&mut page.sides).insert(1, (focus, String::new()));
-    let mut scene = Snapshot::default();
-    scene
-        .apply(&Producer::new(1, 1).unwrap().next(page).unwrap().unwrap())
-        .unwrap();
-    let expected = |state, other| Look {
-        node: 1,
-        element: 1,
-        state,
-        other,
-    };
-    assert_eq!(
-        looks(&scene, &System::default()),
-        [
-            #[cfg(exact_hover_look)]
-            expected(State::Over, Other::Opacity(0.25)),
-            expected(
-                State::Keyed,
-                Other::Background([focus.bg_light, focus.bg_dark])
-            ),
-            expected(State::Keyed, Other::Opacity(0.75)),
-        ]
-    );
-}
-
-#[cfg(all(test, target_os = "macos", exact_canvas_images))]
-fn white(side: usize) -> Encoded {
-    use objc2_core_graphics::*;
-    let mut pixels = vec![255_u8; side * side * 4];
-    // SAFETY: `pixels` has the rows and outlives the context.
-    let image = unsafe {
-        let context = CGBitmapContextCreate(
-            pixels.as_mut_ptr().cast(),
-            side,
-            side,
-            8,
-            side * 4,
-            Some(&crate::display::srgb()),
-            CGImageAlphaInfo::NoneSkipLast.0,
-        );
-        CGBitmapContextCreateImage(context.as_deref()).unwrap()
-    };
-    Encoded::new(image).unwrap()
-}
-
-#[cfg(all(test, target_os = "macos", exact_canvas_images))]
-#[test]
-fn a_page_that_rests_lends_its_pictures_to_the_system() {
-    use exact_scene::{
-        ClipRect, ImageSource, Item, Kind, Node, Producer, ScrollExtent, Side, Tables,
-    };
-    const SIDE: usize = 200;
-    const VIEW: [f32; 2] = [200., 640.];
-    // A scroller with a photo that is past the tiles drawn ahead, and less than a screen away.
-    let node = |node, kind: Kind, y, height, children| Item {
-        node: Node {
-            node,
-            generation: 1,
-            kind: kind as u32,
-            y,
-            width: SIDE as f32,
-            height,
-            ..Default::default()
-        },
-        children,
-    };
-    let mut scene = Tables::default();
-    scene.roots.push(1);
-    let photo = node(2, Kind::Image, 1100., SIDE as f32, vec![]);
-    let scroller = node(1, Kind::Scroll, 0., VIEW[1], vec![2]);
-    scene.items.extend([scroller, photo]);
-    let clip = ClipRect {
-        node: 1,
-        x: 0.,
-        y: 0.,
-        width: VIEW[0],
-        height: VIEW[1],
-    };
-    ClipRect::of_mut(&mut scene.sides).insert(1, (clip, String::new()));
-    let extent = ScrollExtent::new(1, VIEW[0], 2000., 0, 0);
-    ScrollExtent::of_mut(&mut scene.sides).insert(1, (extent, String::new()));
-    let source = ImageSource {
-        node: 2,
-        ..Default::default()
-    };
-    ImageSource::of_mut(&mut scene.sides).insert(2, (source, "photo".into()));
-    let mut view = View::open(CALayer::new()).unwrap();
-    let scene = Producer::new(1, 1).unwrap().next(scene).unwrap().unwrap();
-    view.apply(&scene).unwrap();
-    view.picture("photo", white(SIDE));
-    let refresh = |view: &mut View| {
-        let [width, height] = VIEW.map(|side| side as u32);
-        let (size, space) = (Size { width, height }, crate::display::srgb());
-        let again = view.refresh(PAGE, size, 1., Scheme::Light, Some([0; 3]), &space);
-        view.draw();
-        std::thread::sleep(std::time::Duration::from_millis(1));
-        again
-    };
-    refresh(&mut view);
-    view.scroll(1, [0., 10.]);
-    while refresh(&mut view) == Again::Next {}
-    assert!(view.tidy());
-    // A step of a scroll is no rest either, though nothing is refreshed for it.
-    view.scroll(1, [0., 11.]);
-    assert!(view.tidy());
-    assert_eq!(view.gpu.lent.len(), 1, "the page moved a moment ago");
-    while view.tidy() {
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
-    assert!(view.gpu.lent.is_empty());
-}
-
-#[cfg(test)]
-#[test]
-fn a_raised_contrast_changes_colours_but_not_those_of_a_shadow() {
-    unsafe extern "C" fn raise(_: *mut c_void, both: *mut [u32; 2]) {
-        let both = unsafe { &mut *both };
-        if *both == [1, 2] {
-            *both = [3, 4];
-        }
-    }
-    let system = System {
-        raise: Some((std::ptr::null_mut(), raise)),
-        ..Default::default()
-    };
-    let scene = Snapshot::default();
-    let (of, all) = system.of(&scene, false);
-    assert!(all);
-    assert_eq!(of(1, Use::Ground, 0, [1, 2]), Some([3, 4]));
-    assert_eq!(of(1, Use::Ink, 0, [5, 6]), Some([5, 6]));
-    assert_eq!(of(1, Use::Own, 0, [1, 2]), Some([1, 2]));
-}
-
-#[cfg(all(test, exact_native, exact_tier2_text))]
-#[test]
-fn a_link_in_a_text_has_its_colour_for_the_scheme() {
-    use exact_scene::{GlyphLines, Item, Kind, Node, Producer, Side, Tables};
-    let glyph = |source_start| exgl::ExglGlyph {
-        source_start,
-        source_end: source_start + 1,
-        ..Default::default()
-    };
-    let run = exgl::ExglRun {
-        glyphs: (0..3).map(glyph).collect(),
-        ..Default::default()
-    };
-    let line = exgl::ExglLine {
-        runs: vec![run],
-        ..Default::default()
-    };
-    let text = exgl::ExglDocument {
-        version: exgl::MAX_VERSION,
-        source_text: "see".into(),
-        lines: vec![line],
-        ..Default::default()
-    };
-    let node = Node {
-        node: 1,
-        generation: 1,
-        kind: Kind::Text as u32,
-        width: 100.,
-        height: 20.,
-        ..Default::default()
-    };
-    let mut scene = Tables::default();
-    scene.roots.push(1);
-    scene.items.push(Item {
-        node,
-        children: vec![],
-    });
-    let lines = exgl::encode_base64(&exgl::encode_v3(&text));
-    let row = GlyphLines {
-        node: 1,
-        ..Default::default()
-    };
-    GlyphLines::of_mut(&mut scene.sides).insert(1, (row, lines));
-    let links = "1:2:https://example.org/\n".into();
-    ParagraphLinks::of_mut(&mut scene.sides).insert(1, (ParagraphLinks::new(1), links));
-    let mut view = View::open(CALayer::new()).unwrap();
-    let scene = Producer::new(1, 1).unwrap().next(scene).unwrap().unwrap();
-    view.apply(&scene).unwrap();
-    for (scheme, ink) in [(Scheme::Light, 0x0000_eeff), (Scheme::Dark, 0x9e9e_ffff)] {
-        let (size, space) = (
-            Size {
-                width: 100,
-                height: 20,
-            },
-            crate::display::srgb(),
-        );
-        view.refresh(PAGE, size, 1., scheme, None, &space);
-        let (read, _) = view.surfaces[&PAGE].read.as_ref().unwrap();
-        let runs = &read.display[0].glyphs.as_ref().unwrap().lines[0].runs;
-        let shown = runs.iter().map(|run| (run.glyphs.len(), run.color_rgba));
-        assert_eq!(shown.collect::<Vec<_>>(), [(1, 0), (2, ink)]);
-    }
-}
-
-#[test]
-fn a_box_that_only_curves_its_corners_is_no_part() {
-    use exact_scene::{Item, Node, Producer, Side, Tables};
-    let mut scene = Tables::default();
-    scene.roots.push(1);
-    for node in 1..=4 {
-        let children = (node < 4).then_some(node + 1).into_iter().collect();
-        let node = Node {
-            node,
-            generation: 1,
-            ..Default::default()
-        };
-        scene.items.push(Item { node, children });
-        let transitions = u32::from(node.node == 3);
-        let row = Transform {
-            node: node.node,
-            scale: 1.,
-            scale_y: 1.,
-            continuous: 1,
-            transitions,
-            ..Default::default()
-        };
-        Transform::of_mut(&mut scene.sides).insert(node.node.into(), (row, Default::default()));
-    }
-    // The handle in box 2 drags that.
-    let handle = Gesture {
-        node: 4,
-        target_depth: 2,
-        ..Default::default()
-    };
-    Gesture::of_mut(&mut scene.sides).insert(4, (handle, String::new()));
-    let mut view = View::open(CALayer::new()).unwrap();
-    let scene = Producer::new(1, 1).unwrap().next(scene).unwrap().unwrap();
-    view.apply(&scene).unwrap();
-    assert_eq!(view.apart(), [2, 3]);
-}
-
-#[test]
-fn what_a_state_sets_takes_its_time() {
-    use exact_scene::{Item, Node, Producer, Side, Tables};
-    const SIDE: u32 = 20;
-    let mut scene = Tables::default();
-    for node in [1, 2] {
-        let node = Node {
-            node,
-            generation: 1,
-            width: SIDE as f32,
-            height: SIDE as f32,
-            ..Default::default()
-        };
-        scene.roots.push(node.node);
-        scene.items.push(Item {
-            node,
-            children: vec![],
-        });
-    }
-    let press = PressFeedback {
-        node: 1,
-        flags: press_flag::HAS_BG,
-        bg_light: 0xff,
-        ..Default::default()
-    };
-    PressFeedback::of_mut(&mut scene.sides).insert(1, (press, String::new()));
-    let mut moves = Transform {
-        node: 2,
-        scale: 1.,
-        scale_y: 1.,
-        ..Default::default()
-    };
-    // `transition: background-color 0.2s linear`
-    moves.background_timing.duration = 0.2;
-    Transform::of_mut(&mut scene.sides).insert(2, (moves, String::new()));
-    let mut view = View::open(CALayer::new()).unwrap();
-    let scene = Producer::new(1, 1).unwrap().next(scene).unwrap().unwrap();
-    view.apply(&scene).unwrap();
-    let time = |state, other| {
-        let look = Look {
-            node: 2,
-            element: 2,
-            state,
-            other,
-        };
-        let timing = view.timing(&look).filter(Transition::starts);
-        timing.map_or(0., |timing| timing.duration as f32)
-    };
-    let ground = Other::Background([0xff; 2]);
-    assert_eq!(time(State::Over, ground), 0.2);
-    assert_eq!(time(State::Over, Other::Opacity(0.5)), 0.);
-    assert_eq!(time(State::Held, Other::Opacity(0.5)), PRESS as f32);
-    // The view asks for the next frame until the colour is there.
-    let refresh = |view: &mut View| {
-        let (size, space) = (
-            Size {
-                width: SIDE,
-                height: SIDE,
-            },
-            crate::display::srgb(),
-        );
-        let again = view.refresh(PAGE, size, 1., Scheme::Light, None, &space);
-        view.draw();
-        (again, view.surfaces[&PAGE].turning.is_some())
-    };
-    assert!(view.state(State::Held, 1, true, true));
-    let start = CACurrentMediaTime();
-    while let (again, true) = refresh(&mut view) {
-        assert!(matches!(again, Again::Next | Again::Moves));
-    }
-    let took = CACurrentMediaTime() - start;
-    assert!((PRESS - 0.01..PRESS + 1.).contains(&took), "{took} s");
-    assert!(view.state(State::Held, 1, false, false));
-    assert!(!refresh(&mut view).1, "a still press moves");
-}
-
-#[test]
-fn a_box_that_a_finger_moves_is_a_part() {
-    use exact_scene::{Item, Node, Producer, Side, Tables};
-    let mut scene = Tables::default();
-    scene.roots.push(1);
-    for node in 1..=4 {
-        let children = (node < 4).then_some(node + 1).into_iter().collect();
-        let node = Node {
-            node,
-            generation: 1,
-            ..Default::default()
-        };
-        scene.items.push(Item { node, children });
-    }
-    let mut add = |node: u32, target_depth: u32, clauses: &str| {
-        let row = Gesture {
-            node,
-            target_depth,
-            ..Default::default()
-        };
-        Gesture::of_mut(&mut scene.sides).insert(node.into(), (row, clauses.into()));
-    };
-    add(1, 0, "tap(taps=2)");
-    add(2, 0, "swipe(both, knee=64)");
-    add(4, 1, "");
-    let mut view = View::open(CALayer::new()).unwrap();
-    let scene = Producer::new(1, 1).unwrap().next(scene).unwrap().unwrap();
-    view.apply(&scene).unwrap();
-    assert_eq!(view.apart(), [2, 3]);
-}
-
-#[test]
-fn a_view_opens_after_the_gpu_was_readied_and_without_that() {
-    View::prepare();
-    for _ in 0..2 {
-        View::open(CALayer::new()).unwrap();
-        assert!(PREPARES.lock().unwrap().is_none());
     }
 }

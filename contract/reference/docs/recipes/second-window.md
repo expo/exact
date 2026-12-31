@@ -86,9 +86,9 @@ What to know:
   `link "New" href="/" target="_blank"`. Select A and collapse the sidebar in
   one window, then select B in the other. When AppKit returns both saved
   records, only the window showing A has its sidebar collapsed.
-  A launch link takes precedence in its window. Mac windows share the rows
-  of a local collection. Each can restore its own selected key. On iOS and
-  iPadOS a local collection has one window. With Exact's sign-in, the
+  A launch link takes precedence in its window. Mac and iPad windows share
+  the rows of a local collection. Each can restore its own selected key.
+  On iPhone the link opens in place. With Exact's sign-in, the
   selection and sidebar return only if the same account is still signed in.
   Signing out clears both windows. On Linux the values last until the window
   closes. Windows refuses `restore`. A fresh window starts with the declared

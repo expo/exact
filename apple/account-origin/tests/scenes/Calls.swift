@@ -18,7 +18,8 @@ func accountOriginAuthorize(_: SessionView, _: String, _: String, _: (Int32, Str
   static let shared = UIApplication()
   let delegate: Any = AppDelegate()
   let launch = AppModuleHost()
-  let reader = AppModuleHost()
+  var reader = AppModuleHost()
+  weak var readerView: SessionView?
   enum State { case active, background }
   let applicationState = State.background
   static let protectedDataDidBecomeAvailableNotification = Notification.Name("unlock")
@@ -63,7 +64,15 @@ extension AccountOriginEntries {
 @MainActor final class AppModuleHost {
   let calls = ExactCallsModule()
   static func attached(to: AppDelegate) -> AppModuleHost? { UIApplication.shared.launch }
-  static func owned(by: SessionView) -> AppModuleHost { UIApplication.shared.reader }
+  static func owned(by view: SessionView) -> AppModuleHost {
+    let app = UIApplication.shared
+    if app.readerView !== view {
+      app.readerView = view
+      app.reader = AppModuleHost()
+    }
+    return app.reader
+  }
+  var audio = [Bool]()
   func module(_ type: ExactModule.Type) -> ExactModule? { calls }
 }
 func ExactCallsProvider() -> ExactModule.Type { ExactCallsModule.self }
@@ -82,7 +91,12 @@ extension SessionView {
     var audio = [Bool]()
     configureCallReceiver(
       module, open: { openCallSession(app.launch, failed: $0) },
-      audio: { _, active in audio.append(active) })
+      audio: { _, active in
+        audio.append(active)
+        if let host = accountCallHost(app.launch), app.readerView?.session != nil {
+          host.audio.append(active)
+        }
+      })
     let receiver = module.receiver!
     let kit = receiver.provider
     let scene = unsafeBitCast(NSObject(), to: UIScene.self)
@@ -240,11 +254,19 @@ extension SessionView {
     app.busy = false
     next.host!.pump()
     check(app.reader.calls.receiver === receiver, "busy retry on a replacement view")
+    guard kit.ended.last == pending && kit.updates.count == 3 else { exit(11) }
+    let outgoing = app.reader
+    let active = await push()
+    receiver.provider(kit, perform: CXAnswerCallAction(active))
+    receiver.provider(kit, didActivate: session)
+    app.mount = 4
+    next.host!.pump()
+    check(outgoing !== app.reader && outgoing.audio == [true, false], "audio before disposal")
+    check(app.reader.audio.isEmpty, "old audio reached the new transport")
     if !failures.isEmpty {
       fputs("Failed: \(failures)\n", stderr)
       exit(12)
     }
-    guard kit.ended.last == pending && kit.updates.count == 3 else { exit(11) }
     next.sceneDidDisconnect(scene)
     print("Account calls passed")
   }

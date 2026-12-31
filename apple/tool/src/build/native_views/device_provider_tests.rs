@@ -1367,10 +1367,26 @@ fn face_tracking_replays_mac_landmarks() {
     let (_dir, mut program) = build_provider(&fixture, &provider);
     let result = program.arg(&faces).output().unwrap();
     assert!(result.status.success(), "{result:?}");
-    let check = "try Task.checkCancellation()";
-    assert_eq!(provider.matches(check).count(), 2);
-    let (_dir, mut program) = build_provider(&fixture, &provider.replace(check, ""));
-    assert!(!program.arg(faces).output().unwrap().status.success());
+    let seeds = [
+        ("try Task.checkCancellation()", "", 2),
+        ("limit(down), limit(right)", "-limit(down), limit(right)", 1),
+        ("(step, channel) = (1, 0)", "return nil", 1),
+        ("peak - mean >= 12", "peak > mean", 1),
+    ];
+    std::thread::scope(|scope| {
+        for (from, to, count) in seeds {
+            assert_eq!(provider.matches(from).count(), count, "{from}");
+            let changed = provider.replace(from, to);
+            let (fixture, faces) = (&fixture, &faces);
+            scope.spawn(move || {
+                let (_dir, mut program) = build_provider(fixture, &changed);
+                assert!(
+                    !program.arg(faces).output().unwrap().status.success(),
+                    "{from}"
+                );
+            });
+        }
+    });
 }
 
 #[cfg(target_os = "macos")]

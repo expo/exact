@@ -160,6 +160,15 @@ func transferOriginDelivery(_ startup: OriginStartup, to view: SessionView) { De
 func closeOriginDelivery(_ startup: OriginStartup) { DeliveryHost.detach(from: startup) }
 ";
 
+pub(super) const SCENE_DELIVERY_HOOKS: &str = r#"
+func originDeliveryPlan(_ startup: OriginStartup) -> String? { DeliveryHost.originPlanPath(attachedTo: startup) }
+@MainActor func transferOriginDelivery(_: OriginStartup, to view: SessionView) {
+  DeliveryHost.attach(DeliveryHost.attached(to: OriginScenes.shared()), to: view)
+}
+func releaseCollectionDelivery(_ view: SessionView) { DeliveryHost.attach(nil, to: view) }
+func closeCollectionDelivery(_ scenes: OriginScenes) { DeliveryHost.detach(from: scenes) }
+"#;
+
 /// The delivery hooks of an account product's scene (`account_origin.rs`).
 pub(super) fn account_delivery_hooks() -> &'static str {
     super::account_origin::DELIVERY_HOOKS
