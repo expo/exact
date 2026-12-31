@@ -67,6 +67,7 @@ fn only_the_window_of_live_queries_names_its_requests_and_motion() {
     for (part, linked) in [
         (api::live::READS, cfg!(feature = "reads")),
         (api::live::SENDS, cfg!(feature = "sends")),
+        (api::live::TRANSFERS, cfg!(feature = "transfers")),
         (api::live::MOTION, cfg!(feature = "query-motion")),
     ] {
         let named = |provider| protocol(provider).contains(part);

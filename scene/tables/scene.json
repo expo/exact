@@ -2629,9 +2629,9 @@
           "u32",
           [
             0,
-            31
+            63
           ],
-          "LLP 1253.000 D3. Disable smart quotes (1), smart dashes (2), text replacement (4), writing suggestions (8) or the spaces of a cut and a paste (16)."
+          "LLP 1253.000 D3. Disable smart quotes (1), smart dashes (2), text replacement (4), inline predictions (8), spacing on cut and paste (16) or Writing Tools (32)."
         ],
         [
           "search",
@@ -6754,6 +6754,7 @@
     "textReplacement",
     "smartInsertDelete",
     "writingSuggestions",
+    "writingTools",
     "keyboardContext",
     "keyboardAccessory",
     "enterKeyHint",

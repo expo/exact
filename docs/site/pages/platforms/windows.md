@@ -30,6 +30,10 @@ exact test --target windows --strict
 
 The first test run uses your shared files. The [Windows target](../testing.md#run-the-tests-as-another-platform) loads the Windows versions of your files and sets `exactPage().platform` to `"windows"`. Neither run opens a window.
 
+On Windows x64 or Arm, `exact test windows` runs each test without `on`, or with `windows` in its list, in a real window on a private desktop, which does not appear on your screen. It reports tests for other hosts and tests with unsupported steps as `unknown` before opening a window. See [Run the tests](../testing.md#run-the-tests) for examples of taps, typing, key presses, drags and screenshot comparisons.
+
+The command compiles a test program for every app. Install Rust and the C++ build tools, and keep the Exact clone, as [Install the tools](#install-the-tools) describes.
+
 ## Install the tools
 
 On Windows x64 or Arm, install [Git](https://git-scm.com), [rustup](https://rustup.rs/), [Bun](https://bun.com/) and the [Visual Studio C++ build tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/). On Arm, select the ARM64 build tools in the Visual Studio installer. Follow [Install Exact](../start.md#install-exact). The `exact` command looks beside itself for seven programs, one of which it copies into each app. Install them from the clone in a new PowerShell window. Set the flag below so each program includes the Visual C++ runtime. Close that window after installation to keep the setting local to these builds.
@@ -588,7 +592,7 @@ $to.Dispose(); $copy.Dispose()
 | --- | --- | --- |
 | Text | Headings, paragraphs with mixed styles, inline links, `press` and `hover`, lists, `sans-serif`, `serif` and `monospace`, [bundled fonts](../styles.md#bundled-fonts), spacing, underline, line limits, [`truncationchange`](../styles.md#offer-the-full-text-when-a-label-is-cut) and `text-transform` | A `font-family` that starts with a font the app does not bundle |
 | Layout | Columns, rows, grids, `scroll`, long lists with `reachstart` and `reachend`, sticky headers and scroll snapping | A scrolling `overflow` that changes with state, and `scroll-snap-stop` |
-| Fields | Text, search, email, telephone, URL, number and password fields and `textarea` with optional `rows`, any number of them | `markup` and `field-sizing="content"` in a `textarea`, and date and time inputs |
+| Fields | Text, search, email, telephone, URL, number and password fields and `textarea` with optional `rows`, [`markup="markdown"` and a formatting toolbar](../controls.md#show-a-long-value-on-several-lines) | `field-sizing="content"` in a `textarea`, `markup` on `text`, and date and time inputs |
 | Files | `input type="file"` with `accept`, `multiple` and `webkitdirectory`, and [`showPicker`](../controls.md#which-control-each-host-draws) with the `id` of a file input | `showPicker` with the `id` of another control |
 | Controls | Buttons, checkboxes, radio buttons, switches, sliders, `select`, `input type="color"`, progress bars, and `details` with a `summary`, `open` and `toggle` | `details` missing `open` or `toggle` |
 | Pointer | `press` (use `stopPropagation()` to keep a press or key from reaching an enclosing control), [`hover` with a boolean and an optional `PointerEvent` or `HoverEvent`](../interactions.md#place-a-card-beside-the-hovered-element), and [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](../interactions.md#track-one-hold) from the mouse | `wheel`, `pan`, `dblclick`, `longpress` and the swipes |

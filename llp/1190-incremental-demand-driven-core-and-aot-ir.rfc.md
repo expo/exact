@@ -1798,7 +1798,10 @@ Share only repeatable bodies. A call, list callback or record construction
 qualifies. A leading at-read derive load followed by another load of the
 same derive or a local binding also qualifies if the
 input walk takes at most 64 instructions. Twelve rows share one calculation
-(`rows_share_a_calculation_with_two_derived_inputs`). Leave geometry
+(`rows_share_a_calculation_with_two_derived_inputs`). A conditional that
+loads at-read derives at two or more places also qualifies. A chain of
+them then runs each body once, not once for every path through the levels
+(`conditionals_that_read_two_earlier_ones_run_once_each`). Leave geometry
 measurements and navigation refusals with each reader. Check lazy
 arguments for those calls too. Each reader subscribes to the inputs
 the body actually read and spends its execution steps. Replay local

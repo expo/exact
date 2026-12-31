@@ -484,9 +484,11 @@ def prepare(args):
     identifier, label = release.identity(app, platform)
     check(args.rehearsal or args.kind == "ios-payload" or not identifier.startswith("com.example."),
           "example IDs require --rehearsal")
+    source = release.source_files(app)
     meta = dict(id=identifier, name=label, version=args.version, build=args.build_number,
                 platform=platform, product=args.kind,
-                source=release.source_id(app), rehearsal=args.rehearsal or args.kind == "ios-payload",
+                source=release.digest(release.encode(source)),
+                rehearsal=args.rehearsal or args.kind == "ios-payload",
                 compiler=run("git", "-C", ROOT, "rev-parse", "HEAD").strip())
     with release.publish(out) as dest, tempfile.TemporaryDirectory() as tmp:
         if args.kind == "android":
@@ -506,7 +508,7 @@ def prepare(args):
             shutil.copytree(args.archive, archive)
             meta["native"], meta["plan"] = release.apple_archive(archive, meta)
             check(meta["plan"] == args.plan_sha256, "archive differs from approved plan")
-        check(release.source_id(app) == meta["source"], "app changed during build")
+        release.check_unchanged(app, source)
         approval = release.seal(dest, meta)
     print(json.dumps({"expect": approval, "input": str(out), **meta}, sort_keys=True))
 
