@@ -83,7 +83,7 @@ component Choices:
     #[cfg(exact_dynamic_colours)]
     {
         use exact_android::dynamic_colours::{
-            DYNAMIC_PALETTE_WORDS, DYNAMIC_ROLE_COUNT, MaterialRole,
+            MaterialRole, DYNAMIC_PALETTE_WORDS, DYNAMIC_ROLE_COUNT,
         };
         let mut palette = [0; DYNAMIC_PALETTE_WORDS];
         let fill = 0xff344455u32;
@@ -657,16 +657,14 @@ component App:
         );
 
         // Verify invalid navigationTabAccessory values fail closed (P13).
-        assert!(
-            contract::compile(
-                r#"component App
+        assert!(contract::compile(
+            r#"component App
   view
     row navigationTabAccessory="invalid"
       text "Bad"
 "#,
-            )
-            .is_err()
-        );
+        )
+        .is_err());
     }
 
     #[test]
