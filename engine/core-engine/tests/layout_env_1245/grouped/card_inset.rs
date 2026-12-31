@@ -178,6 +178,13 @@ component App:
                   text "Trail" testId="label"
                 footer:
                   text "End" testId="note"
+              section:
+                header margin-inline="-exact-card" padding-inline="10px 6px":
+                  text "Title" testId="title"
+                row:
+                  text "Trail"
+                footer direction="rtl" margin-inline="-exact-card" padding-inline="10px 6px":
+                  text "End" testId="rtl"
           button "Toggle" testId="toggle" press=toggle
 "#
         ));
@@ -221,6 +228,10 @@ component App:
                 [left, width - right.max(safe) - edges[1]],
                 "{width} {floor:?} {fixed} {step}"
             );
+            for (text, gaps) in [("title", [10., 6.]), ("rtl", [6., 10.])] {
+                let (tx, _, tw, _) = frame(node_id(&mut engine, text));
+                assert_eq!([tx - x, x + w - tx - tw], gaps, "{text} {width} {step}");
+            }
             for text in ["heading", "label", "note"] {
                 assert_eq!(frame(node_id(&mut engine, text)).0, left + 20., "{text}");
             }
