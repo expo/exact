@@ -92,7 +92,9 @@ column color="board.dot":
   box width=48 height=24 background-color="board.dot"
 ```
 
-The label inherits the column's colour. UIKit and AppKit draw the label and swatch in system teal for the current appearance and contrast. Other hosts use the light or dark fallback. You can also write the whole `-exact-platform-color(…)` value directly in `color` or `background-color`. On iOS, use `ios tintColor` to follow the nearest `accent-color`.
+The label inherits the column's colour. UIKit and AppKit draw the label and swatch in system teal for the current appearance and contrast. Other hosts use the light or dark fallback. You can also write the whole `-exact-platform-color(…)` value directly in a text's `color` or a box's `background-color`. On iOS, use `ios tintColor` to follow the nearest `accent-color`.
+
+Choose a fallback that also works for native button captions and backgrounds behind individual words. Those can still show the fallback on Apple devices.
 
 In an SVG, the web, iOS and macOS draw a system colour written as a literal `fill`, `stroke` or `color`, except that iOS refuses `SelectedItem` and `SelectedItemText`. Android, Linux and Windows refuse a system colour written that way, also through a token. For those hosts, write a hex colour or a pair such as `light-dark(#ffffff, #1c1c1e)`.
 

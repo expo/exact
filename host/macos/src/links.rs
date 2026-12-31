@@ -1407,10 +1407,11 @@ func matchesMacFieldView(_ view: NSView, _ node: ExactSceneNode, _ scene: Snapsh
         "isMacGlyphTextView(_ view: NSView) -> Bool" => ["{ view is MacGlyphTextView }"], "false";
         @MainActor "configureMacGlyphTextView(_ view: NSView, _ id: UInt32, _ snapshot: Snapshot, _ host: SessionView, _ testId: String?, _ pointerNone: Bool) -> Bool" => [r#"{
   guard let glyphView = view as? MacGlyphTextView else { return false }
-  let ink = snapshot.textInk(id)
+  let ink = platformPair(host, snapshot, id, true) ?? snapshot.textInk(id)
   var inks: [ExglWire.Ink] = []
   snapshot.visitGlyphTexts(id) { child, bytes in
-    if let (light, dark) = snapshot.textInk(child) { inks.add(bytes, light, dark) }
+    let pair = platformPair(host, snapshot, child, true) ?? snapshot.textInk(child)
+    if let (light, dark) = pair { inks.add(bytes, light, dark) }
   }
   glyphView.axHidden = snapshot.isAccessibilityHidden(id)
   nameMacText(glyphView, snapshot, id)
@@ -1419,7 +1420,7 @@ func matchesMacFieldView(_ view: NSView, _ node: ExactSceneNode, _ scene: Snapsh
   glyphView.apply(
     wire: snapshot.sideText(id, .glyphlines),
     lightInk: ink?.0 ?? 0, darkInk: ink?.1 ?? 0, hasInk: ink != nil, host: host,
-    paint: snapshot.row(id, .paint), inks: inks)
+    paint: platformFill(host, snapshot, id, snapshot.row(id, .paint)), inks: inks)
   let style: ExactSceneTextStyle? = snapshot.row(id, .textstyle)
   bindMacNumber(glyphView, glyphView.sourceText.isEmpty ? 0 : snapshotTextStyleExtra(style ?? .init()).numeric >> 6)
   headMacText(glyphView, snapshot, id)

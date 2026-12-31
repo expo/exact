@@ -17,6 +17,28 @@ extension ExactMacAppDelegate {
       let paint = (host.views[id(name)] as! SceneBoxView).paint!
       return (dark ? paint.background_dark : paint.background_light) >> 8
     }
+    // The backing bitmap contains the glyphs. The layer paints the background separately.
+    func glyphInks(_ view: NSView) -> Set<UInt32> {
+      view.updateLayer()
+      let image = view.layer!.contents as! CGImage
+      let (w, h) = (image.width, image.height)
+      let context = CGContext(
+        data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+      let pixels = context.data!.assumingMemoryBound(to: UInt32.self)
+      var colours = Set<UInt32>()
+      for i in 0..<(w * h) {
+        let rgba = UInt32(bigEndian: pixels[i])
+        if rgba & 255 == 255 { colours.insert(rgba >> 8) }
+      }
+      return colours
+    }
+    // Converting through the window's colour space can round a channel.
+    func near(_ a: UInt32, _ b: UInt32) -> Bool {
+      [0, 8, 16].allSatisfy { abs(Int(a >> $0 & 255) - Int(b >> $0 & 255)) <= 2 }
+    }
     var mismatches = [String]()
     for swap in [false, true] {
       if swap {
@@ -36,10 +58,26 @@ extension ExactMacAppDelegate {
           let dark = macAppearanceIsDark(appearance)
           let teal = rgb(.systemTeal)
           let orange = rgb(.systemOrange)
-          if ink("runs") != (swap ? orange : teal) { mismatches.append("inherited run") }
-          if ink("runs", at: 7) != orange { mismatches.append("explicit run") }
-          precondition(ink("direct") == teal)
-          precondition(ink("ink") == (swap ? orange : teal))
+          let direct = host.views[id("direct")]!
+          if isMacGlyphTextView(direct) {
+            let title = glyphInks(direct)
+            let runs = glyphInks(host.views[id("runs")]!)
+            let background = rgb(NSColor(cgColor: direct.layer!.backgroundColor!)!)
+            if !title.contains(where: { near($0, teal) }) || background != orange {
+              mismatches.append(
+                "shaped text \(title) on \(background), expected \(teal) on \(orange)")
+            }
+            if !runs.contains(where: { near($0, orange) })
+              || runs.contains(where: { near($0, teal) }) == swap
+            {
+              mismatches.append("shaped runs \(runs), swapped \(swap)")
+            }
+          } else {
+            if ink("runs") != (swap ? orange : teal) { mismatches.append("inherited run") }
+            if ink("runs", at: 7) != orange { mismatches.append("explicit run") }
+            precondition(ink("direct") == teal)
+            precondition(ink("ink") == (swap ? orange : teal))
+          }
           precondition(fill("fill", dark: dark) == (swap ? teal : orange))
           precondition(fill("fixed", dark: dark) == 0xff00ff)
           precondition(host.snapshot!.header.revision == revision)
