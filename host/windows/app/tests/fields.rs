@@ -675,6 +675,58 @@ mod painted {
     }
 
     #[test]
+    fn unfocused_textarea_refreshes_its_face_on_unchanged_text() {
+        let mut w = open(TOGGLE);
+        w.click("note");
+        w.click("toggle");
+        let styled = pixels(&w);
+        w.click("toggle");
+        assert!(pixels(&w) != styled);
+        w.click("toggle");
+        assert!(pixels(&w) == styled);
+    }
+
+    #[test]
+    fn decoration_background_is_independent_of_text_alpha() {
+        for ink in ["#00000000", "#00000080"] {
+            let source = SOURCE
+                .replace(
+                    "color=\"#15803d\"",
+                    "color=\"#15803d\" background-color=\"#ffcc00\"",
+                )
+                .replace("textarea ", &format!("textarea color=\"{ink}\" "));
+            assert!(pixels(&open(&source)).contains(&0xffffcc00), "{ink}");
+        }
+    }
+
+    #[test]
+    fn decorations_keep_their_colour_across_focus_and_scroll() {
+        let prefix = "row\\n".repeat(40);
+        let source = SOURCE
+            .replace("let x = 1;\\n", &prefix)
+            .replace("start=11", "start=160")
+            .replace("start=13, end=15", "start=162, end=164")
+            .replace(
+                "color=\"#15803d\"",
+                "color=\"#15803d\" background-color=\"#ffcc00\"",
+            )
+            .replace(
+                "    textarea",
+                "    column:\n      input id=\"other\" aria-label=\"Other\"\n      textarea",
+            );
+        let mut window = open(&source);
+        let yellow = |w: &Window| pixels(w).into_iter().filter(|&p| p == 0xffffcc00).count();
+        assert_eq!(yellow(&window), 0);
+        window.click("note");
+        let serial = window.active().published.serial;
+        report(&mut window, serial, 160, 0.);
+        let focused = yellow(&window);
+        assert!(focused > 10);
+        window.click("other");
+        assert_eq!(yellow(&window), focused);
+    }
+
+    #[test]
     fn seeded_a_textarea_is_painted_where_its_editor_was_scrolled_to() {
         let at = lines(0..30).len() + 1;
         let mut long = note(&lines(0..90));
@@ -981,4 +1033,97 @@ fn a_modal_field_opens_over_inert_content_without_a_page_change() {
     window.click("done");
     assert_eq!(window.display.host.snapshot().header.revision, before);
     assert!(window.shown().active.is_none());
+}
+
+const SOURCE: &str = r##"decoration comment color="#15803d" font-style="italic"
+decoration error color="#dc2626" text-decoration-line="underline"
+component Example:
+  state draft = "let x = 1;\n// note"
+  derive marks = TextDecorations(value=draft, spans=[TextDecorationSpan(name="comment", start=11, end=999), TextDecorationSpan(name="error", start=13, end=15), TextDecorationSpan(name="missing", start=0, end=18), TextDecorationSpan(name="error", start=16, end=16)])
+  action edit(value: string)
+    draft = value
+  view:
+    textarea id="note" width=250 height=60 value=draft input=edit decorations=marks font-family="monospace" aria-label="Source"
+"##;
+
+#[test]
+fn decorations_follow_the_published_text() {
+    let mut w = Window::open(SOURCE);
+    w.click("note");
+    let current = w.active();
+    assert_eq!(current.published.text, "let x = 1;\n// note");
+    let runs = current.decorations.as_deref().unwrap();
+    assert_eq!(runs.len(), 3);
+    assert_eq!(runs[0].range, 11..13);
+    assert_eq!(runs[1].range, 13..15);
+    assert_eq!(runs[2].range, 15..18);
+    assert!(runs.iter().all(|r| r.italic));
+    assert_eq!(runs[0].rgba, 0x15803dff);
+    assert_eq!(runs[1].rgba, 0xdc2626ff);
+    assert!(runs[1].source.as_ref().unwrap().underline);
+    let edit = w.append("!");
+    w.give(edit);
+    assert_eq!(w.active().decorations.unwrap()[2].range, 15..19);
+}
+
+#[test]
+fn decoration_offsets_follow_normalized_line_endings() {
+    for (kind, start) in [("textarea", 5), ("input", 3)] {
+        let source = SOURCE
+            .replace("textarea", kind)
+            .replace(r#" font-style="italic""#, "")
+            .replace(r"let x = 1;\n", r"a\u000d\nb\u000dc")
+            .replace("start=11", "start=6");
+        let mut w = Window::open(&source);
+        w.click("note");
+        let runs = w.active().decorations.unwrap();
+        assert_eq!(runs[0].range, start..start + 7);
+    }
+}
+
+#[test]
+fn decoration_offsets_follow_an_unacknowledged_draft() {
+    let source = SOURCE
+        .replace("draft = value", "other = value")
+        .replace("  derive marks", "  state other = \"\"\n  derive marks");
+    let mut w = Window::open(&source);
+    w.click("note");
+    let sent = w.draft().edit(0..0, "😀");
+    w.give(sent);
+    let current = w.active();
+    assert!(current.published.text.starts_with('😀'));
+    assert_eq!(current.decorations.unwrap()[0].range, 13..15);
+}
+
+const TOGGLE: &str = r#"decoration regular font-style="normal"
+decoration emphasis font-style="italic" font-weight=700
+component App:
+  state heavy = false
+  state draft = "Sample"
+  derive marks = TextDecorations(value=draft, spans=heavy ? [TextDecorationSpan(name="emphasis", start=0, end=6)] : [TextDecorationSpan(name="regular", start=0, end=6)])
+  action toggle:
+    heavy = !heavy
+  action edit(value: string)
+    draft = value
+  view:
+    column:
+      textarea id="note" value=draft input=edit decorations=marks aria-label="Source" width=250 height=40
+      button "Toggle" press=toggle testId="toggle"
+"#;
+
+#[test]
+fn a_textarea_changes_its_face_without_an_edit() {
+    let mut w = Window::open(TOGGLE);
+    for heavy in [false, true, false] {
+        w.click("note");
+        let current = w.active();
+        assert_eq!(current.published.text, "Sample");
+        let runs = current.decorations.unwrap();
+        assert_eq!(runs[0].italic, heavy);
+        assert_eq!(
+            runs[0].source.as_ref().unwrap().weight,
+            heavy.then_some(700)
+        );
+        w.click("toggle");
+    }
 }

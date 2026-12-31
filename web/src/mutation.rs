@@ -858,8 +858,7 @@ pub(crate) fn script(
             ),
         )?;
     }
-    let has_derives = !plan.facts.derive_functions.borrow().is_empty()
-        || (plan.facts.tx_split && !plan.derives.is_empty());
+    let has_derives = crate::derive::needed(plan);
     // A derive can run before the transaction body. Define its helpers beside it.
     // The first values and guards run before that body, so they need it with the first definitions.
     let equality = pick(
@@ -1108,13 +1107,7 @@ pub(crate) fn script(
     }
     let mut edit_tables = None;
     if development {
-        edit_tables = stages::host_session(
-            plan,
-            census,
-            &mut js,
-            &reached,
-            (routed, root_only, reply_cause),
-        )?;
+        edit_tables = stages::host_session(plan, census, &mut js, &reached, (routed, reply_cause))?;
     }
     crate::routes::covered::wire(plan, &mut js)?;
     crate::routes::split::watch_asks(plan, &mut js);

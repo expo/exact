@@ -222,7 +222,7 @@ component Status(broken: bool):
         let js = prelude(&plan);
         for id in 0..5 {
             assert_eq!(
-                js.contains(&format!("derived({id},")),
+                js.contains(&format!("derived('d|{id}|'")),
                 development || hooks || matches!(id, 2 | 3),
                 "{js}"
             );

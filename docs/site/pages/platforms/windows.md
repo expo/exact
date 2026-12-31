@@ -305,30 +305,41 @@ before moving the executable. Windows can also block a registered app in
 ```
 
 ```contract
-use scheduleLocal, cancelLocal from "@exact/notifications"
+use scheduleLocal, cancelLocal, ReminderAction, notificationclick, NotificationEvent from "@exact/notifications"
 routes nav:
   home "/":
     note "/notes/:id"
 component App:
+  state latest = ""
+  action receive(e: NotificationEvent):
+    latest = `${e.id} ${e.action} ${e.reply}`
+  action ask:
+    scheduleLocal(id="note-42", title="Any edits?", actions=[ReminderAction(action="edit", title="Edit", placeholder=some("Your note"), textInputButtonTitle=some("Send"))])
   action remind:
     scheduleLocal(id="note-42", title="Review the draft", body="It is due today", tapUrl="/notes/42")
   action clear:
     cancelLocal(id="note-42")
   view:
-    column gap=8:
+    column gap=8 notificationclick=receive:
+      text latest
       if top(nav).name == "note":
         text `Note ${top(nav).params.id}`
       button "Remind me" press=remind
+      button "Ask for edits" press=ask
       button "Clear" press=clear
 ```
 
-The toast appears when the call runs. A second call with the same `id` replaces it, and `cancelLocal` removes it. A click opens `tapUrl` in the running app and brings its window forward, also when [the window is hidden](#keep-running-without-a-window). Without `tapUrl`, a click only brings the window forward. If the app no longer has the page, the start page opens.
+The toast appears when the call runs. A second call with the same `id` replaces it, and `cancelLocal` removes it. A click brings the running app forward, even when [the window is hidden](#keep-running-without-a-window). The app listens for clicks on its last 128 toasts.
+
+**Remind me** posts a toast that opens `/notes/42`. If the app no longer has that page, the start page opens. A reminder with `tapUrl` skips `notificationclick`.
+
+**Ask for edits** posts a toast with a text field. Type `Shorten the title` and press **Send** to see `note-42 edit Shorten the title` in the app. Clicking the toast body leaves `e.action` and `e.reply` empty. For a button without a field, set both `placeholder` and `textInputButtonTitle` to `none`. Write up to four buttons in Contract and omit `tapUrl` when using them.
 
 Windows keeps a toast in the notification center after the app ends. A click on it does nothing then. The next run can still remove it with `cancelLocal`. The check refuses `at` and `daily`, so choose the moment with a timer while the app runs.
 
 The app needs no installer for this. Its first reminder writes `app.name` and the largest square PNG in `icons` under `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\<app.id>`, where Windows looks up the sender of a toast. `exact dev windows` uses `<app.id>-dev`. Deleting the app's folder leaves the key, so an uninstaller should delete it.
 
-Windows asks for no permission. If the person turns the app's notifications off in **Settings → System → Notifications**, no toast appears and the app is not told. Call both functions from Contract, since the check refuses them in `app.ts`. `exact test --target windows` shows no toast.
+Windows asks for no permission. If the person turns the app's notifications off in **Settings → System → Notifications**, no toast appears and the app is not told. You can also call `scheduleLocal` with `id`, `title` and optional `body`, and `cancelLocal` with `id`, from `app.ts`. `exact test --target windows` shows no toast.
 
 The build compiles the program on your computer, so it needs the tools that [an app's own module](#call-win32) needs.
 
