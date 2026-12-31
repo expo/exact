@@ -468,6 +468,7 @@ private func macVerticalToolbar(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     let list_keys = selected.list_keys();
     swift_sources!(swift; list_keys => [include_str!("../swift/ListKeys.swift")]
         else r#"@inline(__always) func focusMacList(_ row: SceneControlView) {}
+@inline(__always) func macSelectionRow(_ scene: Snapshot, _ id: UInt32) -> Bool { false }
 @inline(__always) func macListKeyView(_ view: NSView) -> NSView? { nil }
 @inline(__always) func macListTabOrigin(_ view: NSView) -> UInt32? { nil }
 @inline(__always) func macListKeyNode(_ focused: NSResponder?) -> UInt32? { nil }

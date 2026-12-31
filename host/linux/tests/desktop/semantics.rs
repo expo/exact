@@ -272,6 +272,7 @@ fn seeded_scroll_content_follows_the_document_allocation() {
             quiet: None,
             rows: None,
             program: None,
+            end: Default::default(),
             snap: Default::default(),
         });
         document.allocate(width, height, -1, None);
@@ -304,6 +305,7 @@ fn seeded_keyboard_focus_clears_pinned_controls_without_pulling_pointer_focus() 
         quiet: None,
         program: None,
         rows: None,
+        end: Default::default(),
         snap: Default::default(),
     });
     let reserve = Button::with_label("Reserve");

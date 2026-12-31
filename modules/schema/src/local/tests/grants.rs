@@ -963,6 +963,15 @@ fn remote_notification_is_fixed_in_the_signed_app() {
     assert!(sync.check(&wake).unwrap_err().contains(PUSH_MESSAGE));
     assert_ne!(sync.delivery_capabilities(), wake.delivery_capabilities());
     wake.check(&sync).unwrap();
+
+    // The original delegate sent only data. A plan requiring action cannot run there.
+    let mut old = serde_json::to_value(&sync).unwrap();
+    old["push_wakes"] = serde_json::json!(true);
+    let old: Release = serde_json::from_value(old).unwrap();
+    assert!(!wake
+        .delivery_capabilities()
+        .is_subset(&old.delivery_capabilities()));
+    assert!(old.check(&wake).unwrap_err().contains(PUSH_MESSAGE));
 }
 
 #[test]

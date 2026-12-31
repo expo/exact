@@ -26,6 +26,9 @@ pub struct Release {
     pub remote_notification: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub push_wakes: bool,
+    /// Older delegates encode only the data field of PushMessage.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub push_action: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub info_keys: BTreeMap<String, Value>,
 }
@@ -69,7 +72,9 @@ impl Release {
         if self.remote_notification {
             add("UIBackgroundModes", serde_json::json!(REMOTE_NOTIFICATION));
         }
-        if self.push_wakes {
+        if self.push_action {
+            add("event", serde_json::json!([PUSH_MESSAGE, "data", "action"]));
+        } else if self.push_wakes {
             add("event", serde_json::json!(PUSH_MESSAGE));
         }
         for item in &self.info_keys {
@@ -114,6 +119,11 @@ impl Release {
         }
         if candidate.push_wakes && !self.push_wakes {
             return Err(format!("{id}: adding pushmessage requires a new binary"));
+        }
+        if candidate.push_wakes && candidate.push_action != self.push_action {
+            return Err(format!(
+                "{id}: changing the pushmessage action field requires a new binary"
+            ));
         }
         if candidate.background_audio && !self.background_audio {
             return Err(format!(
@@ -650,6 +660,7 @@ fn selected_release(
         background_audio,
         remote_notification,
         push_wakes,
+        push_action: push_wakes,
         info_keys: info_keys(&manifest, target)?,
     })
 }
