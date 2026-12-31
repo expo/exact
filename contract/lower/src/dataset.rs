@@ -703,18 +703,19 @@ impl Lowerer<'_> {
     }
 
     pub(crate) fn check_hint_size(&mut self, attr: &Attr, from_class: bool) -> Option<Attr> {
-        let android = self.cx.android_target;
-        let (id, message) = if !(android || self.cx.web_target)
+        let apple = matches!(self.cx.named_host, Some("ios" | "macos"));
+        let native = self.cx.android_target || apple;
+        let (id, message) = if !(native || self.cx.web_target)
             || self.profile == crate::Profile::Terminal
         {
-            ("lower-attr-tag", "`::placeholder font-size` requires the web or Android. Remove it to use the field's font size.")
+            ("lower-attr-tag", "`::placeholder font-size` requires the web, iOS, macOS or Android. Remove it to use the field's font size.")
         } else {
             let mut resolved = attr.clone();
             if self
                 .resolve_hint_size(&mut resolved.value, from_class)
                 .is_some()
             {
-                if !android {
+                if !native {
                     return Some(resolved);
                 }
                 let pixels = match &resolved.value {
@@ -728,8 +729,8 @@ impl Lowerer<'_> {
                     return Some(resolved);
                 }
             }
-            let remedy = if android {
-                "On Android, set `::placeholder font-size` to a fixed whole number from 1 to 127, such as 16."
+            let remedy = if native {
+                "On iOS, macOS and Android, set `::placeholder font-size` to a fixed whole number from 1 to 127, such as 16."
             } else {
                 r#"Set `::placeholder font-size` to a size such as 16 or "0.9rem", a length token with one value across modes and platforms, or a choice such as (compact ? 14 : 16)."#
             };
@@ -1002,6 +1003,32 @@ impl Lowerer<'_> {
                 continue;
             }
             if a.name == HINT_SIZE {
+                let apple = matches!(self.cx.named_host, Some("ios" | "macos"));
+                if apple
+                    && (self.in_header || self.bottom_toolbar_parent)
+                    && crate::search::is_search(tag, attrs)
+                {
+                    self.errors.push(LowerError {
+                        id: "lower-attr-tag",
+                        message: "A system search bar sets its own hint size. Remove `::placeholder font-size` or put the search field in the page.".into(),
+                        span: a.span,
+                    });
+                    continue;
+                }
+                if apple
+                    && attrs.iter().any(|a| {
+                        a.name == "-exact-text-axis"
+                            || a.name == "field-sizing"
+                                && !matches!(&a.value, Expr::Str(v, _) if v == "fixed")
+                    })
+                {
+                    self.errors.push(LowerError {
+                        id: "lower-attr-tag",
+                        message: "On iOS and macOS, a field sized from its content measures the hint in the editor’s font. Remove `::placeholder font-size` or use a fixed field.".into(),
+                        span: a.span,
+                    });
+                    continue;
+                }
                 if self.cx.android_target
                     && (tag == "textarea" || attrs.iter().any(|a| a.name == "-exact-text-axis"))
                 {

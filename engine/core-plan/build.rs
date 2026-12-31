@@ -524,6 +524,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_no_section_rows)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_length)");
     println!("cargo:rustc-check-cfg=cfg(exact_editor_find)");
+    println!("cargo:rustc-check-cfg=cfg(exact_apple_hint_size)");
     println!("cargo:rustc-check-cfg=cfg(exact_field_graphemes)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_table)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_paragraph_menus)");

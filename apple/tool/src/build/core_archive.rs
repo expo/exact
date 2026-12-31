@@ -334,6 +334,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
             (plan.field_length, "exact_field_length"),
             (plan.field_graphemes, "exact_field_graphemes"),
             (plan.editor_find, "exact_editor_find"),
+            (plan.hint_size, "exact_apple_hint_size"),
             (
                 product && (plan.visibility || plan.mac_dynamic(linked)),
                 "exact_canvas_visibility",
@@ -425,6 +426,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_field_length"),
         (true, "exact_field_graphemes"),
         (true, "exact_editor_find"),
+        (true, "exact_apple_hint_size"),
         (true, "exact_apple_backdrop"),
         (true, "exact_backdrop_colour"),
         (true, "exact_resource_usage"),
@@ -751,6 +753,7 @@ pub struct CoreArchivePlan {
     pub field_length: bool,
     pub field_graphemes: bool,
     pub editor_find: bool,
+    pub hint_size: bool,
     pub apple_backdrop: bool,
     pub backdrop_colour: bool,
     pub popover_side: bool,

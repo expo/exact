@@ -62,6 +62,10 @@ component App:
   view:
     button "Deutsch" press=choose
 "#;
+    check_standalone_modes(source, "setLocale needs a live standalone document");
+}
+
+fn check_standalone_modes(source: &str, refusal: &str) {
     let (_temp, mut request) = crate::regressions_tests::fixture(source);
     request.development = false;
     install_tables(&request.app);
@@ -78,9 +82,7 @@ component App:
     .unwrap();
     for result in [embedded, fragment, crate::build(&request)] {
         assert!(
-            result.findings.iter().any(|f| f
-                .message
-                .contains("setLocale needs a live standalone document")),
+            result.findings.iter().any(|f| f.message.contains(refusal)),
             "{:?}",
             result.findings
         );
@@ -340,4 +342,318 @@ component App:
             "{few} bytes with 2 languages, {many} with 5"
         );
     }
+}
+
+const LEGAL: &str = r#"routes nav:
+  home "/" render=build HomePage
+  legal "/:tag/terms" render=build lang=tag pages=["en", "de", "ar", "de-AT", "zz"] LegalPage
+  notfound render=build
+
+component App:
+  view:
+    column:
+      outlet
+
+component HomePage:
+  view:
+    text "Home"
+
+component LegalPage(tag: string):
+  view:
+    column:
+      h1 t("title")
+      text formatDate("2026-12-24", 0, "month")
+      link "Deutsch" href=path("legal", "de")
+"#;
+#[test]
+fn built_pages_read_the_language_in_the_path() {
+    let source = LEGAL.replace(
+        "      text formatDate",
+        "      text formatNumber(1234.5, \"decimal\")\n      text formatDate",
+    );
+    let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+    request.development = false;
+    let strings = request.app.join("strings");
+    fs::create_dir(&strings).unwrap();
+    for (tag, title) in [("en", "Terms"), ("de", "Bedingungen"), ("ar", "الشروط")] {
+        fs::write(
+            strings.join(format!("{tag}.json")),
+            format!(r#"{{"title":"{title}"}}"#),
+        )
+        .unwrap();
+    }
+    publish(&request);
+    assert!(!request.out.join("exact-texts").exists());
+    for (path, lang, title, month) in [
+        ("de", "de", "Bedingungen", "Dezember"),
+        ("de-AT", "de", "Bedingungen", "Dezember"),
+        ("ar", "ar", "الشروط", "ديسمبر"),
+        ("en", "en", "Terms", "December"),
+        ("zz", "en", "Terms", "December"),
+    ] {
+        let html =
+            fs::read_to_string(request.out.join(format!("{path}/terms/index.html"))).unwrap();
+        assert!(
+            html.contains(title) && html.contains(month),
+            "{path}: {html}"
+        );
+        let number = if lang == "de" { "1.234,5" } else { "1,234.5" };
+        assert!(html.contains(number), "{path}: {html}");
+        assert_eq!(html.contains("Terms"), lang == "en");
+        assert!(!html.contains("<script"), "{path}: {html}");
+        assert!(html.contains(&format!("lang=\"{lang}\"")));
+        assert_eq!(html.contains("dir=\"rtl\""), lang == "ar");
+    }
+    request.development = true;
+    request.out = request.out.with_file_name("development");
+    publish(&request);
+    let german = fs::read_to_string(request.out.join("de/terms/index.html")).unwrap();
+    assert!(german.contains("Bedingungen") && !german.contains("December"));
+
+    let path = request.app.join("app.contract");
+    for target in ["ios", "android", "macos", "linux", "windows", "tvos"] {
+        let errors = contract::CompileSession::new()
+            .check_target(&path, Some(target), &mut Default::default())
+            .err()
+            .expect("native target accepted lang=");
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.message.contains("Use `lang=` on web only")),
+            "{target}: {errors:?}"
+        );
+    }
+    for bad in [
+        source.replace("home \"/\" render=build", "home \"/\" render=request"),
+        source.replace("home \"/\" render=build", "home \"/\" render=cached"),
+        source
+            .replace(
+                "component HomePage:",
+                "component HomePage:\n  resource local = exactTime()",
+            )
+            .replace(r#"text "Home""#, "text local.timeZone"),
+        source
+            .replace(
+                "component HomePage:",
+                r#"component HomePage:
+  state n = 0
+  action tick:
+    n = n + 1
+  task beat when true:
+    every(100, tick)"#,
+            )
+            .replace(r#"text "Home""#, "text `${n}`"),
+        source.replace("lang=tag", "lang=other"),
+        source.replace("lang=tag", "lang=tag lang=tag"),
+        source
+            .replace("text \"Home\"", "button \"Home\" press=change")
+            .replace(
+                "component HomePage:",
+                "component HomePage:\n  action change:\n    setLocale(\"de\")",
+            ),
+    ] {
+        fs::write(&path, bad).unwrap();
+        let errors = contract::CompileSession::new()
+            .check_target(&path, Some("web"), &mut Default::default())
+            .err()
+            .expect("invalid lang= accepted");
+        assert!(
+            errors.iter().any(|e| e.message.contains("lang")),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn language_pages_with_one_table() {
+    let source = LEGAL.replace(r#"      text formatDate("2026-12-24", 0, "month")"#, "");
+    let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+    request.development = false;
+    fs::create_dir(request.app.join("strings")).unwrap();
+    fs::write(request.app.join("strings/en.json"), r#"{"title":"Terms"}"#).unwrap();
+    fs::write(
+        request.app.join("app.json"),
+        r#"{"name":"Test","lang":"fr","app":{"id":"dev.exact.test","name":"Test"}}"#,
+    )
+    .unwrap();
+    publish(&request);
+    let html = fs::read_to_string(request.out.join("de/terms/index.html")).unwrap();
+    assert!(
+        html.contains("Terms") && html.contains("lang=\"en\"") && !html.contains("<script"),
+        "{html}"
+    );
+}
+
+#[test]
+fn language_pages_open_as_documents_from_translated_siblings() {
+    let source = LEGAL
+        .replace(
+            "  notfound",
+            r#"  about "/:slug/about" render=build pages=["de"] AboutPage
+  notfound"#,
+        )
+        .replace(
+            r#"    text "Home""#,
+            r#"    column:
+      text t("title")
+      link "Deutsch" href=path("legal", "de")
+
+component AboutPage(slug: string):
+  view:
+    text t("title")"#,
+        );
+    let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+    request.development = false;
+    fs::create_dir(request.app.join("strings")).unwrap();
+    for (tag, title) in [("en", "Terms"), ("de", "Bedingungen")] {
+        fs::write(
+            request.app.join(format!("strings/{tag}.json")),
+            format!(r#"{{"title":"{title}"}}"#),
+        )
+        .unwrap();
+    }
+    let home = publish(&request);
+    let about = fs::read_to_string(request.out.join("de/about/index.html")).unwrap();
+    let legal = fs::read_to_string(request.out.join("de/terms/index.html")).unwrap();
+    assert!(
+        home.contains("/de/terms") && !home.contains("<script") && !legal.contains("<script"),
+        "home script {}, legal script {}",
+        home.contains("<script"),
+        legal.contains("<script")
+    );
+    assert!(about.contains("Terms") && about.contains("lang=\"en\"") && !about.contains("<script"));
+    // Enough sites for a live development build to share the inspector across pages.
+    request.development = true;
+    request.out = request.out.with_file_name("dev");
+    let labels = "      text \"Label\"\n".repeat(350);
+    fs::write(
+        request.app.join("app.contract"),
+        source.replace("      text t", &format!("{labels}      text t")),
+    )
+    .unwrap();
+    publish(&request);
+    let german = fs::read_to_string(request.out.join("de/terms/index.html")).unwrap();
+    assert!(!german.contains("<script"));
+}
+
+#[test]
+fn language_pages_require_a_static_list_and_catalog() {
+    let source = LEGAL.replace("h1 t(\"title\")", "h1 \"Title\"");
+    let no_pages = source.replace("pages=[\"en\", \"de\", \"ar\", \"de-AT\", \"zz\"] ", "");
+    assert!(contract::compile(&no_pages)
+        .err()
+        .is_some_and(|e| e.message.contains("pages=")));
+    let request_page = source.replace("render=build lang", "render=request lang");
+    let cached = source.replace("render=build lang", "render=cached lang");
+    let (_temp, request) = crate::regressions_tests::fixture(&source);
+    let path = request.app.join("app.contract");
+    for bad in [&request_page, &cached, &source] {
+        assert!(contract::compile(bad)
+            .err()
+            .is_some_and(|e| e.message.contains("lang")));
+        fs::write(&path, bad).unwrap();
+        let errors = contract::CompileSession::new()
+            .check_target(&path, None, &mut Default::default())
+            .err()
+            .unwrap();
+        assert!(
+            errors.iter().any(|e| e.message.contains("lang")),
+            "{errors:?}"
+        );
+    }
+    fs::create_dir(request.app.join("strings")).unwrap();
+    fs::write(request.app.join("strings/en.json"), r#"{"title":"Terms"}"#).unwrap();
+    fs::write(&path, LEGAL).unwrap();
+    fs::write(
+        request.app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.test","name":"Test"},"web_routes":{"client_shell":true}}"#,
+    )
+    .unwrap();
+    let errors = contract::CompileSession::new()
+        .check_target(&path, Some("web"), &mut Default::default())
+        .err()
+        .unwrap();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("client_shell") && e.message.contains("lang")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn language_pages_evaluate_assertions_and_page_lists_in_the_base_language() {
+    let source = LEGAL
+        .replace("pages=[\"en\"", "pages=[t(\"code\")")
+        + "\nassert t(\"title\") == \"Terms\"\nassert formatNumber(1234.5, \"decimal\") == \"1,234.5\"\n";
+    let (_temp, request) = crate::regressions_tests::fixture(&source);
+    let strings = request.app.join("strings");
+    fs::create_dir(&strings).unwrap();
+    fs::write(strings.join("en.json"), r#"{"code":"en","title":"Terms"}"#).unwrap();
+    fs::write(
+        strings.join("de.json"),
+        r#"{"code":"de","title":"Bedingungen"}"#,
+    )
+    .unwrap();
+    publish(&request);
+    assert!(request.out.join("en/terms/index.html").exists());
+}
+
+const STACK: &str = r#"routes nav:
+  home "/" render=build
+  legal "/:tag/terms" render=build lang=tag pages=["en", "de"]
+  notfound render=build
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          text t("add")
+"#;
+
+#[test]
+fn language_pages_need_a_built_fallback_for_a_navigation_stack() {
+    let (_temp, request) = crate::regressions_tests::fixture(STACK);
+    install_tables(&request.app);
+    publish(&request);
+    let path = request.app.join("app.contract");
+    for line in ["", "  notfound\n"] {
+        fs::write(&path, STACK.replace("  notfound render=build\n", line)).unwrap();
+        let errors = contract::CompileSession::new()
+            .check_target(&path, Some("web"), &mut Default::default())
+            .err()
+            .expect("accepted a client fallback");
+        assert!(
+            errors.iter().any(|e| e.message.contains("notfound render=build") && e.message.contains("lang=")),
+            "{errors:?}"
+        );
+    }
+}
+
+#[test]
+fn watch_entry_refuses_a_path_language() {
+    let (_temp, request) = crate::regressions_tests::fixture(STACK);
+    install_tables(&request.app);
+    let entry = contract::WatchEntry {
+        source: "watch.contract".into(),
+        component: "App".into(),
+        independent: true,
+        sync: vec![],
+        watch_state: vec![],
+    };
+    fs::write(request.app.join(&entry.source), STACK).unwrap();
+    let errors = contract::compile_watch(&request.app, &entry)
+        .err()
+        .expect("watch accepted lang=");
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.message.contains("Use `lang=` on web only")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn language_pages_need_standalone_documents() {
+    check_standalone_modes(STACK, "`lang=` needs standalone documents");
 }

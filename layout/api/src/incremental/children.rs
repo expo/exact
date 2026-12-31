@@ -3,7 +3,7 @@
 //! exact answer. Independent scroll rows can follow a change of port
 //! height or padding that preserves the width available to each row.
 use super::AsWide;
-use super::{Missed, ObservedNode};
+use super::{observe::has_no_record, Missed, ObservedNode};
 use crate::natural::keeps_content_width;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
@@ -661,8 +661,17 @@ pub(super) fn contains_positioned(
     inside: NodeKey,
     position: Position,
 ) -> bool {
-    tree.style(above).contains_positioned(position)
+    (tree.style(above).contains_positioned(position) && !is_in_lines(tree, above))
         || tree.style(inside).is_in_row_containing(position)
+}
+
+/// Whether `node` is a span, which the box around its lines lays out. Even a relative one lays out no
+/// positioned box: the next containing block does.
+pub(super) fn is_in_lines(tree: &(impl LayoutTree + ?Sized), node: NodeKey) -> bool {
+    core::iter::successors(tree.parent(node), |&at| tree.parent(at))
+        .map(|at| tree.style(at).display)
+        .find(|&around| around != Display::Contents)
+        .is_some_and(|around| has_no_record(around.child_solver(), tree.style(node)))
 }
 
 impl LayoutJob {
@@ -1213,6 +1222,20 @@ impl LayoutJob {
         Some(above)
     }
 
+    /// For `boxes` that go between lines and a flex container or grid: forgets what the inline ones
+    /// answered, as an edit in a span does not reach its answers. Looks into `display: contents`.
+    pub(super) fn forget_spans(&mut self, mut boxes: Vec<NodeKey>) {
+        while let Some(key) = boxes.pop() {
+            let display = self.tree.style(key).display;
+            if display == Display::Contents {
+                boxes.extend_from_slice(self.tree.children(key));
+            } else if display == Display::Inline {
+                self.touch_local_with_undo(key);
+                self.forget_parent_run(key);
+            }
+        }
+    }
+
     /// One level of the walk: the box above `node`, its record and whether it gave several
     /// layouts, where `node` last ran when the accepted run of that box asked it. `Err`
     /// is the walk's answer where it ends.
@@ -1320,11 +1343,9 @@ impl LayoutJob {
         }
     }
 
-    // The tree parent a box moves away from asks it no more. A containing block above
-    // that parent can: it asks a positioned descendant directly, wherever that moves inside it.
-    pub(super) fn forget_parent_run(&mut self, node: NodeKey, old_parent: Option<NodeKey>) {
-        let obs = self.state.caches.observation(&node);
-        if obs.is_some_and(|obs| obs.parent() == old_parent) {
+    /// The box that asked `node` may not ask it again.
+    pub(super) fn forget_parent_run(&mut self, node: NodeKey) {
+        if self.state.caches.observation(&node).is_some() {
             self.state.save_observed_for_txn(node);
             let obs = self.state.caches.observation_mut(&node).unwrap();
             obs.set_parent(None);

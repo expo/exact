@@ -4637,6 +4637,7 @@ dependencies = [
  "exact-grants",
  "exact-js-api",
  "exact-js-ts-build",
+ "exact-js-value",
  "exact-kernel-style",
  "exact-library-build",
  "exact-library-session",

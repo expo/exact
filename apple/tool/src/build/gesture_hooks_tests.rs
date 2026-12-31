@@ -829,6 +829,12 @@ fn only_a_start_time_links_the_clock_of_animations() {
         )
         .unwrap();
         assert!(hooks.motion);
+        assert_eq!(
+            sources
+                .iter()
+                .any(|path| path.ends_with("ExitReturn.swift")),
+            reloadable || animation == "-exact-exit-animation"
+        );
         assert_eq!(hooks.animation_start, expected);
         let linked = |path: &std::path::PathBuf| path.ends_with("AnimationStart.swift");
         assert_eq!(sources.iter().any(linked), expected);
