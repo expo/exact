@@ -232,6 +232,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {}
 
 private final class RecordingItem: UINavigationItem {
   var writes = 0
+  var centerWrites = 0
+  override var centerItemGroups: [UIBarButtonItemGroup] { didSet { centerWrites += 1 } }
   override var leftBarButtonItems: [UIBarButtonItem]? { didSet { writes += 1 } }
   override var rightBarButtonItems: [UIBarButtonItem]? { didSet { writes += 1 } }
 }
@@ -385,7 +387,9 @@ struct ChromeBarItemsMain {
     let snap = Snapshot()
     session.snapshot = snap
 
-    #if BUTTON
+    #if CUSTOMIZATION
+      checkCustomization(session, snap)
+    #elseif BUTTON
       if #available(iOS 27, *) { print("CHROME_PRIORITY") }
       checkBadgeLists()
       checkBarItems(session, snap)

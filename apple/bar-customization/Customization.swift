@@ -1,7 +1,18 @@
 import UIKit
 
+// UIKit accepts an ID when creating a group but has no getter for it.
+private var groupKey: UnsafeRawPointer {
+  unsafeBitCast(UIBarButtonItemGroup.self, to: UnsafeRawPointer.self)
+}
+
 @MainActor func centerContains(_ bar: UINavigationItem, _ item: UIBarButtonItem) -> Bool {
-  bar.centerItemGroups.contains { $0.barButtonItems.contains(item) }
+  guard let group = item.buttonGroup, !item.isHidden, !group.isHidden,
+    bar.centerItemGroups.contains(group),
+    let nav = (item as? ProjectedBarButton)?.owner?.navigationController
+  else { return false }
+  // Removing an item in the editor leaves both hidden flags clear.
+  if #available(iOS 17, *) { return item.frame(in: nav.navigationBar)?.isEmpty == false }
+  return true
 }
 
 @MainActor func installBarCustomization(
@@ -9,9 +20,14 @@ import UIKit
 ) -> UInt32 {
   guard UIDevice.current.userInterfaceIdiom == .pad else { return 0 }
   let flag: UInt32 = 1 << 29
-  let items = buttons(flag)
-  guard !items.isEmpty else {
-    if bar.centerItemGroups.contains(where: { $0.barButtonItems.first is ProjectedBarButton }) {
+  let items = buttons(flag).map { item, spec in
+    var fields = ChromeItemFields(spec)
+    _ = fields.button()
+    return (button: item, scope: fields.read(), key: fields.read())
+  }
+  let current = bar.centerItemGroups
+  guard let scope = items.first?.scope else {
+    if current.contains(where: { objc_getAssociatedObject($0, groupKey) != nil }) {
       bar.centerItemGroups = []
       bar.customizationIdentifier = nil
       bar.style = .navigator
@@ -19,24 +35,25 @@ import UIKit
     return 0
   }
 
-  // UIKit owns the order and visibility. The current projection owns the actions.
-  var groups: [UIBarButtonItemGroup] = []
-  for (item, spec) in items {
-    if let group = item.buttonGroup {
-      groups.append(group)
-      continue
+  if bar.style != .editor { bar.style = .editor }
+  var previous: [String: UIBarButtonItemGroup] = [:]
+  if bar.customizationIdentifier == scope {
+    for group in current {
+      if let key = objc_getAssociatedObject(group, groupKey) as? String { previous[key] = group }
     }
-    var fields = ChromeItemFields(spec)
-    _ = fields.button()
-    let scope = fields.read()
-    let key = fields.read()
-    if bar.customizationIdentifier != scope {
-      bar.style = .editor
-      bar.customizationIdentifier = scope
-    }
-    groups.append(
-      item.creatingOptionalGroup(customizationIdentifier: key, isInDefaultCustomization: true))
+  } else {
+    bar.customizationIdentifier = scope
   }
-  bar.centerItemGroups = groups
+  let groups = items.map { item in
+    if let group = previous[item.key] {
+      if group.barButtonItems.first !== item.button { group.barButtonItems = [item.button] }
+      return group
+    }
+    let group = item.button.creatingOptionalGroup(
+      customizationIdentifier: item.key, isInDefaultCustomization: true)
+    objc_setAssociatedObject(group, groupKey, item.key, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    return group
+  }
+  if groups != current { bar.centerItemGroups = groups }
   return flag
 }

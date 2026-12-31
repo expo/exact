@@ -187,3 +187,40 @@ fn navigation_toolbar_restores_the_arrangement_with_current_actions() -> Result<
         .any(|line| line.contains("testArrangement") && line.contains("passed")));
     Ok(())
 }
+
+#[test]
+fn customizable_navigation_items_follow_the_device_and_document() {
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (chrome, mut harness, mut files) = super::chrome_bar_sources();
+    harness.push_str(include_str!("customizable/Projection.swift"));
+    let swift = root().join("apple/swift");
+    let source = dir.path().join("Chrome.swift");
+    let scene = dir.path().join("Harness.swift");
+    fs::write(&source, chrome).unwrap();
+    fs::write(&scene, harness).unwrap();
+    files.extend([
+        source,
+        scene,
+        swift.join("ChromeBadge.swift"),
+        swift.join("../bar-customization/Customization.swift"),
+    ]);
+    let bin = dir.path().join("customization");
+    super::compile_swift(
+        &files.iter().map(PathBuf::as_path).collect::<Vec<_>>(),
+        &["TEXT_STYLES", "BUTTON", "ALERTS", "CUSTOMIZATION"],
+        &bin,
+    );
+    for (model, idiom) in [("iPad", "pad"), ("iPhone 17 Pro", "phone")] {
+        let device =
+            super::own_simulator::create(Path::new("xcrun"), model).expect("simulator runtime");
+        let output = super::run_on_sim(&device, &bin);
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains(idiom),
+            "{model}: {output:?}"
+        );
+    }
+}
