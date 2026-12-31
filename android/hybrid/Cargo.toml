@@ -29,7 +29,7 @@ back-to-first-tab = []
 material-tabs = []
 tier2-text = ["dep:exact-text-android", "dep:exact-layout"]
 # The uniform renderer draws the page, so layout measures its font (LLP 1172.023.007 D4).
-uniform = ["tier2-text", "dep:exact-uniform-text"]
+uniform = ["tier2-text", "exact-core-engine/uniform", "dep:exact-uniform-text"]
 ibex-carrier = ["exact-core-engine/ibex-carrier", "dep:exact-js-api", "dep:exact-js-ibex"]
 data-actor = ["ibex-carrier", "app-modules", "dep:sha2"]
 

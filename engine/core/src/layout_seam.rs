@@ -33,6 +33,8 @@ pub use points::{Collapsed, MeasurePoints, OwnedTextRun, PointFrame, TextRequest
 mod runs;
 #[cfg(exact_markdown_runs)]
 pub use runs::run_decorations;
+#[cfg(exact_run_room)]
+pub use runs::run_room;
 #[cfg(all(exact_markdown_runs, not(exact_inline_atoms)))]
 pub type MarkdownRuns = fn(&str, &ComputedStyle) -> Vec<OwnedTextRun>;
 /// The reader also takes the text's declared atoms and the faces its app supplies.

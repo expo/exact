@@ -164,7 +164,7 @@ test-receipts = []
 surface-snapshots = ["app-surfaces","exact-core-engine/desktop-capture"]
 # The uniform renderer draws the page (LLP 1172.023.007 D18). The build sets `--cfg exact_tier2_text` and
 # the switches of the scene that it reads.
-uniform = ["desktop", "exact-linux-api/uniform", "dep:exact-layout", "dep:exact-uniform-linux", "dep:exact-uniform-text"]
+uniform = ["desktop", "exact-core-engine/uniform", "exact-linux-api/uniform", "dep:exact-layout", "dep:exact-uniform-linux", "dep:exact-uniform-text"]
 # A window that paints its controls itself has its page's boxes, texts and pictures drawn elsewhere
 # (LLP 1172.023.007 D19).
 drawn-elsewhere = ["artwork", "drawn-tiles", "pointing", "text-links"]

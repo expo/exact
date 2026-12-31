@@ -174,11 +174,11 @@ On Android devices with certain graphics drivers, including Huawei's, Exact auto
 
 Leave the key out, or write `"platform"`, for an app that is refused because of this setting. Do the same for an app that needs something that the renderer leaves out:
 
-- **On every platform:** the background, border and corners of a `text` inside another `text`. Its words are drawn.
 - **On iOS and macOS:** a `text` with a vertical `writing-mode`. It is shown in the platform's font.
 
 The app's log names each of these after `The uniform renderer leaves this out:`. The log does not name these, which are missing too:
 
+- **On iOS, macOS and Linux:** an `image` between the words of a `text`. Its room stays empty.
 - **On iOS and macOS:** the curve of `corner-shape="squircle"` and `"-exact-continuous"`. The corners are round.
 - **On iOS:** the old picture of an `image` with a `fadeDuration` while the picture of its new `src` fades in. The new one fades in over the `placeholder` or the background.
 - **On iOS:** what scrolls, in the shadow of a `drop-shadow()` on an element around it.
