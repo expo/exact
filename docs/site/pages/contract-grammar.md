@@ -38,7 +38,7 @@ The grammar blocks use these marks:
 
 ### Host support
 
-A form can be valid Contract and still be refused by a host. A **Hosts** column in this reference says which hosts accept a form when you run `exact check <host>`, for the web, iOS, macOS, Android and Linux. "None yet" means that all five refuse it.
+A form can be valid Contract and still be refused by a host. A **Hosts** column in this reference says which hosts accept a form when you run `exact check <host>`. In these tables, "All five" is shorthand for the web, iOS, macOS, Android and Linux; rows that also list Windows name it explicitly or write "All six". See [What Windows shows](platforms/windows.md#what-windows-shows) for the Windows alpha summary. "None yet" means that every host refuses it.
 
 A host can accept an event or a control before it sends or draws it. [Interactions across hosts](interactions.md) and [Controls on each host](controls.md) list those cases.
 
@@ -935,7 +935,7 @@ tool     = "tool" NAME ( "reads" | "writes" | "destroys" )
            [ "returns" expr ] [ "fails" "when" expr ] [ "available" "when" expr ] NL ;
 ```
 
-A `sequence` describes tracks of sounds and notes on one clock. `contract build` accepts the declaration, but `exact check` refuses it on all five hosts. Its `play` takes the tracks then `bpm=` or `clock=`, and any of `from=`, `countIn=`, `clockOut=` and `ended=`.
+A `sequence` describes tracks of sounds and notes on one clock. `contract build` accepts the declaration, but `exact check` refuses it on every host. Its `play` takes the tracks then `bpm=` or `clock=`, and any of `from=`, `countIn=`, `clockOut=` and `ended=`.
 
 A `tool` offers a root action to an agent or the system. Its string describes it to the caller. Each modifier (`additive`, `idempotent`, `closed`) can appear at most once in any order, and `additive` is valid only with `writes`. The `returns`, `fails when` and `available when` clauses appear at most once each in that order, and can go on indented lines.
 
@@ -1342,7 +1342,7 @@ A program can follow the grammar and still be refused. These rules cover names, 
 | `routes`, `app`, `collection` | Once in an app (`type-collection-count` for a second collection). |
 | A child's `resource` | At a fixed use, under `if` and view `match` arms, in a route screen or in a keyed row as described below. It can also be [in a tab panel](#a-request-or-timer-in-a-tab-panel). An option `match` arm or a use with its own `key=` cannot own it (`syntax-child-request-place`). On a route screen, its arguments and `when` can read the screen’s own state, so each visit asks with its own draft. There it cannot use `pages`, `keep` or `for` (`syntax-resource-pages-for`, `type-route-resource-keep`). |
 | A child's `mutation` | At a fixed use, under `if` or any view `match` arm, in a keyed `for` row, on a component with `key=`, in a tab panel or on a route screen, drawn by `outlet` or by a `for` loop over `stack(nav)`. |
-| A child's `task` | At a fixed use or under `if` and view `match` arms. In a keyed `for` row or with `key=`, a child that keeps its own state in a component frame can own `after`, `every`, `every(frame)` or `change`, without scheduling options. A virtualized list accepts the call directly. On hosts that accept `listStyle="none"` (all except Windows), a non-virtualized list with that style can wrap the call in a `column`, `row` or `view`. A child can also own a task [in a tab panel](#a-request-or-timer-in-a-tab-panel). On iOS, macOS, Android, Linux and Windows, a screen shown by `outlet` can run the same tasks [for each visit](contract.md#pause-while-a-page-is-covered) if it declares `state` and omits scheduling options. Outside a tab panel, a child on that screen can do the same if it has local state and no mutation or data resource. On the web and tvOS, keep the task and its state in the root, and pass the state and actions with [`provide` and `inject`](contract.md#provide-and-inject). An option `match` arm outside a row or a page cannot hold a child with a task. |
+| A child's `task` | At a fixed use or under `if` and view `match` arms. In a keyed `for` row or with `key=`, a child that keeps its own state in a component frame can own `after`, `every`, `every(frame)` or `change`, without scheduling options. A virtualized list accepts the call directly. A non-virtualized list with `listStyle="none"` can wrap the call in a `column`, `row` or `view`. A child can also own a task [in a tab panel](#a-request-or-timer-in-a-tab-panel). On iOS, macOS, Android, Linux and Windows, a screen shown by `outlet` can run the same tasks [for each visit](contract.md#pause-while-a-page-is-covered) if it declares `state` and omits scheduling options. Outside a tab panel, a child on that screen can do the same if it has local state and no mutation or data resource. On the web and tvOS, keep the task and its state in the root, and pass the state and actions with [`provide` and `inject`](contract.md#provide-and-inject). An option `match` arm outside a row or a page cannot hold a child with a task. |
 | `chrome` | A component that a route draws (`lower-chrome-non-route`). |
 
 Closing an editor leaves accepted saves running, including saves waiting in a `queue`. A successful save still triggers its declared `refreshes`. Name resources declared in the same component as the mutation. The closed editor receives no answer and runs neither `then` nor `on failed(e)`. Reopening it starts with no pending save, answer or failure. To refresh a root resource, show a toast or navigate after the editor closes, declare the mutation in the root and pass the save action to the editor.
@@ -1442,27 +1442,27 @@ The compiler has 108 tags, including the headings `h1` to `h6`. Other tags with 
 
 | Tags | Meaning | Hosts |
 | --- | --- | --- |
-| `view`, `box` | A plain box. | All five |
-| `column`, `row` | A flex container that stacks its children down or across. | All five |
-| `main`, `header`, `footer`, `nav`, `section`, `article`, `aside` | A box with the meaning of the HTML element. | All five |
-| `blockquote` | A quotation. | Web, Android, Linux |
-| `hr` | A thin line between groups. | All five |
-| `scroll` | A box that scrolls. | All five |
-| `ul`, `ol`, `li` | A list and its items. | All five |
-| `list` | A list of rows. `virtualized=true` creates only rows near the visible area. Use `listStyle="inset-grouped"` for groups of sections, and add [`compact`](interactions.md#compact-sections-and-prominent-headings) for less space between them. To virtualize a grouped list, repeat a single `section` in a keyed `for`. The list builds the sections near the visible area, and in an app only the nearby rows of a long section. | All five. A browser has no list cell, so the web draws the rows as written. |
-| `table`, `caption`, `thead`, `tbody`, `tfoot`, `tr`, `th`, `td` | A table. `colspan` and `rowspan` go on a cell, and `scope` on a `th`. A `rowspan` of 0 covers the rest of the row group. | All five. Linux refuses `colspan` and `rowspan`. |
-| `dl`, `dt`, `dd` | A list of terms and descriptions. | All five. |
-| `dialog` | A modal dialog. | All five |
-| `head` | A page's `title`, `description`, `image`, `canonical`, `robots`, `status` and `edited`. | All five. The web refuses `edited`; Linux accepts only `title`, `description` and `status`. |
+| `view`, `box` | A plain box. | All six |
+| `column`, `row` | A flex container that stacks its children down or across. | All six |
+| `main`, `header`, `footer`, `nav`, `section`, `article`, `aside` | A box with the meaning of the HTML element. | All six |
+| `blockquote` | A quotation. | Web, Android, Linux, Windows |
+| `hr` | A thin line between groups. | All six |
+| `scroll` | A box that scrolls. | All six |
+| `ul`, `ol`, `li` | A list and its items. | All six |
+| `list` | A list of rows. `virtualized=true` creates only rows near the visible area. Use `listStyle="inset-grouped"` for groups of sections, and add [`compact`](interactions.md#compact-sections-and-prominent-headings) for less space between them. To virtualize a grouped list, repeat a single `section` in a keyed `for`. The list builds the sections near the visible area, and in an app only the nearby rows of a long section. | All six. A browser has no list cell, so the web draws the rows as written. |
+| `table`, `caption`, `thead`, `tbody`, `tfoot`, `tr`, `th`, `td` | A table. `colspan` and `rowspan` go on a cell, and `scope` on a `th`. A `rowspan` of 0 covers the rest of the row group. | All six. Linux refuses `colspan` and `rowspan`; Windows refuses `colspan`, `rowspan` and `scope`. |
+| `dl`, `dt`, `dd` | A list of terms and descriptions. | All six. |
+| `dialog` | A modal dialog. | All six |
+| `head` | A page's `title`, `description`, `image`, `canonical`, `robots`, `status` and `edited`. | All six. The web refuses `edited`; Linux accepts only `title`, `description` and `status`; Windows accepts only `title` on one `head` directly under the root view and outside any `if`. |
 
 ### Text
 
 | Tags | Meaning | Hosts |
 | --- | --- | --- |
-| `text` | Text. `role="heading"` with `aria-level` makes a heading. | All five |
-| `h1` to `h6` | A heading of that level. | All five |
-| `p` | A paragraph. | Web, Android, Linux |
-| `strong`, `em` | Bold and italic text, alone or inside a `text`. | All five |
+| `text` | Text. `role="heading"` with `aria-level` makes a heading. | All six |
+| `h1` to `h6` | A heading of that level. | All six |
+| `p` | A paragraph. | Web, Android, Linux, Windows |
+| `strong`, `em` | Bold and italic text, alone or inside a `text`. | All six |
 | `time` | A date or time, with `datetime` and `format`. | All five |
 
 Use `text-wrap="pretty"` or `text-wrap-style="pretty"` to let the browser improve paragraph breaks. Native hosts wrap these paragraphs as `auto`. The style is inherited. Use `text-wrap="balance"` to even out the lines of a short heading.
@@ -1515,21 +1515,21 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 
 | Tags | Meaning | Hosts |
 | --- | --- | --- |
-| `button`, `link` | A button, and a link with `href`. | All five |
-| `label` | A title and one `input`, `textarea` or `select`. Put the title in a `text` inside the label. | All five. On Android, wrap only a text field, `textarea`, checkbox, switch or slider. |
-| `fieldset`, `legend` | A group of controls and its caption. Put `legend` directly inside `fieldset`. The group’s `disabled` setting applies to every control except those inside its first legend. | All five |
-| `input`, `textarea` | A field. `type` chooses its kind. | All five. [Controls on each host](controls.md) lists the types. |
-| `select`, `option` | A choice from a list. [`select multiple`](controls.md#choose-several-values-on-the-web) takes more than one. | All five. `multiple` works on the web and in iOS and macOS search |
+| `button`, `link` | A button, and a link with `href`. | All six |
+| `label` | A title and one `input`, `textarea` or `select`. Put the title in a `text` inside the label. | All six. On Android, wrap only a text field, `textarea`, checkbox, switch or slider. |
+| `fieldset`, `legend` | A group of controls and its caption. Put `legend` directly inside `fieldset`. The group’s `disabled` setting applies to every control except those inside its first legend. | All six |
+| `input`, `textarea` | A field. `type` chooses its kind. | All six. [Controls on each host](controls.md) lists the types. |
+| `select`, `option` | A choice from a list. [`select multiple`](controls.md#choose-several-values-on-the-web) takes more than one. | All six. `multiple` works on the web and in iOS and macOS search. |
 | `optgroup` | Options of a `select` [under a heading](controls.md#group-options-under-headings), as in `optgroup label="Installed":`. It needs a `label`. | All five, Windows |
 | `datalist` | Suggestions for an `input`, which names them with `list`. Its `option`s [mark a slider](controls.md#sliders-and-progress) or are [offered by a text, date, time or colour field](controls.md#offer-suggestions-under-a-field). It needs an `id` and shows nothing itself. | Web. iOS and macOS offer text and search suggestions, except on iOS when `data/` draws a `canvas`. iOS also marks suggested days in the calendar of a date field, but `exact check ios` refuses a date field beside such a `canvas`. iOS 26 and later, macOS, Linux and Windows mark a slider |
 | `details`, `summary` | A section that opens and closes. The `summary` comes first, names the section and opens it. Keep the state with `open` and `toggle`. On the web you can omit both, and the browser keeps it. | All five, Windows |
-| `progress` | A progress bar with `value`, or a spinner without it. | All five. `start` with `end` runs on iOS, macOS and Android. |
+| `progress` | A progress bar with `value`, or a spinner without it. | All six. `start` with `end` runs on iOS, macOS and Android. |
 
 ### Media and embedded content
 
 | Tags | Meaning | Hosts |
 | --- | --- | --- |
-| `image` | A picture or a `symbol:` icon. `placeholder` and `fadeDuration` [show something while it loads](styles.md#show-something-while-a-picture-loads). | All five. Linux swaps pictures without a fade. On iOS, macOS and Android, `placeholder` and `fadeDuration` need the default renderer. On Linux, `placeholder` does. |
+| `image` | A picture or a `symbol:` icon. `placeholder` and `fadeDuration` [show something while it loads](styles.md#show-something-while-a-picture-loads). | All six. Linux swaps pictures without a fade. On iOS, macOS and Android, `placeholder` and `fadeDuration` need the default renderer. On Linux, `placeholder` does. Windows refuses both. |
 | `video` | A video. `poster` names a picture that shows until the video plays, as in `video "assets/clip.mp4" poster="assets/cover.jpg"`. | Web, iOS, macOS, Android, [Linux](platforms/linux.md#play-a-video) and [Windows](platforms/windows.md#play-part-of-a-video). On iOS and macOS, `poster` needs a standalone app. Linux and Windows refuse every `controls` value except the literal `false`. |
 | `source` | One file of a `video` or `audio` that has several, as in `source "assets/clip.webm" type="video/webm"`. The browser plays the first file that it can. [A video with a clear background](#let-the-page-show-through-a-video) needs one for each system. | Web, iOS, macOS and Android. On Linux and Windows, write one `src`. |
 | `audio` | A sound with playback events. An empty `src` is no file: nothing plays and no `error` runs until `src` names one. [Line up text with a sound](#line-up-text-with-a-sound). | Web, Android and standalone iOS and macOS apps. On native hosts, omit `controls`. They accept `preload` and do not act on it. For background audio on Android and iOS, set `audio_session` to `"playback"` and, on iOS, include `"audio"` in `host.ios.backgroundModes`. On iOS and the web `"playback-mix"` also works. |
@@ -1655,7 +1655,7 @@ An MP3 file has no edit list, so its times can also differ between players.
 
 | Tags | Hosts |
 | --- | --- |
-| `svg`, `g`, `path`, `line`, `rect`, `circle`, `ellipse`, `polyline`, `polygon` | All five |
+| `svg`, `g`, `path`, `line`, `rect`, `circle`, `ellipse`, `polyline`, `polygon` | All six |
 | `linearGradient`, `radialGradient`, `stop` | Web, iOS. On iOS, omit `fx`, `fy` and `fr`, use only `"pad"` for `spreadMethod`, and write stops as literals. |
 | `mask` | Web, iOS. On iOS, a mask takes only shapes with solid white fills and no strokes, and the masked drawing cannot have a stroke. |
 | `clipPath` | Web, iOS. The web refuses a `clip-path="url(#id)"` reference to it, and iOS refuses a `clipPath` without one. For both hosts, use a `mask` of solid white shapes. |
@@ -1889,14 +1889,14 @@ The tables give the values in order. **Hosts** lists the hosts whose `exact chec
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
 | `press` | A control or a hidden mark | | `MouseEvent` | Web, iOS, Android, macOS, Linux and Windows supply the [local point and click count](motion.md#locate-a-press). On iOS and Android, use an ordinary button. Native actions such as alert buttons have neither. |
-| `input`, `change` | A text field, `textarea` or `select` | `value: string`, or `value: Id<T>` from a [`select` with an ID as its value](controls.md#choose-one-entity-by-its-id) | `InputEvent` | All five |
+| `input`, `change` | A text field, `textarea` or `select` | `value: string`, or `value: Id<T>` from a [`select` with an ID as its value](controls.md#choose-one-entity-by-its-id) | `InputEvent` | All six |
 | `change` | A `select multiple` | `values: string[]` | `InputEvent` | Web, iOS search and macOS search |
-| `input`, `change` | A range `input` | `value: number` | `InputEvent` | All five |
+| `input`, `change` | A range `input` | `value: number` | `InputEvent` | All six |
 | `change`, `input` | A checkbox or switch | `checked: bool` | `InputEvent` | Web, iOS, macOS, Android, Linux, Windows. |
 | `input`, `change` | A radio `input` | `value: string` | `InputEvent` | Windows |
 | `change`, `input` | A file `input` | `files: Picked[]` | `InputEvent` | iOS, macOS, Android, Linux and Windows. The web needs [a module that picks files](../../@main/web/DATA.md) and refuses the `InputEvent` record. |
 | `cancel` | A file `input` | | | The same as `change` on a file `input` |
-| `submit` | A single-line `input` (not `textarea`) | | | All five |
+| `submit` | A single-line `input` (not `textarea`) | | | All six. Windows refuses it on `input type="color"`. |
 | `beforeinput` | A plain text `input` or `textarea` | | `InputEvent` | Web |
 | `compositionstart` | A plain text `input` or `textarea` | `value: string` (the whole field) | `CompositionEvent` | Web, iOS, macOS, Android, Windows |
 | `compositionend` | A plain text `input` or `textarea` | `value: string` (the whole field) | `CompositionEvent` | Web, iOS, macOS, Android |
@@ -2021,7 +2021,7 @@ Windows refuses all four focus events.
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `keydown` | A field, a `main` or a focusable element | `key: string` | `KeyboardEvent` | All five |
+| `keydown` | A field, a `main` or a focusable element | `key: string` | `KeyboardEvent` | All six |
 | `keyup` | The same | `key: string` | `KeyboardEvent` | All but Windows |
 | `keycapture` | The same | `key: string` | `KeyboardEvent` | All but Windows |
 
@@ -2163,7 +2163,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 
 | Event | On | Values | Record | Hosts |
 | --- | --- | --- | --- | --- |
-| `close`, `cancel` | `dialog` | | | All five |
+| `close`, `cancel` | `dialog` | | | All six |
 | `close` | `iframe` | | | macOS, Windows and Linux with a local document, `sandbox="allow-scripts"` and a `message` handler. Windows and Linux also with `navigate` in place of `message`. |
 | `toggle` | An element with `popover` | | `ToggleEvent` | Web, macOS |
 | `toggle` | A `details` with `open` | | `ToggleEvent` | All five, Windows |
@@ -2171,7 +2171,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | `toggle` | A row or card [with `delete`](interactions.md#know-when-a-row-shows-delete) | | `ToggleEvent` | iOS, Android, macOS |
 | `toggle` | A `scroll` with `swipeLeading` or `swipeTrailing` actions | | `ToggleEvent` | iOS, macOS, the web. The web takes only `swipeTrailing`. |
 | `cancel` | An `input type="search"` inline or in a [route's `header`](navigation.md#put-controls-beside-the-search-field) | | | Only iOS sends it. On a native inline field, `cancel=clear` shows Cancel while editing. Clear the bound query in `clear`. Cancel discards marked text and dismisses the keyboard. The × clears the query and keeps editing. Search keeps the query and dismisses the keyboard. |
-| `navigate` | The root with `navigationKey` | `location: string` (optional; no call-site arguments) | | All five |
+| `navigate` | The root with `navigationKey` | `location: string` (optional; no call-site arguments) | | All six |
 | `historyswipe` | The root with `navigationKey` | | `HistorySwipeEvent` | macOS |
 | `beforeunload` | Any element | | | Web |
 | `beforeunload` | One `column`, `row` or `box` that is [always at the root](windows.md#finish-work-before-a-window-closes) | | | Linux |
@@ -2992,7 +2992,7 @@ On Android, only a file input opens while it has `display="none"`.
 
 | Command | Does | Hosts |
 | --- | --- | --- |
-| `haptic(kind)` | Plays a haptic: `"selection"`, `"impact"`, `"impact-light"`, `"impact-medium"`, `"impact-heavy"`, `"impact-soft"`, `"impact-rigid"`, `"success"`, `"warning"` or `"error"`. | All five |
+| `haptic(kind)` | Plays a haptic: `"selection"`, `"impact"`, `"impact-light"`, `"impact-medium"`, `"impact-heavy"`, `"impact-soft"`, `"impact-rigid"`, `"success"`, `"warning"` or `"error"`. | All six |
 | `motion(transition="none")` | Shows the changes of this action [without their transitions](motion.md#skip-the-transitions-of-one-update). | Web, iOS, macOS, Android |
 | `motion(id, then=action)` | Runs `action` once the element [has finished the motion](motion.md#run-an-action-when-a-motion-ends) that this action starts. | Web, Android, Linux, and standalone iOS and macOS without a `collection` or, on iOS, a `canvas` drawer |
 | `setScheme(scheme)` | Uses `"light"`, `"dark"` or `"system"` colours. | All five, Windows |

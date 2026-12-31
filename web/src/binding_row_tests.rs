@@ -413,3 +413,72 @@ assert.deepEqual(walk(root), ['Move','Toggle','Playing C','A','B']);
 "#,
     );
 }
+
+#[test]
+fn a_local_edit_keeps_unrelated_groups_and_siblings() {
+    use crate::component_factories::component_dom;
+    let page = crate::expr_tests::build(
+        r#"component App:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Catalog" press=toggle
+      if open:
+        for section in range(48) key=section:
+          column:
+            for number in [0, 1] key=number:
+              Item(start=number)
+
+component Item(start: number):
+  state count = start
+  action add:
+    count = count + 1
+  view:
+    button press=add:
+      text `Count ${count}`
+"#,
+    )
+    .unwrap();
+    component_dom::run(
+        &component_dom::extract_scripts(&page),
+        r#"
+const assert = require('node:assert/strict');
+const [catalog,first,second,third] = buttons(root);
+const group = third.parentElement;
+const before = [second._row,group._row];
+assert.ok(before.every(Boolean));
+first.onclick(ev());
+assert.deepEqual(walk(root).slice(0,4), ['Catalog','Count 1','Count 1','Count 0']);
+assert.strictEqual(second._row,before[0]);
+assert.strictEqual(group._row,before[1]);
+third.onclick(ev());
+first.onclick(ev());
+assert.deepEqual(walk(root).slice(0,4), ['Catalog','Count 2','Count 1','Count 1']);
+catalog.onclick(ev());
+assert.deepEqual(walk(root), ['Catalog']);
+catalog.onclick(ev());
+assert.deepEqual(walk(root).slice(0,4), ['Catalog','Count 0','Count 1','Count 0']);
+"#,
+    );
+}
+
+#[test]
+fn a_row_can_only_skip_the_last_edit_on_a_different_path() {
+    let runtime = crate::tests::form(RUNTIME, &["shaped", "row-edits"]);
+    crate::tests::run_js(&format!(
+        r#"{EQUALITY}{runtime}
+const routeDepth=[2], parent='[[0,"a:0"]]', row='[[0,"a:0"],[1,"b:0"]]',
+      sibling='[[0,"a:0"],[1,"b:1"]]', child='[[0,"a:0"],[1,"b:0"],[2,"c:0"]]';
+const first=new RowEdit(0,0,child), second=new RowEdit(first,0,row);
+const same=(key,current,previous)=>shapeSameInputs([current],[previous],key);
+if(!same(sibling,first,0)||!same(sibling,second,first))throw Error('lost sibling');
+for(const key of ['', '[]', parent, row, child])
+    if(same(key,first,0))throw Error('missed edit at '+key);
+if(same(sibling,second,0))throw Error('missed two edits');
+const retry=new RowEdit(0,0,sibling);
+if(same(row,retry,first))throw Error('reused a refused version');
+"#
+    ));
+}
