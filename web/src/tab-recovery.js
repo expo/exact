@@ -34,6 +34,7 @@ function navigate(e,p,n,i){
     if(!letter&&(i<0||i>5||e.shiftKey))return;
     const items=p._options||members(p),at=items.indexOf(n);
     if(at<0||!eligible(n))return;
+    /*claim{*/e.exactTabs=1;/*}else{*//*}claim*/
     const focus=item=>{
         if(!item||!eligible(item))return;
         if(p._options&&!item.hasAttribute('tabindex'))item.tabIndex=-1;
@@ -63,13 +64,17 @@ function navigate(e,p,n,i){
                 if(!e.repeat)n.click();
                 return;
             }
-            const parent=item=>{
-                const group=item.parentElement.closest('[role=group],[role=treeitem]');
+            const parent=k=>{
+                const group=items[k].parentElement.closest('[role=group],[role=treeitem]');
                 if(group?.role==='treeitem')return group;
-                return group&&p.contains(group)?group.parentElement.closest('[role=treeitem]')||group.previousElementSibling:null;
+                if(!group||!p.contains(group))return;
+                do k--;while(k>=0&&!(items[k].compareDocumentPosition(group)&4));
+                const up=items[k];
+                return up&&(up.ariaExpanded==='true'||up===group.previousElementSibling)?up:
+                    group.parentElement.closest('[role=treeitem]');
             };
-            if(open&&expanded==='true')focus(items.find(item=>parent(item)===n&&eligible(item)));
-            const up=parent(n);
+            if(open&&expanded==='true')focus(items.find((item,k)=>k>at&&parent(k)===n&&eligible(item)));
+            const up=parent(at);
             if(!open&&items.includes(up))focus(up);
             return;
         }else /*}else{*//*}tree*/{
@@ -119,6 +124,10 @@ function uniquePanel(all,stop){
 const state=new WeakMap();
 let focused=doc.activeElement;
 function update(p){
+    /*popups{*/if(choice(p)&&state.has(p)&&!supplied(p)){
+        for(const n of [p,...state.get(p).all])n.removeAttribute('tabindex');
+        state.delete(p);
+    }/*}else{*//*}popups*/
     if(!p?.isConnected||/*choices{*/choice(p)&&!supplied(p)||/*}else{*//*}choices*/!root.contains(p)||p.hasAttribute('data-exact-key')||/*grid{*/p.role==='grid'&&!supplied(p)||/*}else{*//*}grid*//*bound{*/p.role==='grid'||/*}else{*//*}bound*/
         p.closest('[data-exact-tabs]')!==mount)return;
     /*choices{*/if(choice(p)&&p.getAttribute('tabindex')!=='-1')p.tabIndex=-1;/*}else{*//*}choices*/
@@ -211,6 +220,12 @@ new MutationObserver(records=>{
         [...addedNodes,...removedNodes].some(n=>n.matches?.(panel)||n.querySelector?.(panel))))
         root.querySelectorAll('[role=tablist]').forEach(add);
     /*}else{*//*}panels*/
+    /*popups{*/
+    const field='[aria-controls],[data-exact-ref-aria-controls]';
+    if(records.some(({attributeName:a,addedNodes,removedNodes})=>a?/^id$|controls$/.test(a):
+        [...addedNodes,...removedNodes].some(n=>n.matches?.(field)||n.querySelector?.(field))))
+        root.querySelectorAll('[role=listbox],[role=tree]').forEach(add);
+    /*}else{*//*}popups*/
     for(const /*grid{*/record of records){
         const {target,addedNodes,attributeName}=record;/*}else{*/{target,addedNodes,attributeName} of records){/*}grid*/
         const p=group(target);
@@ -222,6 +237,7 @@ new MutationObserver(records=>{
     dirty.forEach(update);
 }).observe(root,{subtree:true,childList:true,attributeFilter:[
     /*replace{*/'aria-controls','data-exact-ref-aria-controls',/*}else{*//*}replace*/
+    /*popups{*/'id','aria-controls','data-exact-ref-aria-controls',/*}else{*//*}popups*/
     ...visibility,'aria-selected',/*panels{*/'aria-controls','id'/*}else{*/'aria-checked'/*}panels*/,'tabindex'/*grid{*/,'aria-colindex','colspan'/*}else{*//*}grid*/]});
 root.addEventListener('toggle',({target:p,newState})=>{
     /*menus{*/if(p===opened)opened=null;

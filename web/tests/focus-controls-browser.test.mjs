@@ -3,6 +3,7 @@ import {registerPublishedRows} from './support/published-rows.mjs';
 import {registerSelectionRegressions} from './support/selection-regressions.mjs';
 import {expect, test} from 'bun:test';
 import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
 import {brotliCompressSync, constants as compression} from 'node:zlib';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {fixtureReady} from './support/browser.mjs';
@@ -1251,7 +1252,7 @@ const choices = `component App:
 const formats = `export function formats(selected: string) {
   return selected === "Code" ? ["Bold", "Italic", "Color", "Underline"] : ["Bold", "Italic", "Code", "Color"];
 }`;
-const {published} = publishedPages();
+const {published, publish: publishPage} = publishedPages();
 for (const engine of ['chromium', 'firefox', 'webkit']) {
   published(`${engine} listbox and tree keys`, 'choices-' + engine, choices, '/', async page => {
     const move = async (key, label) => {
@@ -1359,6 +1360,103 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
     await page.getByLabel('Fruit', {exact: true}).focus();
     await page.keyboard.press('Tab');
     await focused('After');
+  }, [], {}, engine);
+}
+
+const changingChoices = `routes nav:
+  home "/"
+  second "/second"
+component App:
+  state open = false
+  state fields = ["Fruit"]
+  action follow(url: string):
+    nav = go(nav, url)
+  action flip:
+    open = !open
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+      input aria-label="Before"
+      fieldset disabled=true:
+        column role="listbox" aria-label="Fixed":
+          text "Square" role="option"
+          text "Round" role="option"
+      column role="tree" aria-label="Files":
+        text "Work" role="treeitem" aria-expanded=true
+        text "In this folder" role="separator"
+        column role="group":
+          text "Notes" role="treeitem"
+        row:
+          text "Home" role="treeitem" aria-expanded=true
+        column role="group":
+          text "Bills" role="treeitem"
+        text "Readme" role="treeitem"
+      button "Flip" press=flip
+      for name in fields key=name:
+        Popup(name=name, open=open)
+      link "Second" href="/second"
+      if top(nav).name == "home":
+        input aria-label="Color" aria-controls="colors"
+        column id="colors" role="listbox":
+          text "Red" role="option"
+      if top(nav).name == "second":
+        input aria-label="Style"
+        column id="colors" role="listbox":
+          text "Dark" role="option"
+          text "Light" role="option"
+component Popup(name: string, open: bool):
+  view:
+    column:
+      input aria-label=name aria-controls=(open ? \`options-\${name}\` : "")
+      column id=\`options-\${name}\` role="listbox" aria-label="Kinds":
+        text "Apple" role="option"
+        text "Pear" role="option"
+`;
+const mountedReferences = readFileSync(new URL('../../apps/hello/app.json', import.meta.url), 'utf8')
+  .replace('{', '{"web_mounted_references": true,');
+const pageList = `component App:
+  view:
+    column role="listbox":
+      text "Bird" role="option"
+      text "Cat" role="option"
+      text "Xylophone" role="option"
+`;
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  published(`${engine} listbox and tree keys where the page changes`, 'changing-' + engine, changingChoices, '/', async page => {
+    const focused = label => page.waitForFunction(label =>
+      (document.activeElement.ariaLabel || document.activeElement.textContent) === label, label);
+    await page.getByLabel('Before').focus();
+    // A disabled fieldset disables no text. A divider or a wrapper can stand between a branch and its group.
+    for (const [key, label] of [['Tab', 'Square'], ['ArrowDown', 'Round'], ['Tab', 'Work'], ['ArrowRight', 'Notes'],
+      ['ArrowLeft', 'Work'], ['h', 'Home'], ['ArrowRight', 'Bills'], ['ArrowLeft', 'Home']]) {
+      await page.keyboard.press(key);
+      await focused(label);
+    }
+    // A field takes the list as its popup, and gives it back.
+    for (const stops of [1, 0, 1]) {
+      await page.waitForFunction(stops =>
+        document.querySelectorAll('[aria-label=Kinds] [tabindex="0"]').length === stops, stops);
+      await page.getByRole('button', {name: 'Flip'}).click();
+    }
+    // The field that names a list of the same id is on the other route.
+    expect(await page.locator('#colors [tabindex]').count()).toBe(0);
+    await page.getByRole('link').click();
+    await page.getByLabel('Style').focus();
+    for (const [key, label] of [['Tab', 'Dark'], ['ArrowDown', 'Light']]) {
+      await page.keyboard.press(key);
+      await focused(label);
+    }
+  }, [], {'app.json': mountedReferences}, engine);
+
+  published(`${engine} a listbox in a fragment on another page types once`, 'host-' + engine, pageList, null, async (page, mode, html) => {
+    const {site} = publishPage('part-' + engine, pageList, '--fragment', 'part', ...(mode === 'development' ? ['--dev'] : []));
+    const part = `<div id="part">${readFileSync(join(site, 'index.html'), 'utf8')}</div>`;
+    await page.route('https://app.test/', route => route.fulfill({contentType: 'text/html', body: html + part}));
+    await page.goto('https://app.test/');
+    await page.locator('#part [role=option]').first().focus();
+    await page.keyboard.press('c');
+    // No label starts with "cx". The page around the fragment must not search for "x".
+    await page.keyboard.press('x');
+    expect(await page.locator(':focus').textContent()).toBe('Cat');
   }, [], {}, engine);
 }
 

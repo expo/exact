@@ -260,6 +260,36 @@ fn a_page_looks_for_the_field_of_a_popup_only_where_the_names_are_computed() {
 }
 
 #[test]
+fn a_field_of_another_route_does_not_take_the_keys_of_a_listbox() {
+    let compiled = contract::compile(
+        r#"routes nav:
+  home "/"
+  second "/second"
+component App:
+  view:
+    column:
+      if top(nav).name == "home":
+        input aria-label="Type" aria-controls="items"
+        column id="items" role="listbox":
+          text "Popup" role="option"
+      if top(nav).name == "second":
+        column id="items" role="listbox":
+          text "Bold" role="option"
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    // Each route shows the first arm of its own condition.
+    for (route, shown, keys) in [("home", [0, 1], false), ("second", [1, 0], true)] {
+        let arms = shown.into_iter().enumerate();
+        let selection = select_arms(&plan, arms.map(|(id, arm)| (id as u32, arm)).collect());
+        assert_eq!(!selection.supplied.is_empty(), keys, "{route}");
+    }
+    // A page that changes its route in place asks which field is there.
+    assert!(select(&plan).script.unwrap().popups);
+}
+
+#[test]
 fn authored_widgets_need_no_grid_boundary() {
     let compiled = group_beside_a_radio(
         r#"row role="toolbar" keydown=hear:

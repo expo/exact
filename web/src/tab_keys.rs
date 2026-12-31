@@ -330,13 +330,13 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
     // A field keeps focus while it drives its popup. A virtual tree can omit ancestors.
     let mut popups = false;
     if lists.values().any(choices) {
-        let mut controlled = BTreeSet::new();
+        let mut controlled = BTreeMap::<String, Vec<Option<ArmsId>>>::new();
         let mut computed = false;
-        for (site, _) in plan.view_nodes() {
+        for (site, node) in plan.view_nodes() {
             let (names, known) = possible(&guarded, site, PropId::AccessibilityControls);
             computed |= !known;
-            for list in names {
-                controlled.extend(list.split_ascii_whitespace().map(str::to_owned));
+            for name in names.iter().flat_map(|list| list.split_ascii_whitespace()) {
+                controlled.entry(name.into()).or_default().push(node.arm);
             }
         }
         let virtualized = |site| {
@@ -350,17 +350,26 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             }
             let site = id as usize;
             let (ids, known) = possible(&guarded, site, PropId::Id);
+            let fields: Vec<_> = (ids.iter().filter_map(|id| controlled.get(id)))
+                .flatten()
+                .collect();
+            // A field in an arm around the group is on the page whenever the group is. The page looks
+            // for any other, such as one of another route.
+            let mut around = plan.arm_path(plan.node(NodesId(id)).arm);
+            let beside = fields.iter().any(|arm| arm.is_none())
+                || around.any(|(arm, _)| fields.contains(&&Some(arm)));
             if roles.contains("tree") && virtualized(site)
                 || props::has_prop(plan, site, PropId::AccessibilityActiveDescendant)
-                || !controlled.is_disjoint(&ids)
+                || beside
             {
                 keyed.insert(id);
             } else {
-                popups |= if known {
-                    computed && !ids.is_empty()
-                } else {
-                    computed || !controlled.is_empty()
-                };
+                popups |= !fields.is_empty()
+                    || if known {
+                        computed && !ids.is_empty()
+                    } else {
+                        computed || !controlled.is_empty()
+                    };
             }
         }
     }
@@ -575,7 +584,7 @@ pub(crate) fn select_arms(plan: &Plan, mut arms: BTreeMap<u32, usize>) -> Select
             {
                 supplied.insert(parent.0);
             }
-            fieldset |= owner.in_fieldset && (button || toolbar || grid);
+            fieldset |= owner.in_fieldset && (button || toolbar || grid || choices(groups));
             // The browser moves focus between the buttons and links of other groups.
             if !button {
                 continue;
@@ -844,6 +853,8 @@ fn install(script: Script, fragment: bool) -> String {
             ("panels", selected == Keys::Panels),
             ("local", script.own_groups),
             ("tree", script.tree),
+            // Inside the next one.
+            ("claim", fragment || script.own_groups),
             ("choices", script.tree || script.listbox),
             ("popups", script.popups),
             ("widgets", script.widgets),

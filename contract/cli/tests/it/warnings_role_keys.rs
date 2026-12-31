@@ -235,6 +235,34 @@ fn list_and_tree_keys_are_supplied_only_on_the_web() {
 }
 
 #[test]
+fn a_web_list_or_tree_without_items_is_told_which_role_they_need() {
+    for (group, item) in [("listbox", "option"), ("tree", "treeitem")] {
+        for (member, warns) in [
+            ("text \"Bold\"".to_string(), true),
+            ("text \"Bold\" role=\"custom option\"".into(), true),
+            ("text \"Bold\" keydown=keys".into(), false),
+            (
+                format!("text \"Bold\" role=(count == 0 ? \"{item}\" : \"none\")"),
+                false,
+            ),
+        ] {
+            let report = contract::CompileSession::new().check_path_source_for_target(
+                std::path::Path::new("app.contract"),
+                &source(&format!("column role=\"{group}\"\n  {member}")),
+                Some("web"),
+            );
+            assert!(report.ok, "{:?}", report.diagnostics);
+            let warning = (report.diagnostics.iter()).find(|d| d.error.id == "lower-role-keys");
+            assert_eq!(warning.is_some(), warns, "{group} {member}");
+            if let Some(d) = warning {
+                let remedy = format!("Give each item the role `{item}`");
+                assert!(d.error.message.contains(&remedy), "{}", d.error.message);
+            }
+        }
+    }
+}
+
+#[test]
 fn only_a_virtualized_tree_lacks_keys_on_the_web() {
     for virtualized in [true, false] {
         let src = source(&format!(

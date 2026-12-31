@@ -1104,7 +1104,7 @@ component App:
         text name role="option" aria-selected=(selected == name) press=pick(name)
 ```
 
-For a tree branch, set `aria-expanded` and give it a `press` action that toggles the children in an adjacent `role="group"` after the branch. Right opens the branch or moves to its first available child. Left closes the branch or returns to the parent. In right-to-left text the keys reverse. A horizontal listbox uses Left and Right too.
+For a tree branch, set `aria-expanded` and give it a `press` action that toggles the children, in a `role="group"` after the branch. Right opens the branch or moves to its first available child. Left closes the branch or returns to the parent. In right-to-left text the keys reverse. A horizontal listbox uses Left and Right too.
 
 In a [virtualized listbox](../../@main/web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists), put `role="option"` on the root of each row. End and typing can reach options outside the visible window.
 
