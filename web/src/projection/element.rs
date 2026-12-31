@@ -127,6 +127,7 @@ pub(super) fn open(
         if census.split_regions {
             page.region_site(site, &suffix);
         }
+        page.keyed += usize::from(*live);
         page.html.push_str(&format!("<div{}></div>", live_key('n')));
         return Ok(None);
     }
@@ -382,6 +383,14 @@ pub(super) fn open(
     let exit = &node.style.rare.exit_animation;
     if let Some(exit) = plan.facts.motion.closing_exit(site.0 as usize, exit) {
         attrs.push_str(&format!(" data-exact-exit=\"{exit}\""));
+    }
+    if node.style.mask.has(StyleId::AnimationStartTime) {
+        let name = crate::animation_start::ATTRIBUTE;
+        // The style holds a single-precision number. The page writes the exact one.
+        let start = crate::mode::style(plan, &authored, StyleId::AnimationStartTime)
+            .and_then(|b| runner.view_value(node.id, b.expr)?.as_number())
+            .unwrap_or(f64::from(node.style.animation_start_time));
+        attrs.push_str(&format!(" {name}=\"{start}\""));
     }
     if plan.facts.motion.scopes_drags(plan, site) {
         attrs.push_str(" data-exact-scope");
@@ -817,6 +826,10 @@ pub(super) fn open(
         page.elements
             .insert(path.clone(), range.expect("development ranges"));
     }
+    if *live {
+        let canvas = usize::from(world);
+        page.keyed += 1 + usize::from(part.wrapper.is_some()) + usize::from(form) + canvas;
+    }
     page.html.push_str(&format!("<{tag}{attrs}"));
     if let Some((static_css, dyn_css)) = prefix_split {
         if dyn_css.is_empty() {
@@ -860,9 +873,11 @@ pub(super) fn open(
         let chosen = runner.select_chosen(node.id).map(|choice| choice.view);
         page.selected_options.extend(chosen);
         if crate::option_lines::has(plan, site.0 as usize) {
+            page.keyed += 2 * usize::from(*live);
             page.html
                 .push_str(&crate::option_lines::button(site, &suffix));
         }
+        page.keyed += usize::from(*live);
         page.html.push_str(&format!(
             "<option data-k=\"b{}{suffix}\" data-control-blank role=\"none\" hidden disabled{}></option>",
             site.0,
@@ -874,6 +889,7 @@ pub(super) fn open(
     }
     let void = nodes::is_void(tag);
     let mut close = crate::control_emission::optional(!void, || format!("</{tag}>"));
+    page.keyed += usize::from(*live && login.is_some());
     close.push_if(login.is_some(), submit::BUTTON);
     close.push_if(form, "</form>");
     close.push_if(part.wrapper.is_some(), "</div>");
@@ -889,14 +905,16 @@ pub(super) fn open(
             let links = collect_links.then_some((*plan, &mut page.region_links));
             // Content::data gives baked children keys local to their row.
             let suffix = if row.is_some() { "" } else { &suffix };
-            page.html
-                .push_str(&markup.html(live.then_some((site.0 as usize, suffix)), links));
+            let (html, elements) = markup.html(live.then_some((site.0 as usize, suffix)), links);
+            page.keyed += if *live { elements } else { 0 };
+            page.html.push_str(&html);
         } else if matches!(
             node.node_type,
             NodeType::Text | NodeType::SvgText | NodeType::SvgTSpan
         ) {
             let text = escape(node.props.str(PropId::Text).unwrap_or(""));
             if crate::option_lines::has(plan, site.0 as usize) {
+                page.keyed += 2 * usize::from(*live);
                 page.html
                     .push_str(&crate::option_lines::markup(site, &suffix, &text));
             } else {

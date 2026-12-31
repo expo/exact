@@ -687,6 +687,7 @@ component Home
 
 - A guard also covers the routes indented under its route.
 - `reset` ends every visit, so the browser's Back opens none of the last person's screens.
+- A mutation of the root can answer after the sign-out. Set it to `none` in `signOut`.
 
 More: docs/site/pages/sign-in.md
 
@@ -2710,7 +2711,7 @@ component App:
 
 - The value is one or more literal ids, separated by spaces. Each belongs to a `button` with `press` in the same component and, in a `for`, in the same row.
 - Use it on a `text`, a `button`, a `link`, a box with `role="group" a11y-merge=true` or an element with a widget role.
-- VoiceOver on iOS and macOS and TalkBack on Android offer the press under the button's name, except while the button is disabled or not shown. The web writes the attribute for browsers that support it. Linux and Windows refuse it.
+- VoiceOver on iOS and macOS and TalkBack on Android offer the press under the button's name, except while the button is disabled or not shown. The web writes the attribute for browsers that support it, and an app on Windows 11 names the buttons in the same UI Automation property as Chromium browsers. Linux offers the press too, but refuses the attribute on a `summary` and on an element that has its own `press` or `href`.
 
 ## aria-details: more to hear on demand
 names: accessibilityCustomContent

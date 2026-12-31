@@ -793,6 +793,7 @@ fn lower_body<'a>(
     if let Some(sites) = &mut l.sites {
         sites.interest = interest;
         sites.access_actions = references.actions;
+        sites.pressed_access_actions = references.pressed_actions;
         sites.access_details = references.details;
         sites.slider_marks = references.marks;
         sites.field_suggestions = references.suggestions;

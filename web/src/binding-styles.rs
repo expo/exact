@@ -354,6 +354,16 @@ impl Site<'_> {
                     return Ok(());
                 }
             }
+            if matches!(disposition(style), Disposition::AnimationStart) {
+                let start = census.expression(plan, b.expr, scope, &site);
+                let start = if shaped {
+                    start
+                } else {
+                    crate::bindings::value(plan, b.expr, scope, id, start, census)?
+                };
+                attrs.push(format!("'{}':{start}", crate::animation_start::ATTRIBUTE));
+                return Ok(());
+            }
             if matches!(disposition(style), Disposition::RemovalOrLayout) {
                 let motion = &plan.facts.motion;
                 let (name, number) = if style == StyleId::ExitAnimation {

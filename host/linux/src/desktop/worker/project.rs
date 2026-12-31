@@ -66,6 +66,8 @@ pub(super) struct Pictures<'a> {
     pub observed: bool,
     /// Whether an element of the app can show inside a hidden one.
     pub nests: bool,
+    /// Whether an element of the app has `aria-actions`.
+    pub acts: bool,
     pub drawings: HashMap<u32, vector::Graphic>,
     pub photos: HashMap<u32, raster::Photo>,
     #[cfg(feature = "videos")]
@@ -152,6 +154,7 @@ pub(super) fn project<const MOTION: bool>(
         lines,
         observed,
         nests,
+        acts,
         mut drawings,
         mut photos,
         #[cfg(feature = "videos")]
@@ -214,6 +217,17 @@ pub(super) fn project<const MOTION: bool>(
         || companion.nodes.values().any(|m| m.held.is_some());
     let owners = native::hover::owners(scene, companion);
     let keyed = std::cell::OnceCell::new();
+    let offering = std::cell::OnceCell::new();
+    // Whether `aria-actions` names a mounted button on this node.
+    let offers = |node: u32| {
+        let read = || {
+            let written = scene.rows::<Authored>().keys().map(|&node| node as u32);
+            let all = companion.access_actions(host.engine, written);
+            all.into_iter().map(|(owner, _)| owner).collect()
+        };
+        let all = || -> &std::collections::HashSet<u32> { offering.get_or_init(read) };
+        acts && all().contains(&node)
+    };
     #[cfg(feature = "world-trial")]
     {
         receipt.canvas = None;
@@ -757,7 +771,9 @@ pub(super) fn project<const MOTION: bool>(
                 // The root holds a page that has to scroll as a whole.
                 let holds = pane_root || whole && scene.parent(node).is_none();
                 let holds = holds || fades || lifted || meta.anchor_name || row.is_some();
-                if passive && !holds && native::structure(role).is_none() {
+                // Only a box with a role can have actions.
+                let plain = role == Role::None || native::structure(role).is_none() && !offers(node);
+                if passive && !holds && plain {
                     return false;
                 }
                 group = true;

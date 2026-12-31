@@ -45,7 +45,9 @@ pub struct Picture {
     pub source: String,
     /// `ImageStyle`'s fit: 0 when unsaid, else CSS `object-fit` in the kernel's order from 1.
     pub fit: u32,
-    pub tinted: bool,
+    /// The light and dark colour of `-exact-tint-color`, if the image has one. It is drawn wherever the
+    /// picture is, as opaque as the picture is there.
+    pub tint: Option<[u32; 2]>,
     /// The edges that the picture is painted beyond.
     pub extend: u32,
 }
@@ -608,7 +610,7 @@ fn picture(s: &Snapshot, node: u32) -> Option<Picture> {
         kind: row.kind,
         source: source.clone(),
         fit: style.fit,
-        tinted: style.tint != 0,
+        tint: (style.tint != 0).then_some([style.light, style.dark]),
         extend: style.extend,
     })
 }

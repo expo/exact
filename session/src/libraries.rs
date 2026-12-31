@@ -4,6 +4,7 @@
 //! beside it, including direct functions (`exact:app` and `exact:table`).
 
 use crate::carried::{Hostless, Issued, ModuleNotice};
+use crate::libraries_services::TestServices;
 use crate::scripts::{Door, Script, Scripts};
 use crate::state::{Seen, State};
 use crate::test_faults::Faults;
@@ -22,6 +23,7 @@ use std::sync::{Arc, Mutex};
 /// Built host libraries shared across tests in one `SuiteBuild`.
 #[derive(Clone)]
 pub(crate) struct BuiltLibrary {
+    pub app_root: std::path::PathBuf,
     pub entries: Vec<DynamicEntry>,
     pub grants: String,
     pub sources: Vec<String>,
@@ -64,6 +66,7 @@ pub(crate) fn build_library(
         )?);
     }
     Ok(BuiltLibrary {
+        app_root: app.to_path_buf(),
         entries,
         grants,
         sources: exported_sources.to_vec(),
@@ -71,6 +74,7 @@ pub(crate) fn build_library(
 }
 
 struct PendingHop {
+    owner: usize,
     hop_id: u64,
     req: HopRequest,
 }
@@ -87,6 +91,7 @@ struct ClientInbox {
 /// Asynchronous test HTTP client: `start` parks the hop with its `done` callback and wakes the
 /// session; `cancel` drops it. No thread waits on any request.
 struct TestClient {
+    owner: usize,
     inbox: Arc<Mutex<ClientInbox>>,
     owned: Mutex<BTreeSet<u64>>,
     wake: Arc<dyn Fn() + Send + Sync>,
@@ -97,7 +102,11 @@ impl AsyncHttpClient for TestClient {
         {
             let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
             inbox.live.insert(id, done);
-            inbox.incoming.push_back(PendingHop { hop_id: id, req });
+            inbox.incoming.push_back(PendingHop {
+                owner: self.owner,
+                hop_id: id,
+                req,
+            });
         }
         self.owned
             .lock()
@@ -184,6 +193,7 @@ struct HeldFetch {
 pub(crate) struct HostlessLibraries {
     held_fetches: BTreeMap<u64, HeldFetch>,
     inbox: Arc<Mutex<ClientInbox>>,
+    services: Arc<TestServices>,
     libraries: Libraries<LibraryCall>,
     scripts: Option<Scripts>,
     next_request: u64,
@@ -197,6 +207,7 @@ impl HostlessLibraries {
     pub fn open(
         built: &BuiltLibrary,
         plan: &exact_plan::Plan,
+        faults: Option<&Faults>,
         script_bytes: Option<Vec<u8>>,
         actor: Vec<String>,
         make_script: impl FnOnce(Vec<u8>, Vec<exact_library_session::Library>) -> Result<Script, String>,
@@ -212,20 +223,41 @@ impl HostlessLibraries {
         let mut libraries = Libraries::new(move || lib_wake());
         libraries.notify_on_idle();
 
+        let services = Arc::new(TestServices::new(
+            &built.app_root,
+            built.entries.clone(),
+            built.grants.clone(),
+            faults.cloned(),
+            wake.clone(),
+        )?);
+
         let expected = built.sources.join("\n");
-        let make_client: Arc<MakeClient> = {
-            let inbox = inbox.clone();
-            let wake = wake.clone();
-            Arc::new(move || {
-                Ok(Arc::new(TestClient {
-                    inbox: inbox.clone(),
-                    owned: Mutex::default(),
-                    wake: wake.clone(),
-                }))
-            })
-        };
+        let services_c = services.clone();
+        let mut next_owner = 0usize;
         libraries.install_loaded_all(&built.entries, &built.grants, &expected, |grants| {
-            Network::new(grants, make_client.clone())
+            let owner = next_owner;
+            next_owner += 1;
+            let make_client: Arc<MakeClient> = {
+                let inbox = inbox.clone();
+                let wake = wake.clone();
+                Arc::new(move || {
+                    Ok(Arc::new(TestClient {
+                        owner,
+                        inbox: inbox.clone(),
+                        owned: Mutex::default(),
+                        wake: wake.clone(),
+                    }))
+                })
+            };
+            let (make_net, closes) = Network::new(grants, make_client)?;
+            let services = services_c.clone();
+            let make = move |replies: exact_library_session::Replies| {
+                let net = make_net(replies.clone());
+                services
+                    .wrap(owner, net, replies)
+                    .expect("valid test service grants")
+            };
+            Ok((make, closes))
         })?;
         libraries.set_plan(plan);
 
@@ -241,6 +273,7 @@ impl HostlessLibraries {
         Ok(Self {
             held_fetches: BTreeMap::new(),
             inbox,
+            services,
             libraries,
             scripts,
             // Disjoint from `Scripts`'s 1.. request ids so both share `State::held_replies`.
@@ -311,6 +344,7 @@ impl HostlessLibraries {
 
     fn reset(&mut self, why: &str) {
         self.held_fetches.clear();
+        self.services.clear_timers();
         let dropped = {
             let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
             inbox.incoming.clear();
@@ -364,14 +398,14 @@ impl HostlessLibraries {
 
     fn drain_requests(&mut self, door: &mut dyn Door, faults: Option<&Faults>) -> bool {
         let mut moved = false;
-        while let Some(PendingHop { hop_id, req }) = self.pop_incoming() {
+        while let Some(PendingHop { owner, hop_id, req }) = self.pop_incoming() {
             if !self.is_hop_live(hop_id) {
                 continue;
             }
             let (ticket, capability, target) = if req.tag == abi::SESSION {
                 (None, session_capability(), String::new())
             } else {
-                let Some(call) = self.libraries.cap_for_call(req.tag).cloned() else {
+                let Some(call) = self.libraries.cap_for_call(owner, req.tag).cloned() else {
                     drop(self.take_done(hop_id));
                     continue;
                 };
@@ -444,17 +478,27 @@ impl HostlessLibraries {
     }
 
     fn parked_calls(&self) -> BTreeSet<Ticket> {
-        self.held_fetches
+        let mut parked: BTreeSet<Ticket> = self
+            .held_fetches
             .values()
             .filter_map(|held| held.ticket)
-            .collect()
+            .collect();
+        for (owner, call_id) in self.services.timer_parked_call_ids() {
+            if let Some(call) = self.libraries.cap_for_call(owner, call_id) {
+                parked.insert(call.issued.capability.ticket);
+            }
+        }
+        parked
     }
 
     fn next_deadline(&self) -> Option<f64> {
-        self.held_fetches
+        let fetch = self
+            .held_fetches
             .values()
             .filter_map(|held| held.deadline)
-            .reduce(f64::min)
+            .reduce(f64::min);
+        let svc = self.services.next_deadline_ms();
+        fetch.into_iter().chain(svc).reduce(f64::min)
     }
 
     /// Whether any compiled turn, incoming hop, or unparked call is still actively running.
@@ -507,6 +551,7 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
         host.libraries
             .retain(|call| !restarted && state.live(call.issued.capability.ticket));
         host.retain_fetches(|ticket| !restarted && ticket.is_none_or(|t| state.live(t)));
+        moved |= host.services.advance(state.now_ms());
         moved |= host.expire_timeouts(state.now_ms());
         moved |= host.drain_requests(state, faults);
         moved |= host.drain_answers(faults);
