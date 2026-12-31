@@ -9,6 +9,27 @@ pub(super) struct Boot {
     pub adopt: usize,
 }
 
+/// The events that end a pause, besides those that the app's actions hear. An element's `focus`
+/// comes before its `focusin`. Firefox also sends `focus` to the document and the window as a page
+/// loads, which ends no pause. The address and the saved states can change from outside the page.
+const ENDS: [&str; 15] = [
+    "pointerdown",
+    "mousedown",
+    "touchstart",
+    "keydown",
+    "beforeinput",
+    "input",
+    "change",
+    "submit",
+    "click",
+    "focus",
+    "focusin",
+    "visibilitychange",
+    "popstate",
+    "hashchange",
+    "storage",
+];
+
 /// The end of a start that pauses in the document's own script, before it draws the view (`draw`)
 /// and again before its first turn. A page starts at once behind the first-paint guard, when the
 /// address, the history or a saved state asks for something else than the document shows, when a
@@ -18,7 +39,8 @@ pub(super) struct Boot {
 /// send input and change with no key or press. As in a lazy script, `r._ed` leaves the edit to
 /// its own event. Otherwise adoption could deliver the change before the field hears it.
 fn paused(
-    guards: bool,
+    plan: &Plan,
+    (guards, routed): (bool, bool),
     hovers: bool,
     controls: &crate::control::Hooks,
     forget: &str,
@@ -31,19 +53,25 @@ fn paused(
     } else {
         ("try{", format!("}}finally{{{clear}{forget}}}"))
     };
+    let mut ends = ENDS.map(|event| format!("'{event}'")).to_vec();
+    for event in crate::events::heard(plan) {
+        if !ENDS.contains(&event) {
+            ends.push(format!("'{event}'"));
+        }
+    }
     format!(
         concat!(
             "if(coldMatch&&!document.hidden&&!document.querySelector('style[data-exact-viewport-pending]'){allowed}",
             "&&!r._log?.length&&!r._picks?.size&&!r.querySelector(':focus'){still}{clean}){{",
             "{late}let rows;const ears=new AbortController(),signal=ears.signal,",
-            "later=run=>globalThis.scheduler?.postTask?scheduler.postTask(run):setTimeout(run),",
-            "start=e=>{{if(signal.aborted)return;ears.abort();const n=e?.target,value=n?.value,checked=n?.checked,edit=/^(input|change)$/.test(e?.type);",
-            "{mark}{open}activate(rows??{draw});{close}",
+            "later=run=>globalThis.scheduler?.postTask?scheduler.postTask(run,{{priority:'background'}}):setTimeout(run),",
+            "start=e=>{{const n=e?.target;if(signal.aborted||e?.type==='focus'&&!n.localName)return;ears.abort();const value=n?.value,checked=n?.checked,edit=/^(input|change)$/.test(e?.type);",
+            "{mark}{open}activate(rows??({draw}));{close}",
             "if((edit||e?.type==='click')&&n.checked!==checked)n.checked=checked;",
             "else if(edit&&value!==undefined)if(n.value!==value)n.value=value;else {stop}e.stopPropagation();}};",
-            "for(const type of ['pointerdown','mousedown','touchstart','keydown','beforeinput','input','change','submit','click','focusin','visibilitychange'])",
+            "for(const type of [{ends}])",
             "addEventListener(type,start,{{capture:true,signal}});",
-            "addEventListener('pagehide',start,{{signal}});",
+            "addEventListener('pagehide',start,{{signal}});{moves}",
             "later(()=>{{if(signal.aborted)return;rows={draw};later(start);}});",
             "}}else activate({draw});",
         ),
@@ -51,6 +79,9 @@ fn paused(
         late = pick(!forget.is_empty(), "r._late=1;"),
         // Even without a recorder, adoption can find a draft left by a field that lost focus.
         clean = pick(controls.activates_early(), "&&![...r.querySelectorAll('input:not([type=checkbox],[type=range]),textarea')].some(n=>n.value!==n.defaultValue)"),
+        // A script's `pushState` sends nothing to the window.
+        moves = pick(routed, "globalThis.navigation?.addEventListener('navigate',start,{capture:true,signal});"),
+        ends = crate::resource::comma(ends),
         open = open,
         close = close,
         mark = pick(text, "if(edit)r._ed=e;"),
@@ -267,7 +298,14 @@ pub(super) fn activate(
                             .view_nodes()
                             .any(|(site, _)| crate::projection::styles::manual_tooltip(plan, site));
                     let forget = crate::control::large_presses::forget(page.cold);
-                    js.push_str(&paused(guards, hovers, controls, forget, &draw));
+                    js.push_str(&paused(
+                        plan,
+                        (guards, routed),
+                        hovers,
+                        controls,
+                        forget,
+                        &draw,
+                    ));
                     page.boot.paused = true;
                 }
             }

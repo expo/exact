@@ -30,9 +30,9 @@ pub(crate) fn large_view(shell: &Plan) -> bool {
         >= COLD_TRANSPORT_MIN_VIEW_ROWS
 }
 
-/// Whether the document shows enough elements that its start should pause. Each has a key.
+/// Whether the document shows enough elements that its start should pause.
 pub(crate) fn large_start(page: &Page) -> bool {
-    page.html.matches(" data-k=").nth(LARGE_START - 1).is_some()
+    page.keyed >= LARGE_START
 }
 
 /// What the stages of a script ask about its page and the build.
