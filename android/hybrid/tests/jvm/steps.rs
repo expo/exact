@@ -48,20 +48,19 @@ pub fn run_checked(cmd: &mut Command, label: &str) -> String {
 pub fn names_no_settings_stub(classes: &Path, test: &str) {
     let mut files = Vec::new();
     collect_files(classes, "class", None, &mut files);
-    files.retain(|file| {
-        !file
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .starts_with(test)
-    });
-    assert!(!files.is_empty(), "no classes in {classes:?}");
     let stub = format!("exact/android/{test}Kt");
+    // A CONSTANT_Class names a complete CONSTANT_Utf8 entry (JVMS §4.4.1, §4.4.7).
+    // Kotlin also embeds the name in a longer source map when it inlines the stub.
+    let mut entry = vec![1];
+    entry.extend(u16::try_from(stub.len()).unwrap().to_be_bytes());
+    entry.extend(stub.as_bytes());
+    let stub_class = classes.join(format!("{stub}.class"));
+    assert!(stub_class.is_file(), "missing fixture {stub_class:?}");
+    files.retain(|file| file != &stub_class);
+    assert!(!files.is_empty(), "no client classes in {classes:?}");
     for file in files {
         let bytes = fs::read(&file).unwrap();
-        let names_stub = bytes
-            .windows(stub.len())
-            .any(|part| part == stub.as_bytes());
+        let names_stub = bytes.windows(entry.len()).any(|part| part == entry);
         assert!(!names_stub, "{file:?} names the class of SettingsStub.kt");
     }
 }
