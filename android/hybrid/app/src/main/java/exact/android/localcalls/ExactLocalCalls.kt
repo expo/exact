@@ -78,29 +78,45 @@ class ExactPromptSlot internal constructor(
 
 /** Activity teardown can race the worker posting a value or the owner asking for another. */
 internal class ScriptReader(
-    private val send: suspend (ByteArray) -> Unit,
-) : suspend (ByteArray) -> Unit {
-    override suspend fun invoke(bytes: ByteArray) = send(bytes)
+    private val send: suspend (ScriptReader, ByteArray) -> Unit,
+) : suspend (ByteArray) -> Unit, Runnable {
+    override suspend fun invoke(bytes: ByteArray) = send(this, bytes)
     private var held: Continuation<Unit>? = null
     private var closed = false
+    private var queued = false
 
     @Synchronized fun hold(reply: Continuation<Unit>) {
-        check(!closed && held == null) { "Subscription retired or already emitting" }
+        check(!closed) { "Subscription retired" }
+        check(held == null) { "Already emitting" }
         held = reply
     }
 
     fun release(worker: java.util.concurrent.Executor, read: Boolean) {
-        val reply = synchronized(this) {
+        synchronized(this) {
             if (!read) closed = true
+            if (held == null || queued) return
+            queued = true
+        }
+        try {
+            worker.execute(this)
+        } catch (_: RejectedExecutionException) {
+            cancel()
+        }
+    }
+
+    // The reader owns the continuation until the worker runs. Teardown may discard its queued pull.
+    override fun run() = resume(false)
+    fun cancel() = resume(true)
+
+    private fun resume(cancel: Boolean) {
+        val read: Boolean
+        val reply = synchronized(this) {
+            if (cancel) closed = true
+            read = !closed
+            queued = false
             held?.also { held = null }
         } ?: return
-        try {
-            worker.execute { reply.resumeWith(runCatching { check(read) { "Subscription retired" } }) }
-        } catch (_: RejectedExecutionException) {
-            // Teardown won the race. Unwind the suspended provider even without its worker.
-            synchronized(this) { closed = true }
-            reply.resumeWith(Result.failure(IllegalStateException("Subscription retired")))
-        }
+        reply.resumeWith(runCatching { check(read) { "Subscription retired" } })
     }
 }
 
@@ -262,8 +278,9 @@ internal class LocalCalls(context: Activity) {
     }
     fun stopCalls(stopped: Boolean) { moduleContext.stopped = stopped }
     fun closeCalls() {
-        for (lease in leases.values) (lease.publish as? ScriptReader)?.release(worker, false)
-        worker.shutdown()
+        for (lease in leases.values) (lease.publish as? ScriptReader)?.cancel()
+        // A retired lease may already be gone with its cancellation still queued.
+        for (task in worker.shutdownNow()) (task as? ScriptReader)?.cancel()
         if (provider.isInitialized()) (entry as? AutoCloseable)?.close()
         moduleContext.close()
         for (lease in leases.values) lease.close()
@@ -349,9 +366,8 @@ internal class LocalCalls(context: Activity) {
             if (worker.isShutdown) return
             var sequence = 0L
             // Back pressure crosses the owner lane. Resume the adapter only on its worker.
-            val publish: suspend (ByteArray) -> Unit = { bytes ->
+            suspend fun publish(reader: ScriptReader?, bytes: ByteArray) {
                 suspendCoroutine { continuation ->
-                    val reader = if (activation == -1L) checkNotNull(leases[id]?.publish as? ScriptReader) else null
                     reader?.hold(continuation)
                     val posted = owner.post {
                         val live = handle() == h && leases.containsKey(id)
@@ -381,7 +397,7 @@ internal class LocalCalls(context: Activity) {
             val lease = ExactModuleContext(
                 androidContext = runCatching { moduleContext.requireAndroidContext() }.getOrNull() ?: return,
                 session = moduleContext,
-                publish = if (activation == -1L) ScriptReader(publish) else publish,
+                publish = if (activation == -1L) ScriptReader(::publish) else { bytes -> publish(null, bytes) },
             )
             leases[id] = lease
             if (worker.isShutdown) {

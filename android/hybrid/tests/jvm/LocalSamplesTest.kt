@@ -16,13 +16,14 @@ import exact.android.OwnerGate
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 
 class GeneratedLocalCalls : ExactOperationEntry {
-    override fun presentation(packageId: String, operation: String) = if (operation in listOf("end", "seq", "bar", "now", "ink.undo", "raw", "sys", "off", "own", "nul", "cam")) null else emptySet<String>()
+    override fun presentation(packageId: String, operation: String) = if (operation in listOf("end", "seq", "bar", "wait", "now", "ink.undo", "raw", "sys", "off", "own", "nul", "cam")) null else emptySet<String>()
 
     override fun prompts(packageId: String, operation: String, slot: ExactPromptSlot) = slot.allow(emptySet())
 
@@ -35,6 +36,16 @@ class GeneratedLocalCalls : ExactOperationEntry {
     ): ByteArray {
         if (operation == "end") throw ExactOperationEntry.EmptyStream()
         if (operation == "bar") return byteArrayOf(0)
+        if (operation == "wait") {
+            waiting.add(Thread.currentThread())
+            try {
+                CountDownLatch(1).await(20, TimeUnit.SECONDS)
+                interrupted.add(false)
+            } catch (_: InterruptedException) {
+                interrupted.add(true)
+            }
+            return byteArrayOf(0)
+        }
         if (operation == "seq") {
             var sent = 0
             try {
@@ -43,6 +54,10 @@ class GeneratedLocalCalls : ExactOperationEntry {
                     emitSample(context, byteArrayOf(sent.toByte()), false)
                 }
                 return byteArrayOf(3)
+            } catch (error: IllegalStateException) {
+                val late = runCatching { emitSample(context, byteArrayOf(4), false) }
+                refusals.add(late.exceptionOrNull()?.message ?: "sent")
+                throw error
             } finally {
                 finishes.add(sent)
             }
@@ -73,9 +88,12 @@ class GeneratedLocalCalls : ExactOperationEntry {
 private val prompts = CopyOnWriteArrayList<() -> Unit>()
 
 private val finishes = LinkedBlockingQueue<Int>()
+private val refusals = LinkedBlockingQueue<String>()
+private val waiting = LinkedBlockingQueue<Thread>()
+private val interrupted = LinkedBlockingQueue<Boolean>()
 
 fun main() {
-    val reader = exact.android.ScriptReader {}
+    val reader = exact.android.ScriptReader { _, _ -> }
     var cancelled = 0
     reader.hold(kotlin.coroutines.Continuation(kotlin.coroutines.EmptyCoroutineContext) {
         check(it.isFailure)
@@ -85,9 +103,7 @@ fun main() {
     reader.release(stopped, true)
     reader.release(stopped, false)
     check(cancelled == 1)
-    reader(false)
-    reader(true)
-    reader(true, teardown = true)
+    for (end in End.entries) reader(end)
     yieldWaitsForPage()
     samples()
     commands()
@@ -305,7 +321,11 @@ private fun samples() {
     }
 }
 
-private fun reader(cancel: Boolean, teardown: Boolean = false) {
+private enum class End { COMPLETE, RETIRE, CLOSE, QUEUED_PULL, QUEUED_RETIRE }
+
+private fun reader(end: End) {
+    val cancel = end != End.COMPLETE
+    var closed = false
     val posts = LinkedBlockingQueue<() -> Unit>()
     val seen = mutableListOf<Int>()
     var ended = false
@@ -340,20 +360,39 @@ private fun reader(cancel: Boolean, teardown: Boolean = false) {
             send()
             receive()
             check(!ended && seen.size == index + 1) { "a value arrived before the next read" }
-            if (teardown) {
+            val retire = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN).putInt(8).putLong(-42).array()
+            val pull = ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN).putInt(16).putLong(-42).putLong(2).array()
+            if (end == End.QUEUED_PULL || end == End.QUEUED_RETIRE) {
+                // Keep the worker busy until teardown interrupts it and discards the queue.
+                frame = ByteBuffer.allocate(37).order(ByteOrder.LITTLE_ENDIAN)
+                    .putInt(33).putLong(44).putLong(0)
+                    .putInt(5).put("scale".toByteArray()).putInt(4).put("wait".toByteArray()).array()
+                send()
+                val thread = checkNotNull(waiting.poll(20, TimeUnit.SECONDS))
+                frame = if (end == End.QUEUED_PULL) pull else retire
+                send()
                 calls.closeCalls()
-                return@repeat
+                closed = true
+                thread.join(30_000)
+                check(!thread.isAlive && interrupted.remove()) { "active call survived teardown" }
+            } else if (end == End.CLOSE) {
+                calls.closeCalls()
+                closed = true
+            } else {
+                frame = if (cancel) retire else pull
+                send()
             }
-            frame = if (cancel) ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN).putInt(8).putLong(-42).array()
-                else ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN).putInt(16).putLong(-42).putLong(2).array()
-            send()
         }
         receive()
         check(ended == !cancel)
         check(finishes.poll(20, TimeUnit.SECONDS) == (if (cancel) 1 else 3))
         check(finishes.isEmpty())
+        if (cancel) {
+            val late = refusals.remove()
+            check(late == "Subscription retired") { late }
+        }
     } finally {
-        if (!teardown) calls.closeCalls()
+        if (!closed) calls.closeCalls()
     }
 }
 
