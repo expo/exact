@@ -11,6 +11,7 @@ pub fn missing_gradle(plan: &exact_plan::Plan, app: &Path) -> Option<String> {
     let used = [maps::used, push::used, scanner::used, webkit::used];
     let config = crate::hybrid_verify::app_config(app).ok()?;
     let linked = used.iter().any(|used| used(plan))
+        || super::age::provider(plan).is_some()
         || vision::faces(plan)
         || language_model::provider(plan).is_some()
         || push::credential_manager(plan, &config).ok()?.is_some();
