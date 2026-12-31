@@ -158,8 +158,7 @@ impl Sounds {
             return false;
         };
         if stream.failed() {
-            self.detach();
-            if self.start(self.usage).is_err() {
+            if !self.reopen() {
                 self.stop();
                 return true;
             }
