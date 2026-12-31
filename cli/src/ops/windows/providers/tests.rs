@@ -319,7 +319,7 @@ component App:
 }
 
 #[test]
-fn an_app_with_pictures_on_the_clipboard_plays_no_video() {
+fn an_app_with_pictures_on_the_clipboard_also_plays_a_video() {
     let modules = contract::root::checkout().join("modules/packages/clipboard/tests");
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
@@ -330,18 +330,20 @@ fn an_app_with_pictures_on_the_clipboard_plays_no_video() {
     )
     .unwrap();
     fs::write(root.join("assets/clip.mp4"), b"clip").unwrap();
-    for (fixture, names, answer, call) in [
+    for (fixture, names, answer, call, feature) in [
         (
             "image",
             "writeImage",
             "unit parallel",
             "writeImage(source=\"assets/badge.png\")",
+            "clipboard-image",
         ),
         (
             "paste-picture",
             "readImage, ClipboardImage",
             "ClipboardImage",
             "readImage()",
+            "clipboard-read-image",
         ),
     ] {
         fs::copy(
@@ -362,11 +364,18 @@ component App:
 "#
         );
         fs::write(root.join("app.contract"), page).unwrap();
-        let error = super::super::compile(root, false).err().unwrap();
-        assert!(
-            error.contains("without `readImage` or `writeImage`"),
-            "{error}"
-        );
+        let package = super::super::compile(root, false).unwrap();
+        assert_eq!(package.runner.name(), "video");
+        let (_, _, art) = exact_windows_api::decode(&package.bytes, package.runner).unwrap();
+        assert_eq!(art.videos["assets/clip.mp4"], b"clip");
+        let (stage, _) = package.modules.unwrap();
+        let program = (&stage, false, false);
+        let source = contract::root::checkout();
+        let (_, manifest) =
+            super::program(program, &source, package.runner, "clip", &[], None).unwrap();
+        for feature in ["video", feature] {
+            assert!(manifest.contains(&format!("{feature:?}")), "{manifest}");
+        }
     }
 }
 
@@ -961,6 +970,10 @@ fn plain_windows_tests_name_the_build_prerequisites() {
         tools.contains("Windows tests") && source.contains("Windows tests"),
         "{tools} {source}"
     );
+    assert!(
+        tools.contains("`share`") && source.contains("`share`"),
+        "{tools} {source}"
+    );
 }
 
 fn reader() -> tempfile::TempDir {
@@ -1449,3 +1462,4 @@ fn clipboard_text_guide_links_only_the_text_reader() {
 }
 
 mod packages;
+mod share;

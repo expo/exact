@@ -264,7 +264,7 @@ component App:
 
 A browser reports a closed sheet and some of its own failures as the same [`AbortError`](https://www.w3.org/TR/web-share/#share-method). Exact answers `"cancelled"` only when the error's message says that the share was cancelled, so a browser that words it otherwise gives a failure. Firefox can translate that message, and a closed sheet then counts as a failure. The web never answers `"completed"`, which is for a host that knows the share was finished.
 
-Keep `disabled=pending(outcome)` on the button: a second share fails while a sheet is open, and the mutation then follows the second. In a test, `answer call "share" with "cancelled"` stands for the person, and `fail call "share" as unavailable` for a browser that refuses. On iOS and macOS the activity or service can report `"completed"` or `"cancelled"`. Android, Linux and Windows refuse a share sent to a mutation.
+Keep `disabled=pending(outcome)` on the button: a second share fails while a sheet is open, and the mutation then follows the second. In a test, `answer call "share" with "cancelled"` stands for the person, and `fail call "share" as unavailable` for a browser that refuses. On iOS and macOS the activity or service can report `"completed"` or `"cancelled"`. Windows also reports both, or `"handoff"` when the chosen app does not say how it ended. Android and Linux refuse a share sent to a mutation.
 
 ### Share a file
 
