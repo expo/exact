@@ -106,34 +106,12 @@ fn a_quick_double_toggle_never_shows_two() {
     assert_eq!(window.due(), None);
 }
 
-/// The exit has a first keyframe of its own and starts partway.
 #[test]
-fn a_quick_double_toggle_goes_on_with_the_entrance() {
-    let exit = r#"-exact-exit-animation="leave 1s linear -200ms both""#;
-    let entrance = r#"animation="appear 1s linear both""#;
-    for (entrance, start) in [("", 1.), (entrance, 0.5)] {
-        let style = format!("{entrance} {exit}");
-        let rule = "from opacity=0.8\n  to opacity=0";
-        let mut window = Window::open(&page(&card(&style), rule));
-        window.wait(500.);
-        window.click("next");
-        window.click("next");
-        for (wait, more) in [(0., 0.), (250., 0.25), (250., 0.5)] {
-            window.wait(wait);
-            let shown = 1. - f64::from(pixel(&window.display, 100, 70) >> 8 & 255) / 255.;
-            let expected = f64::min(start + more, 1.);
-            assert!((shown - expected).abs() < 0.02, "{shown}, not {expected}");
-        }
-        assert_eq!(window.due(), None);
-    }
-}
-
-#[test]
-fn an_exit_that_is_over_when_the_element_returns_has_ended() {
+fn an_element_that_returns_after_its_exit_enters_afresh() {
     let exit = r#"-exact-exit-animation="leave 1s linear both""#;
     let mut window = Window::open(&page(&card(exit), ALL));
     let rest = picture(&window);
-    window.click("then");
+    window.click("next");
     window.wait(990.);
     // The exit ends between the press and the release that brings the element back.
     let (x, y) = support::middle(&window.display, "next");
@@ -141,8 +119,7 @@ fn an_exit_that_is_over_when_the_element_returns_has_ended() {
     window.now.set(window.now.get() + 20.);
     send(&mut window.display, MouseUp(x, y, NONE));
     assert!(same(&picture(&window), &rest));
-    window.wait(10.);
-    assert_eq!(window.text("ended"), "1");
+    assert_eq!(window.due(), None);
 }
 
 #[test]

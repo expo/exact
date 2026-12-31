@@ -376,3 +376,46 @@ component App:
     assert!(effect.pose.is_none(), "{effect:?}");
     assert_eq!((effect.dx, effect.opacity), (50, Some(0.5)));
 }
+
+/// The exit has a first keyframe of its own and starts partway.
+#[test]
+fn an_element_that_returns_between_two_frames_goes_on_as_if_it_had_stayed() {
+    for (entrance, start) in [("", 1.), (r#"animation="appear 1s linear both""#, 0.5)] {
+        let source = format!(
+            r#"keyframes appear:
+  from opacity=0
+keyframes leave:
+  from opacity=0.8
+  to opacity=0
+component App:
+  state shown = true
+  action toggle:
+    shown = !shown
+  view:
+    column:
+      button "Toggle" testId="toggle" press=toggle
+      if shown:
+        box testId="box" width=20 height=20 {entrance} -exact-exit-animation="leave 1s linear -200ms both"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut motion = Motion::of(&plan, |_| Ok(())).unwrap().unwrap();
+        let links = exact_linux_api::desktop_links();
+        let mut host: Host = Host::boot_product(plan, "/", (), (), (200, 100), links).unwrap();
+        host.frame().unwrap();
+        motion.follow(&host, (1., 1.)).unwrap();
+        motion.advance(500.).unwrap();
+        motion.follow(&host, (1., 1.)).unwrap();
+        for _ in 0..2 {
+            host.press(host.find("toggle").unwrap()).unwrap();
+        }
+        for more in [0., 0.25, 0.5] {
+            motion.advance(500. + more * 1000.).unwrap();
+            motion.follow(&host, (1., 1.)).unwrap();
+            assert!(motion.leaving().is_empty());
+            let shown = motion.effect(host.find("box").unwrap()).opacity;
+            let expected = f64::min(start + more, 1.) as f32;
+            assert!((shown.unwrap_or(1.) - expected).abs() < 0.01, "{shown:?}");
+        }
+    }
+}
