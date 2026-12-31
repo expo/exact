@@ -964,11 +964,13 @@ fn seeded_every_host_counts_the_settings_of_entries_it_does_not_build() {
         "app.ts",
         "export function appBase() { return import.meta.env.APP_BASE ?? '' }",
     );
-    write("share.ts", "export function submit({score}: {score: string}) { return {outcome: 'done', message: score + import.meta.env.SHARE_BASE} as const }");
+    let share = "export function submit({score}: {score: string}) { return {outcome: 'done', message: score + import.meta.env.SHARE_BASE} as const }";
+    write("share.ts", share);
     write(
         "watchos.ts",
         "export function watchBase() { return import.meta.env.WATCH_BASE ?? '' }",
     );
+    let cache = tempfile::tempdir().unwrap();
     let run = |host: &str, verb: &str, unread: bool| {
         let mut env = vec!["APP_BASE", "SHARE_BASE", "WATCH_BASE"];
         env.extend(unread.then_some("NO_READER"));
@@ -984,6 +986,7 @@ fn seeded_every_host_counts_the_settings_of_entries_it_does_not_build() {
         }
         write("app.json", &manifest.to_string());
         let out = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .env("EXACT_NATIVE_CACHE", cache.path())
             .current_dir(app.path())
             .args([verb, host, "--json"])
             .output()
@@ -1006,6 +1009,23 @@ fn seeded_every_host_counts_the_settings_of_entries_it_does_not_build() {
     }
     let (passed, _, report) = run("web", "build", false);
     assert!(passed, "{report}");
+
+    // A warm native build must still notice when the last reader goes away.
+    std::fs::remove_file(app.path().join("share.ts")).unwrap();
+    let (passed, unused, report) = run("macos", "check", false);
+    assert!(
+        !passed && unused == 1 && report.to_string().contains("SHARE_BASE"),
+        "{report}"
+    );
+
+    // The window no longer calls appBase. The share build must count its read and report the unused name.
+    write("share.ts", share);
+    write("app.contract", "routes nav:\n  home \"/\"\n  share \"/share\"\ncomponent App:\n  view:\n    text searchParam(top(nav), \"score\")\n");
+    let (passed, unused, report) = run("ios", "check", true);
+    assert!(
+        !passed && unused == 1 && report.to_string().contains("NO_READER"),
+        "{report}"
+    );
 }
 
 #[test]

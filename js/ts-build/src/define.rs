@@ -2,7 +2,7 @@
 use crate::{bundle_error, BuildError, BuildMode};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Explicit public configuration embedded in the bundle. Never supply secrets.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
@@ -29,20 +29,28 @@ impl PublicEnv {
         }
     }
 
-    pub(super) fn declarations<'a>(
+    pub(super) fn check(
         &self,
         app: &Path,
+        entry: &str,
         reads: &BTreeSet<String>,
-        types: &'a str,
-    ) -> Result<Cow<'a, str>, BuildError> {
-        check_settings(app, &self.settings, reads, |key| {
-            self.contract_reads.contains(key)
-        })?;
+    ) -> Result<(), BuildError> {
+        check_settings(
+            app,
+            entry,
+            &self.settings,
+            reads,
+            |key| self.contract_reads.contains(key),
+            None,
+        )
+    }
+
+    pub(super) fn declarations<'a>(&self, types: &'a str) -> Cow<'a, str> {
         let mut types = Cow::Borrowed(types);
         if !self.settings.is_empty() {
             declare_settings(types.to_mut(), &self.settings);
         }
-        Ok(types)
+        types
     }
 
     /// Accept an ASCII identifier of at most 128 bytes and a value of at most
@@ -95,20 +103,6 @@ impl PublicEnv {
     }
 }
 
-/// The entries that only the iPhone build carries. Every host builds from one app.json, so each
-/// build counts the settings that these read.
-const OTHER_ENTRIES: [&str; 2] = ["share.ts", "watchos.ts"];
-
-fn entry_reads(app: &Path, entry: &str) -> Result<BTreeSet<String>, BuildError> {
-    let mut roots = crate::snapshot::PackageRoots::default();
-    let staged = crate::snapshot::stage(app, entry, None, Some(&mut roots), None);
-    let staged = staged.map_err(|mut error| {
-        error.message = format!("{entry}: {}", error.message);
-        error
-    })?;
-    Ok(staged.work.env_reads)
-}
-
 /// Replace only environment property reads, preserving `typeof process` probes.
 pub fn define_args(mode: BuildMode, public_env: &PublicEnv) -> Vec<String> {
     let mode = match mode {
@@ -139,9 +133,11 @@ pub(super) fn declare_settings(types: &mut String, settings: &BTreeMap<String, O
 
 pub(super) fn check_settings(
     app: &Path,
+    current: &str,
     settings: &BTreeMap<String, Option<String>>,
     reads: &BTreeSet<String>,
     contract_read: impl Fn(&str) -> bool,
+    mut probes: Option<&mut BTreeSet<PathBuf>>,
 ) -> Result<(), BuildError> {
     if reads.contains("") {
         return Err(bundle_error(
@@ -155,11 +151,34 @@ pub(super) fn check_settings(
         .keys()
         .filter(|key| !reads.contains(*key) && !contract_read(key))
         .collect();
-    for entry in OTHER_ENTRIES {
-        if !unread.is_empty() && app.join(entry).is_file() {
-            let reads = entry_reads(app, entry)?;
-            unread.retain(|key| !reads.contains(*key));
+    // One manifest covers all hosts. Only stage another entry if it could explain an
+    // unread setting, and keep the current entry's reads from its original snapshot.
+    for entry in ["app.ts", "share.ts", "watchos.ts"] {
+        if unread.is_empty() {
+            break;
         }
+        if entry == current {
+            continue;
+        }
+        let path = app.join(entry);
+        if let Some(paths) = &mut probes {
+            paths.insert(path.clone());
+        }
+        if !path.is_file() {
+            continue;
+        }
+        let staged = crate::snapshot::stage(
+            app,
+            entry,
+            None,
+            Some(&mut Default::default()),
+            probes.as_deref_mut(),
+        )
+        .map_err(|mut error| {
+            error.message = format!("{entry}: {}", error.message);
+            error
+        })?;
+        unread.retain(|key| !staged.work.env_reads.contains(*key));
     }
     if let Some(key) = unread.first() {
         return Err(bundle_error(format!(

@@ -214,11 +214,14 @@ pub(super) fn info(
 pub fn check_handler(
     manifest: &Value,
     map: &contract::SourceMap,
-    compile: bool,
+    compile: Option<&exact_plan::Plan>,
     development: bool,
 ) -> std::result::Result<(), String> {
-    if let Some(handler) = handler(manifest, map)?.filter(|_| compile) {
-        self::compile(handler, map, development)?;
+    if let (Some(handler), Some(plan)) = (handler(manifest, map)?, compile) {
+        let dir = map.compiled_app_root();
+        let checks_app = dir.join("app.ts").is_file()
+            && !app_bytecode::remaining_sources(plan, &app_code::sources(dir)?).is_empty();
+        self::compile(handler, map, development, checks_app)?;
     }
     Ok(())
 }
@@ -278,6 +281,7 @@ pub(super) fn compile(
     handler: Handler,
     map: &contract::SourceMap,
     development: bool,
+    checks_app: bool,
 ) -> std::result::Result<ShareCode, String> {
     use exact_js_ts_build::{build_app, compile_to_ibc, BuildMode, BuildRequest, PublicEnv};
     let Handler {
@@ -313,8 +317,8 @@ export type TypeScriptSources = {{
 "#
     );
     let settings = map.app_settings()?;
-    let read: Vec<_> = if dir.join("app.ts").is_file() {
-        // The build of app.ts refuses a setting that no file reads.
+    let read: Vec<_> = if checks_app {
+        // The app.ts build reports unused names once for the whole app.
         settings.keys().cloned().collect()
     } else {
         map.api_bases().keys().cloned().collect()
