@@ -134,7 +134,10 @@ impl Lowerer<'_> {
             return Ok(());
         };
         let keyed = kind(&key);
-        let mut differs = self.visible_readers.iter().filter(|r| keyed != Some(r.kind));
+        let mut differs = self
+            .visible_readers
+            .iter()
+            .filter(|r| keyed != Some(r.kind));
         match differs.find(|r| reads(r)) {
             Some(r) => {
                 let remedy = match keyed {
