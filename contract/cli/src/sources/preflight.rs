@@ -1211,9 +1211,7 @@ impl Loader<'_, '_> {
                     || !reader.operations.contains_key(name)
                     || refused
                     || linked
-                        && (host == "linux"
-                            || host == "ios"
-                                && reader.name == local::calls::PACKAGE_ID)
+                        && (host == "linux" || local::runs_beside_collection(reader.name, host))
                     || crate::module_targets::call_refusal(reader.name, name, host).is_some()
                     // The other hosts hear a click only in an app without a collection.
                     || (host, reader.name, name)

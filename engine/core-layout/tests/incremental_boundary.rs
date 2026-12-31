@@ -243,11 +243,11 @@ fn resize_out_and_back_after_boundary_patch_never_reuses_stale_interior() {
     // And verify the receipt on resize-back updated rows[2].1 to 32px!
     let text_updated = last_receipts.iter().any(|(_, _, r)| {
         r.ops.iter().any(|op| match op {
-            ReceiptOp::Update { key, geometry } => {
-                key.0 == rows[2].1 && geometry.size.height.raw() == 32 * 64
+            ReceiptOp::Update { key, shown } => {
+                key.0 == rows[2].1 && shown.size.height.raw() == 32 * 64
             }
-            ReceiptOp::Insert { key, record } => {
-                key.0 == rows[2].1 && record.geometry.size.height.raw() == 32 * 64
+            ReceiptOp::Insert { key, shown, .. } => {
+                key.0 == rows[2].1 && shown.size.height.raw() == 32 * 64
             }
             _ => false,
         })
@@ -441,9 +441,9 @@ fn short_circuit_reorder_then_root_relayout_emits_exact_delta() {
         for (_, is_root, receipt) in res.receipts.iter() {
             for op in &receipt.ops {
                 match op {
-                    ReceiptOp::Insert { key, record } if key.1 == 0 => {
+                    ReceiptOp::Insert { key, placement, .. } if key.1 == 0 => {
                         if *is_root || key.0 != list {
-                            positions.insert(key.0, record.placement.offset.y.raw());
+                            positions.insert(key.0, placement.offset.y.raw());
                         }
                     }
                     ReceiptOp::Replace { key, offset, .. } if key.1 == 0 => {

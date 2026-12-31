@@ -507,6 +507,11 @@ pub(super) fn check_swift(
     uses_app_code: bool,
 ) -> Result<()> {
     use exact_apple_stamp::plist::{bundle_id_override, sanitize_bundle_stem};
+    if manifest.json["renderer"] == "uniform" {
+        if let Some(message) = crate::admit::uniform_stroke_refusal(plan) {
+            return Err(Failure::check(message));
+        }
+    }
     reject_if!(exact_core_plan::host_facts::reads_frames(plan) =>
         Failure::check("`exactFrames()` needs a window counter. Build a standalone iOS app from source."));
     if uses_app_code {
@@ -713,6 +718,7 @@ fn inspect(
         classify::unlinked_pane_choice(plan),
         classify::unlinked_inspector_width(plan),
         classify::unlinked_sidebar(plan),
+        classify::unlinked_atom_faces(plan),
         classify::unlinked_reader(plan),
         classify::unlinked_editor_find(plan).filter(|_| canvas.drawers.is_empty()),
     ];

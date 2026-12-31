@@ -3,6 +3,8 @@ use super::*;
 
 #[path = "contacts_tests/areas.rs"]
 mod areas;
+#[path = "contacts_tests/menus.rs"]
+mod menus;
 
 const PAGE: &str = r#"component App:
   state log = ""

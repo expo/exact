@@ -204,7 +204,7 @@ pub(super) fn button_around(widget: &Widget) -> Option<Button> {
 
 /// Gives the contact to the gesture, which cancels the press of a button. GTK shows everything
 /// under a held pointer as pressed until the release, so that look ends here.
-pub(super) fn claim(gesture: &GestureDrag, hit: &Widget) -> bool {
+pub(super) fn claim(gesture: &impl IsA<gtk4::Gesture>, hit: &Widget) -> bool {
     let claimed = gesture.set_state(EventSequenceState::Claimed);
     let mut shown = claimed.then(|| hit.clone());
     while let Some(widget) = shown {
@@ -218,6 +218,9 @@ fn row(gesture: &GestureDrag) -> Option<(Fixed, Widget)> {
     let widget = gesture.widget()?;
     Some((widget.parent()?.downcast().ok()?, widget))
 }
+
+/// Names the gesture of an element that a held finger is for.
+pub(super) const HOLDS: &str = "exact-holds";
 
 pub(super) type Attach = fn(
     &Control,
@@ -264,6 +267,9 @@ pub(super) fn attach(
     }
     let key = u64::from(target.node);
     let gesture = GestureDrag::new();
+    if spec.contains("long-press") {
+        gesture.set_name(Some(HOLDS));
+    }
     gesture.set_propagation_phase(gtk4::PropagationPhase::Capture);
     let active = Rc::new(RefCell::new(None::<Drag>));
     let begin = active.clone();

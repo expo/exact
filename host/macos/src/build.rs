@@ -281,6 +281,9 @@ pub fn embedded_swift_mapped(
     reject_if!(exact_core_plan::native_tables::root_before_unload(plan) != Ok(false)
         || exact_core_plan::calls_command(plan, "cancelClose") =>
         "Remove beforeunload and cancelClose() from the embedded session. They require one standalone window.");
+    if let Some((_, message)) = delivery::check_mac(plan, app, false) {
+        return Err(message);
+    }
     EmbeddedSwift::check_inputs(app, plan)?;
     let config = MacosAppConfig::load(app)?;
     config.validate_workspace(plan)?;
@@ -640,7 +643,9 @@ fn build_compiled(
     let use_pack = release.host_pack.is_some() || release.export_host_pack;
     let standalone = !use_pack && origin.is_none();
     let admitted = config.workspace_columns(plan);
-    if let Err(refusal) = admitted.and_then(|_| config.admit_document(plan, standalone)) {
+    if let Err(refusal) =
+        admitted.and_then(|_| config.admit_document(plan, origin.is_some(), use_pack))
+    {
         return Err(presentation(compiled.plan, compiled.map, vec![refusal]));
     }
     let launch_sources = crate::launch::sources(app_dir, &config.launch)?;

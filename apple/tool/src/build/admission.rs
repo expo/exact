@@ -236,6 +236,9 @@ pub(super) fn admit(
             }
         }
         if manifest.json["renderer"] == "uniform" && resident.is_none() && !reference {
+            if let Some(message) = crate::admit::uniform_stroke_refusal(&compiled.0) {
+                refusals.push(message.into());
+            }
             let ordinary = origin.is_none() && !has_canvas && !gpu;
             if ordinary && (own.is_tier2() || own.promote_tier2()) {
                 own.config.uniform = true;
@@ -275,6 +278,8 @@ pub(super) fn admit(
             &check,
         )?;
         let manifest = &*activities::for_plan(manifest, &compiled.0, origin.is_some());
+        own.config.script_streams = compiled.1.imports_module_stream();
+        own.packages.script_streams = own.config.script_streams;
         own.activity_presses = activities::pressed(manifest);
         widgets::check_shortcuts(manifest, &compiled.0, &own.packages).map_err(Failure::check)?;
         own.packages
