@@ -326,7 +326,13 @@ The row must be the last child of the route's outer element, and the screen need
 
 ### Put controls beside the search field
 
-On iOS and macOS, one control can stand with the search field and choose what it searches. Write it next to the `input`, with `toolbarPlacement="search"` and the field's `id` in `aria-controls`. A `select` becomes a row of scopes. On both platforms, [`select multiple`](controls.md#choose-several-values-on-the-web) puts a removable token in the field for each selected option. A `button` with `aria-pressed` turns one scope on and off, and shows its image if it has one.
+On iOS and macOS, a search field can have both scopes and removable tokens. Put the controls beside the `input` in a header or on the page. Give each one `toolbarPlacement="search"` and set its `aria-controls` to the field's `id`.
+
+A single `select` supplies the scopes. A [`select multiple`](controls.md#choose-several-values-on-the-web) puts a token in the field for each selected option. Use either select or both, in either order. Changing scope keeps the query, the insertion point and the tokens. Removing a token sends the remaining values to the multiple select's `change` action and leaves the scope alone.
+
+For a single on/off filter, use a `button` with `aria-pressed` in place of the selects. The button shows its image if it has one.
+
+This iOS example starts with a Due token. To use it on macOS, omit `toggle`, `searchScopeActivation` and the Done button and its action.
 
 ```contract
 routes nav:
@@ -335,13 +341,18 @@ routes nav:
 component App:
   state query = ""
   state scope = "book"
+  state due = true
   state pad = false
   action search(value: string):
     query = value
   action choose(value: string):
     scope = value
+  action filters(ids: string[]):
+    due = ids.length > 0
   action searching(event: ToggleEvent):
     pad = event.newState == "open"
+  action showDue:
+    due = true
   action done:
     close("words")
   view:
@@ -355,7 +366,11 @@ component App:
               select value=scope change=choose aria-controls="words" aria-label="Search in" toolbarPlacement="search" searchScopeActivation="text-entry":
                 option "This Book" value="book"
                 option "Library" value="library"
+              select multiple change=filters aria-controls="words" toolbarPlacement="search":
+                option "Due" value="due" selected=due
           text `${query} in ${scope}`
+          if !due:
+            button "Show due words" press=showDue
           if pad:
             button "Done" press=done
 ```
