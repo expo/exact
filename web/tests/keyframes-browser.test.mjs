@@ -958,14 +958,28 @@ keyframes slide:
 keyframes enter:
   from opacity=0 translate="0 80px"
   to opacity=1 translate="0 0"
+keyframes appear:
+  from opacity=0
+  to opacity=1
+keyframes darken:
+  to background-color="#000000"
 component App:
   state tip = true
+  state ink = true
+  state ease = true
+  state loop = true
   state card = true
   state deep = true
   state rows = 3
   state long = 200
   action toggleTip:
     tip = !tip
+  action toggleInk:
+    ink = !ink
+  action toggleEase:
+    ease = !ease
+  action toggleLoop:
+    loop = !loop
   action toggleCard:
     card = !card
   action toggleDeep:
@@ -977,12 +991,22 @@ component App:
   view:
     column width=300:
       button "Tip" testId="toggle-tip" press=toggleTip
+      button "Ink" testId="toggle-ink" press=toggleInk
+      button "Ease" testId="toggle-ease" press=toggleEase
+      button "Loop" testId="toggle-loop" press=toggleLoop
       button "Card" testId="toggle-card" press=toggleCard
       button "Deep" testId="toggle-deep" press=toggleDeep
       button "Row" testId="toggle-row" press=toggleRow
       button "Long" testId="toggle-long" press=toggleLong
       if tip:
         text "tip" -exact-exit-animation="leave 2s linear both"
+      if ink:
+        text "ink" background-color="#ffffff" -exact-exit-animation="darken 2s linear both"
+      if ease:
+        text "ease" -exact-exit-animation="leave 2s ease-in both"
+      if loop:
+        text "twice" animation="appear 400ms linear 2" -exact-exit-animation="leave 2s linear both"
+        text "backwards" animation="appear 400ms linear reverse" -exact-exit-animation="leave 2s linear both"
       if card:
         text "card" animation="enter 400ms linear" -exact-exit-animation="slide 2s linear both"
       if deep:
@@ -996,7 +1020,7 @@ component App:
           text \`long \${i}\` height=48 -exact-exit-animation="leave 2s linear both"
 `;
 
-for (const engine of ['chromium', 'firefox', 'webkit']) {
+for (const engine of ['chromium', 'firefox', ...(process.platform === 'darwin' ? ['webkit'] : [])]) {
   test(`${engine}: an element that returns during its exit shows once and goes on from there`, async () => {
     await withBrowserApp('exit-return', async (app, chromium) => {
       const browser = engine === 'chromium' ? chromium : await suiteBrowser(engine);
@@ -1037,6 +1061,33 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
             expect(await press(button, name, 0), name).toEqual([[0.88, 0, false]]);
             expect(await look(name, 125), name).toEqual([[0.94, 0, false]]);
             expect(await look(name, 1e6), name).toEqual([[1, 0, false]]);
+          }
+          // So does any other value that the exit animates.
+          const ink = () => page.evaluate(() => {
+            const [el, ...more] = [...document.querySelectorAll('*')].filter(el => el.textContent.trim() === 'ink' && !el.children.length);
+            return [Number(getComputedStyle(el).backgroundColor.match(/\d+/)[0]), more.length];
+          });
+          for (const [step, ms, shade] of [[press, 1000, 128], [press, 0, 128], [look, 500, 191], [press, 0, 191], [press, 0, 191], [look, 1e6, 255]]) {
+            await (step === press ? press('ink', 'ink', ms) : look('ink', ms));
+            const [red, others] = await ink();
+            expect(Math.abs(red - shade), `${red} for ${shade}`).toBeLessThan(2);
+            expect(others).toBe(0);
+          }
+          // The way back has the easing of the exit.
+          const [[left]] = await press('ease', 'ease', 1000);
+          expect(left).toBeCloseTo(1 - 0.315, 1);
+          expect(await press('ease', 'ease', 0)).toEqual([[left, 0, false]]);
+          const [[half]] = await look('ease', 500);
+          // A linear way back would be at 0.84.
+          expect(Math.abs(half - 0.78), `${half} half way`).toBeLessThan(0.02);
+          // An entrance that repeats or plays backwards keeps its own frames under the way back.
+          for (const name of ['twice', 'backwards']) {
+            await look(name, 1e6);
+            await press('loop', name, 1000);
+            expect(await press('loop', name, 0), name).toEqual([[0.5, 0, false]]);
+            expect(await page.evaluate(name => document.getAnimations()
+              .filter(a => a.animationName && a.effect.target.textContent.trim() === name)
+              .map(a => a.effect.getKeyframes().map(frame => frame.opacity)), name), name).toEqual([['0', '1']]);
           }
           expect(await look('card', 1e6)).toEqual([[1, 0, false]]);
           expect(await press('card', 'card', 1000)).toEqual([[0.5, 20, true]]);

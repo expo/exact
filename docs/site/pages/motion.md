@@ -960,7 +960,7 @@ component App:
         text "Hint" animation="appear 300ms ease-out both" -exact-exit-animation="leave 2s linear both"
 ```
 
-- An `animation` that plays once and forwards starts from the opacity and the place of the departing element instead of its first keyframe.
+- An `animation` that plays once and forwards starts from what the departing element showed, such as its opacity and place, instead of from its first keyframe.
 - Without one, the element comes back in the time that it had been leaving, with the easing of the exit.
 - It is a new element, so state inside it, such as typed text, starts again.
 

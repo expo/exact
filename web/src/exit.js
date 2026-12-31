@@ -105,12 +105,12 @@ function captureExit(node,effects,lost,leaving){
   for(const name of css)if(name.startsWith('--exact-mode-'))copy.style.setProperty(name,css.getPropertyValue(name));
   /*}else{*//*}modes*/
   // The holder has no size, so take the box from the used values. A shorthand can
-  // return an authored percentage. The transforms and the opacity hold what a
-  // running animation shows.
+  // return an authored percentage. The transforms, the opacity and what the exit
+  // animates hold what a running animation shows.
   for(const name of ['font','lineHeight','color','colorScheme','direction','textAlign',
                      'letterSpacing','wordSpacing','whiteSpace','paddingTop','paddingRight',
                      'paddingBottom','paddingLeft','boxSizing','width','height',
-                     'opacity','translate','rotate','scale','transform'])copy.style[name]=css[name];
+                     'opacity','translate','rotate','scale','transform',...exitNames(effects)])copy.style[name]=css[name];
   // An inline box has no used width.
   if(css.width==='auto')Object.assign(copy.style,{boxSizing:'border-box',width:node.offsetWidth+'px',height:node.offsetHeight+'px'});
   Object.assign(copy.style,{
@@ -183,13 +183,16 @@ function playExit(entry){
 /*ends{*/  // Reduce Motion takes the copies away at once, which ends the motion as well.
   entry.node._move=Promise.all(entry.animations.map(a=>a.finished)).then(()=>true,()=>exitMotion.matches);
 /*}else{*//*}ends*/}
+// The properties that an exit animates.
+function exitNames(effects){
+  return effects.flatMap(([frames])=>frames.flatMap(Object.keys)).filter(name=>name!=='offset'&&name!=='easing');
+}
 // What the copy shows now, and how long the way back takes.
 function readExit(entry){
   const css=getComputedStyle(entry.copy);
-  const names=new Set(['opacity','translate','rotate','scale','transform']);
+  const names=new Set(['opacity','translate','rotate','scale','transform',...exitNames(entry.effects)]);
   entry.time=0;
   entry.effects.forEach(([frames,timing],i)=>{
-    for(const name of frames.flatMap(Object.keys))if(name!=='offset'&&name!=='easing')names.add(name);
     const {duration,delay,localTime}=entry.animations[i].effect.getComputedTiming();
     const time=Math.min(duration,Math.max(0,localTime-delay)+entry.rest);
     if(time<=entry.time)return;
