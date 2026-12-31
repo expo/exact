@@ -258,8 +258,8 @@ pub(crate) fn admit(plan: &Plan, census: &mut crate::census::Census) {
 
 /// Whether the view has a box that scrolls.
 pub(crate) fn scrolls(plan: &Plan) -> bool {
-    let mut nodes = plan.nodes.iter().enumerate();
-    nodes.any(|(site, node)| is_scroller(plan, site, &node))
+    plan.view_nodes()
+        .any(|(site, node)| is_scroller(plan, site, &node))
 }
 
 /// Browser restoration alone can run before a fade reveals the page. A stack of sheets

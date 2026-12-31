@@ -2,10 +2,18 @@
 use crate::{plan, projection, regressions_tests::fixture, route_scroll};
 
 #[test]
-fn scroll_restoration_manual_opts_out_of_scroll_kinds() {
-    let source = r#"component App
-  view
-    column
+fn a_route_saves_only_automatic_scroll_boxes_that_can_appear() {
+    let source = r#"type Facts = { arrangementAvailable: bool, prefersReducedMotion: bool }
+component App:
+  resource viewport = exactViewport() as shape Facts
+  view:
+    column:
+      if viewport.arrangementAvailable:
+        scroll height=120 testId="native":
+          text "Native"
+      if viewport.prefersReducedMotion:
+        scroll height=120 testId="conditional":
+          text "Conditional"
       scroll height=120 testId="default"
         text "Default"
       scroll height=120 scroll-restoration="auto" testId="auto"
@@ -21,7 +29,7 @@ fn scroll_restoration_manual_opts_out_of_scroll_kinds() {
         .into_iter()
         .map(|i| projection::props::literal(&plan, i, exact_kernel_style::PropId::TestId).unwrap())
         .collect();
-    assert_eq!(ids, ["default", "auto"]);
+    assert_eq!(ids, ["conditional", "default", "auto"]);
 }
 
 #[test]
