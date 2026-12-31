@@ -9,6 +9,7 @@
 //! element may sit only in an `svg` or `g`, takes only what applies to it,
 //! and handles no events (its `svg` is the one hit and accessibility box).
 
+use crate::components_frames::style_results;
 use crate::{err, tags, LowerError, Lowerer};
 use contract_syntax::{Attr, Expr, File, Span, TemplatePart};
 use exact_motion::animation::LONGHANDS;
@@ -46,7 +47,7 @@ pub(crate) const FE: [&str; 24] = [
 
 /// The SVG element tags inside an `svg`.
 pub(crate) fn is_element(tag: &str) -> bool {
-    FE.contains(&tag)
+    tag.starts_with("fe") && FE.contains(&tag)
         || matches!(
             tag,
             "g" | "path"
@@ -153,7 +154,7 @@ pub(crate) fn is_length_prop(attr: &str) -> bool {
             | "refX"
             | "refY"
             | "orient"
-    ) || FE_ATTRS.contains(&attr)
+    ) || crate::style_names::contains!(FE_ATTRS, attr)
 }
 
 /// A filter primitive's attributes, as props holding authored text.
@@ -407,7 +408,7 @@ impl Lowerer<'_> {
                         errors.push(LowerError {
                             id: "lower-keyframe-property",
                             message: format!(
-                                "`{}` cannot animate: keyframes take opacity, translate, scale, rotate, transform, stroke-dashoffset, r, cx, cy, x, y, rx, ry, color, background-color, border-color and its sides, -exact-tint-color, box-shadow, fill, stroke, font-weight, font-stretch, font-variation-settings and animation-timing-function",
+                                "`{}` cannot animate: keyframes take opacity, visibility, translate, scale, rotate, transform, stroke-dashoffset, r, cx, cy, x, y, rx, ry, color, background-color, border-color and its sides, -exact-tint-color, box-shadow, fill, stroke, font-weight, font-stretch, font-variation-settings and animation-timing-function",
                                 a.name
                             ),
                             span: a.span,
@@ -527,22 +528,64 @@ impl Lowerer<'_> {
         attrs: &[Attr],
     ) -> Result<(), LowerError> {
         let in_svg = in_svg(self.svg_depth > 0, parent_tag);
-        check_svg_attrs_with(tag, in_svg, attrs, &|a| {
-            if matches!(a.name.as_str(), "animation" | "-exact-exit-animation") {
-                self.check_animation_names(tag, &a.value)?;
-            }
-            if a.name == "animation" && timeline_bound(attrs) {
-                self.check_timeline_rows(&a.value)?;
-            }
-            if a.name == "-exact-exit-animation" {
-                exit_ends(&a.value)?;
-            }
-            Ok(())
-        })
+        check_svg_attrs_with(tag, in_svg, attrs, &|a| self.check_animation(tag, a, attrs))
     }
 
-    fn check_animation_names(&self, tag: &str, value: &Expr) -> Result<(), LowerError> {
-        each_literal(value, &mut |text, span| {
+    /// The names and the end of the animations in `a`, one of the element's `attrs`.
+    pub(crate) fn check_animation(
+        &self,
+        tag: &str,
+        a: &Attr,
+        attrs: &[Attr],
+    ) -> Result<(), LowerError> {
+        if matches!(a.name.as_str(), "animation" | "-exact-exit-animation") {
+            self.check_animation_names(tag, a)?;
+        }
+        if a.name == "animation" && timeline_bound(attrs) {
+            self.check_timeline_rows(&a.value)?;
+        }
+        if a.name == "-exact-exit-animation" {
+            self.check_exit_ends(&a.value)?;
+        }
+        Ok(())
+    }
+
+    /// Check each text that an animation can be: its literals, and what the build knows of the
+    /// `fn`s that it calls and the templates that it composes.
+    fn each_animation(
+        &self,
+        value: &Expr,
+        check: &mut dyn FnMut(&str, Span) -> Result<(), LowerError>,
+    ) -> Result<(), LowerError> {
+        each_literal(value, check)?;
+        let body = |name: &str| self.fns.get(name).map(|(_, body)| *body);
+        // A `fn` can call others along many paths.
+        let mut budget = 256;
+        let mut pending: Vec<_> = style_results(value).map(|e| (e, e.span())).collect();
+        while let Some((result, span)) = pending.pop() {
+            if budget == 0 {
+                break;
+            }
+            budget -= 1;
+            let lookup = |name: &str| self.fns.get(name).copied();
+            let texts = match (result, crate::keyframes::computed_string(result, &lookup)) {
+                (_, Some(text)) => vec![text],
+                (Expr::Call(name, ..), None) => {
+                    let results = body(name).into_iter().flat_map(style_results);
+                    pending.extend(results.map(|e| (e, span)));
+                    continue;
+                }
+                _ => crate::shorthands::texts(result, &body, &|_| false).unwrap_or_default(),
+            };
+            for text in texts {
+                check(&text, span)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn check_animation_names(&self, tag: &str, attr: &Attr) -> Result<(), LowerError> {
+        self.each_animation(&attr.value, &mut |text, span| {
             let Ok(list) = Animations::parse(text) else {
                 return Ok(()); // the row's own check names the grammar
             };
@@ -551,8 +594,8 @@ impl Lowerer<'_> {
                     return err(
                         "lower-animation-name",
                         format!(
-                            "`animation` names `{}`, and no `keyframes {}` is declared",
-                            a.name, a.name
+                            "`{}` names `{}`, and no `keyframes {}` is declared",
+                            attr.name, a.name, a.name
                         ),
                         span,
                     );
@@ -583,7 +626,7 @@ impl Lowerer<'_> {
     /// animation, so an endless one is refused too: CSS would show its end
     /// at every position, and the hosts hold its start.
     fn check_timeline_rows(&self, value: &Expr) -> Result<(), LowerError> {
-        each_literal(value, &mut |text, span| {
+        self.each_animation(value, &mut |text, span| {
             let Ok(list) = Animations::parse(text) else {
                 return Ok(());
             };
@@ -622,6 +665,19 @@ impl Lowerer<'_> {
                 }
             }
             Ok(())
+        })
+    }
+
+    /// An `-exact-exit-animation` must end (LLP 1063 D2): its node is removed when it does, so an
+    /// `infinite` or `paused` one is refused here.
+    fn check_exit_ends(&self, value: &Expr) -> Result<(), LowerError> {
+        self.each_animation(value, &mut |text, span| match Animations::parse(text) {
+            Ok(list) if list.validate_ending().is_err() => err(
+                "lower-exit-endless",
+                "an `-exact-exit-animation` must end: its node is removed when it does, so it cannot be `infinite` or `paused`",
+                span,
+            ),
+            _ => Ok(()),
         })
     }
 
@@ -690,6 +746,18 @@ impl Lowerer<'_> {
             },
             None => Vec::new(),
         };
+        // Every literal item is checked, also one that no animation uses or
+        // that joins a computed part. Names are checked against the keyframes.
+        for a in longs
+            .iter()
+            .filter(|a| a.name != "animation-name" && literal(&a.value))
+        {
+            for item in items(&text(&a.value)) {
+                Animation::default()
+                    .set_longhand(&a.name, &item)
+                    .map_err(|e| bad(a.span, format!("`{}`: {e}", a.name)))?;
+            }
+        }
         let value = if (short.is_none_or(|s| literal(&s.value)) || rm_ternary.is_some())
             && longs.iter().all(|a| literal(&a.value))
         {
@@ -818,7 +886,7 @@ pub(crate) fn check_svg_content(
             );
         }
     }
-    if tag != "svg" && is_element(tag) && !in_svg {
+    if element && !in_svg {
         return err(
             "lower-svg-content",
             format!("`{tag}` is an SVG element: it goes inside an `svg` or a `g`"),
@@ -965,21 +1033,6 @@ fn timeline_bound(attrs: &[Attr]) -> bool {
         a.name == "animation-timeline"
             && !matches!(&a.value, Expr::Str(v, _)
                 if v.trim().eq_ignore_ascii_case("auto") || v.trim().starts_with("-exact-clock("))
-    })
-}
-
-/// An `-exact-exit-animation` must end (LLP 1063 D2): its node is removed when it
-/// does, so an `infinite` or `paused` literal is refused here.
-fn exit_ends(value: &Expr) -> Result<(), LowerError> {
-    each_literal(value, &mut |text, span| {
-        match Animations::parse(text) {
-        Ok(list) if list.validate_ending().is_err() => err(
-            "lower-exit-endless",
-            "an `-exact-exit-animation` must end: its node is removed when it does, so it cannot be `infinite` or `paused`",
-            span,
-        ),
-        _ => Ok(()),
-    }
     })
 }
 

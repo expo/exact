@@ -1,6 +1,8 @@
 //! Field hints are compared with independently configured UIKit controls.
 #[path = "fields/completed.rs"]
 mod completed;
+#[path = "fields/formats.rs"]
+mod formats;
 #[path = "hourly/mod.rs"]
 mod hourly;
 #[path = "fields/xctest.rs"]
@@ -502,12 +504,16 @@ fn run_checks(name: &str, suite: &str, source: &str, assets: &[(&str, &[u8])]) -
         development: false,
         reference: false,
     };
-    let app = if matches!(name, "measured" | "inline-keyboard") {
+    let app = if matches!(name, "measured" | "inline-keyboard" | "pointer-tips") {
         build::build_app_core_from(options, name, &path)?
     } else {
         build::build_app_from(options, name, &path)?
     };
-    let mut device = Simulator::named(name)?;
+    let mut device = if name == "pointer-tips" {
+        Simulator::pad(name)?
+    } else {
+        Simulator::named(name)?
+    };
     device.install(&app)?;
     let file = format!("{suite}.json");
     let report = device.documents(&app)?.join(&file);
@@ -533,6 +539,21 @@ fn decorations_follow_live_edits_and_assignments() -> Result<()> {
         r#"    main padding=48 navigationKey=`${top(nav).id}`:
       header:
         input type="search" value=line input=editLine aria-label="Find" decorations=TextDecorations(value=line, spans=[TextDecorationSpan(name="mention", start=3, end=line.length)])"#,
+    );
+    let source = source.replace(
+        "  view:",
+        r#"  derive shown = "The quick brown fox"
+  derive found = TextDecorationSpan(name="tag", start=4, end=9)
+  derive paint = TextDecorations(value=shown, spans=step == 0 ? [found] : [])
+  view:"#,
+    );
+    let source = format!(
+        r#"{source}
+      column user-select="text" testId="group":
+        text shown decorations=paint testId="plain"
+      text "The **qui**ck brown fox" markup="markdown" text-transform="uppercase" decorations=paint testId="styled"
+      text "The **qui**ck brown fox" user-select="text" markup="markdown" decorations=paint
+"#
     );
     let result = run_checks("field-decorations", "decorations", &source, &[])?;
     assert_eq!(result["steps"], 19);
@@ -653,6 +674,12 @@ fn fields_and_scrollers_answer_where_they_are() -> Result<()> {
 }
 
 #[test]
+#[ignore = "formats a Markdown field on the iOS simulator"]
+fn seeded_format_waits_for_a_composition_and_logs_each_refusal() -> Result<()> {
+    run_checks("formats", "formats", &formats::app(), &[]).map(drop)
+}
+
+#[test]
 #[ignore = "presses inline atoms on the iOS simulator"]
 fn a_press_on_an_atom_runs_its_action() -> Result<()> {
     let source = include_str!("fields/press-atoms.contract");
@@ -691,4 +718,40 @@ fn vertical_input_submits_once() -> Result<()> {
 fn the_submit_ratchet_uses_only_a_line_field() {
     let plan = contract::compile(include_str!("fields/field_submit.contract")).unwrap();
     assert!(!exact_apple_tool::selection::textarea(&plan));
+}
+
+#[test]
+#[ignore = "edits italic comments on the iOS simulator"]
+fn comment_fonts_on_uikit() -> Result<()> {
+    // The shared decoration checks also exercise a navigation search field.
+    let source = include_str!("fields/comment.contract");
+    let source = format!("routes nav:\n  home \"/\"\n{source}").replace(
+        "    textarea",
+        r#"    main navigationKey=`${top(nav).id}`:
+      header:
+        input type="search" value=draft input=edit aria-label="Find"
+      textarea"#,
+    );
+    let assets = [
+        (
+            "Exeter-Regular.ttf",
+            include_bytes!("../../../fonts/exeter/Exeter-Regular.ttf").as_slice(),
+        ),
+        (
+            "Exeter-Italic.ttf",
+            include_bytes!("../../../fonts/exeter/Exeter-Italic.ttf").as_slice(),
+        ),
+        (
+            "Exeter-BoldItalic.ttf",
+            include_bytes!("../../../fonts/exeter/Exeter-BoldItalic.ttf").as_slice(),
+        ),
+    ];
+    run_checks("field-decorations", "decorations", &source, &assets).map(drop)
+}
+
+#[test]
+#[ignore = "rests an indirect pointer over adjacent days on an iPad simulator"]
+fn pointer_titles_follow_the_day_under_the_pointer() -> Result<()> {
+    let source = include_str!("fields/pointer-tips.contract");
+    run_checks("pointer-tips", "pointer-tips", source, &[]).map(drop)
 }

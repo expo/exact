@@ -115,13 +115,19 @@ pub fn command_args<'e>(name: &str, args: &'e [Expr]) -> Vec<Option<&'e Expr>> {
     }
     // @ref LLP 1096 D2, LLP 1125 D10 — the sound first, then `at`, `gain`,
     // `group`, `playbackRate` and `pan`, `none` where the author left the
-    // default (now, 1, no group, 1, centred), and `loop` where it is written.
+    // default (now, 1, no group, 1, centred), then optional `loop` and `session`.
     if name == "playSound" {
         let src = args.iter().find(|a| !matches!(a, Expr::NamedArg(..)));
-        return std::iter::once(src)
+        let mut values: Vec<_> = std::iter::once(src)
             .chain(["at", "gain", "group", "playbackRate", "pan"].map(named))
-            .chain(named("loop").map(Some))
             .collect();
+        let session = named("session");
+        let repeat = named("loop");
+        if repeat.is_some() || session.is_some() {
+            values.push(repeat);
+        }
+        values.extend(session.map(Some));
+        return values;
     }
     // @ref LLP 1125 D7 — the output and the data, then `at` (`none` for now).
     if name == "sendMIDI" {
@@ -234,13 +240,19 @@ pub(crate) struct FnBudget {
     chain: Vec<String>,
     expansions: u32,
     steps: u32,
+    /// The most `fn`s inside one another since the innermost shared body began.
+    deepest: usize,
     /// What each `fn` expanded for that call: its own steps, and its calls.
     spent: std::collections::BTreeMap<String, (u32, u32)>,
-    shared: std::collections::HashMap<String, Option<(exact_plan::FunctionsId, u32)>>,
+    shared: std::collections::HashMap<String, functions::Shared>,
+    /// Whether the body being compiled can call a body on evaluator steps
+    /// ([`Lowerer::sharing_general`]).
+    general: bool,
     ternary_types: std::collections::HashMap<*const Expr, Option<Ty>>,
 }
 
-const MAX_FN_DEPTH: usize = 32;
+/// Counted from the call outside every `fn`, so one `fn` more is inside another.
+const MAX_FN_DEPTH: usize = exact_plan::MAX_FUNCTION_DEPTH - 1;
 const MAX_FN_EXPANSIONS: u32 = 4096;
 const MAX_FN_STEPS: u32 = 32_768;
 
@@ -545,7 +557,19 @@ fn compile_template(
                 asm.str(id);
             }
             TemplatePart::Expr(x) => {
-                if !compile(l, asm, x, scope, locals)?.is_string() {
+                let ty = compile(l, asm, x, scope, locals)?;
+                if let (Ty::Option(inner), [_]) = (&ty, parts) {
+                    // An optional number of a control, which leaves the attribute out at `none`.
+                    let (none, end) = (asm.label(), asm.label());
+                    asm.jump_if_none(none).simple(Opcode::Unwrap);
+                    if !inner.is_string() {
+                        asm.call(Stdlib::ToString);
+                    }
+                    asm.jump(end).place(none);
+                    asm.simple(Opcode::Pop).simple(Opcode::None).place(end);
+                    return Ok(Ty::String);
+                }
+                if !ty.is_string() {
                     asm.call(Stdlib::ToString);
                 }
             }
@@ -666,6 +690,28 @@ fn compile_call(
     }
     if name == "formatId" && !l.fns.contains_key(name) {
         return crate::tagged_enums::compile_format_id(l, asm, args, span, scope, locals);
+    }
+    if matches!(name, "@sidebarSmall" | "@sidebarLarge") {
+        let plan = l.b.plan();
+        let key = exact_plan::Plan::SIDEBAR_SIZE;
+        let id = if let Some(index) = plan.resources.iter().position(|r| plan.str(r.name) == key) {
+            exact_plan::ResourcesId(index as u32)
+        } else {
+            let declared = plan
+                .sources
+                .iter()
+                .any(|s| plan.str(s.name) == "exactViewport");
+            let flag = l.ty_id(&Ty::Bool)?;
+            let ty =
+                l.b.record(key, &[("@sidebarSmall", flag), ("@sidebarLarge", flag)]);
+            if !declared {
+                l.b.source("exactViewport", &[], ty);
+            }
+            l.b.resource(key, "exactViewport", &[], ty, None)
+        };
+        asm.load_resource(id);
+        asm.field(if name == "@sidebarSmall" { 0 } else { 1 });
+        return Ok(Ty::Bool);
     }
     if name == "splitCollapsed" && !l.fns.contains_key(name) {
         let [_, Expr::Str(route, _)] = args else {
@@ -833,6 +879,9 @@ fn compile_call(
         return record(l, asm, name, args, scope, locals);
     }
     if let (contract_types::BUILTIN_SOME, [value]) = (name, args) {
+        if let Some(choice) = contract_types::optional_choice(value, scope, &l.types.shapes) {
+            return compile(l, asm, &choice, scope, locals);
+        }
         let held = compile(l, asm, value, scope, locals)?;
         if matches!(held, Ty::Option(_)) {
             return Ok(held);
@@ -849,7 +898,7 @@ fn compile_call(
                 return compile_value(l, asm, &value, scope, locals, motion);
             }
         }
-        let share = !motion && l.fn_budget.shared.contains_key(name);
+        let share = !motion && l.fn_budget.shares(name);
         let base = *locals;
         let param_tys = l.types.shapes.fns[name].0.clone();
         let mut params = Vec::new();
@@ -864,7 +913,7 @@ fn compile_call(
         }
         l.fn_budget.enter(name, span)?;
         let body = if share {
-            functions::call(l, asm, f, span)
+            functions::call(l, asm, (f, shared), span)
         } else {
             // Inline bodies see only their own parameters (LLP 1017 P5).
             let note = exact_plan::asm::Expansion {

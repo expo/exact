@@ -19,23 +19,22 @@ fn run(text: &str, style: Style) -> (&str, Style) {
     (text, style)
 }
 
+fn site(style: &[(StylePropId, StyleValue)]) -> StyleSite {
+    let rules = style.iter().map(|&(property, value)| StyleRule {
+        selector: Selector::default(),
+        specificity: 1,
+        order: 0,
+        property,
+        operand: StyleOperand::Value(value),
+    });
+    StyleSite::new(StyleIr::compile(&rules.collect::<Vec<_>>()).unwrap())
+}
+
 /// A paragraph of `runs`, in a `page` `width` characters wide. Its place is the same when the
 /// paragraph gets its style in a later turn, since the core then sends the runs again.
 fn place(width: i32, page: Style, paragraph: Style, runs: &[(&str, Style)]) -> Rect {
-    let site = |style: Style| {
-        let rules = style.iter().map(|&(property, value)| StyleRule {
-            selector: Selector::default(),
-            specificity: 1,
-            order: 0,
-            property,
-            operand: StyleOperand::Value(value),
-        });
-        StyleSite::new(StyleIr::compile(&rules.collect::<Vec<_>>()).unwrap())
-    };
     let placed = |first: Style| {
-        let mut s = CoreSession::new(1);
-        let shaper = Rc::new(RefCell::new(exact_layout::DeterministicShaper::default()));
-        s.set_layout_driver(Some(exact_core_layout::driver_all_with_inline(shaper)));
+        let mut s = session_with_lines();
         let text = s
             .turn(|t| {
                 let offer = Constraints::new(width * EM, 800 * 64);
@@ -128,4 +127,71 @@ fn a_clamped_text_is_as_wide_as_its_longest_word() {
     ];
     let text = place(20, &[], LEAST, &[run("ab abcdef", &[])]);
     assert_eq!(text.width, 6 * EM);
+}
+
+const FLEX: (StylePropId, StyleValue) = (StylePropId::DISPLAY, StyleValue::Display(Display::Flex));
+const GRID: (StylePropId, StyleValue) = (StylePropId::DISPLAY, StyleValue::Display(Display::Grid));
+const COLUMN: (StylePropId, StyleValue) = (
+    StylePropId::FLEX_DIRECTION,
+    StyleValue::FlexDirection(FlexDirection::Column),
+);
+
+/// A host that shows a page acknowledges it, and the layout then records what it asked.
+fn shown(s: &mut CoreSession) {
+    while let Some(revision) = s.take_revision() {
+        s.acknowledge(revision.epoch).unwrap();
+    }
+}
+
+fn session_with_lines() -> CoreSession {
+    let shaper = Rc::new(RefCell::new(exact_layout::DeterministicShaper::default()));
+    let mut s = CoreSession::new(1);
+    s.set_layout_driver(Some(exact_core_layout::driver_all_with_inline(shaper)));
+    s
+}
+
+/// The page, the box and the text are equally high, on a new page and after a resize.
+#[test]
+fn a_box_holds_the_lines_of_a_text_whose_content_limits_its_width() {
+    const PAGES: [Style; 4] = [&[], &[FLEX], &[FLEX, COLUMN], &[GRID]];
+    let line = place(100, &[], &[], &[run("a", &[])]).height;
+    let offer = |width: i32| Constraints::new(width * EM, 800 * 64);
+    let boxes = |page: Style, limit, widths: &[i32]| {
+        let mut s = session_with_lines();
+        let first = offer(widths[0]);
+        let ids = s.turn(|t| {
+            let page = t.layout_node("", None, LayoutKind::Container, first, site(page))?;
+            let around = t.layout_node("", Some(page), LayoutKind::Container, first, site(&[]))?;
+            let limit = site(&[limit]);
+            let text = t.layout_node("ab cde", Some(around), LayoutKind::Text, first, limit)?;
+            Ok([page, around, text])
+        });
+        let ids = ids.unwrap();
+        for &width in &widths[1..] {
+            shown(&mut s);
+            s.turn(|t| t.constrain_root(ids[0], offer(width))).unwrap();
+        }
+        ids.map(|id| s.reader().get(id).unwrap().layout.unwrap().rect.height / line)
+    };
+    // The lines in pages 20, 4 and 2 characters wide.
+    let limits = [
+        (StylePropId::MAX_WIDTH, [[2, 2, 2], [1, 2, 2], [1, 2, 2]]),
+        (StylePropId::MIN_WIDTH, [[1, 2, 2], [1, 1, 1], [1, 2, 2]]),
+    ];
+    for (property, keywords) in limits {
+        for (keyword, lines) in (0..).zip(keywords) {
+            for (width, lines) in [20, 4, 2].into_iter().zip(lines) {
+                for page in PAGES {
+                    let limit = (property, StyleValue::Keyword(keyword));
+                    let new = boxes(page, limit, &[width]);
+                    let resized = boxes(page, limit, &[30, width]);
+                    assert_eq!(
+                        [new, resized],
+                        [[lines; 3]; 2],
+                        "{limit:?} {page:?} {width}"
+                    );
+                }
+            }
+        }
+    }
 }

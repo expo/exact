@@ -13,7 +13,6 @@ impl WidthMemos {
     /// The most memos that keep their room.
     const KEPT: usize = 1024;
 
-    #[inline]
     pub fn get(&self, node: &NodeKey) -> Option<(bool, MinMaxSizes)> {
         let &(run, found) = self.pages.get(node)?;
         found.filter(|_| run == self.run)
@@ -23,7 +22,6 @@ impl WidthMemos {
         let found = self.pages.get(&node);
         found.is_some_and(|&(run, found)| found.is_none() && (run == self.run || run == !self.run))
     }
-    #[inline]
     pub fn insert(&mut self, node: NodeKey, max_only: bool, sizes: MinMaxSizes) {
         self.pages.insert(node, (self.run, Some((max_only, sizes))));
     }

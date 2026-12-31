@@ -54,11 +54,15 @@ const TIMELINE_HINT: &str = "This host cannot drive keyframes from a scroll offs
 
 const ROTATION_HINT: &str = "Use one `rotate` declaration with a finite number of degrees, a literal angle or a choice between literal angles. On macOS and on iOS gesture nodes, rotate around the z axis. If the guard reads a component prop, rotate a wrapper in the caller. Give the dataset literal keys and vary only their values. Move nonzero rotations off the transformDragFor handle and its ancestors.";
 
+const ROTATION_CONDITION_HINT: &str = "The angles are fine, but this host cannot follow the condition that chooses between them. It follows a state, a field of `exactViewport()`, `trim()`, `isEmpty()`, comparisons of these and a `derive` of them. It does not follow another call such as `includes()`, a `length`, or a prop or an injected value of a component that is used outside a keyed `for`. Write `if` and `else` around two elements, each with a literal `rotate`.";
+
+const VISIBILITY_HINT: &str = "Set `visibility` on a page box or a whole button, link or paragraph. Keep fields, scrollers, separate surfaces, native bars and menu commands outside the box. Use an `if` to remove one text run.";
+
 const TRANSITION_HINT: &str = "Use a literal transition list or `none`. On iOS, you can choose among literal lists with the same properties and delay per property. Vary only duration and supported easing, such as `linear` or `ease-out`.";
 
 const SCALE_ORIGIN_HINT: &str = "Remove `transform-origin` from this node. For a scale pivot on iOS or macOS, put `scale` and a literal `transform-origin` on a wrapper. Keep rotation, translation, gestures and layout transitions on the child.";
 
-pub const CONTROL_SIZE_HINT: &str = "Choose mini, small, regular or large on a native button.";
+pub const CONTROL_SIZE_HINT: &str = "Choose mini, small, regular, large or extra-large for `-exact-control-size`. Use a literal or a choice between these sizes.";
 pub const AUDIO_BUFFER_HINT: &str = "Use `waiting` on an `audio` in a standalone iOS or macOS app or on the web. Remove it from other native elements.";
 
 pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` without `markup`. Inside it, use only `text` elements without `markup`. For a native title, put `text-fit` on the `button` or its first `text`. Use `buttonStyle` or `appearance="auto"`, a literal `white-space="nowrap"` and no subtitle. To cut off a long line at full size, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
@@ -66,8 +70,8 @@ pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` without `markup`. 
 /// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
 pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     for (key, hint) in [
-        ("command.canOpenURL", "Check the link in a standalone iOS app or offer a web link here."),
-        ("command.openURL.reply", "Use openURL(url, id) in a standalone iOS app or offer a web link here."),
+        ("command.canOpenURL", "Check the link in a standalone iOS or macOS app or offer a web link here."),
+        ("command.openURL.reply", "Use openURL(url, id) in a standalone iOS or macOS app or offer a web link here."),
         ("value.style.animation_timeline", r#"On iOS, use `animation-timeline="view()"` to follow the animated view. For insets, use `view-timeline="--card" view-timeline-inset="10%" animation-timeline="--card"`. To follow a scroller, put `scroll-timeline="--feed y"` on it and `animation-timeline="--feed"` on the animated view. On Android, an animation can follow only a drag, which `-exact-drag-timeline` names."#),
         ("style.animation_timeline", TIMELINE_HINT),
         ("style.animation_range", TIMELINE_HINT),
@@ -78,6 +82,7 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("style.view_timeline_inset", VIEW_TIMELINE_HINT),
         ("style.timeline_scope", TIMELINE_HINT),
         ("style.drag_timeline", TIMELINE_HINT),
+        ("value.style.visibility", VISIBILITY_HINT),
         ("value.style.transition", TRANSITION_HINT),
         ("value.style.rotate_axis", ROTATION_HINT),
         ("value.style.rotate", ROTATION_HINT),
@@ -110,10 +115,10 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
         ("handlers.toggle-target", "Only the web and macOS report `toggle` on a popover. Change your state in the action that shows or hides this popover."),
         ("handlers.scrolldragend-target", "attach `scrolldragend=` to a `scroll` or `list`"),
         ("handlers.scrolldragstart-target", "attach `scrolldragstart=` to a `scroll` or `list`"),
-        ("handlers.drop-target", "Add `dropAccept` with one type of your app, such as `x-exact/card`. A bare `drop` takes files on the web and local items on iOS. On standalone iOS and macOS views, use `dropAccept=\"x-exact/file\"` for any file or a filter such as `text/csv,.csv`."),
+        ("handlers.drop-target", "Add `dropAccept` with one type of your app, such as `x-exact/card`. A bare `drop` takes files on the web and local items on iOS. On Linux and on standalone iOS and macOS views, use `dropAccept=\"x-exact/file\"` for any file or a filter such as `text/csv,.csv`."),
         ("handlers.dragend-event", "Take no `DragEvent` in this action. On iOS, macOS and Linux it carries `dropEffect`. Here, let the `drop` action record what happened."),
         ("value.prop.dataTransfer", "Only iOS, macOS and Linux keep a dragged item inside the app. Add `text` to `DataTransfer` and remove `effectAllowed` for a copy that other apps can also take, or offer a Move button here."),
-        ("value.prop.dropAccept", "Use one type of your app here, such as `x-exact/card`. A bare `drop` takes files on the web and local items on iOS. On standalone iOS and macOS views, use `dropAccept=\"x-exact/file\"` for any file or a list such as `text/csv,.csv`. Only the web takes dragged text and links."),
+        ("value.prop.dropAccept", "Use one type of your app here, such as `x-exact/card`. A bare `drop` takes files on the web and local items on iOS. On Linux and on standalone iOS and macOS views, use `dropAccept=\"x-exact/file\"` for any file or a list such as `text/csv,.csv`. Only the web takes dragged text and links."),
         ("handlers.seeked-target", "Put `seeked` on a `video` in a standalone iOS or macOS app."),
         ("handlers.ratechange-target", "Put `ratechange` on a `video`. The speed of an `audio` changes only when the app binds another `playbackRate`."),
         ("handlers.audio-target", AUDIO_BUFFER_HINT),
@@ -133,7 +138,20 @@ pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     (None, None)
 }
 
-/// For a refused transition, name the properties at `sites` that the host cannot animate.
+/// The hint for rotations whose angles the host can show and whose conditions it cannot follow.
+pub fn rotation_guidance<'a>(
+    plan: &Plan,
+    sites: impl IntoIterator<Item = &'a AdmissionSite>,
+) -> Option<String> {
+    let mut sites = sites.into_iter().peekable();
+    sites.peek()?;
+    sites
+        .all(|&site| exact_core_plan::presentation::refuses_condition(plan, site))
+        .then(|| ROTATION_CONDITION_HINT.into())
+}
+
+/// For a refused transition, name the properties at `sites` that the host cannot animate. For a
+/// refused rotation, tell a condition from an angle.
 pub fn refusal_guidance<'a>(
     plan: &Plan,
     key: &str,
@@ -143,7 +161,11 @@ pub fn refusal_guidance<'a>(
         let bindings = sites.into_iter().filter_map(|site| site.binding(plan));
         return Some(transition_guidance(plan, bindings));
     }
-    format_refusal_guidance(key).1
+    let hint = format_refusal_guidance(key).1;
+    if key.starts_with("value.style.rotate") {
+        return rotation_guidance(plan, sites).or(hint);
+    }
+    hint
 }
 
 fn transition_guidance(plan: &Plan, bindings: impl Iterator<Item = BindingsRow>) -> String {
@@ -154,12 +176,7 @@ fn transition_guidance(plan: &Plan, bindings: impl Iterator<Item = BindingsRow>)
         return TRANSITION_HINT.into();
     }
     let list = Vec::from_iter(names.iter().map(|name| format!("`{name}`"))).join(", ");
-    let instead = if names.contains("transform") {
-        " Instead of `transform`, set and transition `translate`, `scale` or `rotate`."
-    } else {
-        ""
-    };
-    format!("This host cannot transition {list}. It can transition `translate`, `scale`, `rotate`, `opacity`, `background-color` and a numeric `height`. Remove the other properties from the list.{instead}")
+    format!("This host cannot transition {list}. It can transition `transform`, `translate`, `scale`, `rotate`, `opacity`, `background-color` and a numeric `height`. Remove the other properties from the list.")
 }
 
 /// The iOS archive omits the scene colour table, even when the build host has one.
@@ -269,7 +286,8 @@ fn minute_picker_supported(plan: &Plan, node: &NodesRow) -> bool {
 }
 
 pub const SPINBUTTON_REPAIR: &str = "Write the role on a `column`, `row` or `view` with `tabindex=0` and a `keydown` handler for `ArrowUp` and `ArrowDown`, and without `press`.";
-pub const OWN_SET_REPAIR: &str = "On iOS, use a plain `row` inside `role=\"grid\"` or `role=\"treegrid\"` and put `role=\"gridcell\"` on each cell.";
+pub const OWN_SET_REPAIR: &str =
+    "Put `role=\"row\"` on a layout row and `press` on a button inside it.";
 pub const DATE_TIME_REPAIR: &str =
     "Write literal values as YYYY-MM-DDTHH:mm and put min before max.";
 
@@ -400,30 +418,67 @@ pub(crate) fn canvas_hosts(plan: &Plan, resident: bool) -> impl Iterator<Item = 
     .chain(selection::canvas_traits(plan).map(|(_, message)| message.to_owned()))
 }
 
+/// The iOS sessions that link no Swift provider.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unlinked {
+    /// A Canvas session with the drawers of `data/`.
+    Drawers,
+    Collection,
+    /// `check_files` in `build/origin.rs` answers for the calls.
+    AccountCollection,
+}
+
+fn links_incoming_calls(plan: &Plan) -> bool {
+    local::calls(plan)
+        .any(|row| modules::provider_interface(plan.str(row.package)) == modules::calls::PACKAGE_ID)
+}
+
 /// Use the same provider rows as `Selected::select_app_providers`, including
 /// standard packages that the compiler binds to a local Swift provider.
-fn beside_data_drawers(plan: &Plan, manifest: &contract::Manifest) -> Vec<IosAdmissionRefusal> {
+fn unlinked_providers(
+    transport: Option<&str>,
+    plan: &Plan,
+    manifest: &contract::Manifest,
+    session: Unlinked,
+) -> Vec<IosAdmissionRefusal> {
     if !local::has_calls(plan) && !local::has_views(plan) {
         return Vec::new();
     }
-    let drawing = "each `canvas` that `data/` draws";
+    let (place, other) = match session {
+        Unlinked::Drawers => (
+            "in the Canvas session that links drawers from `data/`",
+            "each `canvas` that `data/` draws",
+        ),
+        _ => ("in an iOS app with a collection", "the collection"),
+    };
     let refusal = |key: &str, what: String, package| {
         let package = modules::provider_interface(plan.str(package));
         let guidance = if manifest.linked_locals().any(|id| id == package) {
-            format!("Remove `{package}` from `link` in app.json and remove its uses, or remove {drawing}.")
+            format!("Remove `{package}` from `link` in app.json and remove its uses, or remove {other}.")
         } else {
-            format!("Remove {what} or {drawing}.")
+            format!("Remove {what} or {other}.")
         };
         IosAdmissionRefusal {
             key: Some(key.into()),
-            message: format!(
-                "{what} from `{package}` cannot run in the Canvas session that links drawers from `data/`."
-            ),
+            message: format!("{what} from `{package}` cannot run {place}."),
             guidance: Some(guidance),
             ..Default::default()
         }
     };
-    let calls = local::calls(plan).map(|row| IosAdmissionRefusal {
+    // Resolving ExactCalls always selects a transport. Until then we cannot
+    // distinguish its operations from other local providers.
+    let unresolved = transport.is_none() && links_incoming_calls(plan);
+    let calls = local::calls(plan).filter(|row| {
+        let id = modules::provider_interface(plan.str(row.package));
+        match session {
+            Unlinked::AccountCollection => false,
+            Unlinked::Drawers => true,
+            Unlinked::Collection if unresolved => false,
+            Unlinked::Collection => transport
+                .is_none_or(|transport| id != modules::calls::PACKAGE_ID && id != transport),
+        }
+    });
+    let calls = calls.map(|row| IosAdmissionRefusal {
         site: Some(AdmissionSite::ModuleSource(
             plan.sources[row.source.0 as usize].name,
         )),
@@ -495,6 +550,7 @@ pub struct Playback {
     pub video_policy: bool,
     /// A video plays the part of its file between `startTime` and `endTime`.
     pub part: bool,
+    pub video_start: bool,
     pub poster: bool,
     /// A video can float above other apps, for the app's command or the system's own button.
     pub picture: bool,
@@ -520,6 +576,7 @@ impl Playback {
         self.audio
             || self.video_policy
             || self.part
+            || self.video_start
             || self.poster
             || self.picture
             || self.drives_video()
@@ -584,6 +641,7 @@ pub(crate) fn playback(
         .or(video_seek)
         .or(events)
         .or(part)
+        .or(exact_apple_stamp::classify::unlinked_video_start(plan))
         .or(exact_apple_stamp::classify::unlinked_video_poster(plan))
         .or(picture);
     reject_if!(!standalone && reason.is_some() => reason.unwrap_or_default());
@@ -622,6 +680,7 @@ pub(crate) fn playback(
         video_seeked: video_handles(plan, exact_plan::EventKind::Seeked),
         video_ticks: video_handles(plan, exact_plan::EventKind::Timeupdate),
         video_policy: policy.is_some(),
+        video_start: exact_core_plan::native_tables::video_start(plan),
         poster: exact_core_plan::native_tables::video_poster(plan),
         part: part.is_some(),
         picture: picture.is_some() || button,
@@ -725,7 +784,7 @@ struct SceneAdmission {
 }
 
 /// What to do about an `iframe` that iOS cannot show.
-const FRAME_HINT: &str = "iOS shows documents of the app without scripts. For scripts, messages or hosted pages, use an app-owned widget, see “Build a widget” in `modules/AUTHORING.md`. To keep the `iframe` on other platforms, move it to a component file that you import `by platform`, and add an `.ios.contract` file without it.";
+const FRAME_HINT: &str = "iOS shows documents of the app. To run scripts, use sandbox=\"allow-scripts\" with `navigate=`. For messages or hosted pages, use an app-owned widget, see “Build a widget” in `modules/AUTHORING.md`. To keep the `iframe` on other platforms, move it to a component file that you import `by platform`, and add an `.ios.contract` file without it.";
 
 /// A field reports a paste only where the app links its own editor for it.
 fn paste_refusals(
@@ -743,7 +802,10 @@ fn paste_refusals(
         }
         if canvas || is_origin {
             unlinked.push(id);
-        } else if !exact_core_plan::hears_paste(plan, &node) || alerts.contains(&id) {
+        } else if (!exact_core_plan::hears_paste(plan, &node)
+            && exact_core_plan::lists::selection(plan, &node).is_none())
+            || alerts.contains(&id)
+        {
             other.push(id);
         }
     }
@@ -759,8 +821,8 @@ fn paste_refusals(
         ),
         (
             other,
-            "`paste=` needs a `textarea` or a one-line text `input` on iOS",
-            "Move `paste=` to the `textarea` or `input` that takes the keyboard. Password, search and `multiple` inputs and the fields of an alert keep UIKit's paste.",
+            "`paste=` needs a bound `list`, a `textarea` or a one-line text `input` on iOS",
+            "Add `bind=` to the virtualized list or move `paste=` to the `textarea` or `input` that takes the keyboard. Password, search and `multiple` inputs and the fields of an alert keep UIKit's paste.",
         ),
     ]
     .into_iter()
@@ -791,6 +853,15 @@ const CONTROL_REPAIR: &str = "use a styled pressable toggle/control or target `m
 fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
     let mut refusals = Vec::new();
     refusals.extend(keyboard_context_refusal(plan));
+    if has_world {
+        if let Some((key, message)) = classify::unlinked_template(plan) {
+            refusals.push(IosAdmissionRefusal {
+                key: Some(key.into()),
+                message: message.into(),
+                ..Default::default()
+            });
+        }
+    }
     // Keep the more specific guidance for controls refused by the scene catalogue.
     let mut catalogued = BTreeSet::new();
     for r in selection::kind_refusals(plan, canvas || has_world) {
@@ -807,6 +878,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
     let slider = selection::slider(plan, canvas, false);
     let stepper = selection::stepper(plan, canvas, false);
     let switch_control = selection::switch_control(plan, canvas, false);
+    let checkbox = !canvas && exact_core_plan::needs_checkbox(plan);
     let file_picker = selection::file_picker(plan, canvas, false);
     let date_picker = selection::date_picker(plan, canvas, false);
     let bridge = exact_apple_stamp::gesture::needs_gesture_bridge(plan);
@@ -913,6 +985,7 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
                             Kind::Range => slider,
                             Kind::Stepper => stepper,
                             Kind::Switch => switch_control,
+                            Kind::Checkbox => checkbox,
                             Kind::File => file_picker,
                             Kind::Date | Kind::Time | Kind::DateTimeLocal => date_picker,
                             _ => return k.presented(Host::Uikit),
@@ -979,6 +1052,10 @@ fn inspect_scene(plan: &Plan, canvas: bool, has_world: bool) -> SceneAdmission {
         }
         if let Some(ref rb) = role_binding {
             let presented = |role| match role {
+                Role::Row => {
+                    node.node_type == NodeType::View as u8
+                        && !exact_core_plan::has_press_action(plan, &node)
+                }
                 Role::Toolbar => {
                     last_prop(plan, &node, PropId::ToolbarPlacement)
                         .and_then(|b| single_constant_word(plan, &b))
@@ -1088,7 +1165,7 @@ pub(crate) fn check_product(
     app_dir: &Path,
     canvas: bool,
     has_world: bool,
-    drawing: Option<&contract::Manifest>,
+    unlinked: Option<(&contract::Manifest, Unlinked)>,
     other: Vec<String>,
     fix: &[&str],
 ) -> crate::Result<(bool, local::Packages)> {
@@ -1099,10 +1176,16 @@ pub(crate) fn check_product(
     }
     let mut scene = inspect_scene(plan, canvas, has_world);
     scene.refusals.extend(paste_refusals(plan, canvas, false));
-    if let Some(manifest) = drawing {
-        scene.refusals.extend(beside_data_drawers(plan, manifest));
+    let packages = ios_packages(plan, app_dir);
+    if let Some((manifest, session)) = unlinked {
+        let transport = packages
+            .as_ref()
+            .ok()
+            .and_then(|p| p.call_transport.as_deref());
+        let refusals = unlinked_providers(transport, plan, manifest, session);
+        scene.refusals.extend(refusals);
     }
-    match ios_packages(plan, app_dir) {
+    match packages {
         Ok(packages) if scene.refusals.is_empty() && other.is_empty() => {
             packages.warn_short_purposes();
             return Ok((scene.bar_menus, packages));

@@ -114,6 +114,8 @@ pub(in crate::build) fn prepare(
         .collect();
     reject_if!(!presses.is_empty() && super::super::app_http(Some(bytes)) =>
         "A Live Activity press cannot run an app.ts that imports `exact:http`. Remove the press handler from live_activities or remove the import.");
+    reject_if!(!presses.is_empty() && super::super::app_direct(Some(bytes)) =>
+        "A Live Activity press cannot run an app.ts that imports `exact:app`; remove the press handler or the import.");
     exact_js_ibex::IbexAppCarrier::verify_sending_and_keeping(plan, bytes, &other_sources)
         .map_err(|e| format!("{what}: bundled `app.ibc` failed export verification: {e}"))?;
     Ok(tasks)

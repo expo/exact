@@ -11,6 +11,14 @@ pub(crate) const DESKTOP: &str = "org.freedesktop.portal.Desktop";
 pub(crate) const PATH: &str = "/org/freedesktop/portal/desktop";
 pub(crate) const INTERFACE: &str = "org.freedesktop.portal.Notification";
 
+/// What a click on a reminder does.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Tap {
+    Open(String),
+    /// The `NotificationEvent` for the root's `notificationclick`.
+    Run(Json),
+}
+
 struct Reminders {
     prefix: glib::GString,
     bus: Option<gio::DBusConnection>,
@@ -55,32 +63,6 @@ fn failure(error: glib::Error) -> String {
     }
 }
 
-pub(super) fn validate(args: &Fields, destinations: Option<&Plan>) -> Result<(), String> {
-    if let Some(path) = args.get("tapUrl").and_then(Json::as_str) {
-        if !exact_linux_api::origin::reminder_path(path)
-            || !destinations.is_some_and(|plan| {
-                crate::desktop::LaunchUrl::reminder(path)
-                    .check(plan)
-                    .is_ok()
-            })
-        {
-            return Err("Use a declared application path such as /notes/1 for tapUrl.".into());
-        }
-    }
-    if args
-        .get("id")
-        .and_then(Json::as_str)
-        .is_some_and(|id| id.trim().is_empty())
-        || args
-            .values()
-            .filter_map(Json::as_str)
-            .any(|s| s.contains('\0'))
-    {
-        return Err("Use a nonempty reminder id and text without null characters".into());
-    }
-    Ok(())
-}
-
 /// The number that this call puts on the app's icon. Zero clears it.
 pub(super) fn badge(operation: &str, args: &Fields) -> Option<u32> {
     match operation {
@@ -94,7 +76,7 @@ pub(super) fn badge(operation: &str, args: &Fields) -> Option<u32> {
 /// sender leaves the bus. <https://wiki.ubuntu.com/Unity/LauncherAPI>
 fn dock(ctx: &Context, count: u32) -> Result<(), String> {
     let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).map_err(failure)?;
-    let Some(id) = ctx.data_dir.as_deref().and_then(Path::file_name) else {
+    let Some(id) = ctx.data_dir().ok().and_then(Path::file_name) else {
         return Ok(());
     };
     let fields = BTreeMap::from([
@@ -171,9 +153,9 @@ pub(crate) fn prune(folder: &Path, installed: bool) {
     }
 }
 
-// Only a ticket minted for this application can name a destination. Unlink
+// Only a ticket minted for this application can open a page or run an action. Unlink
 // before delivery so two receivers racing on the same token have one winner.
-pub(crate) fn consume(dir: &Path, token: &str, expected: Option<&str>) -> Option<String> {
+pub(crate) fn consume(dir: &Path, token: &str, expected: Option<&str>) -> Option<Tap> {
     if token.contains('\0') || !glib::uuid_string_is_valid(token) {
         return None;
     }
@@ -182,12 +164,17 @@ pub(crate) fn consume(dir: &Path, token: &str, expected: Option<&str>) -> Option
         discard(Some(path));
         return None;
     }
-    let (id, url): (String, String) = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
-    if expected.is_some_and(|s| s != id) || !exact_linux_api::origin::reminder_path(&url) {
+    let (id, tap): (String, Json) = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
+    let tap = match tap {
+        Json::String(url) if exact_linux_api::origin::reminder_path(&url) => Tap::Open(url),
+        event @ Json::Object(_) => Tap::Run(event),
+        _ => return None,
+    };
+    if expected.is_some_and(|s| s != id) {
         return None;
     }
     fs::remove_file(path).ok()?;
-    Some(url)
+    Some(tap)
 }
 
 fn discard(ticket: Option<PathBuf>) {
@@ -201,7 +188,7 @@ impl Reminders {
         if let Some(bus) = &self.bus {
             return Ok(bus.clone());
         }
-        let Some(dir) = ctx.data_dir.as_deref().filter(|dir| installed(dir)) else {
+        let Some(dir) = ctx.data_dir().ok().filter(|dir| installed(dir)) else {
             return gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
                 .map_err(failure);
         };
@@ -242,11 +229,11 @@ impl Service for Reminders {
         if let Some(count) = badge(operation, args) {
             return dock(ctx, count).map(|()| Json::Null);
         }
-        let id = args
+        let own = args
             .get("id")
             .and_then(Json::as_str)
             .ok_or("Missing reminder id")?;
-        let id = format!("{}.{id}", self.prefix);
+        let id = format!("{}.{own}", self.prefix);
         if operation == "cancelLocal" {
             if !self.posted.contains_key(&id) {
                 return Ok(Json::Null);
@@ -287,14 +274,23 @@ impl Service for Reminders {
             return Err("Cancelled".into());
         }
         let mut ticket = None;
-        if let Some(url) = args.get("tapUrl").and_then(Json::as_str) {
+        let tap = match args.get("tapUrl").and_then(Json::as_str) {
+            Some(url) => Some(url.into()),
+            None => ctx.clicks.then(|| {
+                let body = body.unwrap_or_default();
+                serde_json::json!({
+                    "id": own, "title": title, "body": body, "action": "", "reply": "", "data": "{}",
+                })
+            }),
+        };
+        if let Some(tap) = tap {
             let folder = tickets(ctx.data_dir()?);
             let token = glib::uuid_string_random().to_string();
             let file = ticket_path(&folder, &token, self.installed);
-            let payload = serde_json::to_vec(&(&id, url)).map_err(|e| e.to_string())?;
+            let payload = serde_json::to_vec(&(&id, tap)).map_err(|e| e.to_string())?;
             fs::create_dir_all(folder)
                 .and_then(|_| fs::write(&file, payload))
-                .map_err(|e| format!("Cannot save Linux reminder destination: {e}"))?;
+                .map_err(|e| format!("Cannot save the Linux reminder click: {e}"))?;
             ticket = Some(file);
             let action = if self.installed {
                 "app.open-reminder"

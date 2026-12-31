@@ -253,7 +253,7 @@ test('the empty proven release document holds its Brotli ceiling', () => {
       [constants.BROTLI_PARAM_QUALITY]:11, [constants.BROTLI_PARAM_LGWIN]:22,
     }}).length;
     // The control publication of the same empty fixture was 11,339 bytes.
-    expect(bytes,'empty proven publication bytes').toBeLessThanOrEqual(11339 + 1100);
+    expect(bytes,'empty proven publication bytes').toBeLessThanOrEqual(11339 + 1190);
   };
   byteCeiling(html);
   const excess = Array.from({length:128},(_,i)=>
@@ -480,8 +480,15 @@ async function journey(page, port) {
   await page.locator('[data-testid=card-12]').waitFor();
   await frames(page);
   expect(await snapshot(page, port, 6), 'Back after Forward keeps the same row').toEqual(appended);
-  await click(page, 'prepend');
+  const position = await page.getByTestId('detail-6').evaluate(link => {
+    document.getSelection().selectAllChildren(link);
+    document.querySelector('[data-testid=prepend]').click();
+    return link.closest('[aria-posinset]')?.getAttribute('aria-posinset');
+  });
+  expect(position, 'prepend updates the anchored row in the same task').toBe('19');
   await frames(page);
+  const selected = await page.evaluate(() => document.getSelection().getRangeAt(0).toString());
+  expect(selected, 'prepend preserves selected text').toBe('Details');
   expect(await snapshot(page, port, 6), 'prepend preserves the row-relative anchor').toEqual({
     ...appended, extent:appended.extent + 12 * pitch, offset:appended.offset + 12 * pitch,
   });

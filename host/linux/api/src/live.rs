@@ -29,9 +29,36 @@ pub fn keeps_files(app: &App) -> bool {
     grants(app).lines().any(|line| line.starts_with("fs."))
 }
 
+/// Each ends the protocol of a presenter that sends requests beside live queries.
+pub const READS: &str = "+reads";
+pub const SENDS: &str = "+sends";
+
+/// Ends the protocol of a presenter that moves boxes beside live queries.
+pub const MOTION: &str = "+motion";
+
+pub const MOTION_REPAIR: &str = "This presenter was built without transitions, animations, transforms and gestures for Rust queries. Install it again with the `query-motion` Cargo feature.";
+
+/// The optional parts that the window with commands needs for the requests and the motion of an
+/// app with live queries, each with how to get it.
+pub fn window_parts(app: &App, plan: &Plan) -> Vec<(&'static str, &'static str)> {
+    if !app.provider(plan).query_window() {
+        return Vec::new();
+    }
+    let transport = match transport(app, plan) {
+        Transport::Offline => None,
+        Transport::Reads => Some((READS, "This presenter was built without HTTP requests beside Rust queries. Install it again with the `reads` Cargo feature.")),
+        Transport::Sends => Some((SENDS, "This presenter was built without POST and PATCH requests beside Rust queries. Install it again with the `sends` Cargo feature.")),
+    };
+    let moves = interactions(plan, false).motion;
+    let moves = moves.then_some((MOTION, MOTION_REPAIR));
+    transport.into_iter().chain(moves).collect()
+}
+
 pub fn receipt(app: &App) -> Option<&Receipt> {
     match &app.payload {
         Some(Payload::Queries(r)) => Some(r),
+        #[cfg(feature = "providers")]
+        Some(Payload::Providers(data)) => data.queries.as_ref(),
         #[cfg(feature = "activity-queries")]
         Some(Payload::ActivityQueries(_, r)) => Some(r),
         _ => None,
@@ -70,6 +97,12 @@ pub fn pin(app: &mut App, lock: Option<String>, grants: String) {
         Some(Payload::Queries(r)) => (r.app_lock, r.grants) = (lock, grants),
         #[cfg(feature = "activity-queries")]
         Some(Payload::ActivityQueries(_, r)) => r.app_lock = lock,
+        #[cfg(feature = "providers")]
+        Some(Payload::Providers(data)) => {
+            if let Some(r) = &mut data.queries {
+                (r.app_lock, r.grants) = (lock, grants);
+            }
+        }
         _ => {}
     }
 }
@@ -80,9 +113,16 @@ pub fn drawing(app: &App) -> Option<(&activity::Drawing, bool)> {
     Some((r.drawing.as_deref()?, r.page.is_some()))
 }
 
-pub(super) fn provider(_plan: &Plan) -> Provider {
+/// A context menu alone is an optional part of the smaller presenters.
+pub(super) fn provider(_app: &App, _plan: &Plan) -> Provider {
     #[cfg(feature = "query-clock")]
-    if services::needs_clock(_plan) {
+    if presenter::needs_commands(_plan)
+        || cfg!(feature = "tray") && status_item(_plan)
+        || interactions(_plan, false).motion
+        || transport(_app, _plan) != Transport::Offline
+    {
+        return Provider::QueryCommands;
+    } else if services::needs_clock(_plan) {
         return Provider::TimedQueries;
     }
     Provider::Queries
@@ -126,7 +166,7 @@ pub(super) fn check_services(
     p: &Plan,
     drawers: Drawers,
     bundled_page: bool,
-    activities: bool,
+    #[cfg_attr(not(feature = "activity-queries"), allow(unused_variables))] activities: bool,
     identity: Option<&delivery::Identity>,
     live_drawing: bool,
 ) -> Result<(), String> {
@@ -136,6 +176,12 @@ pub(super) fn check_services(
     } else {
         delivery::unavailable(p, identity, clock)?
     };
+    // The window with commands reports its page and sends requests.
+    let window = !activities
+        && match &drawers {
+            Drawers::Linked(providers) => providers.is_empty(),
+            Drawers::Library => true,
+        };
     for row in &p.sources {
         let name = p.str(row.name);
         #[cfg(feature = "activity-queries")]
@@ -143,22 +189,27 @@ pub(super) fn check_services(
             continue;
         }
         if exact_plan::host_owned_source(name)
-            && !matches!(name, "exactViewport" | "exactGeometry")
+            && !matches!(name, "exactViewport" | "exactGeometry" | exact_plan::FRAMES)
             && !(name == "exactSurface" && matches!(drawers, Drawers::Library))
+            && !(name == "exactPage" && window)
             && !delivery::status(name, clock)
         {
             missing.insert(name);
         }
     }
     if let Drawers::Linked(providers) = drawers {
-        // A drawing observes only a focused editor's own keys.
+        // A drawing observes only the presses of a focused editor.
         if !providers.is_empty()
-            && p.nodes.iter().any(|node| {
-                node.node_type != NodeType::TextInput as u8
-                    && exact_core_plan::handles(p, &node, exact_plan::EventKind::Key)
-            })
+            && (key_routes(p)
+                || p.nodes.iter().any(|node| {
+                    node.node_type != NodeType::TextInput as u8
+                        && exact_core_plan::handles(p, &node, exact_plan::EventKind::Key)
+                }))
         {
-            return Err(presenter::KEYDOWN_REFUSAL.into());
+            return Err(presenter::DRAWING_KEYS_REFUSAL.into());
+        }
+        if !providers.is_empty() && exact_core_plan::plan_reads_orientation(p) {
+            return Err(presenter::TURN_REFUSAL.into());
         }
         let mut arities = BTreeMap::new();
         for (name, arity) in providers {
@@ -176,14 +227,11 @@ pub(super) fn check_services(
     if !bundled_page && exact_core_link::reader::selected(p) {
         missing.insert("embedded document");
     }
-    if !p.fetches.is_empty() {
+    if !p.fetches.is_empty() && !(window && clock) {
         missing.insert("HTTP");
     }
     if !p.modules.is_empty() {
         missing.insert("module calls");
-    }
-    if !activities && !p.mutations.is_empty() {
-        missing.insert("mutations");
     }
     if !missing.is_empty() {
         return Err(format!(
@@ -191,13 +239,10 @@ pub(super) fn check_services(
             missing.into_iter().collect::<Vec<_>>().join(", ")
         ));
     }
-    let queries = exact_core_plan::app_sources(p);
-    if queries.is_empty()
-        || queries
-            .iter()
-            .any(|name| !p.resources.iter().any(|row| p.str(row.source) == name))
-    {
-        return Err("Linux live Rust expects declared resource queries".into());
+    if !exact_core_plan::has_app_sources(p) {
+        return Err(
+            "Linux live Rust expects a resource or a mutation that the data crate answers".into(),
+        );
     }
     Ok(())
 }
@@ -211,7 +256,11 @@ pub(super) fn validate(app: &App, p: &Plan, r: &Receipt) -> Result<(), String> {
         return Err("Linux live Rust requires one declared module".into());
     }
     let drawers = Drawers::of(app.surfaces.as_ref());
-    services(p, drawers, false, false, r.installed.as_ref())
+    services(p, drawers, false, false, r.installed.as_ref())?;
+    if p.fetches.is_empty() {
+        return Ok(());
+    }
+    network(app, p)
 }
 
 pub fn describe(root: &Path, p: &Plan, dev: bool, package: &str) -> Result<App, Refusals> {
@@ -278,7 +327,7 @@ fn fingerprint(
 }
 
 impl Receipt {
-    pub(super) fn new(package: &str, installed: Option<delivery::Identity>) -> Self {
+    pub fn new(package: &str, installed: Option<delivery::Identity>) -> Self {
         Self {
             package: package.to_owned(),
             digest: None,
@@ -296,8 +345,8 @@ impl Receipt {
         }
     }
 
-    pub(super) fn write(&self, out: &mut Vec<u8>) -> Result<(), String> {
-        if self.digest.is_none() && !self.linked() {
+    pub(super) fn write(&self, out: &mut Vec<u8>, allow_unbound: bool) -> Result<(), String> {
+        if !allow_unbound && self.digest.is_none() && !self.linked() {
             return Err("unbound Linux query worker".into());
         }
         #[cfg(feature = "page-activities")]
@@ -331,16 +380,24 @@ impl Receipt {
         presenter: Provider,
     ) -> Result<(Self, &'a [u8]), String> {
         let (r, body) = Self::parse(bytes, presenter)?;
-        if r.linked()
-            || r.live_drawing()
-            || r.digest != Some(fingerprint(file, presenter, body, &r)?)
-        {
-            return Err("Linux query worker and plan do not match".into());
-        }
+        r.verify(body, file, presenter)?;
         Ok((r, body))
     }
 
-    pub(super) fn parse(bytes: &[u8], presenter: Provider) -> Result<(Self, &[u8]), String> {
+    fn verify(&self, body: &[u8], file: &Path, presenter: Provider) -> Result<(), String> {
+        if self.linked()
+            || self.live_drawing()
+            || self.digest != Some(fingerprint(file, presenter, body, self)?)
+        {
+            return Err("Linux query worker and plan do not match".into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn parse(
+        bytes: &[u8],
+        #[cfg_attr(not(feature = "page-activities"), allow(unused_variables))] presenter: Provider,
+    ) -> Result<(Self, &[u8]), String> {
         let split = bytes
             .iter()
             .position(|&b| b == b'\n')
@@ -376,14 +433,30 @@ pub fn seal(app: &mut App, plan: &Plan, file: &Path) -> Result<(), String> {
             activity::encode(&mut body, entry, plan)?;
             (r, body)
         }
+        #[cfg(feature = "providers")]
+        Some(Payload::Providers(data)) => {
+            let r = data.queries.as_mut().ok_or("missing query provider")?;
+            (r, plan.encode())
+        }
         _ => return Err("missing query provider".into()),
     };
     r.digest = Some(fingerprint(file, presenter, &body, r)?);
     Ok(())
 }
 
+/// Whether `app`, which links native modules or the clipboard, answers its other sources with
+/// the worker in `file`. A worker of another build is refused.
+#[cfg(feature = "providers")]
+pub fn beside_modules(app: &App, plan: &Plan, file: &Path) -> Result<bool, String> {
+    let Some(receipt) = receipt(app) else {
+        return Ok(false);
+    };
+    receipt.verify(&plan.encode(), file, Provider::Providers)?;
+    Ok(true)
+}
+
 pub(super) fn encode(out: &mut Vec<u8>, r: &Receipt, p: &Plan) -> Result<(), String> {
-    r.write(out)?;
+    r.write(out, false)?;
     out.extend(p.encode());
     Ok(())
 }
@@ -397,5 +470,8 @@ pub fn decode(bytes: &[u8], file: &Path, presenter: Provider) -> Result<(App, Pl
     let (r, body) = Receipt::read(body, file, presenter)?;
     let p = Plan::decode(body).map_err(|e| format!("{e:?}"))?;
     header.app.payload = Some(Payload::Queries(r));
-    Ok((validate_header::<false, true>(header, &p)?, p))
+    Ok((
+        validate_header::<{ cfg!(feature = "query-motion") }, true>(header, &p)?,
+        p,
+    ))
 }

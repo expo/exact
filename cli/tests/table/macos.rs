@@ -107,6 +107,16 @@ component App:
             );
         }
     }
+    let (store, _) = run(
+        "exact build macos --release --plan --profile app-store",
+        files,
+    );
+    assert_eq!(store.result["state"], "blocked");
+    let blockers = store.result["blockers"].to_string();
+    assert!(
+        blockers.contains("--installer-identity") && !blockers.contains("--unsigned"),
+        "{blockers}"
+    );
     let (plan, _) = run("exact build macos --release --plan --sign-identity Example --provisioning-profile Probe.provisionprofile", files);
     assert_eq!(plan.result["state"], "prepared", "{plan:?}");
     assert!(plan.result["entitlements"]
@@ -317,7 +327,7 @@ fn readers_size_local_documents_with_scripts_off() {
 }
 
 #[test]
-fn only_macos_keeps_a_document_clear_of_a_bar_over_it() {
+fn ios_and_macos_keep_a_document_clear_of_a_bar_over_it() {
     let source = r#"component App:
   state bar = 80
   action collapse:
@@ -331,7 +341,7 @@ fn only_macos_keeps_a_document_clear_of_a_bar_over_it() {
     let manifest = br#"{"app":{"id":"org.example.reader","name":"Reader"}}"#;
     for (host, source, exit) in [
         ("macos --strict", source, 0),
-        ("ios", source, 1),
+        ("ios", source, 0),
         ("android", source, 1),
         ("linux", source, 1),
         ("windows", source, 1),
@@ -441,7 +451,7 @@ fn check_says_what_each_host_leaves_out_of_a_backdrop() {
     ];
     for (host, line) in [
         ("linux", Some(6)),
-        ("windows", Some(6)),
+        ("windows", None),
         ("ios", Some(5)),
         ("macos", Some(5)),
         ("android", None),
@@ -567,6 +577,25 @@ fn a_character_range_requires_a_host_that_measures_text() {
 }
 
 #[test]
+fn android_refuses_optional_pointer_fields_on_hover() {
+    let source = r#"component App:
+  state seen = ""
+  action over(inside: bool, e: PointerEvent):
+    seen = e.target
+  action down(e: PointerEvent):
+    seen = e.pointerType
+  view:
+    box width=40 height=40 hover=over pointerdown=down
+"#;
+    let out = check_focus("android", source);
+    let error = finding(&out, "[event-field-target]").unwrap();
+    assert_eq!(
+        error.message,
+        r#"[event-field-target] `android` does not send `PointerEvent.target`. Put the handler on the element itself and bind its name, as in `press=choose("title")`. Or target web, macOS, iOS or Linux."#
+    );
+}
+
+#[test]
 fn a_field_of_an_event_requires_a_host_that_sends_it() {
     let app = |record: &str, node: &str, read: &str| {
         let key = if record == "KeyboardEvent" {
@@ -614,7 +643,7 @@ fn a_field_of_an_event_requires_a_host_that_sends_it() {
                 "e.movementX",
                 "e.movementY",
             ],
-            &["web", "macos", "linux"],
+            &["web", "macos", "ios", "linux"],
         ),
     ] {
         for read in reads.iter().chain(&locks) {
@@ -1211,6 +1240,27 @@ fn macos_helper_plans_require_a_signed_direct_release() {
             );
             assert_eq!(check.result["errors"], 1);
         }
+    }
+}
+
+#[test]
+fn selectable_box_needs_a_passive_owner() {
+    let source = r#"component App:
+  view:
+    column padding=24 gap=12 user-select="text":
+      text "The first paragraph."
+      text "The second paragraph."
+"#;
+    let focusable = source.replace("column", "column tabindex=0");
+    for command in ["exact check macos", "exact check ios"] {
+        let check = |app: &str| run(command, &[("app.contract", app.as_bytes())]).0;
+        let refused = check(&focusable);
+        let error = finding(&refused, "value.style.user_select").unwrap();
+        assert_eq!(error.range.as_ref().unwrap().line, 3);
+        let remedy = error.expected.as_deref().unwrap();
+        assert!(remedy.contains("focus") && remedy.contains("handlers") && remedy.contains("href"));
+        let repaired = check(source);
+        assert_eq!(repaired.verdict, Verdict::Pass, "{:?}", repaired.findings);
     }
 }
 

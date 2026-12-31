@@ -10,7 +10,7 @@ pub(crate) const DYNAMIC_STYLES: StyleUnit = StyleUnit {
     font_math: Some(style::math::resolve_font),
     typography: Some(exact_core_layout::with_text_fit),
     insets: Some(exact_core::layout_seam::enable_insets),
-    named: Some(exact_core::style_ir::named::WITH_LENGTHS),
+    named: Some(exact_core::style_ir::named::SCALED_WITH_LENGTHS),
     metric: Some(style::metric),
     baked: Some(exact_core_plan::baked::prepare_with::<STYLE_CHOICES>),
     paint: Some(&const { loader_paint::<BOUND_ROWS, true>() }),
@@ -95,15 +95,32 @@ pub const DYNAMIC: Links = Links {
     columns: Some(&exact_core_plan::ColumnLink {
         #[cfg(all(exact_core_dynamic, exact_inline_atoms))]
         atoms: crate::atoms::OPENED,
-        #[cfg(all(
-            any(not(exact_core_product), exact_core_dynamic),
-            exact_field_decorations
+        #[cfg(any(
+            all(
+                any(not(exact_core_product), exact_core_dynamic),
+                exact_field_decorations
+            ),
+            feature = "field-decorations"
         ))]
         decoration: crate::decorations::opened,
         ..exact_core_plan::TAB_COLUMNS
     }),
     native: Some(&NativeTables::DYNAMIC),
 };
+
+/// The columns of [`DYNAMIC`] for a host that hides any element by its `visibility`.
+#[cfg(not(exact_core_product))]
+pub const VISIBILITY_COLUMNS: &exact_core_plan::ColumnLink =
+    &DYNAMIC.columns.unwrap().with_visibility();
+
+/// Shared Apple hosts read a different plan on each launch.
+pub const fn apple_columns(mac: bool) -> &'static exact_core_plan::ColumnLink {
+    if mac {
+        &const { STATUS_COLUMNS.with_apple_visibility() }
+    } else {
+        &const { DYNAMIC.columns.unwrap().with_apple_visibility() }
+    }
+}
 
 /// The columns of [`DYNAMIC`] for a host that shows status items outside its windows.
 pub const STATUS_COLUMNS: &exact_core_plan::ColumnLink =
@@ -114,6 +131,7 @@ const fn test_columns(authored: bool) -> exact_core_plan::ColumnLink {
     let mut columns = *DYNAMIC.columns.unwrap();
     columns.lenient = true;
     columns.authored = authored;
+    columns.visibility = authored;
     columns
 }
 
@@ -153,6 +171,7 @@ pub const fn ios_target() -> Links {
         ..product_styles::<IMAGE_ROWS>(*BASE.styles.unwrap())
     };
     Links {
+        columns: Some(apple_columns(false)),
         native: Some(&NativeTables::UIKIT_WINDOW),
         styles: Some(&STYLES),
         ..BASE
@@ -241,7 +260,11 @@ pub const fn dynamic_images(column: StyleColumn) -> Links {
 /// Android can answer account calls in an Auth Tab without opening a partition.
 pub fn android_accounts(mut links: Links, plan: &Plan) -> Links {
     if plan.account_call().is_some() {
-        links.data = Some(&const { development::DATA.with_public_account() });
+        links.data = Some(if exact_core_plan::secret_header_names(plan).is_empty() {
+            &const { development::DATA.with_public_account() }
+        } else {
+            &const { development::DATA.with_public_account().with_accounts() }
+        });
     }
     links
 }
@@ -293,5 +316,4 @@ fn appkit_literal(plan: &Plan, b: &exact_plan::BindingsRow, value: &Value) -> Op
     let ink = || style::appkit_metric(plan, b, value, Column::Web);
     style::product_literal(plan, b, value, Column::Mac, true)
         .or_else(|| style::grouped_ink(b).then(ink).flatten())
-        .filter(|d| !crate::open_colours::follows_view(d))
 }

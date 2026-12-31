@@ -53,12 +53,13 @@ pub(super) fn manifest(
     let mut check = |approvals: &mut Approvals, parent: &str, node: roxmltree::Node| {
         let mut origin = source.clone();
         if source == "AndroidManifest.xml" && !node.has_tag_name("uses-permission") {
-            // The provider itself speaks, so its query needs no library approval.
-            if parent == "queries/" && tts_query(node) {
-                approvals
-                    .selected
-                    .insert(BundleContribution::AndroidQueryAction { name: TTS.into() });
-                return Ok(());
+            if parent == "queries/" {
+                if let Some(name) = speech_query(node) {
+                    approvals
+                        .selected
+                        .insert(BundleContribution::AndroidQueryAction { name: name.into() });
+                    return Ok(());
+                }
             }
             let name = node.attribute((ANDROID, "name")).unwrap_or("");
             let private_provider = node.has_tag_name("provider")

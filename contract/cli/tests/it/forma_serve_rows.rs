@@ -19,7 +19,7 @@ fn transaction(s: &mut Serve, file: &std::path::Path, op: Value) -> Value {
 
 #[test]
 fn set_row_writes_one_line_where_the_author_wrote_it_and_undo_gives_the_bytes_back() {
-    let dir = app("set-row", DESIGN);
+    let dir = app(DESIGN);
     let file = dir.join("app.contract");
     std::fs::write(&file, VIEW).unwrap();
     let mut s = Serve::start(&dir, &[]);
@@ -66,12 +66,11 @@ fn set_row_writes_one_line_where_the_author_wrote_it_and_undo_gives_the_bytes_ba
         unformatted,
         "the unformatted bytes back"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_stale_digest_and_a_failing_candidate_write_nothing() {
-    let dir = app("set-row-refused", DESIGN);
+    let dir = app(DESIGN);
     let file = dir.join("app.contract");
     std::fs::write(&file, VIEW).unwrap();
     let mut s = Serve::start(&dir, &[]);
@@ -92,12 +91,11 @@ fn a_stale_digest_and_a_failing_candidate_write_nothing() {
     );
     assert!(failing["error"]["diagnostics"].is_array(), "{failing}");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), VIEW);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn set_row_refuses_what_is_not_a_paint_row_it_can_splice() {
-    let dir = app("set-row-edges", DESIGN);
+    let dir = app(DESIGN);
     let file = dir.join("app.contract");
     let view = VIEW.replace(
         "border-color=\"#111111\"",
@@ -134,12 +132,11 @@ fn set_row_refuses_what_is_not_a_paint_row_it_can_splice() {
         "{longhand}"
     );
     assert_eq!(std::fs::read_to_string(&file).unwrap(), padded);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_class_row_is_edited_in_its_styles_own_file() {
-    let dir = app("set-row-style", DESIGN);
+    let dir = app(DESIGN);
     let file = dir.join("app.contract");
     std::fs::write(&file, "use Card from \"./card.contract\"\n\nstyle Raised\n  background-color=\"#eeeeee\"\n\ncomponent App\n  view\n    column class=Raised\n      Card()\n").unwrap();
     let card = dir.join("card.contract");
@@ -171,7 +168,6 @@ fn a_class_row_is_edited_in_its_styles_own_file() {
     );
     s.ask(json!({"method": "undo", "client": "one", "inverse": done["ok"]["inverse"]}));
     assert_eq!(std::fs::read_to_string(&card).unwrap(), card_text);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// one place once; a name in scope is the author's; a neighbour's open parentheses are its
@@ -179,7 +175,7 @@ fn a_class_row_is_edited_in_its_styles_own_file() {
 /// both; a refusal says its place.
 #[test]
 fn set_row_round_one_edges() {
-    let dir = app("set-row-r1", DESIGN);
+    let dir = app(DESIGN);
     let file = dir.join("app.contract");
     let view = "component App\n  state alpha = 0.5\n  state busy = false\n  view\n    column opacity=0.5 border-color=\"accent.fill\" background-color=(busy\n      ? \"#111111\" : \"#222222\") press=go role=\"button\" aria-label=\"Go\"\n      box opacity=alpha\n  action go\n    busy = !busy\n";
     std::fs::write(&file, view).unwrap();
@@ -238,7 +234,6 @@ fn set_row_round_one_edges() {
     );
     assert!(both["error"].to_string().contains("not both"), "{both}");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), view);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// 18: a style's own row joins history and revert by (style, row): a value edit is
@@ -246,7 +241,7 @@ fn set_row_round_one_edges() {
 /// template row stays code.
 #[test]
 fn a_styles_own_row_joins_history_and_revert() {
-    let dir = app("row-history", DESIGN);
+    let dir = app(DESIGN);
     let before = "style Post\n  opacity=1\n  background-color=\"#ffffff\"\n\ncomponent App\n  view\n    column class=Post\n      text \"a\" color=\"#111111\"\n";
     let after = "style Post\n  opacity=0.5\n  color=\"#222222\"\n\ncomponent App\n  view\n    column class=Post\n      text \"a\" color=\"#333333\"\n";
     std::fs::write(dir.join("app.contract"), after).unwrap();
@@ -292,7 +287,6 @@ fn a_styles_own_row_joins_history_and_revert() {
         whys.iter().any(|w| w.contains("removed")) && whys.iter().any(|w| w.contains("added")),
         "{planned}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// history keeps a style's row as `set-row` writes it (a paint row alone on its line), the
@@ -301,7 +295,7 @@ fn a_styles_own_row_joins_history_and_revert() {
 /// whose number is below it refused as over more lines.
 #[test]
 fn set_row_round_two_edges() {
-    let dir = app("set-row-r2", DESIGN);
+    let dir = app(DESIGN);
     let mut s = Serve::start(&dir, &[]);
     // History: a layout row's edit and a reorder are code, no op.
     let before = "style Post\n  font-size=14\n  border-radius=4\n  border-top-left-radius=12\n\ncomponent App\n  view\n    column class=Post\n";
@@ -356,7 +350,6 @@ fn set_row_round_two_edges() {
     // A target a style op left as it was: its digest in `requires` guards it.
     let (done, _) = s.ask(json!({"method": "transaction", "client": "one", "requires": {"app.contract": digest(&file)}, "ops": [{"op": "set-row", "style": "Post", "row": "border-color", "value": "accent.fill"}]}));
     assert!(done["ok"].is_object(), "{done}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// a neighbour's continuation line is the neighbour's (code); own border rows' order doesn't
@@ -364,7 +357,7 @@ fn set_row_round_two_edges() {
 /// after a value is no continuation of it.
 #[test]
 fn set_row_round_three_edges() {
-    let dir = app("set-row-r3", DESIGN);
+    let dir = app(DESIGN);
     let mut s = Serve::start(&dir, &[]);
     let history = |s: &mut Serve, before: &str, after: &str| {
         std::fs::write(dir.join("app.contract"), after).unwrap();
@@ -412,14 +405,13 @@ fn set_row_round_three_edges() {
     let col = view.lines().nth(2).unwrap().find("opacity").unwrap() as u64 + 1;
     let (one, _) = s.ask(json!({"method": "propose", "ops": [{"op": "set-row", "file": "app.contract", "at": {"line": 3, "col": col}, "sha256": digest(&file), "row": "opacity", "value": 0.25}]}));
     assert_eq!(one["ok"]["class"], "rebuild", "{one}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// a style's row written by name is the one set-row edits (a revert
 /// names it), even under a later shorthand that writes it too.
 #[test]
 fn a_named_row_is_edited_under_a_later_shorthand() {
-    let dir = app("set-row-named", DESIGN);
+    let dir = app(DESIGN);
     let before = "style Post\n  border-top-color=\"#111111\"\n  border-color=\"#222222\"\n\ncomponent App\n  view\n    column class=Post\n";
     let after = before.replace("#111111", "#333333");
     std::fs::write(dir.join("app.contract"), &after).unwrap();
@@ -432,7 +424,6 @@ fn a_named_row_is_edited_under_a_later_shorthand() {
     let (done, _) = s.ask(json!({"method": "transaction", "client": "one", "files": {"app.contract": digest(&file)}, "ops": ops}));
     assert!(done["ok"]["inverse"].is_string(), "{done}");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 const CARD: &str = "component Card\n  view\n    column background-color=\"accent.fill\" testId=\"card\"\n      text \"c\"\n\ncomponent App\n  view\n    column\n      Card()\n";
@@ -442,7 +433,7 @@ const CARD: &str = "component Card\n  view\n    column background-color=\"accent
 /// is refused with the hint; detaching the last reader takes the param.
 #[test]
 fn promote_to_param_and_detach_are_each_one_transaction() {
-    let dir = app("promote-param", DESIGN);
+    let dir = app(DESIGN);
     let file = dir.join("app.contract");
     std::fs::write(&file, CARD).unwrap();
     let mut s = Serve::start(&dir, &[]);
@@ -493,7 +484,6 @@ fn promote_to_param_and_detach_are_each_one_transaction() {
         CARD,
         "one undo, the bytes back"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Promote to token: a new token and the row naming it, two files, one
@@ -501,7 +491,7 @@ fn promote_to_param_and_detach_are_each_one_transaction() {
 /// refused (the commit guard), writing neither.
 #[test]
 fn promote_to_token_writes_two_files_as_one() {
-    let dir = app("promote-token", DESIGN);
+    let dir = app(DESIGN);
     let file = dir.join("app.contract");
     let design = dir.join("app.forma");
     std::fs::write(&file, CARD).unwrap();
@@ -538,7 +528,6 @@ fn promote_to_token_writes_two_files_as_one() {
     assert!(undone["ok"].is_object(), "{undone}");
     assert_eq!(std::fs::read_to_string(&design).unwrap(), design_before);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), card_before);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// the section goes in the named component, before its own `view` even
@@ -546,7 +535,7 @@ fn promote_to_token_writes_two_files_as_one() {
 /// the hint is for an unread param only.
 #[test]
 fn param_lines_find_their_own_component() {
-    let dir = app("param-lines-r1", DESIGN);
+    let dir = app(DESIGN);
     let file = dir.join("app.contract");
     let view = "component App\n  view\n    column\n      Card()\n      Other()\n\ncomponent Logic\n  state n = 0\n\ncomponent Card\n  view // body\n    column background-color=\"accent.fill\"\n      text \"c\"\n\ncomponent Other\n  view\n    column\n      text \"o\"\n";
     std::fs::write(&file, view).unwrap();
@@ -591,14 +580,13 @@ fn param_lines_find_their_own_component() {
     let (refused, _) = s.ask(json!({"method": "propose", "ops": [row, bad]}));
     assert!(refused["error"]["diagnostics"].is_array(), "{refused}");
     assert!(refused["error"].get("hint").is_none(), "{refused}");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// a param the app sets a value for in its design is not detached (LLP
 /// 1122 D6), both files left as they are; the last param takes the comments under it too.
 #[test]
 fn detach_refuses_a_param_the_app_sets() {
-    let dir = app("detach-set", DESIGN);
+    let dir = app(DESIGN);
     let file = dir.join("app.contract");
     let design = dir.join("app.forma");
     let view = "component App\n  view\n    column\n      Card()\n\ncomponent Card\n  params\n    fill: color = \"accent.fill\"\n    // under it\n  view\n    column background-color=\"param.fill\"\n      text \"c\"\n";
@@ -636,14 +624,13 @@ fn detach_refuses_a_param_the_app_sets() {
         !after.contains("params") && !after.contains("under it"),
         "{after}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// the hint is for this transaction's param named whole (not `missing`
 /// beside `(its params: fill)`); the last param takes a comment under it past a blank line.
 #[test]
 fn param_hint_names_its_own_param_whole() {
-    let dir = app("param-hint-r3", DESIGN);
+    let dir = app(DESIGN);
     let file = dir.join("app.contract");
     let view = "component App\n  view\n    column\n      Card()\n\ncomponent Card\n  view\n    column background-color=\"accent.fill\" color=\"param.missing\"\n      text \"c\"\n";
     std::fs::write(&file, view).unwrap();
@@ -687,7 +674,6 @@ fn param_hint_names_its_own_param_whole() {
         !after.contains("fill help") && !after.contains("params"),
         "{after}"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// LLP 1122: a `:hover` row is edited at its part's place as the compiler's map gives it
@@ -696,7 +682,7 @@ fn param_hint_names_its_own_param_whole() {
 /// back.
 #[test]
 fn a_look_row_is_edited_at_the_part_its_map_gives() {
-    let dir = app("set-row-look", DESIGN);
+    let dir = app(DESIGN);
     let file = dir.join("app.contract");
     let view = "style Card\n  :hover\n    opacity=0.9\n\ncomponent App\n  view\n    column class=Card background-color=\"accent.fill\" testId=\"card\"\n      :hover\n        background-color=\"accent.pressed\"\n        border-color=\"#111111\"\n      text \"Post\"\n";
     std::fs::write(&file, view).unwrap();
@@ -752,7 +738,6 @@ fn a_look_row_is_edited_at_the_part_its_map_gives() {
         s.ask(json!({"method": "undo", "client": "one", "inverse": done["ok"]["inverse"]}));
     }
     assert_eq!(std::fs::read_to_string(&file).unwrap(), view);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// LLP 1122: a folded row's base and each of its parts are edited apart, at the places the
@@ -761,7 +746,7 @@ fn a_look_row_is_edited_at_the_part_its_map_gives() {
 /// other part's, byte for byte; undo gives the bytes back.
 #[test]
 fn a_folded_rows_base_and_parts_are_edited_apart() {
-    let dir = app("set-row-folds", DESIGN);
+    let dir = app(DESIGN);
     let file = dir.join("app.contract");
     let view = "component App\n  state flag = true\n  view\n    box background-color=\"accent.fill\" disabled=flag aria-checked=flag role=\"checkbox\" testId=\"card\"\n      :disabled\n        background-color=\"#999999\"\n      :checked\n        background-color=\"#00ff00\"\n      text \"Post\"\n";
     std::fs::write(&file, view).unwrap();
@@ -820,5 +805,4 @@ fn a_folded_rows_base_and_parts_are_edited_apart() {
     assert_eq!(off, [6], "the `:disabled` part's line alone: {written}");
     let (on, written) = edit(&mut s, &checked["at"], Some("checked"), "#00aa00");
     assert_eq!(on, [8], "the `:checked` part's line alone: {written}");
-    let _ = std::fs::remove_dir_all(&dir);
 }

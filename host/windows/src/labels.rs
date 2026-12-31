@@ -338,6 +338,8 @@ pub struct Labels {
     pub toolbar: Option<u32>,
     /// Map layout units to the client pixels of the next frame.
     pub grid: Grid,
+    #[cfg(feature = "dialog-blur")]
+    pub(super) blur: bool,
     pub(super) shown: Grid,
     measure: Measurer,
     layouts: HashMap<u64, Laid>,
@@ -366,6 +368,8 @@ impl Labels {
                 #[cfg(feature = "titlebar")]
                 toolbar: None,
                 grid: Grid::ONE,
+                #[cfg(feature = "dialog-blur")]
+                blur: false,
                 shown: Grid::ONE,
                 measure: Measurer::new()?,
                 layouts: HashMap::new(),
@@ -1003,6 +1007,13 @@ fn heading(view: &View<'_>, id: u32, text: &str) -> (Runs, Style) {
 }
 
 impl Native for Labels {
+    #[cfg(feature = "dialog-blur")]
+    fn blur_backdrop(&mut self, frame: &mut Frame, radius: f32) {
+        if !self.composes() {
+            crate::backdrop::blur(frame, radius, self.grid, self.blur);
+        }
+    }
+
     #[cfg(feature = "titlebar")]
     fn is_backdrop(&self, node: u32) -> bool {
         self.toolbar == Some(node)
@@ -1043,6 +1054,12 @@ impl Native for Labels {
         if let Some(uniform) = &mut self.uniform {
             uniform.lift(frame, boxes);
         }
+    }
+
+    #[cfg(all(windows, feature = "uniform"))]
+    fn hovers(&self, id: u32) -> bool {
+        let uniform = self.uniform.as_ref();
+        uniform.is_some_and(|uniform| uniform.hovers(id))
     }
 
     #[cfg(all(windows, feature = "uniform"))]

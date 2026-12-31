@@ -93,6 +93,18 @@ pub fn node_styles<'p>(plan: &'p Plan, node: &NodesRow) -> impl Iterator<Item = 
     node_bindings(plan, node).filter(|b| b.kind == BindingKind::Style)
 }
 
+/// Only the generated context handler captures the keys of a held row.
+pub(crate) fn list_menu(plan: &Plan, node: &NodesRow) -> bool {
+    node.node_type == exact_schema::NodeType::List as u8
+        && node.handlers.iter().any(|id| {
+            let handler = plan.handler(id);
+            handler.event == exact_plan::EventKind::Contextmenu
+                && plan
+                    .str(plan.action(handler.action).name)
+                    .starts_with("@listMenu/")
+        })
+}
+
 pub fn has_heading(plan: &Plan, node: &NodesRow) -> bool {
     node_props(plan, node).any(|b| u32::from(b.id) == exact_scene::UIKIT_HEADING_PROPERTY)
 }
@@ -217,7 +229,9 @@ pub fn uikit_style_refusals(plan: &Plan) -> Vec<(u32, &'static str)> {
     let mut index = ComponentCache::default();
     let opt_outs = StyleOptOuts::new(Mounts::new(plan, &mut index), AdmissionHost::UIKit);
     let leaf = exact_core_plan::leaf_test(plan);
-    let hidden = opt_outs.mounts.hidden_content(&leaf);
+    let passive = opt_outs.mounts.hidden_content(&leaf);
+    let projected = opt_outs.mounts.apple_visibility(true);
+    let hidden = |id| passive(id) || projected(id);
     let anchored = crate::popovers::anchored(&opt_outs.mounts, |_, _| false);
     uikit_style_nodes(plan, authored_vector_sites(plan))
         .flat_map(|(i, _, styles)| {

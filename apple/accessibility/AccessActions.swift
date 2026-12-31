@@ -1,6 +1,8 @@
 import ObjectiveC
 import UIKit
 
+@MainActor private func presentedRouteView(_: some UIView) -> UIView? { nil }
+
 /// Offers the presses of other buttons as actions on the element that names them (LLP 1114.008).
 @MainActor private final class AccessActions {
   static let key = unsafeBitCast(AccessActions.self, to: UnsafeRawPointer.self)
@@ -15,7 +17,7 @@ import UIKit
   func bind(_ host: SessionView, adding rows: [UInt32] = []) {
     owners.formUnion(rows)
     guard !owners.isEmpty, let scene = host.snapshot else { return }
-    let covered = coveredControllerRoots(host)
+    let scope = Scope(host, scene)
     var next: [UInt32: (element: NSObject, actions: [ElementAction])] = [:]
     for id in owners {
       let buttons = Self.buttons(id, in: scene)
@@ -23,10 +25,13 @@ import UIKit
         owners.remove(id)
         continue
       }
-      guard let element: NSObject = host.views[id] ?? host.accessObjects[id]?.1 else { continue }
+      guard
+        let element: NSObject = Self.barButton(host, id) ?? host.views[id]
+          ?? host.accessObjects[id]?.1
+      else { continue }
       let actions = buttons.compactMap { button -> ElementAction? in
         guard let node = scene.node(button),
-          Self.control(host, button, node.generation, in: scene, covered: covered) != nil
+          Self.target(host, button, node.generation, in: scene, scope: scope) != nil
         else { return nil }
         return Self.action(host, button, node.generation, named: scene.name(button))
       }
@@ -47,14 +52,58 @@ import UIKit
     return targets.split(separator: " ").compactMap { UInt32($0) }
   }
 
-  private static func control(
+  private static func barButton(_ host: SessionView, _ id: UInt32) -> UIBarButtonItem? {
+    #if NAV_CHROME
+      guard let window = host.window ?? presentedRouteView(host)?.window,
+        let (_, item) = host.sharingBarItem(id, in: window),
+        item.primaryAction != nil
+      else { return nil }
+      return item
+    #else
+      return nil
+    #endif
+  }
+
+  private struct Scope {
+    let covered: Set<UInt32>?
+    let modal: UInt32?
+
+    @MainActor init(_ host: SessionView, _ scene: Snapshot) {
+      covered = coveredControllerRoots(host)
+      // UIKit can change pane coverage between scene revisions. The last
+      // announced modal may no longer be the one VoiceOver can reach.
+      #if ALERTS
+        let sheet = scene.hasModal ? host.dialogues.frontDialog : nil
+      #else
+        let sheet: UInt32? = nil
+      #endif
+      modal = host.inlineModal(in: scene, covered: covered, within: sheet)
+    }
+  }
+
+  private static func target(
     _ host: SessionView, _ id: UInt32, _ generation: UInt32, in scene: Snapshot,
-    covered: Set<UInt32>?
-  ) -> UIControl? {
+    scope: Scope
+  ) -> NSObject? {
     guard scene.acceptsTarget(id, generation: generation),
-      let node = scene.node(id), node.flags & SceneFlag.disabled == 0,
-      host.accessReachable(id, in: scene, covered: covered)
+      let node = scene.node(id), node.flags & SceneFlag.disabled == 0
     else { return nil }
+    let path = sequence(first: id) { UInt32(exactly: scene.parent($0)) }
+    #if ALERTS
+      let dialog = path.first { host.dialogues.row($0) != nil }
+      guard host.dialogues.hearsShortcuts(dialog) else { return nil }
+    #else
+      let dialog: UInt32? = nil
+    #endif
+    if let modal = scope.modal, !path.contains(modal) { return nil }
+    // The scene admits a native bar button across the header it replaces.
+    if let item = barButton(host, id) {
+      return item.isEnabled && !host.accessPathHidden(id, in: scene, covered: scope.covered)
+        ? item : nil
+    }
+    guard host.accessReachable(id, in: scene, covered: scope.covered, within: dialog) else {
+      return nil
+    }
     return host.views[id] as? UIControl
   }
 
@@ -63,10 +112,14 @@ import UIKit
   ) -> ElementAction {
     let action = ElementAction(name: name) { [weak host] _ in
       guard let host, let scene = host.snapshot,
-        let control = control(
-          host, id, generation, in: scene, covered: coveredControllerRoots(host))
+        let button = target(
+          host, id, generation, in: scene, scope: Scope(host, scene))
       else { return false }
-      host.press(control)
+      if let control = button as? UIControl {
+        host.press(control)
+      } else {
+        host.dispatchPress(id, generation: generation, snapshot: scene)
+      }
       return true
     }
     action.button = id

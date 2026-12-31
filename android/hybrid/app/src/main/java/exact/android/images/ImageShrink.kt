@@ -37,18 +37,31 @@ internal fun shrinkSample(type: String, w: Int, h: Int, width: Int, height: Int,
     return sample
 }
 
-/** Halve each side while it is at least twice the size, so that every pixel counts, then scale to the size. */
-internal fun Bitmap.shrunk(width: Int, height: Int): Bitmap {
+/** The side of a picture that [shrunk] averages next on the way from [side] to [target]. */
+private fun halved(side: Int, target: Int) = if (side >= 2 * target) side / 2 else side
+
+/** The side that [shrinkTo] and [shrunk] get from [side] of a file of [type], if they need not be [exact]. */
+internal fun shrunkSide(type: String, side: Int, target: Int): Int {
+    if (type == "image/webp") return target
+    var left = side
+    while (left >= 2 * target) left = halved(left, target)
+    return left
+}
+
+/**
+ * Halve each side while it is at least twice the size, so that every pixel counts, and then scale to the [exact] size.
+ * The uniform renderer needs no exact size: it scales each picture to the pixels of its box.
+ */
+internal fun Bitmap.shrunk(width: Int, height: Int, exact: Boolean = true): Bitmap {
     var image = this
     fun scale(w: Int, h: Int) {
         val next = Bitmap.createScaledBitmap(image, w, h, true)
         if (next !== image) image.recycle()
         image = next
     }
-    fun half(from: Int, to: Int) = if (from >= 2 * to) from / 2 else from
     while (image.width >= 2 * width || image.height >= 2 * height) {
-        scale(half(image.width, width), half(image.height, height))
+        scale(halved(image.width, width), halved(image.height, height))
     }
-    scale(width, height)
+    if (exact) scale(width, height)
     return image
 }

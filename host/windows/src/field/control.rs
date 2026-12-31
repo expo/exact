@@ -353,11 +353,11 @@ impl Control {
         self.paint()
     }
 
-    #[cfg(feature = "range-text")]
+    #[cfg(any(feature = "forms", feature = "range-text"))]
     pub(crate) unsafe fn replace_range(
         &self,
         window: &dyn FieldHost,
-        revision: u64,
+        revision: Option<u64>,
         edit: &display::TextReplacement,
     ) -> Result<bool> {
         use display::ReplacementSelection;
@@ -369,11 +369,26 @@ impl Control {
             ReplacementSelection::Select => AfterReplacement::Select,
             ReplacementSelection::Preserve => AfterReplacement::Preserve,
         };
-        if self.private.is_some()
-            || !self
-                .store()
-                .replace_range(revision, edit.range, &edit.text, mode)?
-        {
+        if let Some(private) = &self.private {
+            if private.read_only {
+                return Ok(false);
+            }
+            let Ok(change) = private
+                .password
+                .borrow_mut()
+                .replace_range(edit.range, &edit.text, mode)
+            else {
+                return Ok(false);
+            };
+            self.show_change(window, private, change)?;
+            self.paint()?;
+            return Ok(true);
+        }
+        let store = self.store();
+        let Some((_, live)) = store.command_target() else {
+            return Ok(false);
+        };
+        if !store.replace_range(revision.unwrap_or(live), edit.range, &edit.text, mode)? {
             return Ok(false);
         }
         self.flush(window)?;
@@ -416,6 +431,15 @@ impl Control {
             Err(Refused::TooLong) => return Ok(()),
             other => other.map_err(|_| E_INVALIDARG)?,
         };
+        self.show_change(window, private, edit)
+    }
+
+    fn show_change(
+        &self,
+        window: &dyn FieldHost,
+        private: &Private,
+        edit: Option<Edit>,
+    ) -> Result<()> {
         if let Some(edit) = edit {
             self.post(window, edit)?;
         }
@@ -435,6 +459,18 @@ impl Control {
     pub fn writable(&self) -> bool {
         let store = self.store();
         store.edit_target().is_some() && !store.has_pending_edits()
+    }
+
+    /// Restore the two bullet positions saved when the password field lost focus.
+    #[cfg(feature = "forms")]
+    pub fn restore_mask(&self, range: std::ops::Range<usize>) -> Result<()> {
+        let private = self.private.as_ref().ok_or(E_UNEXPECTED)?;
+        private
+            .password
+            .borrow_mut()
+            .select_mask(range.clone())
+            .map_err(|_| E_INVALIDARG)?;
+        self.store().select_span(range)
     }
 
     /// Show the app's text in place of the person's. Check `writable` first,
@@ -608,7 +644,10 @@ impl Control {
         let mut retried = None;
         while !Self::try_move(&store, motion, extend, &mut count)? {
             if retried == Some(count) {
-                return Err(TS_E_NOLAYOUT.into());
+                return match self.has_room()? {
+                    true => Err(TS_E_NOLAYOUT.into()),
+                    false => Ok(()),
+                };
             }
             retried = Some(count);
             self.draw(Draw::Navigate(motion))?;
@@ -627,14 +666,8 @@ impl Control {
         self.draw(Draw::Text)
     }
 
-    unsafe fn draw(&self, request: Draw<'_>) -> Result<()> {
-        #[cfg(feature = "field-drop")]
-        self.marker.set(None);
-        let mut rect = RECT::default();
-        GetClientRect(self.hwnd, &mut rect)?;
-        if rect.right <= 0 || rect.bottom <= 0 {
-            return self.store().clear_caret();
-        }
+    /// The edges of the text in the client area `rect`, with the window's dots an inch.
+    unsafe fn content(&self, rect: RECT) -> (RECT, u32) {
         let dpi = GetDpiForWindow(self.hwnd);
         let unit = |n: i32| (n * dpi as i32 + 48) / 96;
         let mut content = rect;
@@ -653,6 +686,27 @@ impl Control {
             // The page draws the border and padding around this window.
             content = rect;
         }
+        (content, dpi)
+    }
+
+    /// Whether any text can show. Without that nothing is laid out, and no point has a place in the text.
+    unsafe fn has_room(&self) -> Result<bool> {
+        let mut rect = RECT::default();
+        GetClientRect(self.hwnd, &mut rect)?;
+        let (content, _) = self.content(rect);
+        Ok(content.right > content.left && content.bottom > content.top)
+    }
+
+    unsafe fn draw(&self, request: Draw<'_>) -> Result<()> {
+        #[cfg(feature = "field-drop")]
+        self.marker.set(None);
+        let mut rect = RECT::default();
+        GetClientRect(self.hwnd, &mut rect)?;
+        if rect.right <= 0 || rect.bottom <= 0 {
+            return self.store().clear_caret();
+        }
+        let (content, dpi) = self.content(rect);
+        let store = self.store();
         let visible = content.right > content.left && content.bottom > content.top;
         if matches!(request, Draw::Full) {
             let dc = GetDC(Some(self.hwnd));
@@ -722,6 +776,9 @@ impl Control {
     }
 
     unsafe fn point(&self, at: LPARAM, msg: u32, extend: bool) -> Result<()> {
+        if !self.has_room()? {
+            return Ok(());
+        }
         let store = self.store();
         let mut word = match self.gesture.take() {
             Some(d) if store.edit_target().as_ref() != Some(&d.target) => return ReleaseCapture(),

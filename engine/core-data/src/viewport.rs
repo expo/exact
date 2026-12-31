@@ -218,6 +218,16 @@ pub fn project(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value> {
             "dynamicRange" => Value::str("standard"),
             "displayMode" => Value::str(display),
             "fullscreen" => Value::Bool(fullscreen),
+            #[cfg(any(not(exact_core_product), exact_mac_sidebar_list))]
+            "@sidebarSmall" => Value::Bool(prefs & (1 << 27) != 0),
+            #[cfg(any(not(exact_core_product), exact_mac_sidebar_list))]
+            "@sidebarLarge" => Value::Bool(prefs & (1 << 29) != 0),
+            #[cfg(any(
+                not(exact_core_product),
+                exact_glass_availability,
+                not(any(target_os = "ios", target_os = "macos"))
+            ))]
+            "liquidGlassAvailable" => Value::Bool(prefs & (1 << 28) != 0),
             "arrangementAvailable" => Value::Bool(sample.preferences & (1 << 31) != 0),
             "devicePosture" => Value::str(posture),
             "horizontalViewportSegments" => Value::Number(f64::from(sample.fold.cols.max(1))),

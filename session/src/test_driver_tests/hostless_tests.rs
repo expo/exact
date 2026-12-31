@@ -1134,6 +1134,14 @@ fn a_drag_that_something_else_under_the_finger_takes_needs_a_host() {
         said.contains("because group node ") && said.contains("at the center")
     };
     assert!(names_the_cover("0 -60"));
+    for view in [&covered, &plain] {
+        let test = dragged(view, "0 -60 release 10 10");
+        let said = test["unknown"].as_str().unwrap();
+        assert!(
+            said.contains("pointer handlers") && !said.contains("needs a host"),
+            "{said}"
+        );
+    }
     // This touch does not start in the center.
     assert!(!names_the_cover("0 -60 from 10 10"));
 

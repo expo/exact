@@ -7,7 +7,7 @@ void *exact_ibex_carrier_create(const uint8_t *, size_t, const uint8_t *, size_t
 bool exact_ibex_carrier_call(void *, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t **, size_t *);\n\
 const uint8_t *exact_ibex_carrier_error(void *, size_t *);\n\
 void exact_ibex_carrier_free(void *);\n";
-const APP_WORKER_HEADER: &str = "void *exact_mac_calls_start(const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));\n\
+pub(in crate::build) const APP_WORKER_HEADER: &str = "void *exact_mac_calls_start(const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));\n\
 bool exact_mac_calls_pump(void *, void *);\n\
 void exact_mac_calls_close(void *);\n";
 
@@ -65,11 +65,13 @@ impl SwiftHooks {
         core && self.text_styles
             && (self.row_recycle || button_metrics || animated)
             && !self.window_host
+            && !self.state_only_scene
             && !unsupported_hints
             && !self.field
             && !self.owner.view_geometry
             && !self.owner.scroll_geometry
             && !self.ibex_carrier
+            && !self.app_code
             && !self.rust_queries
             && !self.tier2_text
             && !self.worlds
@@ -181,8 +183,15 @@ pub(super) fn emit_row_raster_hooks(out: &mut String, hooks: &SwiftHooks) {
              }\n\
              func rowRasterPendingAsset(_ view: SessionView, _ snapshot: Snapshot, _ id: UInt32, _ generation: UInt32, _ rect: CGRect, _ scale: CGFloat) -> RowRasterPendingAsset? {\n\
              \x20 guard let src: ExactSceneImageSource = snapshot.row(id, .imagesource), src.kind == 0 || src.kind == 1 else { return nil }\n\
-             \x20 let style: ExactSceneImageStyle? = snapshot.row(id, .imagestyle)\n\
-             \x20 guard (style?.tint ?? 0) == 0 else { return nil }\n\
+             \x20 let style: ExactSceneImageStyle? = snapshot.row(id, .imagestyle)\n",
+        );
+        // A flat tile cannot follow the safe area or keep the live photo under a bar.
+        out.when(
+            hooks.image_edges,
+            "  guard (style?.extend ?? 0) == 0 else { return nil }\n",
+        );
+        out.push_str(
+            "  guard (style?.tint ?? 0) == 0 else { return nil }\n\
              \x20 let fit = style?.fit ?? 0\n\
              \x20 guard fit <= 3 else { return nil }\n\
              \x20 guard rect.width > 0, rect.height > 0 else { return nil }\n\
@@ -234,6 +243,14 @@ impl SwiftHooks {
     ) {
         return_if!(!self.gestures);
         sources.swift(true, "motion/GestureEvents");
+        sources.swift(
+            true,
+            if reloadable || exact_core_plan::pinches(plan) {
+                "motion/PinchFrames"
+            } else {
+                "motion/NoPinchFrames"
+            },
+        );
         if reloadable || exact_apple_stamp::gesture::needs_reorder(plan) {
             sources.group("motion", &["AppleReorder", "ReorderGesture"]);
             sources.swift(
@@ -262,19 +279,23 @@ impl SwiftHooks {
             sources.swift(self.native_views, "transform/TouchOwner");
             pan.companions(sources);
         }
+        let worker = self.ibex_carrier || self.rust_queries || self.app_code;
+        let queries = self.rust_queries || (self.app_code && !self.ibex_carrier);
         header.when(self.ibex_carrier, IBEX_CARRIER_C_HEADER);
-        header.when(self.ibex_carrier || self.rust_queries, APP_WORKER_HEADER);
-        sources.swift(
-            self.ibex_carrier || self.rust_queries,
-            "native-views/AppWorker",
-        );
-        sources.swift(self.rust_queries, "queries/Queries");
+        header.when(worker, APP_WORKER_HEADER);
+        header.when(self.app_code, super::super::app_code::HEADER);
+        sources.swift(worker, "native-views/AppWorker");
+        sources.swift(queries, "queries/Queries");
         sources.swift(self.ibex_carrier, "swift/IbexCarrier");
-        header.when(self.secret_unlocks, "const void *exact_secret_begin(const void *, const uint8_t *, size_t, const void **);\n\
-            bool exact_secret_set(const void *, const uint8_t *, size_t, const void *, void (*)(const void *), const void **);\n");
+        header.when(self.secret_unlocks, "const void *exact_secret_begin(const void *, const uint8_t *, size_t, bool, const void **);\n\
+            bool exact_secret_set(const void *, const uint8_t *, size_t, bool, const void *, void (*)(const void *), const void **);\n");
         sources.swift(self.secret_unlocks, "native-views/SecretUnlocks");
-        header.when(self.app_http, super::super::APP_HTTP_HEADER);
-        sources.swift(self.app_http, "native-views/HttpSender");
+        let ibex_http = self.app_http && (self.ibex_carrier || !self.app_code);
+        let library_http = self.app_http && self.app_code;
+        header.when(ibex_http, super::super::APP_HTTP_HEADER);
+        sources.swift(ibex_http, "native-views/HttpSender");
+        header.when(library_http, super::super::LIBRARY_HTTP_HEADER);
+        sources.swift(library_http, "native-views/LibraryHttp");
         header.when(self.app_upload, super::super::APP_UPLOAD_HEADER);
         sources.swift(self.app_upload, "native-views/HttpUpload");
         header.when(self.app_download, super::super::APP_DOWNLOAD_HEADER);

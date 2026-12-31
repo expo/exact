@@ -10,6 +10,7 @@ export const frames = bytes => {
   return [bytes.subarray(0, next), bytes.subarray(next)];
 };
 
+/** Each frame's name, its bytes, a baseline the ring accepts, and the index of its native-only command. */
 export function nativeOnlyFrames() {
   const schema = structuredClone(frameSchema);
   schema.record.record.find(([name]) => name === 'commands')[1].vec.variants.push(
@@ -57,7 +58,7 @@ export function nativeOnlyFrames() {
     assert.deepEqual([one[at], four[at]], [1, 4]);
     one[at] = 2;
     new DataView(one.buffer, one.byteOffset, one.byteLength).setBigUint64(one.length - 8, hash(one.subarray(0, -8)), true);
-    samples.push([`two samples in ${command.name}`, one, baseline]);
+    samples.push([`two samples in ${command.name}`, one, baseline, fixture.commands.length - 1]);
   }
-  return [['a baked shader command', baked, encodeFrame(frame([buffer]))], ...samples];
+  return [['a baked shader command', baked, encodeFrame(frame([buffer])), 1], ...samples];
 }

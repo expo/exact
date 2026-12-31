@@ -2,6 +2,8 @@
 //! origin products share the input calls. Only archives with native events publish dialogs.
 use super::{account_origin::Account, origin_product};
 
+pub const LIST_TRANSITION: &str = include_str!("../../../transform/ListTransition.swift");
+
 pub const DIRECT_INPUTS: &str = r#"
 @inline(__always) func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snapshot) {}
 func postAppPress(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot) -> Bool {
@@ -76,7 +78,7 @@ pub fn origin(
             origin_product::identifiers(header, swift);
         }
         *swift += r#"let queryAppScrollQuiet = exact_origin_view_scroll_quiet
-@inline(__always) func setAppScrollInteractive(_ session: UnsafeMutableRawPointer, _ active: Bool) {}
+let setAppScrollInteractive = exact_origin_view_scroll_interactive
 func createAppSession(_ b: UnsafePointer<UInt8>?, _ n: Int, _ id: UInt64, _ w: Float, _ h: Float, _ font: Float, _ openAtCreation: Bool = true) -> UnsafeMutableRawPointer? { nil }
 "#;
     }

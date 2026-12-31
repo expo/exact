@@ -61,6 +61,18 @@ impl SecOps for Double {
         Ok(())
     }
 
+    fn move_service(&self, item: Item, _: Item, service: &str) -> Result<(), i32> {
+        self.writable()?;
+        let mut items = self.items.lock().unwrap();
+        let destination = Self::key(Item { service, ..item });
+        if items.contains_key(&destination) {
+            return Err(DUPLICATE_ITEM);
+        }
+        let bytes = items.remove(&Self::key(item)).ok_or(ITEM_NOT_FOUND)?;
+        items.insert(destination, bytes);
+        Ok(())
+    }
+
     fn delete(&self, item: Item) -> Result<(), i32> {
         self.writable()?;
         let mut items = self.items.lock().unwrap();
@@ -229,6 +241,9 @@ impl SecOps for Refusing {
     fn add(&self, item: Item, data: &[u8]) -> Result<(), i32> {
         self.items.add(item, data)
     }
+    fn move_service(&self, _: Item, _: Item, _: &str) -> Result<(), i32> {
+        self.change()
+    }
     fn update(&self, _: Item, _: &[u8]) -> Result<(), i32> {
         self.change()
     }
@@ -266,7 +281,9 @@ fn a_refused_change_is_leased_keeps_the_item_and_names_nothing() {
                 assert!(!why.contains(secret), "{why}");
             }
         }
-        assert_eq!(*leased.lock().unwrap(), [true, true]);
+        items.add(exact2("legacy"), KEY.as_bytes()).unwrap();
+        assert!(refusing.read("legacy").unwrap_err().starts_with(code));
+        assert_eq!(*leased.lock().unwrap(), [true, true, true]);
         assert!(File::open(&lease).unwrap().try_lock().is_ok(), "released");
         assert_eq!(store(&items, dir.path()).read(name), Ok(Some(KEY.into())));
     }
@@ -395,4 +412,110 @@ fn a_rust_data_source_reads_and_keeps_only_the_secrets_it_names() {
     let mut absent = KeptQueries::<Double>::new("secret.keep token", Err("no store".into()));
     let storage = absent.give(Need::Storage("{}".into()));
     assert!(matches!(storage, Given::Refused(why) if why.contains("has no storage")));
+}
+
+#[test]
+fn widget_read_before_the_first_write_never_adds_a_lease_mark() {
+    let (ops, dir) = (Double::default(), tempfile::tempdir().unwrap());
+    let store = store(&ops, dir.path());
+    let missing = store.read_only("token");
+    assert!(ops.items.lock().unwrap().is_empty());
+    assert!(missing.unwrap_err().starts_with("secret EUNAVAILABLE: "));
+    assert_eq!(store.read("token"), Ok(None));
+    assert_eq!(store.read_only("token"), Ok(None));
+    store.write("token", None, Some(KEY)).unwrap();
+    assert_eq!(store.read_only("token"), Ok(Some(KEY.into())));
+}
+
+fn exact2(account: &str) -> Item<'_> {
+    Item {
+        service: "com.exact.vault",
+        account,
+    }
+}
+
+#[test]
+fn exact2_kept_names_move_once_and_stay_removed() {
+    use exact_apple_keychain::KeptQueries;
+    use exact_engine_carrier::{Given, Need, SourceHost};
+    let (ops, dir) = (Double::default(), tempfile::tempdir().unwrap());
+    let name = "chat.session";
+    ops.add(exact2(name), KEY.as_bytes()).unwrap();
+    ops.add(exact2("other"), b"untouched").unwrap();
+    let launch = || store(&ops, dir.path());
+    let mut host = KeptQueries::new("secret.keep chat.session", Ok(launch()));
+    assert!(matches!(
+        host.give(Need::Read(vec!["other".into()])),
+        Given::Refused(_)
+    ));
+    assert_eq!(launch().read(name), Ok(Some(KEY.into())));
+    assert_eq!(ops.copy(exact2(name)), Err(ITEM_NOT_FOUND));
+    assert_eq!(launch().read(name), Ok(Some(KEY.into())));
+    assert_eq!(launch().write(name, Some(Some(KEY)), None), Ok(true));
+    assert_eq!(launch().read(name), Ok(None));
+    assert_eq!(ops.copy(exact2("other")).unwrap(), b"untouched");
+}
+
+#[test]
+fn exact2_does_not_replace_a_newer_value_or_survive_an_early_removal() {
+    let (ops, dir) = (Double::default(), tempfile::tempdir().unwrap());
+    let name = "chat.session";
+    let old = exact2(name);
+    let launch = || store(&ops, dir.path());
+    ops.add(old, KEY.as_bytes()).unwrap();
+    assert_eq!(launch().write(name, None, None), Ok(true));
+    assert_eq!(ops.copy(old), Err(ITEM_NOT_FOUND));
+    launch().write(name, None, Some("new")).unwrap();
+    ops.add(old, KEY.as_bytes()).unwrap();
+    assert_eq!(launch().read(name), Ok(Some("new".into())));
+    assert_eq!(launch().write(name, Some(Some("new")), None), Ok(true));
+    assert_eq!(launch().read(name), Ok(None));
+    ops.add(old, KEY.as_bytes()).unwrap();
+    assert_eq!(launch().write(name, Some(None), Some("stale")), Ok(false));
+    assert_eq!(launch().read(name), Ok(Some(KEY.into())));
+}
+
+#[test]
+fn missing_in_both_services_needs_no_write_lease() {
+    let (ops, dir) = (Double::default(), tempfile::tempdir().unwrap());
+    let unavailable = dir.path().join("file");
+    File::create(&unavailable).unwrap();
+    assert_eq!(store(&ops, &unavailable).read("chat.session"), Ok(None));
+}
+
+#[test]
+fn a_first_write_replaces_the_exact2_item_in_place() {
+    let (ops, dir) = (Double::default(), tempfile::tempdir().unwrap());
+    let old = exact2("chat.session");
+    ops.add(old, KEY.as_bytes()).unwrap();
+    let kept = store(&ops, dir.path());
+    assert_eq!(kept.write(old.account, None, Some("new")), Ok(true));
+    assert_eq!(ops.copy(old), Err(ITEM_NOT_FOUND));
+    assert_eq!(kept.read(old.account), Ok(Some("new".into())));
+}
+
+#[cfg(unix)]
+#[test]
+fn replacing_the_lease_stops_an_exact2_move() {
+    let (items, dir) = (Double::default(), tempfile::tempdir().unwrap());
+    let old = exact2("chat.session");
+    items.add(old, KEY.as_bytes()).unwrap();
+    let ops = Replacing(items.clone(), dir.path().join(LEASE), AtomicBool::new(true));
+    let kept = KeptStore::in_directory(ops, old.service, dir.path()).unwrap();
+    let why = kept.write(old.account, Some(Some(KEY)), None).unwrap_err();
+    assert!(why.contains("replaced"), "{why}");
+    assert_eq!(items.copy(old).unwrap(), KEY.as_bytes());
+}
+
+#[test]
+fn a_binary_item_in_the_old_service_is_not_a_kept_string() {
+    let (ops, dir) = (Double::default(), tempfile::tempdir().unwrap());
+    let old = exact2("binary");
+    ops.add(old, &[255]).unwrap();
+    let kept = store(&ops, dir.path());
+    assert_eq!(kept.read(old.account), Ok(None));
+    assert_eq!(kept.write(old.account, Some(None), Some("new")), Ok(true));
+    assert_eq!(kept.write(old.account, None, None), Ok(true));
+    assert_eq!(kept.read(old.account), Ok(None));
+    assert_eq!(ops.copy(old), Ok(vec![255]));
 }

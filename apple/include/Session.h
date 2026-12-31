@@ -12,9 +12,16 @@ int32_t exact_session_widget_values(void *, const uint8_t *, size_t, const uint8
 int32_t exact_session_placed_widgets(void *, const uint8_t *, size_t, const uint8_t *, size_t);
 bool exact_widget_settle(void *, const uint8_t *, size_t);
 bool exact_widget_choose(void *, const uint8_t *, size_t);
-void *exact_watch_queries_open(void);
-void exact_watch_queries_close(void *);
-bool exact_watch_queries_run(void *, void *, void *, void (*)(void *, void *));
+// The plan span holds the NUL-terminated kind followed by its snapshot plan.
+// Returns the number of timeline bytes written, or -1 without writing on failure.
+ptrdiff_t exact_widget_refresh(const uint8_t *plan, size_t plan_len, const uint8_t *ibc, size_t ibc_len,
+                               double now_ms, uint8_t *out, size_t capacity);
+// Only the provisioned Mac extension links the read-only Keychain and HTTP sender.
+ptrdiff_t exact_widget_refresh_signed(
+    const uint8_t *, size_t, const uint8_t *, size_t, double, uint8_t *, size_t,
+    void *(*)(const uint8_t *, size_t, const uint8_t *, size_t, const void *,
+              bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)),
+    void (*)(void *, bool));
 bool exact_watch_clock(void *, double (*)(void));
 bool exact_watch_time(void *, double unix_ms, double utc_offset);
 bool exact_watch_wake(void *);
@@ -22,6 +29,8 @@ double exact_watch_wait(void *);
 uint32_t exact_widget_time(void *, uint32_t node, double *unix_ms);
 void exact_session_take_haptics(void *, void *, void (*)(void *, uint8_t));
 bool exact_session_resize(void *, float, float, float);
+float exact_session_measure(void *, float width);
+bool exact_session_fonts_changed(void *);
 const uint8_t *exact_session_error(void *, size_t *);
 void *exact_session_take(void *);
 void exact_session_free(void *);
@@ -113,7 +122,7 @@ const uint32_t *exact_snapshot_children(const void *, uint32_t, size_t *);
 size_t exact_snapshot_observe(const void *, const uint8_t *, size_t, uint8_t *, size_t);
 
 const void *exact_snapshot_row(const void *, uint32_t, uint64_t);
-uint64_t exact_snapshot_node_table_mask(const void *, uint32_t);
+uint64_t exact_snapshot_node_table_mask(const void *, uint32_t, uint64_t within);
 bool exact_snapshot_native_chrome_control_exposed(const void *, uint32_t);
 bool exact_snapshot_accepts_target(const void *, uint32_t, uint32_t);
 
@@ -266,13 +275,14 @@ typedef struct {
 int32_t exact_session_resize_with_insets(void *, float, float, float, ExactSafeAreaInsets);
 int32_t exact_session_resize_with_sample(void *, const ExactViewportSample *);
 int32_t exact_session_display_corner(void *, float);
+int32_t exact_session_window_corners(void *, float, float, float, float, float, float, float, float);
 int32_t exact_session_keyboard_settled(void *, float);
 int32_t exact_session_resize_placed(void *, const ExactViewportSample *, float);
 int32_t exact_session_resize_native(void *, const ExactViewportSample *, float, const ExactNativeBand *, size_t, const ExactReservedRegions *);
 int32_t exact_session_resize_placed_chain(void *, const ExactViewportSample *, float, const ExactNativeBand *, size_t);
 size_t exact_session_column_rects(void *, ExactColumnRect *, size_t);
 typedef struct {
-    bool routed, controller, regions, padding, scroll_credit, dynamic_padding, reserved, keyboard, below_bar;
+    bool routed, controller, regions, padding, scroll_credit, dynamic_padding, reserved, keyboard, below_bar, opening_display;
 } ExactInsetReaders;
 ExactInsetReaders exact_session_inset_readers(void *);
 void exact_session_sheet_preferences(void *, void *, void (*)(void *, uint32_t, bool, double), void (*)(void *, uint32_t, bool, const bool *, const bool *, size_t), void (*)(void *, uint32_t, int32_t));

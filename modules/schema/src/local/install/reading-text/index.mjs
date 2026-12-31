@@ -1,13 +1,17 @@
+const hex = '#(?:[a-f0-9]{3,4}|[a-f0-9]{6}|[a-f0-9]{8})';
+const readingColor = new RegExp(String.raw`^(?:${hex}|light-dark\(\s*${hex}\s*,\s*${hex}\s*\))$`);
+
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
-/** The spans of a run in order. An error names the run and the span, not the text. */
-function ordered({ id, base, spans }) {
-  const edges = new Set([base.length]);
-  for (const { index } of graphemes.segment(base)) edges.add(index);
+function ordered({ id, base, spans }, offset, edges) {
+  if (!edges.has(offset + base.length)) {
+    throw Error(`Run "${id}" ends inside a character. Keep the whole character in one run`);
+  }
   let last = 0;
   return [...spans].sort((a, b) => a.start - b.start).map(span => {
     const { start, end } = span;
-    if (start < last || end <= start || !edges.has(start) || !edges.has(end)) {
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < last || end <= start ||
+        end > base.length || !edges.has(offset + start) || !edges.has(offset + end)) {
       throw Error(`Span "${span.id}" of run "${id}" covers ${start} to ${end}. Give each span whole characters of the base, in UTF-16 offsets, without overlap`);
     }
     last = end;
@@ -20,26 +24,65 @@ class ReadingText {
     this.document = element.ownerDocument;
     this.events = events;
     this.root = this.document.createElement('p');
-    this.root.style.cssText = 'margin:0;-webkit-user-select:text;user-select:text';
     this.setProps(props);
     element.append(this.root);
   }
 
-  setProps({ runs, revealed, highlighted, highlightColor, scale = 0.5 }) {
+  setProps({ runs, revealed, highlighted, highlightColor, scale = 0.5, singleLine = false,
+    lang, fontFamily, fontSize, color: ink }) {
     if (!(scale > 0 && scale <= 1)) throw Error('Give scale a number above 0 and up to 1');
     const color = highlightColor ?? 'color-mix(in srgb, var(--exact-accent, AccentColor) 25%, transparent)';
     const fill = `linear-gradient(${color} 0 0)`;
     // `inherit` passes the first check alone, and `red, blue` the second.
     if (!CSS.supports('color', color) || !CSS.supports('background', fill)) throw Error('Give highlightColor a CSS color');
+    fontSize = fontSize?.trim();
+    const scaled = /^-exact-scaled\(\s*([\d.]+px)\s*,\s*-exact-(?:large-title|title[123]|headline|subheadline|body|callout|footnote|caption[12])\s*\)$/i.exec(fontSize);
+    const size = scaled?.[1] ?? fontSize;
+    if (size != null && (!/^(?:\d*\.)?\d+px$/i.test(size) || !(parseFloat(size) > 0) || !Number.isFinite(parseFloat(size)) || !CSS.supports('font-size', size))) {
+      throw Error('Use a positive px font-size or -exact-scaled(21px, -exact-headline).');
+    }
+    const wide = /^(inherit|initial|revert|revert-layer|unset)$/i;
+    const role = ink?.trim().toLowerCase();
+    const foreground = role === '-exact-secondary-label' ? 'light-dark(#3c3c4399, #ebebf599)'
+      : role === '-exact-label' ? 'CanvasText' : ink;
+    if (role != null && role !== '-exact-label' && role !== '-exact-secondary-label' && !readingColor.test(role)) {
+      throw Error('Give color a label role, a hex color or light-dark() with two hex colors.');
+    }
+    if (fontFamily != null) {
+      const generic = /^(serif|sans-serif|monospace|system-ui|cursive|fantasy|ui-serif|ui-sans-serif|ui-monospace|ui-rounded|emoji|math|fangsong)$/i;
+      const names = fontFamily.split(',').map(name => name.replace(/^[\s'"]+|[\s'"]+$/g, '')).filter(Boolean);
+      const invalid = names.find(name => wide.test(name) || generic.test(name));
+      if (invalid || !names.length) throw Error(`Give font-family installed font names. Received ${fontFamily}.`);
+      fontFamily = names.map(name => JSON.stringify(name)).join(', ');
+    }
     // Replacing the text would drop the selection, so a reveal or a highlight only changes how it looks.
     const text = JSON.stringify(runs);
-    if (this.text !== text) {
+    if (this.text !== text || this.singleLine !== singleLine) {
       const readings = [], bases = [];
-      this.root.replaceChildren(...runs.map(run => this.run(run, readings, bases)));
+      const sentence = runs.map(run => run.base).join('');
+      const edges = new Set([sentence.length]);
+      for (const { index } of graphemes.segment(sentence)) edges.add(index);
+      let offset = 0;
+      const nodes = runs.map(run => {
+        const spans = ordered(run, offset, edges);
+        offset += run.base.length;
+        return this.run(run, spans, readings, bases, singleLine);
+      });
+      this.singleLine = singleLine;
+      this.root.style.cssText = singleLine
+        ? 'margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;-webkit-user-select:none;user-select:none'
+        : 'margin:0;-webkit-user-select:text;user-select:text';
+      this.root.toggleAttribute('inert', singleLine);
+      this.root.replaceChildren(...nodes);
       this.readings = readings;
       this.bases = bases;
       this.text = text;
     }
+    if (lang == null) this.root.removeAttribute('lang');
+    else this.root.lang = lang;
+    this.root.style.fontFamily = fontFamily ?? '';
+    this.root.style.fontSize = size ?? '';
+    this.root.style.color = foreground ?? '';
     for (const [id, rt] of this.readings) {
       rt.style.fontSize = scale + 'em';
       // A hidden box keeps its place in the line and leaves the accessibility tree.
@@ -51,13 +94,13 @@ class ReadingText {
     }
   }
 
-  run(run, readings, bases) {
+  run(run, spans, readings, bases, singleLine) {
     const { id, base, reading } = run;
     const text = this.document.createElement('span');
     bases.push([id, text]);
     let at = 0;
-    for (const span of ordered(run)) {
-      const part = this.part(span.id, base.slice(span.start, span.end));
+    for (const span of spans) {
+      const part = this.part(span.id, base.slice(span.start, span.end), singleLine);
       bases.push([span.id, part]);
       text.append(base.slice(at, span.start), part);
       at = span.end;
@@ -71,13 +114,19 @@ class ReadingText {
     rt.style.cssText = '-webkit-user-select:none;user-select:none';
     node.append(text, rt);
     readings.push([id, rt]);
-    return node;
+    if (!singleLine) return node;
+    // An atomic inline box lets ellipsis discard a base and its reading together.
+    const unit = this.document.createElement('span');
+    unit.style.display = 'inline-block';
+    unit.append(node);
+    return unit;
   }
 
   /** A `button` element would cut the selection, so this is text with the role of one. */
-  part(id, text) {
+  part(id, text, singleLine) {
     const part = this.document.createElement('span');
     part.textContent = text;
+    if (singleLine) return part;
     part.setAttribute('role', 'button');
     part.tabIndex = 0;
     part.style.cursor = 'pointer';

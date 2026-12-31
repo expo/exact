@@ -6,7 +6,7 @@ use exact_apple_session::captured_session::{read, Session};
 use exact_apple_session::let_or_return;
 use exact_apple_session::{return_if, CoreEngine, Measure, ParkedInput, StyledMeasure};
 #[cfg(exact_native)]
-use exact_apple_session::{ExactReorderRow, ExactReorderRowEmit, SECTION_REORDER};
+use exact_apple_session::{ExactReorderRow, ExactReorderRowEmit, LIST_STRIP, SECTION_REORDER};
 pub use exact_core_scene::Target;
 use exact_engine_api::*;
 use exact_scene as scene;
@@ -34,6 +34,10 @@ mod scroll_clip {
 #[cfg(any(test, exact_hover_look))]
 mod hover_look {
     include!(concat!(env!("OUT_DIR"), "/hover_look.rs"));
+}
+#[cfg(exact_focus_look)]
+mod focus_look {
+    include!(concat!(env!("OUT_DIR"), "/focus_look.rs"));
 }
 #[cfg(any(test, exact_scroll_zoom))]
 mod scroll_zoom {
@@ -75,6 +79,10 @@ mod motion_transaction {
 mod suggestions {
     include!(concat!(env!("OUT_DIR"), "/suggestions.rs"));
 }
+#[cfg(exact_text_line_ink)]
+mod line_ink {
+    include!(concat!(env!("OUT_DIR"), "/line_ink.rs"));
+}
 #[cfg(exact_text_size_limit)]
 mod text_sizes {
     include!(concat!(env!("OUT_DIR"), "/text_sizes.rs"));
@@ -93,6 +101,8 @@ struct ImageSession {
     unpublished_edits: BTreeSet<(Node, u32)>,
 }
 
+const _: () = assert!(core::mem::offset_of!(ImageSession, base) == 0);
+
 enum Pending {
     Engine(ParkedInput),
     /// The image scene judges the target of this press or edit when its turn comes.
@@ -104,6 +114,11 @@ impl Pending {
     fn input(&mut self) -> &mut ParkedInput {
         let (Self::Engine(input) | Self::Shown(_, _, input)) = self;
         input
+    }
+
+    fn event(&self) -> &Event {
+        let (Self::Engine(input) | Self::Shown(_, _, input)) = self;
+        input.event()
     }
 
     /// The field, with its generation, that a shown input edits.
@@ -183,6 +198,9 @@ impl ImageSession {
         secure: bool,
         queued: &mut bool,
     ) -> bool {
+        if self.images.inner_revision(target.revision).is_some() {
+            retire_waiting_edit(&mut self.pending, &event, Pending::event);
+        }
         let input = self.images.shown_input(target, event, secure);
         let_or_return!(Some((revision, input)) = input => true);
         let result = self.enqueue_pending(
@@ -217,6 +235,7 @@ impl ImageSession {
     }
 
     fn post_pending(&mut self, event: Event, pending: impl FnOnce(ParkedInput) -> Pending) -> bool {
+        retire_waiting_edit(&mut self.pending, &event, Pending::event);
         let result = self.enqueue_pending(|engine| engine.post(event), pending);
         self.base.record(result)
     }

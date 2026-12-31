@@ -12,7 +12,8 @@ use exact_plan::Plan;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-#[cfg(exact_confirm_leave)]
+// The Android canvas host refuses the question that a dirty editor asks.
+#[cfg(all(exact_confirm_leave, not(exact_android_canvas)))]
 mod departure;
 mod guards;
 mod restore;
@@ -386,7 +387,8 @@ fn check_presented_split(presentation: &str, empty: bool) {
     let before = sorted_entries(&live);
     let columns = engine.column_rects();
     assert_eq!(before.len(), 1 + usize::from(empty));
-    assert_eq!(columns.len(), 2);
+    let widths: Vec<_> = columns.iter().map(|c| c.width_px).collect();
+    assert_eq!(widths, if empty { &[240, 784][..] } else { &[1024] });
     let node = find_node(&mut engine, "open-modal");
     assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
     assert_eq!(engine.run(), Verdict::Accepted);

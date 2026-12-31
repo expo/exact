@@ -21,8 +21,12 @@ import kotlin.coroutines.suspendCoroutine
 private fun ExactModuleContext.reader() = service(Reader::class.java) { Reader() }
 
 suspend fun speak(
-    context: ExactModuleContext, text: String, lang: String, rate: Double?, queue: Boolean?, voice: String? = null
+    context: ExactModuleContext, text: String, lang: String, rate: Double?, queue: Boolean?,
+    voice: String? = null, audioSession: SpeechAudioSession? = null
 ): SpeechUtteranceInfo {
+    if (audioSession != null) {
+        throw ExactCallFailure("invalidArgument", "Omit audioSession outside iOS.")
+    }
     val reader = context.reader()
     return suspendCoroutine { reply ->
         reader.main.post { suspend { reader.speak(context, text, lang, rate, queue == true, voice.orEmpty()) }.startCoroutine(reply) }
@@ -41,10 +45,10 @@ suspend fun speechSynthesisEnd(context: ExactModuleContext, utterance: String): 
     return suspendCoroutine { reply -> reader.main.post { reader.end(utterance, reply) } }
 }
 
-suspend fun cancelSpeech(context: ExactModuleContext) {
+suspend fun cancelSpeech(context: ExactModuleContext, id: String?) {
     val reader = context.reader()
     suspendCoroutine<Unit> { reply ->
-        reader.main.post { reply.resumeWith(runCatching { reader.stop() }) }
+        reader.main.post { reply.resumeWith(runCatching { reader.stop(id) }) }
     }
 }
 
@@ -322,7 +326,12 @@ private class Reader : UtteranceProgressListener(), AutoCloseable {
         if (pending.isEmpty()) shutdown()
     }
 
-    fun stop() {
+    fun stop(id: String? = null) {
+        if (id != null) {
+            val active = state.utterance.takeIf { it in pending }
+            val head = active ?: pending.entries.firstOrNull { !it.value.began }?.key
+            if (id != head) return
+        }
         if (initializing.isNotEmpty()) ready(TextToSpeech.ERROR)
         if (pending.isNotEmpty()) {
             for ((id, request) in pending.toList()) {

@@ -20,11 +20,11 @@ pub const FULL_DATES: &str = "// full dates\n";
 /// The units of `formatNumber`'s `"file"`.
 pub const FILE_SIZES: &str = "// file sizes\n";
 
-/// Shared arithmetic in a generated registry or an archive built before its registry.
+/// Shared functions in a generated registry or an archive built before its registry.
 pub const FUNCTIONS: &str = ".with_functions()";
 /// The kinds of the release's own plan, which bound an update that can bring any expression.
 pub const KINDS: &str = ".with_kinds(";
-/// Archive marker for the arithmetic table and opcode.
+/// Archive marker for the function table and opcode.
 pub const FUNCTION_SUFFIX: &str = "+functions";
 
 /// The engine's build input for a plan with a `live` source. Without it a product holds
@@ -78,7 +78,7 @@ pub struct Archive {
     pub paged: bool,
     /// Include the field default table.
     pub defaults: bool,
-    /// Decode compiled arithmetic functions.
+    /// Decode shared function bodies.
     pub functions: bool,
     /// Read live sources again when their inputs change.
     pub live: bool,
@@ -124,12 +124,18 @@ pub struct Archive {
     pub dials: bool,
     /// List the visits that are not on screen.
     pub visit_visible: bool,
+    /// Inset the content between the swipe buttons of a list row.
+    pub swipe_groups: bool,
     /// Whether a routed editor can defer a user move.
     pub confirm_leave: bool,
+    /// Run one action's body for several others.
+    pub action_calls: bool,
+    /// A bottom bar reserves space on a sibling scroller.
+    pub bottom_bar: bool,
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 25] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 28] {
         [
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
@@ -156,6 +162,9 @@ impl Archive {
             (&mut self.dials, "+dials"),
             (&mut self.confirm_leave, "+confirm-leave"),
             (&mut self.visit_visible, "+visit-visible"),
+            (&mut self.swipe_groups, "+swipe-groups"),
+            (&mut self.action_calls, "+action-calls"),
+            (&mut self.bottom_bar, "+bottom-bar"),
         ]
     }
 
@@ -171,6 +180,7 @@ impl Archive {
             first_day: true,
             send_keys: true,
             shared_derives: true,
+            action_calls: true,
             ..self
         }
     }
@@ -193,7 +203,10 @@ impl Archive {
             THEME_MODES => self.theme_modes || self.dials,
             CONFIRM_LEAVE => self.confirm_leave,
             VISIT_VISIBLE => self.visit_visible,
+            SWIPE_GROUPS => self.swipe_groups,
             DIALS => self.dials,
+            ACTION_CALLS => self.action_calls,
+            BOTTOM_BAR => self.bottom_bar,
             _ => true,
         }
     }
@@ -252,6 +265,14 @@ pub const ACCENT_ROLES: &str = "// accent roles\n";
 /// The code of a `translate` that calculates with the window or the box.
 pub const TRANSLATE_MATH: &str = "translate_math::<Offsets>(";
 
+/// The registry's entry for a call from one action to another.
+pub const ACTION_CALLS: &str = "op::call_action_prop";
+
+/// Cell insets follow the content of an authored swipe group.
+pub const SWIPE_GROUPS: &str = "// swipe groups\n";
+/// Add the bar’s measured height to its sibling’s scroll policy.
+pub const BOTTOM_BAR: &str = "// bottom bar\n";
+
 /// A replaceable plan or one with a direction-dependent edge needs the inline cascade.
 pub const INLINE_SIDES: &str = "// logical inline sides\n";
 
@@ -263,6 +284,21 @@ pub const ITEM_ORDER: &str = "// flex and grid item order\n";
 
 /// Fixed products only need `safe` and `unsafe` alignment when a style can have it.
 pub const SAFE_ALIGNMENT: &str = "// safe alignment\n";
+
+/// Stationary keyed rows can refresh one text or style leaf in place.
+pub const LEAF_REFRESH: &str = "// keyed leaf refresh\n";
+
+/// Actions that read the last layout need the frame index.
+pub const LAYOUT_READS: &str = "// action layout reads\n";
+
+/// Keyframes and named timelines share the scene's animation payload.
+pub const KEYFRAME_WIRE: &str = "// keyframe wire\n";
+
+/// Dialog rows resolve named targets, including the ones that accessibility uses.
+pub const DIALOG_ROWS: &str = "// dialog rows\n";
+
+/// Absolute and fixed boxes, including the ones that navigation and top layers create.
+pub const OUT_OF_FLOW: &str = "// out-of-flow layout\n";
 
 /// Fixed products only need the boxes that hold a `position="fixed"` one when a box can be fixed.
 pub const FIXED_BOXES: &str = "// fixed boxes\n";

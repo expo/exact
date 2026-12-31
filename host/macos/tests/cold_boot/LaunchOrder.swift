@@ -97,6 +97,11 @@ struct ExactSceneMeasureParagraph {
     field: UInt32 = 0
 }
 struct MacSmoothing: Hashable { func apply(to _: CGContext?) {} }
+struct TextLineInk: Hashable {
+  init() {}
+  init<T>(_: T, _: UInt32) {}
+  func mark(_: inout [NSAttributedString.Key: Any], dark: Bool) {}
+}
 struct TextLanguage: Hashable {}
 struct MacInlineRuns: Hashable {
   static let enabled = false
@@ -216,6 +221,10 @@ func macAppMenuTitle(_ verb: String) -> String { verb }
   _ app: ExactMacAppDelegate, _ win: ExactWindow, sessionId: UInt64 = 1
 ) {}
 @MainActor func installMacWorkspace(_ win: ExactWindow, _ view: SessionView) {}
+func attachMacServices(_ window: ExactWindow, _ view: SessionView) {}
+func bindMacServicePaste(_ item: NSMenuItem, _ app: ExactMacAppDelegate) {}
+func reviewMacServicesQuit(_ view: SessionView?) -> NSApplication.TerminateReply { .terminateNow }
+func prepareMacUniform() {}
 @MainActor func closeAuxiliarySessions(_ app: ExactMacAppDelegate) {}
 @MainActor func createMacExactApp(_ plan: Data) -> UnsafeMutableRawPointer? { nil }
 @MainActor func destroyMacExactApp(_ app: UnsafeMutableRawPointer) {}

@@ -1,6 +1,8 @@
 //! Simple `position: absolute` child placement and abs-only flex container fast path.
 use super::patch::solve_child_container;
-use super::support::{scroll_axes, simple_childless_box, ALLOW_BLOCK, ALLOW_GRID, ALLOW_LEAF};
+use super::support::{
+    allowed_solvers, scroll_axes, simple_childless_box, ALLOW_BLOCK, ALLOW_GRID, ALLOW_LEAF,
+};
 use crate::alignment::{static_cross, Packing};
 use crate::geometry::*;
 #[cfg(exact_core_no_std)]
@@ -8,7 +10,8 @@ use crate::geometry::*;
 use crate::no_std_prelude::*;
 use exact_layout::*;
 
-#[inline]
+/// Out of line: most containers have no absolute child.
+#[inline(never)]
 pub(super) fn abs_child_is_simple(
     tree: &dyn LayoutTree,
     ch: NodeKey,
@@ -19,7 +22,7 @@ pub(super) fn abs_child_is_simple(
     let has_kids = !cinfo.children.is_empty();
     let is_grid = cs.display == Display::Grid;
     if (!matches!(cs.display, Display::Block | Display::Flex) && !(is_grid && has_kids))
-        || !(cs.has_simple_absolute_sizing() || aligned_without_stretch(cs))
+        || !cs.has_simple_absolute_sizing()
         || cinfo.has_text
         || cinfo.deps.nan_lengths != 0
     {
@@ -50,30 +53,34 @@ pub(super) fn abs_child_is_simple(
     }
 }
 
-/// Lays out and places the absolute children `abs_child_is_simple` admitted.
+/// Lays out and places the absolute boxes that the container contains: its children that
+/// `abs_child_is_simple` admitted and, where `handed_up`, those that its items leave to it. A
+/// container that contains none of them returns them instead, for a box around it.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-pub(super) fn place_simple_abs_children(
-    parent_node: NodeKey,
-    parent_run: u64,
-    parent: &BoxStyle,
-    env: EnvRevision,
+pub(super) fn place_absolute_boxes(
+    (parent_node, parent_run): (NodeKey, u64),
+    (parent, kids): (&BoxStyle, &[NodeKey]),
+    space: &ConstraintSpace,
     parent_size: LayoutSize,
     parent_padding: LayoutSides,
-    kids: &[NodeKey],
+    handed_up: bool,
     ctx: &StepContext<'_>,
     cold: &mut ColdContext<'_>,
     budget: &mut Budget,
     depth: u8,
     placed: &mut PlacedChildren<'_>,
     bounds: &mut ScrollContent,
-) -> Option<()> {
+) -> Option<OutOfFlows> {
+    if !OUT_OF_FLOW {
+        return None;
+    }
     let tree = ctx.tree;
     let port = parent
         .is_scroll_container()
         .then(|| parent.scrollport(parent_size));
     let run = (Solver::Flex, (parent_run, false));
-    let containing = AbsoluteParent::new((parent_node, parent), run, env, parent_size);
+    let containing = AbsoluteParent::new((parent_node, parent), run, space.env, parent_size);
     let cb = containing.containing_block;
     let content = LayoutRect {
         x: cb.x + parent_padding.left,
@@ -82,25 +89,49 @@ pub(super) fn place_simple_abs_children(
         height: cb.height - parent_padding.top - parent_padding.bottom,
     };
     let prev = cold.prev;
+    let contains = parent.contains_positioned(Position::Absolute);
+    let mut listed = Vec::new();
+    if handed_up || !contains {
+        if !contains && (tree.parent(parent_node).is_none() || space.layout_root) {
+            return None;
+        }
+        listed = gather_absolute_boxes((parent, kids), content, placed, ctx)?;
+        if !contains {
+            return Some(listed.into());
+        }
+        let allowed = allowed_solvers(cold);
+        let simple = |ch| abs_child_is_simple(tree, ch, &tree.node_info(ch), allowed);
+        if !listed.iter().all(|entry| simple(entry.node)) {
+            return None;
+        }
+    }
 
-    for &ch in kids {
+    let count = if listed.is_empty() {
+        kids.len()
+    } else {
+        listed.len()
+    };
+    for i in 0..count {
+        let entry = listed.get(i);
+        let ch = entry.map_or_else(|| kids[i], |entry| entry.node);
         let cinfo = tree.node_info(ch);
         let cs = cinfo.style;
-        if cs.display == Display::None || cs.position != Position::Absolute {
+        if !is_absolute(cs) {
             continue;
         }
         let auto = |low: usize, high: usize| cs.inset[low].is_auto() && cs.inset[high].is_auto();
-        let entry = if auto(0, 2) || auto(1, 3) {
-            static_entry(parent, ch, cs, content)
-        } else {
-            OutOfFlow::default()
-        };
         // An edit leaves the parent to the general solver, whose records of its children let
         // later edits stop at more of them.
         if cs.margin.contains(&LengthValue::Auto) && cold.edits() {
             return None;
         }
-        let mut abs = containing.resolve(cs, entry, tree.calc_table());
+        // Each entry is built where it is passed: moving one costs more than the call.
+        let resolve = |entry| containing.resolve(cs, entry, tree.calc_table());
+        let mut abs = match entry {
+            Some(entry) => resolve(*entry),
+            None if auto(0, 2) || auto(1, 3) => resolve(static_entry(parent, ch, cs, content)),
+            None => resolve(OutOfFlow::default()),
+        };
         let abs = abs.as_mut()?;
         let solver = cs.display.child_solver();
         let (id, child_run, child) = if cinfo.children.is_empty() {
@@ -147,10 +178,34 @@ pub(super) fn place_simple_abs_children(
             bounds.include(child.overflow, item.offset);
         }
     }
-    Some(())
+    Some(OutOfFlows::default())
 }
 
-/// Fast path for a simple `position != static` flex container with zero in-flow items
+fn is_absolute(s: &BoxStyle) -> bool {
+    s.display != Display::None && s.position == Position::Absolute
+}
+
+/// Lists the boxes that the items leave to their container, and then its own absolute children:
+/// the order in which the container places them.
+#[cold]
+#[inline(never)]
+fn gather_absolute_boxes(
+    (parent, kids): (&BoxStyle, &[NodeKey]),
+    content: LayoutRect,
+    placed: &PlacedChildren<'_>,
+    ctx: &StepContext<'_>,
+) -> Option<Vec<OutOfFlow>> {
+    let mut list = Vec::new();
+    for item in placed.iter() {
+        ctx.arena.take_handed_up(ctx.tree, *item, &mut list)?;
+    }
+    let own = kids.iter().map(|&ch| (ch, ctx.tree.style(ch)));
+    let own = own.filter(|(_, cs)| is_absolute(cs));
+    list.extend(own.map(|(ch, cs)| static_entry(parent, ch, cs, content)));
+    Some(list)
+}
+
+/// Fast path for a simple flex container with zero in-flow items
 /// and only simple `position: absolute` empty/leaf/container children.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
@@ -193,21 +248,23 @@ pub(super) fn solve_abs_only_flex(
     let my_serial = if rec_obs { cold.alloc_serial() } else { 0 };
     let mut placed = PlacedChildren::with_hint(ctx.arena, abs_count);
     let mut bounds = ScrollContent::default();
-    place_simple_abs_children(
-        node,
-        my_serial,
-        s,
-        space.env,
-        size,
-        padding,
-        kids,
-        ctx,
-        cold,
-        budget,
-        depth,
-        &mut placed,
-        &mut bounds,
-    )?;
+    let mut out_of_flow = OutOfFlows::default();
+    if abs_count != 0 {
+        out_of_flow = place_absolute_boxes(
+            (node, my_serial),
+            (s, kids),
+            space,
+            size,
+            padding,
+            false,
+            ctx,
+            cold,
+            budget,
+            depth,
+            &mut placed,
+            &mut bounds,
+        )?;
+    }
     budget.charge((abs_count as u32) * 3 + 3);
     #[cfg(debug_assertions)]
     {
@@ -216,6 +273,7 @@ pub(super) fn solve_abs_only_flex(
     let (scroll, overflow) = bounds.finish_box(s, size, scroll_axes(s));
     let frag = Fragment {
         node,
+        out_of_flow,
         size,
         overflow,
         scroll,
@@ -238,14 +296,6 @@ fn height_proof(definite: bool) -> HeightProof {
     } else {
         HeightProof::Measured
     }
-}
-
-/// Whether only its self-alignment keeps a box from simple absolute sizing, and nothing
-/// reads that alignment's size: it changes one only between opposing insets.
-fn aligned_without_stretch(cs: &BoxStyle) -> bool {
-    (cs.inset[0].is_auto() || cs.inset[2].is_auto())
-        && cs.grid_item == GridItemStyle::default()
-        && cs.is_simple_absolute_but_for_alignment()
 }
 
 /// The static position of a box with both insets of an axis automatic: the sole item of

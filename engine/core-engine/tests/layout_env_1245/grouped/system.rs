@@ -3,15 +3,18 @@
 use super::*;
 use std::{cell::Cell, rc::Rc};
 
-/// The size and line height of the last text that the host measured with this name.
+/// The size, line height and face sent to the host for this text.
 #[derive(Clone)]
-struct Label(&'static str, Rc<Cell<Option<(f32, Option<f32>)>>>);
+struct Label(&'static str, Rc<Cell<Option<(f32, Option<f32>, u16)>>>);
 impl exact_engine_api::StyledPlatform for Label {
     fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> exact_engine_api::Metrics {
         let run = &r.runs[0];
         if run.text == self.0 {
-            self.1
-                .set(Some((run.style.font_size, run.style.line_height)));
+            self.1.set(Some((
+                run.style.font_size,
+                run.style.line_height,
+                run.style.font_family,
+            )));
         }
         exact_engine_api::Metrics::new(60., 20., 16.)
     }
@@ -63,7 +66,17 @@ component App:
                 assert_eq!(engine.resize(at(body)), Verdict::Accepted);
             }
             sync_snapshot(&mut engine, &mut scene);
-            let (found, height) = label.1.take().unwrap();
+            let (found, height, family) = label.1.take().unwrap();
+            let preferred = outer.is_empty() && footer.is_empty() && text.is_empty();
+            assert_eq!(
+                family,
+                if preferred { 65533 } else { 0 },
+                "{outer} / {footer} / {text}"
+            );
+            if preferred {
+                assert_eq!((found, height), (size, None));
+                continue;
+            }
             let height = height.unwrap();
             assert_eq!(found, size, "{outer} / {footer} / {text}");
             assert!((height - line).abs() < 0.001, "{height}, not {line}");
@@ -100,11 +113,21 @@ component App:
 
 #[test]
 fn grouped_headers_leave_ios_leading_to_the_host() {
-    for (outer, local, height) in [
-        ("", "", None),
-        (r#"line-height="36px""#, "", Some(36.)),
-        (r#"line-height="36px""#, r#"line-height="38px""#, Some(38.)),
-        ("", r#"font-size="-exact-body""#, Some(22.)),
+    use exact_core::style_ir::named::line_and_room;
+
+    for (outer, local, height, gap) in [
+        ("", "", None, 0.),
+        ("", r#"line-height="-exact-gap(4px)""#, None, 4.),
+        (r#"line-height="36px""#, "", Some(36.), 0.),
+        (
+            r#"line-height="36px""#,
+            r#"line-height="38px""#,
+            Some(38.),
+            0.,
+        ),
+        ("", r#"font-size="-exact-body""#, Some(22.), 0.),
+        ("", r#"font-size="-exact-headline""#, Some(22.), 0.),
+        ("", "font-weight=600", None, 0.),
     ] {
         let plan = compile(&format!(
             r#"
@@ -114,9 +137,9 @@ component App:
       list listStyle="inset-grouped" height=300:
         section:
           header position="sticky" top=0 {local}:
-            text "Heading"
+            text "Heading" testId="heading"
           row:
-            text "Row"
+            text "Row" testId="ordinary" font-weight=600
 "#
         ));
         let label = Label("Heading", Rc::default());
@@ -131,7 +154,32 @@ component App:
         engine.open("/").unwrap();
         let mut scene = Snapshot::default();
         sync_snapshot(&mut engine, &mut scene);
-        assert_eq!(label.1.take(), Some((17., height)), "{outer} / {local}");
+        let family = if outer.is_empty() && local.is_empty() {
+            65534
+        } else {
+            0
+        };
+        let measured = || {
+            let (size, line, face) = label.1.take().unwrap();
+            (size, line.map(line_and_room).unwrap_or_default(), face)
+        };
+        assert_eq!(
+            measured(),
+            (17., (height, gap), family),
+            "{outer} / {local}"
+        );
+        #[cfg(exact_typography)]
+        {
+            let mut face = |name| {
+                scene
+                    .row::<exact_scene::TextStyle>(node_id(&mut engine, name))
+                    .unwrap()
+                    .0
+                    .family
+            };
+            assert_eq!(face("heading"), u32::from(family));
+            assert_eq!(face("ordinary"), 0);
+        }
         assert_eq!(engine.resize(at(33.)), Verdict::Accepted);
         sync_snapshot(&mut engine, &mut scene);
         let larger = if local.contains("font-size") {
@@ -139,6 +187,10 @@ component App:
         } else {
             height
         };
-        assert_eq!(label.1.take(), Some((33., larger)), "{outer} / {local}");
+        assert_eq!(
+            measured(),
+            (33., (larger, gap), family),
+            "{outer} / {local}"
+        );
     }
 }

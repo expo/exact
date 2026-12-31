@@ -2,7 +2,46 @@
 mod interpreter;
 pub use interpreter::{Batch, Module};
 
+use exact_data_seam::{DataError, DataSource};
+use exact_plan::{Plan, Value};
 use serde::Serialize;
+use std::collections::BTreeSet;
+
+struct ResourceQueries {
+    module: Module,
+    names: BTreeSet<String>,
+    work: Work,
+}
+
+impl Module {
+    pub fn resource_queries(self, plan: &Plan) -> impl DataSource + Send {
+        let resources: BTreeSet<_> = plan.resources.iter().map(|r| plan.str(r.source)).collect();
+        let names = exact_core_plan::app_source_names(plan)
+            .filter(|name| resources.contains(name))
+            .map(str::to_owned)
+            .collect();
+        ResourceQueries {
+            module: self,
+            names,
+            work: Work::default(),
+        }
+    }
+}
+
+impl DataSource for ResourceQueries {
+    fn query(&mut self, source: &str, args: &[Value]) -> Result<Value, DataError> {
+        if !self.names.contains(source) {
+            return Err(DataError::UnknownSource(source.into()));
+        }
+        let request =
+            Value::record(vec![Value::str(source), Value::list(args.to_vec())]).to_bytes();
+        let mut batch = self.module.batch(&self.work);
+        let failed = |e: Refusal| DataError::Interface(e.detail);
+        let answer = batch.evaluate(&request).map_err(failed)?;
+        batch.finish().map_err(failed)?;
+        Value::from_bytes(&answer).map_err(|e| DataError::Interface(e.to_string()))
+    }
+}
 
 pub const MAX_VALUE_BYTES: usize = 16 << 20;
 pub const MAX_MEMORY_BYTES: usize = 64 << 20;

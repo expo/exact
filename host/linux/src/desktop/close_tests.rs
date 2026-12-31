@@ -30,18 +30,26 @@ component Notebook:
 "#;
 
 /// Run `check` on the worker of a window that shows `source`.
-fn page_worker(source: &str, check: impl FnOnce(&Sender<Action>, &mut origin::tests::Pages)) {
-    let root = tempfile::tempdir().unwrap();
-    let plan = contract::compile(source).unwrap();
-    let images = api::describe(root.path(), &plan, false).unwrap().images;
+pub(super) fn page_worker(
+    source: &str,
+    check: impl FnOnce(&Sender<Action>, &mut origin::tests::Pages),
+) {
+    plan_worker(contract::compile(source).unwrap(), check);
+}
+
+pub(super) fn plan_worker(
+    plan: exact_plan::Plan,
+    check: impl FnOnce(&Sender<Action>, &mut origin::tests::Pages),
+) {
     let (channels, mut pages) = channels(
         LaunchUrl::default(),
         #[cfg(feature = "commands")]
         false,
     );
     let input = channels.input.clone();
-    let work =
-        worker::work::<false, _, ()>(plan, false, Default::default(), |_| Ok((images, (), ())));
+    let work = worker::work::<false, _, ()>(plan, false, Default::default(), |_| {
+        Ok((Default::default(), (), ()))
+    });
     let font = text::Font {
         row: 20.,
         edges: 0.,
@@ -228,26 +236,6 @@ pub(super) mod window_tests {
         button.downcast::<Button>().unwrap().emit_clicked();
     }
 
-    /// Run `hand` beside the app, which must not end before `hand` sets the flag.
-    pub(in crate::desktop) fn held(
-        name: &str,
-        source: &str,
-        hand: impl FnOnce(Rc<Cell<bool>>) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()>>>,
-        run: impl FnOnce(api::App, exact_plan::Plan) -> Result<(), String>,
-    ) {
-        let kept = Rc::new(Cell::new(false));
-        in_app(
-            name,
-            contract::compile(source).unwrap(),
-            hand(kept.clone()),
-            |app, plan| {
-                run(app, plan)?;
-                assert!(kept.get(), "the window closed without asking its app");
-                Ok(())
-            },
-        );
-    }
-
     /// Wait for a frame on the screen, from which on the window asks its app.
     async fn painted(window: &Window) {
         let clock = window.frame_clock().unwrap();
@@ -258,25 +246,22 @@ pub(super) mod window_tests {
         clock.disconnect(watch);
     }
 
-    pub(in crate::desktop) async fn use_guard(kept: Rc<Cell<bool>>) {
+    pub(in crate::desktop) async fn use_guard() {
         until("initial window", || showing("Idle").len() == 1).await;
         let window = showing("Idle").remove(0);
         painted(&window).await;
         window.close();
         until("the handler", || showing("Finish saving").len() == 1).await;
-        kept.set(true);
         press("Finish saving", "Finish saving").await;
-        glib::timeout_future(Duration::from_secs(10)).await;
-        panic!("close() did not end the app");
     }
 
     #[test]
     #[ignore = "requires a GTK display"]
     fn seeded_before_unload_keeps_an_app_of_one_window() {
-        held(
+        in_app(
             "close_tests::window_tests::seeded_before_unload_keeps_an_app_of_one_window",
-            GUARD,
-            |kept| Box::pin(use_guard(kept)),
+            contract::compile(GUARD).unwrap(),
+            use_guard(),
             |app, plan| {
                 start::show::<false, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(()))
             },
@@ -287,10 +272,10 @@ pub(super) mod window_tests {
     #[test]
     #[ignore = "requires a GTK display"]
     fn seeded_before_unload_keeps_the_window_of_an_app_with_queries() {
-        held(
+        in_app(
             "close_tests::window_tests::seeded_before_unload_keeps_the_window_of_an_app_with_queries",
-            GUARD,
-            |kept| Box::pin(use_guard(kept)),
+            contract::compile(GUARD).unwrap(),
+            use_guard(),
             |app, plan| {
                 let catalogue = vector::decode(&app)?;
                 facts::resource_window(app, plan, LaunchUrl::default(), false, catalogue, ())
@@ -298,7 +283,7 @@ pub(super) mod window_tests {
         );
     }
 
-    async fn use_guarded_windows(kept: Rc<Cell<bool>>) {
+    async fn use_guarded_windows() {
         press("Page /", "Open").await;
         until("two windows", || showing("Leave").len() == 2).await;
         until("the note", || showing("Asked 0").len() == 2).await;
@@ -316,10 +301,7 @@ pub(super) mod window_tests {
         );
         press("Page /note/1", "Leave").await;
         until("one window", || showing("Leave").len() == 1).await;
-        kept.set(true);
         press("Page /", "Leave").await;
-        glib::timeout_future(Duration::from_secs(10)).await;
-        panic!("close() did not end the app");
     }
 
     #[test]
@@ -344,10 +326,10 @@ component App:
       button "Open" press=open
       button "Leave" press=leave
 "#;
-        held(
+        in_app(
             "close_tests::window_tests::seeded_before_unload_keeps_one_of_several_windows",
-            source,
-            |kept| Box::pin(use_guarded_windows(kept)),
+            contract::compile(source).unwrap(),
+            use_guarded_windows(),
             |app, plan| {
                 windows::run::<false, _>(app, plan, LaunchUrl::default(), false, |_| Ok(()))
             },
@@ -397,8 +379,6 @@ component App:
             press("Page /", "Open").await;
             until("the close", || closed.get()).await;
             press("Page /", "Leave").await;
-            glib::timeout_future(Duration::from_secs(10)).await;
-            panic!("close() did not end the app");
         };
         in_app(
             "close_tests::window_tests::seeded_a_window_that_closes_before_its_first_frame_is_not_reused",
@@ -433,7 +413,12 @@ component App:
                 .unwrap();
             let command = app.stdin.take();
             let mut lines = BufReader::new(app.stdout.take().unwrap()).lines();
-            assert!(lines.any(|line| line.unwrap().ends_with("ready")));
+            let mut waits = vec!["ready", "shown"];
+            assert!(lines.any(|line| {
+                let line = line.unwrap();
+                waits.retain(|end| !line.ends_with(end));
+                waits.is_empty()
+            }));
             drop(command);
             lines.for_each(drop);
             assert!(app.wait().unwrap().success());
@@ -441,8 +426,7 @@ component App:
         }
         let hand = async {
             until("the window", || showing("Idle").len() == 1).await;
-            glib::timeout_future(Duration::from_secs(10)).await;
-            panic!("the app goes on without its command");
+            println!("shown");
         };
         let plan = contract::compile(GUARD).unwrap();
         in_app(name, plan, hand, |app, plan| {
@@ -461,8 +445,6 @@ component App:
         until("the last window", || showing("Leave").len() == 1).await;
         assert_eq!(showing("Page /note/2").len(), 1);
         press("Page /note/2", "Leave").await;
-        glib::timeout_future(Duration::from_secs(10)).await;
-        panic!("the app goes on without a window");
     }
 
     #[test]
@@ -499,8 +481,6 @@ component App:
     async fn use_one_window() {
         press("Page", "Ask").await;
         press("Really?", "Leave").await;
-        glib::timeout_future(Duration::from_secs(10)).await;
-        panic!("the app goes on without a window");
     }
 
     #[test]

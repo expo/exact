@@ -69,6 +69,77 @@ fn normalize(file: &mut File, whole: bool) -> Result<(), SyntaxError> {
     Ok(())
 }
 
+/// A default shows the child's view without creating a visit. Resolve it
+/// before checking the component and projecting the outlet on each host.
+fn resolve_split_defaults(file: &mut File) -> Result<(), SyntaxError> {
+    let (Some(routes), Some(root)) = (&file.routes, file.components.first()) else {
+        return Ok(());
+    };
+    let mut defaults = Vec::new();
+    for (parent, row) in routes.rows.iter().enumerate() {
+        let Some(index) = row.fields.iter().position(|f| f.name == "default") else {
+            continue;
+        };
+        let field = &row.fields[index];
+        let refuse = |reason: &str| SyntaxError {
+            id: "route-split-field",
+            message: format!("`default=` on route `{}` {reason}", row.name),
+            span: field.span,
+        };
+        if !row.split || !crate::inline::routes::has_outlet(&root.view) {
+            return Err(refuse(
+                "requires a split with an `outlet`. Add both or remove the field.",
+            ));
+        }
+        if row.fields.iter().any(|f| f.name == "empty") {
+            return Err(refuse(
+                "already supplies the detail. Remove `empty=` or `default=`.",
+            ));
+        }
+        let invalid = || {
+            refuse("must name a direct child page with a component. Choose a page without parameters, a guard, a split or a presentation.")
+        };
+        let Expr::Ident(name, _) = &field.value else {
+            return Err(invalid());
+        };
+        let mut matches = routes.rows.iter().filter(|r| {
+            // A fragment prefixes the local name with the route it mounts under.
+            r.parent == Some(parent)
+                && (r.name == *name
+                    || r.mount.is_some()
+                        && r.name
+                            .rsplit_once('.')
+                            .is_some_and(|(_, local)| local == name))
+        });
+        let child = matches.next().ok_or_else(invalid)?;
+        if matches.next().is_some() {
+            return Err(refuse(
+                "matches more than one child. Give the default page a unique name.",
+            ));
+        }
+        let component = child.component.as_ref().ok_or_else(invalid)?;
+        if child.split
+            || child.guard.is_some()
+            || child.presentation.is_some()
+            || child.pattern.split('/').any(|part| part.starts_with(':'))
+            || !child.query_params.is_empty()
+        {
+            return Err(invalid());
+        }
+        if crate::inline::routes::providing_parent(file, routes, child).is_some() {
+            return Err(refuse("needs a view that can mount without its parent page. Provide shared values from the app root."));
+        }
+        defaults.push((parent, index, component.clone()));
+    }
+    for (parent, index, component) in defaults {
+        let field = &mut file.routes.as_mut().unwrap().rows[parent].fields[index];
+        field.written = false;
+        field.name = "empty".into();
+        field.value = Expr::Ident(component, field.span);
+    }
+    Ok(())
+}
+
 fn normalize_syntax(file: &mut File, whole: bool) -> Result<(), SyntaxError> {
     file.components
         .iter_mut()
@@ -77,6 +148,7 @@ fn normalize_syntax(file: &mut File, whole: bool) -> Result<(), SyntaxError> {
         || file.styles.iter().any(style_needs_normalization)
         || file.components.iter().any(component_needs_normalization);
     if !has_vnext {
+        resolve_split_defaults(file)?;
         crate::inline::routes::normalize_stack_splits(file);
         return crate::scope::local_ids::expand(file, whole);
     }
@@ -129,6 +201,7 @@ fn normalize_syntax(file: &mut File, whole: bool) -> Result<(), SyntaxError> {
 
     // Only invoked fragments can contribute styles or an outlet.
     expand_local_fragments(file)?;
+    resolve_split_defaults(file)?;
     fold_media(file)?;
 
     let route_comps: BTreeSet<String> = file

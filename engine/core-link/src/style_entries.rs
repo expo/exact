@@ -65,6 +65,7 @@ pub(super) fn style_entries<const EMIT: bool>(
     choices: u32,
     offsets: bool,
     terminal_surface: bool,
+    update_lengths: bool,
     base_links: Links,
     host: AdmissionHost,
     paint_gaps: &mut Vec<PaintGap>,
@@ -81,6 +82,8 @@ pub(super) fn style_entries<const EMIT: bool>(
     let styles = base_links.styles?;
     let palette =
         std::cell::LazyCell::new(|| exact_core_plan::theme_css_colours(p).collect::<Vec<_>>());
+    let box_lists = std::cell::LazyCell::new(|| crate::box_lists(p).collect::<BTreeSet<_>>());
+    let lists = std::cell::LazyCell::new(|| !box_lists.is_empty() || crate::animates_list(p));
     let rect_dims = std::cell::LazyCell::new(|| {
         p.nodes
             .iter()
@@ -117,7 +120,7 @@ pub(super) fn style_entries<const EMIT: bool>(
     let mut open_values = BTreeSet::new();
     let mut nonnegative_lengths = BTreeSet::new();
     let mut templates = BTreeSet::new();
-    let mut insets = false;
+    let mut insets = update_lengths;
     let mut font_math = false;
     let mut box_math = false;
     let mut offset_math = false;
@@ -125,7 +128,7 @@ pub(super) fn style_entries<const EMIT: bool>(
     let mut math_roots: Vec<u16> = Vec::new();
     let mut math_ops: Vec<exact_core_layout::math::MathOp> = Vec::new();
     let mut metrics = BTreeSet::new();
-    let mut styled = false;
+    let mut styled = update_lengths;
     let mut borders = false;
     let mut typography = false;
     let (grid_choices, mut baked) = exact_core_plan::grid_style_links(p);
@@ -155,8 +158,9 @@ pub(super) fn style_entries<const EMIT: bool>(
     let mut inks = BTreeSet::new();
     // A declaration that can name a text style: the product links the styles' reader.
     let mut named = false;
+    let mut scaled = false;
     let mut lengths = false;
-    let mut body = false;
+    let mut body = update_lengths;
     // A product whose plan has a guard that calls reads each binding's alternatives, and
     // bakes them, by the links that admit the call.
     let guarded = choices & exact_core_plan::GUARD_CALLS != 0;
@@ -308,6 +312,7 @@ pub(super) fn style_entries<const EMIT: bool>(
                         (F::SymbolValue, V::Fit(i)) => format!("symbol_value({i})"),
                         (F::SymbolEffect, V::Fit(i)) => format!("symbol_replace({i})"),
                         (F::SymbolRendering, V::Fit(i)) => format!("symbol_rendering({i})"),
+                        (F::SymbolScale, V::Fit(i)) => format!("symbol_scale({i})"),
                         (F::ObjectFit, V::Fit(i)) => format!("fit({i})"),
                         (F::Corner(i), V::Em(n)) => format!("em({i}, {n})"),
                         (F::Corner(i), V::Rem(n)) => {
@@ -391,8 +396,10 @@ pub(super) fn style_entries<const EMIT: bool>(
                 Declaration::Palette(p) => format!("Palette(vec!{p:?}.into())"),
                 #[cfg(any(not(exact_core_product), exact_vectors))]
                 Declaration::Dashes(d) => format!("Dashes({d:?}.into())"),
-                #[cfg(not(exact_core_product))]
-                Declaration::TransformList(_) => unreachable!("no product draws a list"),
+                #[cfg(any(not(exact_core_product), exact_box_transforms))]
+                Declaration::TransformList(list) => format!(
+                    "TransformList(exact_core_plan::paint::BoxList {{ text: alloc::borrow::Cow::Borrowed({:?}), matrix: {:?} }}.into())", list.text, list.matrix
+                ),
                 Declaration::Transition(list) => format!(
                     "{{ use exact_core_plan::presentation::{{CssList, TransitionTiming}}; Transition(CssList(std::borrow::Cow::Borrowed(&{:?}))) }}", list.0
                 ),
@@ -404,7 +411,7 @@ pub(super) fn style_entries<const EMIT: bool>(
                     };
                     format!("Timeline(exact_core_plan::paint::Timeline::{expr})")
                 }
-                Declaration::KeyframeAnims(a) => style::paint_values::render_anim_list(&a),
+                Declaration::KeyframeAnims(a) => style::paint_values::render_anim_list(&a, *lists),
                 Declaration::EmptyAnim(is_exit) => format!("EmptyAnim({is_exit})"),
                 Declaration::PlaceholderColour(pair) => format!("PlaceholderColour({pair:?})"),
                 Declaration::MalformedHeight => "MalformedHeight".into(),
@@ -431,10 +438,16 @@ pub(super) fn style_entries<const EMIT: bool>(
         {
             continue;
         }
-        let drawn =
-            matches!(id, StyleId::Cursor | StyleId::FontSmoothing) && host == AdmissionHost::AppKit;
+        let drawn = id == StyleId::Transform
+            && matches!(
+                host,
+                AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
+            )
+            && box_lists.contains(&index)
+            || matches!(id, StyleId::Cursor | StyleId::FontSmoothing)
+                && host == AdmissionHost::AppKit;
         if !drawn && exact_core_plan::unread_style(id)
-            || exact_core_plan::implicit_control_size(&b)
+            || host != AdmissionHost::AppKit && exact_core_plan::implicit_control_size(&b)
             || exact_core_plan::visibility::declaration(&b)
         {
             continue;
@@ -457,6 +470,7 @@ pub(super) fn style_entries<const EMIT: bool>(
         let field = paint::field(id.name());
         let paint = field.is_some() || id == StyleId::PlaceholderColor;
         let mut emit = |v: &Value, d: Declaration, column: Option<StyleColumn>| -> Option<()> {
+            scaled |= matches!(d, Declaration::Set(StyleValue::ScaledFont(..)));
             let math = native::math_sources(&d);
             let role = colour_role(&d).is_some();
             #[cfg(exact_theme_modes)]
@@ -791,6 +805,9 @@ pub(super) fn style_entries<const EMIT: bool>(
     if !EMIT {
         return Some((String::new(), false));
     }
+    // A canvas passes its surface a token as a text reads it.
+    #[cfg(exact_theme_modes)]
+    inks.extend(exact_core_plan::modes::surface_tokens(p));
     #[cfg(exact_theme_modes)]
     for ink in inks {
         use exact_core_plan::modes::{slices, INK};
@@ -822,9 +839,13 @@ pub(super) fn style_entries<const EMIT: bool>(
         return None;
     }
     let borders = selected(borders, "Some(exact_core_plan::read_border)");
-    let scalar =
-        arms.is_empty() && metrics.is_empty() && !open_scalar && !paints && line_height.is_none();
-    let named = native::named_reader(named, lengths, body, scalar);
+    let scalar = !update_lengths
+        && arms.is_empty()
+        && metrics.is_empty()
+        && !open_scalar
+        && !paints
+        && line_height.is_none();
+    let named = native::named_reader(named, scaled, lengths, body, scalar);
     let typography_fn = typography.then_some(if terminal_surface {
         "exact_core_layout::terminal::with_typography"
     } else {
@@ -858,12 +879,16 @@ pub(super) fn style_entries<const EMIT: bool>(
         format!("Some(&exact_core_plan::StyleUnit {{ block: {block}, display_scope: {display_scope}, borders: {borders}, line_height: {line_height}, {named}");
     // A unit whose every literal is a column's has no arm to read the value.
     let argument = |used, name| if used { name } else { "_" };
-    let value = argument(open_scalar || !arms.is_empty(), "v");
-    let plan = argument(open_scalar || theme_inputs || !templates.is_empty(), "p");
+    let value = argument(update_lengths || open_scalar || !arms.is_empty(), "v");
+    let plan = argument(
+        update_lengths || open_scalar || theme_inputs || !templates.is_empty(),
+        "p",
+    );
     write!(out, "parse: |{plan}, b, {value}| {{ #[allow(unused_imports)] use exact_core_plan::{{Declaration::*, StyleValue::*, Direction as Dir, paint::{{ShadowLayer, ShadowColour::*}}}}; match b.id {{\n").unwrap();
     for (_, arm) in arms {
         writeln!(out, "        {arm}").unwrap();
     }
+    let lengths = "exact_core_plan::update_lengths::parse(p, b, v)";
     if open_scalar {
         let reader = if open_numbers {
             "parse_scalar_open_with_numbers"
@@ -871,6 +896,9 @@ pub(super) fn style_entries<const EMIT: bool>(
             "parse_scalar_open_with"
         };
         let mut parse = format!("exact_core_plan::{reader}::<{open_srgb}>(p, b, v)");
+        if update_lengths {
+            parse = format!("{lengths}.or_else(|| {parse})");
+        }
         if !nonnegative_lengths.is_empty() {
             parse.push_str(".or_else(|| match (b.id, b.written) {");
             parse.extend(nonnegative_lengths);
@@ -886,7 +914,8 @@ pub(super) fn style_entries<const EMIT: bool>(
             write!(out, "            {parse} }} }} }}, bind: ").unwrap();
         }
     } else {
-        out.push_str("        _ => None, } }, bind: ");
+        let fallback = if update_lengths { lengths } else { "None" };
+        write!(out, "        _ => {fallback}, }} }}, bind: ").unwrap();
     }
     let bind = match (open_scalar, guarded) {
         (true, _) => "bind_scalar_style",
@@ -937,8 +966,15 @@ pub(super) fn style_entries<const EMIT: bool>(
         }
         out.push_str("        _ => None, } })");
     }
+    // An update can move any linked literal into a conditional or keyed row.
+    // Mount it with the same reader that admitted it.
+    baked |= update_lengths && !p.regions.is_empty();
     if !baked && !exact_core_plan::baked::mounts_any(p, &table_choices) {
-        out.push_str(", baked: None");
+        let fallback = selected(
+            update_lengths,
+            "Some(exact_core_plan::update_lengths::mounted)",
+        );
+        write!(out, ", baked: {fallback}").unwrap();
     } else if selected_keywords {
         write!(
             out,

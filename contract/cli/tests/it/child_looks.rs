@@ -346,7 +346,7 @@ fn a_named_child_takes_what_its_parents_state_can_apply() {
 
 #[test]
 fn a_host_without_it_names_the_press_and_shows_the_resting_style_of_the_rest() {
-    let files = crate::diagnostics::App::new("child-looks");
+    let files = crate::diagnostics::App::new();
     let press = |rows: &str| row(&format!(":active:\n  #dot:\n{rows}"), "view#dot\n");
     let (fade, ink) = (
         press("    opacity=0.5\n"),
@@ -391,7 +391,7 @@ fn a_host_without_it_names_the_press_and_shows_the_resting_style_of_the_rest() {
 
 #[test]
 fn a_host_that_shows_one_press_refuses_a_second_and_a_pair_of_factors() {
-    let files = crate::diagnostics::App::new("child-presses");
+    let files = crate::diagnostics::App::new();
     let name = |rows: &str| format!(":active:\n  #dot:\n    {rows}\n");
     let fade = name("opacity=0.5");
     let own = "view#dot:\n  :active:\n    opacity=0.2\n";
@@ -459,7 +459,7 @@ fn a_named_child_formats_and_parses_the_same() {
 
 #[test]
 fn a_shared_background_tracks_descendant_presses_only_on_hosts_that_paint_it() {
-    let files = crate::diagnostics::App::new("shared-background");
+    let files = crate::diagnostics::App::new();
     let source = r##"style Row:
   :has(:active):
     background-color="#b9ddff"

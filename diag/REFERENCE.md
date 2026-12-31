@@ -1,6 +1,6 @@
 # Diagnostic reference
 
-Generated from `diag/tables/diagnostics.toml` and `diag/fixtures/`; do not edit. `exact explain <id>` prints the same entry, and answers Contract compiler IDs too. Those IDs, such as `type-unknown-name`, are in the [compiler diagnostic reference](../contract/reference/DIAGNOSTICS.md), and the static web build's `web.*` IDs in the [web build reference](../web/REFERENCE.md#refusals).
+Generated from `diag/tables/diagnostics.toml` and `diag/fixtures/`; do not edit. `exact explain <id>` prints the same entry, and answers Contract compiler and web build IDs too. The compiler's IDs, such as `type-unknown-name`, are in the [compiler diagnostic reference](../contract/reference/DIAGNOSTICS.md), and the static web build's `web.*` IDs in the [web build reference](../web/REFERENCE.md#refusals).
 
 Choose a section by ID prefix.
 
@@ -2238,13 +2238,13 @@ Failing input:
       text "Hello"
   --- app.json
   {"name":"Hello","app":{"id":"com.exact.hello","name":"Hello"},"worlds":{"w":"exact-world"}}
-  $ exact build ios --unsigned
+  $ exact build ios --unsigned --sdk simulator
 
 Its record:
   error[build.stamp-refused] finding: The app cannot be stamped onto the prebuilt iOS development host
     [build.stamp-refused] The prebuilt iOS host cannot run this app: build a standalone app on macOS to link the Rust crates in `worlds`
     lost      No iOS development bundle was stamped.
-    fix       If `exact check ios` passes, link the app whole on a Mac with Xcode, from the root of the Exact checkout: python3 -B toolchain/mobile_worker.py ios-payload /app --version 1.0.0 --build-number 1 --out /app-ipa [a step to complete]
+    fix       If `exact check ios` passes, link the app whole on a Mac with Xcode, from the app's directory and without a host pack: exact build ios --sdk simulator [a step to complete]
     doc       diag/REFERENCE.md#build.stamp-refused
 
 It has no machine-applicable fix: its fixes are steps to complete.
@@ -2277,9 +2277,10 @@ Failing input:
   }
   $ exact build ios --sdk simulator
   $ exact dev ios --once
+  $ exact module test reader
   --- compiler-output
-  modules/reader/ios/Reader.swift:7:16: error: value of type 'String' has no member 'missingMethod'
-  --- modules/reader/ios/Reader.swift
+  modules/reader/apple/Reader.swift:7:16: error: value of type 'String' has no member 'missingMethod'
+  --- modules/reader/apple/Reader.swift
   import ExactAppModules
   
   import struct ExactModules.CallContext
@@ -2292,13 +2293,21 @@ Failing input:
   --- modules/reader/module.contract
   module:
     async normalize(value: string) -> string
+  --- modules/reader/tests/Reader.swift
+  import Testing
+  
+  @Test @MainActor func normalize() async throws {
+    try await withModule { call in
+      _ = try await call("normalize", #"{"value":"text"}"#)
+    }
+  }
 
 Its record:
   error[build.module-error] finding: An app module failed to compile
     [build.module-error] value of type 'String' has no member 'missingMethod'
-    at        modules/reader/ios/Reader.swift:7:16 (bytes 216..216)
+    at        modules/reader/apple/Reader.swift:7:16 (bytes 216..216)
     lost      The module did not compile.
-    fix       Correct the code at modules/reader/ios/Reader.swift:7 and try again: exact build ios --sdk simulator [a step to complete]
+    fix       Correct the code at modules/reader/apple/Reader.swift:7 and try again: exact build ios --sdk simulator [a step to complete]
     doc       diag/REFERENCE.md#build.module-error
 
 It has no machine-applicable fix: its fixes are steps to complete.

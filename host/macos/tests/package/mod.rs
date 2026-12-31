@@ -237,24 +237,40 @@ pub(super) struct Control {
 
 impl Control {
     pub(super) fn start(executable: &Path, args: &[&str]) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let child = Command::new(executable)
-            .args(["--exact-background", "--exact-control-socket"])
-            .arg(dir.path().join("control"))
-            .args(args)
-            .spawn()
-            .unwrap();
-        let control = Self {
-            child: Some(child),
-            executable: executable.to_owned(),
-            dir,
-        };
+        let control = Self::launch(executable, args, "--exact-control-socket");
         let ping = control.send(r#"{"op":"ping"}"#);
         assert_eq!(
             (&ping["ok"], &ping["host"]),
             (&true.into(), &"macos".into())
         );
         control
+    }
+
+    pub(super) fn launch(executable: &Path, args: &[&str], socket: &str) -> Self {
+        Self::spawn(executable, &["--exact-background", socket], args)
+    }
+
+    pub(super) fn visible(executable: &Path) -> Self {
+        Self::spawn(
+            executable,
+            &["--exact-control-socket"],
+            &["--exact-appearance", "light"],
+        )
+    }
+
+    fn spawn(executable: &Path, flags: &[&str], args: &[&str]) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let child = Command::new(executable)
+            .args(flags)
+            .arg(dir.path().join("control"))
+            .args(args)
+            .spawn()
+            .unwrap();
+        Self {
+            child: Some(child),
+            executable: executable.to_owned(),
+            dir,
+        }
     }
 
     pub(super) fn send(&self, request: &str) -> serde_json::Value {
@@ -607,8 +623,16 @@ component App:
   state long = "none"
   state short = "none"
   state barred = "none"
+  state page = true
+  state offset = 0
+  action report(x: number, y: number):
+    offset = y
+  action detach:
+    page = false
+  action down:
+    scrollBy(0, 120)
   action look:
-    long = (match scrollMetrics("feed") { case some(m) => `${m.clientHeight} ${m.scrollTop + m.clientHeight < m.scrollHeight}`, case none => "none" })
+    long = (match scrollMetrics("feed") { case some(m) => `${m.scrollTop} ${m.clientHeight} ${m.scrollTop + m.clientHeight < m.scrollHeight}`, case none => "none" })
     short = (match scrollMetrics("one") { case some(m) => `${m.clientHeight} ${m.scrollTop + m.clientHeight < m.scrollHeight}`, case none => "none" })
     barred = (match scrollMetrics("bars") { case some(m) => `${m.clientHeight} ${m.scrollTop + m.clientHeight < m.scrollHeight}`, case none => "none" })
   action sized(width: number, height: number):
@@ -618,8 +642,11 @@ component App:
       text long
       text short
       text barred
+      text `Offset ${offset}` testId=`offset-${offset}`
+      button "Detach" press=detach testId="detach"
+      button "Down" press=down testId="down"
       button "Look" press=look testId="look"
-      scroll id="feed" testId="feed" height=300 resize=sized scrollend=look:
+      scroll document=page scroll=report id="feed" testId="feed" height=300 resize=sized scrollend=look:
         for i in range(40) key=i:
           text `Row ${i}`
       scroll id="one" height=300 resize=sized:
@@ -634,9 +661,11 @@ component App:
     fs::write(app.join("app.contract"), source).unwrap();
     let host =
         exact_macos::build::build_or_stamp_dev_host(&app, &dir.path().join("cache")).unwrap();
+    let log = dir.path().join("stderr");
     let read = |script: &str| -> Vec<String> {
         let report = dir.path().join("probe.json");
         let mut cmd = Command::new(&host.executable);
+        cmd.stderr(fs::File::create(&log).unwrap());
         cmd.args(["--exact-background", "--exact-exit-after-probe"])
             .args(["--exact-script", script, "--exact-probe"])
             .arg(&report)
@@ -645,14 +674,33 @@ component App:
             .arg("--exact-settings-dir")
             .arg(dir.path().join("settings"));
         assert!(run_probe_command(&host.executable, &mut cmd).success());
-        let probe = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+        let probe: serde_json::Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+        if !script.is_empty() {
+            assert_eq!(probe["script"]["missed"], serde_json::json!([]), "{probe}");
+        }
         let texts = probe_texts(&probe);
         texts.iter().take(3).map(|text| text.to_string()).collect()
     };
-    assert_eq!(read("")[..2], ["300 true", "300 false"], "the first layout");
-    assert_eq!(read("press:look"), ["300 true", "300 false", "240 true"]);
+    assert_eq!(
+        read("")[..2],
+        ["0 300 true", "300 false"],
+        "the first layout"
+    );
+    assert_eq!(read("press:look"), ["0 300 true", "300 false", "240 true"]);
+    assert_eq!(
+        read("press:down;wait-for:offset-120:8000;press:look")[0],
+        "120 300 true"
+    );
+    assert_eq!(read("press:detach;press:down;press:look")[0], "0 300 true");
+    assert_eq!(
+        fs::read_to_string(log.as_path())
+            .unwrap()
+            .matches(exact_core_engine::NO_DOCUMENT_SCROLLER)
+            .count(),
+        1
+    );
     let end = read("scroll:feed:100000;scroll-settle:feed");
-    assert_eq!(end[0], "300 false", "at the end");
+    assert!(end[0].ends_with(" 300 false"), "at the end {end:?}");
 }
 
 fn localized_window(declarations: &str, list: &str) {
@@ -807,8 +855,7 @@ fn live_rust_queries_link_each_archive() {
     let app = tempfile::tempdir().unwrap();
     let dir = app.path().canonicalize().unwrap();
     query_app(&dir, "https://example.com");
-    let plan = exact_macos::build::compile_app_plan(&dir).unwrap().0;
-    let source = queries::select(&dir, "reader-logic", &plan, false).unwrap();
+    let source = queries::select(&dir, "reader-logic", false).unwrap();
     // App calls currently select the clock even without an authored timer. Exercise
     // the HTTP and shown-input archives independently of that selection.
     let mut archive = CoreArchivePlan {

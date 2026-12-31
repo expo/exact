@@ -2,24 +2,32 @@
 # expect: 10 boxes, the first body: 13 restyle visits
 --- a/engine/core/src/layout_seam.rs
 +++ b/engine/core/src/layout_seam.rs
-@@ -898,5 +898,5 @@
+@@ -877,7 +877,7 @@
+             while !d.mount(id, parent, kind, &style, text_str, root_space)? {}
          }
          self.log(id, j)?;
 -        self.depends(id, false, named, j)?;
 +        self.depends(id, false, true, j)?;
          let row = LayoutRow {
              #[cfg(exact_markdown_runs)]
-@@ -1063,5 +1063,5 @@
-         self.clear_mount_memo();
-         self.subscribe(id, inherits, 0, j)?;
--        self.depends(id, named, false, j)?;
-+        self.depends(id, true, false, j)?;
-         self.detach_from_parent(parent, prev, next, j, driver)?;
-         Ok(Some((parent, child)))
-@@ -1319,5 +1319,5 @@
+             markdown: false,
+@@ -1174,7 +1174,7 @@
+             }
              self.subscribe(id, was.0, new.inherits, j)?;
              if !reads_body {
 -                self.depends(id, was.1, new.named, j)?;
 +                self.depends(id, true, true, j)?;
              }
              let retained = match driver.as_mut() {
+                 Some(d) if relayout => d.set_and_retain_style(id, new)?,
+--- a/engine/core/src/layout_seam/tree.rs
++++ b/engine/core/src/layout_seam/tree.rs
+@@ -138,7 +138,7 @@
+         };
+         self.clear_mount_memo();
+         self.subscribe(id, inherits, 0, j)?;
+-        self.depends(id, named, false, j)?;
++        self.depends(id, true, false, j)?;
+         #[cfg(exact_dials)]
+         self.forget_dial(id, j)?;
+         self.detach_from_parent(parent, prev, next, j, driver)?;

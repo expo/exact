@@ -263,7 +263,9 @@ pub(crate) fn lookup_for(
             crate::vocab::PropId::NavigationHistory as u16,
             K::Str,
         )),
-        "prop.decorations" if FIELD_PAINT && apple_canvas => {
+        "prop.decorations"
+            if FIELD_PAINT && (apple_canvas || host == crate::AdmissionHost::Gtk) =>
+        {
             Some(Column(crate::vocab::PropId::Decorations as u16, K::Str))
         }
         #[cfg(any(not(exact_core_product), exact_inline_atoms))]
@@ -275,17 +277,25 @@ pub(crate) fn lookup_for(
             Some(Column(crate::vocab::PropId::Screencapture as u16, K::Str))
         }
         #[cfg(any(not(exact_core_product), exact_window_requests))]
-        "prop.screenbrightness" if WINDOW_REQUESTS && canvas => Some(Column(
-            crate::vocab::PropId::Screenbrightness as u16,
-            K::Float,
-        )),
+        "prop.screenbrightness"
+            if WINDOW_REQUESTS && (canvas || host == crate::AdmissionHost::UIKit) =>
+        {
+            Some(Column(
+                crate::vocab::PropId::Screenbrightness as u16,
+                K::Float,
+            ))
+        }
         "prop.textAxis" if VERTICAL_INPUT && apple_canvas => Some(Metadata),
         "style.cursor" if appkit => Some(Paint(crate::vocab::StyleId::Cursor as u16)),
         "style.font_smoothing" if appkit => {
             Some(Paint(crate::vocab::StyleId::FontSmoothing as u16))
         }
         #[cfg(not(exact_core_product))]
-        "style.transform" if host != crate::AdmissionHost::Gtk => Some(Metadata),
+        "style.transform"
+            if !apple && !canvas && !windows_fields && host != crate::AdmissionHost::Gtk =>
+        {
+            Some(Metadata)
+        }
         "style.transition" if !apple => Some(Metadata),
         // The system places UIKit menus, so an app without a panel links no side.
         "style.position_area" if !apple || !POPOVER_SIDE => Some(Metadata),
@@ -305,7 +315,7 @@ pub(crate) fn lookup_for(
             None
         }
         "command.showPopover" | "command.togglePopover" | "command.hidePopover" if !apple => None,
-        "style.symbol_effect" | "style.symbol_value" if !apple => None,
+        "style.symbol_effect" | "style.symbol_scale" | "style.symbol_value" if !apple => None,
         "style.resize" if !apple => None,
         "style.overscroll_behavior_y" if !appkit => None,
         "style.content_transition"
@@ -319,7 +329,6 @@ pub(crate) fn lookup_for(
         // The text of a Mac app does not follow a size of the reader, so no limit is reached there.
         "style.max_text_size" if appkit => Some(Metadata),
         "style.max_text_size" if !uikit => None,
-        "style.text_decoration_color" if apple => None,
         "style.text_underline_offset" if !canvas && host != crate::AdmissionHost::Portable => None,
         #[cfg(any(not(exact_core_product), exact_vector_clips, exact_vector_gradients))]
         "node.SvgDefs" if host != crate::AdmissionHost::UIKit => None,
@@ -342,14 +351,14 @@ pub(crate) fn lookup_for(
         "style.field_sizing" if !apple_canvas => None,
         "style.scroll_behavior" if !uikit => None,
         #[cfg(any(not(exact_core_product), exact_native))]
-        "style.scroll_timeline_name" | "style.scroll_timeline_axis" if !uikit => None,
+        "style.scroll_timeline_name" | "style.scroll_timeline_axis" if !apple => None,
         #[cfg(all(exact_view_timelines, any(not(exact_core_product), exact_native)))]
         "style.view_timeline_name" | "style.view_timeline_axis" | "style.view_timeline_inset"
-            if !uikit =>
+            if !apple =>
         {
             None
         }
-        // AppKit, Android and GTK follow a drag but no scroller.
+        // Android and GTK follow a drag but no scroller.
         #[cfg(any(not(exact_core_product), exact_native))]
         "style.animation_timeline"
         | "style.animation_range"

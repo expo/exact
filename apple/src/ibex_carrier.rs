@@ -466,7 +466,7 @@ pub use local_background::{
 pub(crate) mod wake_http {
     use super::*;
     use crate::url_session::{Control, Sender, Start};
-    use exact_js_ibex::capsec_carriers::HttpCalls;
+    use exact_service_http::HttpCalls;
     use std::sync::Arc;
 
     /// # Safety

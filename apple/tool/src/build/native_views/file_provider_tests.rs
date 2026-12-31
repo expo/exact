@@ -57,15 +57,12 @@ fn provider_reads_only_its_sessions_picks_until_the_operation_ends() {
     assert!(Command::new(program).status().unwrap().success());
 }
 
-#[test]
-fn vision_reads_labels() {
+/// Links the package with `Read.swift`, which reads the pictures beside it.
+fn vision_reader(host: &str, out: &Path) -> std::path::PathBuf {
     let fixtures = root().join("modules/packages/vision/tests");
-    let app = fixtures.join("labels");
-    let mut pkg = packages_for(&app, "macos");
+    let mut pkg = packages_for(&fixtures.join("labels"), host);
     pkg.providers[0].sources.push(fixtures.join("Read.swift"));
-    let dir = tempfile::tempdir().unwrap();
-    let out = dir.path();
-    let args = build("macos", &pkg, out);
+    let args = build(host, &pkg, out);
     // The app's temporary files live under its bundle identifier on macOS.
     let contents = out.join("Labels.app/Contents");
     let program = contents.join("MacOS/Labels");
@@ -83,7 +80,47 @@ fn vision_reads_labels() {
         .status()
         .unwrap()
         .success());
+    program
+}
+
+#[test]
+fn vision_reads_pictures() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = vision_reader("macos", dir.path());
     assert!(Command::new(program).status().unwrap().success());
+}
+
+#[test]
+#[ignore = "reads the pictures on an owned iOS simulator"]
+fn vision_reads_pictures_on_ios() -> crate::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let program = vision_reader("ios", dir.path());
+    let mut device = crate::simulator::Simulator::named("vision-pictures")?;
+    let output = device.run_probe(&program);
+    device.delete()?;
+    let output = output?;
+    assert!(output.status.success(), "{output:?}");
+    Ok(())
+}
+
+#[test]
+fn vision_guide_builds_the_whole_face_check() {
+    let guide = fs::read_to_string(root().join("modules/PACKAGES.md")).unwrap();
+    let (_, section) = guide
+        .split_once("#### Accept only a photo of a whole face")
+        .unwrap();
+    let code = section.split_once("```contract\n").unwrap().1;
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(app.join("app.contract"), code.split_once("```").unwrap().0).unwrap();
+    let manifest = serde_json::json!({
+        "app": {"id": "dev.exact.visitor", "name": "Visitor"},
+        "packages": [local::photos::PACKAGE_ID, PACKAGE_ID]
+    });
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    for host in ["ios", "macos"] {
+        compile(host, &packages_for(app, host));
+    }
 }
 
 #[test]
@@ -163,7 +200,7 @@ fn vision_selects_only_the_requested_detector() {
         app.join("app.json"),
     )
     .unwrap();
-    for name in ["Barcodes", "Text"] {
+    for name in ["Barcodes", "Faces", "Text"] {
         fs::write(
             app.join("app.contract"),
             format!(
@@ -188,6 +225,42 @@ component App:
                     "{sources:?}"
                 );
             }
+            assert_eq!(
+                pkg.providers[0].bindings.contains("DetectedFace"),
+                name == "Faces"
+            );
         }
     }
+}
+
+#[test]
+fn kv_storage_isolates_sessions_and_keeps_distinct_keys_on_disk() {
+    let store = local::install::files("kv-storage")
+        .unwrap()
+        .into_iter()
+        .find(|(name, _)| name == "apple/Store.swift")
+        .unwrap()
+        .1;
+    let provider =
+        provider_source("kv-storage").replace("import struct ExactModules.CallContext", "");
+    let fixture = include_str!("../../../tests/KvStorageTest.swift");
+    let (dir, program) = build_provider(fixture, &format!("{store}\n{provider}"));
+    let contents = dir.path().join("Storage.app/Contents");
+    let executable = contents.join("MacOS/Storage");
+    fs::create_dir_all(executable.parent().unwrap()).unwrap();
+    fs::rename(program.get_program(), &executable).unwrap();
+    fs::write(
+        contents.join("Info.plist"),
+        "<plist><dict><key>CFBundleIdentifier</key><string>example.storage</string></dict></plist>",
+    )
+    .unwrap();
+    let result = Command::new(executable)
+        .env("CFFIXED_USER_HOME", dir.path())
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert!(dir
+        .path()
+        .join("Library/Application Support/example.storage.kv")
+        .is_dir());
 }

@@ -3,21 +3,8 @@
 //! design file and the component, checked as a Contract param is, kept by its
 //! declaration though no row reads it, and listed beside Contract ones.
 
+use crate::folder::Folder;
 use exact_plan::Plan;
-use std::path::PathBuf;
-
-fn app(name: &str, files: &[(&str, &str)]) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "exact3-native-params-{name}-{}",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    for (file, text) in files {
-        std::fs::write(dir.join(file), text).unwrap();
-    }
-    dir.join("app.contract")
-}
 
 fn theme(plan: &Plan) -> Vec<(String, String)> {
     plan.theme
@@ -36,7 +23,7 @@ fn a_native_default_follows_a_token_rename_through_the_server() {
     use crate::forma_serve::{digest, Serve};
     use serde_json::json;
 
-    let path = app("rename", &[("app.contract", VIEW), ("app.forma", MAP_CARD)]);
+    let path = Folder::app(&[("app.contract", VIEW), ("app.forma", MAP_CARD)]);
     contract::compile_path(&path).unwrap();
     let dir = path.parent().unwrap();
     let mut server = Serve::start(dir, &[]);
@@ -74,17 +61,14 @@ fn a_token_rename_follows_a_manifest_path_with_parent_segments() {
     use crate::forma_serve::{digest, Serve};
     use serde_json::json;
 
-    let path = app(
-        "rename-parent",
-        &[
-            ("app.contract", VIEW),
-            ("app.forma", MAP_CARD),
-            (
-                "app.json",
-                r#"{"app": {"id": "com.example.rename", "name": "Rename"}, "forma": "design/../app.forma"}"#,
-            ),
-        ],
-    );
+    let path = Folder::app(&[
+        ("app.contract", VIEW),
+        ("app.forma", MAP_CARD),
+        (
+            "app.json",
+            r#"{"app": {"id": "com.example.rename", "name": "Rename"}, "forma": "design/../app.forma"}"#,
+        ),
+    ]);
     let dir = path.parent().unwrap();
     std::fs::create_dir(dir.join("design")).unwrap();
     contract::compile_path(&path).unwrap();
@@ -138,10 +122,7 @@ fn a_token_rename_keeps_param_range_checks_in_the_same_transaction() {
     use crate::forma_serve::{digest, Serve};
     use serde_json::json;
 
-    let path = app(
-        "rename-range",
-        &[("app.contract", VIEW), ("app.forma", MAP_CARD)],
-    );
+    let path = Folder::app(&[("app.contract", VIEW), ("app.forma", MAP_CARD)]);
     contract::compile_path(&path).unwrap();
     let dir = path.parent().unwrap();
     let mut server = Serve::start(dir, &[]);
@@ -185,10 +166,7 @@ fn a_rename_names_a_contract_default_that_still_reads_the_token() {
 
     let view = "component App\n  params\n    pin: color = \"accent.fill\"\n  view\n    text \"a\" color=\"param.pin\"\n";
     let design = "forma t\n\ntheme\n  accent.fill = #1083fe\n";
-    let path = app(
-        "rename-contract",
-        &[("app.contract", view), ("app.forma", design)],
-    );
+    let path = Folder::app(&[("app.contract", view), ("app.forma", design)]);
     contract::compile_path(&path).unwrap();
     let mut server = Serve::start(path.parent().unwrap(), &[]);
     let (reply, _) = server.ask(json!({
@@ -214,14 +192,11 @@ fn a_rename_preserves_a_secondary_designs_literal_component_default() {
     use serde_json::json;
 
     let design = "forma t\n\ntheme\n  serif = 1px\n\ncomponent Card\n  params\n    face: family = serif, sans-serif\n";
-    let path = app(
-        "rename-secondary",
-        &[
-            ("app.contract", VIEW),
-            ("app.forma", "forma t\n\ntheme\n  ink = #111111\n"),
-            ("other.forma", design),
-        ],
-    );
+    let path = Folder::app(&[
+        ("app.contract", VIEW),
+        ("app.forma", "forma t\n\ntheme\n  ink = #111111\n"),
+        ("other.forma", design),
+    ]);
     let dir = path.parent().unwrap();
     let mut server = Serve::start(dir, &[]);
     server.ask(json!({"method": "hello", "client": "rename"}));
@@ -251,7 +226,7 @@ fn a_rename_preserves_a_secondary_designs_literal_component_default() {
 
 #[test]
 fn a_native_components_params_are_kept_named_and_listed() {
-    let path = app("kept", &[("app.contract", VIEW), ("app.forma", MAP_CARD)]);
+    let path = Folder::app(&[("app.contract", VIEW), ("app.forma", MAP_CARD)]);
     let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     let rows = theme(&plan);
     let token = |param: &str| contract_lower::params::token_name("app.forma#MapCard", param);
@@ -313,10 +288,7 @@ fn a_rename_preserves_an_overridden_component_default() {
     use serde_json::json;
 
     let design = "forma t\n\ntheme\n  ink = #111111\n  serif = 1px\n\ncomponent Card\n  params\n    face: family = serif, sans-serif\n\nparams\n  Card.face = system-ui\n";
-    let path = app(
-        "rename-overridden",
-        &[("app.contract", VIEW), ("app.forma", design)],
-    );
+    let path = Folder::app(&[("app.contract", VIEW), ("app.forma", design)]);
     contract::compile_path(&path).unwrap();
     let dir = path.parent().unwrap();
     let mut server = Serve::start(dir, &[]);
@@ -351,14 +323,11 @@ fn a_secondary_design_keeps_the_declaring_files_component_defaults() {
 
     let design =
         "forma t\n\ntheme\n  ink = #111111\n\ncomponent Card\n  params\n    pin: color = #111111\n";
-    let path = app(
-        "read-secondary",
-        &[
-            ("app.contract", VIEW),
-            ("app.forma", design),
-            ("other.forma", design),
-        ],
-    );
+    let path = Folder::app(&[
+        ("app.contract", VIEW),
+        ("app.forma", design),
+        ("other.forma", design),
+    ]);
     let dir = path.parent().unwrap();
     let mut server = Serve::start(dir, &[]);
     for value in ["#ffffff", "missing.token"] {
@@ -382,26 +351,26 @@ fn a_secondary_design_keeps_the_declaring_files_component_defaults() {
 
 #[test]
 fn a_native_components_params_are_refused_as_a_contract_ones() {
-    let refused = |name: &str, params: &str| {
+    let refused = |params: &str| {
         let design = format!("forma t\n\ntheme\n  ink = #111111\n  gap = 1rem\n\ncomponent MapCard\n  params\n{params}");
-        let path = app(name, &[("app.contract", VIEW), ("app.forma", &design)]);
+        let path = Folder::app(&[("app.contract", VIEW), ("app.forma", &design)]);
         let e = contract::compile_path(&path).unwrap_err();
         (vec![e.id.to_string()], e.message)
     };
-    let (ids, said) = refused("kind", "    pin: colour = red\n");
+    let (ids, said) = refused("    pin: colour = red\n");
     assert_eq!(ids, ["forma-param-kind"], "{said}");
-    let (ids, said) = refused("rem", "    inset: length = gap  in 0..24\n");
+    let (ids, said) = refused("    inset: length = gap  in 0..24\n");
     assert_eq!(ids, ["forma-range-unit"], "{said}");
-    let (ids, said) = refused("outside", "    inset: length = 30px  in 0..24\n");
+    let (ids, said) = refused("    inset: length = 30px  in 0..24\n");
     assert_eq!(ids, ["forma-param-range"], "{said}");
-    let (ids, said) = refused("attr", "    pin: color = red  colour=red\n");
+    let (ids, said) = refused("    pin: color = red  colour=red\n");
     assert_eq!(ids, ["syntax-param-attribute"], "{said}");
-    let (ids, said) = refused("range-meta", "    inset: length = 4px  range=\"0..24\"\n");
+    let (ids, said) = refused("    inset: length = 4px  range=\"0..24\"\n");
     assert_eq!(ids, ["syntax-param-attribute"], "{said}");
-    let (ids, said) = refused("unknown", "    pin: color = param.nope\n");
+    let (ids, said) = refused("    pin: color = param.nope\n");
     assert_eq!(ids, ["forma-param-unknown"], "{said}");
     assert!(said.contains("its params: pin"), "{said}");
-    let (ids, said) = refused("control", "    pin: color = red  control=slider\n");
+    let (ids, said) = refused("    pin: color = red  control=slider\n");
     assert_eq!(ids, ["forma-param-control"], "{said}");
 }
 
@@ -409,14 +378,11 @@ fn a_native_components_params_are_refused_as_a_contract_ones() {
 fn a_native_and_a_contract_component_of_one_name_share_no_short_name() {
     let card = "component MapCard\n  params\n    inset: length = \"4px\"\n  view\n    column padding=\"param.inset\"\n      text \"a\"\n";
     let root = "use MapCard from \"./card.contract\"\n\ncomponent App\n  view\n    MapCard()\n";
-    let path = app(
-        "shared",
-        &[
-            ("app.contract", root),
-            ("card.contract", card),
-            ("app.forma", MAP_CARD),
-        ],
-    );
+    let path = Folder::app(&[
+        ("app.contract", root),
+        ("card.contract", card),
+        ("app.forma", MAP_CARD),
+    ]);
     contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     let params = contract::forma_params::params_of(&path);
     let e = contract_lower::params::resolve(&params.tokens, &params.identities, "MapCard.inset")
@@ -446,7 +412,7 @@ fn gen(target: &str, dir: &std::path::Path) -> (bool, String) {
 /// value the token name the runtimes resolve; never the hash as a name.
 #[test]
 fn the_bindings_name_a_param_by_its_component() {
-    let path = app("gen", &[("app.contract", VIEW), ("app.forma", MAP_CARD)]);
+    let path = Folder::app(&[("app.contract", VIEW), ("app.forma", MAP_CARD)]);
     let dir = path.parent().unwrap();
     let pin = contract_lower::params::token_name("app.forma#MapCard", "pin");
     let inset = contract_lower::params::token_name("app.forma#MapCard", "inset");
@@ -526,7 +492,7 @@ fn the_bindings_follow_the_build_and_an_icon_param_is_kept() {
         "    halo:",
         "    glyph: icon = icon(sf \"star\")\n    halo:",
     );
-    let path = app("icon", &[("app.contract", VIEW), ("app.forma", &icon)]);
+    let path = Folder::app(&[("app.contract", VIEW), ("app.forma", &icon)]);
     let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{e:?}"));
     let glyph = contract_lower::params::token_name("app.forma#MapCard", "glyph");
     assert!(
@@ -549,7 +515,7 @@ fn the_bindings_follow_the_build_and_an_icon_param_is_kept() {
     let pin = contract_lower::params::token_name("app.forma#MapCard", "pin");
     assert!(types.contains(&format!("\"{pin}\"")), "{types}");
     // A design app.json names in a directory of its own.
-    let nested = app("nested", &[("app.contract", VIEW), ("app.json", "{\"app\": {\"id\": \"com.example.nested\", \"name\": \"Nested\"}, \"forma\": \"design/theme.forma\"}")]);
+    let nested = Folder::app(&[("app.contract", VIEW), ("app.json", "{\"app\": {\"id\": \"com.example.nested\", \"name\": \"Nested\"}, \"forma\": \"design/theme.forma\"}")]);
     let dir = nested.parent().unwrap();
     std::fs::create_dir_all(dir.join("design")).unwrap();
     std::fs::write(dir.join("design/theme.forma"), MAP_CARD).unwrap();

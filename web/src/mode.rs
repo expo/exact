@@ -221,6 +221,7 @@ fn compose_at(
     let invalid = || "mode pin needs a declared axis and value in every arm".to_owned();
     let mut choices = scope.owner(plan, owner)?;
     choices.string_choices = true;
+    choices.finite_items = true;
     let (js, traps) = finite(plan, code, &choices, &mut |value| {
         let next = bridge::pinned(plan, value.as_str().ok_or_else(invalid)?, base);
         let next = next.ok_or_else(invalid)?;
@@ -289,6 +290,20 @@ pub(crate) fn read(
                 ..*b
             };
             bridge::set_binding_style(&mut style, &other, value, plan)?;
+        }
+        // The page paints a press as `scale`, but only the press's own row reads a number token.
+        if b.id == StyleId::PressScale as u16 {
+            let scale = BindingsRow {
+                id: StyleId::Scale as u16,
+                ..*b
+            };
+            let token = |text| exact_kernel_style::style::space::scale(text).is_none();
+            if !value.as_str().is_some_and(token) {
+                return bridge::set_binding_style(&mut style, &scale, value, plan);
+            }
+            bridge::set_binding_style(&mut style, b, value, plan)?;
+            let factor = Value::Number(style.press_scale.into());
+            return bridge::set_binding_style(&mut style, &scale, &factor, plan);
         }
         bridge::set_binding_style(&mut style, b, value, plan)
     });
@@ -483,7 +498,10 @@ pub(crate) fn leaf(
     census: &mut Census,
 ) -> Lowered<(Declaration, bool)> {
     let first_tuple = *tuples.first().expect("a style has a tuple");
-    let id = StyleId::from_bit(b.id as u32).expect("validated style");
+    let id = match StyleId::from_bit(b.id as u32).expect("validated style") {
+        StyleId::PressScale => StyleId::Scale,
+        id => id,
+    };
     if let Some(text) = styles::offset(id, value) {
         let declaration = Declaration {
             text: text?,

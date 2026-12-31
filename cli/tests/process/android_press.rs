@@ -44,12 +44,13 @@ fn press_android_runs_an_action_in_the_app_in_front() {
     );
     std::fs::create_dir(root.join("platform-tools")).unwrap();
     // The device's shell splits the line that `adb shell` sends.
-    let adb = "#!/bin/sh\nd=$(dirname \"$0\")/..\n[ \"$1\" = shell ] || exit 9\n[ ! -f \"$d/offline\" ] || { echo 'adb: no devices/emulators found' >&2; exit 1; }\nif [ \"$2\" = 'dumpsys activity activities' ]; then cat \"$d/front\"; exit; fi\neval \"set -- $2\"\nprintf '%s\\n' \"$@\" > \"$d/asked\"\ncat \"$d/answer\"\n";
+    let adb = "#!/bin/sh\nd=$(dirname \"$0\")/..\n[ \"$1\" = shell ] || exit 9\n[ ! -f \"$d/offline\" ] || { echo 'adb: no devices/emulators found' >&2; exit 1; }\nif [ \"$2\" = 'dumpsys activity activities' ]; then cat \"$d/front\"; exit; fi\n: > \"$d/asked\"\ndumpsys() {\n  [ \"$2\" = \"$(cat \"$d/id\")\" ] || { echo \"No activities match: $2\"; return; }\n  printf '%s\\n' dumpsys \"$@\" >> \"$d/asked\"\n  cat \"$d/answer\"\n}\neval \"$2\"\n";
     write("platform-tools/adb", adb);
     let executable = std::fs::Permissions::from_mode(0o755);
     std::fs::set_permissions(root.join("platform-tools/adb"), executable).unwrap();
 
     write("front", FRONT);
+    write("id", "9a6e51f");
     let answer = |text: &str| {
         write(
             "answer",
@@ -75,6 +76,15 @@ fn press_android_runs_an_action_in_the_app_in_front() {
     );
     assert_eq!(press(&["qty"])["verdict"], "pass");
     assert_eq!(asked(), "dumpsys\nactivity\n9a6e51f\npress\nqty\n");
+    // Android 17 writes the id in decimal. An older one can have an id without a letter.
+    for (written, id) in [("161932575", "9a6e51f"), ("1932575", "1932575")] {
+        write("front", &FRONT.replace("9a6e51f", written));
+        write("id", id);
+        assert_eq!(press(&["qty"])["verdict"], "pass", "{written}");
+        assert_eq!(asked(), format!("dumpsys\nactivity\n{id}\npress\nqty\n"));
+    }
+    write("front", FRONT);
+    write("id", "9a6e51f");
 
     let refused = |words: &[&str], id, why| assert_refused(&press(words), id, why);
     let zero = ["qty", "--action", "Zero"];

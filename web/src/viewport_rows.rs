@@ -7,6 +7,7 @@ use super::{
 };
 use crate::control_emission::{choose, pick};
 use crate::events::Template;
+use crate::projection::props::idref;
 use crate::routes::select_template;
 use exact_plan::TypeKind;
 use exact_plan_analysis::{viewport::NOT_IN_A_BROWSER, viewport_reads::Reads};
@@ -30,6 +31,9 @@ pub(crate) fn viewport_admit(
                     "A fragment has no split outlet. Publish a document or use --embed to read splitCollapsed.".into(),
                 ));
             }
+            continue;
+        }
+        if plan.str(row.source) == exact_plan::FRAMES {
             continue;
         }
         if matches!(plan.str(row.source), "exactGeometry" | "exactNativeChain") {
@@ -248,6 +252,7 @@ fn page_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String>
                 "performance.getEntriesByType?.('navigation')[0]?.type??'navigate'",
                 "''",
             ),
+            ("screenCaptured", TypeKind::Bool) => ("false", "false"),
             ("pictureInPictureEnabled", TypeKind::Bool) => {
                 ("document.pictureInPictureEnabled===true", "false")
             }
@@ -261,7 +266,7 @@ fn page_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String>
             ("hasFocus", TypeKind::Bool) => ("document.hasFocus()", "true"),
             ("onLine", TypeKind::Bool) => ("navigator.onLine", "true"),
             ("name", TypeKind::String) => ("window.name", "''"),
-            _ => return Err(format!("The web does not answer exactPage().{name}. It answers platform, visibilityState, navigationType, pictureInPictureEnabled, canShare, canShareFiles, canSharePictures, hasFocus, onLine and name.")),
+            _ => return Err(format!("The web does not answer exactPage().{name}. It answers platform, visibilityState, navigationType, screenCaptured, pictureInPictureEnabled, canShare, canShareFiles, canSharePictures, hasFocus, onLine and name.")),
         };
         read.push(sample);
         defaults.push(default);
@@ -335,10 +340,21 @@ fn geometry_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<Str
         let gate = gate(plan, row)?;
         return Ok(format!("((missing,rows)=>({{platform:{{read:()=>missing.map((x,i)=>i==={at}?rows.keys&&[rows.keys]:x),key:JSON.stringify,valid:v=>Array.isArray(v)&&v.length===missing.length&&(v[{at}]===null||Array.isArray(v[{at}][0]))}},value:missing,enabled:true,pending:false,failed:false,failure:null,active:null,gate:()=>{gate}}}))({sample},visibleRows({watch}))"));
     }
-    Ok(format!("(missing=>({{platform:{{read:()=>missing,key:()=>0,valid:v=>Array.isArray(v)&&v.length===missing.length&&missing.every((x,i)=>v[i]===x)}},value:missing,enabled:true,pending:false,failed:false,failure:null,active:null,gate:()=>true}}))({sample})"))
+    Ok(constant_platform(&sample, true, &gate(plan, row)?))
+}
+
+fn constant_platform(sample: &str, enabled: bool, gate: &str) -> String {
+    format!("(missing=>({{platform:{{read:()=>missing,key:()=>0,valid:v=>Array.isArray(v)&&v.length===missing.length&&missing.every((x,i)=>v[i]===x)}},value:missing,enabled:{enabled},pending:false,failed:false,failure:null,active:null,gate:()=>{gate}}}))({sample})")
 }
 
 pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String> {
+    if plan.str(row.source) == exact_plan::FRAMES {
+        let fields = vec![0; plan.type_(row.ty).fields.len as usize];
+        let baked = plan.facts.viewport_bake.get(&row.name.0);
+        let enabled = baked.is_none_or(|(_, enabled)| *enabled);
+        let gate = gate(plan, row)?;
+        return Ok(constant_platform(&format!("{fields:?}"), enabled, &gate));
+    }
     if let Some(route) = crate::routes::split::read_route(plan, row) {
         let name = super::quote(plan.str(plan.routes[route.0 as usize].name));
         let (baked, _) = plan
@@ -622,12 +638,18 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
                 )
             })
     });
-    let rows = (plan.resources.iter()).any(|r| exact_core_plan::visible_rows(plan, r).is_some());
+    let lists = plan.resources.iter();
+    let lists = lists.filter_map(|row| Some(exact_core_plan::visible_rows(plan, row)?.0));
+    let lists = Vec::from_iter(lists);
+    let rows = !lists.is_empty();
     if rows {
         let item = include_str!("list-window-item.js");
         let watch = include_str!("list-window-intersection.js").replace("/*item*/", item);
         let development = plan.facts.development;
-        runtime.push_str(&select_template(&watch, "development", development));
+        let watch = select_template(&watch, "development", development);
+        let mut ids = (0..plan.nodes.len()).filter_map(|site| idref::repeated_id(plan, site));
+        let repeated = ids.any(|id| lists.contains(&id.as_str()));
+        runtime.push_str(&select_template(&watch, "repeated", repeated));
     }
     if projected {
         runtime.push_str("let platformFacts;\n");

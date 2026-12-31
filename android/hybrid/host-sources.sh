@@ -13,9 +13,30 @@ for f in "$host_dir"/*.kt; do
         f="$host_dir/url/ShowFile.kt"
     fi
     case "$base" in
+        ReminderClicksStub.kt) [ "$has_reminder_clicks" = 0 ] || f="$host_dir/local/ReminderClicks.kt" ;;
+        AppCodeStub.kt)
+            if [ "$has_app_code" = 1 ]; then
+                set -- "$@" "$host_dir/appcode/AppCodeNative.kt"
+                if [ "$app_code_dev" = 1 ]; then
+                    set -- "$@" "$host_dir/appcode/AppCodeDev.kt"
+                    f="$host_dir/appcode/AppCodeKotlinStub.kt"
+                    [ "$app_code_kotlin" = 0 ] || f="$host_dir/appcode/AppCodeKotlinDev.kt"
+                else
+                    f="$host_dir/appcode/AppCode.kt"
+                fi
+            fi
+            ;;
+        LibraryHttpStub.kt)
+            if [ "$has_library_http" = 1 ]; then
+                set -- "$@" "$host_dir/appcode/LibraryHttpEngine.kt"
+                f="$host_dir/appcode/LibraryHttp.kt"
+            fi
+            ;;
         UniformStub.kt)
             [ "$has_uniform" != 1 ] || {
-                set -- "$@" "$host_dir/uniform/UniformScreen.kt"
+                set -- "$@" "$host_dir/uniform/UniformScreen.kt" "$host_dir/uniform/FieldPictures.kt" \
+                    "$host_dir/uniform/KnownPictures.kt"
+                [ "$has_images" = 0 ] || set -- "$@" "$host_dir/uniform/PictureDecoder.kt"
                 f="$host_dir/uniform/Uniform.kt"
             }
             ;;
@@ -30,6 +51,7 @@ for f in "$host_dir"/*.kt; do
         GestureController.kt) [ "$stub_gestures" = 0 ] || f="$host_dir/gestures/GestureControllerStub.kt" ;;
         TapPositionsStub.kt) [ "$tap_positions" = 0 ] || f="$host_dir/gestures/TapPositions.kt" ;;
         KeySurfaceStub.kt) [ "$has_key_routes" = 0 ] || f="$host_dir/keyboard/KeySurface.kt" ;;
+        FocusGroupsStub.kt) [ "$has_focus_groups" = 0 ] || f="$host_dir/keyboard/FocusGroups.kt" ;;
         FocusStopsStub.kt) [ "$has_focus_stops" = 0 ] || f="$host_dir/keyboard/FocusStops.kt" ;;
         ShortcutsStub.kt) [ "$has_key_shortcuts" = 0 ] || f="$host_dir/keyboard/Shortcuts.kt" ;;
         KeyboardDismissalStub.kt) [ "$has_keyboard_dismissal" = 0 ] || f="$host_dir/keyboard/KeyboardDismissal.kt" ;;
@@ -89,6 +111,7 @@ for f in "$host_dir"/*.kt; do
         LayerPlacesStub.kt) [ "$has_dialogs$has_point_reads" != 11 ] || f="$host_dir/dialogs/LayerPlaces.kt" ;;
         FullSizeSheetsStub.kt) [ "$has_full_size_sheets" = 0 ] || f="$host_dir/dialogs/FullSizeSheets.kt" ;;
         SheetStopsStub.kt) [ "$has_sheet_stops" = 0 ] || f="$host_dir/dialogs/SheetStops.kt" ;;
+        NativeSlotsStub.kt) [ "$has_native_slots" = 0 ] || f="$host_dir/slots/NativeSlots.kt" ;;
         RouteSheetsStub.kt) [ "$has_route_sheets" = 0 ] || f="$host_dir/dialogs/RouteSheets.kt" ;;
         SharedElementsStub.kt) [ "$has_shared_elements" = 0 ] || f="$host_dir/motion/SharedElements.kt" ;;
         ExitMotionStub.kt)
@@ -117,7 +140,15 @@ for f in "$host_dir"/*.kt; do
         BoundDashesStub.kt) [ "$bound_dashes" = 0 ] || f="$host_dir/vectors/BoundDashes.kt" ;;
         VectorLoopsStub.kt) [ "$vector_loops" = 0 ] || f="$host_dir/vectors/VectorLoops.kt" ;;
         ExactPickerHostStub.kt) [ "$has_date_picker" != 1 ] || f="$host_dir/pickers/ExactPickerHost.kt" ;;
-        FilePickerStub.kt) [ "$has_file_input" != 1 ] || f="$host_dir/pickers/FilePicker.kt" ;;
+        FileDropsStub.kt) [ "$has_file_drops" != 1 ] || f="$host_dir/pickers/FileDrops.kt" ;;
+        FilePickerStub.kt)
+            [ "$has_file_input$has_file_drops" = 00 ] || set -- "$@" "$host_dir/pickers/PickedFiles.kt"
+            if [ "$has_file_input" = 1 ]; then
+                folders=FileFoldersStub
+                [ "$has_file_folders" != 1 ] || folders=FileFolders
+                set -- "$@" "$host_dir/pickers/$folders.kt"
+                f="$host_dir/pickers/FilePicker.kt"
+            fi ;;
         ShowPickerStub.kt) [ "$has_show_picker" != 1 ] || f="$host_dir/pickers/ShowPicker.kt" ;;
         TimePickerStub.kt) [ "$has_time_picker" != 1 ] || f="$host_dir/pickers/TimePicker.kt" ;;
         SelectMenuStub.kt)
@@ -221,6 +252,8 @@ for f in "$host_dir"/*.kt; do
         "$has_clipboard:ExactClipboardWriterStub.kt" \
         "$has_hit_slop:geometry/HitSlop.kt" \
         "$has_keyframes:keyframes/Keyframes.kt" \
+        "$has_list_transitions:transforms/ListTransitions.kt" \
+        "$has_box_lists:transforms/BoxLists.kt" \
         "$has_transforms:transforms/ExactTransforms.kt" \
         "$has_gradients:gradients/ExactGradients.kt" \
         "$has_atoms:atoms/Atoms.kt" \
@@ -228,13 +261,14 @@ for f in "$host_dir"/*.kt; do
         "$field_scheme:fields/FieldScheme.kt" \
         "$field_length:fields/FieldLength.kt" \
         "$has_field_decorations:fields/FieldDecorations.kt" \
+        "$has_field_toolbar:fields/FieldToolbar.kt" \
         "$has_markdown_field:fields/MarkdownField.kt" \
         "$has_vertical_input:fields/VerticalInput.kt" \
         "$has_set_scheme:scheme/AppScheme.kt" \
         "$has_hrefs:ExactExternalLinkStub.kt" \
         "$rust_queries:sources/RustSources.kt" \
         "$has_ibc:ExactIbexBootStub.kt" \
-        "$has_app_http:ibex/AppHttp.kt" \
+        "$has_ibex_http:ibex/AppHttp.kt" \
         "$has_event_streams:streams/EventStreams.kt" \
         "$has_collection:collection/Collection.kt" \
         "$has_frames:ExactFrameHostStub.kt" \
@@ -249,6 +283,7 @@ for f in "$host_dir"/*.kt; do
         "$has_video_part:video/VideoPart.kt" \
         "$has_video_picture:video/VideoPicture.kt" \
         "$has_video_poster:video/VideoPoster.kt" \
+        "$has_video_start:video/VideoStart.kt" \
         "$has_dialogs:ExactDialogHostStub.kt" \
         "$has_routes:ExactPredictiveBackStub.kt" \
         "$has_local_calls:ExactLocalCallsStub.kt" \

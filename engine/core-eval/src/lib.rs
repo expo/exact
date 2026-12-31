@@ -155,8 +155,12 @@ impl Trap {
             Self::ValueTooLarge { .. } => ": past the 16,777,216 nodes or 64 MiB a value may hold",
             Self::ValueTooDeep { .. } => ": past 64 levels",
             Self::IterationLimit { .. } => ": past the 65,536 list steps one evaluation may take",
-            Self::CallLimit { .. } => ": past the 65,536 derive calls one evaluation may take",
-            Self::CallDepth { .. } => ": past 64 derive call levels",
+            Self::CallLimit { .. } => {
+                ": past the 65,536 calls of derives and functions one evaluation may take"
+            }
+            Self::CallDepth { .. } => {
+                ": past 64 levels of derive calls, or 97 levels of derive and function calls"
+            }
             _ => "",
         }
     }
@@ -384,6 +388,7 @@ scope_methods! {
     slot(&mut, id: exact_plan::SlotsId, pc: usize) -> Result<Value, Trap>;
     slot_changes(&) -> Option<exact_core_eval::SlotChanges<'_>>;
     derive(&mut, id: u32, pc: usize) -> Result<Value, Trap>;
+    projected_derive(&mut, id: u32, field: u16, pc: usize) -> Result<Value, Trap>;
     projected_resource(&mut, id: u32, field: u16, pc: usize) -> Result<Value, Trap>;
     resource(&mut, id: u32, part: exact_core_eval::ResourcePart, pc: usize) -> Result<Value, Trap>;
     mutation(&mut, id: usize, failed: bool, pc: usize) -> Result<Value, Trap>;
@@ -402,6 +407,18 @@ scope_methods! {
     store(&mut, slot: exact_plan::SlotsId, value: Value, pc: usize) -> Result<(), Trap>;
     demand(&mut, resource: usize, demand: exact_core_eval::Demand, pc: usize) -> Result<(), Trap>;
     send(&mut, index: usize, source: exact_plan::StrId, args: Vec<Value>, pc: usize) -> Result<(), Trap>;
+}
+
+/// Marks the row of a function in the id that [`Scope::executable`] takes.
+pub const FUNCTION: u32 = 1 << 31;
+
+/// The code that [`Scope::executable`] answers for `id`.
+pub fn executable_code(plan: &Plan, id: u32) -> Option<exact_plan::Code> {
+    #[cfg(exact_functions)]
+    if id & FUNCTION != 0 {
+        return Some(plan.functions.get((id ^ FUNCTION) as usize)?.body);
+    }
+    Some(plan.derives.get(id as usize)?.body)
 }
 
 /// Committed sources and their settled changes, borrowed without subscribing.
@@ -459,14 +476,19 @@ pub trait Scope {
     fn derive(&mut self, _index: u32, pc: usize) -> Result<Value, Trap> {
         Err(Trap::Malformed { pc })
     }
-    /// Read the record for an immediate field access. The field step still checks it.
+    /// Read a settled record for an immediate field access. The field step still checks it.
+    fn projected_derive(&mut self, id: u32, _field: u16, pc: usize) -> Result<Value, Trap> {
+        self.derive(id, pc)
+    }
+    /// Read a resource record for an immediate field access.
     fn projected_resource(&mut self, id: u32, _field: u16, pc: usize) -> Result<Value, Trap> {
         self.resource(id, ResourcePart::Value, pc)
     }
     fn resource(&mut self, _index: u32, _part: ResourcePart, pc: usize) -> Result<Value, Trap> {
         Err(Trap::Malformed { pc })
     }
-    /// A derive's lowered body, which the scope that owns the plan's derives holds.
+    /// The lowered body of a derive, or of a function when `id` has [`FUNCTION`] set. The
+    /// scope that owns the plan's derives holds both. [`executable_code`] finds the code.
     fn executable(&self, id: u32) -> Option<alloc::rc::Rc<[Step]>>;
     /// Which expressions this session can share.
     #[cfg(exact_shared_derives)]
@@ -524,7 +546,7 @@ pub trait Scope {
     fn command(&mut self, _name: StrId, _args: Vec<Value>, pc: usize) -> Result<(), Trap> {
         Err(Trap::Malformed { pc })
     }
-    /// Only an action scope can call a component binding (LLP 1243.002 D1).
+    /// Only an action scope can run another action in the same turn (LLP 1243.002).
     fn call_action_prop(
         &mut self,
         _prop: ActionsId,
@@ -560,6 +582,8 @@ pub enum Demand {
     Retry,
     MoreOrRetry,
     Refresh,
+    /// Forget the answers of a keyed resource and ask for every member again.
+    Restart,
     /// Close the resource and show its first value, whatever its gate says.
     Close,
 }
@@ -567,6 +591,7 @@ pub enum Demand {
 impl Demand {
     pub fn merge(self, other: Self) -> Self {
         match (self, other) {
+            (Self::Restart, _) | (_, Self::Restart) => Self::Restart,
             (Self::Refresh, _) | (_, Self::Refresh) => Self::Refresh,
             (Self::Observe, d) | (d, Self::Observe) => d,
             (a, b) if a == b => a,
@@ -708,12 +733,13 @@ impl<'a> Frame<'a> {
             |s| s.pc as u32,
         )
     }
+    // An eager Trap can run its recursive drop code on every successful operand read.
     /// A table operand of a plan that may not be the one the body came from.
     #[inline]
     fn index(&self, s: &Step, len: usize) -> Result<u32, Trap> {
         (s.operand < len as u64)
             .then_some(s.operand as u32)
-            .ok_or(Trap::Malformed { pc: s.pc })
+            .ok_or_else(|| Trap::Malformed { pc: s.pc })
     }
     #[inline]
     fn arguments(&self, count: usize) -> Option<usize> {
@@ -737,13 +763,13 @@ impl<'a> Frame<'a> {
         if self.stack.len() == self.stack_base {
             return Err(Trap::StackUnderflow { pc });
         }
-        self.stack.pop().ok_or(Trap::StackUnderflow { pc })
+        self.stack.pop().ok_or_else(|| Trap::StackUnderflow { pc })
     }
     #[inline]
     fn top_mut(&mut self, pc: usize) -> Result<&mut Value, Trap> {
         self.stack[self.stack_base..]
             .last_mut()
-            .ok_or(Trap::StackUnderflow { pc })
+            .ok_or_else(|| Trap::StackUnderflow { pc })
     }
     fn active_callback(&self) -> Option<&callback::Callback> {
         self.callbacks[self.callback_base..].last()
@@ -751,9 +777,11 @@ impl<'a> Frame<'a> {
 }
 
 /// Temporary storage for a group of independent bindings. Share only
-/// the space left after a successful return, never values or fuel.
+/// stack capacity and one immutable collection's size after a successful
+/// return. Each binding starts with fresh budgets and reads.
 #[derive(Default)]
 pub struct Scratch {
+    sizes: bounds::Sizes,
     stack: Vec<Value>,
     locals: Vec<Value>,
 }
@@ -766,10 +794,25 @@ impl Scratch {
         scope: &mut dyn Scope,
     ) -> Result<Value, Trap> {
         let mut eval = Evaluation::default();
+        eval.fuel.sizes = core::mem::take(&mut self.sizes);
         let result = execute(&mut Frame::new(steps, plan, scope, self, &mut eval));
         self.stack.clear();
         self.locals.clear();
+        if result.is_ok() {
+            self.sizes = eval.fuel.sizes;
+        }
         result
+    }
+
+    /// A computed region subject, normalized before retention (LLP 1190 C10).
+    pub fn run_retained(
+        &mut self,
+        steps: &[Step],
+        plan: &Plan,
+        scope: &mut dyn Scope,
+    ) -> Result<Value, Trap> {
+        let result = self.run(steps, plan, scope)?;
+        Ok(normalize(result, self.sizes.clean()))
     }
 }
 
@@ -779,7 +822,7 @@ pub fn run(steps: &[Step], plan: &Plan, scope: &mut dyn Scope) -> Result<Value, 
 
 /// Maximum number of nested derive and component argument evaluations.
 pub const MAX_CALL_DEPTH: usize = 64;
-/// List steps and derive calls one evaluation may take.
+/// List steps, and calls of derives and functions, one evaluation may take.
 const MAX_LISTS: usize = exact_plan::bytecode::MAX_LIST_STEPS as usize;
 const MAX_CALLS: usize = 65_536;
 
@@ -791,6 +834,7 @@ pub fn run_at_depth(
     depth: usize,
 ) -> Result<Value, Trap> {
     let mut scratch = Scratch {
+        sizes: bounds::Sizes::default(),
         stack: Vec::with_capacity(steps.len().min(16)),
         locals: Vec::new(),
     };
@@ -808,6 +852,7 @@ pub fn run_with_locals(
     locals: &[Value],
 ) -> Result<Value, Trap> {
     let mut scratch = Scratch {
+        sizes: bounds::Sizes::default(),
         stack: Vec::new(),
         locals: locals.to_vec(),
     };
@@ -852,7 +897,7 @@ struct Fuel {
     sizes: bounds::Sizes,
     lists: usize,
     calls: usize,
-    /// The deepest derive call since the innermost shared body began.
+    /// The deepest call since the innermost shared body began.
     #[cfg(exact_shared_derives)]
     deepest: usize,
     #[cfg(exact_shared_derives)]
@@ -906,8 +951,9 @@ pub mod op {
     }
     pub fn string(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         let text = f.plan.strings.get(s.operand as usize);
-        f.stack
-            .push(Value::str(text.ok_or(Trap::Malformed { pc: s.pc })?));
+        f.stack.push(Value::str(
+            text.ok_or_else(|| Trap::Malformed { pc: s.pc })?,
+        ));
         Ok(())
     }
     pub fn load_slot(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
@@ -933,8 +979,11 @@ pub mod op {
         load::<true>(f, s)
     }
     fn load<const SHARE: bool>(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
-        let derive = f.index(s, f.plan.derives.len())?;
-        let value = derive_value::<SHARE>(f, derive, s.pc)?;
+        let derive = s.operand as u32;
+        if derive as usize >= f.plan.derives.len() {
+            return Err(Trap::Malformed { pc: s.pc });
+        }
+        let value = derive_value::<SHARE>(f, derive, s.operand >> 32, s.pc)?;
         f.stack.push(value);
         Ok(())
     }
@@ -952,12 +1001,13 @@ pub mod op {
         }
         let mut frame = Frame::new(&[], plan, scope, &mut scratch, &mut eval);
         frame.depth = depth;
-        derive_value::<false>(&mut frame, id, 0)
+        derive_value::<false>(&mut frame, id, 0, 0)
     }
 
     fn derive_value<const SHARE: bool>(
         f: &mut Frame<'_>,
         derive: u32,
+        field: u64,
         pc: usize,
     ) -> Result<Value, Trap> {
         if let Some(row) = f.plan.unsettled_body(derive) {
@@ -974,18 +1024,31 @@ pub mod op {
                 .scope
                 .cut(region)
                 .filter(|cut| *cut >= f.cut)
-                .ok_or(Trap::BadScope { pc, depth: 0 })?;
+                .ok_or_else(|| Trap::BadScope { pc, depth: 0 })?;
             #[cfg(exact_shared_derives)]
             if SHARE {
                 return shared::read(f, derive, region, cut, |f| derive_body(f, derive, cut, pc));
             }
             derive_body(f, derive, cut, pc)
+        } else if field != 0 && f.next < f.callback_end {
+            f.scope.projected_derive(derive, (field - 1) as u16, pc)
         } else {
             f.scope.derive(derive, pc)
         }
     }
     fn derive_body(f: &mut Frame<'_>, derive: u32, cut: u16, pc: usize) -> Result<Value, Trap> {
-        if f.depth >= super::MAX_CALL_DEPTH {
+        let body = call_body(f, derive, super::MAX_CALL_DEPTH, pc)?;
+        let locals = f.locals.len();
+        enter(f, &body, locals, cut)
+    }
+    /// Count one call and find its body, for a caller above depth `deepest`.
+    fn call_body(
+        f: &mut Frame<'_>,
+        id: u32,
+        deepest: usize,
+        pc: usize,
+    ) -> Result<alloc::rc::Rc<[Step]>, Trap> {
+        if f.depth >= deepest {
             return Err(Trap::CallDepth { pc });
         }
         f.fuel.calls += 1;
@@ -996,17 +1059,25 @@ pub mod op {
         {
             f.fuel.deepest = f.fuel.deepest.max(f.depth + 1);
         }
-        let body = f.scope.executable(derive).ok_or(Trap::Malformed { pc })?;
-        // A derive starts above the caller's values and suspended callbacks.
+        f.scope.executable(id).ok_or(Trap::Malformed { pc })
+    }
+    /// Run a body one call deeper, with the caller's locals from `locals_base` on as its own.
+    fn enter(
+        f: &mut Frame<'_>,
+        steps: &[Step],
+        locals_base: usize,
+        cut: u16,
+    ) -> Result<Value, Trap> {
+        // A body starts above the caller's values and suspended callbacks.
         // Whoever began the evaluation clears the storage, after a trap too.
         let mut child = Frame {
             stack_base: f.stack.len(),
-            locals_base: f.locals.len(),
+            locals_base,
             callback_base: f.callbacks.len(),
             stack: f.stack,
             locals: f.locals,
             callbacks: f.callbacks,
-            steps: &body,
+            steps,
             plan: f.plan,
             scope: f.scope,
             fuel: f.fuel,
@@ -1047,7 +1118,8 @@ pub mod op {
         failed_mutation => mutation(true),
     }
 
-    /// Keep arguments below a private stack floor. Arithmetic uses the caller's
+    /// A general body runs on its own steps, with the arguments as its first locals. For an
+    /// arithmetic one, keep the arguments below a private stack floor. Arithmetic uses the caller's
     /// existing storage and handlers without entering a derive or a callback.
     #[cfg(exact_functions)]
     pub fn call_fn(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
@@ -1055,6 +1127,24 @@ pub mod op {
         let row = &f.plan.functions[id as usize];
         let malformed = || Trap::Malformed { pc: s.pc };
         let at = f.arguments(usize::from(row.arity)).ok_or_else(malformed)?;
+        if row.form() != exact_plan::FunctionForm::Arithmetic {
+            // A function reads no derive, so its calls stack on the deepest derive.
+            let deepest = super::MAX_CALL_DEPTH + exact_plan::MAX_FUNCTION_DEPTH;
+            let body = call_body(f, FUNCTION | id, deepest, s.pc)?;
+            let locals = f.locals.len();
+            f.locals.extend(f.stack.drain(at..));
+            let result = enter(f, &body, locals, f.cut)?;
+            // Admission took the kind from the row.
+            if !matches!(
+                (row.form(), &result),
+                (exact_plan::FunctionForm::Number, Value::Number(_))
+                    | (exact_plan::FunctionForm::Bool, Value::Bool(_))
+            ) {
+                return Err(s.mismatch(Opcode::CallFn));
+            }
+            f.stack.push(result);
+            return Ok(());
+        }
         if !f.stack[at..].iter().all(|v| matches!(v, Value::Number(_))) {
             return Err(s.mismatch(Opcode::CallFn));
         }
@@ -1158,7 +1248,7 @@ pub mod op {
     }
     pub fn call_action_prop(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
         let prop = ActionsId((s.operand >> 16) as u32);
-        if f.plan.component_action_prop(prop).is_none() {
+        if (prop.0 as usize) >= f.plan.actions.len() {
             return Err(Trap::Malformed { pc: s.pc });
         }
         let args = f.intent_args(s)?;
@@ -1305,7 +1395,7 @@ handlers! {
 /// (`NaN === NaN` is `false`, `-0.0 === 0.0` is `true`), structural lists/records/options,
 /// and exact UTF-16/UTF-8 strings. Returns `None` on mismatched value kinds.
 pub fn equal(a: &Value, b: &Value) -> Option<bool> {
-    expressions::compare(a, b, false)
+    expressions::compare::<false>(a, b)
 }
 
 /// Whether `a` and `b` are the same object: equal scalars (numbers by bits),
@@ -1327,7 +1417,16 @@ pub fn same(a: &Value, b: &Value) -> bool {
 
 /// Substitution preserves the sign of zero, including within records and lists.
 pub fn equivalent(a: &Value, b: &Value) -> bool {
-    expressions::compare(a, b, true) == Some(true)
+    expressions::compare::<true>(a, b) == Some(true)
+}
+
+fn any_number(value: &Value, test: impl Fn(f64) -> bool + Copy) -> bool {
+    match value {
+        Value::Number(n) => test(*n),
+        Value::List(items) | Value::Record(items) => items.iter().any(|v| any_number(v, test)),
+        Value::Option(Some(inner)) => any_number(inner, test),
+        _ => false,
+    }
 }
 
 /// A value as the core retains it: every NaN in it is the one NaN (LLP 1190 C10). A
@@ -1337,17 +1436,24 @@ pub fn equivalent(a: &Value, b: &Value) -> bool {
 /// allocation it was, so an item of a list is the kept item still when another item of
 /// the list holds a NaN.
 pub fn one_nan(value: Value) -> Value {
-    fn other(value: &Value) -> bool {
+    normalize(value, None)
+}
+
+fn normalize(value: Value, clean: Option<&exact_plan::Items>) -> Value {
+    fn other(value: &Value, clean: Option<&exact_plan::Items>) -> bool {
         match value {
             Value::Number(n) => n.is_nan() && n.to_bits() != ONE_NAN,
-            Value::List(items) | Value::Record(items) => items.iter().any(other),
-            Value::Option(Some(inner)) => other(inner),
+            Value::List(items) | Value::Record(items) => {
+                !clean.is_some_and(|known| exact_plan::Items::ptr_eq(known, items))
+                    && items.iter().any(|v| other(v, clean))
+            }
+            Value::Option(Some(inner)) => other(inner, clean),
             _ => false,
         }
     }
     /// `value`, which holds another NaN, with each made the one NaN.
     fn held(value: &Value) -> Value {
-        let beside = |item: &Value| match other(item) {
+        let beside = |item: &Value| match other(item, None) {
             true => held(item),
             false => item.clone(),
         };
@@ -1359,7 +1465,7 @@ pub fn one_nan(value: Value) -> Value {
             other => other.clone(),
         }
     }
-    if other(&value) {
+    if other(&value, clean) {
         held(&value)
     } else {
         value

@@ -6,6 +6,7 @@ class Uri private constructor(private val address: URI) {
     /** Decoded, as Android gives it. */
     val lastPathSegment: String? get() = address.rawPath.split('/').last().ifEmpty { null }
         ?.let { java.net.URLDecoder.decode(it, "UTF-8") }
+    val scheme get() = address.scheme
     val authority: String? get() = address.authority
     override fun toString() = address.toString()
 

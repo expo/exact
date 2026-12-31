@@ -1,6 +1,7 @@
 //! Root revalidation and delta emission (`flush_at`) for `CoreLayoutDriver` (split from `lib.rs`
 //! to stay under the 1,500-line source cap).
 use super::*;
+use alloc::borrow::Cow;
 
 /// UIKit draws the buttons. A test without a host has its rules.
 pub(super) const UIKIT: bool = cfg!(any(target_os = "ios", all(test, not(exact_host_appkit))));
@@ -138,7 +139,7 @@ impl CoreLayoutDriver {
                 continue;
             };
             #[cfg(exact_select_control)]
-            if button.kind == LayoutKind::Select {
+            if button.kind.is_select() {
                 self.refresh_select(id, key);
                 continue;
             }
@@ -166,7 +167,14 @@ impl CoreLayoutDriver {
             let mut titles = None;
             if self.looks_for_titles() {
                 let mut captions = button.captions.iter().flat_map(|c| c.iter());
-                titles = captions.find_map(|id| self.reservations.get(id).cloned());
+                titles = captions.find_map(|id| {
+                    let titles = self.reservations.get(id)?;
+                    let caption = self.nodes.find(&slot_key(*id))?;
+                    Some(match caption.cased(titles) {
+                        Cow::Borrowed(_) => titles.clone(),
+                        Cow::Owned(cased) => cased.into(),
+                    })
+                });
             }
             let effective_font =
                 caption_font.unwrap_or_else(|| font_size(LayoutKind::Button, style));
@@ -379,7 +387,7 @@ impl CoreLayoutDriver {
                     self.nodes.find_mut(&key).unwrap().first_baseline = first;
                 }
             }
-            let mut any_moved = false;
+            let mut any_moved = core::mem::take(&mut self.refixed);
             let removals = res.receipts.iter().flat_map(|(_, _, receipt)| &receipt.ops);
             let removals = removals.map(|op| match *op {
                 ReceiptOp::Remove { key } => Some(key),
@@ -512,6 +520,10 @@ impl CoreLayoutDriver {
                         if let Some(child) = self.scene_slot((*child, 0)) {
                             dirty_seen.push(&mut dirty_emit, child);
                         }
+                    }
+                    // A fixed box further inside takes back what a box around it has moved.
+                    for &slot in &self.abs_nodes {
+                        dirty_seen.push(&mut dirty_emit, slot);
                     }
                 }
                 let output = delta.to_delta(slot);

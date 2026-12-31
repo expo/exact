@@ -146,6 +146,16 @@ impl<'a> BundleInput<'a> {
         self.capabilities.push("exact:secrets");
         self
     }
+
+    pub fn with_direct_app(mut self) -> Self {
+        self.capabilities.push("exact:app");
+        self
+    }
+
+    pub fn with_tables(mut self) -> Self {
+        self.capabilities.push("exact:table");
+        self
+    }
 }
 
 /// The native bundler checks the same source limit before scanning dependencies.

@@ -140,7 +140,11 @@ fn each_plan_flag_has_one_searchable_name() {
 
 #[test]
 fn android_refuses_a_field_command_without_its_presenter() {
-    for command in ["blur()", r#"format("note", "bold")"#] {
+    for command in [
+        "blur()",
+        r#"format("note", "bold")"#,
+        r#"setRangeText("note", "…")"#,
+    ] {
         let source = format!(
             r#"component App:
   state note = ""
@@ -153,22 +157,28 @@ fn android_refuses_a_field_command_without_its_presenter() {
 "#
         );
         let plan = contract::compile(&source).unwrap();
-        let check = |fields| crate::check_android_commands(&plan, fields, false, false);
-        assert_eq!(check(true), Ok(()), "{command}");
-        let error = check(false).expect_err(command);
+        let check = |fields, replacements| {
+            crate::check_android_commands(&plan, fields, replacements, false, false)
+        };
+        assert_eq!(check(true, true), Ok(()), "{command}");
+        assert_eq!(
+            check(true, false).is_err(),
+            command.starts_with("setRangeText")
+        );
+        let error = check(false, false).expect_err(command);
         assert!(error.contains("exact_field_commands"), "{command}: {error}");
     }
 }
 
 #[test]
-fn android_draws_markdown_fields_without_pills() {
-    for (markup, field, refused) in [
-        ("", false, false),
-        (r#"markup="none""#, false, false),
-        (r#"markup="markdown""#, true, false),
-        (r#"markup=(styled ? "markdown" : "none")"#, true, false),
-        (r#"atoms="who" atomFaces=[]"#, false, false),
-        (r#"markup="markdown" atoms="who" atomFaces=[]"#, true, true),
+fn android_selects_markdown_independently_of_pills() {
+    for (markup, field) in [
+        ("", false),
+        (r#"markup="none""#, false),
+        (r#"markup="markdown""#, true),
+        (r#"markup=(styled ? "markdown" : "none")"#, true),
+        (r#"atoms="who" atomFaces=[]"#, false),
+        (r#"markup="markdown" atoms="who" atomFaces=[]"#, true),
     ] {
         let source = format!(
             r#"atom who link="who:"
@@ -184,12 +194,234 @@ component App:
         let plan = contract::compile(&source).unwrap();
         assert_eq!(crate::plan_uses_markdown_field(&plan), field, "{markup}");
         let gaps: Vec<_> = crate::android_presenter_refusals(&plan).collect();
-        assert_eq!(gaps.len(), usize::from(refused), "{markup}");
-        if let Some(gap) = gaps.first() {
-            assert_eq!(gap.key, "prop.markup");
-            assert_eq!(gap.sites.len(), 1);
-            assert!(gap.message.contains("textarea") && gap.repair.contains("Remove"));
-        }
-        assert_eq!(crate::emit_android(&plan).is_err(), refused, "{markup}");
+        assert!(gaps.is_empty(), "{markup}");
+        crate::emit_android(&plan).unwrap();
     }
+}
+
+#[test]
+fn android_visibility_selects_only_drawn_subtrees() {
+    let panel = |style, child| {
+        contract::compile(&format!("component Drawer:\n  state open = true\n  view:\n    column:\n      column {style}:\n        {child}\n")).unwrap()
+    };
+    let bound = r#"visibility=(open ? "visible" : "hidden")"#;
+    let passive =
+        contract::compile("component App:\n  view:\n    text \"Never\" visibility=\"hidden\"\n")
+            .unwrap();
+    let source = crate::emit_android(&passive).unwrap();
+    assert!(!source.contains("Some(exact_core_eval::run)"));
+    assert!(!source.contains("with_canvas_visibility"));
+    assert_eq!(super::answer(&passive, "--has-visibility"), Some(false));
+    let inherited = panel(
+        bound,
+        r#"text "Settings" visibility=(open ? some("hidden") : none)"#,
+    );
+    crate::emit_android(&inherited).unwrap();
+    for style in ["", bound] {
+        let plan = panel(style, r#"text "Settings""#);
+        let source = crate::emit_android(&plan).unwrap();
+        assert_eq!(source.contains("with_canvas_visibility"), style == bound);
+        assert_eq!(
+            super::answer(&plan, "--has-visibility"),
+            Some(style == bound)
+        );
+    }
+    for (child, repair) in [
+        (r#"text "Settings" visibility="visible""#, "unset"),
+        (r#"input aria-label="Name" value="Settings""#, "input"),
+    ] {
+        let plan = panel(bound, child);
+        let refusal = crate::android_presenter_refusals(&plan)
+            .find(|r| r.key == "host.android.visibility")
+            .unwrap();
+        assert!(refusal.repair.contains(repair), "{}", refusal.repair);
+    }
+}
+
+#[test]
+fn android_visibility_reports_every_independent_child_and_surface() {
+    let source = r#"component Drawer:
+  state open = true
+  view:
+    column visibility=(open ? "visible" : "hidden"):
+      text "A" visibility="visible"
+      text "B" visibility="visible"
+      canvas surface=world() width=40 height=40
+      progress value=1 id="options" popover="auto"
+      text:
+        text "Run" visibility="hidden"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let gaps: Vec<_> = crate::android_presenter_refusals(&plan)
+        .filter(|r| r.key == "host.android.visibility")
+        .map(|r| (r.repair, r.sites.len()))
+        .collect();
+    for (repair, count) in [
+        ("unset", 2),
+        ("canvas", 1),
+        ("popover", 1),
+        ("paragraph", 1),
+    ] {
+        assert!(
+            gaps.iter()
+                .any(|(text, sites)| text.contains(repair) && *sites == count),
+            "{gaps:?}"
+        );
+    }
+}
+
+#[test]
+fn android_visibility_allows_fields_when_the_parent_cannot_hide() {
+    for word in ["visible", "unset"] {
+        let plan = contract::compile(&format!(
+            r#"component Drawer:
+  view:
+    column visibility="{word}":
+      input aria-label="Name" value="Settings"
+"#
+        ))
+        .unwrap();
+        crate::emit_android(&plan).unwrap();
+    }
+}
+
+#[test]
+fn android_visibility_checks_the_values_written_to_state() {
+    let plan = contract::compile(
+        r#"component Drawer:
+  state word = "visible"
+  action hide:
+    word = "bogus"
+  view:
+    button "Hide" press=hide visibility=word
+"#,
+    )
+    .unwrap();
+    let refusal = crate::emit_android(&plan).unwrap_err();
+    assert!(
+        refusal.contains("visibility") && refusal.contains("hidden"),
+        "{refusal}"
+    );
+}
+
+#[test]
+fn only_a_transition_on_a_box_with_a_list_selects_the_android_player() {
+    for (node, selected) in [
+        (r#"box transition="transform 1s""#, false),
+        (
+            r#"column:
+      box transform="skewX(10deg)"
+      svg width=100 height=100 transform="skewX(10)" transition="transform 1s":
+        rect width=10 height=10"#,
+            false,
+        ),
+        (
+            r#"box transform="skewX(10deg)" transition="transform 1s" animation="none""#,
+            true,
+        ),
+        (
+            r#"svg width=100 height=100 transform="skewX(10)" transition="transform 1s, rotate 1s":
+      rect width=10 height=10"#,
+            false,
+        ),
+    ] {
+        let plan = contract::compile(&format!("component App:\n  view:\n    {node}\n")).unwrap();
+        assert_eq!(
+            super::answer(&plan, "--has-list-transitions"),
+            Some(selected),
+            "{node}"
+        );
+        assert!(
+            !crate::android_presenter_refusals(&plan)
+                .any(|gap| gap.key == "host.android.transition.transform"),
+            "{node}"
+        );
+    }
+}
+
+#[test]
+fn android_visibility_alert_dialog() {
+    let plan = contract::compile(
+        r#"component Drawer:
+  state open = true
+  view:
+    column visibility=(open ? "visible" : "hidden"):
+      view role="alertdialog" aria-label="Alert"
+"#,
+    )
+    .unwrap();
+    assert!(crate::emit_android(&plan).unwrap_err().contains("dialog"));
+}
+
+#[test]
+fn android_visibility_uses_the_last_matching_time() {
+    for (tail, immediate) in [
+        ("visibility 0s", true),
+        ("visibility 600ms, visibility 0s", true),
+        ("visibility 0s, visibility 600ms", false),
+        ("visibility 0s 600ms", false),
+        ("all 600ms", false),
+    ] {
+        let plan = contract::compile(&format!(r#"component Drawer:
+  state open = true
+  view:
+    column visibility=(open ? "visible" : "hidden") translate=(open ? "0 0" : "100px 0") transition="translate 600ms, {tail}"
+"#)).unwrap();
+        if immediate {
+            crate::emit_android(&plan).unwrap();
+        } else {
+            let refusal = crate::android_presenter_refusals(&plan)
+                .find(|r| r.key == "host.android.transition.visibility")
+                .unwrap();
+            assert!(
+                !refusal.repair.starts_with("Replace `all`"),
+                "{}",
+                refusal.repair
+            );
+            assert!(refusal.repair.contains("after"), "{}", refusal.repair);
+            if tail == "all 600ms" {
+                assert!(refusal.repair.contains("`all`"), "{}", refusal.repair);
+            }
+        }
+    }
+}
+
+#[test]
+fn android_immediate_visibility_does_not_extend_apple_transitions() {
+    use exact_core_plan::BindingKey;
+    for list in ["visibility 0s", "translate 600ms, visibility 0s"] {
+        let plan = contract::compile(&format!(
+            "component Drawer:\n  view:\n    column transition=\"{list}\"\n"
+        ))
+        .unwrap();
+        for result in [
+            crate::admit_ios(&plan, false).map(|_| ()),
+            crate::admit_appkit(&plan, false, true, true),
+        ] {
+            let error = result.unwrap_err();
+            assert!(error.contains("value.style.transition"), "{error}");
+        }
+        let binding = plan
+            .bindings
+            .iter()
+            .find(|b| b.is_style(exact_core_plan::vocab::StyleId::Transition))
+            .unwrap();
+        assert_eq!(
+            exact_core_plan::presentation::refused_transitions(&plan, &binding),
+            ["visibility"]
+        );
+    }
+}
+
+#[test]
+fn android_checks_the_easing_of_cancelled_visibility_before_playing_a_slide() {
+    let plan = contract::compile(
+        r#"component Drawer:
+  view:
+    column transition="translate 600ms, visibility 600ms steps(2), visibility 0s"
+"#,
+    )
+    .unwrap();
+    assert!(crate::android_presenter_refusals(&plan)
+        .any(|r| r.key == "host.android.transition.translate" && r.repair.contains("easing")));
 }

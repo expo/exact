@@ -11,6 +11,7 @@ pub(in super::super) fn field(
     control: Option<&str>,
     source: &TextNode,
     linked: Option<NativeTables>,
+    _plan: &Plan,
 ) -> Result<(), String> {
     use exact_scene::{field_capitalization, field_content, field_keyboard, field_returnkey};
     let raw_ty = control.unwrap_or("text").to_ascii_lowercase();
@@ -50,6 +51,16 @@ pub(in super::super) fn field(
         scroll_margin_bottom: margins[1],
         ..FieldHints::default()
     };
+    #[cfg(any(not(exact_core_product), exact_inline_cancel))]
+    if row.search != 0
+        && exact_core_plan::handles(
+            _plan,
+            &_plan.node(exact_plan::NodesId(site.declaration)),
+            EventKind::Cancel,
+        )
+    {
+        row.editor_events |= 256;
+    }
     if let Some(read) = linked.and_then(|rows| rows.field) {
         read(&source.properties, ty, &mut row)?;
     }
@@ -170,7 +181,7 @@ pub(in super::super) fn present<const SELECT: u32>(
         side(sides, exact_scene::TextSelection::new(node, selection));
     }
     // AppKit shares a gesture bridge for swipes and pans.
-    if (!cfg!(exact_host_appkit) || cfg!(exact_mac_swipes))
+    if (!cfg!(exact_host_appkit) || cfg!(any(exact_mac_swipes, exact_pinch)))
         && (SELECT & exact_core_plan::CARRIED != 0 || presentation.depth != 0)
     {
         record_gesture(sides, node, row, style, paint, presentation);
@@ -214,7 +225,7 @@ pub(in super::super) fn present<const SELECT: u32>(
         insert(sides, shadow, wire);
     }
     // An AppKit swipe moves the box from the place that its transform gives it.
-    if cfg!(exact_mac_swipes)
+    if cfg!(any(exact_mac_swipes, all(exact_host_appkit, exact_pinch)))
         || presentation.depth != 0
         || !sides.gestures.contains_key(&u64::from(node))
     {
@@ -238,6 +249,17 @@ pub(in super::super) fn present<const SELECT: u32>(
                     }
                 }
             }
+            #[cfg(exact_box_transforms)]
+            if <exact_scene::Transform as exact_scene::Side>::HAS_TEXT
+                && tr.transitions & exact_core_plan::presentation::LIST_TRANSITION != 0
+            {
+                let list = paint.and_then(|p| p.transform_list);
+                let functions = list.map_or("none", |list| list.text.as_ref());
+                insert(sides, tr, functions.to_owned());
+            } else {
+                side(sides, tr);
+            }
+            #[cfg(not(exact_box_transforms))]
             side(sides, tr);
         }
     } else {

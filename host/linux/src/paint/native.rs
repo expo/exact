@@ -151,11 +151,20 @@ pub trait Native {
     /// drawn so far.
     fn lift(&mut self, _frame: &mut Frame, _boxes: &[(u32, (f32, f32))]) {}
 
+    /// Whether the delegate shows a node otherwise under the pointer.
+    #[cfg(feature = "drawn-elsewhere")]
+    fn hovers(&self, _id: u32) -> bool {
+        false
+    }
+
     /// Whether a label that this painter still has to draw shows in a box of the frame.
     #[cfg(feature = "drawn-elsewhere")]
     fn waits(&self, _area: Rect) -> bool {
         false
     }
+
+    /// Filter the finished page before the dialog's tint. The radius is in layout pixels.
+    fn blur_backdrop(&mut self, _frame: &mut Frame, _radius: f32) {}
 
     /// The host lays the colour of a dialog's `::backdrop` over the page, so the frame has none.
     fn veils(&self) -> bool {
@@ -166,6 +175,16 @@ pub trait Native {
     fn blends(&self) -> bool {
         false
     }
+
+    /// Whether the delegate mounts a separated native sidebar in its own container.
+    #[cfg(feature = "custom-sidebar")]
+    fn separates_sidebar(&self) -> bool {
+        false
+    }
+
+    /// Enter or leave the separated native sidebar walk.
+    #[cfg(feature = "custom-sidebar")]
+    fn set_sidebar(&mut self, _active: bool) {}
 
     fn replay(&mut self, _frame: &mut Frame, _quads: &[Quad]) {}
 }
@@ -180,6 +199,8 @@ impl<F: FnMut(u32, Kind, Rect) -> bool> Native for F {
 pub(crate) struct Scoped<'a, F> {
     pub composes: bool,
     pub blends: &'a std::cell::Cell<bool>,
+    #[cfg(feature = "custom-sidebar")]
+    pub sidebar: &'a std::cell::Cell<bool>,
     pub delegate: F,
 }
 
@@ -199,5 +220,15 @@ impl<F: FnMut(u32, Kind, Rect, Palette) -> bool> Native for Scoped<'_, F> {
 
     fn blends(&self) -> bool {
         self.blends.get()
+    }
+
+    #[cfg(feature = "custom-sidebar")]
+    fn separates_sidebar(&self) -> bool {
+        true
+    }
+
+    #[cfg(feature = "custom-sidebar")]
+    fn set_sidebar(&mut self, active: bool) {
+        self.sidebar.set(active);
     }
 }

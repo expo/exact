@@ -232,6 +232,63 @@ impl WgpuDevice {
             })
             .await
             .map_err(|e| format!("device request refused; fix: lower requirements: {e}"))?;
+        Self::initialize(
+            instance,
+            adapter,
+            (raw, queue),
+            requested,
+            extended_storage,
+            _native_comparison,
+        )
+        .await
+    }
+
+    /// Run baseline frames on a desktop device the caller created. Supply the
+    /// instance and adapter that made it. The caller keeps a clone for composition
+    /// and presentation and delegates device loss and uncaptured errors to poll().
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    pub async fn from_device(
+        instance: wgpu::Instance,
+        adapter: wgpu::Adapter,
+        raw: wgpu::Device,
+        queue: wgpu::Queue,
+    ) -> Result<Self, String> {
+        if raw.adapter_info() != adapter.get_info() {
+            return Err(
+                "device and adapter differ; supply the adapter that made the device".into(),
+            );
+        }
+        if raw.queue() != queue {
+            return Err("supply the queue that came with the device".into());
+        }
+        Self::initialize(
+            instance,
+            adapter,
+            (raw, queue),
+            Capabilities::default(),
+            [false; 2],
+            false,
+        )
+        .await
+    }
+
+    /// Sample the last presented picture on the same queue before the next submission.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn presented_view(&self) -> Option<wgpu::TextureView> {
+        let (texture, desc) = self.resources.textures.get(&self.presented?.index)?;
+        desc.usage
+            .contains(TextureUsage::TEXTURE_BINDING)
+            .then(|| texture.create_view(&Default::default()))
+    }
+
+    async fn initialize(
+        instance: wgpu::Instance,
+        adapter: wgpu::Adapter,
+        (raw, queue): (wgpu::Device, wgpu::Queue),
+        requested: Capabilities,
+        extended_storage: [bool; 2],
+        _native_comparison: bool,
+    ) -> Result<Self, String> {
         let (raw_tx, rx) = mpsc::channel();
         let unread = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let tx = ReplySender {

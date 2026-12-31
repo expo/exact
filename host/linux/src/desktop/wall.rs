@@ -39,6 +39,22 @@ pub fn refresh_collection(
     Ok(())
 }
 
+/// Run the timers due by `now`, which read the corrected date.
+#[cfg(feature = "origin")]
+pub fn run_timers(
+    poll: Option<&mut WallPoll>,
+    now: f64,
+    engine: &mut exact_engine_origin::Collecting,
+) -> Result<(), String> {
+    if let Some(poll) = poll {
+        refresh_collection(poll, now, Some(engine))?;
+    }
+    if engine.timer_deadline().is_some_and(|(due, _)| due <= now) {
+        engine.clock_to(now);
+    }
+    Ok(())
+}
+
 #[cfg(feature = "wall-clock")]
 pub(crate) struct Clock {
     pub poll: WallPoll,

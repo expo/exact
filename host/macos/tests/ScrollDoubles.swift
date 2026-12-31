@@ -1,5 +1,8 @@
 import AppKit
 
+func sampleMacScrollTimeline(_: NSView?) {}
+func macTimelineCreditChange(_: NSView, _: NSEdgeInsets) -> (() -> Void)? { nil }
+let macosHasListStrip = true
 let macosHasSnap = true
 
 let macosHasVisualEffects = false

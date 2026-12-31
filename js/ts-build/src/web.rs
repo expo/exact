@@ -15,9 +15,19 @@ pub(super) fn check_snapshot(
     snapshot: &snapshot::Snapshot,
     roots: Option<&snapshot::PackageRoots>,
 ) -> Result<PathBuf, BuildError> {
+    check_snapshot_with_direct(tools, req, snapshot, roots, None)
+}
+
+pub(super) fn check_snapshot_with_direct(
+    tools: &Tools,
+    req: &BuildRequest<'_>,
+    snapshot: &snapshot::Snapshot,
+    roots: Option<&snapshot::PackageRoots>,
+    direct: Option<&crate::direct::DirectSurface>,
+) -> Result<PathBuf, BuildError> {
     let stage = snapshot.path().canonicalize()?;
     let source = fs::read_to_string(snapshot::input(&stage, req.entry_file)?)?;
-    fs::write(stage.join("app.contract.d.ts"), req.contract_dts)?;
+    crate::collected::write_contract_dts(&stage, req.contract_dts, direct)?;
     check::types(
         tools.checker(),
         &stage,
@@ -56,6 +66,7 @@ struct BundleKey {
     contract_reads: BTreeMap<String, String>,
     types: String,
     exports: Vec<String>,
+    temporary: bool,
     factory: Option<Factory>,
     rust: Option<(RustModule, Vec<String>)>,
 }
@@ -76,6 +87,8 @@ pub type RustBuild<'a> = &'a mut dyn FnMut(&[String]) -> Result<RustModule, Buil
 /// A page that must be able to start app.ts again gets a function in place of the module.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Factory {
+    /// One instance per page, with access to its temporary files.
+    Page,
     /// One instance per login.
     Login,
     /// The instance that `dataActor` keeps, and others. The page gives the first one the host of
@@ -178,6 +191,7 @@ pub fn bundle_app_sources(
     contract_dts: &str,
     expected_sources: &[String],
     handlers: &[&str],
+    temporary: bool,
     factory: Option<Factory>,
     rust: Option<RustBuild<'_>>,
     cache: Option<&mut AppBundleCache>,
@@ -200,6 +214,9 @@ pub fn bundle_app_sources(
         observe(&path);
     }
     let mut snapshot = staged?;
+    if snapshot.work.convex && factory != Some(Factory::Client) {
+        return Err(bundle_error(exact_js_admit::CONVEX_NEEDS_ACTOR));
+    }
     if snapshot.work.http {
         types.insert_str(0, "/// <reference path=\"./__exact_http.d.ts\" />\n");
         let http_dts = include_str!("web-http.d.ts");
@@ -250,6 +267,7 @@ pub fn bundle_app_sources(
             settings: settings.clone(),
             contract_reads: contract_reads.clone(),
             types: types.clone(),
+            temporary,
             exports: exports.iter().map(|name| name.to_string()).collect(),
             factory,
             rust: module.clone(),
@@ -279,6 +297,12 @@ pub fn bundle_app_sources(
         .collect::<Vec<_>>()
         .join(",");
     let mut entry = format!("export {{ {exports} }} from './app.ts';\n");
+    let http = snapshot.work.runtime_http || module.is_some();
+    let saved_pictures = temporary && (http || snapshot.work.storage);
+    if saved_pictures || snapshot.work.storage && handlers.contains(&"pickFiles") {
+        // The page can display a picked file or crop a saved picture.
+        entry.push_str("export { __exactStoredFile } from './__exact_storage.mjs';\n");
+    }
     if let Some((_, names)) = &module {
         entry.push_str("import { run } from './__exact_rust.mjs';\n");
         for (i, name) in names.iter().enumerate() {
@@ -290,7 +314,6 @@ pub fn bundle_app_sources(
     }
     fs::write(stage.join("__exact_entry.mjs"), entry)?;
     let mut bundler = Command::new(tools.bundler());
-    let http = snapshot.work.runtime_http || module.is_some();
     if snapshot.work.storage || http {
         if app_id.is_empty() {
             let feature = if snapshot.work.storage {
@@ -320,6 +343,7 @@ pub fn bundle_app_sources(
         }
         if http {
             let source = ends(include_str!("web-http.mjs"));
+            let source = select(&source, "/*temporary*/", temporary);
             let source = select(&source, "/*rust*/", module.is_some()).replace(
                 "__EXACT_UPLOAD_GRANTS__",
                 &upload_grants(&stage)?.to_string(),
@@ -342,7 +366,13 @@ pub fn bundle_app_sources(
         }
     }
     bundler.args(crate::define::setting_args(settings));
-    let mut files = emit(bundler, &stage, "__exact_entry.mjs", factory, false)?;
+    let mut files = emit(
+        bundler,
+        &stage,
+        "__exact_entry.mjs",
+        factory.or(temporary.then_some(Factory::Page)),
+        false,
+    )?;
     if let Some((module, _)) = module {
         files.insert("exact-rust.wasm".into(), module.wasm);
     }

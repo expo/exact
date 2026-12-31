@@ -19,7 +19,7 @@ struct MacPointerTarget {
 func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   exact_snapshot_row(snapshot.raw, SceneTable.pointertarget.rawValue, UInt64(id)) != nil
     || exact_snapshot_row(snapshot.raw, SceneTable.transform.rawValue, UInt64(id)) != nil
-    || macSwipes(snapshot, id)
+    || macSwipes(snapshot, id) || macPinches(snapshot, id)
 }
 
 @MainActor private let macPointerCursors: [String: NSCursor] = [
@@ -40,7 +40,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   let row: ExactScenePointerTarget? = snapshot.row(id, .pointertarget)
   box.pointerTarget = MacPointerTarget(
     down: row?.down ?? 0 != 0, motion: row?.motion ?? 0 != 0, up: (row?.up ?? 0) & 1 != 0,
-    wheel: row?.wheel ?? 0 != 0 || row?.history ?? 0 != 0,
+    wheel: macPinches(snapshot, id) || row?.wheel ?? 0 != 0 || row?.history ?? 0 != 0,
     cursor: row.flatMap { _ in macPointerCursors[snapshot.sideText(id, .pointertarget)] },
     touch: (transform?.touch_action ?? 0) | (macSwipes(snapshot, id) ? 32 : 0),
     double: (row?.up ?? 0) & 2 != 0)
@@ -58,6 +58,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
 }
 
 @MainActor /* $final */ class MacPointerInput {
+  let pinch = MacPinch()
   private let wheelInput = MacWheelInput()
 
   fileprivate class Listener {
@@ -230,7 +231,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
     _ host: SessionView, _ c: Listener, _ box: NSView, _ kind: SceneNativeEvent,
     _ event: NSEvent, _ movement: MacMovement
   ) {
-    let offset = box.convert(event.locationInWindow, from: nil)
+    guard let offset = listWindowPoint(box, event.locationInWindow) else { return }
     let point = host.pointerRoot.convert(event.locationInWindow, from: nil)
     let pressed = kind != .pointerup && kind != .pointercancel && event.type != .mouseMoved
     let pressure = pressed ? (event.pressure > 0 ? min(event.pressure, 1) : 0.5) : 0
@@ -304,7 +305,12 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       }
       frame?.isPaused = false
     } else if c == nil {
-      DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in self?.step() }
+      guard !pinch.timerPending else { return }
+      pinch.timerPending = true
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 60) { [weak self] in
+        self?.pinch.timerPending = false
+        self?.step()
+      }
     } else {
       DispatchQueue.main.async { [weak self] in self?.step() }
     }
@@ -318,6 +324,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       if c.owner?.pointerTarget.motion == true { post(host, c, .pointermove, c.last, movement) }
       if held === c { pan(host, c) }
     }
+    pinch.flush(self)
     if animate() {
       if frame == nil, let host = sessionView { schedule(host) }
     } else if held != nil {
@@ -376,6 +383,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   }
 
   func revalidate(_ host: SessionView) {
+    pinch.revalidate(self, host)
     guard let c = held ?? pending else { return }
     if let slider = c.slider {
       let (id, generation) = c.target
@@ -400,6 +408,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
 
   func cancel() {
     if held?.slider != nil, let host = sessionView { end(host) }
+    pinch.cancel(self)
     wheelInput.cancel()
     frame?.invalidate()
     frame = nil
@@ -410,7 +419,10 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   }
 
   @discardableResult func end(_ host: SessionView, release: NSEvent? = nil) -> Bool {
-    if release == nil { wheelInput.cancel() }
+    if release == nil {
+      pinch.cancel(self)
+      wheelInput.cancel()
+    }
     guard let c = held ?? pending, !c.ending else { return false }
     c.ending = true
     if let slider = c.slider {
@@ -466,6 +478,7 @@ func macHasPointerTarget(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
       return host.activePointerRoot(in: window)?.window
     }
     switch event.type {
+    case .magnify: return pinch.route(self, host, event, activeWindow())
     case .scrollWheel: return wheelInput.route(host, event, sender ?? host.window)
     case .keyDown, .flagsChanged: return key(event, activeWindow)
     case .leftMouseDown:

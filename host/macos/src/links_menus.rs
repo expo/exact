@@ -21,12 +21,66 @@ pub(crate) fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut St
         swift_sources!(swift; selected.archive_plan.images => [include_str!("../swift/StatusImages.swift")]
             else "@inline(__always) func macStatusImage(_ host: SessionView, _ snapshot: Snapshot, _ id: UInt32) -> NSImage? { nil }\n");
     }
+    swift_sources!(swift; selected.opens_page_menus() => [
+        include_str!("../swift/PageMenu.swift")
+    ] else r#"@inline(__always) func openPageMenuOnDown(_: SessionView, _: NSEvent) -> Bool { false }
+@inline(__always) func handlePageMenu(_: SessionView, _: Snapshot, _: UInt32, _: UInt32, _: UInt32) -> Bool { false }
+"#);
     let menus = selected.native_hints && selected.has_menu_host();
     swift_sources!(swift; selected.list_menus => [
         &format!("let macListSelectedMask: UInt32 = {}\n", exact_scene::state::SELECTED),
+        include_str!("../../../apple/list-selection/ListActionRows.swift"),
         include_str!("../swift/ListMenus.swift")
     ] else r#"@inline(__always) func takeMacListKeys(_: SessionView, _: Snapshot, _: ExactSceneNode, shortcut: Bool) -> Bool? { nil }
 "#);
+    swift_sources!(swift; selected.sidebar_list => [
+        include_str!("../../../apple/panes/SidebarSelection.swift"),
+        include_str!("../swift/SidebarList.swift")
+    ]
+        else r#"@inline(__always) func syncMacSidebarFocus(_: ExactWindow) {}
+struct MacSidebarLists {
+  @MainActor @inline(__always) func track(_ view: NSView, in page: NSView) -> NSLayoutConstraint {
+    view.bottomAnchor.constraint(equalTo: page.safeAreaLayoutGuide.topAnchor)
+  }
+  @inline(__always) func untrack() {}
+  @MainActor @inline(__always) func routeFrame(_: SessionView, _: ExactSceneEntry, _ view: NSView, in page: NSView) -> CGRect {
+    view.convert(view.bounds, to: page)
+  }
+  @inline(__always) func clear() {}
+  @inline(__always) func updateFocus() {}
+  @inline(__always) func holds(_: UInt32) -> Bool { false }
+  @inline(__always) func sync(_: SessionView, _: Snapshot, _: Revision, _: Set<UInt32>) {}
+}
+@inline(__always) func isMacSidebarBacking(_: NSView) -> Bool { false }
+"#);
+    // A list with `bind=` that is no sidebar.
+    swift_sources!(swift; selected.list_keys() && !selected.sidebar_list => [r#"@MainActor struct MacSidebarColumn {
+  var rows: [UInt32] { [] }
+  func typedText(_: NSEvent) -> String? { nil }
+  func move(_: SessionView, event: NSEvent, text: String?) -> NSView? { nil }
+}
+extension MacSidebarLists {
+  @inline(__always) func column(_: UInt32) -> MacSidebarColumn? { nil }
+}
+"#]);
+    if selected.list_keys() {
+        swift_sources!(swift; selected.list_paste => [
+            include_str!("../swift/ListPaste.swift")
+        ] else r#"extension FlippedDocumentView {
+  var hearsPaste: Bool { false }
+  var offersPaste: Bool { false }
+}
+"#);
+        swift_sources!(swift; selected.private_paste => [
+            include_str!("../../../apple/scene/PrivatePaste.swift")
+        ]);
+        swift_sources!(swift; selected.list_menus && selected.shortcuts => [
+            include_str!("../swift/ListClipboard.swift")
+        ] else r#"extension FlippedDocumentView {
+  @inline(__always) func offersListEdit(_: Selector) -> Bool? { nil }
+}
+"#);
+    }
     // `Menus.swift` is linked with each menu host.
     swift_sources!(swift; !selected.list_menus && selected.has_menu_host() => [r#"struct MacListMenus {
   @inline(__always) var onList: Bool {
@@ -42,26 +96,35 @@ pub(crate) fn emit_dialog_and_menu_links(selected: &SelectedPlan, swift: &mut St
 @inline(__always) func unwatchMacListMenu(_: MacMenuHost, _: NSMenu?) {}
 extension MacMenuHost { @inline(__always) func listMenuClosed(_: NSMenu) {} }
 "#]);
-    swift_sources!(swift; menus && selected.ordered_keys && selected.focus_events && selected.shortcuts => [r#"final class AppMenuBar: NSMenu {
+    let focus = menus && selected.ordered_keys && selected.focus_events && selected.shortcuts;
+    let find = menus && selected.archive_plan.editor_find && selected.field;
+    swift_sources!(swift; focus || find => [r#"final class AppMenuBar: NSMenu {
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     let delegate = NSApp.delegate as? ExactMacAppDelegate
     let controller = delegate?.mainMenuControllerStorage as? MacMainMenuController
-    if let host = MainActor.assumeIsolated({ controller?.activeHost?.host }),
+    let active = MainActor.assumeIsolated { controller?.activeHost?.host }
+"#,
+        optional(find, r#"    let editorOwnsKey = MainActor.assumeIsolated {
+      macFindAction(event, in: event.window ?? NSApp.keyWindow ?? active?.window) != nil
+    }
+    if editorOwnsKey { return false }
+"#),
+        optional(focus, r#"    if let host = active,
       host.isWindowKey, event.window == nil || event.window === host.window,
       holdFocusEquivalent(host, event)
     {
       return true
     }
-    return super.performKeyEquivalent(with: event)
+"#),
+        r#"    return super.performKeyEquivalent(with: event)
   }
 }
-
-func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
+"#] else "typealias AppMenuBar = NSMenu\n");
+    swift_sources!(swift; focus => [r#"func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool {
   host.flushPendingFocusOut()
   return MainActor.assumeIsolated { host.shortcutInput.holdEquivalent(event, host) }
 }
-"#] else r#"typealias AppMenuBar = NSMenu
-@inline(__always) func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool { false }
+"#] else r#"@inline(__always) func holdFocusEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool { false }
 "#);
     swift_sources!(swift; menus || selected.tab_sidebar || (selected.native_hints && selected.nav_chrome) => [r#"private struct LengthPrefixedParts {
   private var bytes: ArraySlice<UInt8>
@@ -114,7 +177,7 @@ private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
     at = UInt32(exactly: snapshot.parent(node))
   }
   defer { previous = group }
-  guard at != nil, let group, previous != group else { return nil }
+  guard at != nil, let group, previous != group, macSubmenu(snapshot, group) != group else { return nil }
   let title = snapshot.name(group)
   let item = existing ?? NSMenuItem.sectionHeader(title: title)
   if item.title != title { item.title = title }
@@ -173,14 +236,7 @@ private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
     let menu: ExactSceneMenuCommand? = snapshot.row(id, .menucommand)
     let shortcut: ExactSceneShortcut? = snapshot.row(id, .shortcut)
     guard menu != nil || shortcut != nil, let node = snapshot.node(id) else { return nil }
-    let enabled = (node.flags & SceneFlag.disabled) == 0 && "#,
-        match (selected.menu_shortcuts, selected.search_menu) {
-            (false, false) => "!snapshot.inert(id)",
-            (true, false) => "(!snapshot.inert(id) || macBarShortcut(snapshot, node))",
-            (false, true) => "(!snapshot.inert(id) || macHeaderSearchCommand(snapshot, node))",
-            (true, true) => "(!snapshot.inert(id) || macBarShortcut(snapshot, node) || macHeaderSearchCommand(snapshot, node))",
-        },
-        r#"
+    let enabled = (node.flags & SceneFlag.disabled) == 0 && menuHost.reachable(node, snapshot)
       && ((menu?.flags ?? 0) & 1) == 0 && host.hasCommandLayout(node, in: snapshot)
       && snapshotEffectRow(snapshot, id)?.interactive != 0
     let spec = menu.map { _ in decodeLenPrefixed3(snapshot.sideText(id, .menucommand)) }
@@ -241,8 +297,6 @@ private func decodeLenPrefixed3(_ raw: String) -> (String, String, String) {
         "appDialogRowsChanged(_ revision: Revision) -> Bool" => ["{ !revision.dialogs.isEmpty }"], "false";
         "retireAppPresentations(_ host: SessionView)" => "(host.dialogHostStorage as? MacDialogHost)?.retirePresentations()";
         "appRemovesDialog(_ row: ExactSceneRemoval) -> Bool" => ["{ row.table == SceneTable.dialog.rawValue }"], "false";
-        "frontAppDialog(_ host: SessionView) -> NSView?" =>
-            ["{ (host.dialogHostStorage as? MacDialogHost)?.frontSheet }"], "nil";
         "isExternallyHostedAppDialog(_ host: SessionView, _ dialogId: UInt32) -> Bool" =>
             "(host.dialogHostStorage as? MacDialogHost)?.isExternallyHostedDialog(dialogId) ?? false", "false";
         "macInputWindow(_ host: SessionView) -> NSWindow?" =>

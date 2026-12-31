@@ -619,6 +619,28 @@ traversal and the existing work of discovering inputs and looking up receipts.
 
 ## Hourly
 
+### Mac desktop checks
+
+With a user logged in at the console, `macos-window-checks` runs six
+AppKit tests serially, even when the screen is locked. The four document
+builds stay in `macos-host-appkit`. To repeat a test from the checkout
+root, use its full name. This example checks a hidden window in light
+appearance. The dialog must appear at the coordinates the control socket
+reports.
+
+```sh
+EXACT_MAIL_VISIBLE=0 EXACT_MAIL_OUT="$PWD/target/macos-mail" cargo test --locked -p exact-macos --test appkit_hardware control::a_picture_of_a_hidden_window_shows_its_open_dialog -- --ignored --exact --nocapture --test-threads=1
+```
+
+Unlock the screen for `macos-window-snapshot`. It captures an onscreen
+window and reads the uniform renderer's text through accessibility.
+
+Set `EXACT_UNATTENDED_MAC=1` only on a dedicated, unlocked Mac with
+permission to post keyboard events. The daily `cli-studio-native` check
+sends Escape to the Mac preview and verifies that the iOS sheet stays
+open. Without the opt-in or permission, the dispatcher reports a skip
+and the daily run is incomplete.
+
 ### Windows desktop checks
 
 On a dedicated Windows 11 desktop, start the Linux dispatcher from the
@@ -946,9 +968,16 @@ directory into place atomically. Readers supplied with `EXACT_HOURLY_PREBUILT`
 recompute that key before staging or linking. Missing or stale publications
 name the catalogue to rebuild.
 
-Each row has a private product staging directory and Swift module cache. A row
-that stages a product under a fixed shared path declares that exact directory as
-an exclusive resource. The recorded Apple writes check refuses overlapping
+Each row has a private product staging directory and Swift module cache.
+For an Apple app that compiles its own `core-links.rs`, describe the build in
+`builds` and add `build:apple-session` to `exclusive`. This lets Cargo write
+`rust-core` inside the row's product directory. Use `cache:apple-session`
+instead if the row also writes the shared session cache under `target/skelios`.
+For example, run the [paste check](tables/units/apple-tool-paste-ignored.toml)
+on macOS with `scripts/hourly --tier daily --only apple-tool-paste-ignored`.
+
+A row that stages a product under a fixed shared path declares that directory
+as an exclusive resource. The recorded Apple writes check refuses overlapping
 writers admitted by the scheduler. From the repository root on macOS, run
 `scripts/hourly refresh-apple-trace ROW...` with the affected unit ids.
 The hourly dispatcher runs those rows and their catalogue prerequisites

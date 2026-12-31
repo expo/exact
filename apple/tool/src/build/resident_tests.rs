@@ -60,7 +60,7 @@ fn resident_preflight_admits_canvas_with_explicit_no_material_and_refuses_active
             || Err("captured Canvas reached publication".into()),
             &snapshot.join("app.contract"),
             &dir,
-            false,
+            prebuilt::Mode::Session,
             |_| Ok(()),
             None,
         );
@@ -281,6 +281,91 @@ fn only_a_live_resident_with_a_grant_can_copy_text() {
     Resident::preflight("copy", app.path()).unwrap();
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn ios_preview_refuses_a_standalone_style_before_linking() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"org.example.heading","name":"Heading"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        r#"component App:
+  view:
+    text "Heading" text-wrap="balance"
+
+preview "Balanced":
+  App()
+"#,
+    )
+    .unwrap();
+    let preflight = |name| Resident::preflight_selection("heading", dir, name);
+    assert!(matches!(
+        preflight(None).unwrap().host,
+        InteractiveHost::Standalone(_)
+    ));
+    let error = preflight(Some("Balanced")).unwrap_err().to_string();
+    assert!(error.contains("balance"), "{error}");
+    let out = tempfile::tempdir().unwrap();
+    let error = Resident::launch_selection("heading", out.path(), dir, Some("Missing"))
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        error.contains("Missing") && error.contains("Balanced"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_preview_checks_secrets_only_when_it_calls_app_code() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"org.example.vault","name":"Vault"},
+            "background_tasks":[{"id":"sync","kind":"refresh","handler":"sync"}]}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        r#"component App:
+  resource kept = load() as shape string else empty()
+  view:
+    text kept
+
+preview "Static":
+  text "Sample"
+
+preview "Reads":
+  App()
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.ts"),
+        r#"import { read } from "exact:secrets";
+export const grants = "secret.keep totp.entries";
+export async function load(): Promise<string> { return "" }
+void read;
+"#,
+    )
+    .unwrap();
+    let (manifest, _, _) =
+        Resident::source_plan(dir, read_manifest(dir).unwrap(), Some("Static")).unwrap();
+    assert!(manifest.json.get("background_tasks").is_none());
+    let preflight = |name| Resident::preflight_selection("vault", dir, Some(name));
+    let error = preflight("Reads").unwrap_err().to_string();
+    assert!(error.contains("exact:secrets"), "{error}");
+    assert!(matches!(
+        preflight("Static").unwrap().host,
+        InteractiveHost::Resident
+    ));
+}
+
 /// The prebuilt hosts keep no secrets, with or without the app's Swift, so a checkout links the
 /// whole app.
 #[test]
@@ -351,11 +436,11 @@ fn a_resident_session_refuses_worlds_and_surfaces_by_name() {
         fs::write(dir.join("app.json"), json.to_string()).unwrap();
         let manifest = contract::Manifest::read(dir).unwrap();
 
-        let action = BuildAction::LinkOwn(core_product::Own::Core);
+        let mut action = BuildAction::LinkOwn(core_product::Own::Core);
         let recipe = prebuilt::Recipe::new(prebuilt::ResidentKind::Core);
         let admitted = admission::admit(
             &mut core_product::Selected::of(&action),
-            &action,
+            &mut action,
             admission::Request {
                 source: &dir.join("app.contract"),
                 app_dir: dir,
@@ -603,5 +688,74 @@ fn remote_notification_requires_a_standalone_app() {
     assert!(
         message.contains("remote-notification") && message.contains("standalone"),
         "{message}"
+    );
+}
+
+#[test]
+fn resident_writing_mode_uses_the_column_presenter() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.example.preview","name":"Preview"}}"#,
+    )
+    .unwrap();
+    let check = |style: &str| {
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+      text "「今日は、ABCを読む。」" lang="ja" height=130 writing-mode="vertical-rl" {style}
+      text "Font size"
+"#
+        );
+        fs::write(app.path().join("app.contract"), source).unwrap();
+        Resident::preflight("preview", app.path())
+    };
+    check("").unwrap();
+    check(r#"user-select="text""#).unwrap();
+    let error = check(r#"text-decoration="underline""#)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("text-decoration") && error.contains("Remove"),
+        "{error}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "stamps the Simulator preview host"]
+fn ios_preview_stamps_its_display_outside_the_plan() {
+    let app = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"org.example.rows","name":"Rows"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  view:
+    text "App"
+
+preview "Long title"(now=1799999999999, width=320, height=400, scheme="dark", text-scale=1.5, reduced-motion=true):
+  text "Sample"
+"#,
+    )
+    .unwrap();
+    let launch =
+        Resident::launch_selection("rows", out.path(), app.path(), Some("Long title")).unwrap();
+    assert_eq!(
+        fs::read_to_string(launch.bundle.join("preview.now")).unwrap(),
+        "1799999999999"
+    );
+    let display: serde_json::Value =
+        serde_json::from_slice(&fs::read(launch.bundle.join("preview.json")).unwrap()).unwrap();
+    assert_eq!(
+        display,
+        serde_json::json!({
+            "width": 320.0, "height": 400.0, "scheme": "dark", "text-scale": 1.5, "reduced-motion": true
+        })
     );
 }

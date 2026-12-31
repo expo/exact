@@ -1,7 +1,8 @@
 import AppKit
 import WebKit
 
-/// A document with scripts asks a server on this machine in each way of `roads`.
+/// A document with scripts shows both embedded pictures. Another asks a server on this machine in each
+/// way of `roads`.
 @main
 struct ReaderNetwork {
   @MainActor static func main() async {
@@ -19,16 +20,22 @@ struct ReaderNetwork {
     let closed = Server()
     let open = Server()
     var said: String?
-    reader.present(
-      session: 1, node: 1, generation: 1, document: .max,
-      source: "data:text/html;base64," + Data(document(closed.ports).utf8).base64EncodedString(),
-      width: 200, policy: { true }, resized: { _, _ in true },
-      receive: {
-        said = $0
-        return true
-      },
-      csp: CommandLine.arguments[1], rules: CommandLine.arguments[2])
-    guard await wait({ said != nil }) else { fatalError("the document did not run") }
+    func show(_ html: String) async {
+      said = nil
+      reader.present(
+        session: 1, node: 1, generation: 1, document: .max,
+        source: "data:text/html;base64," + Data(html.utf8).base64EncodedString(),
+        width: 200, policy: { true }, resized: { _, _ in true },
+        receive: {
+          said = $0
+          return true
+        },
+        csp: CommandLine.arguments[1], rules: CommandLine.arguments[2])
+      guard await wait({ said != nil }) else { fatalError("the document did not run") }
+    }
+    await show(pictures(closed.ports[7]))
+    guard said == "png 1,svg 7" else { fatalError(said!) }
+    await show(document(closed.ports))
     // A secure context has more interfaces, and some of them reach the network.
     guard said == "secure context: false" else { fatalError(said!) }
 

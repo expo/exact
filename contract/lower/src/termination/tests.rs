@@ -402,7 +402,7 @@ fn plan_tables_require_a_decision_for_new_input_surfaces() {
         ("slots", "name ty init owner late persist"),
         // Authored expressions and their uses.
         ("derives", "name ty body owner unsettled"),
-        ("functions", "arity body"),
+        ("functions", "form arity body"),
         ("args", "expr"),
         ("actions", "name params writes body"),
         ("writes", "slot"),
@@ -687,6 +687,20 @@ fn action_steps(source: &str) -> Vec<Bound> {
             sites.iter().find(site).unwrap().steps.clone()
         })
         .collect()
+}
+
+#[test]
+fn an_action_counts_the_steps_of_the_actions_it_calls() {
+    let steps = |padding: usize| {
+        let lets: String = (0..padding)
+            .map(|i| format!("    let n{i} = {i}\n"))
+            .collect();
+        action_steps(&format!(
+            "component App:\n  state count = 0\n  action add(xs: number[]):\n{lets}    count = count + xs.map(x => x * 2).length\n  action go:\n    add(range(100))\n  view:\n    button \"Go\" press=go\n"
+        ))
+        .pop()
+    };
+    assert_eq!(steps(16), steps(0));
 }
 
 #[test]

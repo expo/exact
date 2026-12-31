@@ -409,6 +409,47 @@ fn a_measured_card_leaves_no_rows_to_its_layout() {
     assert!(asked[2] < asked[1] / 2, "{asked:?}");
 }
 
+/// A grid that the general solver lays out. It measures the first card, whose first item is the
+/// text 3 and whose others hold a text each, and then lays it out as tall as the other card.
+#[cfg(debug_assertions)]
+fn card_in_a_taller_row(others: usize) -> Node {
+    let words = |n| text(style(Display::Block), n);
+    let mut last = style(Display::Block);
+    last.min_size[1] = LengthValue::Keyword(SizeKeyword::MinContent);
+    let mut cards = grid(Display::Grid, 2);
+    cards.grid.columns = vec![GridTrackSize::Length(px(150.)); 2];
+    let mut card = flex(FlexDirection::Column);
+    card.size[1] = LengthValue::Percent(1.);
+    let mut items = vec![words(1)];
+    items.resize(1 + others, block(vec![words(2)]));
+    block(vec![node(
+        cards,
+        vec![node(card, items), words(90), text(last, 1)],
+    )])
+}
+
+/// After an edit in one item, an edit in another stays in that one.
+#[cfg(debug_assertions)]
+#[test]
+fn an_edit_stays_in_an_item_of_a_card_that_was_measured_again() {
+    let edits = [Edit::Text(3, 30), Edit::Text(5, 1)];
+    assert_fresh(card_in_a_taller_row(1), &edits);
+    let asked = QUESTIONS.take();
+    assert!(asked[1] > 0 && asked[2] == 0, "{asked:?}");
+}
+
+/// No edit reads what the card asked of its other items before the next resize replaces it.
+#[cfg(debug_assertions)]
+#[test]
+fn a_card_measured_again_records_less_where_edits_and_resizes_take_turns() {
+    let width = |w| Edit::Style(0, sized(px(w), LengthValue::Auto));
+    let words = |n| Edit::Text(3, n);
+    let edits = [words(30), width(400.), words(4), width(410.), words(30)];
+    assert_fresh(card_in_a_taller_row(8), &edits);
+    let asked = QUESTIONS.take();
+    assert!(asked[5] + 8 <= asked[3], "{asked:?}");
+}
+
 /// A box of its card's full height is as tall as its text where the card is measured, and as the
 /// row where it is laid out. It holds what both asked, so the row follows the text.
 #[test]
@@ -440,4 +481,36 @@ fn texts_that_change_in_the_first_and_last_row_leave_the_other_rows_alone() {
         .map(|words| Edit::AtOnce(vec![Edit::Text(first, -words), Edit::Text(last, -words)]));
     let [work, _] = assert_fresh(block(vec![node(list, items)]), &edits);
     assert!(work[1..].iter().all(|&work| work <= 40), "{work:?}");
+}
+
+/// A card gets lower beside one that keeps the row as tall as it was. Since a turn was rolled back,
+/// the cache no longer has the layout of that one. The card is not placed again, so the boxes in it
+/// keep the records of the layout that is placed.
+#[test]
+fn a_card_beside_a_lower_one_keeps_its_records_after_a_rollback() {
+    let words = || text(style(Display::Block), 2);
+    let mut lines = flex(FlexDirection::Row);
+    lines.flex_wrap = FlexWrap::Wrap;
+    lines.min_size[1] = px(1.);
+    // 0 page > 1 grid > { 2 card > 3 text, 4 card > { 5 lines > { 6 > 7 text, 8 > 9 text }, 10 text },
+    // 11 card, 12 card }
+    let two = [7, 9].map(|_| node(column(), vec![words()]));
+    let cards = [
+        vec![words()],
+        vec![node(lines, two.into()), words()],
+        vec![],
+        vec![],
+    ];
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = vec![GridTrackSize::Length(px(77.)); 4];
+    let cards = cards.map(|inside| node(column(), inside));
+    let page = block(vec![node(grid, cards.into())]);
+    let edits = [
+        Edit::AtOnce(vec![Edit::Text(3, 1), Edit::Text(7, 1)]),
+        Edit::AtOnce(vec![Edit::Text(3, 2), Edit::Text(10, 1)]),
+        Edit::Undone(vec![Edit::Text(9, 5)]),
+        Edit::Text(3, 1),
+        Edit::Text(9, 1),
+    ];
+    assert_fresh(page, &edits);
 }

@@ -1,6 +1,8 @@
 import ExactTransport
 import UIKit
 
+private func finishPushTurn<T>(_: T) -> Bool { false }
+
 final class TransportOwner {
   let carrier = URLCarrier(queue: .main)
   var persistKept = false
@@ -13,7 +15,10 @@ final class TransportOwner {
   func install(_ host: SessionView, session: UnsafeMutableRawPointer, persistKept: Bool = false) {
     self.persistKept = persistKept
     linkSourcePictures(host, self)
-    carrier.attach(session: session, changed: { [weak host] in host?.take() })
+    carrier.attach(session: session) { [weak host] in
+      guard let host else { return }
+      if !finishPushTurn(host) { host.take() }
+    }
     carrier.pumped = { [weak host, weak self] in
       self?.flushKept(sessionId: host?.identity ?? 0)
     }
@@ -142,6 +147,11 @@ func installAppTransport(_ screen: ScreenController, _ view: SessionView) {
   let primarySingle =
     screen.isPrimaryScene && !screen.rootedLaunch && !CommandLine.arguments.contains("--two")
     && screen.sessions.count == 1
+  // A push may still be waiting for a reply when the scene connects.
+  if openedWithoutWindow(view), let current = view.transport {
+    current.persistKept = primarySingle
+    return
+  }
   view.installTransport(owner, persistKept: primarySingle)
   #if DEVELOPMENT
     observeLaunchTransport(owner)
@@ -151,6 +161,7 @@ func openAppSession(
   _ view: SessionView, _ session: UnsafeMutableRawPointer, _ location: String, launching: Bool
 ) -> Bool {
   if launching, let owner = view.transport, owner.persistKept,
+    !openedWithoutWindow(view),
     let kept = TransportOwner.readKeptData()
   {
     return owner.carrier.openKept(location: location, kept: kept)
@@ -160,6 +171,17 @@ func openAppSession(
     exact_session_open(session, $0.baseAddress, $0.count)
   }
 }
+@inline(__always) private func openedWithoutWindow<T>(_: T) -> Bool { false }
+
+func openWindowless(_ view: SessionView, _ raw: UnsafeMutableRawPointer) -> Bool {
+  guard let kept = TransportOwner.readKeptData() else {
+    return openAppSession(view, raw, "/", launching: false)
+  }
+  let owner = TransportOwner()
+  owner.carrier.attach(session: raw, changed: {})
+  return owner.carrier.openKept(location: "/", kept: kept)
+}
+
 func pumpAppTransport(_ view: SessionView) {
   #if DEVELOPMENT
     view.transport?.launch?.opened = sinceProcessStart()

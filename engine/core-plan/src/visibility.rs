@@ -5,12 +5,29 @@ use alloc::{vec, vec::Vec};
 use core::cell::LazyCell;
 use exact_plan::{BindingKind, BindingsRow, NodesId, NodesRow, Plan};
 
+/// The high bit distinguishes this style from a property with the same ordinal.
+pub const VISIBILITY_COLUMN: u16 = 0x8000 | VISIBILITY_ID;
+
 pub fn selected(used: &crate::Counts) -> bool {
     used.contains_key(VISIBILITY_KEY)
 }
 
 pub fn declaration(b: &BindingsRow) -> bool {
     b.kind == BindingKind::Style && b.id == VISIBILITY_ID
+}
+
+impl crate::Links {
+    /// Whether each node carries the `visibility` that it declares.
+    pub fn carries_visibility(&self) -> bool {
+        self.columns.is_some_and(crate::ColumnLink::visibility)
+    }
+}
+
+/// What a declared word sets. Any other word leaves the element that of the one around it.
+pub fn word(text: &str) -> Option<bool> {
+    let is = |word: &&str| text.trim().eq_ignore_ascii_case(word);
+    let hidden = ["hidden", "collapse"].iter().any(is);
+    (hidden || ["visible", "initial"].iter().any(is)).then_some(!hidden)
 }
 
 /// Whether any binding of the plan sets it.
@@ -27,6 +44,105 @@ pub fn at(p: &Plan, id: NodesId) -> bool {
             && node.parent.is_some_and(|parent| declared(&p.node(parent)))
 }
 
+/// Whether an element can show while one around it is hidden, because it is `visible` itself or its
+/// own transition keeps it, or can be outside the widget of the hidden one, because it is `fixed`.
+/// With `controls`, only a `visible` one counts, and only with something other than a plain box
+/// from it to the hidden element.
+#[cfg(not(any(exact_core_product, exact_core_no_std)))]
+fn nested(p: &Plan, controls: bool) -> Vec<NodesId> {
+    let steps = |v: exact_plan::Value, visible: bool| {
+        let list = crate::named_animations(p, v.as_str()?)?;
+        let mut values = (list.0.iter()).flat_map(|a| a.keyframes.0.iter().flat_map(|f| &f.values));
+        let named = exact_motion::Property::Visibility;
+        Some(values.any(|(property, value)| *property == named && (value.x > 0.) == visible))
+    };
+    let keyframes = |b: &BindingsRow, visible: bool| {
+        let other = |v| (steps(v, visible) != Some(true)).then_some(());
+        (b.is_style(StyleId::Animation) || b.is_style(StyleId::ExitAnimation))
+            && crate::binding_closed_values(p, b, other).is_none()
+    };
+    let can = |n: &NodesRow, visible: bool| {
+        node_bindings(p, n).any(|b| {
+            let other = |v: exact_plan::Value| {
+                (matches!(v, exact_plan::Value::Option(None)) || word(v.as_str()?) != Some(visible))
+                    .then_some(())
+            };
+            declaration(&b) && crate::binding_closed_values(p, &b, other).is_none()
+                || keyframes(&b, visible)
+        })
+    };
+    let lasts = |n: &NodesRow| {
+        let at_once = |v: exact_plan::Value| {
+            let text = crate::presentation::transition_text(&v)?;
+            let list = exact_motion::Transitions::parse(text).ok()?;
+            let own = list.matching(exact_motion::Property::Visibility);
+            (!own.is_some_and(|t| t.starts())).then_some(())
+        };
+        node_bindings(p, n).any(|b| {
+            b.is_style(StyleId::Transition)
+                && crate::binding_closed_values(p, &b, at_once).is_none()
+        })
+    };
+    let fixed = |n: &NodesRow| {
+        let other = |v: exact_plan::Value| (v.as_str() != Some("fixed")).then_some(());
+        node_bindings(p, n).any(|b| {
+            b.is_style(StyleId::PositionType)
+                && crate::binding_closed_values(p, &b, other).is_none()
+        })
+    };
+    let mut index = Default::default();
+    let mounts: crate::Mounts<'_> = crate::Mounts::new(p, &mut index);
+    let independent = |n: NodesRow| {
+        if !can(&n, true) && (controls || !lasts(&n) && !fixed(&n)) {
+            return false;
+        }
+        let hides = |id: &NodesId| can(&p.node(*id), false);
+        let around = mounts.ancestors(&n);
+        if !controls {
+            return around.iter().any(hides);
+        }
+        // The platform draws a surface around every popover but a menu, which is `auto`.
+        let plain = |n: &NodesRow| {
+            let hint = |b: BindingsRow| {
+                b.is_prop(PropId::Popover)
+                    && crate::literal_value(p, &b).is_none_or(|v| v.as_str() != Some("auto"))
+            };
+            n.node_type == NodeType::View as u8 && !node_bindings(p, n).any(hint)
+        };
+        // The list joins every use of a component, so ask what is around each control.
+        around.iter().any(|id| {
+            let control = p.node(*id);
+            let within = |id: &NodesId| around.contains(id) && hides(id);
+            !plain(&control) && (hides(id) || mounts.ancestors(&control).iter().any(within))
+        })
+    };
+    p.nodes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, n)| independent(n).then_some(NodesId(i as u32)))
+        .collect()
+}
+
+/// Elements that need a separate visibility decision from their ancestors.
+#[cfg(not(any(exact_core_product, exact_core_no_std)))]
+pub fn independent_children(p: &Plan) -> Vec<NodesId> {
+    nested(p, false)
+}
+
+/// Whether an element can need its own answer to whether it shows inside a hidden one.
+#[cfg(not(any(exact_core_product, exact_core_no_std)))]
+pub fn outlasts_hidden(p: &Plan) -> bool {
+    !independent_children(p).is_empty()
+}
+
+/// Whether an element that can be `visible` is in one that can be hidden, with something other
+/// than a plain box around it. A host can empty a box and keep what shows in it. A button, a
+/// scroller or a hint goes with all of its content.
+#[cfg(not(any(exact_core_product, exact_core_no_std)))]
+pub fn shows_inside_hidden_control(p: &Plan) -> bool {
+    !nested(p, true).is_empty()
+}
+
 /// This checks the declaration. Callers check for children and admission
 /// verifies that the label owns its frame at every mount.
 pub fn passive_hidden_text(p: &Plan, n: &NodesRow) -> bool {
@@ -34,6 +150,70 @@ pub fn passive_hidden_text(p: &Plan, n: &NodesRow) -> bool {
 }
 
 impl<'p, const SELECT: u32> crate::Mounts<'p, SELECT> {
+    /// A hidden box becomes an empty scene box. A platform surface that owns
+    /// content outside the box must stay mounted under its own presenter's rules.
+    pub fn apple_visibility(&self, uikit: bool) -> impl Fn(NodesId) -> bool + use<'_, 'p, SELECT> {
+        let p = self.plan;
+        let ancestors =
+            |node: &NodesRow| self.ancestors_until(node.parent, node.arm, None, |_, _, _| false);
+        let bar = |b: &BindingsRow| {
+            b.is_prop(PropId::ToolbarPlacement)
+                || b.is_prop(PropId::SemanticTag) && b.direct_text(p) == Some("header")
+        };
+        let outside = move |n: &NodesRow| {
+            !crate::sites::button(p, n)
+                && !matches!(
+                    NodeType::from_wire(n.node_type),
+                    Some(NodeType::View | NodeType::Text | NodeType::Pressable | NodeType::Image)
+                )
+                || node_bindings(p, n).any(|b| {
+                    b.is_prop(PropId::Popover)
+                        || b.is_prop(PropId::NavigationKey)
+                        || b.is_prop(PropId::NavigationScroll)
+                        || b.is_prop(PropId::MenuPlacement)
+                        || b.is_prop(PropId::SemanticTag) && b.direct_text(p) == Some("dialog")
+                })
+        };
+        #[derive(Clone, Default)]
+        struct Surface {
+            bar: bool,
+            contains_native: bool,
+        }
+        let surfaces = LazyCell::new(move || {
+            let mut sites = vec![Surface::default(); p.nodes.len()];
+            // AppKit only replaces sidebar tabs, already covered by toolbarPlacement.
+            if uikit && SELECT & crate::TABS != 0 {
+                crate::visit_native_tab_bars(
+                    p,
+                    true,
+                    |_| true,
+                    |id, _| sites[id.0 as usize].bar = true,
+                );
+            }
+            for (i, n) in p.nodes.iter().enumerate() {
+                sites[i].bar |= node_bindings(p, &n).any(|b| bar(&b));
+                if sites[i].bar || outside(&n) {
+                    sites[i].contains_native = true;
+                    for id in ancestors(&n) {
+                        sites[id.0 as usize].contains_native = true;
+                    }
+                }
+            }
+            sites
+        });
+        move |id| {
+            let node = p.node(id);
+            !surfaces[id.0 as usize].contains_native
+                && self.independent(&node)
+                && ancestors(&node).into_iter().all(|parent| {
+                    let n = p.node(parent);
+                    !surfaces[parent.0 as usize].bar
+                        && !crate::sites::button(p, &n)
+                        && n.node_type != NodeType::Pressable as u8
+                })
+        }
+    }
+
     /// A native caption or paragraph may draw its descendants as a single string.
     /// `leaf` answers whether an element holds nothing.
     pub fn hidden_content<'a>(

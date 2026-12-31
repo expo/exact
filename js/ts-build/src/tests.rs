@@ -338,6 +338,9 @@ fn admitted(source: &str, export: &str) -> BuiltBundle {
         fetch: None,
         secrets: None,
         sockets: None,
+        direct_app: false,
+        direct_table: false,
+        direct_trailer: Default::default(),
         bundle_mjs,
         manifest,
         manifest_json: "{}".into(),
@@ -1080,4 +1083,47 @@ fn stage_cache_respects_the_language_of_a_symlink() {
     let cold = snapshot::stage(app, "alias.js", None, None, None).unwrap_err();
     let warm = snapshot::stage_cached(app, "alias.js", None, None, Some(&mut cache)).unwrap_err();
     assert_eq!(warm.to_string(), cold.to_string());
+}
+
+#[test]
+fn the_convex_package_names_what_the_app_lacks() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let source = "import { convex } from '@exact/convex'\nexport const { connection } = convex('https://a.example.test')";
+    fs::write(app.join("app.ts"), source).unwrap();
+    let req = BuildRequest {
+        app_dir: app,
+        entry_file: "app.ts",
+        contract_dts: "",
+        expected_sources: &[],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Release,
+    };
+    let refusal = |actor| {
+        native_product(&req, &Default::default(), actor)
+            .unwrap_err()
+            .message
+    };
+    let missing = refusal(true);
+    assert!(missing.contains("Run `bun add convex`"), "{missing}");
+    let inputs = snapshot::watch_hoisted_inputs(app, "app.ts");
+    let watched = |path: &PathBuf| path.ends_with("node_modules/convex");
+    assert!(inputs.iter().any(watched), "{inputs:?}");
+
+    fs::create_dir_all(app.join("node_modules/convex")).unwrap();
+    let stateless = refusal(false);
+    assert!(stateless.contains("`dataActor`"), "{stateless}");
+
+    let package = r#"{"name":"convex","version":"1.0.0","exports":{"./browser":"./browser.js","./server":"./browser.js"}}"#;
+    let write = |name: &str, text: &str| {
+        fs::write(app.join("node_modules/convex").join(name), text).unwrap();
+    };
+    write("package.json", package);
+    write("browser.js", "export class ConvexClient {}");
+    write("browser.d.ts", "export class ConvexClient {}");
+    let misfit = refusal(true);
+    assert!(misfit.contains("Run `bun add convex`"), "{misfit}");
+    assert!(misfit.contains("\n@exact/convex("), "{misfit}");
+    assert!(!misfit.contains("node_modules/@exact"), "{misfit}");
 }

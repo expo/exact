@@ -1,5 +1,5 @@
 use super::Interner;
-use crate::{Available, ConstraintSpace, LayoutUnit};
+use crate::{Available, ConstraintSpace, LayoutUnit, SubtreeHints};
 
 #[test]
 fn space_interner_shrinks_after_post_burst_release() {
@@ -100,10 +100,17 @@ fn a_packed_space_is_the_normalized_one_and_unpacks_to_it() {
             ..Default::default()
         },
     ];
+    let at_most = |width| SubtreeHints {
+        node_flags: SubtreeHints::NODE_ONLY_WIDTH_READS_BASIS
+            | SubtreeHints::hold(LayoutUnit::from_raw(width)),
+        ..Default::default()
+    };
     let hints_list = [
         SubtreeHints::UNPROVEN,
+        at_most(64),
+        at_most(256),
         SubtreeHints {
-            node_flags: SubtreeHints::NODE_NO_OWN_INLINE_BASIS | SubtreeHints::NODE_FIXED_PX_INLINE,
+            node_flags: SubtreeHints::NODE_NO_OWN_INLINE_BASIS | SubtreeHints::NODE_PX_INLINE,
             ..Default::default()
         },
         SubtreeHints {
@@ -123,20 +130,26 @@ fn a_packed_space_is_the_normalized_one_and_unpacks_to_it() {
         WritingMode::SidewaysLr,
     ] {
         for direction in [Direction::Ltr, Direction::Rtl] {
-            let sp = ConstraintSpace {
-                available: [Available::Definite(u), Available::Definite(u)],
-                fixed: [Some((u, Definite(true))), None],
-                percent_basis: [Some(u), Some(u)],
-                writing: Writing { mode, direction },
-                env: EnvRevision(3),
-                ..Default::default()
-            };
-            for deps in &deps_list {
-                for &hints in &hints_list {
-                    let norm = sp.normalize_for(deps, hints);
-                    let packed = SpaceId::of_normal_form(&sp, deps, hints).unwrap();
-                    assert_eq!(Some(packed), SpaceId::of(&norm));
-                    assert_eq!(packed.unpack(), norm);
+            let fixed = Some((u, Definite(true)));
+            let narrow = LayoutUnit::from_raw(32);
+            for (offer, fixed) in [(u, None), (u, fixed), (narrow, None), (narrow, fixed)] {
+                let sp = ConstraintSpace {
+                    available: [offer, u].map(Available::Definite),
+                    fixed: [fixed, None],
+                    percent_basis: [Some(u), Some(u)],
+                    writing: Writing { mode, direction },
+                    env: EnvRevision(3),
+                    ..Default::default()
+                };
+                for deps in &deps_list {
+                    for &hints in &hints_list {
+                        let norm = sp.normalize_for(deps, hints);
+                        let packed = SpaceId::of_normal_form(&sp, deps, hints)
+                            .or_else(|| SpaceId::of_held(&sp, deps, hints))
+                            .unwrap();
+                        assert_eq!(Some(packed), SpaceId::of(&norm));
+                        assert_eq!(packed.unpack(), norm);
+                    }
                 }
             }
         }
@@ -241,5 +254,40 @@ fn a_flex_container_is_asked_once_for_every_height_offered() {
     ] {
         assert_eq!(same(flex, one, other), once, "{one:?} {other:?}");
         assert!(!same(SubtreeHints::default(), one, other));
+    }
+}
+
+#[test]
+fn a_node_holds_every_greatest_width_it_can() {
+    let px = |px: i32, parts: i32| LayoutUnit::from_raw(px * 64 + parts);
+    let held = |width| {
+        let mut hints = SubtreeHints {
+            node_flags: SubtreeHints::hold(width),
+            ..Default::default()
+        };
+        let held = hints.held_width();
+        assert_eq!(hints.node_px_inline(), held.is_some());
+        hints.let_go();
+        assert_eq!((hints.held_width(), hints.node_px_inline()), (None, false));
+        held
+    };
+    for width in [
+        px(0, 1),
+        px(1_200, 0),
+        px(32_767, 63),
+        px(32_768, 0),
+        px(100_000, 16),
+        px(524_287, 48),
+    ] {
+        assert_eq!(held(width), Some(width));
+    }
+    for width in [
+        px(-1, 0),
+        px(0, 0),
+        px(32_768, 1),
+        px(524_288, 0),
+        px(33_554_431, 0),
+    ] {
+        assert_eq!(held(width), None, "{width:?}");
     }
 }

@@ -8,6 +8,8 @@ import android.os.Build
 import android.text.Layout
 import android.text.Spannable
 import android.text.Spanned
+import android.text.SpannableString
+import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.style.LineHeightSpan
 import android.text.style.UpdateLayout
@@ -15,6 +17,7 @@ import android.widget.EditText
 import android.widget.TextView
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 internal const val FONT_LINES = true
@@ -176,16 +179,41 @@ internal fun syncFontLines(node: SceneNode, edit: TextView, density: Float, room
         edit.syncTallLines(null)
         return 0
     }
-    val paint = edit.paint
-    val natural = paint.fontMetricsInt
-    val box = if (line == 0f && paint.hasLineGap) paint.lineBox(density) else null
-    val pitch = if (box == null) 0 else ((box.above + box.below) * density).roundToInt()
-    val add = (pitch - (natural.descent - natural.ascent)).coerceAtLeast(0).toFloat()
-    if (edit.lineSpacingExtra != add + room) edit.setLineSpacing(add + room, 1f)
-    if (!grows && edit.isFallbackLineSpacing != (box == null)) edit.isFallbackLineSpacing = box == null
-    val above = if (box == null) 0 else ((box.above * density).roundToInt() + natural.ascent).coerceIn(0, add.toInt())
-    edit.syncTallLines(box?.let { TallLines(paint, it, density, above, add.toInt()) })
-    return above
+    val lines = if (line == 0f && edit.paint.hasLineGap) edit.paint.editorLines(density) else null
+    val fallbacks = lines == null && line == 0f
+    if (!grows && edit.isFallbackLineSpacing != fallbacks) edit.isFallbackLineSpacing = fallbacks
+    val add = (lines?.room ?: edit.paint.fixedLineSpacing(line, density)) + room
+    if (edit.lineSpacingExtra != add.toFloat()) edit.setLineSpacing(add.toFloat(), 1f)
+    edit.syncTallLines(lines)
+    return lines?.above ?: 0
+}
+
+private fun TextPaint.editorLines(density: Float): TallLines {
+    val natural = fontMetricsInt
+    val box = lineBox(density)
+    val pitch = ((box.above + box.below) * density).roundToInt()
+    val room = (pitch - (natural.descent - natural.ascent)).coerceAtLeast(0)
+    val above = ((box.above * density).roundToInt() + natural.ascent).coerceIn(0, room)
+    return TallLines(this, box, density, above, room)
+}
+
+/** DynamicLayout rounds the spacing after each line. Use its span and spacing for the frame too. */
+internal fun measureEditor(
+    text: CharSequence, paint: TextPaint, density: Float, width: Int, gap: Float, out: FloatArray,
+) {
+    val lines = paint.editorLines(density)
+    val content = SpannableString(text)
+    content.setSpan(lines, 0, text.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+    val layout = StaticLayout.Builder.obtain(content, 0, content.length, paint, width.coerceAtLeast(1))
+        .setIncludePad(false)
+        .setLineSpacing((lines.room + roomPx(gap, density)).toFloat(), 1f)
+        .build()
+    var widest = 0f
+    for (i in 0 until layout.lineCount) widest = maxOf(widest, layout.getLineWidth(i))
+    val normal = (lines.box.above + lines.box.below) * layout.lineCount + gap * (layout.lineCount - 1)
+    out[0] = ceil(widest / density)
+    out[1] = maxOf(normal, (layout.height + lines.above) / density)
+    out[2] = (layout.getLineBaseline(0) + lines.above) / density
 }
 
 /**

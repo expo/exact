@@ -6,12 +6,17 @@ final class LoadedImage {
   let decodedOnMain = Thread.isMainThread
   /// For an `app:/` picture whose file nothing wrote to during the read.
   var file: AppImageFile?
-  init(_ cg: CGImage, natural: CGSize, mode: UIImage.RenderingMode, scale: CGFloat? = nil) {
+  /// What it keeps in memory: its pixels, or the file of one that is not decoded.
+  let bytes: Int
+  init(
+    _ cg: CGImage, natural: CGSize, mode: UIImage.RenderingMode, scale: CGFloat? = nil,
+    bytes: Int? = nil
+  ) {
     let scale = scale ?? CGFloat(cg.width) / natural.width
     image = UIImage(cgImage: cg, scale: scale, orientation: .up).withRenderingMode(mode)
     self.natural = natural
+    self.bytes = bytes ?? cg.bytesPerRow * cg.height
   }
-  var bytes: Int { image.cgImage.map { $0.bytesPerRow * $0.height } ?? 0 }
 }
 
 // URLSession + ImageDiskCache own encoded bytes; bounded concurrent priority scheduler owns decodes.
@@ -279,12 +284,18 @@ final class ImageLoader {
     let store = !flight.fromDisk && !flight.noStore && statusError == nil
     let response = flight.response
     let work = {
+      // The uniform renderer's picture keeps its encoded bytes, so it is made of the stored ones.
+      let keeps = store && first.pixels == ImagePixels.whole
+      let bytes = keeps ? self.diskCache.keep(url, response: response, data: data) : data
       let result = Result {
         try ImageDiskCache.decodeRemote(
-          data, pixels: first.pixels, fit: first.fit, scale: first.scale)
+          bytes, pixels: first.pixels, fit: first.fit, scale: first.scale)
       }.mapError { statusError ?? $0 }
-      if store, case .success = result {
+      switch result {
+      case .success where store && !keeps:
         self.diskCache.store(url, response: response, data: data)
+      case .failure where keeps: self.diskCache.remove(url)
+      default: break
       }
       DispatchQueue.main.async {
         flight.decoding = false

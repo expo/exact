@@ -1,15 +1,7 @@
-//! Calls to a native module's sources and sends (LLP 1133.002 D13). A call
-//! takes keyword arguments only, the interface's options and each
-//! platform's words, `apple.desiredAccuracy="threeKilometers"`. After
-//! scoping, each call is rewritten into an ordinary data-source call of one
-//! record, so the checker, lowering and the seam need nothing new: an option
-//! the call writes is `some(value)`, one it omits is `none`, and a platform's
-//! words are a record of their own, `none` when the call writes none of them.
-//! An omitted word so stays distinct from a written one (D2).
-//!
-//! A send that answers nothing is called as a statement, as a host command
-//! is (LLP 1133.004 D5), its arguments rewritten the same way; an event is
-//! bound by `name=action` on the root (`module_events.rs`).
+//! Module calls take named options and platform words (LLP 1133.002 D13).
+//! Lower each call to one record. An omitted option or platform becomes
+//! `none`, distinct from an explicit value. Bind events on the root
+//! (module_events.rs) and send effects as statements (LLP 1133.004 D5).
 
 mod illustrations;
 
@@ -28,6 +20,7 @@ struct Known<'a> {
     field_defaults: contract_syntax::FieldDefaults,
     /// Calls that type-check all options but send only text to the host.
     text_only: HashSet<String>,
+    plain_reminders: HashSet<String>,
 }
 
 impl Known<'_> {
@@ -64,6 +57,7 @@ pub(crate) fn desugar(
     let mut errors = Vec::new();
     crate::shader::name_surfaces(file, &mut errors);
     declare(file, &modules, &mut errors);
+    let plain_reminders = crate::reminders::plain_providers(file);
     let mut text_only = HashSet::new();
     for m in &mut file.modules {
         let writes = (m.package.as_str(), m.declared.as_str())
@@ -90,7 +84,7 @@ pub(crate) fn desugar(
                 }
                 m.options
                     .retain(|f| !local::CLIPBOARD_OPTIONS.contains(&f.name.as_str()));
-                m.substitute = local::without_clipboard_options(&m.substitute);
+                m.substitute = local::without_options(&m.substitute, &local::CLIPBOARD_OPTIONS);
                 if !passed {
                     modules.insert(m.name.clone(), m.clone());
                 }
@@ -112,6 +106,7 @@ pub(crate) fn desugar(
             .map(|vn| vn.field_defaults.clone())
             .unwrap_or_default(),
         text_only,
+        plain_reminders,
     };
     crate::shape_schema::tool_inputs(file, &surfaces.shapes, &surfaces.field_defaults);
     illustrations::bind(file, &modules, &surfaces, &mut errors);
@@ -227,14 +222,14 @@ fn stmts(
                     ));
                     continue;
                 }
-                // Recording starts need a press. A unit mutation lets the action
-                // observe a permission refusal without moving the call to TypeScript.
                 let recording = m.package == local::media::PACKAGE_ID
                     && matches!(
                         m.declared.as_str(),
                         local::media::START | local::media::START_VIDEO
                     );
-                if m.kind == ModuleKind::Send && m.answers.is_none() && !recording {
+                let image = m.package == local::clipboard::PACKAGE_ID
+                    && m.declared == local::clipboard::WRITE_IMAGE;
+                if m.kind == ModuleKind::Send && m.answers.is_none() && !recording && !image {
                     errors.push(error(
                         "contract-module-answers",
                         format!(
@@ -510,48 +505,31 @@ fn call(
     if takes_nothing(m) {
         return Ok(Vec::new());
     }
-    let take = |given: &mut Vec<(String, Expr)>, f: &Field, wrap: bool| -> Expr {
-        match given.iter().position(|(n, _)| *n == f.name) {
-            Some(i) => {
-                let value = given.remove(i).1;
-                // A written `none` leaves the option out.
-                if wrap && !matches!(value, Expr::None(_)) {
-                    let at = value.span();
-                    Expr::Some(Box::new(value), at)
-                } else {
-                    value
-                }
-            }
-            None => Expr::None(span),
+    let take = |given: &mut Vec<(String, Expr)>, f: &Field, optional: bool| {
+        let mut value = given
+            .iter()
+            .position(|(n, _)| *n == f.name)
+            .map(|i| given.remove(i).1)
+            .unwrap_or(Expr::None(span));
+        if optional && !matches!(value, Expr::None(_)) {
+            let at = value.span();
+            value = Expr::Call(contract_types::BUILTIN_SOME.into(), vec![value], at);
         }
+        Expr::NamedArg(f.name.clone(), Box::new(value), span)
     };
     let mut fields: Vec<Expr> = m
         .options
         .iter()
-        .map(|f| {
-            let optional = matches!(f.ty, TypeExpr::Option(..));
-            Expr::NamedArg(
-                f.name.clone(),
-                Box::new(take(&mut options, f, optional)),
-                span,
-            )
-        })
+        .filter(|f| f.name != local::REMINDER_ACTIONS || !known.plain_reminders.contains(&m.name))
+        .map(|f| take(&mut options, f, matches!(f.ty, TypeExpr::Option(..))))
         .collect();
     for w in &m.words {
-        let given = words.iter_mut().find(|(p, _)| *p == w.platform);
-        let value = match given {
-            None => Expr::None(span),
-            Some((_, given)) => {
-                let record = w
-                    .words
-                    .iter()
-                    .map(|f| Expr::NamedArg(f.name.clone(), Box::new(take(given, f, true)), span))
-                    .collect();
-                Expr::Some(
-                    Box::new(Expr::Call(words_record(m, &w.platform), record, span)),
-                    span,
-                )
-            }
+        let value = if let Some((_, given)) = words.iter_mut().find(|(p, _)| *p == w.platform) {
+            let fields = w.words.iter().map(|f| take(given, f, true)).collect();
+            let record = Expr::Call(words_record(m, &w.platform), fields, span);
+            Expr::Some(Box::new(record), span)
+        } else {
+            Expr::None(span)
         };
         fields.push(Expr::NamedArg(w.platform.clone(), Box::new(value), span));
     }
@@ -793,38 +771,64 @@ pub(crate) fn service_types(
     }
 }
 
+pub(crate) struct HostOption {
+    pub package: &'static str,
+    pub operation: &'static str,
+    pub field: &'static str,
+    pub refusal: fn(&str, bool) -> Option<String>,
+}
+
+pub(crate) const HOST_OPTIONS: &[HostOption] = &[
+    HostOption {
+        package: local::passkeys::PACKAGE_ID,
+        operation: local::passkeys::SIGNAL,
+        field: "displayName",
+        refusal: local::passkeys::name_refusal,
+    },
+    HostOption {
+        package: "local/speech-synthesis",
+        operation: "speak",
+        field: "audioSession",
+        refusal: |host, present| {
+            (present && host != "ios").then(|| {
+                format!(
+                    "On `{host}`, `speak` uses the default audio session. Omit `audioSession` in Contract or TypeScript."
+                )
+            })
+        },
+    },
+];
+
 /// Check each surviving call before lowering fills absent options with `none`.
-pub(crate) fn passkey_names(file: &File, host: &str) -> Result<(), Vec<CompileError>> {
-    use local::passkeys::{PACKAGE_ID, SIGNAL};
-    let updates = |m: &&ModuleDecl| m.package == PACKAGE_ID && m.declared == SIGNAL;
-    let names: Vec<_> = file
+pub(crate) fn host_options(file: &File, host: &str) -> Result<(), Vec<CompileError>> {
+    let options: Vec<_> = file
         .modules
         .iter()
-        .filter(updates)
-        .map(|m| &m.name)
+        .filter_map(|m| {
+            let rule = HOST_OPTIONS
+                .iter()
+                .find(|r| r.package == m.package && r.operation == m.declared)?;
+            Some((m.name.as_str(), rule))
+        })
         .collect();
-    if names.is_empty() {
+    if options.is_empty() {
         return Ok(());
     }
     let mut errors = Vec::new();
     calls(file, &mut |name, args, span| {
-        if !names.iter().any(|n| n.as_str() == name) {
+        let Some((_, rule)) = options.iter().find(|(n, _)| *n == name) else {
             return;
-        }
-        let display = args.iter().find_map(|arg| match arg {
-            Expr::NamedArg(key, value, at) if key == "displayName" => Some((&**value, *at)),
+        };
+        let option = args.iter().find_map(|arg| match arg {
+            Expr::NamedArg(key, value, at) if key == rule.field => Some((&**value, *at)),
             _ => None,
         });
-        let present = match display {
-            None | Some((Expr::None(_), _)) => false,
-            // The types refuse an option here, so any other value is text.
-            Some(_) => true,
-        };
-        if let Some(message) = local::passkeys::name_refusal(host, present) {
+        let present = !matches!(option, None | Some((Expr::None(_), _)));
+        if let Some(message) = (rule.refusal)(host, present) {
             errors.push(error(
                 "contract-module-target-unsupported",
                 message,
-                display.map_or(span, |(_, at)| at),
+                option.map_or(span, |(_, at)| at),
             ));
         }
     });
@@ -938,10 +942,10 @@ pub(crate) fn background_tasks(
 /// A value written out as JSON: a literal, `some` of one or `none`, a
 /// record of them (`Shape(field=…)`), or a list of these; `None` for one
 /// that computes anything.
-fn written_out(value: &Expr) -> Option<serde_json::Value> {
+pub(super) fn written_out(value: &Expr) -> Option<serde_json::Value> {
     use serde_json::Value as J;
     Some(match value {
-        Expr::Str(s, _) => J::String(s.clone()),
+        Expr::Str(..) | Expr::Template(..) => J::String(crate::reminders::literal(value)?.0.into()),
         Expr::Number(n, _) => serde_json::json!(n),
         Expr::Bool(b, _) => J::Bool(*b),
         Expr::None(_) => J::Null,
@@ -999,12 +1003,9 @@ pub(crate) fn calls(file: &File, visit: &mut dyn FnMut(&str, &[Expr], Span)) {
     }
 }
 
-/// The app's declarations (LLP 1133.004 stage 2): every value written for
-/// an option that `declares`, kept on the name's row as `"declared":
-/// {option: [value, …]}`, each value once, in the order first written. A
-/// record is named by its `declares` field, and one name means one record
-/// across the app: two records of one name that differ are refused, since
-/// the platform keeps one definition of each.
+/// Keep each declared value once, in source order (LLP 1133.004 stage 2).
+/// A platform keeps one definition per name, so refuse records that disagree
+/// on the definition for the same `declares` key.
 fn declare(file: &mut File, modules: &HashMap<String, ModuleDecl>, errors: &mut Vec<CompileError>) {
     let mut found: BTreeMap<String, Vec<(String, serde_json::Value, Span)>> = BTreeMap::new();
     calls(file, &mut |name, args, _| {
@@ -1018,6 +1019,9 @@ fn declare(file: &mut File, modules: &HashMap<String, ModuleDecl>, errors: &mut 
                 continue;
             };
             if local::records_presence(&m.package, option) {
+                if option == local::REMINDER_ACTIONS && crate::reminders::no_buttons(value) {
+                    continue;
+                }
                 if m.package == local::passkeys::PACKAGE_ID
                     && option == local::passkeys::IMMEDIATE
                     && matches!(value.as_ref(), Expr::Bool(false, _) | Expr::None(_))
@@ -1178,8 +1182,8 @@ fn member(name: &str, ty: &TypeExpr, value: &Expr) -> Option<CompileError> {
     })
 }
 
-/// A resource's or a mutation's `as shape` against what the module answers. Only a recording
-/// start gets here without an answer, and it reads as `unit`.
+/// A resource's or a mutation's `as shape` against what the module answers. A call with
+/// no payload reports completion as `unit`.
 fn check_answers(
     m: &ModuleDecl,
     args: &[Expr],
@@ -1191,7 +1195,7 @@ fn check_answers(
     let answers = typed_answer(m, args)
         .or_else(|| m.answers.clone())
         .unwrap_or_else(|| TypeExpr::Named("unit".into(), m.span));
-    if !shape.is_some_and(|shape| same(shape, &answers)) {
+    if !shape.is_some_and(|shape| accepts(shape, &answers)) {
         errors.push(error(
             "contract-module-answers",
             format!(
@@ -1321,14 +1325,19 @@ fn event_kind(m: &ModuleDecl, span: Span) -> CompileError {
     )
 }
 
-/// Two written types alike, wherever each was written.
-pub(crate) fn same(a: &TypeExpr, b: &TypeExpr) -> bool {
-    match (a, b) {
+/// A resource, mutation or event parameter must hold every value the module sends.
+pub(crate) fn accepts(receiver: &TypeExpr, sent: &TypeExpr) -> bool {
+    match (receiver, sent) {
         (TypeExpr::Named(a, _), TypeExpr::Named(b, _)) => a == b,
         (TypeExpr::Id(a, ca, _), TypeExpr::Id(b, cb, _)) => a == b && ca == cb,
         (TypeExpr::Enum(a, _), TypeExpr::Enum(b, _)) => a == b,
         (TypeExpr::Option(a, _), TypeExpr::Option(b, _))
-        | (TypeExpr::List(a, _), TypeExpr::List(b, _)) => same(a, b),
+        | (TypeExpr::List(a, _), TypeExpr::List(b, _) | TypeExpr::BoundedList(b, _, _)) => {
+            accepts(a, b)
+        }
+        (TypeExpr::BoundedList(a, max, _), TypeExpr::BoundedList(b, actual, _)) => {
+            actual <= max && accepts(a, b)
+        }
         _ => false,
     }
 }

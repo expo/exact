@@ -128,7 +128,7 @@ pub(crate) fn hold_pages(plan: &Plan) -> String {
     if !page_in_flow(plan) {
         return String::new();
     }
-    let split = crate::routes::split::selected(plan);
+    let split = plan.facts.split_navigation;
     // A page under a modal is inert and must not keep the size there, nor may a list beside its
     // detail, so an app with modals or a split holds it in properties that only the covering
     // style reads.
@@ -254,7 +254,11 @@ pub(crate) const COVERED_UNDER_MODALS: &str = r#"[data-route-pane=""][inert]:not
 pub(crate) fn covering_css<'a>(plan: &'a Plan) -> &'a str {
     plan.facts.covering_css.get_or_init(|| {
         let overlay = has_overlay(plan);
-        let covered = if overlay {
+        let stacked;
+        let covered = if overlay && crate::routes::split::stacked_sheets(plan) {
+            stacked = format!("{COVERED_UNDER_MODALS}:not(:has(+dialog[data-route-sheet]:modal))");
+            &stacked
+        } else if overlay {
             COVERED_UNDER_MODALS
         } else {
             r#"[data-route-pane=""][inert]"#

@@ -235,11 +235,10 @@ fn reach(plan: &Plan, unread: Vec<Code>) -> Reached {
             result.router_reads(plan, router, &live);
             if live.len() != ops.len() {
                 // Resource inputs are already roots of this walk.
-                pending.extend(
-                    live.iter()
-                        .filter(|i| i.op == Opcode::LoadDerive)
-                        .map(|i| plan.derives[i.args[0] as usize].body),
-                );
+                pending.extend(live.iter().filter_map(|i| match i.op {
+                    Opcode::LoadDerive => Some(plan.derives[i.args[0] as usize].body),
+                    _ => plan.direct_call(i).map(|id| plan.action(id).body),
+                }));
                 return;
             }
         }
@@ -248,6 +247,10 @@ fn reach(plan: &Plan, unread: Vec<Code>) -> Reached {
     let bodies = plan.facts.bodies.take();
     let walked = (bodies.decoded.iter()).filter(|(_, body)| body.0 == bodies.walk);
     result.codes = walked.map(|(code, _)| *code).collect();
+    // The names and the order of shared code follow this list, so a page must not depend on the map.
+    result
+        .codes
+        .sort_unstable_by_key(|code| (code.offset, code.len));
     plan.facts.bodies.set(bodies);
     // The view also prints the arm that a literal condition never shows. That arm needs its slots
     // and adds nothing to what the page reads or moves.

@@ -1,9 +1,125 @@
 //! Scroll offsets, and the moves that input and focus ask for.
 use super::*;
 
+/// The saved offset of a scroller before the rows of its list are measured, and the row there.
+pub(super) struct Reading {
+    pub node: u32,
+    pub saved: f32,
+    /// The furthest offset that it can show.
+    pub most: f32,
+    row: Option<(std::rc::Rc<str>, f64)>,
+}
+
+/// The furthest offset of a scroller on one axis.
+fn furthest(scene: &Snapshot, node: u32, across: bool) -> Option<f32> {
+    let owner = &scene.item(node)?.node;
+    Some(match across {
+        true => crate::paint::scroll_width(scene, owner),
+        false => scroll_limit(scene, owner),
+    })
+}
+
 impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u32>
     Host<C, H, D, E, R, S>
 {
+    /// GTK keeps the live offset and reports only travel the engine observes.
+    pub fn scroll_quiet_interval(&self, node: u32) -> Option<(f64, f64)> {
+        self.engine.scroll_quiet_interval(node)
+    }
+
+    pub fn report_scroll(&mut self, node: u32, position: ScrollPosition) -> Result<(), String> {
+        if self.has_scroller(node) && self.post_scroll(node, position) {
+            self.settle()?;
+        }
+        Ok(())
+    }
+
+    /// The saved place in each scroller, on the axis that the engine reads.
+    pub(super) fn readings(&self) -> Vec<Reading> {
+        let reading = |across| {
+            move |(&node, &saved): (&u32, &f32)| {
+                if self.engine.reports_scroll_x(node) != across {
+                    return None;
+                }
+                Some(Reading {
+                    node,
+                    saved,
+                    most: furthest(&self.snapshot, node, across)?,
+                    row: self.engine.display_reading_row(node, saved.into()),
+                })
+            }
+        };
+        let readings = self.scroll.iter().filter_map(reading(false));
+        #[cfg(feature = "pointing")]
+        let readings = readings.chain(self.across.iter().filter_map(reading(true)));
+        readings.collect()
+    }
+
+    /// Drop the offsets of unmounted scrollers, and move that of each list with its rows.
+    pub(super) fn follow_lists(&mut self, before: &[Reading]) {
+        let (engine, scene) = (&self.engine, &self.snapshot);
+        // GTK owns its live offsets.
+        let native = self.native_aim.is_some();
+        let follow = |node: u32, offset: &mut f32, across: bool| {
+            let Some(most) = furthest(scene, node, across) else {
+                return false;
+            };
+            if native || engine.reports_scroll_x(node) != across {
+                return true;
+            }
+            // An offset past the end waits for the port to shrink again.
+            let at = if *offset <= most {
+                engine.display_list_offset(node)
+            } else {
+                let row = before.iter().find(|list| list.node == node);
+                row.and_then(|list| engine.display_reading_offset(node, list.row.as_ref()?))
+            };
+            if let Some(at) = at {
+                *offset = at as f32;
+            }
+            true
+        };
+        self.scroll
+            .retain(|&node, offset| follow(node, offset, false));
+        #[cfg(feature = "pointing")]
+        self.across
+            .retain(|&node, offset| follow(node, offset, true));
+    }
+
+    pub(super) fn has_scroller(&self, node: u32) -> bool {
+        self.presented
+            .as_ref()
+            .is_some_and(|frame| frame.scrollers.iter().any(|s| s.node == node))
+    }
+
+    fn moves_observers(&self, _node: u32) -> bool {
+        #[cfg(feature = "desktop")]
+        return self.engine.scroll_moves_observers(_node);
+        #[cfg(not(feature = "desktop"))]
+        false
+    }
+
+    pub(super) fn post_scroll(&mut self, node: u32, position: ScrollPosition) -> bool {
+        // A queued offset can already be covered by the latest refill.
+        // A second, shorter step could otherwise retire visible rows.
+        if self
+            .scroll_quiet_interval(node)
+            .is_some_and(|(lo, hi)| (lo..hi).contains(&position.offset))
+        {
+            // The rows stay, and what reads the offset still follows it.
+            let moved = self.engine.move_quiet_window(node, position.offset);
+            if moved || !self.moves_observers(node) {
+                return false;
+            }
+        }
+        self.engine.post(Event::Scroll {
+            node,
+            motion: ScrollMotion::Offset(position.offset),
+            position: Some(position),
+        });
+        true
+    }
+
     /// Scroll each scroller above `node` the least that brings `node` into its port. Of a
     /// node longer than the port, the start is shown.
     pub(super) fn reveal(&mut self, node: u32) {
@@ -32,19 +148,64 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
     }
 
     pub(super) fn reveal_part(&mut self, node: u32, caret: Option<[f32; 3]>) {
+        let Some((mut left, mut top, mut width, mut height)) = self.shown_frame(node) else {
+            return;
+        };
+        if let Some([x, y, h]) = caret {
+            (left, top, width, height) = (left + x, top + y, 1., h);
+        }
+        self.show(node, [left, top, width, height], None);
+    }
+
+    /// Scroll each scroller above `node` to where `align` puts `node`.
+    pub(super) fn align(&mut self, node: u32, align: reveal::Align) {
+        if let Some((left, top, width, height)) = self.shown_frame(node) {
+            self.show(node, [left, top, width, height], Some(align));
+        }
+    }
+
+    /// The same for a row that `list` shows, in the scrollers around the list.
+    #[cfg(feature = "list-seek")]
+    pub(super) fn align_row(&mut self, list: u32, aim: reveal::RowAim) {
+        let frame = self.snapshot.window_frame(list).zip(self.port(list));
+        let Some(((x, y, _, _), (clip, _))) = frame else {
+            return;
+        };
+        let (offset, port) = (self.offset(list), clip.height);
+        #[cfg(feature = "pointing")]
+        let (offset, port) = match aim.across {
+            true => (self.offset_across(list), clip.width),
+            false => (offset, port),
+        };
+        let [start, end] = aim.row.map(|edge| {
+            let edge = f64::from_bits(edge) - f64::from(offset);
+            edge.clamp(0., port.into()) as f32
+        });
+        let (x, y) = (x + clip.x, y + clip.y);
+        let area = match aim.across {
+            true => [x + start, y, end - start, clip.height],
+            false => [x, y + start, clip.width, end - start],
+        };
+        self.show(list, area, Some(aim.around));
+    }
+
+    /// Where the page has `node` before any scrolling.
+    fn shown_frame(&self, node: u32) -> Option<(f32, f32, f32, f32)> {
         let frame = || self.snapshot.window_frame(node);
         #[cfg(feature = "text-links")]
         let frame = || self.link_frame(node).or_else(frame);
-        let Some((_left, mut top, _width, height)) = frame() else {
-            return;
-        };
-        #[cfg(feature = "pointing")]
-        let (mut left, width) = match caret {
-            Some([x, ..]) => (_left + x, 1.),
-            None => (_left, _width),
-        };
-        let [_, dy, height] = caret.unwrap_or([0., 0., height]);
-        top += dy;
+        frame()
+    }
+
+    /// Scroll the scrollers above `node` so that `area`, in the coordinates of the page before
+    /// any scrolling, rests where `align` puts it. Without one, each moves the least that shows
+    /// the area.
+    fn show(
+        &mut self,
+        node: u32,
+        [mut _left, mut top, mut _width, mut height]: [f32; 4],
+        align: Option<reveal::Align>,
+    ) {
         // An open dialog is painted over the page that holds it, which must stay.
         #[cfg(feature = "dialogs")]
         let dialog = crate::paint::open_dialogs(&self.companion).last();
@@ -59,30 +220,44 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             let Some((_x, y, _, _)) = self.snapshot.window_frame(scroller) else {
                 continue;
             };
-            let nearest = |within: f32, length: f32, offset: f32, port: f32| {
-                if within < offset || length > port {
-                    within
-                } else if within + length > offset + port {
-                    within + length - port
-                } else {
-                    offset
+            let rest = |edge: Option<reveal::Edge>, start: f32, length: f32, offset, port| {
+                let end = start + length - port;
+                match edge {
+                    Some(edge) => edge.rest([start, end].map(f64::from), f64::from(offset)) as f32,
+                    None if start < offset || length > port => start,
+                    None => end.max(offset),
                 }
             };
-            let wanted = nearest(
-                top - (y + clip.y),
-                height,
-                self.offset(scroller),
-                clip.height,
-            );
+            // What the scroller cuts off does not move the scrollers around it.
+            let cut = |start: &mut f32, length: &mut f32, from: f32, port: f32| {
+                let end = (*start + *length).clamp(from, from + port);
+                *start = start.clamp(from, from + port);
+                *length = end - *start;
+            };
+            let offset = self.offset(scroller);
+            let (up, port) = (y + clip.y, clip.height);
+            let wanted = rest(align.map(|a| a.block), top - up, height, offset, port);
             #[cfg(feature = "pointing")]
             {
                 let across = self.offset_across(scroller);
-                let wanted = nearest(left - (_x + clip.x), width, across, clip.width);
+                let (from, port) = (_x + clip.x, clip.width);
+                let leftward = self
+                    .snapshot
+                    .item(scroller)
+                    .is_some_and(|item| item.node.flags & exact_scene::flag::LAYOUTRTL != 0);
+                let inline = align.map(|a| a.across(leftward));
+                let wanted = rest(inline, _left - from, _width, across, port);
                 self.pan_to(scroller, wanted);
-                left -= self.offset_across(scroller);
+                _left -= self.offset_across(scroller);
+                if align.is_some() {
+                    cut(&mut _left, &mut _width, from, port);
+                }
             }
             self.scroll_to(scroller, wanted, most);
             top -= self.offset(scroller);
+            if align.is_some() {
+                cut(&mut top, &mut height, up, port);
+            }
         }
     }
 
@@ -133,28 +308,41 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         [self.offset_across(scroller), self.offset(scroller)].map(f32::round)
     }
 
+    /// The same as [`Self::scroll_to`] for the offset across.
     #[cfg(feature = "pointing")]
-    pub(super) fn pan_to(&mut self, scroller: u32, wanted: f32) {
+    pub(super) fn pan_to(&mut self, scroller: u32, wanted: f32) -> bool {
         let Some(item) = self.snapshot.item(scroller) else {
-            return;
+            return false;
         };
         let most = crate::paint::scroll_width(&self.snapshot, &item.node);
         let next = wanted.clamp(0., most);
-        if next != self.offset_across(scroller) {
-            let saved = crate::paint::from_start(&item.node, next, most);
-            self.across.insert(scroller, saved);
-            if self.engine.reports_scroll_x(scroller) {
-                self.report_offset(scroller, next, most);
-            }
-            self.stale = true;
+        let along = self.engine.reports_scroll_x(scroller);
+        let saved = crate::paint::from_start(&item.node, next, most);
+        if along {
+            self.leave_row(scroller);
         }
+        if next == self.offset_across(scroller) {
+            return false;
+        }
+        self.across.insert(scroller, saved);
+        self.stale = true;
+        along && self.report_offset(scroller, next, most)
+    }
+
+    /// Any movement of a list ends the wait to correct its place after a keyed reveal.
+    fn leave_row(&mut self, _list: u32) {
+        #[cfg(feature = "list-seek")]
+        self.aimed
+            .retain(|aim| !matches!(aim, Aim::Row(_, Some(check)) if check.list.0 == _list));
     }
 
     /// Returns whether a scroll report will run on the next turn.
     pub(super) fn scroll_to(&mut self, scroller: u32, wanted: f32, most: f32) -> bool {
-        #[cfg(feature = "list-seek")]
-        self.aimed
-            .retain(|aim| !matches!(aim, Aim::Row(_, Some(check)) if check.list.0 == scroller));
+        // The engine reads the other axis of a scroller that reports it.
+        let along = !self.engine.reports_scroll_x(scroller);
+        if along {
+            self.leave_row(scroller);
+        }
         let next = wanted.clamp(0.0, most);
         let before = self.offset(scroller);
         if next == before {
@@ -167,16 +355,16 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             Some(p) if same && p.has_only_readonly_rows() => p.scrollers[0].offset = next,
             _ => self.stale = true,
         }
+        along && self.report_offset(scroller, next, most)
+    }
+
+    fn report_offset(&mut self, scroller: u32, next: f32, most: f32) -> bool {
         if !self.posted
             && self.unshown.is_none()
             && self.engine.move_quiet_window(scroller, f64::from(next))
         {
             return false;
         }
-        self.report_offset(scroller, next, most)
-    }
-
-    fn report_offset(&mut self, scroller: u32, next: f32, most: f32) -> bool {
         self.posted = true;
         self.engine.post(Event::Scroll {
             node: scroller,

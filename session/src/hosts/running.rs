@@ -84,60 +84,20 @@ impl Running {
         if !self.held.contains_key(name) {
             let failed = |e| Refused::new(Code::NoHost, format!("`{name}` did not launch: {e}"));
             let carrier = name.split('#').next().unwrap_or(name);
+            // Studio launches its own copies directly. A session command needs the shared window.
+            if carrier == "macos" {
+                return Err(Refused::new(Code::NoHost, "Run `exact dev macos` in this folder or press m in its terminal to share the open window again."));
+            }
             if !self.hosts.carries(carrier) {
                 return Err(failed(format!(
                     "the session holds no `{name}`; register its carrier"
                 )));
             }
-            let app = self
-                .app
-                .as_deref()
-                .and_then(Path::parent)
-                .unwrap_or(Path::new("."));
-            let mut host = self
+            let host = self
                 .hosts
-                .launch_resident(carrier, app, &self.dir.join(name))
+                .launch_resident(carrier, self.app_dir(), &self.dir.join(name))
                 .map_err(failed)?;
-            let (at, journal, released, reads) = (Revisions::default(), vec![], vec![], vec![]);
-            let replay = host.calls().map(|replay| {
-                Box::new(ReplayScope {
-                    points: vec![(replay.replay_point(), 0)],
-                    wake: None,
-                    releases: BTreeMap::new(),
-                    #[cfg(test)]
-                    release_probe: ReleaseProbe::default(),
-                })
-            });
-            let initial = if replay.is_some() {
-                RandomState::new().hash_one(name)
-            } else {
-                crate::digest(0, name.as_bytes())
-            };
-            let points = vec![(initial, PointReached::Observed(Reached::default()))];
-            let launch = ReplayLaunch {
-                hosts: self.hosts.clone(),
-                carrier: carrier.into(),
-                app: app.to_owned(),
-                scratch: self.dir.clone(),
-            };
-            let mut held = Held {
-                host,
-                live: None,
-                launch,
-                replay_dir: None,
-                at,
-                journal,
-                first_secure_type: None,
-                points,
-                replay,
-                released,
-                aliases: RestoredReleases::default(),
-                reads,
-                selection: vec![],
-                edit_serial: Arc::clone(&self.edit_serial),
-                edits: vec![],
-                unrestored: None,
-            };
+            let mut held = self.hold(name, host);
             held.points[0].1 = held.reached().map_err(failed)?.into();
             if let Some(scope) = &mut held.replay {
                 scope.points[0].1 = held.released.len();
@@ -146,6 +106,56 @@ impl Running {
             self.held.insert(name.into(), held);
         }
         Ok(self.held.get_mut(name).expect("launched"))
+    }
+
+    fn app_dir(&self) -> &Path {
+        let dir = self.app.as_deref().and_then(Path::parent);
+        dir.unwrap_or(Path::new("."))
+    }
+
+    /// The host as it is before the session has read or sent anything.
+    pub(super) fn hold(&self, name: &str, mut host: Launched) -> Held {
+        let (at, journal, released, reads) = (Revisions::default(), vec![], vec![], vec![]);
+        let replay = host.calls().map(|replay| {
+            Box::new(ReplayScope {
+                points: vec![(replay.replay_point(), 0)],
+                wake: None,
+                releases: BTreeMap::new(),
+                #[cfg(test)]
+                release_probe: ReleaseProbe::default(),
+            })
+        });
+        let initial = if replay.is_some() {
+            RandomState::new().hash_one(name)
+        } else {
+            crate::digest(0, name.as_bytes())
+        };
+        let points = vec![(initial, PointReached::Observed(Reached::default()))];
+        let launch = ReplayLaunch {
+            hosts: self.hosts.clone(),
+            carrier: name.split('#').next().unwrap_or(name).into(),
+            app: self.app_dir().to_owned(),
+            scratch: self.dir.clone(),
+        };
+        Held {
+            host,
+            live: None,
+            launch,
+            replay_dir: None,
+            at,
+            journal,
+            first_secure_type: None,
+            points,
+            replay,
+            released,
+            aliases: RestoredReleases::default(),
+            reads,
+            selection: vec![],
+            edit_serial: Arc::clone(&self.edit_serial),
+            edits: vec![],
+            unrestored: None,
+            attached: None,
+        }
     }
 
     /// The named host's checkpoint; empty when it is not running.
@@ -271,7 +281,9 @@ impl Running {
         let record = serde_json::from_value(record).map_err(|e| malformed(e.to_string()))?;
         if record == Record::Close {
             let unheld = Refused::new(Code::NoHost, format!("the session holds no `{name}`"));
-            if !self.hosts.carries(name.split('#').next().unwrap_or(name)) {
+            if !self.held.contains_key(name)
+                && !self.hosts.carries(name.split('#').next().unwrap_or(name))
+            {
                 return Err(unheld);
             }
             self.sent += 1;

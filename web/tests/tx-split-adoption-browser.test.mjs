@@ -1348,3 +1348,43 @@ component Panel:
     } finally { await browser.close(); }
   }, 30000);
 });
+
+test('a route encodes a segment that the opening page never encodes', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'exact-split-encoder-'));
+  let browser;
+  try {
+    const site = publishLiteral(dir, 'encoder', `routes nav:
+  home "/"
+  second "/second"
+component App:
+  state key = "A B"
+  action edit(value: string):
+    key = value
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column navigationKey=\`\${top(nav).id}\` navigate=follow:
+      if top(nav).name == "home":
+        link "Second" href="/second"
+${prose}
+      if top(nav).name == "second":
+        input value=key input=edit aria-label="Key"
+        text encodeRouteSegment(key) testId="segment"
+${prose}
+`, webPublisher(process.env.EXACT_WEB_PUBLISHER));
+    browser = await suiteBrowser('chromium');
+    await inBrowser(browser, site, 'precommit', async ({page, open, documents, errors}) => {
+      const segment = text => page.getByTestId('segment').getByText(text, {exact: true}).waitFor();
+      await open('/');
+      await page.getByRole('link', {name: 'Second'}).click();
+      await segment('A%20B');
+      await page.getByLabel('Key').fill("it's");
+      await segment('it%27s');
+      expect(documents).toEqual(['/']);
+      expect(errors).toEqual([]);
+    });
+  } finally {
+    await browser?.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+}, 120000);

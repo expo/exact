@@ -18,7 +18,7 @@ use std::{
 
 /// An app's folder, which one process holds at a time.
 pub struct Folder {
-    path: PathBuf,
+    pub(super) path: PathBuf,
     _lock: fs::File,
 }
 

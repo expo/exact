@@ -316,7 +316,7 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
                     Some(Entry::Stream(_, event)) => {
                         use exact_core_engine::StreamTurn::*;
                         match event {
-                            Subscribe => "stream subscribe",
+                            Subscribe | ActorRead | RetryActorRead => "stream subscribe",
                             Open(_) => "stream open",
                             Event(..) | Sample(_) => "stream event",
                             Lost => "stream lost",

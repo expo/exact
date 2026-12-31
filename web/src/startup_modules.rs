@@ -13,21 +13,24 @@ const BOOT: &str = "</script><script>{";
 /// The boot adds links at its end, because importing a module here would run it before the page's
 /// runtime. The publication server knows a boot by its first statement.
 const LINKS: &str = ";for(const href of[$hrefs])document.head.append(Object.assign(document.createElement('link'),{rel:'modulepreload',href}))";
+const FETCH_LINKS: &str = ";for(const href of[$hrefs])document.head.append(Object.assign(document.createElement('link'),{rel:'preload',as:'fetch',crossOrigin:'',href}))";
 
 /// One module as a script spells its import, and the addresses that the import fetches.
 struct Module {
     import: String,
     addresses: Vec<String>,
+    fetches: Vec<String>,
 }
 
 fn fixed(address: String) -> Module {
     Module {
         import: format!("import({})", quote(&address)),
         addresses: vec![address],
+        fetches: Vec::new(),
     }
 }
 
-/// `app.ts` with the files that it imports, unless the app's own module holds its sources.
+/// `app.ts` / `app.rs` with the files that it imports, unless the app's own module holds its sources.
 fn app_module(plan: &Plan, files: &Files) -> Option<Module> {
     let module = &plan.facts.app_module;
     if module.asset_path.is_empty() || module.has_owned_sources() {
@@ -40,6 +43,18 @@ fn app_module(plan: &Plan, files: &Files) -> Option<Module> {
         entry
             .addresses
             .extend(imported.map(|name| format!("/{name}")));
+    }
+    for name in &module.extra_modules {
+        let address = format!("/{name}");
+        if !entry.addresses.contains(&address) {
+            entry.addresses.push(address);
+        }
+    }
+    for wasm in &module.wasm_paths {
+        let fetch = format!("/{wasm}");
+        if !entry.fetches.contains(&fetch) {
+            entry.fetches.push(fetch);
+        }
     }
     Some(entry)
 }
@@ -63,7 +78,7 @@ fn asks_app(plan: &Plan, url: &str) -> bool {
         })
 }
 
-/// Adds the requests to each document whose script is a file.
+/// Request the dependencies that a startup script would otherwise discover as it runs.
 pub(crate) fn request(plan: &Plan, documents: &[(String, String)], files: &mut Files) {
     let mut starts: Vec<_> = crate::modules::host_address(plan)
         .map(fixed)
@@ -71,10 +86,13 @@ pub(crate) fn request(plan: &Plan, documents: &[(String, String)], files: &mut F
         .collect();
     // A page that sleeps until its first input starts no motion before it.
     if !(plan.resources.is_empty() && crate::tx_lazy::can_wait_for_input(plan)) {
-        starts.extend(crate::motion::address(plan).map(|address| Module {
-            import: format!("import('{address}')"),
-            addresses: vec![address],
-        }));
+        starts.extend(
+            crate::motion::addresses(plan).map(|(address, engine)| Module {
+                import: format!("import('{address}')"),
+                addresses: vec![address],
+                fetches: vec![engine],
+            }),
+        );
     }
     let app = app_module(plan, files);
     if starts.is_empty() && app.is_none() {
@@ -89,19 +107,30 @@ pub(crate) fn request(plan: &Plan, documents: &[(String, String)], files: &mut F
             .into_iter()
             .filter_map(|path| std::str::from_utf8(files.get(path)?).ok())
             .collect();
-        let late = |module: &&Module| {
-            !html.contains(&module.import)
-                && scripts.iter().any(|script| script.contains(&module.import))
-        };
-        let app =
-            (app.iter().filter(late)).filter(|_| match plan.facts.route_options.client_shell {
+        let app = app
+            .as_ref()
+            .filter(|_| match plan.facts.route_options.client_shell {
                 // The one document opens at every address.
                 true => crate::routes::requests::samples(plan).all(|url| asks_app(plan, &url)),
                 false => asks_app(plan, url),
             });
-        let wanted = starts.iter().filter(late).chain(app);
-        let addresses: Vec<_> = wanted.flat_map(|module| &module.addresses).collect();
-        if addresses.is_empty() {
+        let mut addresses: Vec<&String> = Vec::new();
+        let mut fetches: Vec<&String> = Vec::new();
+        for module in starts.iter().chain(app) {
+            if html.contains(&module.import) {
+                // An inline script names the entry, but the entry can still need a carrier and Wasm.
+                if module.fetches.is_empty() {
+                    continue;
+                }
+                addresses.extend(module.addresses.iter().skip(1));
+            } else if scripts.iter().any(|script| script.contains(&module.import)) {
+                addresses.extend(&module.addresses);
+            } else {
+                continue;
+            }
+            fetches.extend(&module.fetches);
+        }
+        if addresses.is_empty() && fetches.is_empty() {
             continue;
         }
         let Some(head) = html.find("</head><body") else {
@@ -114,14 +143,31 @@ pub(crate) fn request(plan: &Plan, documents: &[(String, String)], files: &mut F
             let boot = html[map..].find(BOOT).map(|at| map + at);
             let end = boot.and_then(|at| Some(at + html[at..].find("}</script>")?));
             let Some(end) = end else { continue };
-            let addresses: Vec<_> = addresses.iter().map(|address| quote(address)).collect();
-            let requests = LINKS.replace("$hrefs", &addresses.join(","));
+            let mut requests = String::new();
+            if !addresses.is_empty() {
+                let list: Vec<_> = addresses.iter().map(|address| quote(address)).collect();
+                requests.push_str(&LINKS.replace("$hrefs", &list.join(",")));
+            }
+            if !fetches.is_empty() {
+                let list: Vec<_> = fetches.iter().map(|address| quote(address)).collect();
+                requests.push_str(&FETCH_LINKS.replace("$hrefs", &list.join(",")));
+            }
             (end, requests)
         } else {
-            let link = |address: &&String| {
-                format!(r#"<link rel="modulepreload" href="{}">"#, escape(address))
-            };
-            (head, addresses.iter().map(link).collect())
+            let mut requests = String::new();
+            for address in &addresses {
+                requests.push_str(&format!(
+                    r#"<link rel="modulepreload" href="{}">"#,
+                    escape(address)
+                ));
+            }
+            for address in &fetches {
+                requests.push_str(&format!(
+                    r#"<link rel="preload" as="fetch" href="{}" crossorigin>"#,
+                    escape(address)
+                ));
+            }
+            (head, requests)
         };
         let html = [&html[..at], &requests, &html[at..]].concat();
         changed.insert(file.clone(), html.into_bytes());

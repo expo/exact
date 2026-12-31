@@ -110,7 +110,9 @@ func exact_images_sizes(
   return true
 }
 
-func listSymbolConfiguration(_ snapshot: Snapshot, _ id: UInt32) -> UIImage.SymbolConfiguration? { nil }
+func listSymbolConfiguration(_ snapshot: Snapshot, _ id: UInt32) -> UIImage.SymbolConfiguration? {
+  snapshot.grouped ? UIListContentConfiguration.cell().imageProperties.preferredSymbolConfiguration : nil
+}
 
 @MainActor func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
   view.hitTest(point, with: event)
@@ -126,6 +128,7 @@ final class Snapshot {
   var sourceBytes: [UInt32: [UInt8]] = [:]
   var names: [UInt32: String] = [:]
   var fonts: [UInt32: UIFont] = [:]
+  var grouped = false
   var onlyWeight = false
   func font(_ id: UInt32) -> Float? { onlyWeight ? nil : fonts[id].map { Float($0.pointSize) } }
 

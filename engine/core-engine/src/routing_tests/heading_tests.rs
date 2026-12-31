@@ -731,12 +731,6 @@ fn sidebar_favorites_keep_the_deck_visit() {
     h.apply(&Op::Present);
     let link = h.node("deck-42");
     let new = h.node("new");
-    if cfg!(exact_host_appkit) {
-        assert!(!h.scene.inert(link));
-        assert!(h.scene.row::<TabBarItem>(link).is_none());
-        assert!(h.scene.row::<TabBarItem>(new).is_none());
-        return;
-    }
     for (name, flag) in [("profile", 1024), ("sync", 2048), ("pinned", 4096)] {
         let node = h.node(name);
         let item = h.scene.row::<TabBarItem>(node).unwrap().0;
@@ -999,5 +993,53 @@ component App:
                 projected.then_some(flags)
             );
         }
+    }
+}
+
+#[cfg(exact_host_appkit)]
+#[test]
+fn only_visible_adaptive_tabs_take_the_pane_from_a_custom_sidebar() {
+    use exact_scene::{TabBar, TabBarItem};
+    let source = r#"routes nav:
+  tab home "/"
+  tab find "/find"
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}`:
+      aside toolbarPlacement="sidebar" testId="aside":
+        column aria-label="Filters" testId="filters":
+          text "Filter"
+      column flex=1 navigationKey=`${top(nav).id}`:
+        text "Page"
+      row role="tablist" testId="tabs" height=56:
+        button role="tab" press=pick("home"):
+          image "symbol:home"
+          text "Home"
+        button role="tab" press=pick("find"):
+          image "symbol:search"
+          text "Find"
+"#;
+    for (placement, custom) in [
+        ("", true),
+        (r#"toolbarPlacement="sidebar-adaptable""#, false),
+        (
+            r#"toolbarPlacement="sidebar-adaptable" display="none""#,
+            true,
+        ),
+    ] {
+        let plan = contract::compile(&source.replace("height=56", placement)).unwrap();
+        let (mut h, _) = host(&plan);
+        let tabs = h.node("tabs");
+        let aside = h.node("aside");
+        let filters = h.node("filters");
+        assert!(h.scene.row::<TabBar>(tabs).is_some(), "{placement}");
+        assert_eq!(
+            h.scene.row::<TabBarItem>(aside).is_some(),
+            custom,
+            "{placement}"
+        );
+        assert!(h.scene.row::<TabBarItem>(filters).is_none(), "{placement}");
     }
 }

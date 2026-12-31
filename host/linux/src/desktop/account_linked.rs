@@ -30,20 +30,34 @@ impl Linked {
         }
     }
 
-    /// End the calls of the last login. Nothing that still answers them reaches the next one.
-    fn follow(&mut self, generation: u64) {
+    /// End the calls of the last login. Nothing that still answers them reaches the next one. The
+    /// texts that wait leave if the app itself signed out, and are dropped otherwise.
+    fn follow<B: LeasedBackend + 'static>(&mut self, door: &AccountDoor<'_, B>) {
+        let generation = door.generation();
         if self.generation != generation {
+            let own = door.signed_out() == Some(self.generation);
             self.generation = generation;
             self.pressed.clear();
-            self.copied.clear();
+            for (_, copied) in std::mem::take(&mut self.copied) {
+                if own {
+                    self.calls.send(copied, Vec::new(), |_| false, |_| None);
+                }
+            }
             self.cancelled.clear();
             self.calls.retire(|_| true);
         }
     }
 
     /// Allow the calls with these tickets to use the clipboard, and copy the texts of the press.
-    pub fn press(&mut self, generation: u64, engine: &mut Collecting, made: Range<Ticket>) {
-        self.follow(generation);
+    pub fn press<B: LeasedBackend + 'static>(
+        &mut self,
+        door: &mut AccountDoor<'_, B>,
+        made: Range<Ticket>,
+    ) {
+        self.follow(door);
+        let Some(engine) = door.engine() else {
+            return;
+        };
         let copied = script::copied(engine);
         if !copied.is_empty() {
             self.copied.push((made.clone(), copied));
@@ -54,7 +68,7 @@ impl Linked {
     }
 
     pub fn receive<B: LeasedBackend + 'static>(&mut self, door: &mut AccountDoor<'_, B>) {
-        self.follow(door.generation());
+        self.follow(door);
         self.calls.receive(|capability, arrived| match arrived {
             Arrived::Reply(reply) => door.deliver(capability, reply),
             Arrived::Value(sequence, value) => {
@@ -77,7 +91,7 @@ impl Linked {
         cancelled: Vec<Ticket>,
         withheld: bool,
     ) {
-        self.follow(door.generation());
+        self.follow(door);
         self.cancelled.extend(cancelled);
         let Some(engine) = door.engine() else {
             return;

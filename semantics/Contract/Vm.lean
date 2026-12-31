@@ -109,6 +109,21 @@ structure Frame where
   bound : Option Value := .none
   deriving Inhabited
 
+/-- How a call runs a function's body, and the kind of the value it leaves. -/
+inductive FunctionForm where
+  /-- Number operators on number parameters. -/
+  | arithmetic
+  /-- Any steps that leave a number. -/
+  | number
+  /-- Any steps that leave a bool. -/
+  | bool
+  deriving Inhabited, BEq
+
+def FunctionForm.leaves : FunctionForm → Value → Bool
+  | .bool, .bool _ => true
+  | .arithmetic, .num _ | .number, .num _ => true
+  | _, _ => false
+
 /-- Everything a body may read, by index, as the runner's `Env` holds it. -/
 structure Env where
   /-- Slots by index. `none`: an owned slot with no instance in force. -/
@@ -141,8 +156,8 @@ structure Env where
   routes : Route.Table := []
   /-- The strings tables `t` reads (the plan's `locales`). -/
   strings : Format.Tables := []
-  /-- The plan's functions, (arity, body), by index. -/
-  functions : List (Nat × List Instr) := []
+  /-- The plan's functions, (form, arity, body), by index. -/
+  functions : List (FunctionForm × Nat × List Instr) := []
   deriving Inhabited
 
 /-- What a body asks for, in execution order. -/
@@ -528,10 +543,10 @@ def opcodes : List (String × List Operand) :=
    ("PendingResource", [.idx]), ("PendingMutation", [.idx]), ("FailedResource", [.idx]),
    ("NativeProps", [.u32]), ("LoadIndex", [.u16]), ("Map", [.u32]), ("Filter", [.u32]),
    ("FailureResource", [.idx]), ("FailedMutation", [.idx]), ("FailureMutation", [.idx]),
-   ("CurrentResource", [.idx]), ("MoreResource", [.idx]), ("RetryResource", [.idx]),
+   ("CurrentResource", [.idx]), ("CallActionProp", [.idx, .u16]), ("MoreResource", [.idx]), ("RetryResource", [.idx]),
    ("HasMoreResource", [.idx]), ("CappedResource", [.idx]), ("PendingMoreResource", [.idx]),
    ("FailedMoreResource", [.idx]), ("FailureMoreResource", [.idx]),
-   ("CallActionProp", [.idx, .u16]), ("CallFn", [.idx]), ("CountScalars", [])]
+   ("CallFn", [.idx]), ("CountScalars", [])]
 
 /-- What decoding needs from the plan besides the bytes: its string pool,
 each type's (name, field count), and the roster in wire order with each

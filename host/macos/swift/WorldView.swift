@@ -139,7 +139,7 @@ class MacWorldView: NSView, WorldGamepadHost {
     )
   }
 
-  private var windowVisible: Bool { computedVisible(for: window) }
+  var windowVisible: Bool { computedVisible(for: window) }
 
   private func computedVisible(for window: NSWindow?) -> Bool {
     guard let window else { return false }
@@ -198,7 +198,7 @@ class MacWorldView: NSView, WorldGamepadHost {
   private func reportWindow(_ window: NSWindow) {
     visible = computedVisible(for: window)
     guard let handle else { return }
-    exact_world_set_visible(handle, visible)
+    syncVisibility()
     _ = exact_world_set_focus(handle, window.isKeyWindow)
     if suspended { exact_world_set_suspended(handle, true) }
   }
@@ -250,9 +250,16 @@ class MacWorldView: NSView, WorldGamepadHost {
     audio.setActive(window != nil && !suspended && visible)
   }
 
+  var shaderVisible: Bool { visible && !suspended }
+
+  func syncVisibility() {
+    if let handle { exact_world_set_visible(handle, visible) }
+  }
+
   private func setSuspended(_ next: Bool) {
     guard suspended != next else { return }
     suspended = next
+    if isShader { syncVisibility() }
     if let handle { exact_world_set_suspended(handle, next) }
     syncWorldActivity()
   }
@@ -260,15 +267,15 @@ class MacWorldView: NSView, WorldGamepadHost {
   private func setVisible(_ next: Bool) {
     guard visible != next else { return }
     visible = next
-    if let handle { exact_world_set_visible(handle, next) }
+    syncVisibility()
     syncWorldActivity()
   }
 
   /// Non-polling recovery wake after display sleep or screen change (`LLP 1258.000` D1).
   private func wakeAfterDisplayChange() {
-    guard window != nil, let handle else { return }
+    guard window != nil, handle != nil else { return }
     visible = windowVisible
-    exact_world_set_visible(handle, visible)
+    syncVisibility()
     syncWorldActivity()
     if visible { updateDrawable(force: true) }
   }
@@ -328,7 +335,7 @@ class MacWorldView: NSView, WorldGamepadHost {
       gamepads.input?.setActive(false, running: false)
       audio.setActive(false)
       if let handle {
-        exact_world_set_visible(handle, false)
+        syncVisibility()
         _ = exact_world_set_focus(handle, false)
       }
     }
@@ -370,8 +377,8 @@ class MacWorldView: NSView, WorldGamepadHost {
   }
 
   func sendKeyEvent(_ event: NSEvent, down: Bool) -> Bool {
-    guard acceptsFirstResponder, let handle,
-      case (var w3cCode, let down)? = Self.worldKey(event, down: down)
+    guard acceptsFirstResponder, handle != nil,
+      case (let w3cCode, let down)? = Self.worldKey(event, down: down)
     else {
       return false
     }
@@ -382,12 +389,19 @@ class MacWorldView: NSView, WorldGamepadHost {
           !(window.firstResponder is NSTextView), window.attachedSheet == nil,
           host.routeSheets.front == nil, appOpenDialogsCount(host) == 0
         else { return false }
-        heldModifiers |= key
-      } else {
-        guard heldModifiers & key != 0 else { return false }
-        heldModifiers &= ~key
+      } else if heldModifiers & key == 0 {
+        return false
       }
+      guard postKey(event, code: w3cCode, down: down) else { return false }
+      if down { heldModifiers |= key } else { heldModifiers &= ~key }
+      return true
     }
+    return postKey(event, code: w3cCode, down: down)
+  }
+
+  @objc dynamic func postKey(_ event: NSEvent, code: String, down: Bool) -> Bool {
+    guard let handle else { return false }
+    var w3cCode = code
     w3cCode.withUTF8 {
       exact_world_key(handle, $0.baseAddress, $0.count, down, event.timestamp)
     }

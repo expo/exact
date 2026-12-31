@@ -314,3 +314,18 @@ component App:
         );
     }
 }
+
+#[test]
+fn only_a_bound_pinch_links_magnification() {
+    let config = MacosAppConfig::defaults_for("grid");
+    for bound in [false, true] {
+        let source = include_str!("../mail/pinch.contract");
+        let plain = source.replace(" pinch=zoom pinchrelease=endZoom", "");
+        let plan = contract::compile(if bound { source } else { &plain }).unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        let (header, swift) = emit_links(&selected);
+        assert_eq!(selected.archive_plan.pinch, bound);
+        assert_eq!(header.contains("exact_mac_pinch_threshold"), bound);
+        assert_eq!(swift.contains("final class MacPinch"), bound);
+    }
+}

@@ -19,6 +19,14 @@ spec = importlib.util.spec_from_file_location("pack", Path(__file__).parents[1] 
 pack = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pack)
 
+MOTION_PARTS = {
+    "tap-position": "motion-tap.wasm",
+    "pinch": "motion-pinch.wasm",
+    "retune": "motion-retune.wasm",
+    "tap-position,retune": "motion-tap-retune.wasm",
+    "pinch,retune": "motion-pinch-retune.wasm",
+}
+
 class PackHost(unittest.TestCase):
     def test_typescript_pack_excludes_the_package_cache_and_native_driver(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -205,6 +213,8 @@ class PackHost(unittest.TestCase):
                          "modules/packages/passkeys/swift/Passkeys.swift",
                          "modules/packages/sign-in/swift/ExactSignIn.swift",
                          "modules/packages/sign-in/swift/AppleProvider.swift",
+                         "modules/packages/sign-in/swift/ExactSignInGoogle.swift",
+                         "modules/packages/sign-in/swift/GoogleProvider.swift",
                          "modules/packages/translation/swift/Prepare.swift",
                          "apple/image-pipeline/ExactAppFiles.swift"]:
                 self.assertEqual((core / name).read_bytes(), (pack.ROOT / name).read_bytes())
@@ -273,7 +283,7 @@ class PackHost(unittest.TestCase):
     def stage_motion(root):
         module = root / pack.BUILD_DIRECTORY / pack.WASM_TARGET / pack.BUILD_PROFILE / "exact_web_motion.wasm"
         features = (root / pack.BUILD_DIRECTORY / feature / module.relative_to(root / pack.BUILD_DIRECTORY)
-                    for feature in ("tap-position", "pinch"))
+                    for feature in MOTION_PARTS)
         for path in (module, *features):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"\0asm\1\0\0\0")
@@ -348,10 +358,10 @@ class PackHost(unittest.TestCase):
                         continue
                     pack.pack(root / "origin")
                 cargo_calls = [call for call in run.call_args_list if call.args[0][0] == "cargo"]
-                self.assertEqual(len(cargo_calls), 5)
+                self.assertEqual(len(cargo_calls), 3 + len(MOTION_PARTS))
                 self.assertNotIn("--features", cargo_calls[2].args[0])
                 self.assertEqual([call.args[0][-2:] for call in cargo_calls[3:]],
-                                 [["--features", "tap-position"], ["--features", "pinch"]])
+                                 [["--features", feature] for feature in MOTION_PARTS])
                 wasm = cargo_calls[2].args[0]
                 self.assertEqual((wasm[1], wasm[wasm.index("--target") + 1], wasm[wasm.index("-p") + 1]),
                                  ("rustc", pack.WASM_TARGET, "exact-web-motion"))
@@ -382,7 +392,7 @@ class PackHost(unittest.TestCase):
                 packed_exact = stage / "core/bin" / executable.name
                 packed_bun = stage / "javascript/bin" / ("bun" + suffix)
                 copy.assert_any_call(motion, stage / "web-motion/motion.wasm")
-                for feature, name in (("tap-position", "motion-tap.wasm"), ("pinch", "motion-pinch.wasm")):
+                for feature, name in MOTION_PARTS.items():
                     built = root / "target" / feature / motion.relative_to(root / "target")
                     copy.assert_any_call(built, stage / "web-motion" / name)
                 copy.assert_any_call(executable, packed_exact)
@@ -956,11 +966,11 @@ class ExternalParts(unittest.TestCase):
                      patch.object(pack.subprocess, "check_output", archive):
                     if mode == "refused":
                         with self.assertRaises(subprocess.CalledProcessError):
-                            pack.pack_staged(origin, stage, "c" * 40, target, tool, tool, tool, tool, tool, managed_rust=selected)
+                            pack.pack_staged(origin, stage, "c" * 40, target, tool, tool, {"motion.wasm": tool}, managed_rust=selected)
                         self.assertEqual(previous.read_bytes(), b"previous bootstrap")
                         self.assertFalse((origin / "pack.json").exists())
                         continue
-                    record = pack.pack_staged(origin, stage, "c" * 40, target, tool, tool, tool, tool, tool,
+                    record = pack.pack_staged(origin, stage, "c" * 40, target, tool, tool, {"motion.wasm": tool},
                                               managed_rust=selected, web_bake=evaluator)
                 if mode == "windows":
                     self.assertEqual(std.read_bytes(), b"wasm")

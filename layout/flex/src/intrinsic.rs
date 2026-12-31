@@ -62,6 +62,15 @@ impl Intrinsic {
             .map(|v| v + item.metrics.edges[item.axis]);
         let reads_offer =
             [s.min_size[0], s.max_size[0]].contains(&LengthValue::Keyword(SizeKeyword::FitContent));
+        // A percentage lets a replaced item shrink to its minimum (CSS Sizing 3 §5.2.2). Only its
+        // least contribution is that small: a keyword still means the width of its content.
+        let calc = ctx.tree.calc_table();
+        let shrinks = replaced
+            && !orthogonal
+            && (s.size[0].reads_basis(calc) || s.max_size[0].reads_basis(calc));
+        if shrinks {
+            sizes.min_content = sizes.max_content;
+        }
         let mut contribution = sizes;
         if c.main == 0 && !orthogonal {
             if !replaced && item.metrics.has_ratio() && !item.has_definite_height() {
@@ -83,24 +92,20 @@ impl Intrinsic {
         if c.main == 0 {
             item.supply_content(s, sizes.min_content, sizes.max_content);
         }
+        // The narrowest width of a table's cells.
+        let cells = contribution.min_content;
         let sizes = item.column_sizes(s, c, contribution);
         let pref_kw = item.keywords.preferred(child_inline_axis);
         let gap = if self.count == 0 { ZERO } else { c.gap[0] };
         let floor = item.minimum.unwrap_or(ZERO) + item.metrics.edges[item.axis];
         let basis = basis.map(|v| (v, item.metrics.clamp(child_inline_axis, v).max(floor)));
         let fits_limits = !orthogonal && (c.main == 1 || reads_offer);
-        // A percentage lets a replaced item shrink to its minimum (CSS Sizing 3 §5.2.2).
-        let calc = ctx.tree.calc_table();
-        let shrinks = replaced
-            && !orthogonal
-            && (s.size[0].reads_basis(calc) || s.max_size[0].reads_basis(calc));
         for (i, contribution) in [sizes.min_content, sizes.max_content]
             .into_iter()
             .enumerate()
         {
             let value = match pref_kw {
-                Some(IntrinsicSizeKeyword::MinContent) if !shrinks => sizes.min_content,
-                Some(IntrinsicSizeKeyword::MinContent) => sizes.max_content,
+                Some(IntrinsicSizeKeyword::MinContent) => sizes.min_content,
                 Some(IntrinsicSizeKeyword::MaxContent) => sizes.max_content,
                 Some(IntrinsicSizeKeyword::FitContent) => contribution,
                 None => item.metrics.size[child_inline_axis].unwrap_or(contribution),
@@ -124,7 +129,7 @@ impl Intrinsic {
                     }
                 }
             } else if s.display == Display::Table {
-                border = border.max(sizes.min_content);
+                border = border.max(cells);
             }
             let outer = i64::from(border.raw()) + item.margin_sum(c, 0);
             self.sums[i] = LayoutSum::from_raw(if sum {
@@ -955,8 +960,15 @@ fn simple_flex_intrinsic(
                     MinMaxSizes::fixed(clamp_c(width + cedges))
                 } else {
                     let (src, memos) = (src.as_ref(), &mut *cold.leaf_memos);
+                    // A column is as narrow as its widest minimum: a text no wider than those
+                    // before it does not decide.
+                    let decided = !is_row && sums[0] > 0 && enough != U::MAX;
+                    let enough = match decided {
+                        true => enough.max(unit(sums[0] - cm_x)),
+                        false => enough,
+                    };
                     let enough = match cmax {
-                        _ if room.is_none() => enough,
+                        _ if room.is_none() && !decided => enough,
                         Some(max) if max <= enough => U::MAX,
                         _ => enough - cedges,
                     };

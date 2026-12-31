@@ -2,6 +2,26 @@ import AppKit
 import Foundation
 import os
 
+@MainActor class ExactModule {
+  func destroy() {}
+}
+struct CallContext {}
+struct LocalSpeechSynthesis_SpeakArgs {
+  let text = "tea", lang = "en"
+  let rate: Double? = nil
+  let voice: String? = nil
+  let queue: Bool? = nil
+  let audioSession: SpeechAudioSession?
+}
+struct LocalSpeechSynthesis_EnqueueSpeechArgs {
+  let text, lang: String
+  let voice: String?
+}
+struct LocalSpeechSynthesis_PauseSpeechArgs { let id: String }
+struct LocalSpeechSynthesis_ResumeSpeechArgs { let id: String }
+struct LocalSpeechSynthesis_SpeechSynthesisEndArgs { let utterance: String }
+struct LocalSpeechSynthesis_CancelSpeechArgs { let id: String? }
+
 struct SpeechUtteranceInfo: Sendable {
   let id: String
 }
@@ -22,7 +42,25 @@ struct SpeechSynthesisVoice: Sendable {
   let localService, `default`: Bool
 }
 
+enum SpeechAudioSession { case ambient, voicePrompt }
+
+final class ExactAudioHold {
+  enum Policy { case ambient, voicePrompt }
+  static let failures = OSAllocatedUnfairLock(initialState: [any Error]())
+  let policy: Policy
+  private(set) var ended = false
+
+  init(_ policy: Policy) throws {
+    try Self.failures.withLock { errors in
+      if !errors.isEmpty { throw errors.removeFirst() }
+    }
+    self.policy = policy
+  }
+  func end() { ended = true }
+}
+
 enum ModuleCallError: Error {
+  case busy(resource: String)
   case invalidArgument(field: String, detail: String)
   case declaredRefusal(reason: String)
 }
@@ -83,7 +121,89 @@ class AVSpeechSynthesizer {
     if accepts { isPaused = false }
     return accepts
   }
-  func stopSpeaking(at: Boundary) {}
+  var onStop: (() -> Void)?
+  func stopSpeaking(at: Boundary) { onStop?() }
+}
+
+struct SpeechSynthesisAudioStatus: Equatable {
+  let outputVolumeZero, secondaryAudioShouldBeSilencedHint: Bool
+}
+
+final class AVAudioSession: NSObject {
+  @MainActor static let shared = AVAudioSession()
+  @MainActor static func sharedInstance() -> AVAudioSession { shared }
+  static let routeChangeNotification = Notification.Name("route")
+  static let silenceSecondaryAudioHintNotification = Notification.Name("hint")
+  @objc dynamic var outputVolume: Float = 0
+  var secondaryAudioShouldBeSilencedHint = false
+}
+
+extension SpeechSynthesisModule {
+  fileprivate var audioObservers: [AnyObject] { monitor!.audioObservers }
+}
+
+extension SpeechAudioMonitor {
+  fileprivate var audioObservers: [AnyObject] { [volume!] + observers }
+}
+
+private final class WeakObserver {
+  weak var token: AnyObject?
+  init(_ token: AnyObject) { self.token = token }
+}
+
+@MainActor
+func checkAudioStatus() async {
+  let session = AVAudioSession.sharedInstance()
+  let module = SpeechSynthesisModule()
+  func expect(_ status: SpeechSynthesisAudioStatus?, _ zero: Bool, _ hint: Bool) {
+    precondition(
+      status
+        == SpeechSynthesisAudioStatus(
+          outputVolumeZero: zero, secondaryAudioShouldBeSilencedHint: hint))
+  }
+  let tokens: [WeakObserver]
+  do {
+    var second: AsyncStream<SpeechSynthesisAudioStatus>.Iterator
+    do {
+      var first = module.speechSynthesisAudioStatus(context: CallContext()).makeAsyncIterator()
+      expect(await first.next(), true, false)
+      session.outputVolume = 0.01
+      expect(await first.next(), false, false)
+      session.secondaryAudioShouldBeSilencedHint = true
+      NotificationCenter.default.post(
+        name: AVAudioSession.silenceSecondaryAudioHintNotification, object: session)
+      expect(await first.next(), false, true)
+      session.secondaryAudioShouldBeSilencedHint = false
+      NotificationCenter.default.post(name: SpeechReader.activation, object: nil)
+      expect(await first.next(), false, false)
+      session.secondaryAudioShouldBeSilencedHint = true
+      NotificationCenter.default.post(name: AVAudioSession.routeChangeNotification, object: session)
+      expect(await first.next(), false, true)
+      tokens = module.audioObservers.map(WeakObserver.init)
+      precondition(tokens.count == 4)
+      second = module.speechSynthesisAudioStatus(context: CallContext()).makeAsyncIterator()
+      expect(await second.next(), false, true)
+      session.outputVolume = 0
+      expect(await first.next(), true, true)
+      expect(await second.next(), true, true)
+    }
+    session.outputVolume = 1
+    expect(await second.next(), false, true)
+    precondition(tokens.allSatisfy { $0.token != nil })
+  }
+  while tokens.contains(where: { $0.token != nil }) { await Task.yield() }
+
+  session.secondaryAudioShouldBeSilencedHint = false
+  var reopened = module.speechSynthesisAudioStatus(context: CallContext()).makeAsyncIterator()
+  expect(await reopened.next(), false, false)
+  session.outputVolume = 0
+  expect(await reopened.next(), true, false)
+  session.secondaryAudioShouldBeSilencedHint = true
+  NotificationCenter.default.post(name: AVAudioSession.routeChangeNotification, object: session)
+  expect(await reopened.next(), true, true)
+  module.destroy()
+  let end = await reopened.next()
+  precondition(end == nil)
 }
 
 @main
@@ -93,6 +213,7 @@ struct ReadAlong {
       print("Speech request did not retire")
       exit(1)
     }
+    await checkAudioStatus()
     precondition(SpeechReader.activation == NSApplication.didBecomeActiveNotification)
     let reader = SpeechReader()
     var states = reader.states().makeAsyncIterator()
@@ -149,14 +270,18 @@ struct ReadAlong {
     range(old, 0, 2)
     reader.speechSynthesizer(voice, didFinish: old)
     reader.speechSynthesizer(voice, didCancel: old)
+    reader.stop(id: first.id)
     await check(next.id, 3, 1)
     reader.speechSynthesizer(voice, didFinish: current)
     range(current, 1, 1)
     await check()
-    _ = try await reader.speak("🍵", lang: "ja-JP")
-    reader.stop()
+    let waiting = try await reader.speak("🍵", lang: "ja-JP")
+    reader.stop(id: waiting.id)
+    reader.speechSynthesizer(voice, didStart: voice.spoken[2])
     range(voice.spoken[2], 0, 2)
     await check()
+    let canceled = try await reader.end(of: waiting.id)
+    precondition(canceled.error == "canceled")
     do {
       _ = try await reader.speak("🍵", lang: "missing")
       fatalError("Accepted a missing voice")
@@ -198,11 +323,14 @@ struct ReadAlong {
     let finished = try await reader.end(of: a.id)
     precondition(finished.error == nil)
     await check(a.id, 0, 1)
+    reader.stop(id: a.id)
     reader.speechSynthesizer(voice, didStart: two)
     await check(b.id)
     let c = try await reader.speak("C", lang: "en", queue: true)
     let three = voice.spoken.last!
-    reader.stop()
+    reader.stop(id: c.id)
+    await check(b.id)
+    reader.stop(id: b.id)
     reader.speechSynthesizer(voice, didStart: three)
     reader.speechSynthesizer(voice, didFinish: two)
     await check()
@@ -265,7 +393,95 @@ struct ReadAlong {
     catalog.close()
     precondition(catalog.watching == nil)
     try await endings()
+    try await audioSessions()
+    try await audioRefusals()
     print("SpeechReader passed")
+  }
+
+  @MainActor static func audioRefusals() async throws {
+    let module = SpeechSynthesisModule()
+    for policy in [SpeechAudioSession.ambient, .voicePrompt] {
+      do {
+        _ = try await module.speak(context: CallContext(), args: .init(audioSession: policy))
+        fatalError("macOS accepted \(policy)")
+      } catch ModuleCallError.invalidArgument(field: "audioSession", detail: _) {}
+    }
+    module.destroy()
+
+    let reader = SpeechReader()
+    let voice = reader.output
+    let busy = ModuleCallError.busy(resource: "audioSession")
+    _ = try await reader.speak("one", lang: "en")
+    let blocked = try await reader.speak("two", lang: "en", queue: true, audioSession: .ambient)
+    let failed = try await reader.speak(
+      "three", lang: "en", queue: true, audioSession: .voicePrompt)
+    let tail = try await reader.speak("four", lang: "en", queue: true)
+    ExactAudioHold.failures.withLock { $0 = [busy, CocoaError(.featureUnsupported)] }
+    reader.speechSynthesizer(voice, didFinish: voice.spoken[0])
+    let blockedEnd = try await reader.end(of: blocked.id)
+    let failedEnd = try await reader.end(of: failed.id)
+    precondition(blockedEnd.error == "audio-busy")
+    precondition(failedEnd.error == "audio-hardware")
+    precondition(voice.spoken.map(\.speechString) == ["one", "four"])
+    reader.speechSynthesizer(voice, didFinish: voice.spoken[1])
+    let tailEnd = try await reader.end(of: tail.id)
+    precondition(tailEnd.error == nil)
+
+    for policy in [nil, SpeechAudioSession.ambient] {
+      let current = try await reader.speak("tea", lang: "en", audioSession: policy)
+      let words = voice.spoken.last!
+      let hold = reader.hold
+      reader.speechSynthesizer(voice, didStart: words)
+      ExactAudioHold.failures.withLock { $0 = [busy] }
+      do {
+        _ = try await reader.speak("coffee", lang: "en", audioSession: .ambient)
+        fatalError("Replaced speech while the audio session was busy")
+      } catch ModuleCallError.busy(resource: "audioSession") {}
+      precondition(voice.spoken.last === words && hold?.ended != true)
+      reader.speechSynthesizer(voice, didFinish: words)
+      let end = try await reader.end(of: current.id)
+      precondition(end.error == nil, "A refused replacement stopped the current word")
+    }
+    reader.close()
+  }
+
+  @MainActor static func audioSessions() async throws {
+    let reader = SpeechReader()
+    let voice = reader.output
+    let auto = try await reader.speak("tea", lang: "en", audioSession: .ambient)
+    let first = voice.spoken.last!
+    let ambient = reader.hold!
+    precondition(ambient.policy == .ambient && !ambient.ended)
+    reader.speechSynthesizer(voice, didStart: first)
+    voice.onStop = { precondition(!ambient.ended) }
+    let listen = try await reader.speak("tea", lang: "en", audioSession: .voicePrompt)
+    voice.onStop = nil
+    let end = try await reader.end(of: auto.id)
+    precondition(ambient.ended && end.error == "interrupted")
+    let prompt = reader.hold!
+    precondition(prompt.policy == .voicePrompt)
+    reader.speechSynthesizer(voice, didCancel: first)
+    await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+    precondition(!prompt.ended)
+    reader.speechSynthesizer(voice, didFinish: voice.spoken.last!)
+    _ = try await reader.end(of: listen.id)
+    precondition(prompt.ended)
+
+    let ordinary = try await reader.speak("one", lang: "en")
+    let words = voice.spoken.last!
+    let queued = try await reader.speak("two", lang: "en", queue: true, audioSession: .ambient)
+    _ = try await reader.speak("three", lang: "en", queue: true, audioSession: .voicePrompt)
+    precondition(reader.hold == nil && voice.spoken.last === words)
+    reader.speechSynthesizer(voice, didFinish: words)
+    _ = try await reader.end(of: ordinary.id)
+    let second = reader.hold!
+    precondition(second.policy == .ambient && voice.spoken.last?.speechString == "two")
+    reader.speechSynthesizer(voice, didCancel: voice.spoken.last!)
+    _ = try await reader.end(of: queued.id)
+    let third = reader.hold!
+    precondition(second.ended && third.policy == .voicePrompt && !third.ended)
+    reader.close()
+    precondition(third.ended)
   }
 
   @MainActor static func endings() async throws {
@@ -349,6 +565,7 @@ extension SpeechReader {
     while voice.spoken.isEmpty && loading.last?.request.selected == nil { await Task.yield() }
   }
 
+  var hold: ExactAudioHold? { submitted.first?.hold }
   var watching: NSObjectProtocol? { observer }
   var output: AVSpeechSynthesizer { voice }
 }

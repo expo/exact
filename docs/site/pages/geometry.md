@@ -36,7 +36,7 @@ This app passes `exact check` on the web, iOS, macOS, Android, Linux and Windows
 | `rangeFrame(id, start, end)` | The box around some of a text field's characters | Web, iOS, macOS and Linux |
 | `querySelectorAll(selector)` | The `id`s of the elements that carry a word you declared | Web |
 | `langOf(id)` | The language of the text there. See [the language of a section](contract.md#the-language-of-a-section) | All six |
-| `scrollMetrics(id)` | Where a scroller is and how much it holds. See [Is there more below?](#is-there-more-below) | Web, iOS, Android, macOS and Linux |
+| `scrollMetrics(id)` | Where a scroller is and how much it holds. See [Is there more below?](#is-there-more-below) | All six |
 | `elementFromPoint(x, y)` | The `id` of the element in front at a point. See [What is under the pointer?](#what-is-under-the-pointer) | Web, Android and Linux |
 | `elementsFromPoint(x, y)` | The `id`s of all elements at a point, front to back | Web, Android and Linux |
 
@@ -61,7 +61,7 @@ On the web, `measure` gives the height the element would have if its `height` we
 
 ## Is there more below?
 
-`scrollMetrics(id)` answers for a `scroll`, a `list`, or a box with `overflow`. Its `scrollLeft`, `scrollTop`, `scrollWidth`, `scrollHeight`, `clientWidth` and `clientHeight` mean what they mean in a `scroll` event, and an action can read them before anybody scrolls. This works on the web, iOS, Android, macOS and Linux. Here `resize` runs once when the feed appears, and again when its size changes:
+`scrollMetrics(id)` answers for a `scroll`, a `list`, or a box with `overflow`. Its `scrollLeft`, `scrollTop`, `scrollWidth`, `scrollHeight`, `clientWidth` and `clientHeight` mean what they mean in a `scroll` event, and an action can read them before anybody scrolls. This works on all six hosts. Here `resize` runs once when the feed appears, and again when its size changes. Windows has no `resize` or `scrollend`, so call `look` from a button or another action there:
 
 ```contract
 component App:
@@ -87,6 +87,33 @@ component App:
 - To follow the position while it changes, use the `scroll` event.
 - In a standalone iOS app, a component can also read whether a finger rests on a scroller or the scroller still coasts. Declare `exactGeometry(id)` as a resource whose shape has an optional `scroll` record with `phase: string`, as in [this example](interactions.md#hold-new-rows-while-a-finger-drags-a-list). `phase` is `"idle"`, `"tracking"` (a finger rests on it before a drag), `"interacting"` (a drag), `"decelerating"` (it coasts) or `"animating"` (an animated scroll).
 - `exact check` refuses `phase` on the other five hosts. On the web, Android and macOS, use the `scrollend` event to learn when a scroll has ended.
+
+## Follow the size of an element
+
+`exactGeometry(id)` is a resource that follows an element after each layout. Declare the readings you need as optional fields of its shape. Here the `size` of the bar sets the space below the text:
+
+```contract
+type Size = { width: number, height: number }
+type Box = { size: Size? }
+component App:
+  state open = true
+  resource bar = exactGeometry("bar") as shape Box when open
+  derive space = open ? (match bar.size { case some(s) => s.height, case none => 0 }) : 0
+  action toggle:
+    open = !open
+  view:
+    column:
+      column padding-bottom=space:
+        text "Notes"
+      button "Toggle" press=toggle
+      if open:
+        row id="bar" padding=12:
+          text "Draft"
+```
+
+- iOS, macOS and Android measure `size`. The web accepts the field, but it stays `none` there. For a size on the web, use the [`resize`](contract-grammar.md) event, which gives an action the width and height.
+- Linux and Windows refuse `size`. They support `exactGeometry` only for [the rows that show in a virtualized list](interactions.md#know-which-rows-show), which the web reports too.
+- With a `when`, the reading stops while the condition is false. `current(bar)` is then `false`, and `bar` keeps its last value, so test the condition or `current` before you use it.
 
 ## What is under the pointer?
 

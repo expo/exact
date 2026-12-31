@@ -55,6 +55,7 @@ mod signed_out_answer;
 mod sounds;
 mod stale_answer;
 mod states;
+mod surfaces;
 mod svg;
 mod tabs;
 mod text_styles;
@@ -68,7 +69,8 @@ mod width;
 use required_header::Spot;
 pub(crate) use width::horizontal_flex;
 
-/// At most this many warnings from one compile, and then a line that counts the rest. A blank
+/// At most this many warnings from one compile, and then a line that counts the rest. The places
+/// of one id and message count as one, though each is a warning of its own. A blank
 /// SF Symbol's uses, `forma-unreachable` and colours that stay one scheme follow, each site
 /// briefly: a repair of the first twenty would only show the next.
 pub const MAX_WARNINGS: usize = 20;
@@ -154,6 +156,7 @@ pub(crate) fn with_text_styles(
                 positional,
                 attrs,
                 children,
+                instance,
                 ..
             } => {
                 // A component used twice is inlined twice: one line for its source.
@@ -169,7 +172,10 @@ pub(crate) fn with_text_styles(
                 let variant = image.and_then(|source| crate::symbols::variant(source, attrs));
                 out.extend(variant.filter(|_| fresh));
                 out.extend(roles::dialog_role(tag, attrs, span).filter(|_| fresh));
-                out.extend(roles::level_without_heading(tag, attrs).filter(|_| fresh));
+                // The same text component can be a grouped title in one use and body text in another.
+                out.extend(roles::level_without_heading(tag, attrs).filter(|_| {
+                    !matches!(lowered.get(&(span, *instance, tag.clone())), Some(Some(style)) if style.implicit_heading)
+                }));
                 out.extend(roles::keys(attrs, children, span, &controlled).filter(|_| fresh));
                 if fresh {
                     line_height::multiplier(attrs, &mut out);
@@ -280,6 +286,8 @@ pub(crate) fn with_text_styles(
     stale_answer::check(checked, &mut out);
     if cx.named_host != Some("web") {
         live_page::check(checked, &mut out);
+        // The web publisher refuses such a record.
+        surfaces::unknown(checked, &mut out);
     }
     signed_out_answer::check(checked, &mut out);
     first_page::check(checked, &mut out);
@@ -295,7 +303,9 @@ pub(crate) fn with_text_styles(
     let styles = width::StyleIndex::new(&checked.file.styles);
     width::width_padding(&root.view, &styles, &calls, &mut out);
     scroll_bound::scroll_grows(&root.view, &checked.file.styles, &mut out);
-    container::flex_on_block(&root.view, &checked.file.styles, &mut out);
+    let hosts = crate::icons::shipped(cx);
+    let ios = !hosts.is_empty() && hosts.iter().all(|t| t.name == "ios");
+    container::flex_on_block(&root.view, &checked.file.styles, ios, &mut out);
     width::text_px_width(&root.view, &styles, &calls, lowered, &mut out);
     svg::use_foreign_object(&root.view, &mut out);
     borders::check(&root.view, &checked.file.styles, &mut out);

@@ -17,12 +17,15 @@ extension ShareExcerpt {
       itemProviders: items.compactMap { item in
         switch item {
         case let provider as NSItemProvider: provider
+        case let text as String: NSItemProvider(object: text as NSString)
         case let url as URL: NSItemProvider(object: url as NSURL)
         case let image as UIImage: NSItemProvider(object: image)
         default: nil
         }
       })
-    let metadata = preview.flatMap { shareMetadata(nil, title, $0) }
+    let file = items.count == 1 ? (items.first as? NSItemProvider)?.suggestedName : nil
+    let title = title.isEmpty ? file ?? "" : title
+    let metadata = preview != nil || file != nil ? shareMetadata(nil, title, preview) : nil
     if !title.isEmpty || metadata != nil {
       configuration.metadataProvider = {
         switch $0 {

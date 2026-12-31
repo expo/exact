@@ -234,6 +234,35 @@ component A:
     button press=set:
       text "a"
 ---
+== syntax-outlet-content
+routes nav:
+  home "/" Home
+component App:
+  view:
+    main:
+      outlet padding=20
+component Home:
+  view:
+    text "Home"
+---
+== syntax-outlet-key
+# Every visit stays mounted, and each would take the key of the open one.
+routes nav:
+  one "/" One:
+    two "/two" Two
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+component One:
+  view:
+    column navigationKey=`${top(nav).id}`:
+      text "One"
+component Two:
+  view:
+    column:
+      text "Two"
+---
 == syntax-child-request-place
 # A read needs a whole row to own its request (LLP 1191 S4b).
 component App:
@@ -3755,6 +3784,17 @@ component App:
 component App:
   derive outer = pending(saved) ? 1 : 0
 ---
+== type-placeholder-fn
+type Radio = {
+  on: bool,
+  title: string,
+}
+fn silent() -> Radio = Radio(on=false, title="Off")
+component App:
+  resource radio = radioOf() as shape Radio else silent()
+  view:
+    text radio.title
+---
 == type-placeholder-shape
 type Todo = {
   title: string,
@@ -4526,7 +4566,7 @@ routes nav:
   p "/" P
 component App:
   view:
-    outlet(nav)
+    outlet
 component P:
   chrome:
     scroll-edge = primary
@@ -4542,7 +4582,7 @@ component App:
   state shown = true
   view:
     column:
-      outlet(nav)
+      outlet
       row(role="tablist", display=(shown ? "flex" : "none")):
         text("Tabs")
 component P:
@@ -4556,7 +4596,7 @@ routes nav:
   p "/" P
 component App:
   view:
-    outlet(nav)
+    outlet
 component P:
   state hide = false
   chrome:
@@ -4570,7 +4610,7 @@ routes nav:
   p "/" P
 component App:
   view:
-    outlet(nav)
+    outlet
 component P:
   chrome:
     tab-bar = false

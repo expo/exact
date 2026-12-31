@@ -15,56 +15,119 @@ struct WidgetEntry: TimelineEntry {
 
 /// The App Group in which the app saves what its widgets show.
 func widgetFolder() -> URL? {
-  Bundle.main.bundleIdentifier.flatMap {
-    FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.\($0)")
-  }
+  #if os(macOS)
+    guard let group = macWidgetGroup else { return nil }
+  #else
+    guard let id = Bundle.main.bundleIdentifier else { return nil }
+    let group = "group.\(id)"
+  #endif
+  return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
 }
 
 struct WidgetProvider: TimelineProvider {
   let kind: String
 
   private func entry(
-    _ context: Context, plan: Bool, date: Date = Date(), props: String? = nil
+    _ size: CGSize, plan: Bool
   ) -> WidgetEntry {
     let bundle = Bundle.main
-    let app = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+    let app =
+      bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+      ?? bundle.object(forInfoDictionaryKey: "CFBundleName") as? String
     let file = plan ? bundle.url(forResource: kind, withExtension: "plan") : nil
     return WidgetEntry(
-      date: date, kind: kind, app: app ?? "", size: context.displaySize,
-      plan: file.flatMap { try? Data(contentsOf: $0) }, props: props)
+      date: Date(), kind: kind, app: app ?? "", size: size,
+      plan: file.flatMap { try? Data(contentsOf: $0) })
   }
 
-  /// What the app saved (LLP 1126.000 D8), from the entry that is due now.
-  func saved(_ context: Context) -> [WidgetEntry] {
-    let text = try? widgetFolder().map {
-      try String(contentsOf: $0.appendingPathComponent("\(kind).values"), encoding: .utf8)
-    }
+  private func entries(_ size: CGSize, at now: Date) -> [WidgetEntry] {
+    let text: String? =
+      if refreshes {
+        refreshWidget(kind, at: now) ?? saved()
+      } else {
+        saved()
+      }
+    let plan = entry(size, plan: true)
     let entries = (text ?? "").split(separator: "\n").compactMap { line -> WidgetEntry? in
       let parts = line.split(separator: " ", maxSplits: 1)
       guard parts.count == 2, let date = Double(parts[0]) else { return nil }
-      return entry(
-        context, plan: true, date: Date(timeIntervalSince1970: date / 1000),
-        props: String(parts[1]))
+      return WidgetEntry(
+        date: Date(timeIntervalSince1970: date / 1000), kind: kind, app: plan.app, size: plan.size,
+        plan: plan.plan, props: String(parts[1]))
     }
-    guard let due = entries.lastIndex(where: { $0.date <= Date() }) else {
-      return [entry(context, plan: false)] + entries
+    guard let due = entries.lastIndex(where: { $0.date <= now }) else {
+      return [entry(size, plan: false)] + entries
     }
     return Array(entries[due...])
   }
 
-  func placeholder(in context: Context) -> WidgetEntry { entry(context, plan: true) }
+  /// A published value changes when the app requests a reload. A standalone or compiled
+  /// refresh needs a new request once its last entry is on screen.
+  var refreshes: Bool {
+    Bundle.main.url(forResource: kind, withExtension: "refresh") != nil
+  }
+
+  func timelineData(_ size: CGSize, choices: WidgetSelection = WidgetSelection()) -> (
+    [WidgetEntry], Date?
+  ) {
+    let now = Date()
+    var entries = entries(size, at: now)
+    for index in entries.indices { entries[index].choices = choices }
+    let next = max(entries.last?.date ?? now, now.addingTimeInterval(15 * 60))
+    return (entries, refreshes ? next : nil)
+  }
+
+  func timeline(_ size: CGSize, choices: WidgetSelection = WidgetSelection()) -> Timeline<
+    WidgetEntry
+  > {
+    let (entries, next) = timelineData(size, choices: choices)
+    return Timeline(entries: entries, policy: next.map(TimelineReloadPolicy.after) ?? .never)
+  }
+
+  func timeline(_ context: Context, choices: WidgetSelection = WidgetSelection()) -> Timeline<
+    WidgetEntry
+  > {
+    timeline(context.displaySize, choices: choices)
+  }
+
+  private func saved() -> String? {
+    try? widgetFolder().map {
+      try String(contentsOf: $0.appendingPathComponent("\(kind).values"), encoding: .utf8)
+    }
+  }
+
+  func placeholder(in context: Context) -> WidgetEntry { entry(context.displaySize, plan: true) }
 
   /// The gallery shows the values of `preview`. A placed widget never does.
+  func snapshot(_ size: CGSize, isPreview: Bool) -> WidgetEntry {
+    isPreview ? entry(size, plan: true) : entries(size, at: Date())[0]
+  }
+
   func snapshot(_ context: Context) -> WidgetEntry {
-    context.isPreview ? entry(context, plan: true) : saved(context)[0]
+    snapshot(context.displaySize, isPreview: context.isPreview)
   }
 
   func getSnapshot(in context: Context, completion: @escaping (WidgetEntry) -> Void) {
-    completion(snapshot(context))
+    let size = context.displaySize
+    let preview = context.isPreview
+    if !preview && refreshes {
+      DispatchQueue.global(qos: .userInitiated).async {
+        completion(self.snapshot(size, isPreview: false))
+      }
+    } else {
+      completion(snapshot(size, isPreview: preview))
+    }
   }
 
   func getTimeline(in context: Context, completion: @escaping (Timeline<WidgetEntry>) -> Void) {
-    completion(Timeline(entries: saved(context), policy: .never))
+    let size = context.displaySize
+    if refreshes {
+      DispatchQueue.global(qos: .userInitiated).async {
+        completion(self.timeline(size))
+      }
+    } else {
+      completion(timeline(size))
+    }
   }
 }
 

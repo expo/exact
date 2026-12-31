@@ -230,7 +230,7 @@ impl Account {
             let module = self.is_linked() && plan.module_named(name).is_some();
             let native = module
                 || exact_plan::is_account_source(name)
-                || matches!(name, "exactTime" | "exactViewport");
+                || matches!(name, "exactTime" | "exactViewport" | exact_plan::FRAMES);
             let requests = plan
                 .fetches
                 .iter()

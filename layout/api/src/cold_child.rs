@@ -13,6 +13,8 @@ pub struct ChildSummary {
     pub end_margin_strut: MarginStrut,
     pub bfc_block_offset: Option<LayoutUnit>,
     pub proof: HeightProof,
+    /// Whether it leaves positioned boxes to a box around it.
+    pub hands_up: bool,
 }
 
 impl ChildSummary {
@@ -26,6 +28,7 @@ impl ChildSummary {
             end_margin_strut: f.end_margin_strut,
             bfc_block_offset: f.bfc_block_offset,
             proof: f.proof,
+            hands_up: !f.out_of_flow.is_empty(),
         }
     }
 }
@@ -121,8 +124,47 @@ impl FragmentArena {
         Some(child)
     }
 
-    /// Whether the children of `list` overflow neither edge of a patched box that got shorter,
-    /// to `height`. What they overflowed was inside it, and the later ones have moved up.
+    /// As [`Self::read_child`], for a parent that calls [`Self::take_handed_up`] when the answer
+    /// `hands_up` boxes.
+    #[inline(always)]
+    pub fn read_open_child(&self, id: FragmentId, style: &BoxStyle) -> Option<ChildSummary> {
+        let (child, floats) = self.with(id, |f| {
+            (ChildSummary::new(f, style), f.exclusions_out.is_some())
+        });
+        if floats {
+            self.release(id);
+            return None;
+        }
+        Some(child)
+    }
+
+    /// Adds to `list` the absolute boxes that `child` leaves to a box around it, at their static
+    /// positions in its parent. `None` if it leaves another kind of box.
+    #[cold]
+    #[inline(never)]
+    pub fn take_handed_up(
+        &self,
+        tree: &dyn LayoutTree,
+        child: PlacedChild,
+        list: &mut alloc::vec::Vec<OutOfFlow>,
+    ) -> Option<()> {
+        self.with(child.fragment, |f| {
+            for entry in f.out_of_flow.iter() {
+                let entry = entry.forwarded(child.offset, f, tree);
+                if entry.containing_block.is_some()
+                    || tree.style(entry.node).position != Position::Absolute
+                {
+                    return None;
+                }
+                list.push(entry);
+            }
+            Some(())
+        })
+    }
+
+    /// Whether the children of `list` overflow neither edge of a patched box of this `height`. A
+    /// patch in which a child shrank asks it even where others grew by as much: a child between
+    /// them can have moved out of the box.
     pub fn holds_overflow(
         &self,
         tree: &dyn LayoutTree,
@@ -217,6 +259,7 @@ impl ColdObs {
             fragment,
             ineligible: false,
             content_height: ContentHeight::Unread,
+            content_before_height: false,
             intrinsic_sizes: None,
             max_content_only: false,
             allows: false,
@@ -258,6 +301,9 @@ impl ColdContext<'_> {
         space: &ConstraintSpace,
         children: &dyn Fn() -> usize,
     ) -> Option<u64> {
+        // `leaves_containing_blocks` marks boxes for `prev_serial` below, and passes over a table
+        // that contains a box for its row. No one-pass solver takes a table.
+        debug_assert!(info.style.display != crate::Display::Table);
         let prev = self.prev?;
         let same = ctx.arena.with_space(prev, |f, kept| {
             f.node == node
@@ -339,13 +385,13 @@ impl ColdContext<'_> {
         &mut self,
         ctx: &StepContext<'_>,
         (node, info): (NodeKey, &NodeInfo<'_>),
-        space: ConstraintSpace,
+        space: &ConstraintSpace,
         prev: Option<FragmentId>,
         used: u8,
         budget: &mut Budget,
     ) -> Option<(FragmentId, u64)> {
         let solver = info.style.display.child_solver();
-        let question = QuestionKind::Layout(space);
+        let question = QuestionKind::Layout(*space);
         match self.try_answer(solver, &question, &ctx.cold_child(node), prev, used, budget)? {
             Ok(FrameAnswer::Layout(id)) => Some((id, self.last_serial())),
             _ => None,
@@ -360,12 +406,12 @@ impl ColdContext<'_> {
         &mut self,
         ctx: &StepContext<'_>,
         child: (NodeKey, &NodeInfo<'_>),
-        space: ConstraintSpace,
+        space: &ConstraintSpace,
         slot: Option<(FragmentId, usize)>,
         prev: Option<FragmentId>,
         budget: &mut Budget,
     ) -> Option<(FragmentId, u64, bool)> {
-        let earlier = match self.reuse_child(ctx, slot, child, &space) {
+        let earlier = match self.reuse_child(ctx, slot, child, space) {
             Ok((id, in_slot)) => {
                 self.answers_taken += u32::from(!in_slot || self.prev_holds_taken);
                 return Some((id, 0, in_slot));
@@ -373,7 +419,7 @@ impl ColdContext<'_> {
             Err(earlier) => earlier,
         };
         let solved = self.ask_child(ctx, child, space, prev.or(earlier), 0, budget);
-        let (id, run) = self.or_general(child, &space, solved, 0, budget)?;
+        let (id, run) = self.or_general(child, space, solved, 0, budget)?;
         Some((id, run, false))
     }
 
@@ -386,7 +432,7 @@ impl ColdContext<'_> {
         &mut self,
         ctx: &StepContext<'_>,
         child: (NodeKey, &NodeInfo<'_>),
-        space: ConstraintSpace,
+        space: &ConstraintSpace,
         slot: Option<(FragmentId, usize)>,
         (first, taken): (FragmentId, bool),
         budget: &mut Budget,
@@ -395,7 +441,7 @@ impl ColdContext<'_> {
             self.keep_layout(child.0, child.1.style.display.child_solver(), first);
         }
         // The layout in `slot` can be an earlier turn's.
-        if let Ok((id, in_slot)) = self.reuse_child(ctx, slot, child, &space) {
+        if let Ok((id, in_slot)) = self.reuse_child(ctx, slot, child, space) {
             self.answers_taken += u32::from(!in_slot || self.prev_holds_taken);
             return Some((id, 0, in_slot));
         }
@@ -403,7 +449,7 @@ impl ColdContext<'_> {
         self.prev_holds_taken = taken;
         self.prev_of_this_run = true;
         let solved = self.ask_child(ctx, child, space, Some(first), 0, budget);
-        let answer = self.or_general(child, &space, solved, 0, budget);
+        let answer = self.or_general(child, space, solved, 0, budget);
         (self.prev_holds_taken, self.prev_of_this_run) = outer;
         answer.map(|(id, run)| (id, run, false))
     }

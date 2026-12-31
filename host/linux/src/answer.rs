@@ -9,6 +9,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 pub(crate) enum Mail {
     /// The answer to the call with this number.
     Called(u64, Result<Vec<u8>, CallFailure>),
+    /// The answer to the call as an IBSL v1 table shared without a copy (LLP 1279 D4).
+    #[cfg(feature = "app-code")]
+    CalledTable(u64, exact_engine_api::SharedBytes),
     Fetched(Capability, Reply),
     #[cfg(feature = "loopback-stream")]
     Records(crate::ndjson::Batch),
@@ -19,8 +22,11 @@ pub(crate) enum Mail {
     #[cfg(any(test, feature = "services"))]
     Sent(u64, Arc<crate::providers::Line>),
     /// The app's data source asks for its live queries to be read again.
-    #[cfg(feature = "queries")]
+    #[cfg(any(feature = "queries", feature = "linked-queries"))]
     Reread,
+    /// A person clicked a reminder, which can name a page.
+    #[cfg(feature = "reminder-clicks")]
+    Reminder(Option<String>),
     /// What was typed on the system's keyboard, or nothing if it was put away.
     Typed(Option<String>),
 }
@@ -67,6 +73,18 @@ impl Mailbox {
 
     pub(crate) fn put(&self, mail: Mail) {
         held(&self.mail).push(mail);
+        if let Some(wake) = held(&self.wake).as_ref() {
+            wake();
+        }
+    }
+
+    #[cfg(feature = "app-code")]
+    pub(crate) fn put_quiet(&self, mail: Mail) {
+        held(&self.mail).push(mail);
+    }
+
+    #[cfg(feature = "app-code")]
+    pub(crate) fn wake(&self) {
         if let Some(wake) = held(&self.wake).as_ref() {
             wake();
         }
@@ -152,12 +170,24 @@ impl Answer {
         self.call
     }
 
-    #[cfg(any(test, feature = "services", feature = "queries"))]
+    #[cfg(any(
+        test,
+        feature = "app-code",
+        feature = "services",
+        feature = "queries",
+        feature = "linked-queries"
+    ))]
     pub(crate) fn mailbox(&self) -> &Arc<Mailbox> {
         &self.mailbox
     }
 
-    #[cfg(any(test, feature = "services"))]
+    #[cfg(any(
+        test,
+        feature = "app-code",
+        feature = "services",
+        feature = "queries",
+        feature = "linked-queries"
+    ))]
     pub(crate) fn discard(mut self) {
         self.given = true;
     }
@@ -192,9 +222,14 @@ impl Answer {
 
     pub(crate) fn fail_or(self, value: Result<Vec<u8>, String>, kind: CallFailureKind) {
         self.complete(value.map_err(|message| {
-            // The word that the other hosts give for it (LLP 1172.008.003 D4).
-            let denied = message.starts_with("PermissionDenied: ");
-            let code = denied.then(|| "PermissionDenied".to_owned());
+            // The words that the other hosts give for it (LLP 1172.008.003 D4). A message such as
+            // `INVALID_IMAGE` is its own code.
+            let named =
+                !message.is_empty() && message.bytes().all(|b| b.is_ascii_uppercase() || b == b'_');
+            let code = match message.starts_with("PermissionDenied: ") {
+                true => Some("PermissionDenied".to_owned()),
+                false => named.then(|| message.clone()),
+            };
             CallFailure::with_source_code(kind, message, code)
         }));
     }
@@ -202,6 +237,18 @@ impl Answer {
     pub(crate) fn complete(mut self, reply: Result<Vec<u8>, CallFailure>) {
         self.given = true;
         self.mailbox.put(Mail::Called(self.call, reply));
+    }
+
+    #[cfg(feature = "app-code")]
+    pub(crate) fn complete_quiet(mut self, reply: Result<Vec<u8>, CallFailure>) {
+        self.given = true;
+        self.mailbox.put_quiet(Mail::Called(self.call, reply));
+    }
+
+    #[cfg(feature = "app-code")]
+    pub(crate) fn complete_table_quiet(mut self, table: exact_engine_api::SharedBytes) {
+        self.given = true;
+        self.mailbox.put_quiet(Mail::CalledTable(self.call, table));
     }
 }
 

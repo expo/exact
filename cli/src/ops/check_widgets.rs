@@ -6,8 +6,8 @@ use std::path::Path;
 pub(super) fn widgets_elsewhere(host: &str, manifest: &serde_json::Value) -> Option<Diagnostic> {
     manifest["widgets"]
         .get(0)
-        .filter(|_| !matches!(host, "ios" | "android" | "preview"))?;
-    let message = format!("`widgets` in app.json has no effect on {host}. An iPhone app and an Android app have them: run `exact build ios` or `exact build android`.");
+        .filter(|_| !matches!(host, "ios" | "macos" | "android" | "preview"))?;
+    let message = format!("`widgets` in app.json has no effect on {host}. Build widgets with `exact build ios`, `exact build macos` or `exact build android`.");
     Some(Diagnostic::new(ids::CHECK_WARNING, message).actual("widgets"))
 }
 
@@ -47,11 +47,23 @@ pub(super) fn widgets(
     let timelines = contract::snapshot::timelines(&entries, plan)?;
     contract::snapshot::row_lists(manifest, plan)?;
     let needs = (collection
+        || manifest.json.pointer("/host/ios/widgetBundle").is_some()
         || exact_apple_tool::selection::app_drawers_requested(plan, app_dir, false))
     .then_some(contract::PLACED_ON_IOS);
     contract::placed_widgets(manifest, plan, needs)?;
-    let valued = |kind: &str| !account && timelines.iter().any(|t| t.kind == kind);
-    let missing = entries.iter().filter(|(kind, _)| !valued(kind));
+    let app_code_sources = exact_apple_tool::build::app_code::sources(app_dir).unwrap_or_default();
+    let valued = |kind: &str, entry: &contract::snapshot::Entry| {
+        if let contract::snapshot::Declaration::Widget(widget) = &entry.declaration {
+            if app_code_sources
+                .iter()
+                .any(|source| source == &widget.refresh)
+            {
+                return true;
+            }
+        }
+        !account && timelines.iter().any(|t| t.kind == kind)
+    };
+    let missing = entries.iter().filter(|(kind, entry)| !valued(kind, entry));
     warnings.extend(missing
         .filter_map(|(kind, entry)| {
             if let contract::snapshot::Declaration::Activity(_) = entry.declaration {
@@ -130,3 +142,7 @@ pub(super) fn android_activities(
     let shown = contract::snapshot::live_updates(app_dir, manifest);
     shown.err().unwrap_or_default()
 }
+
+#[cfg(test)]
+#[path = "check_widgets_tests.rs"]
+mod tests;

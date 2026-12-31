@@ -1,4 +1,6 @@
 function blurActive(id){
-  const doc=r.ownerDocument,node=doc.activeElement;
-  if(node&&node!==doc.body&&r.contains(node)&&(id===undefined||node.id===id))node.blur?.();
+  const node=document.activeElement;
+  if(node===document.body||!r.contains(node))return;
+  const domId=node.id;
+  if(id===undefined||domId===id)node.blur?.();
 }

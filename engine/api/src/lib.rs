@@ -15,6 +15,7 @@ use alloc::{
 #[doc(hidden)]
 pub mod reply_authority;
 
+use alloc::collections::VecDeque;
 use core::num::NonZeroU64;
 pub use exact_location::{location_of, Refusal};
 pub use exact_model::{
@@ -128,6 +129,14 @@ pub enum WindowPlacement {
     Automatic,
     Tab,
     Separate,
+}
+
+/// Only an explicit discard can remove a visit that still has edits after a save.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DepartureAnswer {
+    KeepEditing,
+    Discard,
+    Saved,
 }
 
 /// Commit-drained outbound window intent emitted by a session (`LLP 1212.000` D3/D4).
@@ -281,222 +290,6 @@ pub enum Event {
         source: u64,
         destination: u64,
     },
-}
-
-/// A single pointer edge addressed to the mount where the test started the drag.
-#[cfg(not(any(exact_core_no_std, exact_core_product)))]
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Touch {
-    pub node: Node,
-    pub mount: u32,
-    pub phase: TouchPhase,
-    pub offset: [f64; 2],
-    pub client: [f64; 2],
-}
-
-/// A declared event from the mount that sends it, which may be gone when it arrives.
-#[cfg(not(any(exact_core_no_std, exact_core_product)))]
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ViewEvent {
-    pub node: Node,
-    pub generation: u32,
-    pub event: String,
-    /// The payload as JSON text.
-    pub payload: Option<String>,
-}
-
-#[cfg(not(any(exact_core_no_std, exact_core_product)))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum TouchPhase {
-    Down,
-    Move,
-    Up,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub enum FieldAction {
-    /// The node and generation of the element that had the focus, if it is known.
-    Focus(Option<(Node, u32)>),
-    Change(String),
-    /// The node and generation of the element that takes the focus, if there is one.
-    Blur(Option<(Node, u32)>),
-    Submit,
-    /// The formats at the caret or across the selection of a Markdown field.
-    #[cfg(feature = "contact-input")]
-    Formats(Box<MarkdownSelection>),
-    Control(ControlEdit),
-    /// The pointer over a shown element.
-    #[cfg(feature = "contact-input")]
-    Contact(Box<Contact>),
-    /// What a person has selected in a paragraph.
-    #[cfg(feature = "contact-input")]
-    Select(Box<TextSelection>),
-    Choose(Box<FieldChoice>),
-    /// The session's Picked metadata, an empty string when the copy failed, or None when the
-    /// person cancelled. Only the presenting window can resolve the handles.
-    Files(Option<String>),
-    Dialog(Box<DialogInput>),
-    /// A pointer crossing on a shown control, including a non-pressable group.
-    /// The viewport box under the pointer, or None on leave.
-    Hover(Option<[f32; 4]>),
-    /// A secondary click or a menu key on a shown element of any kind.
-    #[cfg(feature = "context-input")]
-    ContextMenu,
-    /// An element entered or left its viewport. `ratio` is the part of it that shows.
-    #[cfg(feature = "intersect-input")]
-    Intersect {
-        inside: bool,
-        ratio: f64,
-    },
-    /// An element has another size, which the engine reads from its layout.
-    #[cfg(feature = "intersect-input")]
-    Resize,
-}
-
-/// The part of a paragraph that is selected. An empty one has no text and no lines.
-#[cfg(feature = "contact-input")]
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct TextSelection {
-    pub text: String,
-    /// UTF-16 units of the paragraph's text before it.
-    pub start: u32,
-    /// Its box in each line, in layout pixels from the corner of the viewport.
-    pub lines: Vec<[f32; 4]>,
-}
-
-/// What a Markdown field says of its selection. Its editor keeps the offsets.
-#[cfg(feature = "contact-input")]
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MarkdownSelection {
-    pub formats: String,
-    pub mixed: bool,
-    pub link: String,
-    pub unavailable: String,
-}
-
-/// A completed pointer press in layout pixels. Keyboard and assistive activation use Press.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct MouseRelease {
-    pub client: [f32; 2],
-    /// Present when the host places the control itself, relative to its border box.
-    pub border: Option<[f32; 2]>,
-    /// Bits 0 through 3 are Shift, Control, Alt and Meta, bits 4 and 5 the [`PointerType`], and
-    /// bits 6 and 7 Caps Lock and Num Lock.
-    pub modifiers: u8,
-    pub detail: u32,
-}
-
-impl Contact {
-    /// Whether `next` is a move that can stand for this one too.
-    pub fn joins(&self, next: &Self) -> bool {
-        matches!(self.edge, ContactEdge::Move | ContactEdge::Over)
-            && (self.edge, self.pointer, self.at.modifiers)
-                == (next.edge, next.pointer, next.at.modifiers)
-            // The move that starts a drag still names what it is over.
-            && self.aim.is_none() == next.aim.is_none()
-    }
-}
-
-impl ContactEdge {
-    /// Whether the press is over.
-    pub fn ends(self) -> bool {
-        matches!(self, Self::Up | Self::Cancel)
-    }
-}
-
-impl MouseRelease {
-    pub fn press(self, node: Node) -> Event {
-        Event::MousePress {
-            node,
-            release: self,
-        }
-    }
-
-    pub fn valid(self) -> bool {
-        self.detail > 0
-            && self.modifiers >> 4 & 3 <= PointerType::Pen as u8
-            && self.client.into_iter().all(f32::is_finite)
-            && self
-                .border
-                .is_none_or(|p| p.into_iter().all(f32::is_finite))
-    }
-}
-
-/// The pointer over an element, as a host tells it to an app.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Contact {
-    pub edge: ContactEdge,
-    pub at: MouseRelease,
-    pub pointer: PointerType,
-    /// From 0 to 1.
-    pub pressure: f32,
-    /// How far it is from its last event.
-    pub moved: [f32; 2],
-    /// The point of the border box over the event's target. Without one, the target is the
-    /// element that holds the pointer.
-    pub aim: Option<[f32; 2]>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ContactEdge {
-    Down,
-    /// It moved during the press.
-    Move,
-    /// It moved with no button down.
-    Over,
-    Up,
-    /// The system or the app ended the press.
-    Cancel,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum PointerType {
-    Mouse,
-    Touch,
-    Pen,
-}
-
-/// A displayed command button, or a dismissal request addressed to the
-/// dialog itself when there is no button. The worker retains the visit.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct DialogInput {
-    pub release: Option<MouseRelease>,
-    pub command: Option<String>,
-    pub name: String,
-    pub dialog: Node,
-    pub generation: u32,
-    pub top: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub enum ControlEdit {
-    Toggle,
-    Adjust {
-        value: f64,
-        commit: bool,
-    },
-    /// The end of a drag. Its adjustments already sent `input`, so only `change` follows.
-    Commit(f64),
-}
-
-/// The displayed option. Equal titles or values need not identify the same child.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FieldChoice {
-    pub node: Node,
-    pub generation: u32,
-    pub title: String,
-    pub value: String,
-    pub enabled: bool,
-}
-
-impl FieldChoice {
-    /// The title and the line under it. The compiler joins the two with a tab and a line break.
-    pub fn lines(&self) -> (&str, Option<&str>) {
-        match self.title.split_once("\t\n") {
-            Some((title, line)) => (title, Some(line)),
-            None => (&self.title, None),
-        }
-    }
 }
 
 /// Milliseconds on the session clock at input admission.
@@ -730,6 +523,72 @@ pub enum FailureKind {
     Status,
     Decode,
 }
+/// Shared read-only bytes that cross the host and engine boundary without copying (for example
+/// an IBSL v1 table owned or borrowed by a compiled app library, LLP 1279 D4).
+#[derive(Clone)]
+pub struct SharedBytes(alloc::sync::Arc<dyn AsRef<[u8]> + Send + Sync>);
+
+impl SharedBytes {
+    pub fn new<T: AsRef<[u8]> + Send + Sync + 'static>(bytes: T) -> Self {
+        Self(alloc::sync::Arc::new(bytes))
+    }
+
+    #[inline]
+    pub fn as_slice(&self) -> &[u8] {
+        (*self.0).as_ref()
+    }
+}
+
+impl core::ops::Deref for SharedBytes {
+    type Target = [u8];
+
+    #[inline]
+    fn deref(&self) -> &[u8] {
+        self.as_slice()
+    }
+}
+
+impl AsRef<[u8]> for SharedBytes {
+    #[inline]
+    fn as_ref(&self) -> &[u8] {
+        self.as_slice()
+    }
+}
+
+impl From<Vec<u8>> for SharedBytes {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self::new(bytes)
+    }
+}
+
+impl core::fmt::Debug for SharedBytes {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("SharedBytes")
+            .field(&self.as_slice().len())
+            .finish()
+    }
+}
+
+impl PartialEq for SharedBytes {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for SharedBytes {}
+
+impl Serialize for SharedBytes {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.as_slice().serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SharedBytes {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Vec::<u8>::deserialize(deserializer).map(Self::new)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Reply {
     Response {
@@ -746,6 +605,9 @@ pub enum Reply {
     /// When the interim engine's data layer rejects a value of another type or a call answer for
     /// HTTP work, delivery spends the capability and reports `ReplyRefused`.
     Called(Result<Vec<u8>, CallFailure>),
+    /// The answer to a [`Call`] as an IBSL v1 table shared without a copy (LLP 1279 D4).
+    /// Turned into the engine's values in one pass without the plan's value encoding in between.
+    CalledTable(SharedBytes),
     /// The terminal answer to a [`DurableWork`] item, delivered to a `Kind::Durable(Recovery)`
     /// capability. Delivered to one-shot HTTP or app-call work, it is refused as `Called` is for
     /// HTTP work: `ReplyRefused` where the interim engine's data layer rejects it on a one-shot
@@ -1115,6 +977,74 @@ impl Event {
             _ => None,
         }
     }
+
+    /// The input that a displayed target carries, or this one.
+    fn shown_input(&self) -> &Self {
+        match self {
+            Self::Shown { input, .. } => input,
+            input => input,
+        }
+    }
+
+    /// Whether this edit makes `held`, an earlier edit of the same field, unnecessary. An edit
+    /// carries the whole text. An app can tell a provisional IME edit from a committed one, so
+    /// neither replaces the other.
+    pub fn replaces_edit(&self, held: &Self) -> bool {
+        if let (Self::Shown { generation: a, .. }, Self::Shown { generation: b, .. }) = (self, held)
+        {
+            if a != b {
+                return false;
+            }
+        }
+        let (edit, held) = (self.shown_input(), held.shown_input());
+        edit.text_edit_node().is_some()
+            && edit.text_edit_node() == held.text_edit_node()
+            && core::mem::discriminant(edit) == core::mem::discriminant(held)
+    }
+
+    /// The field whose next edit has this selection. UIKit posts the two one after the other.
+    fn edit_selection_node(&self) -> Option<Node> {
+        #[cfg(exact_native)]
+        if let Self::Native {
+            target,
+            kind: exact_scene::NativeEvent::SelectionChange,
+            request: 0,
+            ..
+        } = self
+        {
+            return Some(target.node);
+        }
+        None
+    }
+}
+
+/// Waiting inputs from which a newer edit of a field takes the place of the one before it. The
+/// rest of a host's queue is for what follows the text, such as a press on Save.
+pub const WAITING_EDITS: usize = 8;
+
+/// Remove the edit that `edit` replaces, with its selection. Any other input after the waiting
+/// edit keeps it, because that input must see it.
+pub fn retire_waiting_edit<T>(
+    waiting: &mut VecDeque<T>,
+    edit: &Event,
+    event: impl Fn(&T) -> &Event,
+) {
+    let field = edit.shown_input().text_edit_node();
+    if field.is_none() || waiting.len() < WAITING_EDITS {
+        return;
+    }
+    let selects = |waiting: &VecDeque<T>, i: usize| {
+        event(&waiting[i]).shown_input().edit_selection_node() == field
+    };
+    let newest = waiting.len() - 1;
+    let held = newest - usize::from(selects(waiting, newest));
+    if !edit.replaces_edit(event(&waiting[held])) {
+        return;
+    }
+    waiting.remove(held);
+    if selects(waiting, held - 1) {
+        waiting.remove(held - 1);
+    }
 }
 
 /// Input posted by the trusted host against a displayed target.
@@ -1249,6 +1179,8 @@ pub trait DialogCommands: Engine {
 mod drawing;
 #[cfg(exact_canvas_draw)]
 pub use drawing::*;
+mod inputs;
+pub use inputs::*;
 mod viewport;
 pub use viewport::{
     ContentOwnerId, ControllerMargins, EnvViewport, LayoutEnv, LayoutRegions, NavigationClearance,
@@ -1306,6 +1238,9 @@ pub struct SheetGeometry {
 /// source uses the authored fallback. A measured zero is authoritative.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct WindowInsets {
+    /// AppKit's left and right spacing inside a container's safe area.
+    #[cfg(exact_mac_margins)]
+    pub margins: [f32; 2],
     pub content: Option<SafeAreaInsets>,
     pub screen: Option<SafeAreaInsets>,
     /// With a hierarchy, report session, content and screen in window points.
@@ -1324,8 +1259,8 @@ pub struct WindowInsets {
 
 impl WindowInsets {
     /// Reduce Motion, Reduce Transparency, Increase Contrast, Differentiate
-    /// Without Color, Show Borders and the screen orientation.
-    pub const DISPLAY: u32 = 0b111 | (0b11 << 19) | (0b1111 << 21);
+    /// Without Color, Show Borders, screen orientation, sidebar size and Liquid Glass availability.
+    pub const DISPLAY: u32 = 0b111 | (0b11 << 19) | (0b1111 << 21) | (0b111 << 27);
 }
 
 /// A native host reports all four insets with the viewport before opening the

@@ -36,6 +36,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "calendar",
     "uniform",
     "confirmation",
+    "departure",
     "display-corner",
     "embedding",
     "excerpt",
@@ -44,8 +45,10 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "keyboard",
     "page",
     "panes",
+    "phone",
     "pointer",
     "press",
+    "preview",
     "quick-actions",
     "reader",
     "restart",
@@ -59,6 +62,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "sheet-stops",
     "spotlight",
     "title",
+    "tooltips",
     "url-result",
 ];
 
@@ -128,6 +132,7 @@ fn applier_and_swift_stay_within_their_ceilings() {
     }
     let optional = [
         "swift/Button.swift",
+        "swift/BundledPlan.swift",
         "tabs/TabBarHost.swift",
         "canvas/swift/CanvasView.swift",
     ];
@@ -224,6 +229,7 @@ fn swift_files_are_formatted() {
     let mut unformatted = Vec::new();
     let folders = [
         "swift",
+        "intents",
         "scene",
         "share",
         "share-files",
@@ -233,6 +239,7 @@ fn swift_files_are_formatted() {
         "account-origin/swift",
         "row-raster",
         "selection",
+        "vertical",
         "image-pipeline",
         "video",
         "native-views",
@@ -584,6 +591,8 @@ fn chat_list_recycling_ime_keyboard_and_live_region_guards_hold() {
 #[test]
 fn bundled_plan_requests_safe_mapping() {
     let applier = include_str!("../swift/Applier.swift");
+    let retained = include_str!("../swift/BundledPlan.swift");
+    assert!(retained.contains("NSData(contentsOf: url, options: .mappedIfSafe)"));
     let (_, loader) = applier.split_once("func loadBundledPlan()").unwrap();
     let (body, _) = loader.split_once("\n}").unwrap();
     assert!(body.contains("Data(contentsOf: url, options: .mappedIfSafe)"));
@@ -868,8 +877,23 @@ fn scene_activity_preserves_url_components_and_window_precedence() {
     let scene = app("willConnectTo session:", "prepareAppTransport(");
     let connect = scene.split_once('{').unwrap().1;
     let fallback = app("private func supportsWindowRestoration", "\n");
-    let support = part(window, "func supportsWindowRestoration", "\n");
-    let export = method(window, "func exportRestorationActivity");
+    let record = include_str!("../restoration/SceneRecord.swift");
+    let support = part(record, "func supportsWindowRestoration", "\n");
+    let export = method(record, "static func export(");
+    let restore = method(record, "static func restore(");
+    let canvas = include_str!("../restoration/CanvasLaunch.swift");
+    let launch = app("launchWhenMounted(self, session)", "#endif");
+    let applier = include_str!("../swift/Applier.swift");
+    let mounted = part(
+        applier,
+        "let raw = try makeMountedCanvasSession()",
+        "} catch",
+    );
+    assert!(mounted
+        .split_once("session = raw")
+        .unwrap()
+        .1
+        .contains("resumeCanvasLaunch(self)"));
     let probe = r#"
 import Foundation
 SPOTLIGHT
@@ -896,12 +920,18 @@ final class UIApplication {
   let connectedScenes = [1]
 }
 class UIViewController {}
+class UIView {}
+MOUNT_FALLBACK
+RESUME_FALLBACK
+CANVAS
+func readyForClicks(_: SessionView) {}
 FALLBACK
 SUPPORT
 struct UIWindowScene {}
 typealias UIScene = UIWindowScene
 func makeWindowScreen(_ scene: UIWindowScene) -> ScreenController { ScreenController() }
-struct Context { let url: URL }
+struct Context: Hashable { let url: URL }
+typealias UIOpenURLContext = Context
 struct Options { let userActivities: [NSUserActivity]; let urlContexts: [Context]; let row: String? }
 func reminderLocation(_: UIWindowScene, _: Options) -> String? { nil }
 func quickActionLocation(_: ScreenController, _ options: Options) -> String? { options.row }
@@ -915,30 +945,61 @@ final class ScreenController: UIViewController {
   var sessions: [SessionView] = []
   var soleSession: SessionView? { sessions.count == 1 ? sessions.first : nil }
   var opened: [String] = []
-  func open(_ route: String) { opened.append(route) }
+  PRESS_ROUTE
+  func handled(_ route: String) { opened.append(route) }
+  @MainActor func mount(_ session: SessionView, _ i: Int, _ location: String) {
+    LAUNCH
+  }
 }
 struct Window { let rootViewController: UIViewController? }
-struct SessionView {
+final class SessionView: UIView {
+  var opened: [String] = []
+  func open(_: String) {}
+  func open(_ location: String, launching: Bool) {
+    precondition(launching && session != nil)
+    opened.append(location)
+  }
+  func restoreWindowActivity(_ activity: NSUserActivity) -> Bool {
+    precondition(opened == ["/"])
+    let accepted = SceneRecord.restore(self, activity)
+    precondition(accepted)
+    return accepted
+  }
+  var takes = 0
+  func take() { takes += 1 }
+  func sessionError() -> String { "wrong record" }
+  init(window: Window?, session: UnsafePointer<UInt8>?) {
+    self.window = window
+    self.session = session
+  }
   let window: Window?
-  let session: UnsafePointer<UInt8>?
+  var session: UnsafePointer<UInt8>?
   func syncWindowAuthFence() {}
   func isWindowAtURL(_ path: String) -> Bool { false }
   func exportWindowRestorationActivity() -> NSUserActivity? {
-    WindowHost().exportRestorationActivity(self)
+    SceneRecord.export(self)
   }
 }
-struct WindowHost {
-  let committedTargetId: String? = nil
-  func exact_session_export_nav(_ ptr: UnsafePointer<UInt8>, _ count: inout Int) -> UnsafePointer<UInt8>? {
+enum SceneRecord {
+  static func exact_session_export_nav(_ ptr: UnsafePointer<UInt8>, _ count: inout Int) -> UnsafePointer<UInt8>? {
     count = 1
     return ptr
   }
-  OPENING
+  static func exact_session_restore_nav(
+    _ session: UnsafePointer<UInt8>, _ bytes: UnsafePointer<UInt8>?, _ count: Int
+  ) -> Bool {
+    count == 1 && bytes?.pointee == session.pointee
+  }
   EXPORT
+  RESTORE
+}
+struct WindowHost {
+  OPENING
 }
 @MainActor struct Scene {
   var window: Window?
   CONTINUE
+  PRESS_URL
   SAVE
   func sceneLocation(_ controller: ScreenController, _ raw: String, _ count: Int) -> String? {
     count > 1 || raw.hasPrefix("callback:") ? nil : raw
@@ -983,12 +1044,34 @@ struct WindowHost {
       precondition(screen.rootedLaunch == rooted)
       let delegate = Scene(window: Window(rootViewController: screen))
       let scene = UIWindowScene()
+      screen.restorationActivity = nil
       screen.sessions = [SessionView(window: nil, session: nil)]
       precondition(delegate.stateRestorationActivity(for: scene) == nil, "session declined export")
       let saved = withUnsafePointer(to: UInt8(7)) {
         screen.sessions = [SessionView(window: delegate.window, session: $0)]
         defer { screen.sessions = [] }
         return delegate.stateRestorationActivity(for: scene)!
+      }
+      withUnsafePointer(to: UInt8(7)) { pointer in
+        for delayed in [true, false] {
+          let view = SessionView(window: nil, session: delayed ? nil : pointer)
+          screen.sessions = [view]
+          screen.restorationActivity = saved
+          screen.mount(view, 0, "/")
+          if delayed {
+            precondition(delegate.stateRestorationActivity(for: scene) === saved)
+            view.session = pointer
+            resumeCanvasLaunch(view)
+          }
+          resumeCanvasLaunch(view)
+          precondition(screen.restorationActivity == nil)
+          precondition(view.opened == ["/"] && view.takes == 1)
+          screen.sessions = []
+        }
+        let view = SessionView(window: nil, session: pointer)
+        let corrupt = NSUserActivity(activityType: saved.activityType)
+        corrupt.userInfo = ["nav": Data([8])]
+        precondition(!SceneRecord.restore(view, corrupt) && view.takes == 0)
       }
       precondition(!saved.isEligibleForHandoff)
       precondition(saved.requiredUserInfoKeys == ["nav", "rooted"])
@@ -1037,10 +1120,24 @@ struct WindowHost {
       delegate.scene(UIWindowScene(), continue: invalid)
       precondition(screen.opened == ["/", "/article/7"])
     }
-    connect { screen in
-      let delegate = Scene(window: Window(rootViewController: screen))
-      delegate.scene(UIWindowScene(), continue: selection(savedID))
-      precondition(screen.location == "/article/7" && screen.restorationActivity == nil)
+    // Each press reaches a window that connected without an address and has no page yet.
+    let page = NSUserActivity(activityType: NSUserActivityTypeBrowsingWeb)
+    page.webpageURL = URL(string: "https://example.org/teal")
+    let rooted = NSUserActivity(activityType: "saved")
+    rooted.userInfo = ["rooted": true]
+    let link = Set([Context(url: URL(string: "exact3:///teal")!)])
+    let presses: [(String, (Scene) -> Void)] = [
+      ("exact3:///teal", { $0.scene(UIWindowScene(), openURLContexts: link) }),
+      ("https://example.org/teal", { $0.scene(UIWindowScene(), continue: page) }),
+      ("/article/7", { $0.scene(UIWindowScene(), continue: selection(savedID)) }),
+    ]
+    for (address, press) in presses {
+      connect(saved: rooted) { screen in
+        press(Scene(window: Window(rootViewController: screen)))
+        precondition(screen.location == address, "\(address) opened \(screen.location)")
+        precondition(screen.restorationActivity == nil, "\(address) waits behind the saved page")
+        precondition(!screen.rootedLaunch && screen.opened.isEmpty)
+      }
     }
     precondition(selections == ["external", savedID, "deleted", savedID, "external", savedID])
   }
@@ -1061,12 +1158,34 @@ precondition(!supportsWindowRestoration(UIViewController()))
             "CONTINUE",
             &method(delegate, "func scene(_ scene: UIScene, continue"),
         )
+        .replace(
+            "PRESS_URL",
+            &method(delegate, "func scene(_ scene: UIScene, openURLContexts"),
+        )
+        .replace(
+            "PRESS_ROUTE",
+            &method(delegate, "func open(_ location: String)"),
+        )
         .replace("METHOD", &method(delegate, "private func activityLocation"))
         .replace("SAVE", &method(delegate, "func stateRestorationActivity"))
         .replace("FIELDS", fields)
         .replace("SUPPORT", support)
         .replace("OPENING", &method(window, "func openingActivity"))
         .replace("EXPORT", &export)
+        .replace("RESTORE", &restore)
+        .replace("CANVAS", canvas.trim_start_matches("import UIKit"))
+        .replace(
+            "MOUNT_FALLBACK",
+            app(
+                "@MainActor @inline(__always) private func launchWhenMounted",
+                "@MainActor private func readyForClicks",
+            ),
+        )
+        .replace(
+            "RESUME_FALLBACK",
+            part(applier, "@MainActor private func resumeCanvasLaunch", "\n"),
+        )
+        .replace("LAUNCH", launch)
         .replace("FALLBACK", fallback)
         .replace("CONNECT", connect);
     let result = std::process::Command::new("xcrun")

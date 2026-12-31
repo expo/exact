@@ -1021,16 +1021,16 @@ pub(crate) fn longhands(name: &str) -> Vec<String> {
     match name {
         "border-radius" => ["top-left", "top-right", "bottom-right", "bottom-left"]
             .map(|c| format!("border-{c}-radius"))
-            .to_vec(),
-        "inset" => sides.map(String::from).to_vec(),
+            .into(),
+        "inset" => sides.map(String::from).into(),
         "gap" => vec!["row-gap".into(), "column-gap".into()],
         "overflow" | "overscroll-behavior" => vec![format!("{name}-x"), format!("{name}-y")],
         "padding-inline" | "margin-inline" => vec![format!("{name}-start"), format!("{name}-end")],
         "padding-block" => vec!["padding-top".into(), "padding-bottom".into()],
         "margin-block" => vec!["margin-top".into(), "margin-bottom".into()],
         n => match n.strip_prefix("border-") {
-            Some(part) => sides.map(|s| format!("border-{s}-{part}")).to_vec(),
-            None => sides.map(|s| format!("{n}-{s}")).to_vec(),
+            Some(part) => sides.map(|s| format!("border-{s}-{part}")).into(),
+            None => sides.map(|s| format!("{n}-{s}")).into(),
         },
     }
 }
@@ -1068,6 +1068,107 @@ pub fn style_values(name: &str, value: &Expr) -> Result<Vec<(StyleId, Expr)>, Lo
     }
 }
 
+/// The names bound inside a value: each `let` with its value, and `None` for a `match` arm's.
+type Env<'e> = Vec<(&'e str, Option<&'e Expr>)>;
+
+/// The texts a computed value can spell, one for each way its `?:`, `match` and the `fn`s it
+/// calls can go. `one` says whether a part that it cannot read is one word: an expression of the
+/// component, or `None` for a part of a `fn` or a name that the value binds. `None` when a part is
+/// not, or when the texts are too many or the calls too deep to tell.
+pub(crate) fn texts<'e>(
+    e: &'e Expr,
+    body: &dyn Fn(&str) -> Option<&'e Expr>,
+    one: &dyn Fn(Option<&Expr>) -> bool,
+) -> Option<Vec<String>> {
+    texts_in(e, body, one, &mut Vec::new(), 0)
+}
+
+fn texts_in<'e>(
+    e: &'e Expr,
+    body: &dyn Fn(&str) -> Option<&'e Expr>,
+    one: &dyn Fn(Option<&Expr>) -> bool,
+    env: &mut Env<'e>,
+    depth: u8,
+) -> Option<Vec<String>> {
+    const MOST: usize = 64;
+    // Every text of `a` followed by every text of `b`.
+    let join = |a: Vec<String>, b: Vec<String>| -> Option<Vec<String>> {
+        (a.len() * b.len() <= MOST).then(|| {
+            a.iter()
+                .flat_map(|x| b.iter().map(move |y| format!("{x}{y}")))
+                .collect()
+        })
+    };
+    let either = |mut a: Vec<String>, b: Vec<String>| -> Option<Vec<String>> {
+        a.extend(b);
+        (a.len() <= MOST).then_some(a)
+    };
+    let word = |e: Option<&Expr>| one(e).then(|| vec!["x".to_owned()]);
+    let own = |e| (depth == 0).then_some(e);
+    Some(match style_input(e) {
+        Expr::Str(s, _) => vec![s.clone()],
+        Expr::Some(value, _) => texts_in(value, body, one, env, depth)?,
+        Expr::Template(parts, _) => {
+            let mut out = vec![String::new()];
+            for p in parts {
+                let part = match p {
+                    TemplatePart::Text(t) => vec![t.clone()],
+                    TemplatePart::Expr(e) => texts_in(e, body, one, env, depth)?,
+                };
+                out = join(out, part)?;
+            }
+            out
+        }
+        Expr::Binary(contract_syntax::BinOp::Add, l, r, _) => join(
+            texts_in(l, body, one, env, depth)?,
+            texts_in(r, body, one, env, depth)?,
+        )?,
+        Expr::Ternary(_, yes, no, _) => either(
+            texts_in(yes, body, one, env, depth)?,
+            texts_in(no, body, one, env, depth)?,
+        )?,
+        Expr::Match {
+            var, some, none, ..
+        } => {
+            env.push((var, None));
+            let some = texts_in(some, body, one, env, depth);
+            env.pop();
+            either(some?, texts_in(none, body, one, env, depth)?)?
+        }
+        Expr::Let {
+            name,
+            value,
+            body: b,
+            ..
+        } => {
+            env.push((name, Some(value)));
+            let out = texts_in(b, body, one, env, depth);
+            env.pop();
+            out?
+        }
+        Expr::Ident(name, _) => match env.iter().rposition(|(n, _)| n == name) {
+            // A `let`'s value reads the names around it, not its own.
+            Some(at) => {
+                let inner = env.split_off(at);
+                let out = match inner[0].1 {
+                    Some(value) => texts_in(value, body, one, env, depth),
+                    None => word(None),
+                };
+                env.extend(inner);
+                out?
+            }
+            None => word(own(e))?,
+        },
+        Expr::Call(f, _, _) => match body(f) {
+            // A `fn`'s parameters are computed parts; its `let`s its own.
+            Some(b) if depth < 8 => texts_in(b, body, one, &mut Vec::new(), depth + 1)?,
+            Some(_) => return None,
+            None => word(own(e))?,
+        },
+        _ => word(own(e))?,
+    })
+}
+
 /// A computed value that builds a list for a box shorthand (a
 /// concatenation, or a `fn` returning one): no host splits a list at run
 /// time, since an overriding longhand, an `env()` and the rows' own
@@ -1081,78 +1182,6 @@ pub(crate) fn computed_list<'e>(
     value: &'e Expr,
     body: &dyn Fn(&str) -> Option<&'e Expr>,
 ) -> Result<(), LowerError> {
-    /// The `let`s in scope: each name and its value.
-    type Env<'e> = Vec<(&'e str, &'e Expr)>;
-    /// The texts a computed value can spell, one per way its `?:`, `match`
-    /// and the `fn`s it calls can go, a computed part as one word; `None`
-    /// when they are too many or the calls too deep to tell.
-    fn texts<'e>(
-        e: &'e Expr,
-        body: &dyn Fn(&str) -> Option<&'e Expr>,
-        env: &mut Env<'e>,
-        depth: u8,
-    ) -> Option<Vec<String>> {
-        const MOST: usize = 64;
-        // Every text of `a` followed by every text of `b`.
-        let join = |a: Vec<String>, b: Vec<String>| -> Option<Vec<String>> {
-            (a.len() * b.len() <= MOST).then(|| {
-                a.iter()
-                    .flat_map(|x| b.iter().map(move |y| format!("{x}{y}")))
-                    .collect()
-            })
-        };
-        let either = |mut a: Vec<String>, b: Vec<String>| -> Option<Vec<String>> {
-            a.extend(b);
-            (a.len() <= MOST).then_some(a)
-        };
-        Some(match style_input(e) {
-            Expr::Str(s, _) => vec![s.clone()],
-            Expr::Some(value, _) => texts(value, body, env, depth)?,
-            Expr::Template(parts, _) => {
-                let mut out = vec![String::new()];
-                for p in parts {
-                    let part = match p {
-                        TemplatePart::Text(t) => vec![t.clone()],
-                        TemplatePart::Expr(e) => texts(e, body, env, depth)?,
-                    };
-                    out = join(out, part)?;
-                }
-                out
-            }
-            Expr::Binary(contract_syntax::BinOp::Add, l, r, _) => {
-                join(texts(l, body, env, depth)?, texts(r, body, env, depth)?)?
-            }
-            Expr::Ternary(_, yes, no, _) => {
-                either(texts(yes, body, env, depth)?, texts(no, body, env, depth)?)?
-            }
-            Expr::Match { some, none, .. } => either(
-                texts(some, body, env, depth)?,
-                texts(none, body, env, depth)?,
-            )?,
-            Expr::Let {
-                name,
-                value,
-                body: b,
-                ..
-            } => {
-                env.push((name, value));
-                let out = texts(b, body, env, depth);
-                env.pop();
-                out?
-            }
-            Expr::Ident(name, _) => match env.iter().rev().find(|(n, _)| n == name) {
-                Some(&(_, value)) => texts(value, body, env, depth)?,
-                None => vec!["x".into()],
-            },
-            Expr::Call(f, _, _) => match body(f) {
-                // A `fn`'s parameters are computed parts; its `let`s its own.
-                Some(b) if depth < 8 => texts(b, body, &mut Vec::new(), depth + 1)?,
-                Some(_) => return None,
-                None => vec!["x".into()],
-            },
-            _ => vec!["x".into()],
-        })
-    }
     // Whether a computed value may hold more than `most` values, or cannot
     // be told not to.
     fn more<'e>(
@@ -1161,7 +1190,7 @@ pub(crate) fn computed_list<'e>(
         env: &mut Env<'e>,
         most: usize,
     ) -> bool {
-        texts(e, body, env, 0)
+        texts_in(e, body, &|_| true, env, 0)
             .is_none_or(|all| all.iter().any(|t| box_sides::values(t).len() > most))
     }
     // Where the value builds a list that is not split at compile time: a
@@ -1190,7 +1219,7 @@ pub(crate) fn computed_list<'e>(
                 body: b,
                 ..
             } => {
-                env.push((name, value));
+                env.push((name, Some(value)));
                 let out = lists(b, body, env);
                 env.pop();
                 out
@@ -1220,7 +1249,10 @@ pub(crate) fn computed_list<'e>(
 /// leaf is one value for all of them. `None` when no literal or template
 /// names more than one value, so the shorthand stays one binding for its rows.
 pub(crate) fn sides(name: &str, value: &Expr) -> Result<Option<Vec<Expr>>, LowerError> {
-    let rows = longhands(name).len();
+    let rows = match crate::style_names::lookup(name) {
+        Some(tags::AttrTarget::Styles([_, _])) => 2,
+        _ => 4,
+    };
     fn widest(name: &str, rows: usize, e: &Expr) -> Result<usize, LowerError> {
         Ok(match style_input(e) {
             Expr::Str(s, span) => {

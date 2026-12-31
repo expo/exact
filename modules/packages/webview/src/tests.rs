@@ -1112,6 +1112,24 @@ fn typecheck_swift6_against_generated_stub(stub_src: &str, adapter_rels: &[&str]
 }
 
 #[test]
+fn documents_allow_data_pictures_and_only_the_reader_has_a_provider() {
+    use crate::artifact_jail::*;
+
+    assert!(ARTIFACT_SANDBOX_CSP.contains("; img-src data:;"));
+    assert!(READER_IMAGE_POLICY.contains("; img-src data: exact-reader://DOCUMENT;"));
+    let block = serde_json::json!({"trigger":{"url-filter":".*"},"action":{"type":"block"}});
+    let parse = |rules| serde_json::from_str::<serde_json::Value>(rules).unwrap();
+    assert_eq!(parse(WEBKIT_DOCUMENT_RULES), serde_json::json!([block]));
+    assert_eq!(
+        parse(READER_IMAGE_RULES),
+        serde_json::json!([block, {
+            "trigger":{"url-filter":"^exact-reader://DOCUMENT/", "resource-type":["image"]},
+            "action":{"type":"ignore-previous-rules"}
+        }])
+    );
+}
+
+#[test]
 fn seeded_tier2b_artifact_jails_block_exfil_spoofing_resize_loops_and_in_row_webviews() {
     use crate::artifact_jail::*;
 
@@ -1127,7 +1145,7 @@ fn seeded_tier2b_artifact_jails_block_exfil_spoofing_resize_loops_and_in_row_web
     let mut web_jail =
         WebIframeJailConfig::hardened("https://app.example", "https://sandbox.app.example")
             .unwrap();
-    assert!(!web_jail.csp.contains("svg+xml"));
+    assert!(web_jail.csp.contains("img-src data:;"));
     assert_eq!(
         web_jail.verify_post_message(false),
         Err(ArtifactJailError::SpoofedMessageSource)
@@ -1155,9 +1173,14 @@ fn seeded_tier2b_artifact_jails_block_exfil_spoofing_resize_loops_and_in_row_web
     assert!(ios
         .allow_subresource("https://evil.example/pixel.png")
         .is_err());
-    assert!(ios
-        .allow_subresource("data:image/svg+xml;base64,PHN2Zz4=")
-        .is_err());
+    for url in [
+        "data:image/svg+xml;base64,PHN2Zz4=",
+        "data:image/svg+xml,%3Csvg/%3E",
+    ] {
+        assert!(ios.allow_subresource(url).is_ok());
+        assert!(ios.decide_policy_for_navigation(url).is_err());
+    }
+    assert!(ios.allow_subresource("data:text/html,").is_err());
     assert!(ios
         .allow_subresource("data:image/png;base64,iVBORw0K")
         .is_ok());
@@ -1404,7 +1427,7 @@ fn regression_segment_dot_rejection_symlink_clear_stale_origin_and_hardened_jail
     );
     let mut jail =
         WebIframeJailConfig::hardened("https://app.example", "https://sandbox.example").unwrap();
-    jail.csp = format!("{}; img-src data:image/SVG+XML", ARTIFACT_SANDBOX_CSP);
+    jail.csp = ARTIFACT_SANDBOX_CSP.replace("img-src data:", "img-src https:");
     assert!(matches!(
         jail.validate(),
         Err(ArtifactJailError::NetworkEgressBlocked(_))

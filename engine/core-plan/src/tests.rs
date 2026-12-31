@@ -683,7 +683,8 @@ component App:
             let drawn = matches!(lookup("style.transform"), Some(Lower::Paint(_)));
             assert_eq!(
                 drawn,
-                host == AdmissionHost::Gtk && cfg!(not(exact_core_product))
+                (matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas) || apple)
+                    && cfg!(not(exact_core_product))
             );
         } else {
             expected.remove("style.transform");
@@ -756,7 +757,7 @@ component App:
                 assert!(expected.remove(key), "{key}");
                 assert_eq!(lookup(key), None, "{key}");
             }
-            if cfg!(any(not(exact_core_product), exact_native)) {
+            if !apple && cfg!(any(not(exact_core_product), exact_native)) {
                 let scrolls = [
                     "style.scroll_timeline_name",
                     "style.scroll_timeline_axis",
@@ -770,11 +771,8 @@ component App:
                     "style.timeline_scope",
                     "style.drag_timeline",
                 ];
-                // AppKit, Android and GTK follow a drag but no scroller.
-                let drags = !matches!(
-                    host,
-                    AdmissionHost::AppKit | AdmissionHost::AndroidCanvas | AdmissionHost::Gtk
-                );
+                // Android and GTK follow a drag but no scroller.
+                let drags = !matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk);
                 for key in (scrolls.iter()).chain(follows.iter().filter(|_| drags)) {
                     let key = *key;
                     assert!(expected.remove(key), "{key}");
@@ -803,16 +801,19 @@ component App:
         }
         if host == AdmissionHost::AndroidCanvas {
             assert!(expected.insert("prop.screencapture".into()));
+        }
+        if apple || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk) {
+            assert!(expected.insert("prop.decorations".into()));
+        }
+        if matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::UIKit) {
             assert!(expected.insert("prop.screenbrightness".into()));
         }
         if apple || host == AdmissionHost::AndroidCanvas {
             assert!(expected.insert("prop.textAxis".into()));
-            assert!(expected.insert("prop.decorations".into()));
             assert!(expected.insert("prop.atomFaces".into()));
             assert!(expected.insert("table.sounds".into()));
         }
-        assert_eq!(lookup("style.text_decoration_color").is_some(), !apple);
-        assert!(!apple || expected.remove("style.text_decoration_color"));
+        assert!(lookup("style.text_decoration_color").is_some());
         let offset = matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Portable);
         assert_eq!(lookup("style.text_underline_offset").is_some(), offset);
         assert!(offset || expected.remove("style.text_underline_offset"));
@@ -823,6 +824,7 @@ component App:
             "style.font_variant_caps",
             "style.symbol_variant",
             "style.symbol_effect",
+            "style.symbol_scale",
             "style.symbol_value",
             "style.allows_tightening",
         ] {
@@ -898,7 +900,7 @@ component App:
         }
         assert!(expected.insert("table.restoration_state".into()));
         assert!(expected.insert("table.dials".into()));
-        if host == AdmissionHost::AndroidCanvas {
+        if apple || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk) {
             assert!(expected.insert("table.surface_colors".into()));
         }
         if host == AdmissionHost::Portable {
@@ -1015,6 +1017,20 @@ fn image_errors_require_a_provider_and_an_image_target() {
     ] {
         let refused = links.admit_on(host, &image, |_, _| {}).unwrap();
         assert_eq!(refused.missing.get("handlers.event.error"), Some(&1));
+    }
+    #[cfg(exact_file_error)]
+    {
+        let target = source.replace(
+            "image \"https://example.com/photo.png\" error=failed",
+            "column dropAccept=\"image/*\" drop=receive error=failed:\n        text \"Drop here\"",
+        ).replace("  view:", "  action receive(e: DragEvent):\n    result = e.files.length.toString()\n  view:");
+        let drop = contract::compile(&target).unwrap();
+        for plan in [&file, &drop] {
+            let android = DYNAMIC
+                .admit_on(AdmissionHost::AndroidCanvas, plan, |_, _| {})
+                .unwrap();
+            assert!(!android.missing.contains_key("handlers.event.error"));
+        }
     }
     // A player brings the event to an app without images.
     let player = contract::compile(&source.replace("image \"", "video \"")).unwrap();
@@ -1215,7 +1231,7 @@ fn wakelock_is_admitted_only_beside_a_linked_consumer() {
 }
 
 #[test]
-fn only_android_answers_what_an_element_asks_of_the_window() {
+fn each_host_answers_what_an_element_asks_of_the_window() {
     for (request, key) in [
         ("screencapture=\"none\"", "prop.screencapture"),
         ("screenbrightness=1", "prop.screenbrightness"),
@@ -1225,7 +1241,9 @@ fn only_android_answers_what_an_element_asks_of_the_window() {
         assert!(window_requests_required(&plan));
         for (name, host) in SCREEN_HOSTS {
             let missing = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap().missing;
-            let admitted = support::WINDOW_REQUESTS && host == AdmissionHost::AndroidCanvas;
+            let admitted = support::WINDOW_REQUESTS
+                && (host == AdmissionHost::AndroidCanvas
+                    || (key == "prop.screenbrightness" && host == AdmissionHost::UIKit));
             assert_eq!(!missing.contains_key(key), admitted, "{name} {key}");
         }
     }

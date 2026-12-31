@@ -169,7 +169,11 @@ public class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
     return policy
   }
 
+  var scriptedLinks: Bool { false }
+  func observeForms(in view: WKWebView) {}
+
   private var documentAddress: String {
+    if scriptedLinks { return Self.scripted }
     #if READER_ILLUSTRATIONS
       if let images { return images.base.absoluteString }
     #endif
@@ -282,12 +286,23 @@ public class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
       // A `viewport` of the document can lay it out at another width.
       let zoom = webView.scrollView.zoomScale
     #endif
+    #if os(iOS) && READER_EDGES
+      // Before iOS 26 the extra scroll travel leaves the layout viewport unchanged.
+      // The visual viewport (innerWidth) can still lose part of its width.
+      if #unavailable(iOS 26.0) {
+        let travel = webView.scrollView.contentInset
+        viewportWidth += travel.left + travel.right
+      }
+      let pageWidth = "document.documentElement.clientWidth"
+    #else
+      let pageWidth = "innerWidth"
+    #endif
     // The root scroll height includes the current viewport, so it cannot report a shrink.
     let expression =
       local
       ? """
       (() => {
-        if (Math.abs(innerWidth * \(zoom) - \(viewportWidth)) >= \(max(1, zoom))) return null;
+        if (Math.abs(\(pageWidth) * \(zoom) - \(viewportWidth)) >= \(max(1, zoom))) return null;
         const body = document.body;
         if (!body) return 0;
         const html = document.documentElement;
@@ -370,10 +385,10 @@ public class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
       <style>html { -webkit-text-size-adjust: 100% }</style>
       """
 
-    private var viewportSize: CGSize?
+    private var viewport: (size: CGSize, cover: Bool)?
 
     func resetViewport() {
-      viewportSize = nil
+      viewport = nil
       setNeedsLayout()
     }
 
@@ -392,13 +407,35 @@ public class ExactWebViewNavigationGate: NSObject, WKNavigationDelegate {
       // WebKit opts out of scroll adjustment for viewport-fit=cover.
       // Leave those edges to the page's CSS safe-area environment.
       let cover = scrollView.contentInsetAdjustmentBehavior == .never
-      let current = cover ? .zero : local
+      let safe = cover ? UIEdgeInsets.zero : local
+      #if READER_EDGES
+        let bar = (superview as? ExactWebViewReader)?.covered ?? .zero
+        let current = UIEdgeInsets(
+          top: max(safe.top, bar.top), left: max(safe.left, bar.left),
+          bottom: max(safe.bottom, bar.bottom), right: max(safe.right, bar.right))
+        // UIKit adjusts the indicators for the safe area even on a viewport-fit=cover page.
+        let extra = UIEdgeInsets(
+          top: max(0, bar.top - local.top), left: max(0, bar.left - local.left),
+          bottom: max(0, bar.bottom - local.bottom), right: max(0, bar.right - local.right))
+        let travel = cover ? current : extra
+        if scrollView.contentInset != travel { scrollView.contentInset = travel }
+        if scrollView.verticalScrollIndicatorInsets != extra {
+          scrollView.verticalScrollIndicatorInsets = extra
+        }
+        if scrollView.horizontalScrollIndicatorInsets != extra {
+          scrollView.horizontalScrollIndicatorInsets = extra
+        }
+      #else
+        let current = safe
+      #endif
       if #available(iOS 26.0, *), obscuredContentInsets != current {
         obscuredContentInsets = current
       }
       if #available(iOS 15.5, *) {
-        updateViewportRange(current, reset: cover || viewportSize != bounds.size)
-        viewportSize = cover ? nil : bounds.size
+        let clear = cover && current == .zero
+        let reset = clear || viewport?.size != bounds.size || viewport?.cover != cover
+        updateViewportRange(current, reset: reset)
+        viewport = (bounds.size, cover)
       }
     }
   }
@@ -619,6 +656,11 @@ extension WKWebView {
       let view = ExactWebContentView(frame: .zero, configuration: config)
       // A document that fits its frame leaves the drag to the page around it.
       view.scrollView.alwaysBounceVertical = false
+    #elseif READER_SELECTION
+      let view =
+        scripts
+        ? WKWebView(frame: .zero, configuration: config)
+        : MacReaderContent(frame: .zero, configuration: config)
     #else
       let view = WKWebView(frame: .zero, configuration: config)
     #endif
@@ -669,6 +711,7 @@ extension WKWebView {
       var illustrations: (() -> ReaderImages)?
     #endif
     private var current: Document?
+    var documentNode: UInt32? { current?.node }
     private var width: Float = 0
     private var height: Float?
     private var gate: ExactWebViewNavigationGate?
@@ -688,6 +731,13 @@ extension WKWebView {
     func reload() { again?() }
 
     #if os(iOS)
+      #if READER_EDGES
+        var covered = UIEdgeInsets.zero {
+          didSet {
+            if covered != oldValue { content?.setNeedsLayout() }
+          }
+        }
+      #endif
       private var opening: Task<Void, Never>?
       private var ended = -TimeInterval.infinity
 
@@ -1000,6 +1050,7 @@ extension WKWebView {
         let csp = gate.images?.policy ?? csp
       #endif
       self.gate = gate
+      let scripts = receive != nil || gate.scriptedLinks
       if let receive {
         events = LocalReaderEvents { [weak self] message in
           guard let self, self.gate === gate, policy() else { return true }
@@ -1034,11 +1085,11 @@ extension WKWebView {
               prepared = { _, _ in view }
             }
           #endif
-          if let prepared = prepared?(receive != nil, rules) {
+          if let prepared = prepared?(scripts, rules) {
             candidate = prepared
           } else {
             candidate = try await localReaderRules(rules).map {
-              localReaderView(scripts: receive != nil, list: $0)
+              localReaderView(scripts: scripts, list: $0)
             }
           }
           guard let self, !Task.isCancelled, self.gate === gate, policy() else { return }
@@ -1048,6 +1099,7 @@ extension WKWebView {
           }
           view.frame = self.bounds
           view.navigationDelegate = gate
+          gate.observeForms(in: view)
           if let events = self.events {
             events.attach(view)
             gate.terminated = { [weak self, weak view] in
@@ -1087,7 +1139,7 @@ extension WKWebView {
             }
             self.updateViewport(view)
           #endif
-          guard receive != nil else {
+          guard scripts else {
             var head = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(csp)\">"
             #if os(iOS)
               head += ExactWebContentView.head
@@ -1101,6 +1153,9 @@ extension WKWebView {
           }
           // WebKit runs no script of the host in the first window of a child frame whose own
           // load is refused. In a sandbox the document cannot reach into any child frame.
+          #if os(iOS)
+            let body = ExactWebContentView.head + body
+          #endif
           let address = URL(string: ExactWebViewNavigationGate.scripted)!
           let headers = [
             "Content-Type": "text/html; charset=utf-8",

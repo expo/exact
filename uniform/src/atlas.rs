@@ -60,12 +60,12 @@ pub(crate) enum MaskKey {
 }
 
 impl MaskKey {
-    pub fn of(item: &Item) -> Option<Self> {
+    pub fn of(page: &crate::Page, item: &Item) -> Option<Self> {
         match item {
             Item::Glyph(glyph) => Some(Self::Glyph(glyph.key)),
             Item::Outlined(outlined) => Some(Self::Outline(outlined.outline.clone())),
-            Item::Gradient(gradient) => Some(Self::Ramp(gradient.ramp.clone())),
-            Item::Shadow(shadow) => Some(Self::Blurred(shadow.mask)),
+            Item::Gradient(index) => Some(Self::Ramp(page.gradients[*index as usize].ramp.clone())),
+            Item::Shadow(index) => Some(Self::Blurred(page.shadows[*index as usize].mask)),
             Item::Quad(_) | Item::Image(_) => None,
         }
     }

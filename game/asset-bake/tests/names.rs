@@ -2,10 +2,8 @@
 //! its line and the nearest name, every refusal of a bake at once; and each
 //! shown to fail under the seed that breaks it.
 
-mod common;
-
-use common::encode::wav;
-use common::game::{declared, picture};
+use crate::common::encode::wav;
+use crate::common::game::{declared, picture};
 use exact_game_asset::Kind;
 use exact_game_asset_bake::{bake, Inputs, Memo, Named, Refusal, Seeds};
 

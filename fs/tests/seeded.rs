@@ -609,7 +609,6 @@ fn windows_fs_sources_keep_cross_platform_contract() {
 }
 
 /// The system can end an app in the middle of a download.
-#[cfg(unix)]
 #[test]
 fn seeded_staging_removes_what_an_ended_process_left() {
     const CHILD: &str = "EXACT_FS_ABANDONS_IN";
@@ -621,42 +620,82 @@ fn seeded_staging_removes_what_an_ended_process_left() {
     }
     let dir = tempfile::tempdir().unwrap();
     let clips = dir.path().join("clips");
-    let abandon = || {
-        let ended = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "seeded_staging_removes_what_an_ended_process_left",
-            ])
-            .env(CHILD, dir.path())
-            .output()
-            .unwrap();
-        assert_eq!(ended.status.code(), Some(9), "{ended:?}");
-    };
     let names = || {
         let entries = std::fs::read_dir(&clips).unwrap();
         let mut names: Vec<_> = entries.map(|e| e.unwrap().file_name()).collect();
         names.sort();
         names
     };
-    abandon();
-    assert_eq!(names().len(), 1);
-    // An app can give its own files any name.
-    let own = [".exact-notes.partial", "mine.partial"];
-    for name in own {
-        std::fs::write(clips.join(name), b"kept").unwrap();
+    let digits = if cfg!(windows) { 48 } else { 32 };
+    let folder = format!(".exact-{}.partial", "0".repeat(digits));
+    std::fs::create_dir_all(clips.join(folder)).unwrap();
+    let similar = format!(".exact-{}.partial", "g".repeat(digits));
+    for file in [".exact-abc.partial", &similar, "mine.partial", "one"] {
+        std::fs::write(clips.join(file), b"kept").unwrap();
     }
+    if cfg!(windows) {
+        for file in [
+            format!(".exact-{}.partial", "A".repeat(digits)),
+            format!(".EXACT-{}.PARTIAL", "b".repeat(digits)),
+        ] {
+            std::fs::write(clips.join(file), b"kept").unwrap();
+        }
+    }
+    let mut kept = names();
     let mut first = stage_data_file(dir.path(), name).unwrap();
     first.write_all(b"first").unwrap();
-    assert_eq!(names().len(), own.len() + 1);
-    abandon();
-    // A file that another writer still fills stays.
+    let live = names();
+    let ended = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "seeded_staging_removes_what_an_ended_process_left",
+        ])
+        .env(CHILD, dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(ended.status.code(), Some(9), "{ended:?}");
+    let mut abandoned = names();
+    abandoned.retain(|name| !live.contains(name));
+    assert_eq!(abandoned.len(), 1);
     let mut second = stage_data_file(dir.path(), "app:/data/clips/two").unwrap();
+    assert!(!clips.join(&abandoned[0]).try_exists().unwrap());
+    assert_eq!(std::fs::read(clips.join("one")).unwrap(), b"kept");
     second.write_all(b"second").unwrap();
-    assert_eq!(names().len(), own.len() + 2);
     first.publish().unwrap();
     second.publish().unwrap();
-    assert_eq!(names(), [own[0], own[1], "one", "two"]);
+    kept.push("two".into());
+    assert_eq!(names(), kept);
     assert_eq!(std::fs::read(clips.join("one")).unwrap(), b"first");
+    assert_eq!(std::fs::read(clips.join("two")).unwrap(), b"second");
+}
+
+#[cfg(windows)]
+#[test]
+fn seeded_staging_retries_after_a_reader_closes_despite_an_invalid_sibling() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+    let dir = tempfile::tempdir().unwrap();
+    let clips = dir.path().join("clips");
+    std::fs::create_dir(&clips).unwrap();
+    let partial = clips.join(format!(".exact-{}.partial", "a".repeat(48)));
+    std::fs::write(&partial, b"half").unwrap();
+    let reader = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .open(&partial)
+        .unwrap();
+    let stage = || stage_data_file(dir.path(), "app:/data/clips/one").unwrap();
+    drop(stage());
+    assert!(partial.try_exists().unwrap());
+    drop(reader);
+
+    // The verbatim path keeps the trailing dot. This name sorts before the partial on NTFS.
+    let sibling = clips.canonicalize().unwrap().join("!.");
+    std::fs::write(&sibling, b"kept").unwrap();
+    drop(stage());
+    assert!(!partial.try_exists().unwrap());
+    assert_eq!(std::fs::read(sibling).unwrap(), b"kept");
 }
 
 #[cfg(unix)]

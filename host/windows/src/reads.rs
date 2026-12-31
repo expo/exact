@@ -112,10 +112,24 @@ pub(crate) fn provider<C: Sources>(
             )?),
             false => None,
         };
+        let scale = detail.scale.unwrap_or((1., 1.));
+        #[cfg(feature = "provider-images")]
+        let measure = artwork
+            .decoders
+            .as_ref()
+            .map(|_| (artwork.clone(), detail.clone()));
         let (pictures, artist) = crate::artwork::pictures(artwork, web, detail, _wake);
+        // The first request for a picture already knows its box.
         return Ok(Some(Box::new(move |host| {
+            host.artwork_with(artist, scale)?;
+            #[cfg(feature = "provider-images")]
+            if let Some((art, detail)) = measure {
+                host.measure_pictures(Box::new(move |scene, images, scale| {
+                    detail.measure(&art, scene, images, scale);
+                }));
+            }
             host.still_pictures_with(pictures);
-            host.artwork_with(artist)
+            host.settle()
         })));
     }
     #[cfg(feature = "web-pictures")]
@@ -176,11 +190,14 @@ pub(crate) fn admit(_: &Plan) -> Result<(), String> {
 #[cfg(feature = "reads")]
 pub(crate) fn admit(plan: &Plan) -> Result<(), String> {
     for read in plan.fetches.iter() {
+        // A compile for Windows accepts this address only for a request that Windows never makes.
+        if plan.str(read.origin) == Plan::SERVING_ORIGIN && plan.page_platform() == Some("windows")
+        {
+            continue;
+        }
         if plan.str(read.method) != "GET"
             || !plan.str(read.body).is_empty()
-            || !(exact_linux_api::request_headers(plan, &read)
-                || exact_linux_api::picture_headers(plan, &read))
-            || plan.str(read.origin) == Plan::SERVING_ORIGIN
+            || !exact_linux_api::request_headers(plan, &read)
             || !exact_linux_api::read_url(plan.str(read.url))
         {
             return Err(format!(
@@ -192,4 +209,30 @@ pub(crate) fn admit(plan: &Plan) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(all(test, feature = "reads"))]
+mod tests {
+    use super::*;
+
+    /// Only a compile for Windows judged that no request of Windows needs the page's server.
+    #[test]
+    fn a_plan_for_windows_can_keep_a_path_of_the_web_page() {
+        let mut plan = contract::compile(
+            r#"type Page = { platform: string }
+source items() -> string:
+  origin serving
+  url "/items"
+component App:
+  resource page = exactPage() as shape Page
+  resource value = items() when page.platform == "web" as shape string else empty()
+  view:
+    text value
+"#,
+        )
+        .unwrap();
+        assert!(admit(&plan).is_err());
+        plan.bind_page_target("windows").unwrap();
+        assert_eq!(admit(&plan), Ok(()));
+    }
 }

@@ -3,11 +3,12 @@ import ExactModules
 import Foundation
 import Security
 
-final class ExactSignInModule: ExactModule {
+final class ExactSignInModule: SignInBase {
   private let session = ExactSignInSession(appleClientId: Bundle.main.bundleIdentifier ?? "")
 
   override func destroy() {
     session.teardownInternal()
+    super.destroy()
   }
 
   private func requireEntitlement() throws {

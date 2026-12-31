@@ -10,14 +10,15 @@ extension SessionView: AppWorkerOwner {
 }
 
 final class MacCalls: AppWorker {
-  var reviewing = false
+  enum Draft { case editing, paused, saving }
+  var draft = Draft.editing
   private var awaitingComposition = false
 
   static func start(_ host: SessionView, plan: Data, bytes: Data, library: String?) -> Bool {
     let worker = withDecodedPlanBytes(plan) {
       MacCalls(owner: host, plan: $0, ibc: bytes, library: library)
     }
-    guard let worker, installAppCode(worker.raw) else {
+    guard let worker else {
       host.presentRefusal("Cannot start the app worker. Check the bundled plan and app data.")
       return false
     }
@@ -26,7 +27,7 @@ final class MacCalls: AppWorker {
   }
 
   func pump(_ host: SessionView) {
-    guard !reviewing else { return }
+    guard draft != .paused else { return }
     // Keep the original revision until marked text commits or is cancelled. A live
     // refresh during composition could otherwise stamp stale text with a new revision.
     if macWorkspaceComposing(host) {
@@ -41,6 +42,7 @@ final class MacCalls: AppWorker {
       return
     }
     if let session = host.session, !pumpMacSessionCalls(raw, session) {
+      if draft == .saving { draft = .paused }
       host.presentRefusal("The app worker stopped. Reopen this window.")
     }
   }

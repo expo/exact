@@ -230,6 +230,12 @@ pub(super) fn field(props: &Properties, ty: &str, row: &mut FieldHints) -> Resul
             }
         }
     }
+    #[cfg(any(not(exact_core_product), exact_editor_find))]
+    if let Some(data) = read(PropId::Dataset)? {
+        if string_property(&data, "exact-find").as_deref() == Some("true") {
+            row.editor_events |= 128;
+        }
+    }
     row.markdown = if read(PropId::Markup)?.as_deref() == Some("markdown") {
         let data = read(PropId::Dataset)?.unwrap_or_default();
         let on = |key| u32::from(string_property(&data, key).as_deref() == Some("true"));
@@ -516,11 +522,7 @@ pub(super) fn snap(
             0
         }
     };
-    // The scroller's direction says which side is the start (CSS Scroll Snap 1 §6.1).
-    let x_align = match axis(px, false) {
-        side @ (1 | 2) if rtl => 3 - side,
-        align => align,
-    };
+    let x_align = super::physical_snap_align(axis(px, false), rtl);
     let y_align = axis(py, true);
     if x_align != 0 || y_align != 0 {
         let [top, right, bottom, left] =

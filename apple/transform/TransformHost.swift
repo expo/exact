@@ -199,10 +199,10 @@ final class TransformHost {
 
   private func applyRow(_ row: ExactSceneTransform, on session: SessionView) {
     let id = row.node
-    let gesture = row.transitions & (1 | 4 | 128) != 0 && applyGestureTransform(row, in: session)
+    let gesture = applyGestureTransform(row, in: session)
     var row = row
     // A photo can fade or resize while the handle supplies its transform.
-    if gesture { row.transitions &= ~(1 | 4 | 32 | 128) }
+    if gesture { row.transitions &= ~(1 | 4 | 32 | 128 | 256) }
     if row.touch_action != 0 || row.transitions != 0 {
       let policy = policies[id] ?? PresentationPolicy(row)
       policies[id] = policy
@@ -231,10 +231,10 @@ final class TransformHost {
         CGFloat(row.axis_z))
     }
     matrix = CATransform3DScale(matrix, CGFloat(row.scale), CGFloat(row.scale_y), 1)
-    setTransform(matrix, to: id, on: session)
+    setTransform(boxListMatrix(row, matrix), to: id, on: session)
     // The first frame must commit the model and its transform animations together.
-    if row.transitions & (5 | 32 | 128) != 0 {
-      policies[id]?.finish(in: session, transformsOnly: true)
+    if row.transitions & (5 | 32 | 128 | 256) != 0 {
+      policies[id]?.finish(in: session, base: matrix)
     }
   }
 
@@ -375,6 +375,7 @@ extension SessionView {
   }
 
   func retireTransform(_ id: UInt32, keepingDisplay: Bool = false) {
+    if let layer = views[id]?.layer { stopLabel(layer) }
     TransformHost.attached(to: self)?.retire(id, on: self, keepingDisplay: keepingDisplay)
   }
 
@@ -470,6 +471,12 @@ private final class PresentationPolicy {
   }
 
   private func clearAnimations() {
+    if row.transitions & 256 != 0 {
+      for layer in layers + shadows {
+        layer.removeAnimation(forKey: "exact.transform")
+        layer.setValue(nil, forKey: "exactFunctions")
+      }
+    }
     background?.cancel()
     background = nil
     for key in keys {
@@ -525,7 +532,8 @@ private final class PresentationPolicy {
   // Commit model values first. Only changes to an existing model value animate.
   // A replacement takes its starting point from the displayed presentation.
   // `shift` is how far the wrapper of a row has moved from where the list showed it.
-  func finish(in host: SessionView, transformsOnly: Bool = false, shift: CGPoint = .zero) {
+  func finish(in host: SessionView, base: CATransform3D? = nil, shift: CGPoint = .zero) {
+    let transformsOnly = base != nil
     let still = skipsTransitions(host)
     var next: [CALayer] = []
     if let view { next.append(view.layer) }
@@ -547,8 +555,11 @@ private final class PresentationPolicy {
     let outer = outerShadowLayers(host, row.node)
     let joining = outer.filter { !shadows.contains($0) }
     if !joining.isEmpty {
-      for key in keys {
-        guard let track = face?.animation(forKey: "exact." + key) else { continue }
+      for key in keys + (row.transitions & 256 == 0 ? [] : ["transform"]) {
+        guard let track = face?.animation(forKey: "exact." + key)?.copy() as? CAAnimation else {
+          continue
+        }
+        track.delegate = nil
         for shadow in joining { shadow.add(track, forKey: "exact." + key) }
       }
     }
@@ -600,7 +611,14 @@ private final class PresentationPolicy {
         watchMotion(host, row.node, animation)
         layer.add(animation, forKey: name)
       }
-      if transformsOnly {
+      if let base, row.transitions & 256 != 0 {
+        transitionList(
+          layer, row, host.snapshot, base, .zero, nil, still, UIAccessibility.isReduceMotionEnabled,
+          layer === face ? shadows : []
+        ) {
+          watchMotion(host, row.node, $0)
+        }
+      } else if transformsOnly {
         let scale = CGPoint(x: CGFloat(row.scale), y: CGFloat(row.scale_y))
         let changingScale = values[keys[0]] != scale.x || values[keys[1]] != scale.y
         // Both factors are one property. A change of either starts both again,
@@ -700,3 +718,13 @@ private func cancelFoldAnimations<T: UIView>(_: T, _: CALayer, verticalOnly: Boo
 { layers.last }
 
 @inline(__always) private func watchMotion(_: some UIView, _: UInt32, _: CAAnimation) {}
+
+@inline(__always) private func boxListMatrix<T>(_: T, _ base: CATransform3D) -> CATransform3D {
+  base
+}
+
+@inline(__always) private func transitionList<T>(
+  _: CALayer, _: T, _: Snapshot?, _: CATransform3D, _: CGPoint, _: Double?, _: Bool, _: Bool,
+  _: [CALayer],
+  _: (CAAnimation) -> Void
+) {}

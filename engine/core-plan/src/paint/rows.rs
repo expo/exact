@@ -184,6 +184,14 @@ impl PaintRows {
             return None;
         }
         let (id, written) = (binding.id, binding.written);
+        // Unknown input from an open cursor expression clears the declaration.
+        // Do not intern arbitrary strings from the input.
+        #[cfg(all(feature = "windows-cursor", not(exact_host_appkit)))]
+        if id == crate::vocab::StyleId::Cursor as u16
+            && (self.parse)(plan, binding, value).is_none()
+        {
+            return Some(u32::MAX);
+        }
         // A drag can change the angle or symbol level every frame. Keep its bits on the row
         // so neither the intern table nor a design reload owns the sample.
         if id == crate::vocab::StyleId::Rotate as u16 {
@@ -226,7 +234,11 @@ impl PaintRows {
                 Value::Option(None) => Declaration::Clear,
                 _ => (self.parse)(plan, binding, value)?,
             };
-            self.dynamic_ops.push(Op::from(decl)?)
+            // A cleared style is one that the node has not set.
+            match decl {
+                Declaration::Clear => Some(u32::MAX),
+                decl => self.dynamic_ops.push(Op::from(decl)?),
+            }
         };
         let mut cache = self.cache.borrow_mut();
         let scalar = match value {
@@ -250,6 +262,27 @@ impl PaintRows {
         let idx = parse()?;
         cache.dynamic_scalars.insert(key, idx);
         Some(idx)
+    }
+
+    /// Whether a cleared style stores this choice. Most styles store `u32::MAX` instead.
+    pub(crate) fn cleared(&self, ordinal: u16, choice: u32) -> bool {
+        use crate::vocab::StyleId;
+        // The open reader of these hosts clears a border colour to a transparent one, so an
+        // authored `transparent` counts as cleared too.
+        #[cfg(any(target_os = "ios", exact_no_scene_colours))]
+        if [
+            StyleId::BorderColorTop,
+            StyleId::BorderColorRight,
+            StyleId::BorderColorBottom,
+            StyleId::BorderColorLeft,
+        ]
+        .map(|side| side as u16)
+        .contains(&ordinal)
+        {
+            let op = self.dynamic_ops.get(choice);
+            return matches!(op, Some(Op::Scalar(op)) if op.value == [0, 0]);
+        }
+        ordinal == StyleId::SymbolValue as u16 && choice == 0
     }
 
     pub(crate) fn publish_host_style(

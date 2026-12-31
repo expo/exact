@@ -85,7 +85,7 @@ export function captureSource(source, selection) {
   if (selection === '-capture-header') {
     source = once(source, '  action fill', '  state short = false\n  action shorten:\n    short = true\n  action fill');
     source = once(source, 'prepended = prepended + 12', 'prepended = prepended + 2');
-    source = once(source, '/*control.window-children*/', '/*control.element-reached*/');
+    source = once(source, '/*control.window-children*/', '/*control.restore-row*/');
     source = once(source, '          row height=40:', '          if !short:\n            view height=40\n          row height=40:');
   }
   if (selection === '-capture-both') {

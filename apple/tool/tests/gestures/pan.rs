@@ -24,8 +24,10 @@ fn pan_reports_incremental_window_points_and_one_release() {
     let owner = include_str!("../../../transform/TouchOwner.swift");
     let scroll = include_str!("../../../swift/GestureScroll.swift");
     let view = include_str!("../../../surface/swift/SurfaceView.swift");
-    let leaves = &view
-        [view.find("  func leaves(").unwrap()..view.find("  override func mountIfNeeded").unwrap()];
+    let leaves = view[view.find("  func leaves(").unwrap()..]
+        .split_inclusive("\n  }\n")
+        .next()
+        .unwrap();
     let input = include_str!("../../../surface/swift/TouchInput.swift");
     let surface = input[input.find("private final class SurfacePan:").unwrap()
         ..input.find("extension UIGestureRecognizer").unwrap()]

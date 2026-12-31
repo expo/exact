@@ -2,12 +2,16 @@ private final class CardResponse: URLProtocol {
   override class func canInit(with request: URLRequest) -> Bool { true }
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
   override func startLoading() {
-    precondition(request.url?.path == "/absent.png")
+    let name = request.url!.lastPathComponent
+    precondition(["absent.png", "kept.png", "broken.png"].contains(name))
+    let stored = name == "absent.png" ? nil : ["Cache-Control": "immutable"]
     let response = HTTPURLResponse(
-      url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+      url: request.url!, statusCode: 200, httpVersion: nil, headerFields: stored)!
     client!.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-    client!.urlProtocol(
-      self, didLoad: try! Data(contentsOf: URL(fileURLWithPath: "tests/mail/assets/sender.png")))
+    let png = try! Data(contentsOf: URL(fileURLWithPath: "tests/mail/assets/sender.png"))
+    client!.urlProtocol(self, didLoad: name == "broken.png" ? Data(count: 9) : png)
+    // Foundation reads a small file and maps a larger one.
+    if name == "kept.png" { client!.urlProtocol(self, didLoad: Data(count: 1 << 20)) }
     client!.urlProtocolDidFinishLoading(self)
   }
   override func stopLoading() {}
@@ -194,10 +198,13 @@ extension MacImageLoader {
     parent.addSubview(view)
     var reports: [CGSize] = []
     var generation: UInt32 = 0
-    func configure(_ scale: CGFloat, _ tint: NSColor = .red, label: String = "Star") {
+    func configure(
+      _ scale: CGFloat, _ tint: NSColor = .red, label: String = "Star", symbolScale: UInt32 = 0
+    ) {
       view.configure(
         source: "sf/star.fill", kind: 2, fit: 2, tint: tint, generation: generation, label: label,
-        scale: scale, loader: loader, onNatural: { if let size = $0 { reports.append(size) } })
+        symbolScale: symbolScale, scale: scale, loader: loader,
+        onNatural: { if let size = $0 { reports.append(size) } })
       view.layout()
     }
     for scale: CGFloat in [2, 1, 2] {
@@ -237,6 +244,21 @@ extension MacImageLoader {
     view.symbolPaintConfiguration = nil
     configure(2)
     precondition(pixels() == red, "symbol kept the old paint mode")
+    let plain = reports.last!
+    func scaled(_ scale: UInt32) -> CGSize {
+      configure(2, symbolScale: scale)
+      return reports.last!
+    }
+    let config = NSImage.SymbolConfiguration(pointSize: NSFont.systemFontSize, weight: .regular)
+    for (raw, scale) in [(3, NSImage.SymbolScale.large), (1, .small), (2, .medium)] {
+      let native = NSImage(systemSymbolName: "star.fill", accessibilityDescription: nil)!
+        .withSymbolConfiguration(config.applying(.init(scale: scale)))!
+      let size = scaled(UInt32(raw))
+      precondition(size.width == native.size.width, "scale \(raw) reported \(size)")
+    }
+    precondition(scaled(3).width > scaled(2).width && scaled(2).width > scaled(1).width)
+    precondition(scaled(0) == plain && pixels() == red, "symbol kept the old scale")
+    reports = [plain]
     let retained = view.currentImage
     generation += 1
     configure(2)
@@ -966,6 +988,23 @@ extension MacImageLoader {
     show(absent, 3, hit: true)
     precondition(view.currentImage === downloaded)
 
+    // The uniform renderer's picture has its bytes in the file that was just stored.
+    func whole(_ name: String) -> (MacLoadedImage?, URL) {
+      let url = URL(string: "https://cards.example/\(name)")!
+      var result: Result<MacLoadedImage, Error>?
+      loadRemote(url, pixels: ImagePixels.whole, fit: 2) { result = $0 }
+      while result == nil && Date() < deadline {
+        _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+      }
+      return (try? result!.get(), diskQueue.sync { diskFile(for: url) })
+    }
+    let (kept, file) = whole("kept.png")
+    precondition(kept?.natural == natural && Self.maps(file), "A picture kept a copy of its file")
+    let (broken, none) = whole("broken.png")
+    diskQueue.sync {
+      precondition(broken == nil && !FileManager.default.fileExists(atPath: none.path))
+    }
+
     // The small thumbnail survives in memory after the disk entry is evicted.
     let small = CGSize(width: 64, height: 64)
     let thumb = MacLoadedImage(cgImage: downloaded!, natural: CGSize(width: 512, height: 256))
@@ -979,6 +1018,19 @@ extension MacImageLoader {
     precondition(view.currentImage === thumb.cgImage)
     show(source, 3, hit: false)
     precondition(view.layer!.sublayers!.first!.contents == nil)
+  }
+
+  /// Whether this process has a file in its address space.
+  private static func maps(_ file: URL) -> Bool {
+    var region = proc_regionwithpathinfo()
+    let size = Int32(MemoryLayout<proc_regionwithpathinfo>.size)
+    var at: UInt64 = 0
+    while proc_pidinfo(getpid(), PROC_PIDREGIONPATHINFO, at, &region, size) == size {
+      let path = withUnsafeBytes(of: region.prp_vip.vip_path) { String(cString: Array($0) + [0]) }
+      if path.hasSuffix(file.lastPathComponent) { return true }
+      at = region.prp_prinfo.pri_address + region.prp_prinfo.pri_size
+    }
+    return false
   }
 
   func expectNoNetwork() {

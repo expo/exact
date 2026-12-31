@@ -224,8 +224,8 @@ internal fun checkEditors(
             editableIds.add(node.id)
         }
         val editors = Editors(context, scene, fonts, density)
-        // An authored height leaves a fixed text area to the platform. Without one it gets its own lines back.
-        for ((lineHeight, text) in listOf(0f to "H\nH\nH", 20f to "H\nH\nH", 0f to "H\nH\u1019\u103C\u102D\uD83E\uDDE9\nH")) {
+        // Change the pitch on a fixed editor, then let the font set it again.
+        for ((lineHeight, text) in listOf(0f to "H\nH\nH", 20f to "H\nH\nH", 60f to "H\nH\nH", 0f to "H\nH\u1019\u103C\u102D\uD83E\uDDE9\nH")) {
             node.lineHeight = lineHeight
             node.text = text
             scene.revision++
@@ -257,6 +257,12 @@ internal fun checkEditors(
                 val fallback = line == 1 && tall
                 if (Build.VERSION.SDK_INT >= 34 && !fallback && caret(edit) != caret(plain)) {
                     failures.add("$name has a caret of ${caret(edit)} px in line $line, not ${caret(plain)}")
+                }
+                if (lineHeight > 0f) {
+                    val pitch = (lineHeight * density).roundToInt()
+                    val step = edit.layout.getLineBaseline(line) - edit.layout.getLineBaseline(0)
+                    if (step != line * pitch) failures.add("$name moved $line lines by $step px instead of ${line * pitch}")
+                    continue
                 }
                 if (!own) {
                     val moved = edit.paddingTop - top + edit.layout.getLineBaseline(line) - plain.layout.getLineBaseline(line)
@@ -295,9 +301,23 @@ internal fun checkTallGlyphs(
         }
         val editors = Editors(context, scene, fonts, density)
         fun height(text: String, line: Float) = FloatArray(3).also {
-            measurer.measure(text, size, 400, family, false, line, 0f, false, 300f, 0, it)
+            measurer.measure(text, size, 400, family, false, line, 0f, false, 300f, if (line == 0f) Int.MAX_VALUE else 0, it)
         }[1]
         val tall = "\u5c71\u1019\u103C\u102D"
+        if (family == 8 && size == 16f && !focused) {
+            for (count in listOf(20, 40)) for (middle in listOf("H", tall)) {
+                node.text = List(count) { if (it == count / 2) middle else "H" }.joinToString("\n")
+                node.height = height(node.text, 0f)
+                val signed = FloatArray(3)
+                measurer.measure(node.text, size, 400, family, false, 0f, 0f, false, 300f, -1, signed)
+                if (signed[1] != node.height) failures.add("signed editor height ${signed[1]} vs ${node.height}")
+                scene.revision++
+                editors.layout()
+                val edit = editors.view(node.id)
+                val excess = edit.layout.height + edit.paddingTop - edit.height
+                if (edit.canScrollVertically(1)) failures.add("density=$density $count lines with $middle scroll $excess px")
+            }
+        }
         val wrapped = "H$tall" + " One two three".repeat(8)
         // The glyph comes and goes in one editor, and an authored height keeps every line as it is.
         for ((text, line) in listOf("H\nH\nH" to 0f, "H\nH$tall\nH" to 0f, "H\nH$tall\nH" to 60f, "${tall}\nH\n$tall" to 0f, wrapped to 0f, "H\nH\nH" to 0f)) {

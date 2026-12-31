@@ -54,7 +54,7 @@ component Pad:
   action hit:
     playSound("assets/pulse.wav", gain=0.8)
   action loop:
-    playSound("assets/pulse.wav", gain=0.8, group="pad", loop=true)
+    playSound("assets/pulse.wav", gain=0.8, group="pad", loop=true, session="ambient")
   view:
     column:
       button "Hits" press=hits testId="hits"

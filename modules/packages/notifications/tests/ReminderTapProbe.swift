@@ -28,6 +28,9 @@ final class AppDelegate: UIResponder {}
   var fences = 0
   func syncWindowAuthFence() { fences += 1 }
 }
+@MainActor func pushModalGroup(_ view: SessionView, _ controller: UIViewController) -> UInt32? {
+  view.modals.group(of: controller)
+}
 @MainActor final class UIViewController {
   var presentedViewController: UIViewController?
   var isBeingDismissed = false
@@ -39,6 +42,10 @@ final class AppDelegate: UIResponder {}
   var location = "exact3:///"
   var opened: [String] = []
   func open(_ location: String) {
+    guard !sessions.isEmpty else {
+      (self.location, restorationActivity) = (location, nil)
+      return
+    }
     precondition(
       sessions.allSatisfy { $0.fences > opened.count }, "opened before the account check")
     opened.append(location)

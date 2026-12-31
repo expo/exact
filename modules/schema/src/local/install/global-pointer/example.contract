@@ -6,6 +6,7 @@ component App:
   mutation started as shape bool then listen
   mutation stopped as shape bool
   resource edge = presses() when recording as shape GlobalPointerEvent else empty()
+  derive reason = match failure(edge) { case some(e) => e.code, case none => "" }
   action start:
     send started = startListening()
   action listen:
@@ -21,6 +22,8 @@ component App:
     column:
       button "Record" press=start testId="record" disabled=(recording || pending(started) || pending(stopped))
       button "Stop" press=stop testId="stop" disabled=!recording
-      text `Steps: ${steps}`
-      if failed(edge):
+      text `Steps: ${steps}` testId="steps"
+      if reason == "OverflowError":
+        text "Recording missed clicks. Stop and try again." testId="overflow"
+      elif failed(edge):
         text "Recording interrupted. Stop and try again."

@@ -538,7 +538,7 @@ fn menu_nodes(
             && !has(id, Href)
             && !has(id, Commandfor)
             && !has(id, Command);
-        (link || row)
+        (link || row || crate::classify::list_menu(plan, &n))
             && !has(id, Popovertarget)
             && !has(id, Popover)
             && handles(&n, EventKind::Contextmenu)
@@ -1196,7 +1196,7 @@ pub fn anchored<'p>(
         std::cell::LazyCell::new(move || menu_nodes(mounts, inactive_site, &mut BTreeSet::new()));
     let panels = std::cell::LazyCell::new(move || panel_nodes(plan));
     move |site| {
-        plan.node(site).node_type == NodeType::View as u8
+        exact_core_plan::native_tables::uikit_panel_box(&plan.node(site))
             && (menus.contains(&site) || panels.as_ref().is_some_and(|ids| ids.contains(&site)))
     }
 }

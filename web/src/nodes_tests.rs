@@ -566,6 +566,21 @@ fn nodes_item_boolean_selects_presence_removal_without_state_reads() {
 }
 
 #[test]
+fn a_progress_value_that_turns_none_leaves_the_attribute_out() {
+    for (value, removes) in [("some(1)", true), ("1", false)] {
+        let source = format!(
+            "component App\n  state value = {value}\n  action go\n    value = {value}\n  view\n    column\n      button \"Go\" press=go\n      progress value=value max=4\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let plan = crate::plan::Plan::new(&plan);
+        let mut runtime = include_str!("resource.js").to_string();
+        nodes::runtime(&plan, &mut runtime).unwrap();
+        let remove = "if(value===null)node.removeAttribute(name)";
+        assert_eq!(runtime.contains(remove), removes, "{value}");
+    }
+}
+
+#[test]
 fn row_ids_share_an_encoding_until_the_row_returns_or_throws() {
     let source = r#"component Rows:
   view:
@@ -748,11 +763,14 @@ fn symbol_hook_finds_the_guarded_child_descent() {
     assert!(!guarded.contains("else patch(node,row.children);"));
     nodes::runtime(&plan, &mut guarded).unwrap();
     assert_eq!(
-        guarded.matches("else if(row.attrs['data-symbol'])").count(),
+        guarded
+            .matches("else if(row.attrs['data-symbol']!=null)")
+            .count(),
         1
     );
-    assert!(guarded
-        .contains("node.innerHTML=row.attrs['data-symbol'];}else patchRows(node,row.children);"));
+    assert!(guarded.contains(
+        "$paintSymbol(node,row.attrs['data-symbol']);else patchRows(node,row.children);"
+    ));
 }
 
 #[test]

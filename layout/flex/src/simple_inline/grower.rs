@@ -2,7 +2,7 @@
 //! its content, but where the content fits it grows to the height its siblings leave whatever
 //! that size is (CSS Flexbox 1 §9.7). So it is laid out at that height first, and its content
 //! height is then added up from the layouts of its items.
-use super::height_readers::{grows, reads_incoming_percent};
+use super::height_readers::reads_incoming_percent;
 use super::*;
 
 /// How deep growing items inside each other are followed.
@@ -107,9 +107,10 @@ fn reads_content(s: &BoxStyle) -> bool {
 
 /// The border-box height that the content of a column or block gives it, from its layout `id` at
 /// a given height, below its minimum too, though not below its padding and border. `None` where
-/// items may have shrunk, or where margins collapse through the last box of a block. The box
-/// [`adds_up`]. The second answer is whether it added up the content of an item that grew, which
-/// [`records_heights_inside`] then looks for.
+/// items may have shrunk, where margins collapse through the last box of a block, or where a box
+/// of the block has floats, which can end below it. The box [`adds_up`]. The second answer is
+/// whether it added up the content of an item that grew, which [`records_heights_inside`] then
+/// looks for.
 fn content_height(
     tree: &dyn LayoutTree,
     arena: &FragmentArena,
@@ -124,9 +125,11 @@ fn content_height(
         if s.display == Display::Block {
             // The end of the last box in flow, with the margin below it.
             let mut end = Some(f.padding.top + f.border.top);
+            let mut floats = false;
             for child in f.children.iter() {
                 arena.with(child.fragment, |c| {
                     let cs = tree.style(c.node);
+                    floats |= c.exclusions_out.is_some();
                     if cs.display != Display::None && in_flow(cs) {
                         let margin = resolve_length(cs.margin[2], Some(width), calc);
                         let own = margin.ok().filter(|_| !c.self_collapsing);
@@ -138,10 +141,15 @@ fn content_height(
                     }
                 });
             }
-            let height = (end? + f.padding.bottom + f.border.bottom).max(vertical(f));
+            let end = end.filter(|_| !floats)?;
+            let height = (end + f.padding.bottom + f.border.bottom).max(vertical(f));
             return Some((height, false));
         }
+        let inner = f.size.height - vertical(f);
         let mut sum = i64::from(vertical(f).raw());
+        // A basis that is a percentage of this height is `content` in the sum. What it is over that
+        // can have shrunk the other items.
+        let mut over = 0;
         let (mut items, mut shrinks, mut reads) = (0, false, false);
         for child in f.children.iter() {
             arena.with(child.fragment, |c| {
@@ -158,7 +166,10 @@ fn content_height(
                 let height = if cs.flex_grow == 0. {
                     c.size.height
                 } else {
-                    let px = |v| resolve_border_axis(v, None, cs.box_sizing, vertical(c), calc);
+                    let of = |v, height| {
+                        resolve_border_axis(v, height, cs.box_sizing, vertical(c), calc)
+                    };
+                    let px = |v| of(v, None);
                     let content = match reads_content(cs) {
                         true => {
                             reads = true;
@@ -172,7 +183,12 @@ fn content_height(
                         true => Some(content),
                         false => px(cs.min_size[1])?,
                     };
-                    min.map_or(base, |min| base.max(min))
+                    let height = min.map_or(base, |min| base.max(min));
+                    if cs.flex_basis.is_percentage() {
+                        let share = of(cs.flex_basis, Some(inner))?.unwrap_or(ZERO);
+                        over += i64::from((share - height).max(ZERO).raw());
+                    }
+                    height
                 };
                 sum += i64::from(height.raw());
                 Some(())
@@ -181,7 +197,7 @@ fn content_height(
         let gap = resolve_length(s.gap[1], None, calc).ok()??;
         sum += i64::from(gap.raw()) * (items - 1).max(0);
         // Items that shrank fill the column.
-        if shrinks && sum >= i64::from(f.size.height.raw()) {
+        if shrinks && sum + over >= i64::from(f.size.height.raw()) {
             return None;
         }
         let height = LayoutSum::from_raw(sum).saturate_to_unit().max(vertical(f));
@@ -289,12 +305,8 @@ pub(super) fn lay_out_grower(
             budget,
             depth,
         )?;
-        let settled = it.read_layout(arena, id, cs);
-        guard.set(idx, id);
+        it.take_layout(guard, idx, id, cs);
         ran = it.obs_serial != 0;
-        if !settled {
-            return None;
-        }
         if let Some((height, reads)) = content_height(tree, arena, id) {
             content = Some(height);
             line.reads_inside = reads;
@@ -324,9 +336,8 @@ pub(super) fn lay_out_grower(
         if ran && it.obs_serial == 0 {
             cold.truncate_obs(mark);
         }
-        let laid_out = it.read_layout(arena, id, cs);
-        guard.set(idx, id);
-        if !laid_out || it.prebuilt_proof == HeightProof::Unproved {
+        it.take_layout(guard, idx, id, cs);
+        if it.prebuilt_proof == HeightProof::Unproved {
             return None;
         }
         let height = it.prebuilt_size[1];

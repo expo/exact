@@ -51,10 +51,9 @@ impl<const SELECT: u32> Sites<SELECT> {
         let mut stacking_inputs = crate::stacking::Retained::new(&self.stacking_written);
         tables.sides.entries.clone_from(&entries.rows);
         #[cfg(exact_native)]
-        let mut navigation =
-            crate::native::with_bar::<SELECT, _>(self.navigation.then(|| {
-                crate::native::Navigation::new(&self.plan, self.drawn_bars, self.modal_back)
-            }));
+        let mut navigation = crate::native::with_bar::<SELECT, _>(self.navigation.then(|| {
+            crate::native::Navigation::new(&self.plan, self.drawn_bars(), self.modal_back)
+        }));
         #[cfg(exact_native)]
         let mut dialogs = crate::native::Dialogs::default();
         for record in numbers.walk(&reader, &self.roots, !entries.rows.is_empty()) {
@@ -88,14 +87,14 @@ impl<const SELECT: u32> Sites<SELECT> {
                 tree.node(&host, site_pair, &self.plan)?;
             }
             #[cfg(exact_native)]
-            if SELECT & exact_core_plan::PROPERTY_WORDS != 0 && self.dialogs {
+            if self.has_dialogs() {
                 dialogs.apply(host.node, self.dialog_entry(core, &host, site_pair.1)?);
             }
             if SELECT & exact_core_plan::PAINT_ORDER != 0 {
                 if let Some(stacking) = &mut stacking {
                     let (kind, site) = site_pair;
                     let inputs = self.stacking_inputs(core, &host.row, kind, site);
-                    if crate::stacking::can_change(&self.plan, site) {
+                    if site.dynamic_stacking {
                         stacking_inputs.insert(host.row.id, inputs);
                     }
                     stacking.visit(inputs);

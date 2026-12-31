@@ -1,5 +1,8 @@
 //! What a window of the desktop shows, against its widgets.
-use super::{super::layers::tests::in_window, Words};
+use super::{
+    super::layers::tests::{in_window, Hand},
+    Words,
+};
 use gtk4::{gdk, glib, graphene, prelude::*, ScrolledWindow, Widget, Window};
 use std::time::Duration;
 
@@ -174,6 +177,137 @@ fn the_picture_is_where_the_widgets_are() {
 
         sized(&window, (90, 30)).unwrap().activate();
         shows(&window, (60, 30), [0x1c, 0x7a, 0x3c]).await;
+        std::process::exit(0);
+    });
+}
+
+const STATES: &str = r##"style key:
+  background-color="#5856d6"
+  :hover:
+    background-color="#0a62d6"
+  :focus-visible:
+    background-color="#1c7a3c"
+  :active:
+    background-color="#b4361e"
+style shy:
+  opacity=0
+  :hover:
+    opacity=1
+
+component App:
+  view:
+    column width="100%" background-color="#ffffff":
+      button aria-label="First" appearance="none" width=101 height=51 margin=20 flex-shrink=0 style=key
+      row width=77 height=33 flex-shrink=0 style=shy:
+        box width=60 height=30 background-color="#0f766e"
+"##;
+
+#[test]
+#[ignore = "requires a Wayland display and a GPU with Vulkan"]
+fn a_widgets_states_change_the_page() {
+    let name = "uniform::tests::a_widgets_states_change_the_page";
+    in_window(name, contract::compile(STATES).unwrap(), async {
+        use gtk4::StateFlags as Flags;
+        let window = window().await;
+        let first = shows(&window, FIRST, [0x58, 0x56, 0xd6]).await;
+        first.set_state_flags(Flags::PRELIGHT, false);
+        shows(&window, FIRST, [0x0a, 0x62, 0xd6]).await;
+        first.set_state_flags(Flags::ACTIVE, false);
+        shows(&window, FIRST, [0xb4, 0x36, 0x1e]).await;
+        first.unset_state_flags(Flags::ACTIVE | Flags::PRELIGHT);
+        shows(&window, FIRST, [0x58, 0x56, 0xd6]).await;
+
+        first.add_css_class("exact-keyed");
+        shows(&window, FIRST, [0x1c, 0x7a, 0x3c]).await;
+
+        // What is in a box takes the box's opacity.
+        let shy = sized(&window, LAST).unwrap();
+        shy.set_state_flags(Flags::PRELIGHT, false);
+        let bounds = shy.compute_bounds(&window).unwrap();
+        let shown = || {
+            let (all, across) = pixels(&window)?;
+            let at = (bounds.y() as usize + 9) * across + bounds.x() as usize + 9;
+            Some(all[at * 4..][..3] == TEAL)
+        };
+        while shown() != Some(true) {
+            glib::timeout_future(Duration::from_millis(25)).await;
+        }
+        shy.unset_state_flags(Flags::PRELIGHT);
+        while shown() != Some(false) {
+            glib::timeout_future(Duration::from_millis(25)).await;
+        }
+        std::process::exit(0);
+    });
+}
+
+#[test]
+#[ignore = "requires a Wayland display and a GPU with Vulkan"]
+fn a_dialog_gives_its_first_focus_to_a_link() {
+    let source = r##"component App:
+  view:
+    column width="100%":
+      button aria-label="First" command="show-modal" commandfor="ask" appearance="none" width=101 height=51
+      dialog id="ask" aria-label="Question" width=200 height=100:
+        text "[Read](https://example.test)" markup="markdown"
+        button aria-label="Inside" commandfor="ask" command="close" appearance="none" width=60 height=30
+"##;
+    let name = "uniform::tests::a_dialog_gives_its_first_focus_to_a_link";
+    in_window(name, contract::compile(source).unwrap(), async {
+        let window = window().await;
+        sized(&window, FIRST).unwrap().activate();
+        while sized(&window, (60, 30)).is_none() {
+            glib::timeout_future(Duration::from_millis(25)).await;
+        }
+        let focus = gtk4::prelude::GtkWindowExt::focus(&window).unwrap();
+        assert!(focus.parent().is_some_and(|w| w.is::<Words>()), "{focus:?}");
+        std::process::exit(0);
+    });
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_ctrl_c_copies_the_selected_words_beside_a_field() {
+    let source = r##"component App:
+  view:
+    column width="100%":
+      button aria-label="First" appearance="none" width=101 height=51
+      text "Plain words" width=200 height=30
+      text "Other lines" width=201 height=30
+      input value="note" aria-label="Note" width=200 height=40
+"##;
+    let name = "uniform::tests::seeded_ctrl_c_copies_the_selected_words_beside_a_field";
+    in_window(name, contract::compile(source).unwrap(), async {
+        window().await;
+        let hand = Hand::opened("note").await;
+        let words = |width| {
+            let is = |w: &Widget| w.is::<Words>() && w.width() == width;
+            find(hand.0.upcast_ref(), &is).unwrap()
+        };
+        let twice = ["click", "--repeat", "2", "--delay", "40", "1"];
+        let select = async |width, across| hand.over(&words(width), across, &twice).await;
+        hand.0.clipboard().set_text("before");
+        select(200, 0.05).await;
+        hand.key("ctrl+c").await;
+        hand.copied("Ctrl+C", "Plain").await;
+
+        hand.click("1", "note").await;
+        hand.focused("note").await;
+        select(201, 0.05).await;
+        hand.key("ctrl+c").await;
+        hand.copied("Ctrl+C beside a field", "Other").await;
+        // What the person selects in the field ends the selection in the text.
+        hand.key("ctrl+a").await;
+        hand.key("ctrl+c").await;
+        hand.copied("Ctrl+C in the field", "note").await;
+        hand.0.clipboard().set_text("before");
+        hand.key("End").await;
+        hand.key("ctrl+c").await;
+        hand.key("x").await;
+        hand.shows("notex").await;
+        hand.copied("Ctrl+C with nothing selected", "before").await;
+        select(200, 0.05).await;
+        hand.key("ctrl+Insert").await;
+        hand.copied("Ctrl+Insert beside a field", "Plain").await;
         std::process::exit(0);
     });
 }

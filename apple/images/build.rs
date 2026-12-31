@@ -20,6 +20,7 @@ const CFGS: &[&str] = &[
     "exact_hatches",
     "exact_host_appkit",
     "exact_hover_look",
+    "exact_focus_look",
     "exact_inline_atoms",
     "exact_inset_clip",
     "exact_keyboard_context",
@@ -40,6 +41,7 @@ const CFGS: &[&str] = &[
     "exact_suggestions",
     "exact_text_language",
     "exact_text_root",
+    "exact_text_line_ink",
     "exact_text_size_limit",
     "exact_tier2_text",
     "exact_vectors",
@@ -58,6 +60,7 @@ fn main() {
         "inset_clip",
         "scroll_clip",
         "hover_look",
+        "focus_look",
         "scroll_zoom",
         "image_fade",
         "box_edges",
@@ -68,6 +71,7 @@ fn main() {
         "route_motion",
         "motion_transaction",
         "suggestions",
+        "line_ink",
         "text_sizes",
     ] {
         let source = format!("../src/{name}.rs");

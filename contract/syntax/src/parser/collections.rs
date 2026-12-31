@@ -1,8 +1,9 @@
+use super::Token;
 use super::{
     duplicate, CollectionDecl, CollectionFieldPath, CollectionForm, CollectionOp, CollectionWrite,
     Expr, Parser, ServedFrom, Span, Stmt, SyntaxError, TokenKind, R,
 };
-use crate::{CollectionPartition, Token};
+use crate::CollectionPartition;
 
 // The additional forms are admitted by their rows' words (`CollectionForm`); `,` separates two key
 // fields inside a composite key's parentheses.
@@ -65,12 +66,12 @@ impl Parser<'_> {
         // The declaration can follow the view that reads it.
         let (tuple, pair) = (TUPLE, PAIR);
         let tokens = &self.tokens[self.pos..];
-        let ident = |token: &Token| matches!(&token.kind, TokenKind::Ident(_));
+        let ident = |token: &Token<'_>| matches!(&token.kind, TokenKind::Ident(_));
         for (i, header) in tokens.windows(7).enumerate() {
             let [word, target, colon, shape, tail @ ..] = header else {
                 unreachable!("seven tokens");
             };
-            let word_is = |token: &Token, expected| matches!(&token.kind, TokenKind::Ident(w) if w == expected);
+            let word_is = |token: &Token<'_>, expected| matches!(&token.kind, TokenKind::Ident(w) if w == expected);
             if word.span.col != 1
                 || !word_is(word, "collection")
                 || !word_is(target, name)
@@ -98,7 +99,7 @@ impl Parser<'_> {
             }
             if let TokenKind::Ident(field) = &field.kind {
                 return (!origin || implicit || word_is(authority, "origin"))
-                    .then(|| (field.clone(), None));
+                    .then(|| (field.to_string(), None));
             }
             if !origin && field.kind == TokenKind::Punct(tuple) {
                 let [a, comma, b, close] = tokens.get(i + 6..i + 10)? else {
@@ -106,7 +107,7 @@ impl Parser<'_> {
                 };
                 if let (TokenKind::Ident(a), TokenKind::Ident(b)) = (&a.kind, &b.kind) {
                     if comma.kind == TokenKind::Punct(pair) && close.kind == TokenKind::Punct(")") {
-                        return Some((a.clone(), Some(b.clone())));
+                        return Some((a.to_string(), Some(b.to_string())));
                     }
                 }
             }

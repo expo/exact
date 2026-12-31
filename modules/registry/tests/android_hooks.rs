@@ -122,6 +122,11 @@ const SLICES: &[(&str, &str, Android)] = &[
     ),
     (
         "@exact/notifications",
+        "wake",
+        Refused("build a standalone iOS app with one window"),
+    ),
+    (
+        "@exact/notifications",
         "badge",
         Refused("Android has no call that sets the number on an icon"),
     ),
@@ -129,6 +134,20 @@ const SLICES: &[(&str, &str, Android)] = &[
         "@exact/notifications",
         "show",
         Refused("iOS, macOS and the web report when a reminder appears"),
+    ),
+    (
+        "@exact/notifications",
+        "status",
+        Called("ReminderProvider.kt", &[], &[]),
+    ),
+    (
+        "@exact/notifications",
+        "permission",
+        Called(
+            "ReminderProvider.kt",
+            &["android.permission.POST_NOTIFICATIONS"],
+            &["requestNotificationPermission"],
+        ),
     ),
     (
         "@exact/notifications",
@@ -222,6 +241,11 @@ const SLICES: &[(&str, &str, Android)] = &[
         "@exact/clipboard",
         "image",
         Called("WriteImage.kt", &[], &[]),
+    ),
+    (
+        "@exact/clipboard",
+        "paste",
+        Called("ReadImage.kt", &[], &["readImage"]),
     ),
     ("@exact/keyboard", "core", Served("ExactKeyboard.kt", &[])),
     (

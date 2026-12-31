@@ -95,7 +95,7 @@ pub(super) fn split_drafts(
         if !local.refusals.is_empty() {
             return Err(format!("Route {name} region: {:?}", local.refusals));
         }
-        outcome.file_mask |= page.boot.rows.file_mask;
+        outcome.file_mask = outcome.file_mask.max(page.boot.rows.file_mask);
         let view = &page.activation[page.activation_view.ok_or("selected route view")?];
         // The continuation's transaction already defines equal. The chunk
         // context binds it only for templates that compare structured values.
@@ -110,10 +110,9 @@ pub(super) fn split_drafts(
         }
         let rules = projection::props::install_rules(&selected_plan);
         let login = crate::control::submit::split_guard(&selected_plan);
-        let fns = crate::expr::fns::definitions(&selected_plan, &[&helpers, code, view]);
-        let view = format!(
-            "(()=>{{{rules}{login}{tables}{row_tables}{helpers}{fns}{code}return ({view});}})()"
-        );
+        let mut view = format!("{helpers}{code}return ({view});");
+        let fns = crate::expr::fns::definitions(&selected_plan, &mut view, |_| {});
+        let view = format!("(()=>{{{rules}{login}{tables}{row_tables}{fns}{view}}})()");
         raw_templates.insert(name.clone(), view);
         selections.insert(name, selected);
     }

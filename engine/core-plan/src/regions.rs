@@ -13,6 +13,38 @@ use exact_core::{CoreFault, SlotId, Turn};
 use exact_core_regions::template::{component_scopes, Template};
 use exact_plan::{BindingCache, NodesId, Plan, Value};
 
+/// The shortcuts in LLP 1190 C9.2 refresh text or styles. A computed property
+/// such as an image source needs the ordinary row renderer.
+pub fn refreshes_leaves(p: &Plan) -> bool {
+    use exact_plan::RegionKind;
+    p.theme.is_empty()
+        && p.nodes.iter().any(|node| {
+            let mut arms = core::iter::successors(node.arm, |&id| p.region(p.arm(id).region).arm);
+            if !node.handlers.is_empty()
+                || !arms.any(|id| p.region(p.arm(id).region).kind == RegionKind::Each)
+            {
+                return false;
+            }
+            let mut computed = false;
+            for binding in crate::node_bindings(p, &node) {
+                if crate::binding_literal_value(p, &binding).is_some() {
+                    continue;
+                }
+                if node.node_type == NodeType::Text as u8 {
+                    return true;
+                }
+                // The registry writer need not link the image table itself.
+                if binding.is_prop(crate::vocab::PropId::ImageSource)
+                    || matches!(crate::rule_of(&binding, None), Some(Lower::Property(_)))
+                {
+                    return false;
+                }
+                computed = true;
+            }
+            computed
+        })
+}
+
 pub(crate) type RegionStyles<'a> = (&'a crate::StyleUnit, StyleOf<Value>, Option<StyleColumn>);
 
 pub(crate) type RegionTemplate = fn(
@@ -131,7 +163,7 @@ fn classify_read<const LISTS: bool, const ROWS: u32>(
     }
     if const { ROWS & crate::HIDDEN_TEXT != 0 }
         && crate::visibility::declaration(b)
-        && !columns.is_some_and(crate::ColumnLink::authored)
+        && !columns.is_some_and(crate::ColumnLink::visibility)
     {
         return Ok(None);
     }
@@ -446,7 +478,7 @@ impl crate::Links {
     pub fn region_styles<const SELECT: u32>(&self) -> Option<RegionStyles<'static>> {
         Some((
             self.styles?,
-            crate::baked::row_literals::<SELECT>()?,
+            crate::baked::row_literals::<SELECT>(false)?,
             self.style_column,
         ))
     }

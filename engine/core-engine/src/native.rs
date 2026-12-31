@@ -18,9 +18,6 @@ use exact_schema::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-#[cfg(exact_field_decorations)]
-pub(super) mod decorations;
-
 #[cfg(exact_invokers)]
 mod details;
 mod navigation;
@@ -161,6 +158,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 {
     pub fn inherit_modal_panels(&mut self, shown: &Snapshot) {
         self.view.scene.inherit_modal_panels(shown);
+        self.view.forget_frames();
         self.view.covered.clear();
     }
 
@@ -309,8 +307,22 @@ impl<const SELECT: u32> super::publication::Sites<SELECT> {
             entry.id = props
                 .owned(StringProperty::Id)
                 .map_err(|e| format!("{e:?}"))?;
-            if columns.is_some() {
-                entry.part = Some((props.clone(), site.press));
+            // Keep named targets above even when the row contributes no dialog properties.
+            let press = site.press;
+            if columns.is_some_and(|cols| {
+                press
+                    || entry.root.is_some()
+                    || cols.rows().iter().any(|&(id, _)| {
+                        dialog_prop(id)
+                            || [
+                                PropId::AlertPart as u16,
+                                PropId::Destructive as u16,
+                                PropId::ReturnPresses as u16,
+                            ]
+                            .contains(&id)
+                    })
+            }) {
+                entry.part = Some((props.clone(), press));
             }
         }
         Ok(entry)
@@ -466,26 +478,16 @@ impl Dialogs {
         !next
             .and_then(|e| e.part.as_ref())
             .and_then(|(props, _)| props.carried())
-            .is_some_and(|cols| {
-                [
-                    PropId::Commandfor,
-                    PropId::Command,
-                    PropId::Popovertarget,
-                    #[cfg(exact_invokers)]
-                    PropId::AccessibilityActions,
-                    #[cfg(exact_invokers)]
-                    PropId::AccessibilityDetails,
-                    #[cfg(exact_interest)]
-                    PropId::Interestfor,
-                ]
-                .iter()
-                .any(|p| cols.get(*p as u16).is_some())
-            })
+            .is_some_and(|cols| cols.rows().iter().any(|&(id, _)| invokes(id)))
     }
 
     /// A layout update may keep a dialog's derived rows when the node still
     /// contributes the same facts. Nested presentations take the full walk.
     pub fn keeps_dialog(&self, scene: &Snapshot, node: u32, next: &DialogEntry) -> bool {
+        #[cfg(exact_popover_anchor)]
+        if self.names.get(&node) != next.names.as_ref() {
+            return false;
+        }
         cfg!(exact_host_appkit)
             && !self.turns(scene, node)
             && self.roots.get(&node) == next.root.as_ref()
@@ -900,16 +902,11 @@ impl Dialogs {
 #[path = "native_dialog_tests.rs"]
 mod dialog_tests;
 
-pub(super) fn has_dialog_prop(props: &Properties) -> bool {
-    let Some(c) = props.carried() else {
-        return false;
-    };
+fn invokes(id: u16) -> bool {
     [
-        PropId::Popover,
         PropId::Popovertarget,
         PropId::Commandfor,
         PropId::Command,
-        PropId::ContextPopover,
         #[cfg(exact_invokers)]
         PropId::AccessibilityActions,
         #[cfg(exact_invokers)]
@@ -918,7 +915,17 @@ pub(super) fn has_dialog_prop(props: &Properties) -> bool {
         PropId::Interestfor,
     ]
     .into_iter()
-    .any(|p| c.get(p as u16).is_some())
+    .any(|prop| prop as u16 == id)
+}
+
+fn dialog_prop(id: u16) -> bool {
+    id == PropId::Popover as u16 || id == PropId::ContextPopover as u16 || invokes(id)
+}
+
+pub(super) fn has_dialog_prop(props: &Properties) -> bool {
+    props
+        .carried()
+        .is_some_and(|cols| cols.rows().iter().any(|&(id, _)| dialog_prop(id)))
 }
 
 fn close_id(props: &Properties) -> Option<Text> {
@@ -966,9 +973,10 @@ fn record_gesture(
         spec
     };
     let mut mask = 0u32;
-    if cfg!(exact_mac_swipes) {
-        let (swipe, pan, hold) = exact_core_plan::presentation::appkit_clauses(&spec);
-        if !swipe && !pan && !hold {
+    if cfg!(exact_host_appkit) {
+        use exact_core_plan::presentation::{appkit_clauses, pinch_threshold};
+        let mouse = cfg!(exact_mac_swipes) && appkit_clauses(&spec) != (false, false, false);
+        if !mouse && !(cfg!(exact_pinch) && pinch_threshold(&spec).is_some()) {
             return;
         }
     }

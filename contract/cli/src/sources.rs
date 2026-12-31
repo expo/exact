@@ -59,6 +59,7 @@ thread_local! {
 
 #[derive(Clone)]
 pub(crate) struct Sources {
+    pub(crate) preview: Option<Box<crate::previews::PreviewLaunch>>,
     pub(crate) allow_web_options: bool,
     /// Compiled for a session that has neither a host nor a target.
     pub(crate) hostless: bool,
@@ -112,6 +113,8 @@ pub(crate) struct Sources {
     pub(crate) views: std::collections::BTreeMap<String, crate::package_views::PackageView>,
     #[cfg(test)]
     pub(crate) declaration_opens: usize,
+    #[cfg(test)]
+    pub(crate) resolve_misses: usize,
     /// The app's selected design, by source id.
     pub(crate) app_design_source: Option<usize>,
     /// The literals a motion token was written into, or that a component's
@@ -418,17 +421,22 @@ impl Loader<'_, '_> {
                         }
                         crate::dials::expand(file, &scopes, dial_words)?;
                         crate::share::name_sends(file, |span| self.shown(span.source_id as usize))?;
+                        crate::game_sends::name_sends(file);
                         crate::placed::name_kinds(file)?;
                         crate::modules::desugar(file, &scopes, clipboard_target)?;
                         crate::modules::service_types(file, json)?;
                         crate::modules::programs(file, json, target)
                     };
+                let mut launch = None;
                 if let Some((name, strings)) = preview {
-                    file = crate::previews::select(&file, name, strings, |base| {
-                        let normalized = contract_syntax::normalize_merged(base);
-                        finish(base, normalized)
-                    })
-                    .map_err(|errors| resolve(&self.sources, errors))?;
+                    let (sample, options) =
+                        crate::previews::select(&file, name, strings, target, |base| {
+                            let normalized = contract_syntax::normalize_merged(base);
+                            finish(base, normalized)
+                        })
+                        .map_err(|errors| resolve(&self.sources, errors))?;
+                    file = sample;
+                    launch = Some(options);
                 }
                 // A session without a host or a target answers `exactPage().platform` as the web.
                 let hostless = self.cx.hostless.then_some("web");
@@ -453,7 +461,7 @@ impl Loader<'_, '_> {
                     selected = selected.and_then(|mut file| lists(&mut file).ok().map(|()| file));
                 }
                 if let Some(host) = target {
-                    crate::modules::passkey_names(selected.as_ref().unwrap_or(&file), host)
+                    crate::modules::host_options(selected.as_ref().unwrap_or(&file), host)
                         .map_err(|errors| resolve(&self.sources, errors))?;
                 }
                 let normalized = contract_syntax::normalize_merged(&mut file);
@@ -471,6 +479,7 @@ impl Loader<'_, '_> {
                     .filter(|m| m.handler.is_some() && m.name != m.declared)
                     .map(|m| (m.declared.clone(), m.name.clone()))
                     .collect();
+                self.sources.preview = launch;
                 self.sources.selected = selected;
                 self.sources.entry_names = std::mem::take(&mut scopes[0].names);
                 Ok(file)
@@ -753,6 +762,10 @@ struct Loader<'a, 'b> {
     active: Vec<PathBuf>,
     units: Vec<Unit>,
     cache: HashMap<PathBuf, usize>,
+    /// What each specifier leads to, by the using file's directory, the
+    /// specifier, the file's origin and whether resolution is bounded. The
+    /// paths a resolution consulted are in `sources` since it ran.
+    resolved_uses: HashMap<(PathBuf, String, Origin, bool), crate::resolve::Resolved>,
     /// What `scope` found each file lacks, when it refused for that.
     fixes: Vec<uses::UseFix>,
     /// Every `use` edge §21's fixes would add, `(from, to)`: a cycle may be
@@ -807,6 +820,7 @@ impl<'a, 'b> Loader<'a, 'b> {
             manifest_root: app_root,
             root_given: path.to_path_buf(),
             sources: Sources {
+                preview: None,
                 allow_web_options: false,
                 hostless,
                 tested,
@@ -835,6 +849,8 @@ impl<'a, 'b> Loader<'a, 'b> {
                 views: Default::default(),
                 #[cfg(test)]
                 declaration_opens: 0,
+                #[cfg(test)]
+                resolve_misses: 0,
                 app_design_source: None,
                 imports: Vec::new(),
                 member_owners: Vec::new(),
@@ -846,6 +862,7 @@ impl<'a, 'b> Loader<'a, 'b> {
             active: vec![root_key.to_path_buf()],
             units: Vec::new(),
             cache: HashMap::new(),
+            resolved_uses: HashMap::new(),
             fixes: Vec::new(),
             proposed: Vec::new(),
             declared: Vec::new(),

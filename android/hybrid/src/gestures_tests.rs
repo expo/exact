@@ -30,6 +30,39 @@ fn seeded_double_tap_reads_the_handling_nodes_last_lift() {
 }
 
 #[test]
+fn a_held_swipe_uses_the_new_knee_until_its_direction_disappears() {
+    let original = "swipe(both, knee=64)";
+    let short = "swipe(both, knee=20%)";
+    let left = "swipe(left, knee=40)";
+    for cancel in [false, true] {
+        let mut s = HybridGestureSession::new(8.);
+        assert_ne!(s.register_dsl(1, original), 0);
+        let mut time = 0.;
+        let mut step = |s: &mut HybridGestureSession, phase, x| {
+            time += 0.1;
+            s.step_pointer(1, phase, x, 0., time, 100., 100., &[1]);
+            s.sample_transform(1, time).0[0]
+        };
+        step(&mut s, 0, 0.);
+        step(&mut s, 1, 12.);
+        assert_eq!(step(&mut s, 1, 60.), 48.);
+        assert!(s.retune(1, original, short, 200.));
+        assert_eq!(s.sample_transform(1, 0.3).0[0], 48.);
+        if cancel {
+            assert_eq!(step(&mut s, 1, 70.), 50.);
+            assert!(!s.retune(1, short, left, 200.));
+            s.unregister(1, true);
+            assert_ne!(s.register_dsl(1, left), 0);
+            assert!(s.sample_transform(1, 0.41).1);
+            step(&mut s, 1, -90.);
+        }
+        step(&mut s, 2, 60.);
+        assert_eq!(s.take_commits().len(), usize::from(!cancel));
+        assert_eq!(s.sample_transform(1, 5.).0[0], 0.);
+    }
+}
+
+#[test]
 fn another_choice_of_cues_reaches_the_drag_that_goes_on() {
     let [none, both] = ["none", "both"].map(|cue| format!("swipe(both, knee=64, haptic={cue})"));
     let mut s = HybridGestureSession::new(8.);
@@ -41,12 +74,12 @@ fn another_choice_of_cues_reaches_the_drag_that_goes_on() {
     s.step_pointer(1, 0, 0., 0., 0., 100., 100., &[1]);
     assert_eq!(at(&mut s, 1, 0., 0.1), (STATE_BEGAN, vec![]));
     assert_eq!(at(&mut s, 1, 90., 0.2), (STATE_CHANGED, vec![]));
-    assert!(s.retune(1, &none, &both));
+    assert!(s.retune(1, &none, &both, 200.));
     assert_eq!(at(&mut s, 1, 95., 0.3), (STATE_CHANGED, vec![]));
     // The wire's 1 is a light cue.
     assert_eq!(at(&mut s, 1, 30., 0.4), (STATE_CHANGED, vec![1]));
     assert_eq!(at(&mut s, 1, 90., 0.5), (STATE_CHANGED, vec![1]));
-    assert!(s.retune(1, &both, &none));
+    assert!(s.retune(1, &both, &none, 200.));
     assert_eq!(at(&mut s, 2, 90., 0.6), (STATE_ENDED, vec![]));
     assert_eq!(s.take_commits().len(), 1);
 }

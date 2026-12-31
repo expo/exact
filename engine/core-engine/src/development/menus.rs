@@ -174,29 +174,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// Whether the nearest `visibility` around this node hides it.
     pub(super) fn unseen(&self, reader: &ReaderProjection, id: SlotId) -> bool {
-        const COLUMN: u16 = exact_core_plan::authored::VISIBILITY_COLUMN;
-        if !self.admitted.links().authored()
-            || !self.admitted.used().contains_key("style.visibility")
-        {
-            return false;
-        }
-        let mut hidden = false;
-        reader.ancestor(id, |slot| {
-            let row = reader.get(slot);
-            let set = row.as_ref().and_then(|row| row.properties.carried());
-            let Some(Value::Str(word)) = set.as_ref().and_then(|set| set.get(COLUMN)) else {
-                return false;
-            };
-            // Any other word leaves the style unset, so the element inherits.
-            let own = word.with_str(|word| match word.trim() {
-                "hidden" | "collapse" => Some(true),
-                "visible" | "initial" => Some(false),
-                _ => None,
-            });
-            hidden = own == Some(true);
-            own.is_some()
-        });
-        hidden
+        self.admitted.links().authored()
+            && exact_core_plan::visibility::selected(self.admitted.used())
+            && crate::publication::visibility::hidden(reader, id)
     }
 
     /// A menu, or another popover whose app listens for it to open and close.
