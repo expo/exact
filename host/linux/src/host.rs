@@ -307,7 +307,10 @@ pub(crate) fn media_for(plan: &exact_plan::Plan) -> Option<Box<Media>> {
         .iter()
         .any(|node| {
             use exact_core_plan::vocab::NodeType;
-            node.node_type == NodeType::Image as u8 || node.node_type == NodeType::Svg as u8
+            node.node_type == NodeType::Image as u8
+                || node.node_type == NodeType::Svg as u8
+                // It can have a poster.
+                || cfg!(feature = "videos") && node.node_type == NodeType::Video as u8
         })
         .then(Box::default)
 }
@@ -565,6 +568,13 @@ impl<
         Ok(host)
     }
 
+    /// The arguments of each mounted canvas, with its colours resolved like box backgrounds.
+    #[cfg(feature = "app-surfaces")]
+    pub fn shown_surfaces(&self) -> Vec<(u32, u32, String, Vec<u8>)> {
+        self.engine
+            .shown_surfaces_with(|node, colour| self.palette_at(node).surface_colour(colour))
+    }
+
     #[cfg(feature = "app-surfaces")]
     pub fn surface_engine(&mut self) -> &mut CoreEngine<DATA, EDITS, ROUTES, SELECT> {
         &mut self.engine
@@ -618,6 +628,8 @@ impl<
     pub fn set_focus(&mut self, node: Option<u32>) {
         #[cfg(feature = "focus-groups")]
         self.leave_stop();
+        #[cfg(feature = "dialogs")]
+        self.start_tab_at(None);
         self.focus = node.filter(|&id| !self.inactive_pane(id));
         #[cfg(feature = "pages")]
         self.focus_moved(pages::At::Last);
@@ -738,7 +750,9 @@ impl<
     fn settle_with(&mut self, press: bool, streams: bool) -> Result<(), String> {
         #[cfg(feature = "loopback-stream")]
         let mut _resume = None;
+        let mut activated = press;
         for turn in 0..64 {
+            let press = std::mem::take(&mut activated);
             self.drain_input();
             #[cfg(feature = "picture-cache")]
             self.observe_picture_account()?;
@@ -774,7 +788,7 @@ impl<
             #[cfg(feature = "event-streams")]
             let called = self.run_streams() || called;
             #[cfg(all(feature = "clipboard", feature = "clipboard-read"))]
-            if press && turn == 0 {
+            if press {
                 for write in self.engine.take_ordered_clipboard_writes() {
                     for call in &write.take_earlier(&mut calls) {
                         self.ask(call, true);
@@ -786,7 +800,7 @@ impl<
                 all(feature = "clipboard", not(feature = "clipboard-read")),
                 feature = "copy-output"
             ))]
-            if press && turn == 0 {
+            if press {
                 self.engine.take_clipboard_writes(|text| {
                     #[cfg(feature = "copy-output")]
                     if let Some(write) = &self.copy {
@@ -799,7 +813,7 @@ impl<
             let commands = self.engine.drain_terminal_commands();
             for call in &calls {
                 // A completion in the next turn cannot reuse the initiating press.
-                self.ask(call, press && turn == 0);
+                self.ask(call, press);
             }
             #[cfg(feature = "reminders")]
             self.calls.flush_reminders();
@@ -834,6 +848,12 @@ impl<
                             self.engine.deliver(&capability, Reply::Called(reply));
                         }
                     }
+                    #[cfg(feature = "app-code")]
+                    Mail::CalledTable(call, table) => {
+                        if let Some(capability) = self.asked.remove(&call) {
+                            self.engine.deliver(&capability, Reply::CalledTable(table));
+                        }
+                    }
                     #[cfg(feature = "services")]
                     Mail::Sent(call, line) => self.publish(call, &line),
                     #[cfg(all(test, not(feature = "services")))]
@@ -845,6 +865,15 @@ impl<
                     }
                     #[cfg(feature = "reminder-clicks")]
                     Mail::Reminder(path) => self.open_reminder(path),
+                    #[cfg(feature = "reminder-clicks")]
+                    Mail::ReminderClick(event) => {
+                        self.asked_window = Some(true);
+                        crate::providers::reminders::run(&event, |package, name, decode| {
+                            let verdict = self.engine.module_activation(package, name, decode);
+                            activated = verdict == exact_engine_api::Verdict::Accepted;
+                            verdict
+                        });
+                    }
                     Mail::Typed(text) => {
                         self.typing = self.typing.take().zip(text).map(|(mut asked, text)| {
                             asked.reply = Some(text);
@@ -856,7 +885,7 @@ impl<
             #[cfg(all(target_os = "linux", feature = "commands", feature = "sends"))]
             self.http.window_epoch(self.engine.seen_auth_epoch());
             #[cfg(feature = "loopback")]
-            let single = press && turn == 0 && work.len() == 1;
+            let single = press && work.len() == 1;
             for mut item in work {
                 // Few workers send these requests, and a cancelled one keeps its worker. So no
                 // server is asked to hold one, and a `live` read polls (LLP 1016.004 D2).
@@ -885,11 +914,11 @@ impl<
             }
             self.http.dispatch(&|cap| self.engine.http_owner(cap));
             #[cfg(feature = "text-export")]
-            if press && turn == 0 {
+            if press {
                 self.export_text(&commands);
             }
             #[cfg(feature = "web-links")]
-            if press && turn == 0 {
+            if press {
                 self.preview_file(&commands);
                 self.open_url(&commands);
             }
@@ -964,6 +993,10 @@ impl<
         };
         #[cfg(feature = "focus-groups")]
         let stops = matches!(taken, Some((_, Some(_)))).then(|| self.hold_stops());
+        #[cfg(feature = "dialogs")]
+        let spot = taken.as_ref().and_then(|_| self.keep_spots());
+        #[cfg(feature = "dialogs")]
+        let visit = self.navigation.visit;
         if let Some((revision, companion)) = taken {
             self.restore_panes();
             let held = self
@@ -1039,7 +1072,19 @@ impl<
         self.apply_aims();
         #[cfg(feature = "focus-groups")]
         self.recover_stops(stops.unwrap_or_default());
-        #[cfg(any(feature = "commands", feature = "surface-snapshots"))]
+        #[cfg(feature = "dialogs")]
+        if let Some(spot) = spot {
+            self.fix_focus(spot);
+        }
+        #[cfg(feature = "dialogs")]
+        if self.navigation.visit != visit {
+            self.leave_places();
+        }
+        #[cfg(any(
+            feature = "commands",
+            feature = "surface-snapshots",
+            feature = "toggles"
+        ))]
         {
             let commands = self.engine.take_host_commands();
             self.resolved_commands(commands);
@@ -1195,9 +1240,13 @@ impl<
         self.prevented = false;
         let top = self.companion.open_modals.last();
         let dialog = top.and_then(|id| self.companion.dialog(id));
-        let modifiers = [held.shift, held.control, held.alt, held.meta];
-        self.engine
-            .dispatch_display_key(focus, dialog, name, Some((modifiers, repeat)), locks)?;
+        self.engine.dispatch_display_key(
+            focus,
+            dialog,
+            name,
+            Some((held.modifiers(), repeat)),
+            locks,
+        )?;
         self.settle()?;
         Ok(self.prevented || self.closed)
     }
@@ -1288,6 +1337,27 @@ impl<
         self.refresh();
     }
 
+    /// Keep the still decoder and its sampling mode when a window also plays video.
+    #[cfg(feature = "desktop-video")]
+    pub fn video_pictures_with(
+        &mut self,
+        is_video: impl Fn(&str) -> bool + 'static,
+        mut frames: Pictures,
+    ) {
+        if let Some(mut stills) = self.pictures.take() {
+            self.pictures = Some(Box::new(move |key| {
+                if is_video(key) {
+                    frames(key)
+                } else {
+                    stills(key)
+                }
+            }));
+            self.refresh();
+        } else {
+            self.pictures_with(frames);
+        }
+    }
+
     /// The video moved to a native surface, or the decoder was replaced.
     #[cfg(feature = "desktop-video")]
     pub fn forget_picture(&mut self, source: &str) {
@@ -1327,6 +1397,15 @@ impl<
             if artwork.is_some_and(|all| {
                 all.near.contains_key(source) || all.artist.borrow().wants(source)
             }) {
+                return true;
+            }
+            #[cfg(feature = "desktop-video")]
+            if self
+                .companion
+                .audio
+                .values()
+                .any(|track| track.source == source)
+            {
                 return true;
             }
             !self.stills || !self.given.contains_key(source)

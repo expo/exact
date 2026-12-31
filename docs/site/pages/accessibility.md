@@ -68,6 +68,27 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 - On Linux, `aria-describedby` works on buttons, links, checkboxes, switches, sliders and text fields, including `textarea`. A `select` and a date, time or file input keep a description of their own, such as the current value.
 - Put help that everyone needs in visible text.
 
+### Clip a control and keep its name
+
+On the web and iOS, `clip-path="inset(...)"` hides part or all of a button and leaves its name and its place in the layout. VoiceOver on iOS can still read the button and press it.
+
+```contract
+component App:
+  state day = 10
+  action previous:
+    day = day - 1
+  view:
+    column:
+      text `Day ${day}`
+      button "Previous day" press=previous clip-path="inset(50%)"
+```
+
+- `inset(50%)` hides the whole button. A touch outside the visible part does not press it, so give people who see the screen another way to do the same thing.
+- On the web, the hidden button can still take keyboard focus. Make it visible when it has focus so people using a keyboard can see where they are.
+- On iOS, write a literal `inset()` with pixel lengths or percentages, or `none`. Put it on a `button`, or on a `text` that is not inside a button or another `text`. `exact check ios` refuses it on a link, an image or a box, and refuses rounded corners, other shapes and a computed value.
+- To change the clip on iOS while the app runs, put each literal on its own element in a branch of an `if`.
+- macOS, Android, Linux and Windows refuse `clip-path` on the button. Keep the control visible there.
+
 ### Give a button other names for Voice Control
 
 A person who uses Voice Control says "Tap" and the name of a button. A long name is hard to say, and a symbol has no visible name to read. On iOS and macOS, list the names that a person may say:
@@ -335,7 +356,7 @@ The hosts move the screen reader themselves when a screen changes:
 
 - **iOS:** opening a sheet moves VoiceOver into it. When the sheet closes, VoiceOver returns to the opener if it is still available and scrolls its row into view if needed. A banner leaves VoiceOver where it is. You can reach its controls after those of the page or dialog it covers. If folding the phone hides a pane, VoiceOver can still reach any dialog or banner that stays on screen. Put `role="status"` or `role="alert"` on the banner to announce its text once each time it opens. When you go back to a screen, VoiceOver returns to the element it was on there.
 - **Android:** TalkBack goes to the first item of a new sheet. Each screen remembers where TalkBack was and returns there when you come back.
-- **Linux:** opening a dialog moves focus to its visible `autofocus` control, else to its first control, else to the dialog itself. Closing it returns focus to the control that opened it.
+- **Linux:** opening a dialog moves focus to its visible `autofocus` control, else to its first control, else to the dialog itself. Closing it returns focus to the control that opened it. If that control is gone, disabled or `inert`, Tab goes on from where it was.
 - **Web:** the browser handles dialogs and popovers.
 
 `tabindex` works on the web and macOS. On iOS and Android, together with a `keydown` or `keyup` handler, it lets the canvases and boxes listed above take the focus. On iOS it can also make a separator adjustable. A [spinbutton](#build-a-stepper) needs it on iOS, macOS and Android. On other elements, Android accepts `tabindex` without effect.

@@ -55,6 +55,8 @@ Each step replaces that page’s whole list. Separate regions with commas. Give 
 
 | Step | What it does |
 | --- | --- |
+| `answer capture "ink" "app:/data/picture.png" with 64x32` | Delivers the requested path and PNG dimensions to the capture handler. |
+| `fail capture "ink" "app:/data/picture.png" with "UnknownError" "Disk full"` | Delivers an error and an optional message instead. |
 | `stored secret "auth.token" "abc"` | Seeds a declared secret before launch. Use a made-up value. |
 | `expect stored secret "auth.token" none` | Checks that the secret is absent. |
 | `fail secret "totp.entries" as unavailable` | Fails the next `exact:secrets` operation on that name and keeps its value. The test fails when no operation uses it. |
@@ -226,6 +228,37 @@ with `PermissionDenied`, and `clearAppBadge` still succeeds.
 An app that hears [`notificationshow`](../../@main/modules/PACKAGES.md#hear-that-a-reminder-appeared)
 hears each granted reminder at once, or when `clock` reaches its `at`. After
 `prefer visibility-state hidden` the reminder appears unheard.
+
+**Answer a screenshot request**
+
+Suppose Save calls `captureScreenshot("ink", "app:/data/picture.png")`. Its
+`capture` handler sets `result = e.error == "" ? e.path : e.error` and
+calls `writeImage` only on success. Run these tests with `exact test`.
+They need no window, pixels or files.
+
+```text
+test "a completed capture delivers its path":
+  answer call "writeImage" with null
+  tap "save"
+  clock settle
+  expect state result == "pending"
+  answer capture "ink" "app:/data/picture.png" with 64x32
+  expect state result == "app:/data/picture.png"
+  expect sent writeImage times == 1
+
+test "a failed render copies nothing":
+  tap "save"
+  fail capture "ink" "app:/data/picture.png" with "UnknownError" "Disk full"
+  expect state result == "UnknownError"
+  expect sent writeImage times == 0
+```
+
+Use the canvas or iframe’s `id`. Each reply takes the oldest pending
+request with that ID, path and clip. Omit the clip for the whole element.
+For a crop, put `clip 1 2 20 10` before `with` to check x, y, width and
+height in layout units. A full capture then fails the step. The size
+after `with` is in pixels. On failure the handler gets the requested
+path, zero dimensions, the error name and the message (empty if omitted).
 
 ### Test a local view
 
@@ -566,7 +599,7 @@ If an answer does not match the type that the app declares, the resource fails. 
 
 A reply can hold up to 8 MiB, so a test can load as many rows as the app will have after a year of use. The [evaluation limits](contract.md#evaluation-limits) apply in the test as they do on iOS and Android. If a reply takes a derive or a list past them, the app cannot use the reply and `exact test` prints a warning that names it and its line. The test fails only if one of its steps does. A text whose own expression passes the limit is left empty without a warning, so check the texts too. Write such a test file with a script.
 
-Each launch, reload or user input starts a new batch of HTTP requests. `expect request` and `expect no requests` read and clear that batch, including requests a fixture answered.
+Each launch, reload, user input or capture reply starts a new batch of HTTP requests. `expect request` and `expect no requests` read and clear that batch, including requests a fixture answered.
 
 While any `answer fetch` rule is active, every one-shot HTTP request needs a matching `answer fetch` or `fail fetch`. A missing reply fails the test and names the method, the URL and the body. To inspect requests without answering them, leave out the replies. Use `pass fetch "prefix"` to clear all rules at that prefix.
 
@@ -995,6 +1028,29 @@ macos: 1 tests, 0 failed
 
 Without `--target`, a step such as `answer call "openBrowser"` is refused if the app makes that call on other platforms only. The refusal names those platforms and the option to add.
 
+To share a test between platforms, indent the steps that only some of them need under `on`. Here the Mac app saves through a package and the web app edits its own rows:
+
+```contract-test
+test "Edit a word":
+  on macos
+    answer call "saveWord" with {"ok":true}
+  tap "edit"
+  type "word" "Tokyo"
+  tap "save"
+  expect text "title" == "Tokyo"
+```
+
+```sh
+exact test --target macos --target web
+```
+
+```text
+macos: 1 tests, 0 failed
+web: 1 tests, 0 failed
+```
+
+The web run skips the answer. With `--json`, its `skipped` list gives the line of each skipped step. The Mac run still refuses a misspelled call. Without `--target`, the steps for `web` run. Put the block above the first test to share its launch lines among all tests. A list such as `on macos, ios` names several platforms. See [the rules for these blocks](../../@main/contract/reference/docs/contract-grammar.md#steps-for-some-platforms).
+
 The platforms are those of [`by platform`](styles.md#give-a-platform-its-own-styles): `ios`, `macos`, `tvos`, `android`, `web`, `linux` and `windows`. The target also decides `formatShortcut` labels, and the app does not run if it uses an element, attribute or package call that the platform does not support. To check everything that a build for the platform refuses, run `exact check macos`. If `host` in `app.json` names platforms and leaves this one out, a warning says so. Repeat the option to run the files once for each platform, as in `exact test --target ios --target macos`. Each line of the report then starts with its platform.
 
 The run still has no host. No simulator or device starts, and a test marked `on ios` stays `unknown`. On a Mac with Xcode, [`exact test ios`](#run-a-file-on-the-iphone-simulator) runs that test in UIKit if it uses only the steps listed there.
@@ -1206,7 +1262,7 @@ To let a command or an agent act in the app, press `a` in the `exact dev` termin
 
 ```sh
 exact press ios increment
-exact type ios search --text "Milk"
+exact type ios search "Milk"
 exact scroll ios list --to end
 exact back ios
 ```
@@ -1217,7 +1273,28 @@ Other commands that name `ios`, such as `open`, `clock`, `reopen`, `answer`, `re
 
 This works for an app that runs in the prebuilt host of `exact dev ios`, when the `exact dev` terminal says that `exact show ios` reads the app. If the app uses something that this host lacks, such as a Swift or Rust provider (including one from a standard package) or [`keep-mounted`](platforms/ios.md#link-the-whole-app-from-a-checkout), `exact dev ios` links the whole app. It then prints that `exact show ios` and `exact press ios` cannot reach the app, and those commands refuse with the same reason. Use the app by hand, and run `xcrun simctl io booted screenshot screen.png` for a picture. For commands that read and press, run the app in a browser with `exact open web /`, `exact show web` and `exact press web`.
 
-For the Mac app that `exact dev macos` or the `m` key opened, name `macos`, as in `exact show macos`. `show`, `inspect` and `requests` read the window you are using, or the app's main window while another app is in front. With input on, `press` and `type` act in it. The `a` key changes input for the iOS or Mac app you opened last, and `exact dev macos --agent-input` starts with it on. `exact close macos` stops sharing the app and leaves it open. Press `m` to share it again.
+### Look inside the Mac app
+
+Open the app with `exact dev macos`, or press `m` in the `exact dev` terminal. In a second terminal in the same folder, these commands read the app without bringing it forward. They read the window you are using, or the app's main window while another app is in front.
+
+```sh
+exact show macos
+exact inspect macos count
+exact requests macos
+```
+
+To let commands act in the app, press `a` in the `exact dev` terminal. The key applies to the iOS or Mac app that you opened last. You can also start with `exact dev macos --agent-input`. Then these commands work, with your account and your data:
+
+```sh
+exact press macos increment
+exact type macos search "Milk"
+```
+
+- Include `macos` to reach the Mac app. When both apps are shared, these five commands ask you to choose `ios` or `macos` if you omit the host.
+- `exact inspect macos` needs a test ID. `exact press macos` refuses `--action`, so omit it for an ordinary press.
+- In an app with a [collection](data.md#keep-records-in-a-collection), `exact show macos` works, but `inspect`, `requests`, `press` and `type` are refused.
+- `exact close macos` stops sharing the app and leaves it open. Press `m` to share it again.
+- `scroll`, `back`, `style`, `lookup` and `wait` do not take `macos`. To scroll or go back from a script, [send commands to a build's socket](platforms/macos.md#capture-and-measure-a-hidden-window).
 
 ## Walk the app with exact verify
 
@@ -1225,7 +1302,7 @@ For the Mac app that `exact dev macos` or the `m` key opened, name `macos`, as i
 
 - `no-runtime-error`: no input made the engine fail.
 - `termination`: every loop the view renders has a bound. When it is `unknown`, the claim lists each cause once with its places, those that an edit can bound first. An `outlet` keeps every visit and takes no limit, so an app with an `outlet` never has this claim `held`. When nothing else is open, the claim is `not proven`.
-- `urls`: each state the walk reached matches a cold open at its URL. When a [guard](sign-in.md#show-screens-only-to-signed-in-people) redirects a new visitor, the walk opens the URL again with the values that the state keeps with `persist`, as the app's next launch does. If the guard still redirects, the claim holds and names those URLs, because the walk has not shown that their pages open again. A URL that opens another page fails, and so does a redirect that loses the address. If the page is blank, the claim is `unknown`.
+- `urls`: each state the walk reached matches a cold open at its URL. It compares the screens in the router, not what they show, so it does not find a screen that [reads its item from an ordinary state](contract.md#keep-the-item-in-the-route). When a [guard](sign-in.md#show-screens-only-to-signed-in-people) redirects a new visitor, the walk opens the URL again with the values that the state keeps with `persist`, as the app's next launch does. If the guard still redirects, the claim holds and names those URLs, because the walk has not shown that their pages open again. A URL that opens another page fails, and so does a redirect that loses the address. If the page is blank, the claim is `unknown`.
 - `reachability`: the walk or a passing test in `app.test.contract` reached every declared route. The walk types nothing and gets no answers, so it cannot sign in with a form. In an app with a [guard](sign-in.md#show-screens-only-to-signed-in-people), write a test that signs in and opens each page behind it. Until then the claim is `unknown` and names the pages that are left. One of them can be the not-found page: open an address that no route has.
 - `controls`: every control has a role and a name.
 - `requests`: each request the walk reaches fails once in a separate run, with each kind of failure.
