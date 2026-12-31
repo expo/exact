@@ -37,7 +37,7 @@ public class ExactWorldSurface {
             throw new AssertionError("accepted unavailable surface");
         } catch (IllegalStateException expected) {}
     }
-    public static void exercise(long address) {
+    public static void exercise(long address) throws Exception {
         ExactWorldSurface surface = new ExactWorldSurface();
         surface.handle = address;
         try {
@@ -55,6 +55,7 @@ public class ExactWorldSurface {
         } catch (IllegalStateException expected) {
             if (!expected.getMessage().contains("96 MiB")) throw expected;
         }
+        ModelDownloadsTest.exercise(surface);
         byte[] file = {0, -1, 1};
         if (!WorldModels.send(surface, "stage", file)) throw new AssertionError();
         if (WorldModels.send(surface, "stage", null)) throw new AssertionError();
@@ -76,6 +77,8 @@ public class ExactWorldSurface {
         .arg("-d")
         .arg(&classes.0)
         .arg(surface)
+        .arg("tests/jvm/ModelDownloadsTest.java")
+        .arg(java.with_file_name("ModelDownloads.java"))
         .arg(java)
         .status()
         .unwrap()
@@ -132,6 +135,8 @@ public class ExactWorldSurface {
     assert_eq!(
         rx.into_iter().collect::<Vec<_>>(),
         [
+            ("stage".into(), file.clone()),
+            ("stage".into(), None),
             ("stage".into(), file.clone()),
             ("stage".into(), None),
             ("closed".into(), file)
