@@ -46,12 +46,23 @@ pub(crate) struct Bodies {
 /// What a page has printed: each function and shared list by its name.
 pub(crate) type Printed = BTreeMap<String, Function>;
 
-#[derive(Clone)]
 pub(crate) struct Function {
     definition: String,
+    effects: Effects,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Effects {
     helpers: Helpers,
     traps: bool,
     refuses: bool,
+}
+
+fn literal(definition: String) -> Function {
+    Function {
+        definition,
+        effects: Effects::default(),
+    }
 }
 
 /// Whether the operand of `op` is a place in the code.
@@ -368,7 +379,7 @@ fn selected<'a>(plan: &'a Plan) -> &'a [Option<usize>] {
             // A call without arguments is always printed in place.
             if uses > 1 && !body.params.is_empty() {
                 let length = function(&probe, bodies, id, ordered, body.push_work)
-                    .map_or(0, |(_, f)| f.definition.len());
+                    .map_or(0, |(_, bytes, _)| bytes);
                 let args = 2 * body.params.len() + counter(body.push_work).len();
                 let call = "f00(),".len() + args;
                 let wrapper = "const f00=()=>;".len() + args;
@@ -394,14 +405,14 @@ fn counter(counted: bool) -> &'static str {
     }
 }
 
-/// The function of a selected body, printed on its first use.
+/// Keep the definition in the page. Calls need only its name, length and effects.
 fn function(
     plan: &Plan,
     bodies: &Bodies,
     id: usize,
     ordered: bool,
     counted: bool,
-) -> Option<(String, Function)> {
+) -> Option<(String, usize, Effects)> {
     let place = selected(plan).get(id).copied().flatten()?;
     let body = &bodies.all[id];
     let refuses = counted
@@ -417,7 +428,7 @@ fn function(
         _ => format!("g{place}"),
     };
     if let Some(known) = plan.facts.printed_fns.borrow().get(&name) {
-        return Some((name, known.clone()));
+        return Some((name, known.definition.len(), known.effects));
     }
     let params: Vec<_> = (b'a'..=b'z')
         .take(body.params.len())
@@ -464,15 +475,20 @@ fn function(
         .and_then(|js| js.strip_suffix(")()"));
     let js = statements.filter(|_| refuses).unwrap_or(&js);
     let counters = counter(counted);
-    let function = Function {
-        definition: format!("const {name}=({counters}{params})=>{js};"),
+    let definition = format!("const {name}=({counters}{params})=>{js};");
+    let bytes = definition.len();
+    let effects = Effects {
         helpers: used,
         traps,
         refuses,
     };
+    let function = Function {
+        definition,
+        effects,
+    };
     let mut printed = plan.facts.printed_fns.borrow_mut();
-    printed.insert(name.clone(), function.clone());
-    Some((name, function))
+    printed.insert(name.clone(), function);
+    Some((name, bytes, effects))
 }
 
 fn typed(js: String, kind: TypeKind) -> Entry {
@@ -575,15 +591,15 @@ impl Call {
         }
         // The expanded body includes nested calls and all their list operations.
         let counted = counted && list_work(&body.ops);
-        let Some((name, function)) = function(plan, bodies, self.body, ordered, counted) else {
+        let Some((name, _, effects)) = function(plan, bodies, self.body, ordered, counted) else {
             return Ok(None);
         };
-        *traps |= function.traps;
+        *traps |= effects.traps;
         let helpers = &plan.facts.expr_helpers;
-        helpers.set(helpers.get().union(function.helpers));
+        helpers.set(helpers.get().union(effects.helpers));
         Ok(Some((
             typed(format!("{name}({}{args})", counter(counted)), body.result),
-            function.refuses,
+            effects.refuses,
         )))
     }
 }
@@ -696,12 +712,9 @@ pub(super) fn shared_list(
     };
     let name = format!("$list{place}");
     let mut printed = plan.facts.printed_fns.borrow_mut();
-    printed.entry(name.clone()).or_insert_with(|| Function {
-        definition: format!("const {name}={js};"),
-        helpers: Helpers::default(),
-        traps: false,
-        refuses: false,
-    });
+    printed
+        .entry(name.clone())
+        .or_insert_with(|| literal(format!("const {name}={js};")));
     name
 }
 
@@ -1029,15 +1042,7 @@ pub(super) fn intern_const_table(plan: &Plan, literal_js: &str) -> String {
             }
             Some(_) => continue,
             None => {
-                printed.insert(
-                    name.clone(),
-                    Function {
-                        definition: def,
-                        helpers: Helpers::default(),
-                        traps: false,
-                        refuses: false,
-                    },
-                );
+                printed.insert(name.clone(), literal(def));
                 return name;
             }
         }
@@ -1273,12 +1278,7 @@ fn definitions_emits_topological_const_tables() {
     let outer = intern_const_table(&plan, &format!("[{}]", [inner.as_str(); 20].join(",")));
     plan.facts.printed_fns.borrow_mut().insert(
         "f7".into(),
-        Function {
-            definition: format!("function f7(l0){{return {outer}[l0]}}"),
-            helpers: Helpers::default(),
-            traps: false,
-            refuses: false,
-        },
+        literal(format!("function f7(l0){{return {outer}[l0]}}")),
     );
     let mut script = format!("const r = [f7(0), f7(1), {outer}, {outer}];");
     let defs = definitions(&plan, &mut script, |_| {});
