@@ -965,7 +965,12 @@ if({expr}.length)process.exit(5);
 const old=[[[[1],[2],[3]]]], next=[[[[1],[4],[3]]]];
 const cards=shareFields(old,next,2)[0][0];
 if(cards[0]!==old[0][0][0]||cards[2]!==old[0][0][2]||cards[1][0]!==4)process.exit(6);
-if(old[0][0][1][0]!==2||next[0][0][0]===cards[0])process.exit(7);"#
+if(old[0][0][1][0]!==2||next[0][0][0]===cards[0])process.exit(7);
+const groups=[[0,[1],0],[1,[2],0]];
+const moved=shareFields(groups,[[1,[2],0],[0,[1],1]],2);
+if(moved[0]!==groups[1]||moved[1][1]!==groups[0][1]||moved[1][2]!==1)process.exit(8);
+const repeated=shareFields(moved,[[-0,[1],1],[0,[3],1]],2);
+if(!Object.is(repeated[0][0],-0)||repeated[1][1][0]!==3)process.exit(9);"#
         ))
     };
     assert!(check(for_page(&plan, false, false, false)));

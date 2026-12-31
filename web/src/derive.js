@@ -1,7 +1,7 @@
 const deriveCache=/*journal{*/cacheTrack(new Map())/*}else{*/new Map()/*}journal*/;
 /*groups{*/function shareFields(a,b,depth){
   if(a===b)return b;
-  let end=a.length,j=b.length,same=end===j,out;
+  let end=a.length,j=b.length,same=end===j,out,rows;
   if(!same)while(end&&j&&cacheEqual(a[end-1],b[j-1])){
     end--;
     j--;
@@ -10,8 +10,16 @@ const deriveCache=/*journal{*/cacheTrack(new Map())/*}else{*/new Map()/*}journal
   for(let i=0;i<Math.min(end,j);i++){
     const x=a[i],y=b[i];
     if(Object.is(x,y))continue;
-    const rows=depth===2||depth===1&&Array.isArray(x)&&Array.isArray(y)&&Array.isArray(y[0]);
-    const value=rows?shareFields(x,y,depth-1):cacheEqual(x,y)?x:y;
+    let prior=x;
+    if(depth===2&&a.length>1&&a.length===b.length&&x[0]!==y[0]&&(typeof y[0]==='number'||typeof y[0]==='string')){
+      if(!rows){
+        rows=new Map();
+        for(const row of a)rows.set(row[0],row);
+      }
+      prior=rows.get(y[0])??x;
+    }
+    const nested=depth===2||depth===1&&Array.isArray(x)&&Array.isArray(y)&&Array.isArray(y[0]);
+    const value=nested?shareFields(prior,y,depth-1):cacheEqual(x,y)?x:y;
     if(!Object.is(value,x)){
       // An unchanged prefix of fresh records is what each child would compare again.
       if(!depth&&!out)return b;
