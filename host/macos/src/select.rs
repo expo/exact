@@ -235,12 +235,7 @@ macro_rules! selection_flags {
                 let mut add = |name, enabled: bool| flags.extend(enabled.then_some(name));
                 $(add(stringify!($flag), self.$flag);)*
                 $(add(concat!("core.", stringify!($core)), *$core);)*
-                add("core.app_timers", app_services.timers);
-                add("core.app_life", app_services.life);
-                add("core.app_library_secrets", app_services.secrets);
-                add("core.app_files", app_services.files);
-                add("core.app_background", app_services.background);
-                add("core.app_sockets", app_services.sockets);
+                app_services.names().for_each(|name| add(name, true));
                 add("data_actor", !data_actor.is_empty());
                 add("event_streams", !event_streams.is_empty());
                 add("socket_streams", exact_apple_tool::build::streams::sockets(event_streams));

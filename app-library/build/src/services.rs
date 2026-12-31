@@ -26,6 +26,21 @@ impl ServicesNeed {
     pub const fn any(self) -> bool {
         self.timers || self.life || self.secrets || self.files || self.background
     }
+
+    /// The services needed, as the Mac host's list of linked capabilities names them.
+    pub fn names(self) -> impl Iterator<Item = &'static str> {
+        [
+            ("core.app_timers", self.timers),
+            ("core.app_life", self.life),
+            ("core.app_library_secrets", self.secrets),
+            ("core.app_files", self.files),
+            ("core.app_background", self.background),
+            ("core.app_sockets", self.sockets),
+            ("core.app_transfers", self.transfers),
+        ]
+        .into_iter()
+        .filter_map(|(name, needed)| needed.then_some(name))
+    }
 }
 
 fn strip_comments_and_strings_for(source: &str, nested_block_comments: bool) -> String {
