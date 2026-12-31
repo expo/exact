@@ -181,6 +181,22 @@ impl SwiftHooks {
         self.window_host && self.route_split && self.pane_choice
     }
 
+    pub(crate) fn attach_scene_fixture(
+        &self,
+        app: &str,
+        simulator_checks: bool,
+        sources: &mut Vec<PathBuf>,
+    ) {
+        sources.swift(
+            app == "notebook-scenes"
+                && simulator_checks
+                && self.local_collection
+                && self.account_windows
+                && self.test_identifiers,
+            "tool/tests/origin/Scenes",
+        );
+    }
+
     pub(crate) fn attach_window_sources(&self, sources: &mut Vec<PathBuf>) {
         let root = crate::root();
         sources.swift(
@@ -201,6 +217,7 @@ impl SwiftHooks {
                 "swift",
                 &["Navigation", "BackStack", "ModalPresent", "PageOrigin"],
             );
+            sources.swift(self.local_collection, "origin/OriginLinks");
             sources.swift(self.back_history, "swift/HistoryPop");
             sources.swift(
                 !self.account_view && !self.local_collection,

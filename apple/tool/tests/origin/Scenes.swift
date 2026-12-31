@@ -9,11 +9,19 @@ import UIKit
     let check = LocalNotes()
     do {
       try await check.run(first)
-      check.write("restored")
+      check.write(UIApplication.shared.supportsMultipleScenes ? "restored" : "in place")
     } catch {
       check.write((error as? LocalNotes.Failure)?.reason ?? String(describing: error))
     }
   }
+}
+
+// Lend the two UIKit objects their connection-time getters.
+@objcMembers private final class ReturningScene: NSObject {
+  var stateRestorationActivity: NSUserActivity?
+  var userActivities = Set<NSUserActivity>()
+  @objc(URLContexts) var urlContexts = Set<UIOpenURLContext>()
+  var shortcutItem: UIApplicationShortcutItem?
 }
 
 @MainActor private struct LocalNotes {
@@ -58,6 +66,20 @@ import UIKit
 
   func run(_ first: LocalScene) async throws {
     try await wait("first read") { ids(first).contains("add") }
+    let launch = stringBytes { exact_session_url(first.mounted!.session!, $0) }
+    if !UIApplication.shared.supportsMultipleScenes {
+      guard launch == "/note" else { throw Failure(reason: "launch " + launch) }
+      try press(first, "new")
+      try await wait("open in place") {
+        stringBytes { exact_session_url(first.mounted!.session!, $0) } == "/"
+      }
+      return
+    }
+    let acceptsNew = first.window!.windowScene!.activationConditions
+      .canActivateForTargetContentIdentifierPredicate.evaluate(with: "exact.window.open new")
+    guard launch == "/note", !acceptsNew else {
+      throw Failure(reason: "launch \(launch), accepts new \(acceptsNew)")
+    }
     try press(first, "new")
     func other() -> LocalScene? {
       UIApplication.shared.connectedScenes.compactMap { $0.delegate as? LocalScene }
@@ -65,6 +87,9 @@ import UIKit
     }
     try await wait("second scene") { other().map { ids($0).contains("add") } == true }
     let second = other()!
+    guard ids(second).contains("selected--open") else {
+      throw Failure(reason: "new scene inherited a selection")
+    }
     for (scene, draft) in [(first, "a"), (second, "b")] {
       try await tap(scene, draft)
       try press(scene, "add")
@@ -89,15 +114,13 @@ import UIKit
     else { throw Failure(reason: "missing independent selection") }
     second.sceneDidDisconnect(windowScene)
     let fresh = LocalScene()
-    let window = UIWindow(windowScene: windowScene)
-    window.rootViewController = fresh
-    fresh.window = window
-    window.makeKeyAndVisible()
+    let returningScene = ReturningScene()
+    returningScene.stateRestorationActivity = record
+    fresh.scene(
+      windowScene, willConnectTo: unsafeBitCast(returningScene, to: UISceneSession.self),
+      options: unsafeBitCast(returningScene, to: UIScene.ConnectionOptions.self))
+    guard let window = fresh.window else { throw Failure(reason: "no returning window") }
     defer { window.windowScene = nil }
-    try await wait("fresh window") { ids(fresh).contains("selected--open") }
-    guard fresh.mounted?.restoreWindowActivity(record) == true else {
-      throw Failure(reason: "record refused")
-    }
     try await wait("restored selection, route and rows") {
       guard let raw = fresh.mounted?.session else { return false }
       return ids(fresh).contains(selection) && ids(first).contains(otherSelection)

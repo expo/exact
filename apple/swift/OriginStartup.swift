@@ -81,7 +81,7 @@ class OriginStartup: UIViewController, UIWindowSceneDelegate {
 
   private func layout(_ mounted: SessionView, in area: CGRect) {
     if adoptOrigin(self, mounted, area) {
-      let shortcut = openingShortcut(self, "")
+      let shortcut = openingShortcut(self, takeOriginLink(self) ?? "")
       let record = takeOriginRecord(self)
       if !shortcut.isEmpty {
         mounted.open(shortcut)
@@ -152,7 +152,6 @@ class OriginStartup: UIViewController, UIWindowSceneDelegate {
   // The store is already open while a ready scene waits for a positive layout.
   var collectionSession: UnsafeMutableRawPointer? { mounted?.session ?? pendingReadySession }
   var identity: UInt64 { 1 }
-  var location: String { "exact3:///" }
 
   func distribute(_ raw: UnsafeMutableRawPointer, viewport: (size: CGSize, font: Float), id: Int)
     -> Bool
@@ -226,7 +225,6 @@ class OriginStartup: UIViewController, UIWindowSceneDelegate {
         }
         let font = bodyFont
         let host = SessionView(frame: area, identity: identity, openAtCreation: false)
-        transferOriginDelivery(self, to: host)
         host.session = session
         attachRangeReader(host, session)
         enableListPlacement(session)
@@ -237,10 +235,12 @@ class OriginStartup: UIViewController, UIWindowSceneDelegate {
         {
           let message = host.sessionError()
           host.dispose()
+          closeOriginDelivery(self)
           dropStart()
           show(message, retry: ExactOriginNever)
           return
         }
+        transferOriginDelivery(self, to: host)
         host.font = font
         guard prepareOrigin(self, host) else {
           dropStart()
@@ -255,7 +255,8 @@ class OriginStartup: UIViewController, UIWindowSceneDelegate {
         }
         view.addSubview(host)
         host.open(
-          openingShortcut(self, location), launching: true, restoring: takeOriginRecord(self))
+          openingShortcut(self, takeOriginLink(self) ?? "exact3:///"), launching: true,
+          restoring: takeOriginRecord(self))
         originStartupWitness(self, "mounted")
         dropStart()
       default:
@@ -347,7 +348,7 @@ class OriginStartup: UIViewController, UIWindowSceneDelegate {
       return startup.scene(scene, willConnectTo: session, options: options)
     }
     guard let scene = scene as? UIWindowScene else { return }
-    connectOriginRecord(self, session, options)
+    connectOriginRoute(self, session, options)
     connectShortcut(self, options)
     let window = UIWindow(windowScene: scene)
     originStartupWitness(self, "connected")
@@ -394,6 +395,12 @@ private func transferOriginDelivery(_: some UIViewController, to _: SessionView)
 
 private func closeOriginDelivery(_: some UIViewController) {}
 
+@MainActor private func connectOriginRoute(
+  _ owner: OriginStartup, _ session: some UISceneSession, _ options: UIScene.ConnectionOptions
+) {
+  connectOriginRecord(owner, session, options)
+}
+@MainActor private func takeOriginLink(_: some UIViewController) -> String? { nil }
 @MainActor private func connectOriginRecord(
   _: some UIViewController, _: UISceneSession, _: UIScene.ConnectionOptions
 ) {}

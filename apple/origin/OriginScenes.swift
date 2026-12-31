@@ -8,9 +8,13 @@ import UIKit
   private var opening = false
   private var nextID: UInt64 = 0
 
+  static func current() -> OriginScenes? {
+    objc_getAssociatedObject(UIApplication.shared.delegate!, key) as? OriginScenes
+  }
+
   static func shared() -> OriginScenes {
     let app = UIApplication.shared.delegate!
-    if let scenes = objc_getAssociatedObject(app, key) as? OriginScenes { return scenes }
+    if let scenes = current() { return scenes }
     let scenes = OriginScenes()
     objc_setAssociatedObject(app, key, scenes, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     return scenes
@@ -85,11 +89,8 @@ import UIKit
 
   override func show(_ message: String, retry: ExactOriginRetry) {
     opening = false
-    for scene in members.allObjects {
-      members.remove(scene)
-      scene.show(message, retry: retry)
-    }
     finishIfEmpty()
+    for scene in members.allObjects { scene.show(message, retry: retry) }
   }
 
   static func open(askedBy page: SessionView) {
@@ -118,14 +119,20 @@ import UIKit
             guard let raw = ($0.delegate as? LocalScene)?.mounted?.session else { return false }
             return stringBytes { exact_session_url(raw, $0) } == place
           } : nil
+        if let shown {
+          app.requestSceneSessionActivation(
+            shown.session, userActivity: nil, options: nil, errorHandler: nil)
+          opened = opened || shown !== current
+          continue
+        }
         let activity = NSUserActivity(activityType: "exact.window.open")
         activity.isEligibleForHandoff = false
         activity.userInfo = ["exactUrl": place]
         activity.requiredUserInfoKeys = ["exactUrl"]
-        activity.targetContentIdentifier = UUID().uuidString
+        activity.targetContentIdentifier = "exact.window.open " + UUID().uuidString
         app.requestSceneSessionActivation(
-          shown?.session, userActivity: activity, options: nil, errorHandler: nil)
-        opened = opened || shown !== current
+          nil, userActivity: activity, options: nil, errorHandler: nil)
+        opened = true
       } else if let current,
         opened || app.openSessions.count(where: { $0.role == .windowApplication }) > 1
       {
@@ -137,9 +144,7 @@ import UIKit
 
 @MainActor final class LocalScene: OriginStartup {
   private var number: UInt64 = 0
-  private var requested: String?
   override var identity: UInt64 { number }
-  override var location: String { requested ?? super.location }
   var viewport: (size: CGSize, font: Float) {
     (view.safeAreaLayoutGuide.layoutFrame.size, bodyFont)
   }
@@ -147,7 +152,10 @@ import UIKit
   override func scene(
     _ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions
   ) {
-    requested = options.userActivities.first?.userInfo?["exactUrl"] as? String
+    let conditions = UISceneActivationConditions()
+    conditions.canActivateForTargetContentIdentifierPredicate = NSPredicate(
+      format: "NOT (self BEGINSWITH %@)", "exact.window.open ")
+    scene.activationConditions = conditions
     super.scene(scene, willConnectTo: session, options: options)
   }
 
@@ -163,6 +171,11 @@ import UIKit
     receive(raw, viewport: viewport)
   }
 
+  override func show(_ message: String, retry: ExactOriginRetry) {
+    OriginScenes.current()?.remove(self)
+    super.show(message, retry: retry)
+  }
+
   override func sceneDidDisconnect(_ scene: UIScene) {
     // A press posts its run to the next main queue turn. Disposal cancels that
     // callback, so run the queued input before surrendering this membership.
@@ -172,7 +185,7 @@ import UIKit
       }
       releaseCollectionDelivery(mounted)
     }
-    OriginScenes.shared().remove(self)
+    OriginScenes.current()?.remove(self)
     super.sceneDidDisconnect(scene)
   }
 }

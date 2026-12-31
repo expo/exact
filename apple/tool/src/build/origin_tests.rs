@@ -1401,6 +1401,21 @@ fn a_local_app_that_can_open_another_window_shares_its_origin() {
         hooks.attach_window_sources(&mut sources);
         let links = |name: &str| sources.iter().any(|path| path.ends_with(name));
         assert_eq!(links("OriginScenes.swift"), several);
+        assert!(links("OriginLinks.swift"));
+        hooks.test_identifiers = true;
+        for (name, simulator, expected) in [
+            ("notes", true, false),
+            ("notebook-scenes", false, false),
+            ("notebook-scenes", true, several),
+        ] {
+            let mut fixture = Vec::new();
+            hooks.attach_scene_fixture(name, simulator, &mut fixture);
+            assert_eq!(
+                fixture.iter().any(|p| p.ends_with("Scenes.swift")),
+                expected,
+                "{name}"
+            );
+        }
         assert!(links("OriginRecord.swift") && !links("WindowHost.swift"));
     }
 }

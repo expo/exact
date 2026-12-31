@@ -1339,13 +1339,7 @@ pub(super) fn link(
         scene_headers::write(&out, headers, own.is_tier2(), &hooks, &mut sources)?;
         sources.extend(appliers.map(|file| root().join("apple").join(file)));
         hooks.attach_window_sources(&mut sources);
-        sources.swift(
-            simulator_checks
-                && hooks.local_collection
-                && hooks.account_windows
-                && hooks.test_identifiers,
-            "tool/tests/origin/Scenes",
-        );
+        hooks.attach_scene_fixture(app, simulator_checks, &mut sources);
         link_moments(&out, &mut sources).map_err(|e| e.to_string())?;
         if let BuildAction::Embed { swift, .. } = action {
             own.config.catalogue = catalogue;

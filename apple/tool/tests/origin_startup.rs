@@ -665,7 +665,7 @@ fn qualify(device: &mut Simulator, release: &Product, probes: &[(&str, Product)]
 }
 
 #[test]
-#[ignore = "opens two local Notebook scenes on a fresh iPad simulator"]
+#[ignore = "opens Notebook on fresh iPad and iPhone simulators"]
 fn local_notebook_scenes() -> Result<()> {
     let app = tempfile::tempdir()?;
     let notes = exact_apple_tool::root().join("apps/notes/fixtures/local");
@@ -699,7 +699,13 @@ component Notebook:
     let product = exact_apple_tool::build::build_app_from(RELEASE, "notebook-scenes", &path)?;
     let mut pad = Simulator::accessory_pad("f3-ipad-local-collection-scenes")?;
     pad.install(&product)?;
-    let report = pad.launch_once(&product, "scenes.json", &["--local-scenes"])?;
+    let arguments = ["--local-scenes", "--url", "/note"];
+    let report = pad.launch_once(&product, "scenes.json", &arguments)?;
     assert_eq!(report["result"], "restored", "{report}");
+    drop(pad);
+    let mut phone = Simulator::fresh_named("f3-ipad-local-collection-scenes-phone")?;
+    phone.install(&product)?;
+    let report = phone.launch_once(&product, "scenes.json", &arguments)?;
+    assert_eq!(report["result"], "in place", "{report}");
     Ok(())
 }
