@@ -1003,10 +1003,13 @@ impl<'a> NodeContext<'a> {
             }
             press = crate::modules::handler(plan, &h, event, press)?;
             if node.handlers.len > 1 {
-                handlers.push(format!(
-                    "{{press:{press}{}{}}}",
-                    events::node_field(plan, node_id, h.event),
-                    std::mem::take(&mut within)
+                let field = events::node_field(plan, node_id, h.event);
+                handlers.push(census.listener(
+                    plan,
+                    scope.flat && shape.is_none(),
+                    &press,
+                    &field,
+                    std::mem::take(&mut within),
                 ));
             }
             let key = format!("handler {}", id.0);

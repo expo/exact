@@ -35,6 +35,7 @@ pub(crate) struct ViewFunctions {
     bodies: Vec<String>,
     interned: HashMap<(String, String), String>,
     action_uses: Option<HashMap<exact_plan::Code, usize>>,
+    listener_uses: Option<Box<HashMap<String, usize>>>,
     retained: bool,
     literals: bool,
 }
@@ -64,7 +65,53 @@ pub(crate) fn shared_constants<'a>(
     (declarations, names)
 }
 
+impl Census {
+    pub(crate) fn listener(
+        &mut self,
+        plan: &Plan,
+        flat: bool,
+        press: &str,
+        field: &str,
+        within: String,
+    ) -> String {
+        if flat
+            && plan.facts.release_single_session
+            && !plan.facts.tx_split
+            && !self.data_regions
+            && within.is_empty()
+            && self.view_functions.repeats_listener(plan, field)
+        {
+            // Only the event metadata repeats. Each callback closes over its own row.
+            let make = self
+                .view_functions
+                .declare("press", &format!("return {{press{field}}}"));
+            format!("{make}({press})")
+        } else {
+            format!("{{press:{press}{field}{within}}}")
+        }
+    }
+}
+
 impl ViewFunctions {
+    fn repeats_listener(&mut self, plan: &Plan, field: &str) -> bool {
+        let counts = self.listener_uses.get_or_insert_with(|| {
+            let mut counts = HashMap::new();
+            for (site, node) in plan.view_nodes().filter(|(_, node)| node.handlers.len > 1) {
+                for event in plan.events(&node) {
+                    // A later node can still need its own refusal.
+                    if crate::events::admit_for(event, true).is_err() {
+                        continue;
+                    }
+                    let field = crate::events::node_field(plan, NodesId(site as u32), event);
+                    *counts.entry(field).or_default() += 1;
+                }
+            }
+            Box::new(counts)
+        });
+        // Three short records can still cost less than a function and its calls.
+        counts.get(field).copied().unwrap_or(0) >= 4
+    }
+
     // Quoted JS strings escape NUL, so only a marked argument can delimit a literal.
     pub fn literal(&mut self, value: &str) -> String {
         self.literals = true;

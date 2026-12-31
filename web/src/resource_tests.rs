@@ -156,3 +156,40 @@ component Editor:
     );
     assert!(html.contains("function routeLocal(slot,key){"));
 }
+
+#[test]
+fn flat_buttons_share_the_event_names_and_keep_their_own_actions() {
+    let mut source = String::from(
+        r#"component App:
+  state choice = ""
+  action choose(id: string):
+    choice = id
+  view:
+    column:
+      for i in range(1) key=i:
+        text choice
+"#,
+    );
+    source.push_str("      button \"Once\" blur=choose(\"leave\") press=choose(\"once\")\n");
+    for i in 0..256 {
+        source.push_str(&format!(
+            "      button \"Pick {i}\" focus=choose(\"focus{i}\") press=choose(\"pick{i}\")\n"
+        ));
+    }
+    let html = crate::expr_tests::build(&source).unwrap();
+    assert!(!html.contains(r#"return {press,event:["blur"]"#));
+    for event in ["focus", "click"] {
+        assert_eq!(html.matches(&format!("event:[\"{event}\"")).count(), 1);
+    }
+    for i in 0..256 {
+        assert!(html.contains(&format!("\"focus{i}\"")));
+        assert!(html.contains(&format!("\"pick{i}\"")));
+    }
+    let refused = source.replace(
+        "  view:",
+        "  action heard(within: bool):\n    choice = within ? \"yes\" : \"no\"\n  view:",
+    )
+        + "      button \"Last\" press=choose(\"last\") accessibilityfocuschange=heard\n";
+    let reason = crate::expr_tests::build(&refused).unwrap_err();
+    assert!(reason.contains("screen reader focus"), "{reason}");
+}
