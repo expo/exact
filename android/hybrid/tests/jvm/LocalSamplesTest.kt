@@ -22,7 +22,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 
 class GeneratedLocalCalls : ExactOperationEntry {
-    override fun presentation(packageId: String, operation: String) = if (operation in listOf("seq", "bar", "now", "ink.undo", "raw", "sys", "off", "own", "nul", "cam")) null else emptySet<String>()
+    override fun presentation(packageId: String, operation: String) = if (operation in listOf("end", "seq", "bar", "now", "ink.undo", "raw", "sys", "off", "own", "nul", "cam")) null else emptySet<String>()
 
     override fun prompts(packageId: String, operation: String, slot: ExactPromptSlot) = slot.allow(emptySet())
 
@@ -33,6 +33,7 @@ class GeneratedLocalCalls : ExactOperationEntry {
         arguments: ByteArray,
         command: ExactCommand,
     ): ByteArray {
+        if (operation == "end") throw ExactOperationEntry.EmptyStream()
         if (operation == "bar") return byteArrayOf(0)
         if (operation == "seq") {
             var sent = 0
@@ -172,11 +173,11 @@ private fun fails() {
     val posts = LinkedBlockingQueue<() -> Unit>()
     val codes = mutableListOf<Int>()
     val replies = mutableListOf<String?>()
-    val names = ArrayDeque(listOf("raw", "sys", "off", "own", "nul", "ask"))
+    val names = ArrayDeque(listOf("raw", "sys", "off", "own", "nul", "end", "ask"))
     val calls = object : LocalCalls(Activity()) {
         override fun take(handle: Long): ByteArray? = names.removeFirstOrNull()?.let { name ->
             ByteBuffer.allocate(36).order(ByteOrder.LITTLE_ENDIAN)
-                .putInt(32).putLong(3L + names.size).putLong(0)
+                .putInt(32).putLong(3L + names.size).putLong(if (name == "end" || name == "nul") -1L else 0L)
                 .putInt(5).put("large".toByteArray()).putInt(3).put(name.toByteArray()).array()
         }
 
@@ -187,7 +188,7 @@ private fun fails() {
     }
     try {
         // No press started the last call, which shows a prompt.
-        repeat(6) { count ->
+        repeat(names.size) { count ->
             calls.drainCalls(5, OwnerGate(posts::offer), { 5L }, { 100L }, false) {}
             val deadline = System.nanoTime() + 20_000_000_000
             while (codes.size <= count) {
@@ -196,8 +197,8 @@ private fun fails() {
                 posts.poll(10, TimeUnit.MILLISECONDS)?.invoke()
             }
         }
-        check(codes == listOf(2, 2, 3, 4, 0, 5)) { "codes $codes" }
-        check(replies == listOf(null, null, null, "Unavailable The caf\u00e9 is closed", null, null)) { "replies $replies" }
+        check(codes == listOf(2, 2, 3, 4, 0, 0, 5)) { "codes $codes" }
+        check(replies == listOf(null, null, null, "Unavailable The caf\u00e9 is closed", null, "", null)) { "replies $replies" }
         check(Log.lines.last() == "ask: Presentation needs a foreground user action") { "logged ${Log.lines}" }
         for (code in listOf("", "two words", "caf\u00e9", "x".repeat(65))) {
             check(runCatching { ExactCallFailure(code, "") }.isFailure) { "took the code $code" }

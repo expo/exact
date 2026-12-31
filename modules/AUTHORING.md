@@ -4750,7 +4750,7 @@ component App:
   resource size = received("birds") as shape number else empty()
   view:
     column:
-      text `${size} bytes` testId="size"
+      text `${size} ${size == 1 ? "byte" : "bytes"}` testId="size"
       if failed(size):
         text "The link is down" role="status" testId="down"
 ```
