@@ -119,8 +119,9 @@ pub(crate) fn instances(
     if graph {
         let readers = plan.facts.row_readers.borrow();
         if !readers.is_empty() {
-            // Keep the declaration version for the list. Remove only the affected
-            // row entries through the same cache journal that rolls back a refused view.
+            // Keep the declaration version for the list. Remove only the affected row
+            // entries. A refused turn restores them from the cache journal, or clears
+            // the whole cache on a page that keeps no journal.
             head.push_str(&format!("const rowReaders={};", json!(*readers)));
             runtime.after(
                 "local.value=value;$bv[slot]++;",
