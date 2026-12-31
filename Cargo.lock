@@ -2254,6 +2254,7 @@ dependencies = [
  "exact-pkg-local-network",
  "exact-pkg-notifications",
  "exact-plan",
+ "exact-plan-observe",
  "exact-schema",
  "exact-session",
  "exact-session-api",
@@ -3561,6 +3562,7 @@ dependencies = [
  "exact-origin-state",
  "exact-plan",
  "exact-plan-analysis",
+ "exact-plan-observe",
  "exact-scene",
  "exact-schema",
  "exact-svg-file",
@@ -4193,6 +4195,7 @@ version = "0.1.0"
 dependencies = [
  "exact-num",
  "exact-plan",
+ "serde_json",
  "sha2 0.10.9",
 ]
 
