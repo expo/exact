@@ -498,6 +498,12 @@ fn shared_windows_follow_the_height_that_their_parents_give_them() {
     for (body, ty, heights) in [
         (list(fill), "string", [r#""""#; 4]),
         (list("height=\"100%\" min-height=0"), "string", [r#""""#; 4]),
+        (list("class=fill"), "string", [r#""""#; 4]),
+        (
+            list("height=h"),
+            "string",
+            [r#""""#, r#""90px""#, r#""unset""#, r#""50%""#],
+        ),
         (list("height=h"), "number", ["90", "150", "90", "60"]),
         (
             list("height=h"),
@@ -513,7 +519,10 @@ fn shared_windows_follow_the_height_that_their_parents_give_them() {
         let [a, b, c, d] = heights;
         let body = format!("    {}\n", body.replace('\n', "\n    "));
         let source = format!(
-            r#"component App:
+            r#"style fill:
+  flex=1
+  min-height=0
+component App:
   state header = 400
   state composer = 0
   action open:

@@ -1504,7 +1504,10 @@ fn feeds_with_a_height_from_the_call_share_one_factory() {
     let page = |size: &str, heights: &[&str]| {
         let calls = heights.iter().map(|h| format!("      Feed(h={h})\n"));
         let source = format!(
-            r#"component App:
+            r#"style fill:
+  flex=1
+  min-height=0
+component App:
   state wide = false
   action widen:
     wide = !wide
@@ -1541,6 +1544,8 @@ fn feeds_with_a_height_from_the_call_share_one_factory() {
     page("height=h", &["88", "132", "440", "88"]);
     page("height=\"100%\"", &["88"; 4]);
     page("flex=1 min-height=0", &["88"; 4]);
+    page("class=fill", &["88"; 4]);
+    page("height=h", &["\"\"", "\"unset\"", "\"88px\"", "\"\""]);
     let shared = page(
         "height=h",
         &[

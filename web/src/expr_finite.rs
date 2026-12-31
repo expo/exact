@@ -115,14 +115,14 @@ impl Entry {
             _ => return,
         };
         if op.op == O::LoadDerive && self.style_type == Some(StyleType::Text) {
-            self.among = passed(plan, id as u32, scope.numeric_style);
+            self.among = passed(plan, id as u32);
         }
     }
 }
 
 /// The strings that the calls of a shared component pass for the prop `id`, where the build knows
 /// them all. A prop that a caller passes on has the strings of the caller's own calls.
-fn passed(plan: &Plan, id: u32, style: Option<exact_kernel_style::StyleId>) -> Option<Value> {
+fn passed(plan: &Plan, id: u32) -> Option<Value> {
     let (def, prop) = plan.component_prop(id)?;
     if let Some(known) = plan.facts.styles.passed.borrow().get(&id) {
         return known.clone();
@@ -135,7 +135,8 @@ fn passed(plan: &Plan, id: u32, style: Option<exact_kernel_style::StyleId>) -> O
         let mut scope = Scope::at_use(&probe, call);
         scope.string_choices = true;
         scope.validate_only = true;
-        scope.numeric_style = style;
+        // Any style makes lowering keep the types of the values.
+        scope.numeric_style = Some(exact_kernel_style::StyleId::Height);
         let arg = plan.arg(exact_plan::ArgsId(call.args.start + prop)).expr;
         finite_lower(
             &probe,
