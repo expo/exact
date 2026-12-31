@@ -43,7 +43,7 @@ pub(crate) struct Sites<const SELECT: u32> {
     pub(super) presentation: exact_core_plan::presentation::Policies,
     pub roots: Vec<SlotId>,
     pub(super) root_font: bool,
-    pub(crate) hidden_text: bool,
+    visibility: bool,
     pub stacking: bool,
     #[cfg(exact_fixed_boxes)]
     pub(super) fixed: bool,
@@ -55,6 +55,9 @@ pub(crate) struct Sites<const SELECT: u32> {
     pub(super) unsupported_colours: Vec<(u32, &'static str, String)>,
     pub back_guards: bool,
     bars: Bars,
+    /// Whether the plan has a bottom bar that reserves space on a sibling scroller.
+    #[cfg(all(exact_native, exact_bottom_bar))]
+    pub(crate) bottom_bar: bool,
     pub(crate) uikit: bool,
     #[cfg(exact_dynamic_slider_text)]
     pub(super) slider_text: bool,
@@ -164,6 +167,21 @@ impl<const SELECT: u32> Sites<SELECT> {
         };
     }
 
+    pub(crate) fn hidden_text(&self) -> bool {
+        self.visibility
+            && !self
+                .columns
+                .is_some_and(exact_core_plan::ColumnLink::visibility)
+    }
+
+    pub(crate) fn projects_visibility(&self) -> bool {
+        SELECT & exact_core_plan::HIDDEN_TEXT != 0
+            && self.visibility
+            && self
+                .columns
+                .is_some_and(exact_core_plan::ColumnLink::projects_visibility)
+    }
+
     // A press can arrive before the host sees the next frame. Read the live row.
     pub(crate) fn canvas_hidden(&self, row: &TextNode) -> bool {
         self.columns.is_some_and(|c| {
@@ -185,10 +203,9 @@ impl<const SELECT: u32> Sites<SELECT> {
         if stacking {
             return Err("paint order needs the kernel's stacking rules, which a product built without the standard library does not link; build the product with the standard library".into());
         }
-        let hidden_text = SELECT & links.property_mask & exact_core_plan::HIDDEN_TEXT != 0
+        let visibility = SELECT & links.property_mask & exact_core_plan::HIDDEN_TEXT != 0
             && exact_core_plan::visibility::selected(_uses);
-        // A node that carries its `visibility` keeps its kind while hidden.
-        let hidden_text = hidden_text && !links.carries_visibility();
+        let hidden_text = visibility && !links.carries_visibility();
         let order = if links.mounts_scene() {
             exact_core_plan::mount_order(plan, links.regions)
         } else {
@@ -248,7 +265,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 .map(|resolve| resolve(plan, links.styles.map(|s| s.parse)))
                 .unwrap_or_default(),
             authored: authored.into_boxed_slice(),
-            hidden_text,
+            visibility,
             roots,
             root_font: SELECT & exact_core_plan::ROOT_FONT != 0
                 && exact_core_plan::sets_root_font(_uses),
@@ -274,6 +291,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             } else {
                 Bars::Native
             },
+            #[cfg(all(exact_native, exact_bottom_bar))]
+            bottom_bar: cfg!(exact_core_product) || exact_core_plan::has_bottom_bar(plan),
             uikit,
             #[cfg(exact_dynamic_slider_text)]
             slider_text: (cfg!(exact_slider_text) || uikit)

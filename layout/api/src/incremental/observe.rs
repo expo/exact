@@ -697,6 +697,22 @@ impl ObservedNode {
     pub(crate) fn layouts(&self) -> impl Iterator<Item = FragmentId> + '_ {
         self.questions.iter().filter_map(ObservedEntry::layout)
     }
+    /// Lets go of the layouts, where a newer record waits. The widths can still answer. A layout of
+    /// the parent that is still cached can come back: its run then has no record here.
+    pub(super) fn release_layouts(&mut self, arena: &FragmentArena) {
+        self.standing = 0;
+        self.parent_run = 0;
+        for entry in core::mem::take(&mut self.questions).iter() {
+            match entry {
+                ObservedEntry::Box(..) => entry.release(arena),
+                widths => self.questions.push(widths.clone()),
+            }
+        }
+        if let Some(id) = self.replace_accepted(None) {
+            arena.release(id);
+        }
+    }
+
     pub(crate) fn release_all(&mut self, arena: &FragmentArena) {
         self.clear_questions(arena);
         if let Some(id) = self.replace_accepted(None) {
@@ -815,6 +831,30 @@ impl crate::job::JobState {
                 .take(kept)
                 .any(|e| e.layout().is_some()))
         .then_some(obs.run_serial)
+    }
+
+    /// The serial that a new run of `node` shares with the one whose layouts a measure of the box
+    /// around it still holds. A fast run around `node` names its layout by that serial, so what
+    /// `node` asks its children has to as well.
+    pub(crate) fn joins_standing(&self, tree: &dyn LayoutTree, node: NodeKey) -> Option<u64> {
+        if !self.any_standing {
+            return None;
+        }
+        let obs = self.caches.observation(&node).filter(|o| o.standing != 0)?;
+        let parent = obs.parent()?;
+        self.joins(
+            node,
+            &Caller {
+                node: parent,
+                solver: tree.style(parent).display.child_solver(),
+                epoch: tree.epoch(parent),
+                // No run has it: the question comes from a new one.
+                run: u64::MAX,
+                joined: false,
+                earlier: false,
+                measuring: false,
+            },
+        )
     }
 }
 

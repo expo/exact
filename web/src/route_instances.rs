@@ -11,6 +11,34 @@ pub(crate) mod covered;
 /// A task needs a mount that ends with its component. State that a visit keeps outlives it.
 const CLOCK_MOUNT: &str = "function clockMount(identity){(/*graph{*/routeSeen.locals??=new Set()/*}else{*/routeSeen/*}graph*/).add(identity);if(!routeLocals.has(identity))routeLocals.set(identity,{});return identity;}";
 
+// A shared component body can belong to a row through any of its callers.
+fn repeated_default(plan: &Plan, reached: &[u32]) -> bool {
+    let mut pending: Vec<_> = reached
+        .iter()
+        .filter_map(|&id| {
+            let owner = plan.slots[id as usize].owner?;
+            (!plan.delayed_slot(id as usize) && !plan.conditional_mutations().contains_key(&id))
+                .then_some(owner)
+        })
+        .collect();
+    let callers = std::cell::LazyCell::new(|| kept::callers(plan));
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(owner) = pending.pop() {
+        if !seen.insert(owner) {
+            continue;
+        }
+        if plan.repeated(Some(owner)) {
+            return true;
+        }
+        for (_, region) in plan.arm_path(Some(owner)) {
+            if let Some(arms) = callers.get(&region) {
+                pending.extend(arms.iter().flatten().copied());
+            }
+        }
+    }
+    false
+}
+
 pub(crate) struct InstancePaths {
     depths: Vec<isize>,
     pub(crate) cache: bool,
@@ -154,7 +182,22 @@ pub(crate) fn instances(
         head.push_str(&format!("const routeDepth={};", json!(depths)));
     }
     let runtime = select_template(&runtime, "ordinary-local", !own || slots.ordinary);
-    head.push_str(&select_template(&runtime, "route-locals", locals));
+    let mut runtime = select_template(&runtime, "route-locals", locals);
+    // read() copies every slot. For wide pages, pay that cost once per view
+    // with new rows. Outside a view (false), actions still read live state.
+    let share = !development
+        && reached.len() >= 64
+        && !plan.direct_local_defaults()
+        && runtime.contains("read()[slot]")
+        && repeated_default(plan, reached);
+    if share {
+        head.push_str("let defaults=false;");
+        runtime = runtime.replace(
+            "read()[slot]",
+            "(defaults===false?read():(defaults??=read()))[slot]",
+        );
+    }
+    head.push_str(&runtime);
     head.push_str(&crate::visit_inputs::runtime(
         plan,
         own,
@@ -177,5 +220,11 @@ pub(crate) fn instances(
         "new Set()"
     };
     let covered = covered::before_view(plan);
-    Ok(format!("{{{covered}routeSeen={scope};return {view}}}"))
+    if share {
+        Ok(format!(
+            "{{{covered}routeSeen={scope};defaults=null;try{{return {view}}}finally{{defaults=false}}}}"
+        ))
+    } else {
+        Ok(format!("{{{covered}routeSeen={scope};return {view}}}"))
+    }
 }

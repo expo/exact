@@ -966,11 +966,10 @@ final class MacMenuHost: NSObject, NSMenuDelegate {
       return false
     }
     if item.action == #selector(handleProjectedMenuItem(_:)) {
-      guard item.isEnabled, let main = NSApp.mainMenu,
+      guard macListAllows(self, snapshot, id, item), let main = NSApp.mainMenu,
         item.menu?.supermenu === main || macSubmenuAttached(item, host, snapshot, main),
         host.hasCommandLayout(node, in: snapshot)
       else { return false }
-      guard macListAllows(self, snapshot, id) else { return false }
     }
     return (node.flags & SceneFlag.disabled) == 0 && reachable(node, snapshot)
       && snapshotEffectRow(snapshot, id)?.interactive != 0
