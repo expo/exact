@@ -18,7 +18,9 @@ pub(super) fn refuse_close(plan: &Plan) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) const KEYDOWN_REFUSAL: &str = "This Linux window does not send `keydown`. Remove the handler from its Linux entry or use an ordinary GTK window.";
+pub(super) const GAME_KEYS_REFUSAL: &str = "A Linux game sends its keys to the game and none to its page. Remove `keydown`, `keyup` and `keycapture` from its Linux entry.";
+
+pub(super) const DRAWING_KEYS_REFUSAL: &str = "A Linux app with a Rust drawing sends `keydown` only to the focused text field, and sends no `keyup` or `keycapture`. Put `keydown` on the field itself, and remove `keyup` and `keycapture` from its Linux entry.";
 
 pub(super) const TURN_REFUSAL: &str = "A Linux app with `host.linux.drawing` does not hear how the display is turned. Remove `orientationType` or `orientationAngle` from its Linux entry.";
 
@@ -462,6 +464,8 @@ impl Provider {
     pub(super) fn supports_motion(self) -> bool {
         match self {
             Self::Motion | Self::MotionWindow(_) => true,
+            #[cfg(feature = "query-motion")]
+            Self::QueryCommands => true,
             #[cfg(feature = "app-code")]
             Self::AppCode | Self::AppCodeHttp => true,
             #[cfg(all(feature = "script", feature = "app-code"))]
@@ -591,6 +595,14 @@ impl Provider {
             Self::TimedQueries | Self::QueryCommands => true,
             _ => false,
         }
+    }
+
+    /// Whether this is the window with commands of an app with Rust queries.
+    pub fn query_window(self) -> bool {
+        #[cfg(feature = "query-clock")]
+        return self == Self::QueryCommands;
+        #[cfg(not(feature = "query-clock"))]
+        false
     }
 
     pub(super) fn context_menus(self) -> bool {
@@ -853,7 +865,7 @@ impl App {
             #[cfg(feature = "signed-live")]
             Some(Payload::Live(_)) => return Provider::Live,
             #[cfg(feature = "queries")]
-            Some(Payload::Queries(_)) => return live::provider(plan),
+            Some(Payload::Queries(_)) => return live::provider(self, plan),
             #[cfg(feature = "script")]
             Some(Payload::Script(module)) => {
                 #[cfg(feature = "app-code")]

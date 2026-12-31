@@ -2,7 +2,7 @@
 
 An app's `app.rs` holds Rust functions that Contract calls by name, as it calls the functions of [`app.ts`](typescript.md). Exact compiles the file to machine code for a Mac, an iPhone, an Apple Watch, widgets, Android, Linux and Windows, and to WebAssembly on the web. An app with `app.rs` and no `app.ts` contains no JavaScript engine.
 
-Use it when you want Rust's speed, its types or its crates, or when Rust is the language you prefer. An app can have both files, and each function lives in one of them.
+Use it when you want Rust's speed, its types or its crates, or when Rust is the language you prefer. An app can combine `app.rs` with `app.ts` and other compiled languages such as [`app.c`](c.md), [`app.cpp`](cpp.md), [`app.zig`](zig.md), [`app.lsr`](laser-s.md), and [`app.blood`](blood.md); each source or direct function lives in one file.
 
 `app.rs` changes only with a new release of the app. If a function has to change in an [update over the air](../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates), write that function in `app.ts`.
 
@@ -409,7 +409,7 @@ For web pages rendered at build time (`render=build` or `web.url_states`) and fo
 Some features do not work with `app.rs` yet, and `exact check` names the one that is in the way:
 
 - collections, signed updates, `dataActor`, and a data-query crate in `rust.module.package` (a drawing-only `export_draw!` crate for a 2D canvas is allowed beside `app.rs`)
-- on an iPhone, also `background_tasks`, a Rust 3D world, and a prebuilt host pack
+- on an iPhone, also `background_tasks`, a canvas under `surfaces` or `worlds`, a shader canvas, and a prebuilt host pack
 
 On Linux and Windows, apps with `app.rs` (or `app.c`) work with native modules, `copyText`, the uniform renderer, `surfaces`, `iframe`, `event_streams` (SSE and WebSocket), and on Linux also local reminders, live activities, `host.linux.store` document stores, and `host.linux.drawing` canvases; on Windows, single-file portable `--release --out Foo.exe` builds embed the compiled library and need no `clang-cl` when standalone.
 

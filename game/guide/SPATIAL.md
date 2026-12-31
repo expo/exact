@@ -888,6 +888,10 @@ The worker can call `shown.recv()` for the result. Never wait on the frame or UI
 
 For example, to preview a converted Fox file on the worker, open it with `let file = std::fs::File::open("fox.model")?;` and call `let shown = models.read_model("stage", file, 96 << 20)?;`. This example allows 96 MiB for the file. The reader stops one byte past the limit and leaves the place alone if the file is too large. The renderer checks the model against its own reservation. A damaged bundle returns `E0533` through `shown.recv()`, and one that needs more room returns `E0532`.
 
+**An Apple host with a C canvas handle.** Include `exact_world_models.h` with the same `models` feature. On the canvas thread, call `exact_world_model_begin(canvas, (const uint8_t *)"stage", 5, 96 << 20)`. A null result means the world or its places are unavailable. Give the request to one worker. For each chunk of `fox.model`, call `exact_world_model_append(request, bytes, count)`. Stop reading if it returns false.
+
+Call `exact_world_model_finish(request, true, context, answer)` on the worker to submit the file or report the size error. It waits for the result and calls `answer` once. To unload, begin a fresh request and finish with `false`. To discard a download before submission, stop reading and call `exact_world_model_cancel(request)` instead of finishing. Both operations consume the request.
+
 Run the [Apple mount example](../../apple/world/tests/models.rs) to see two places share one texture layer.
 
 ```sh

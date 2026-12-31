@@ -269,6 +269,7 @@ if(i>=0)offset+=offsetAt(i)-top;/*}recorded*//*}window-kept*//*exact{*/
 function windowDropTree(node){/*intersection{*//*cold{*/if(!hidden)/*}else{*//*}cold*/retireIntersection(node);/*}else{*//*}intersection*//*lazy-scopes{*/if(node._windowScope){scopeRetire(node._windowScope,null);node._windowScope=null;}/*}else{*//*}lazy-scopes*/
   const state=windowLists.get(node);
   if(state){state.close();windowLists.delete(node);}
-  for(const child of node.children??node._slots?.values()??[])windowDropTree(child);
+  /*retained{*/if(!node.nodeType)return node._slots?.forEach(windowDropTree);
+  /*}else{*//*}retained*/for(let n=node.firstElementChild;n;n=n.nextElementSibling)windowDropTree(n);
 }
 r.addEventListener('exact-retire',()=>windowDropTree(r));

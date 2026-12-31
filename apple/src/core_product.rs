@@ -58,12 +58,9 @@ const LINKS: exact_core_plan::Links = include!(env!("EXACT_CORE_LINKS"));
 #[cfg(all(exact_core_product, not(exact_apple_world), exact_core_dynamic))]
 const LINKS: exact_core_plan::Links = {
     let mac = cfg!(exact_host_appkit);
-    let mut links = exact_core_link::apple_window(mac, cfg!(exact_canvas_images))
+    let links = exact_core_link::apple_window(mac, cfg!(exact_canvas_images))
         .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
         .with_wakelock(cfg!(exact_wakelock));
-    if mac {
-        links.columns = Some(exact_core_link::STATUS_COLUMNS);
-    }
     // The full text engine attaches its shaper to a driver of its own.
     #[cfg(feature = "tier2-text")]
     let links = exact_core_plan::Links {
@@ -102,11 +99,13 @@ const fn drawing_links(
     orientationlock: bool,
     columns: Option<&'static exact_core_plan::ColumnLink>,
 ) -> exact_core_plan::Links {
-    let mut links = exact_core_link::dynamic_window(COLUMN, true)
+    // The engine has vertical text only when the app's generated links select it.
+    let vertical = exact_core_engine::vertical_text_bit(1) != 0;
+    let mut links = exact_core_link::drawing_window(COLUMN, vertical)
         .with_clipboard_writer(cfg!(feature = "clipboard-writer"))
         .with_wakelock(cfg!(any(exact_wakelock, test)))
         .with_orientationlock(orientationlock);
-    // The GPU session uses dynamic links, but only the app knows its named text styles.
+    // A drawing's generated columns also carry the app's named text styles.
     if columns.is_some() {
         links.columns = columns;
     }
@@ -118,7 +117,16 @@ const fn drawing_links(
 fn drawing_keeps_the_apps_text_columns_and_orientation_reader() {
     use exact_core_plan::{COLUMNS, ORIENTATIONLOCK};
     let plain = drawing_links(false, None);
-    assert!(plain.columns.is_some());
+    let plan = contract::compile(
+        r#"component App:
+  state open = true
+  view:
+    text "Badge" visibility=(open ? "visible" : "hidden")
+"#,
+    )
+    .unwrap();
+    Admission::new(&plan, plain.in_column(Column::Ios)).unwrap();
+    assert!(plain.columns.unwrap().projects_visibility());
     assert_eq!(plain.property_mask & ORIENTATIONLOCK, 0);
     let app = drawing_links(true, Some(&const { COLUMNS.with_visibility() }));
     assert!(app.columns.unwrap().visibility);

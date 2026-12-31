@@ -88,7 +88,8 @@ pub(super) fn build_app_code(
         Err(e) => return Err(format!("app.json: {e}")),
     };
     let host_name = (host != exact_library_build::Host::Hostless).then_some(host.id());
-    let plans = if root.join("app.rs").is_file() {
+    let langs = exact_library_build::detect_all_for(root, host)?;
+    let plans = if langs.iter().any(|(l, _)| l.needs_plans()) {
         Some(contract::app_code_plans(root, Some(plan), host_name)?)
     } else {
         None
@@ -108,6 +109,14 @@ pub(super) fn build_app_code(
     let mut watched: BTreeSet<PathBuf> = files.into_iter().collect();
     if root.join("app.c").is_file() {
         watched.extend(exact_library_build::c_headers(
+            root,
+            &sdk,
+            exact_toolchain_api::TARGET,
+            &[],
+        ));
+    }
+    if root.join("app.cpp").is_file() {
+        watched.extend(exact_library_build::cpp_headers(
             root,
             &sdk,
             exact_toolchain_api::TARGET,
@@ -135,15 +144,25 @@ pub(super) fn direct_surface(
 /// Adds compiled app-code entry file (and C headers) to watched desktop inputs.
 pub(super) fn watch_app_code_files(app: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
-    if let Some(code) = exact_library_build::file(app) {
-        files.push(code);
-        if app.join("app.c").is_file() {
-            files.extend(exact_library_build::c_headers(
-                app,
-                &exact_apple_tool::root(),
-                exact_toolchain_api::TARGET,
-                &[],
-            ));
+    let sdk = exact_apple_tool::root();
+    if let Ok(found) = exact_library_build::detect_all(app) {
+        for (lang, path) in found {
+            files.push(path);
+            if lang == exact_library_build::Language::C {
+                files.extend(exact_library_build::c_headers(
+                    app,
+                    &sdk,
+                    exact_toolchain_api::TARGET,
+                    &[],
+                ));
+            } else if lang == exact_library_build::Language::Cpp {
+                files.extend(exact_library_build::cpp_headers(
+                    app,
+                    &sdk,
+                    exact_toolchain_api::TARGET,
+                    &[],
+                ));
+            }
         }
     }
     files

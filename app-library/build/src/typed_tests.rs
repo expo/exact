@@ -127,7 +127,8 @@ impl App {
         env: &[],
         plans: Some(&plans),
     };
-    pkg.check(false).expect("goal example must check cleanly");
+    pkg.check_all(false)
+        .expect("goal example must check cleanly");
 
     // 1. Wrong argument type: `add_note(&self, title: f64)` instead of `String`.
     fs::write(
@@ -138,7 +139,7 @@ impl App {
         ),
     )
     .unwrap();
-    let bad_arg = pkg.check(false).unwrap_err();
+    let bad_arg = pkg.check_all(false).unwrap_err();
     assert!(
         bad_arg.contains("app.rs:7:") && bad_arg.contains("String") && bad_arg.contains("f64"),
         "wrong arg error should point to app.rs export/method and name String/f64:\n{bad_arg}"
@@ -153,7 +154,7 @@ impl App {
         ),
     )
     .unwrap();
-    let bad_ret = pkg.check(false).unwrap_err();
+    let bad_ret = pkg.check_all(false).unwrap_err();
     assert!(
         bad_ret.contains("app.rs:7:")
             && bad_ret.contains("Table<Note>")
@@ -181,7 +182,7 @@ impl App {
 "#,
     )
     .unwrap();
-    let missing = pkg.check(false).unwrap_err();
+    let missing = pkg.check_all(false).unwrap_err();
     assert!(
         missing.contains("add_note") && missing.contains("app.rs:4:"),
         "missing method error should name add_note and point to app.rs:\n{missing}"
@@ -196,7 +197,7 @@ impl App {
         ),
     )
     .unwrap();
-    let non_async = pkg.check(false).unwrap_err();
+    let non_async = pkg.check_all(false).unwrap_err();
     assert!(
         non_async.contains("app.rs:7:")
             && (non_async.contains("future") || non_async.contains("Future")),
@@ -357,7 +358,7 @@ impl App {
         ),
     ] {
         fs::write(app.join("Cargo.toml"), toml_text).unwrap();
-        let err = pkg.check(false).unwrap_err();
+        let err = pkg.check_all(false).unwrap_err();
         assert!(err.contains(needle), "for {toml_text:?}: {err}");
     }
 
@@ -370,11 +371,11 @@ impl App {
     .unwrap();
 
     // Release without Cargo.lock is refused.
-    let no_lock = pkg.check(true).unwrap_err();
+    let no_lock = pkg.check_all(true).unwrap_err();
     assert!(no_lock.contains("Cargo.lock"), "{no_lock}");
 
     // Dev check resolves and creates Cargo.lock beside app.rs.
-    pkg.check(false).expect("check with path + itoa crate");
+    pkg.check_all(false).expect("check with path + itoa crate");
     let lock_path = app.join("Cargo.lock");
     assert!(
         lock_path.is_file(),
@@ -385,7 +386,7 @@ impl App {
     assert!(lock_text.contains("name = \"itoa\""), "{lock_text}");
 
     // Release check with matching Cargo.lock succeeds under `--locked`.
-    pkg.check(true)
+    pkg.check_all(true)
         .expect("release check with up-to-date Cargo.lock must pass under --locked");
 
     // Stale Cargo.lock fails release `--locked`, then dev check updates it.
@@ -394,17 +395,17 @@ impl App {
         "[dependencies]\ntiny-helper = { path = \"../helper\" }\nitoa = \"=1.0.19\"\nhex = \"=0.4.3\"\n",
     )
     .unwrap();
-    let stale_err = pkg.check(true).unwrap_err();
+    let stale_err = pkg.check_all(true).unwrap_err();
     assert!(
         stale_err.contains("--locked") || stale_err.contains("lock file"),
         "stale Cargo.lock must fail --locked release:\n{stale_err}"
     );
-    pkg.check(false)
+    pkg.check_all(false)
         .expect("dev check updates stale Cargo.lock");
     assert!(fs::read_to_string(&lock_path)
         .unwrap()
         .contains("name = \"hex\""));
-    pkg.check(true)
+    pkg.check_all(true)
         .expect("release --locked passes after Cargo.lock update");
 }
 

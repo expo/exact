@@ -1,6 +1,8 @@
 //! Any number of fields, of which the window edits one (LLP 1271.002).
 //!
 //! This is the engine thread's half. The window's half is `win32/forms.rs`.
+#[cfg(feature = "field-decorations")]
+pub(crate) mod decorations;
 use crate::{
     field::{Event, Face, Keyboard},
     Host, Input, Sources, Targets,
@@ -37,6 +39,8 @@ pub struct Active {
     pub face: Face,
     pub style: Style,
     pub published: Published,
+    #[cfg(feature = "field-decorations")]
+    pub decorations: Option<Box<[exact_windows_editor::Decoration]>>,
     pub writing_suggestions: bool,
     /// The visible part of the field's border box. A press on its padding
     /// moves the caret.
@@ -52,6 +56,13 @@ pub struct Shown {
     /// The fields on the page. The window drops the state of any other.
     pub mounted: Arc<[Field]>,
     pub active: Option<Active>,
+}
+
+#[cfg(windows)]
+pub(crate) struct FieldPaint {
+    pub top: Top,
+    #[cfg(feature = "field-decorations")]
+    pub runs: Option<Box<[exact_windows_editor::Decoration]>>,
 }
 
 struct Form {
@@ -75,6 +86,8 @@ impl Form {
 pub(crate) struct Forms {
     fields: HashMap<u32, Form>,
     mounted: Arc<[Field]>,
+    /// The mounted elements with `autofocus`. Each asks for the focus once.
+    asked: Vec<Field>,
     revision: Option<(u64, u64)>,
     focus: Option<Editor>,
     serial: u64,
@@ -122,8 +135,8 @@ impl Forms {
         if self.revision.replace((session, revision)) == Some((session, revision)) {
             return;
         }
+        self.autofocus(host, session);
         let mut mounted = Vec::new();
-        let mut focus = None;
         for node in host.mounted_fields() {
             let Some(item) = host.snapshot().item(node) else {
                 continue;
@@ -143,11 +156,6 @@ impl Forms {
                     let ledger = Ledger::new(given);
                     let top = Top::default();
                     self.fields.insert(node, Form { field, ledger, top });
-                    let meta = host.companion().nodes.get(&node);
-                    let wants = meta.and_then(|m| m.preferences.as_ref());
-                    if wants.is_some_and(|p| p.autofocus) && host.displayed(node) {
-                        focus = focus.or(Some(node));
-                    }
                 }
             }
             // The page can publish a value that is older than the person's text.
@@ -157,8 +165,33 @@ impl Forms {
         if *self.mounted != *mounted {
             self.mounted = mounted.into();
         }
-        if host.focus().is_none() && focus.is_some() {
-            host.set_focus(focus);
+    }
+
+    /// Give a page without a focus to the first new element that asks for it and can take it.
+    fn autofocus<C: Sources>(&mut self, host: &mut Host<C>, session: u64) {
+        let nodes = host.companion().nodes.iter();
+        let asks = nodes.filter(|(_, m)| m.preferences.as_ref().is_some_and(|p| p.autofocus));
+        let asked: Vec<_> = asks
+            .filter_map(|(&node, _)| {
+                let generation = host.snapshot().item(node)?.node.generation.into();
+                Some(Field {
+                    session,
+                    generation,
+                    node,
+                })
+            })
+            .collect();
+        let before = std::mem::replace(&mut self.asked, asked);
+        let new = |node: u32| {
+            let field = self.asked.iter().find(|f| f.node == node);
+            field.is_some_and(|f| !before.contains(f))
+        };
+        if host.focus().is_none() && self.asked.iter().any(|f| new(f.node)) {
+            let order = host.snapshot().all_reading_order();
+            let first = order.into_iter().find(|&n| new(n) && host.takes_focus(n));
+            if first.is_some() {
+                host.set_focus(first);
+            }
         }
     }
 
@@ -282,12 +315,25 @@ impl Forms {
         Ok(())
     }
 
-    /// Where each scrolled field's text starts, for the painter.
-    #[cfg_attr(not(windows), allow(dead_code))]
-    pub fn tops(&self, tops: &mut HashMap<u32, Top>) {
-        tops.clear();
-        let scrolled = self.fields.iter().filter(|(_, f)| f.top != Top::default());
-        tops.extend(scrolled.map(|(&node, form)| (node, form.top)));
+    /// Only scrolled or decorated fields need anything beyond their label.
+    #[cfg(windows)]
+    pub fn paint_fields<C: Sources>(&self, _host: &Host<C>, fields: &mut HashMap<u32, FieldPaint>) {
+        fields.clear();
+        for (&node, form) in &self.fields {
+            let paint = FieldPaint {
+                top: form.top,
+                #[cfg(feature = "field-decorations")]
+                runs: decorations::field(_host, node, form.ledger.text()),
+            };
+            #[cfg(feature = "field-decorations")]
+            if paint.runs.is_some() {
+                fields.insert(node, paint);
+                continue;
+            }
+            if form.top != Top::default() {
+                fields.insert(node, paint);
+            }
+        }
     }
 
     /// Describe the editor for the frame that `host` has just presented.
@@ -345,6 +391,8 @@ impl Forms {
                 line_height: facts.line_height.filter(|&h| h > 0.),
                 wrap,
             },
+            #[cfg(feature = "field-decorations")]
+            decorations: decorations::field(host, node, &published.text),
             published,
             outer: grid.rect(outer.rect.intersect(outer.clip)),
             clip,
