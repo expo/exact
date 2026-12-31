@@ -70,11 +70,18 @@ fn check(app: &TempDir) -> Envelope {
 
 /// Apply what the check found. Returns the app's Contract.
 fn fix(app: &TempDir, found: &Envelope) -> String {
+    let (fixed, written) = apply(app, found);
+    assert_eq!(fixed.verdict, Verdict::Pass, "{}", fixed.text);
+    written
+}
+
+/// The same for a check with findings that have no edit, which `exact fix` reports again.
+fn apply(app: &TempDir, found: &Envelope) -> (Envelope, String) {
     let records = serde_json::to_string(&found.findings).unwrap();
     fs::write(app.path().join("check.json"), records).unwrap();
     let fixed = exact_cli::run(&["fix".into(), "check.json".into()], app.path());
-    assert_eq!(fixed.verdict, Verdict::Pass, "{}", fixed.text);
-    fs::read_to_string(app.path().join("app.contract")).unwrap()
+    let written = fs::read_to_string(app.path().join("app.contract")).unwrap();
+    (fixed, written)
 }
 
 fn said(envelope: &Envelope) -> String {
@@ -246,4 +253,213 @@ fn a_built_in_record_is_never_declared() {
         written.contains("title: string") && !written.contains("type Failure"),
         "{written}"
     );
+}
+
+#[test]
+fn a_wrong_field_of_a_built_in_record_does_not_declare_it() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let guide = guide("Let Exact write the shapes", "app.contract");
+    let app = tasks(
+        &guide
+            .replace(
+                "  mutation added",
+                "  resource failed = last() as shape Failure else empty(code=\"\", message=\"\", reason=\"\")\n  mutation added",
+            )
+            .replace("text task.text", "text `${task.text} ${failed.nothing}`"),
+    );
+    let last = "\nexport const last = () => ({ code: \"\", message: \"\", reason: \"\" })\n";
+    let ts = fs::read_to_string(app.path().join("app.ts")).unwrap();
+    fs::write(app.path().join("app.ts"), ts + last).unwrap();
+    let found = check(&app);
+    assert!(
+        said(&found).contains("[type-unknown-field] `Failure` has no field `nothing`"),
+        "{}",
+        said(&found)
+    );
+    assert!(!said(&found).contains("Declare `"), "{}", said(&found));
+}
+
+#[test]
+fn a_list_of_values_that_can_be_null_is_written() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let guide = guide("Let Exact write the shapes", "app.contract");
+    let nullable = "done: boolean; marks: (string | null)[]; owners: ({ name: string } | null)[]";
+    let api = TASKS.replacen("done: boolean", nullable, 1);
+    for contract in [
+        component(guide),
+        guide.to_owned(),
+        guide.replacen("done: bool,", "done: bool,\n  marks: string[],", 1),
+    ] {
+        let app = tasks(&contract);
+        backend(&app, &api);
+        let written = fix(&app, &check(&app));
+        assert!(
+            written.contains("marks: option<string>[]")
+                && written.contains("owners: option<TaskOwners>[]"),
+            "{written}"
+        );
+        let after = check(&app);
+        assert_eq!(after.verdict, Verdict::Pass, "{}", said(&after));
+    }
+}
+
+#[test]
+fn a_string_with_a_brace_a_quote_or_slashes_is_part_of_its_field() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let guide = guide("Let Exact write the shapes", "app.contract");
+    let (_, rest) = guide.split_once("type NewTask").unwrap();
+    for text in [r#""\"}""#, r#""https://example.com""#] {
+        let link = format!("  link: string = {text},\n");
+        let app = tasks(&guide.replacen("  done: bool,\n", &format!("  done: bool,\n{link}"), 1));
+        backend(
+            &app,
+            &TASKS.replacen("done: boolean", "done: boolean; owner: string", 1),
+        );
+        let written = fix(&app, &check(&app));
+        assert!(
+            written.contains(&link)
+                && written.contains("  owner: string,\n}\n")
+                && written.ends_with(rest),
+            "{written}"
+        );
+        let after = check(&app);
+        assert_eq!(after.verdict, Verdict::Pass, "{}", said(&after));
+    }
+}
+
+#[test]
+fn an_answer_that_no_shape_can_hold_is_refused() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let app = tasks(&component(guide(
+        "Let Exact write the shapes",
+        "app.contract",
+    )));
+    let (_, add) = TASKS.split_once("\n  add").unwrap();
+    for (answer, named) in [
+        (
+            "({ a: number } | { b: string })[]",
+            "`{ a: number; } | { b: string; }`",
+        ),
+        ("Record<string, number>[]", "`{ [x: string]: number; }`"),
+        ("bigint[]", "`bigint`"),
+    ] {
+        let list = format!("tasks: {{ list: F<\"query\", \"public\", {{}}, {answer}>\n  add{add}");
+        backend(&app, &list);
+        let found = said(&check(&app));
+        assert!(
+            found.contains(&format!(
+                "A Contract shape cannot hold `tasks`, which is {named}."
+            )),
+            "{found}"
+        );
+    }
+}
+
+#[test]
+fn a_blank_line_separates_the_shapes_from_the_uses() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let guide = guide("Let Exact write the shapes", "app.contract");
+    let app = tasks(&format!(
+        "use Mark from \"./mark.contract\"\n{}",
+        component(guide).replace("text task.text", "Mark()")
+    ));
+    fs::write(
+        app.path().join("mark.contract"),
+        "component Mark:\n  view:\n    text \"!\"\n",
+    )
+    .unwrap();
+    let (_, written) = apply(&app, &check(&app));
+    assert!(
+        written.contains("mark.contract\"\n\ntype Task = {"),
+        "{written}"
+    );
+}
+
+#[test]
+fn a_value_that_can_be_undefined_is_a_field_that_can_be_left_out() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let guide = guide("Let Exact write the shapes", "app.contract");
+    let app = tasks(&component(guide));
+    let api = TASKS.replacen(
+        "done: boolean",
+        "done: boolean; note: string | undefined",
+        1,
+    );
+    backend(&app, &api);
+    let written = fix(&app, &check(&app));
+    assert!(written.contains("  note: string? = none,\n"), "{written}");
+    let after = check(&app);
+    assert_eq!(after.verdict, Verdict::Pass, "{}", said(&after));
+    // The whole answer has no field to leave out.
+    backend(&app, &api.replacen("}[]>", "}[] | undefined>", 1));
+    fs::write(app.path().join("app.contract"), component(guide)).unwrap();
+    let found = said(&check(&app));
+    assert!(
+        found.contains("A Contract shape cannot hold `tasks`, which is ")
+            && !found.contains("Declare `Task`"),
+        "{found}"
+    );
+}
+
+#[test]
+fn an_answer_that_can_be_null_names_its_type() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let guide = guide("Let Exact write the shapes", "app.contract");
+    let one = guide.replace("Task[] else empty()", "Task").replace(
+        "for task in list key=task._id:\n          text task.text",
+        "text \"One\"",
+    );
+    let app = tasks(&component(&one));
+    backend(&app, &TASKS.replacen("}[]>", "} | null>", 1));
+    let found = check(&app);
+    assert!(
+        said(&found).contains("`tasks` answers `Task?`, not the type here."),
+        "{}",
+        said(&found)
+    );
+    let (_, written) = apply(&app, &found);
+    assert!(written.contains("type Task = {"), "{written}");
+    fs::write(
+        app.path().join("app.contract"),
+        written.replace("as shape Task", "as shape Task?"),
+    )
+    .unwrap();
+    let after = check(&app);
+    assert_eq!(after.verdict, Verdict::Pass, "{}", said(&after));
+}
+
+#[test]
+fn an_error_after_a_wide_letter_has_its_place() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let app = tasks(&component(guide(
+        "Let Exact write the shapes",
+        "app.contract",
+    )));
+    let ts = guide("Let Exact write the shapes", "app.ts");
+    let ts = ts.replace("export const tasks", "/* é😀 */ export const tasks");
+    fs::write(app.path().join("app.ts"), &ts).unwrap();
+    backend(
+        &app,
+        &TASKS.replacen("done: boolean", "scores: Record<string, number>", 1),
+    );
+    let found = check(&app);
+    let refused = |d: &&exact_diag::Diagnostic| d.message.contains("cannot hold `tasks.scores`");
+    let range = found.findings.iter().find(refused).unwrap().range.as_ref();
+    assert!(ts[range.unwrap().start..].starts_with("tasks = "));
 }

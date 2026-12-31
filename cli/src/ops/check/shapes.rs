@@ -4,6 +4,7 @@
 
 use super::*;
 use contract_syntax::ast::{Param, UseName};
+use contract_syntax::lex_raw::{scan_raw, RawKind, RawToken};
 use contract_syntax::{Expr, File, IdCarrier, ShapeDecl, Stmt, TypeExpr};
 use exact_js_ts_build::signatures::{convex_signatures, Field, Signature, Type};
 use std::collections::{BTreeMap, BTreeSet};
@@ -234,9 +235,15 @@ impl Shapes {
             (TypeExpr::Option(written, _), ty) if !at.argument => {
                 wrap(self.fit(written, ty, at)?, "?")
             }
-            (written, Type::Option(ty)) if at.argument => self.fit(written, ty, at)?,
+            (written, Type::Option(ty)) => {
+                let new = self.fit(written, ty, at)?;
+                match at.argument {
+                    true => new,
+                    false => Some(new.unwrap_or_else(|| written.to_string()) + "?"),
+                }
+            }
             (TypeExpr::List(written, _) | TypeExpr::BoundedList(written, ..), Type::List(ty)) => {
-                wrap(self.fit(written, ty, at)?, "[]")
+                self.fit(written, ty, at)?.map(list)
             }
             (TypeExpr::Id(_, IdCarrier::String, _), Type::String)
             | (TypeExpr::Id(_, IdCarrier::Number, _), Type::Number) => None,
@@ -255,8 +262,12 @@ impl Shapes {
                 self.shape(name, fields, at)?;
                 None
             }
-            // A union of records can fit one shape. The type checker decides that.
-            (TypeExpr::Named(name, _), Type::Other(_)) if !primitive(name) => None,
+            // A union of records can fit a declared shape. The type checker decides that.
+            (TypeExpr::Named(name, _), Type::Other(_))
+                if !primitive(name) && !self.unknown.contains(name) =>
+            {
+                None
+            }
             (TypeExpr::Named(name, _), ty) => match (name.as_str(), ty) {
                 ("number", Type::Number) | ("string", Type::String) | ("bool", Type::Bool) => None,
                 ("string", Type::Enum(_)) if !at.argument => None,
@@ -279,7 +290,7 @@ impl Shapes {
                 format!("enum<{}>", words.join(", "))
             }
             Type::Option(ty) => self.write(ty, at)? + "?",
-            Type::List(ty) => self.write(ty, at)? + "[]",
+            Type::List(ty) => list(self.write(ty, at)?),
             Type::Record(fields) => {
                 if at.name.is_empty() {
                     return Err(());
@@ -436,7 +447,7 @@ impl Shapes {
             );
         }
         let ty = self.write(&field.ty, &at)?;
-        Ok(row(field, &ty, field.optional))
+        Ok(row(field, &ty, left_out(field, &at)))
     }
 
     /// Compare a declared shape. Returns whether the fix can write what it lacks.
@@ -485,7 +496,7 @@ impl Shapes {
                 continue;
             };
             let new = self.fit(&old.ty, &field.ty, &at.inside(&field.name, name))?;
-            let optional = field.optional && !at.argument;
+            let optional = left_out(field, at);
             let new = match new {
                 Some(ty) => Some(self::row(field, &ty, optional || defaults[i] == Some(true))),
                 None if optional && defaults[i].is_none() => Some(self.field(field, name, at)?),
@@ -588,10 +599,16 @@ impl Source {
         let mut replacements = std::mem::take(&mut self.edits);
         if !self.added.is_empty() {
             let start = declarations(&self.text, &self.file);
+            let before = &self.text[..start];
+            let separate = before
+                .lines()
+                .last()
+                .is_none_or(|line| line.trim().is_empty());
+            let gap = if separate { "" } else { "\n" };
             replacements.push(Replacement {
                 start,
                 end: start,
-                text: self.added.join("\n") + "\n",
+                text: format!("{gap}{}\n", self.added.join("\n")),
             });
         }
         (!replacements.is_empty()).then(|| FileEdit {
@@ -612,10 +629,15 @@ fn position(request: &Request, entry: &Path, (line, column): (u32, u32)) -> Opti
     Some(Range::in_text(shown, &text, at, at))
 }
 
-/// The name that the contract compiler does not know, if `d` says so.
+/// The type or the record that the contract compiler does not know, if `d` says so.
 fn unknown(d: &Diagnostic) -> Option<String> {
-    let name = d.message.split('`').nth(1)?;
-    d.message.contains("unknown").then(|| name.to_owned())
+    let after = |id: &str| Some(d.message.split_once(id)?.1);
+    let rest = after("[type-unknown] unknown type `").or_else(|| {
+        let rest = after("[type-unknown-function] `")?;
+        rest.contains("` is not in the stdlib roster")
+            .then_some(rest)
+    })?;
+    Some(rest.split_once('`')?.0.to_owned())
 }
 
 fn verb(at: &At) -> &'static str {
@@ -634,6 +656,19 @@ fn row(field: &Field, ty: &str, optional: bool) -> String {
         (true, false) => "? = none",
     };
     format!("{}: {ty}{default}", field.name)
+}
+
+/// Whether an answer can leave the field out. JSON has no `undefined`.
+fn left_out(field: &Field, at: &At) -> bool {
+    !at.argument && (field.optional || field.undefined)
+}
+
+/// The list type of `item`. Contract has no `T?[]`: a `?` comes after the brackets.
+fn list(item: String) -> String {
+    match item.strip_suffix('?') {
+        Some(item) => format!("option<{item}>[]"),
+        None => item + "[]",
+    }
 }
 
 fn primitive(name: &str) -> bool {
@@ -703,17 +738,23 @@ impl Written {
         let text = &source.text;
         let mut offsets = contract::edits::span_ranges(text);
         let start = offsets(shape.span)?.0;
-        let start = start + text[start..].find('{')? + 1;
-        let mut quoted = false;
-        let end = start
-            + text[start..].find(|c| {
-                quoted ^= c == '"';
-                c == '}' && !quoted
-            })?;
-        let body = &text[start..end];
-        if body.contains("//") {
+        let tokens = scan_raw(&text[start..]);
+        let brace = |brace| {
+            move |token: &RawToken| {
+                token.kind == RawKind::Punct && token.text(&text[start..]) == brace
+            }
+        };
+        let open = tokens.iter().position(brace("{"))?;
+        let close = open + tokens[open..].iter().position(brace("}"))?;
+        if tokens[open..close]
+            .iter()
+            .any(|t| matches!(t.kind, RawKind::Comment | RawKind::Slashdash))
+        {
             return None;
         }
+        let end = start + tokens[close].start as usize;
+        let start = start + tokens[open].end as usize;
+        let body = &text[start..end];
         let starts: Option<Vec<_>> = shape
             .fields
             .iter()

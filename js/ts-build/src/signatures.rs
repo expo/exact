@@ -33,6 +33,8 @@ pub struct Field {
     pub name: String,
     /// Whether the field may be missing.
     pub optional: bool,
+    /// Whether the field is always there but its value can be `undefined`.
+    pub undefined: bool,
     pub ty: Type,
 }
 
@@ -186,15 +188,24 @@ fn declared(text: &str) -> BTreeMap<String, (Vec<Type>, Type)> {
 fn element(element: &TSTupleElement<'_>, text: &str) -> Type {
     match element {
         TSTupleElement::TSNamedTupleMember(named) => self::element(&named.element_type, text),
-        TSTupleElement::TSOptionalType(optional) => read(&optional.type_annotation, text),
+        TSTupleElement::TSOptionalType(optional) => defined(&optional.type_annotation, text).0,
         TSTupleElement::TSRestType(rest) => Type::Other(rest.span.source_text(text).into()),
-        other => read(other.to_ts_type(), text),
+        other => defined(other.to_ts_type(), text).0,
     }
 }
 
 fn read(ty: &TSType<'_>, text: &str) -> Type {
+    match defined(ty, text) {
+        (ty, false) => ty,
+        (_, true) => Type::Other(ty.span().source_text(text).into()),
+    }
+}
+
+/// The type without `undefined`, and whether that was a part of it.
+fn defined(ty: &TSType<'_>, text: &str) -> (Type, bool) {
+    let mut undefined = false;
     let other = || Type::Other(ty.span().source_text(text).into());
-    match ty {
+    let found = match ty {
         TSType::TSStringKeyword(_) => Type::String,
         TSType::TSNumberKeyword(_) => Type::Number,
         TSType::TSBooleanKeyword(_) => Type::Bool,
@@ -214,21 +225,22 @@ fn read(ty: &TSType<'_>, text: &str) -> Type {
                 let TSSignature::TSPropertySignature(field) = member else {
                     return None;
                 };
+                let (ty, undefined) =
+                    defined(&field.type_annotation.as_ref()?.type_annotation, text);
                 Some(Field {
                     name: field.key.static_name()?.as_str()?.to_owned(),
                     optional: field.optional,
-                    ty: read(&field.type_annotation.as_ref()?.type_annotation, text),
+                    undefined: undefined && !field.optional,
+                    ty,
                 })
             })
             .collect::<Option<_>>()
             .map_or_else(other, Type::Record),
         TSType::TSUnionType(union) => {
             let null = |ty: &&TSType<'_>| matches!(ty, TSType::TSNullKeyword(_));
-            // A field that may be missing has `undefined` here too.
-            let parts = union
-                .types
-                .iter()
-                .filter(|ty| !null(ty) && !matches!(ty, TSType::TSUndefinedKeyword(_)));
+            let absent = |ty: &&TSType<'_>| matches!(ty, TSType::TSUndefinedKeyword(_));
+            undefined = union.types.iter().any(|ty| absent(&ty));
+            let parts = union.types.iter().filter(|ty| !null(ty) && !absent(ty));
             let joined = parts.map(|ty| read(ty, text)).reduce(|a, b| match (a, b) {
                 (Type::Enum(mut words), Type::Enum(more)) => {
                     words.extend(more);
@@ -245,7 +257,8 @@ fn read(ty: &TSType<'_>, text: &str) -> Type {
             }
         }
         _ => other(),
-    }
+    };
+    (found, undefined)
 }
 
 #[cfg(test)]
@@ -259,7 +272,8 @@ mod tests {
     answer: {
         "_id": string; kind: "b" | "a"; note?: string | null | undefined; tags: string[];
         by: { at: 1 | 2 } | null; seen: boolean; extra: any;
-        map: { [x: string]: number }; either: { a: 1 } | { b: 2 }; bytes: ArrayBuffer;
+        map: { [x: string]: number }; later: string | undefined;
+        both: (number | undefined)[]; either: { a: 1 } | { b: 2 }; bytes: ArrayBuffer;
     }[];
 };
 export declare const s1: { params: []; answer: null };"#;
@@ -269,6 +283,7 @@ export declare const s1: { params: []; answer: null };"#;
         let field = |name: &str, optional, ty| Field {
             name: name.into(),
             optional,
+            undefined: name == "later",
             ty,
         };
         let other = |text: &str| Type::Other(text.into());
@@ -284,6 +299,12 @@ export declare const s1: { params: []; answer: null };"#;
                 field("seen", false, Type::Bool),
                 field("extra", false, Type::Any),
                 field("map", false, other("{ [x: string]: number }")),
+                field("later", false, Type::String),
+                field(
+                    "both",
+                    false,
+                    Type::List(Box::new(other("number | undefined")))
+                ),
                 field("either", false, other("{ a: 1 } | { b: 2 }")),
                 field("bytes", false, other("ArrayBuffer")),
             ])))
