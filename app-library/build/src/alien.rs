@@ -355,10 +355,15 @@ impl Package<'_> {
         write_changed(&stage_dir.join("exact_plat.aln"), &plat_text)?;
 
         for name in [
+            "exact_abi.aln",
             "exact_pv.aln",
             "exact_slab.aln",
             "exact_json.aln",
             "exact_app.aln",
+            "exact_rt.aln",
+            "exact_net.aln",
+            "exact_svc.aln",
+            "exact_step.aln",
             "exact_turn.aln",
         ] {
             let p = sdk_dir.join(name);

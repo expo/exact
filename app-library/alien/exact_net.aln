@@ -1,0 +1,644 @@
+;; HTTP, HTTP streaming, background transfers, and WebSocket runtime handlers for Exact Alien
+;; (LLP 1279 D1, D4, D6; LLP 1279.000 D3).
+(module exact_net
+  (export
+    start-http-send handle-http-reply handle-http-reply-failed
+    start-http-open start-http-save-file start-http-read-chunk
+    send-http-body-chunk start-http-cancel
+    handle-http-head handle-http-chunk handle-http-body-want
+    handle-http-failed handle-http-file-done handle-http-progress
+    start-transfer-op start-transfer-wait start-transfer-subscribe
+    start-transfer-sub-next start-transfer-unsubscribe handle-transfer-event
+    start-ws-connect start-ws-send start-ws-recv start-ws-close
+    handle-ws-opened handle-ws-message handle-ws-sent handle-ws-closed handle-ws-failed)
+
+  (import exact_abi)
+  (import exact_pv :only (pv-w-num pv-w-bool pv-w-str pv-w-none pv-w-some pv-w-list pv-w-val
+                          pv-r-num pv-r-bool pv-r-str pv-r-opt pv-r-skip PvVal pv-list-append))
+  (import exact_app :only (AppError make-AppError AppError-code AppError-message
+                           Ok Err Header
+                           HttpReq HttpReq-method HttpReq-url HttpReq-headers
+                           HttpReq-body HttpReq-has-body HttpReq-timeout-ms HttpReq-has-timeout
+                           HttpReq-body-kind HttpReq-file-path HttpReq-file-start
+                           HttpReq-file-len HttpReq-has-file-len HttpReq-progress HttpReq-on-progress
+                           HttpProgress make-HttpProgress
+                           HttpReply make-HttpReply HttpStream make-HttpStream
+                           HttpChunk make-HttpChunk HttpChunk-done
+                           WsSocket make-WsSocket WsMsg make-WsMsg WsClose make-WsClose
+                           WsError make-WsError TransferEv make-TransferEv TransferEv-id))
+  (import exact_rt :only (Rt WorkRec make-WorkRec Cont KDone Waiter make-Waiter Waiter-scope-id
+                          RunTask StreamSt make-StreamSt StreamSt-owner-scope StreamSt-call-id
+                          StreamSt-on-want StreamSt-on-progress StreamSt-head-w StreamSt-chunk-w
+                          StreamSt-file-w StreamSt-queued-chunks StreamSt-failed
+                          StreamSt-with-head-w StreamSt-with-chunk-w
+                          StreamSt-with-queued-chunks StreamSt-with-failed
+                          WsSt make-WsSt WsSt-owner-scope WsSt-open-w WsSt-recv-w WsSt-close-w
+                          WsSt-send-ws WsSt-next-seq WsSt-queued-msgs WsSt-closed
+                          WsSt-with-open-w WsSt-with-recv-w WsSt-with-close-w WsSt-with-send-ws
+                          WsSt-with-next-seq WsSt-with-queued-msgs WsSt-with-closed
+                          TransferWaiter make-TransferWaiter TransferWaiter-tid TransferWaiter-waiter
+                          SubSt make-SubSt SubSt-owner-scope SubSt-waiter SubSt-queue SubSt-with-waiter SubSt-with-queue
+                          Rt-http-waiters Rt-http-progress Rt-streams Rt-svc-waiters Rt-ws-map
+                          Rt-transfer-waiters Rt-transfer-subs
+                          Rt-with-http-waiters Rt-with-http-progress Rt-with-streams
+                          Rt-with-svc-waiters Rt-with-ws-map Rt-with-transfer-waiters
+                          Rt-with-transfer-subs
+                          alloc-id call-source-name push-work push-simple-work
+                          enqueue-item resume-ok resume-err scope-alive? rt-scope-call-id
+                          scope-add-http scope-del-http scope-add-stream scope-del-stream
+                          scope-add-stream-reader scope-del-stream-reader
+                          scope-add-svc scope-add-ws-owned scope-del-ws-owned
+                          scope-add-ws-recver scope-del-ws-recver
+                          scope-add-ws-sender scope-del-ws-sender
+                          scope-add-ws-closer scope-del-ws-closer
+                          scope-add-transfer-waiter scope-del-transfer-waiter
+                          scope-add-transfer-sub scope-del-transfer-sub
+                          w-headers w-str-list r-headers view-bytes-str))
+
+  ;; --- HTTP Send ---
+  (def start-http-send ((rt Rt) (scope-id i64) (req HttpReq) (ks (list Cont))) -> Rt
+    (let* ((call-id (rt-scope-call-id rt scope-id))
+           (src (call-source-name rt call-id))
+           (pr (alloc-id rt))
+           (req-id (car pr))
+           (rt1 (cdr pr))
+           (has-body (HttpReq-has-body req))
+           (sb0 (strbuf-new 128))
+           (sb1 (pv-w-list sb0 8))
+           (sb2 (pv-w-num sb1 (f64 (WORK_SEND))))
+           (sb3 (pv-w-num sb2 (f64 call-id)))
+           (sb4 (pv-w-num sb3 (f64 req-id)))
+           (sb5 (pv-w-str sb4 (HttpReq-method req)))
+           (sb6 (pv-w-str sb5 (HttpReq-url req)))
+           (sb7 (w-headers sb6 (HttpReq-headers req)))
+           (sb-pfx (if has-body (pv-w-some sb7) (pv-w-none sb7)))
+           (sb-sfx (if (HttpReq-has-timeout req)
+                     (pv-w-num (pv-w-some (strbuf-new 16)) (f64 (HttpReq-timeout-ms req)))
+                     (pv-w-none (strbuf-new 4))))
+           (w (if has-body
+                (make-WorkRec (strbuf-to-str sb-pfx) (strbuf-to-str sb-sfx) 1 (HttpReq-body req) 0 0 0 call-id src)
+                (make-WorkRec (cat (strbuf-to-str sb-pfx) (strbuf-to-str sb-sfx)) "" 0 "" 0 0 0 call-id src)))
+           (rt2 (push-work rt1 w))
+           (rt3 (Rt-with-http-waiters rt2 (map-put (Rt-http-waiters rt2) req-id (make-Waiter scope-id ks))))
+           (on-p (HttpReq-on-progress req))
+           (rt4 (if (null on-p)
+                  rt3
+                  (Rt-with-http-progress rt3 (map-put (Rt-http-progress rt3) req-id (cons scope-id on-p))))))
+      (scope-add-http rt4 scope-id req-id)))
+
+  (def handle-http-reply ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64) !ffi
+    (let* ((rr (pv-r-num buf pos))
+           (req-id (f64->int (car rr)))
+           (rst (pv-r-num buf (cdr rr)))
+           (status (f64->int (car rst)))
+           (rh (r-headers buf (cdr rst)))
+           (rp (pv-r-num buf (cdr rh)))
+           (body (view-bytes-str rt (f64->int (car rp))))
+           (w (map-get (Rt-http-waiters rt) req-id)))
+      (if (null w)
+        (cons rt (cdr rp))
+        (let* ((rt1 (Rt-with-http-progress
+                      (Rt-with-http-waiters rt (map-del (Rt-http-waiters rt) req-id))
+                      (map-del (Rt-http-progress rt) req-id)))
+               (rt2 (scope-del-http rt1 (Waiter-scope-id w) req-id))
+               (rep (make-HttpReply t status (car rh) body "")))
+          (cons (resume-ok rt2 w rep) (cdr rp))))))
+
+  (def handle-http-reply-failed ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64)
+    (let* ((rr (pv-r-num buf pos))
+           (req-id (f64->int (car rr)))
+           (rm (pv-r-str buf (cdr rr)))
+           (w (map-get (Rt-http-waiters rt) req-id)))
+      (if (null w)
+        (cons rt (cdr rm))
+        (let* ((rt1 (Rt-with-http-progress
+                      (Rt-with-http-waiters rt (map-del (Rt-http-waiters rt) req-id))
+                      (map-del (Rt-http-progress rt) req-id)))
+               (rt2 (scope-del-http rt1 (Waiter-scope-id w) req-id))
+               (rep (make-HttpReply nil 0 nil "" (car rm))))
+          (cons (resume-ok rt2 w rep) (cdr rm))))))
+
+  ;; --- HTTP Streaming Open / File Upload / File Download ---
+  (def- encode-http-open ((call-id i64) (src str) (req-id i64) (req HttpReq) (resp-file (? str))) -> WorkRec
+    (let* ((bk (HttpReq-body-kind req))
+           (sb0 (strbuf-new 160))
+           (sb1 (pv-w-list sb0 10))
+           (sb2 (pv-w-num sb1 (f64 (WORK_HTTP_OPEN))))
+           (sb3 (pv-w-num sb2 (f64 call-id)))
+           (sb4 (pv-w-num sb3 (f64 req-id)))
+           (sb5 (pv-w-str sb4 (HttpReq-method req)))
+           (sb6 (pv-w-str sb5 (HttpReq-url req)))
+           (sb7 (w-headers sb6 (HttpReq-headers req)))
+           (sb-tail0 (strbuf-new 64))
+           (sb-tail1 (if (null resp-file)
+                       (pv-w-num (pv-w-list sb-tail0 1) (f64 (HTTP_RESPONSE_STREAM)))
+                       (pv-w-str (pv-w-num (pv-w-list sb-tail0 2) (f64 (HTTP_RESPONSE_FILE))) resp-file)))
+           (sb-tail2 (if (HttpReq-has-timeout req)
+                       (pv-w-num (pv-w-some sb-tail1) (f64 (HttpReq-timeout-ms req)))
+                       (pv-w-none sb-tail1)))
+           (sb-tail3 (pv-w-bool sb-tail2 (HttpReq-progress req)))
+           (tail (strbuf-to-str sb-tail3)))
+      (cond
+        ((= bk (HTTP_BODY_BYTES))
+         (let ((pfx (strbuf-to-str (pv-w-num (pv-w-list sb7 2) (f64 (HTTP_BODY_BYTES))))))
+           (make-WorkRec pfx tail 1 (HttpReq-body req) 0 0 0 call-id src)))
+        ((= bk (HTTP_BODY_STREAM))
+         (let ((sb8 (pv-w-none (pv-w-num (pv-w-list sb7 2) (f64 (HTTP_BODY_STREAM))))))
+           (make-WorkRec (cat (strbuf-to-str sb8) tail) "" 0 "" 0 0 0 call-id src)))
+        ((= bk (HTTP_BODY_FILE))
+         (let* ((sb8 (pv-w-num (pv-w-list sb7 4) (f64 (HTTP_BODY_FILE))))
+                (sb9 (pv-w-str sb8 (HttpReq-file-path req)))
+                (sb10 (pv-w-num sb9 (f64 (HttpReq-file-start req))))
+                (sb11 (if (HttpReq-has-file-len req)
+                        (pv-w-num (pv-w-some sb10) (f64 (HttpReq-file-len req)))
+                        (pv-w-none sb10))))
+           (make-WorkRec (cat (strbuf-to-str sb11) tail) "" 0 "" 0 0 0 call-id src)))
+        (t
+         (let ((sb8 (pv-w-num (pv-w-list sb7 1) (f64 (HTTP_BODY_NONE)))))
+           (make-WorkRec (cat (strbuf-to-str sb8) tail) "" 0 "" 0 0 0 call-id src))))))
+
+  (def start-http-open ((rt Rt) (scope-id i64) (req HttpReq) (on-want (? fn)) (ks (list Cont))) -> Rt
+    (let* ((call-id (rt-scope-call-id rt scope-id))
+           (src (call-source-name rt call-id))
+           (pr (alloc-id rt))
+           (req-id (car pr))
+           (rt1 (cdr pr))
+           (w (encode-http-open call-id src req-id req nil))
+           (st (make-StreamSt req-id scope-id call-id on-want (HttpReq-on-progress req)
+                              (make-Waiter scope-id ks) nil nil nil nil))
+           (rt2 (push-work rt1 w))
+           (rt3 (Rt-with-streams rt2 (map-put (Rt-streams rt2) req-id st))))
+      (scope-add-stream rt3 scope-id req-id)))
+
+  (def start-http-save-file ((rt Rt) (scope-id i64) (req HttpReq) (dest str) (ks (list Cont))) -> Rt
+    (let* ((call-id (rt-scope-call-id rt scope-id))
+           (src (call-source-name rt call-id))
+           (pr (alloc-id rt))
+           (req-id (car pr))
+           (rt1 (cdr pr))
+           (w (encode-http-open call-id src req-id req dest))
+           (st (make-StreamSt req-id scope-id call-id nil (HttpReq-on-progress req)
+                              nil nil (make-Waiter scope-id ks) nil nil))
+           (rt2 (push-work rt1 w))
+           (rt3 (Rt-with-streams rt2 (map-put (Rt-streams rt2) req-id st))))
+      (scope-add-stream rt3 scope-id req-id)))
+
+  (def- drop-stream ((rt Rt) (req-id i64) (st StreamSt)) -> Rt
+    (let ((rt1 (Rt-with-streams rt (map-del (Rt-streams rt) req-id))))
+      (scope-del-stream rt1 (StreamSt-owner-scope st) req-id)))
+
+  (def start-http-read-chunk ((rt Rt) (scope-id i64) (req-id i64) (ks (list Cont))) -> Rt
+    (let ((st (map-get (Rt-streams rt) req-id))
+          (w (make-Waiter scope-id ks)))
+      (if (null st)
+        (resume-ok rt w (make-HttpChunk "" nil t))
+        (let ((q (StreamSt-queued-chunks st)))
+          (if (not (null q))
+            (let* ((item (car q))
+                   (st2 (StreamSt-with-queued-chunks st (cdr q)))
+                   (rt1 (Rt-with-streams rt (map-put (Rt-streams rt) req-id st2))))
+              (if (and (pairp item) (eq (car item) 'err))
+                (let ((e (cdr item)))
+                  (resume-err (drop-stream rt1 req-id st2) w (AppError-code e) (AppError-message e)))
+                (let ((rt2 (if (HttpChunk-done item) (drop-stream rt1 req-id st2) rt1)))
+                  (resume-ok rt2 w item))))
+            (let ((fe (StreamSt-failed st)))
+              (if (not (null fe))
+                (resume-err (drop-stream rt req-id st) w (AppError-code fe) (AppError-message fe))
+                (let* ((st2 (StreamSt-with-chunk-w st w))
+                       (rt1 (Rt-with-streams rt (map-put (Rt-streams rt) req-id st2)))
+                       (rt2 (scope-add-stream-reader rt1 scope-id req-id))
+                       (sb (pv-w-num (pv-w-num (pv-w-list (strbuf-new 24) 2) (f64 (WORK_HTTP_READ))) (f64 req-id))))
+                  (push-simple-work rt2 (strbuf-to-str sb))))))))))
+
+  (def send-http-body-chunk ((rt Rt) (scope-id i64) (req-id i64) (data str) (has-data bool) (eof bool) (ks (list Cont))) -> Rt
+    (let* ((call-id (rt-scope-call-id rt scope-id))
+           (src (call-source-name rt call-id))
+           (sb0 (pv-w-num (pv-w-num (pv-w-list (strbuf-new 32) 4) (f64 (WORK_HTTP_BODY_CHUNK))) (f64 req-id)))
+           (pfx (strbuf-to-str (if has-data (pv-w-some sb0) (pv-w-none sb0))))
+           (sfx (strbuf-to-str (pv-w-bool (strbuf-new 4) eof)))
+           (w (if has-data
+                (make-WorkRec pfx sfx 1 data 0 0 0 call-id src)
+                (make-WorkRec (cat pfx sfx) "" 0 "" 0 0 0 call-id src)))
+           (rt1 (push-work rt w)))
+      (resume-ok rt1 (make-Waiter scope-id ks) nil)))
+
+  (def start-http-cancel ((rt Rt) (scope-id i64) (req-id i64) (ks (list Cont))) -> Rt
+    (let* ((st (map-get (Rt-streams rt) req-id))
+           (rt1 (if (null st) rt (drop-stream rt req-id st)))
+           (sb (pv-w-num (pv-w-num (pv-w-list (strbuf-new 24) 2) (f64 (WORK_HTTP_CANCEL))) (f64 req-id)))
+           (rt2 (push-simple-work rt1 (strbuf-to-str sb))))
+      (resume-ok rt2 (make-Waiter scope-id ks) nil)))
+
+  (def handle-http-head ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64)
+    (let* ((rr (pv-r-num buf pos))
+           (req-id (f64->int (car rr)))
+           (rst (pv-r-num buf (cdr rr)))
+           (rh (r-headers buf (cdr rst)))
+           (st (map-get (Rt-streams rt) req-id)))
+      (if (null st)
+        (cons rt (cdr rh))
+        (let ((hw (StreamSt-head-w st)))
+          (if (null hw)
+            (cons rt (cdr rh))
+            (let* ((st2 (StreamSt-with-head-w st nil))
+                   (rt1 (Rt-with-streams rt (map-put (Rt-streams rt) req-id st2)))
+                   (stream (make-HttpStream req-id (f64->int (car rst)) (car rh))))
+              (cons (resume-ok rt1 hw stream) (cdr rh))))))))
+
+  (def handle-http-chunk ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64) !ffi
+    (let* ((rr (pv-r-num buf pos))
+           (req-id (f64->int (car rr)))
+           (ropt (pv-r-opt buf (cdr rr)))
+           (rpl (if (car ropt) (pv-r-num buf (cdr ropt)) (cons -1.0 (cdr ropt))))
+           (rdone (pv-r-bool buf (cdr rpl)))
+           (st (map-get (Rt-streams rt) req-id)))
+      (if (null st)
+        (cons rt (cdr rdone))
+        (let* ((data (if (car ropt) (view-bytes-str rt (f64->int (car rpl))) ""))
+               (chunk (make-HttpChunk data (car ropt) (car rdone)))
+               (cw (StreamSt-chunk-w st)))
+          (if (not (null cw))
+            (let* ((rt0 (scope-del-stream-reader rt (Waiter-scope-id cw) req-id))
+                   (rt1 (if (car rdone)
+                          (drop-stream rt0 req-id st)
+                          (Rt-with-streams rt0 (map-put (Rt-streams rt0) req-id (StreamSt-with-chunk-w st nil))))))
+              (cons (resume-ok rt1 cw chunk) (cdr rdone)))
+            (let ((st2 (StreamSt-with-queued-chunks st (pv-list-append (StreamSt-queued-chunks st) (list chunk)))))
+              (cons (Rt-with-streams rt (map-put (Rt-streams rt) req-id st2)) (cdr rdone))))))))
+
+  (def handle-http-body-want ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64) !dyn
+    (let* ((rr (pv-r-num buf pos))
+           (req-id (f64->int (car rr)))
+           (rmax (pv-r-num buf (cdr rr)))
+           (st (map-get (Rt-streams rt) req-id)))
+      (if (or (null st) (null (StreamSt-on-want st)))
+        (cons rt (cdr rmax))
+        (let* ((cb (StreamSt-on-want st))
+               (t-send (cb req-id (f64->int (car rmax))))
+               (rt1 (enqueue-item rt (RunTask (StreamSt-owner-scope st) t-send (list (KDone))))))
+          (cons rt1 (cdr rmax))))))
+
+  (def handle-http-failed ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64)
+    (let* ((rr (pv-r-num buf pos))
+           (req-id (f64->int (car rr)))
+           (rk (pv-r-num buf (cdr rr)))
+           (rm (pv-r-str buf (cdr rk)))
+           (st (map-get (Rt-streams rt) req-id)))
+      (if (null st)
+        (cons rt (cdr rm))
+        (let ((hw (StreamSt-head-w st))
+              (cw (StreamSt-chunk-w st))
+              (fw (StreamSt-file-w st)))
+          (cond
+            ((not (null hw))
+             (cons (resume-err (drop-stream rt req-id st) hw "E_NETWORK" (car rm)) (cdr rm)))
+            ((not (null fw))
+             (cons (resume-err (drop-stream rt req-id st) fw "E_NETWORK" (car rm)) (cdr rm)))
+            ((not (null cw))
+             (let ((rt1 (scope-del-stream-reader (drop-stream rt req-id st) (Waiter-scope-id cw) req-id)))
+               (cons (resume-err rt1 cw "E_NETWORK" (car rm)) (cdr rm))))
+            (t
+             (cons (Rt-with-streams rt (map-put (Rt-streams rt) req-id
+                     (StreamSt-with-failed st (make-AppError "E_NETWORK" (car rm)))))
+                   (cdr rm))))))))
+
+  (def handle-http-file-done ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64)
+    (let* ((rr (pv-r-num buf pos))
+           (req-id (f64->int (car rr)))
+           (rw (pv-r-num buf (cdr rr)))
+           (st (map-get (Rt-streams rt) req-id)))
+      (if (null st)
+        (cons rt (cdr rw))
+        (let ((fw (StreamSt-file-w st)))
+          (if (null fw)
+            (cons rt (cdr rw))
+            (let ((rt1 (drop-stream rt req-id st)))
+              (cons (resume-ok rt1 fw (f64->int (car rw))) (cdr rw))))))))
+
+  (def handle-http-progress ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64) !dyn
+    (let* ((rr (pv-r-num buf pos))
+           (req-id (f64->int (car rr)))
+           (ru (pv-r-bool buf (cdr rr)))
+           (rd (pv-r-num buf (cdr ru)))
+           (ropt (pv-r-opt buf (cdr rd)))
+           (rtot (if (car ropt) (pv-r-num buf (cdr ropt)) (cons 0.0 (cdr ropt))))
+           (prog (make-HttpProgress (car ru) (f64->int (car rd)) (car ropt) (f64->int (car rtot))))
+           (st (map-get (Rt-streams rt) req-id)))
+      (if (and (not (null st)) (not (null (StreamSt-on-progress st))))
+        (let* ((cb (StreamSt-on-progress st))
+               (sc (StreamSt-owner-scope st))
+               (rt1 (if (scope-alive? rt sc)
+                      (enqueue-item rt (RunTask sc (cb prog) (list (KDone))))
+                      rt)))
+          (cons rt1 (cdr rtot)))
+        (let ((hp (map-get (Rt-http-progress rt) req-id)))
+          (if (null hp)
+            (cons rt (cdr rtot))
+            (let* ((sc (car hp))
+                   (cb (cdr hp))
+                   (rt1 (if (scope-alive? rt sc)
+                          (enqueue-item rt (RunTask sc (cb prog) (list (KDone))))
+                          rt)))
+              (cons rt1 (cdr rtot))))))))
+
+  ;; --- Background Transfers (no unbounded unsolicited queue) ---
+  (def start-transfer-op ((rt Rt) (scope-id i64) (action i64) (tid str) (extra PvVal) (ks (list Cont))) -> Rt
+    (let* ((call-id (rt-scope-call-id rt scope-id))
+           (pr (alloc-id rt))
+           (req-id (car pr))
+           (rt1 (cdr pr))
+           (sb0 (pv-w-list (strbuf-new 96) 6))
+           (sb1 (pv-w-num sb0 (f64 (WORK_TRANSFER))))
+           (sb2 (pv-w-num sb1 (f64 call-id)))
+           (sb3 (pv-w-num sb2 (f64 req-id)))
+           (sb4 (pv-w-num sb3 (f64 action)))
+           (sb5 (pv-w-str sb4 tid))
+           (sb6 (pv-w-val sb5 extra))
+           (rt2 (push-simple-work rt1 (strbuf-to-str sb6)))
+           (rt3 (Rt-with-svc-waiters rt2 (map-put (Rt-svc-waiters rt2) req-id (make-Waiter scope-id ks)))))
+      (scope-add-svc rt3 scope-id req-id)))
+
+  (def start-transfer-wait ((rt Rt) (scope-id i64) (tid str) (ks (list Cont))) -> Rt
+    (let* ((pr (alloc-id rt))
+           (wid (car pr))
+           (rt1 (cdr pr))
+           (tw (make-TransferWaiter tid (make-Waiter scope-id ks)))
+           (rt2 (Rt-with-transfer-waiters rt1 (map-put (Rt-transfer-waiters rt1) wid tw))))
+      (scope-add-transfer-waiter rt2 scope-id wid)))
+
+  (def start-transfer-subscribe ((rt Rt) (scope-id i64) (ks (list Cont))) -> Rt
+    (let* ((pr (alloc-id rt))
+           (sub-id (car pr))
+           (rt1 (cdr pr))
+           (rt2 (Rt-with-transfer-subs rt1 (map-put (Rt-transfer-subs rt1) sub-id (make-SubSt sub-id scope-id nil nil))))
+           (rt3 (scope-add-transfer-sub rt2 scope-id sub-id)))
+      (resume-ok rt3 (make-Waiter scope-id ks) sub-id)))
+
+  (def start-transfer-sub-next ((rt Rt) (scope-id i64) (sub-id i64) (ks (list Cont))) -> Rt
+    (let ((sub (map-get (Rt-transfer-subs rt) sub-id))
+          (w (make-Waiter scope-id ks)))
+      (if (null sub)
+        (resume-err rt w "E_CLOSED" "transfer subscription closed")
+        (let ((q (SubSt-queue sub)))
+          (if (not (null q))
+            (let ((rt1 (Rt-with-transfer-subs rt (map-put (Rt-transfer-subs rt) sub-id (SubSt-with-queue sub (cdr q))))))
+              (resume-ok rt1 w (car q)))
+            (Rt-with-transfer-subs rt (map-put (Rt-transfer-subs rt) sub-id (SubSt-with-waiter sub w))))))))
+
+  (def start-transfer-unsubscribe ((rt Rt) (scope-id i64) (sub-id i64) (ks (list Cont))) -> Rt
+    (let* ((sub (map-get (Rt-transfer-subs rt) sub-id))
+           (rt1 (Rt-with-transfer-subs rt (map-del (Rt-transfer-subs rt) sub-id)))
+           (rt2 (if (null sub) rt1 (scope-del-transfer-sub rt1 (SubSt-owner-scope sub) sub-id))))
+      (resume-ok rt2 (make-Waiter scope-id ks) nil)))
+
+  (def- wake-transfer-waiters ((rt Rt) (ids (list i64)) (ev TransferEv)) -> Rt
+    (if (null ids)
+      rt
+      (let* ((wid (car ids))
+             (tw (map-get (Rt-transfer-waiters rt) wid)))
+        (if (null tw)
+          (wake-transfer-waiters rt (cdr ids) ev)
+          (let ((tid (TransferWaiter-tid tw))
+                (w (TransferWaiter-waiter tw)))
+            (if (or (= (len tid) 0) (equal (TransferEv-id ev) tid))
+              (let* ((rt1 (Rt-with-transfer-waiters rt (map-del (Rt-transfer-waiters rt) wid)))
+                     (rt2 (scope-del-transfer-waiter rt1 (Waiter-scope-id w) wid)))
+                (wake-transfer-waiters (resume-ok rt2 w ev) (cdr ids) ev))
+              (wake-transfer-waiters rt (cdr ids) ev)))))))
+
+  (def- push-transfer-subs ((rt Rt) (ids (list i64)) (ev TransferEv)) -> Rt
+    (if (null ids)
+      rt
+      (let* ((sub-id (car ids))
+             (sub (map-get (Rt-transfer-subs rt) sub-id)))
+        (if (null sub)
+          (push-transfer-subs rt (cdr ids) ev)
+          (let ((w (SubSt-waiter sub)))
+            (if (null w)
+              (let ((rt1 (Rt-with-transfer-subs rt (map-put (Rt-transfer-subs rt) sub-id
+                           (SubSt-with-queue sub (pv-list-append (SubSt-queue sub) (list ev)))))))
+                (push-transfer-subs rt1 (cdr ids) ev))
+              (if (scope-alive? rt (Waiter-scope-id w))
+                (let ((rt1 (Rt-with-transfer-subs rt (map-put (Rt-transfer-subs rt) sub-id (SubSt-with-waiter sub nil)))))
+                  (push-transfer-subs (resume-ok rt1 w ev) (cdr ids) ev))
+                (let ((rt1 (Rt-with-transfer-subs rt (map-put (Rt-transfer-subs rt) sub-id
+                             (SubSt-with-queue sub (pv-list-append (SubSt-queue sub) (list ev)))))))
+                  (push-transfer-subs rt1 (cdr ids) ev)))))))))
+
+  (def handle-transfer-event ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64)
+    (let* ((rtid (pv-r-str buf pos))
+           (rek (pv-r-num buf (cdr rtid)))
+           (rdone (pv-r-num buf (cdr rek)))
+           (rtot (pv-r-skip buf (cdr rdone) 0))
+           (rost (pv-r-opt buf (cdr rtot)))
+           (rst (if (car rost) (pv-r-num buf (cdr rost)) (cons 0.0 (cdr rost))))
+           (roer (pv-r-opt buf (cdr rst)))
+           (rer (if (car roer) (pv-r-str buf (cdr roer)) (cons "" (cdr roer))))
+           (rhdr (pv-r-skip buf (cdr rer) 0))
+           (rbod (pv-r-skip buf (cdr rhdr) 0))
+           (ev (make-TransferEv (car rtid) (f64->int (car rek)) (f64->int (car rdone))
+                                (car rost) (f64->int (car rst)) (car rer)))
+           (rt1 (wake-transfer-waiters rt (map-keys (Rt-transfer-waiters rt)) ev))
+           (rt2 (push-transfer-subs rt1 (map-keys (Rt-transfer-subs rt1)) ev)))
+      (cons rt2 (cdr rbod))))
+
+  ;; --- WebSockets ---
+  (def- drop-ws ((rt Rt) (sid i64) (ws WsSt)) -> Rt
+    (let ((rt1 (Rt-with-ws-map rt (map-del (Rt-ws-map rt) sid))))
+      (scope-del-ws-owned rt1 (WsSt-owner-scope ws) sid)))
+
+  (def start-ws-connect ((rt Rt) (scope-id i64) (url str) (headers (list Header)) (protocols (list str)) (ks (list Cont))) -> Rt
+    (let* ((call-id (rt-scope-call-id rt scope-id))
+           (pr (alloc-id rt))
+           (sid (car pr))
+           (rt1 (cdr pr))
+           (sb0 (pv-w-list (strbuf-new 128) 6))
+           (sb1 (pv-w-num sb0 (f64 (WORK_WS_CONNECT))))
+           (sb2 (pv-w-num sb1 (f64 call-id)))
+           (sb3 (pv-w-num sb2 (f64 sid)))
+           (sb4 (pv-w-str sb3 url))
+           (sb5 (w-headers sb4 headers))
+           (sb6 (w-str-list sb5 protocols))
+           (ws (make-WsSt sid scope-id call-id (make-Waiter scope-id ks) nil nil (make-map) 0 nil nil 0 0 0 0))
+           (rt2 (push-simple-work rt1 (strbuf-to-str sb6)))
+           (rt3 (Rt-with-ws-map rt2 (map-put (Rt-ws-map rt2) sid ws))))
+      (scope-add-ws-owned rt3 scope-id sid)))
+
+  (def start-ws-send ((rt Rt) (scope-id i64) (sid i64) (kind i64) (payload str) (ks (list Cont))) -> Rt
+    (let ((ws (map-get (Rt-ws-map rt) sid))
+          (w (make-Waiter scope-id ks)))
+      (if (or (null ws) (not (null (WsSt-closed ws))))
+        (resume-err rt w "E_WS" "socket closed")
+        (let* ((call-id (rt-scope-call-id rt scope-id))
+               (src (call-source-name rt call-id))
+               (seq (+ (WsSt-next-seq ws) 1))
+               (ws2 (WsSt-with-send-ws (WsSt-with-next-seq ws seq)
+                      (map-put (WsSt-send-ws ws) seq w)))
+               (has-p (> (len payload) 0))
+               (sb0 (pv-w-list (strbuf-new 48) 5))
+               (sb1 (pv-w-num sb0 (f64 (WORK_WS_SEND))))
+               (sb2 (pv-w-num sb1 (f64 sid)))
+               (sb3 (pv-w-num sb2 (f64 seq)))
+               (sb4 (pv-w-num sb3 (f64 kind)))
+               (pfx (strbuf-to-str (if has-p (pv-w-some sb4) (pv-w-none sb4))))
+               (wr (if has-p
+                     (make-WorkRec pfx "" 1 payload 0 0 0 call-id src)
+                     (make-WorkRec pfx "" 0 "" 0 0 0 call-id src)))
+               (rt1 (Rt-with-ws-map rt (map-put (Rt-ws-map rt) sid ws2)))
+               (rt2 (scope-add-ws-sender rt1 scope-id sid seq)))
+          (push-work rt2 wr)))))
+
+  (def start-ws-recv ((rt Rt) (scope-id i64) (sid i64) (ks (list Cont))) -> Rt
+    (let ((ws (map-get (Rt-ws-map rt) sid))
+          (w (make-Waiter scope-id ks)))
+      (if (null ws)
+        (resume-ok rt w (Err (make-WsClose 1006 "socket closed" nil)))
+        (let ((q (WsSt-queued-msgs ws)))
+          (if (not (null q))
+            (let* ((item (car q))
+                   (ws2 (WsSt-with-queued-msgs ws (cdr q)))
+                   (rt1 (Rt-with-ws-map rt (map-put (Rt-ws-map rt) sid ws2))))
+              (resume-ok rt1 w (Ok item)))
+            (let ((cl (WsSt-closed ws)))
+              (if (not (null cl))
+                (resume-ok (drop-ws rt sid ws) w (Err cl))
+                (let* ((ws2 (WsSt-with-recv-w ws w))
+                       (rt1 (Rt-with-ws-map rt (map-put (Rt-ws-map rt) sid ws2)))
+                       (rt2 (scope-add-ws-recver rt1 scope-id sid))
+                       (sb (pv-w-num (pv-w-num (pv-w-num (pv-w-list (strbuf-new 32) 3) (f64 (WORK_WS_READ))) (f64 sid)) 1.0)))
+                  (push-simple-work rt2 (strbuf-to-str sb))))))))))
+
+  (def start-ws-close ((rt Rt) (scope-id i64) (sid i64) (code i64) (reason str) (ks (list Cont))) -> Rt
+    (let ((ws (map-get (Rt-ws-map rt) sid))
+          (w (make-Waiter scope-id ks)))
+      (if (null ws)
+        (resume-ok rt w (make-WsClose code reason nil))
+        (let ((cl (WsSt-closed ws)))
+          (if (not (null cl))
+            (let ((rt1 (if (null (WsSt-queued-msgs ws)) (drop-ws rt sid ws) rt)))
+              (resume-ok rt1 w cl))
+            (let* ((ws2 (WsSt-with-close-w ws w))
+                   (rt1 (Rt-with-ws-map rt (map-put (Rt-ws-map rt) sid ws2)))
+                   (rt2 (scope-add-ws-closer rt1 scope-id sid))
+                   (sb0 (pv-w-list (strbuf-new 48) 4))
+                   (sb1 (pv-w-num sb0 (f64 (WORK_WS_CLOSE))))
+                   (sb2 (pv-w-num sb1 (f64 sid)))
+                   (sb3 (pv-w-num sb2 (f64 code)))
+                   (sb4 (pv-w-str sb3 reason)))
+              (push-simple-work rt2 (strbuf-to-str sb4))))))))
+
+  (def handle-ws-opened ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64)
+    (let* ((rs (pv-r-num buf pos))
+           (sid (f64->int (car rs)))
+           (rp (pv-r-str buf (cdr rs)))
+           (rh (r-headers buf (cdr rp)))
+           (ws (map-get (Rt-ws-map rt) sid)))
+      (if (null ws)
+        (cons rt (cdr rh))
+        (let ((ow (WsSt-open-w ws)))
+          (if (null ow)
+            (cons rt (cdr rh))
+            (let* ((ws2 (WsSt-with-open-w ws nil))
+                   (rt1 (Rt-with-ws-map rt (map-put (Rt-ws-map rt) sid ws2))))
+              (cons (resume-ok rt1 ow (Ok (make-WsSocket sid (car rp) (car rh)))) (cdr rh))))))))
+
+  (def handle-ws-message ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64) !ffi
+    (let* ((rs (pv-r-num buf pos))
+           (sid (f64->int (car rs)))
+           (rmk (pv-r-num buf (cdr rs)))
+           (ropt (pv-r-opt buf (cdr rmk)))
+           (rpl (if (car ropt) (pv-r-num buf (cdr ropt)) (cons -1.0 (cdr ropt))))
+           (ws (map-get (Rt-ws-map rt) sid)))
+      (if (null ws)
+        (cons rt (cdr rpl))
+        (let* ((data (if (car ropt) (view-bytes-str rt (f64->int (car rpl))) ""))
+               (msg (make-WsMsg (f64->int (car rmk)) data (car ropt)))
+               (rw (WsSt-recv-w ws)))
+          (if (not (null rw))
+            (let* ((ws2 (WsSt-with-recv-w ws nil))
+                   (rt1 (Rt-with-ws-map rt (map-put (Rt-ws-map rt) sid ws2)))
+                   (rt2 (scope-del-ws-recver rt1 (Waiter-scope-id rw) sid)))
+              (cons (resume-ok rt2 rw (Ok msg)) (cdr rpl)))
+            (let ((ws2 (WsSt-with-queued-msgs ws (pv-list-append (WsSt-queued-msgs ws) (list msg)))))
+              (cons (Rt-with-ws-map rt (map-put (Rt-ws-map rt) sid ws2)) (cdr rpl))))))))
+
+  (def handle-ws-sent ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64)
+    (let* ((rs (pv-r-num buf pos))
+           (sid (f64->int (car rs)))
+           (rseq (pv-r-num buf (cdr rs)))
+           (seq (f64->int (car rseq)))
+           (rok (pv-r-bool buf (cdr rseq)))
+           (rm (pv-r-str buf (cdr rok)))
+           (ws (map-get (Rt-ws-map rt) sid)))
+      (if (null ws)
+        (cons rt (cdr rm))
+        (let ((sw (map-get (WsSt-send-ws ws) seq)))
+          (if (null sw)
+            (cons rt (cdr rm))
+            (let* ((ws2 (WsSt-with-send-ws ws (map-del (WsSt-send-ws ws) seq)))
+                   (rt1 (Rt-with-ws-map rt (map-put (Rt-ws-map rt) sid ws2)))
+                   (rt2 (scope-del-ws-sender rt1 (Waiter-scope-id sw) sid seq)))
+              (if (car rok)
+                (cons (resume-ok rt2 sw nil) (cdr rm))
+                (cons (resume-err rt2 sw "E_WS" (car rm)) (cdr rm)))))))))
+
+  (def- fail-ws-sends ((rt Rt) (sid i64) (sends (map i64 Waiter)) (seqs (list i64)) (reason str)) -> Rt
+    (if (null seqs)
+      rt
+      (let* ((seq (car seqs))
+             (sw (map-get sends seq)))
+        (if (null sw)
+          (fail-ws-sends rt sid sends (cdr seqs) reason)
+          (let ((rt1 (scope-del-ws-sender rt (Waiter-scope-id sw) sid seq)))
+            (fail-ws-sends (resume-err rt1 sw "E_WS" reason) sid sends (cdr seqs) reason))))))
+
+  (def handle-ws-closed ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64)
+    (let* ((rs (pv-r-num buf pos))
+           (sid (f64->int (car rs)))
+           (rc (pv-r-num buf (cdr rs)))
+           (rm (pv-r-str buf (cdr rc)))
+           (rcl (pv-r-bool buf (cdr rm)))
+           (ws (map-get (Rt-ws-map rt) sid)))
+      (if (null ws)
+        (cons rt (cdr rcl))
+        (let* ((cl (make-WsClose (f64->int (car rc)) (car rm) (car rcl)))
+               (cw (WsSt-close-w ws))
+               (rw (WsSt-recv-w ws))
+               (sends (WsSt-send-ws ws))
+               (consumed (and (null (WsSt-queued-msgs ws))
+                              (or (not (null rw)) (not (null cw)))))
+               (rt1 (if consumed
+                      (drop-ws rt sid ws)
+                      (let ((ws2 (WsSt-with-closed
+                                   (WsSt-with-send-ws
+                                     (WsSt-with-close-w (WsSt-with-recv-w ws nil) nil)
+                                     (make-map))
+                                   cl)))
+                        (Rt-with-ws-map rt (map-put (Rt-ws-map rt) sid ws2)))))
+               (rt2 (fail-ws-sends rt1 sid sends (map-keys sends) (car rm)))
+               (rt3 (if (null cw)
+                      rt2
+                      (resume-ok (scope-del-ws-closer rt2 (Waiter-scope-id cw) sid) cw cl)))
+               (rt4 (if (null rw)
+                      rt3
+                      (resume-ok (scope-del-ws-recver rt3 (Waiter-scope-id rw) sid) rw (Err cl)))))
+          (cons rt4 (cdr rcl))))))
+
+  (def handle-ws-failed ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64)
+    (let* ((rs (pv-r-num buf pos))
+           (sid (f64->int (car rs)))
+           (rk (pv-r-num buf (cdr rs)))
+           (rm (pv-r-str buf (cdr rk)))
+           (rost (pv-r-opt buf (cdr rm)))
+           (rst (if (car rost) (pv-r-num buf (cdr rost)) (cons 0.0 (cdr rost))))
+           (rh (r-headers buf (cdr rst)))
+           (ws (map-get (Rt-ws-map rt) sid)))
+      (if (null ws)
+        (cons rt (cdr rh))
+        (let ((ow (WsSt-open-w ws)))
+          (if (null ow)
+            (cons rt (cdr rh))
+            (let* ((rt1 (drop-ws rt sid ws))
+                   (wserr (make-WsError (f64->int (car rk)) (car rm) (car rost) (f64->int (car rst)) (car rh))))
+              (cons (resume-ok rt1 ow (Err wserr)) (cdr rh)))))))))

@@ -10,14 +10,16 @@
     Opt None Some Some-val opt-some? opt-unwrap-or
     Result Ok Err Ok-val Err-err
     Header make-Header Header-name Header-value
-    ;; HTTP request & reply
+    ;; HTTP request, reply, stream, progress
     HttpReq make-HttpReq HttpReq-method HttpReq-url HttpReq-headers
     HttpReq-body HttpReq-has-body HttpReq-timeout-ms HttpReq-has-timeout
     HttpReq-body-kind HttpReq-file-path HttpReq-file-start
-    HttpReq-file-len HttpReq-has-file-len HttpReq-progress
+    HttpReq-file-len HttpReq-has-file-len HttpReq-progress HttpReq-on-progress
     http-request http-get http-post http-put http-patch http-delete
     http-header http-bearer http-body http-json-str http-timeout http-no-timeout
-    http-body-stream http-body-file http-body-file-range http-report-progress
+    http-body-stream http-body-file http-body-file-range http-report-progress http-on-progress
+    HttpProgress make-HttpProgress HttpProgress-upload HttpProgress-bytes-done
+    HttpProgress-has-total HttpProgress-bytes-total
     HttpReply make-HttpReply HttpReply-ok HttpReply-status HttpReply-headers
     HttpReply-body HttpReply-error http-reply-header
     HttpStream make-HttpStream HttpStream-req-id HttpStream-status HttpStream-headers
@@ -30,7 +32,7 @@
     WsClose make-WsClose WsClose-code WsClose-reason WsClose-clean
     WsError make-WsError WsError-kind WsError-message WsError-has-status
     WsError-status WsError-headers
-    ;; Clock, Life, Services, Transfers
+    ;; Clock, Life, Files, Services, Transfers
     Clock make-Clock Clock-wall-secs Clock-wall-nanos Clock-mono-secs
     Clock-mono-nanos Clock-entropy clock-wall-ms clock-mono-ms
     LIFE_FOREGROUND LIFE_BACKGROUND LIFE_MEMORY_WARNING LIFE_TASK_EXPIRING
@@ -38,6 +40,9 @@
     LifeTask make-LifeTask LifeTask-id LifeTask-has-remaining LifeTask-remaining-ms
     SvcReply make-SvcReply SvcReply-ok SvcReply-has-data SvcReply-data
     SvcReply-meta SvcReply-code SvcReply-message
+    FileChange make-FileChange FileChange-watch-id FileChange-kind FileChange-path
+    FILE_CHANGE_CREATED FILE_CHANGE_MODIFIED FILE_CHANGE_REMOVED
+    FILE_CHANGE_RENAMED FILE_CHANGE_RESCAN
     TransferEv make-TransferEv TransferEv-id TransferEv-kind TransferEv-bytes-done
     TransferEv-has-status TransferEv-status TransferEv-error
     ;; Service action constants
@@ -57,10 +62,11 @@
     TaskKeepTable TaskReleaseTable
     TaskHttpSend TaskHttpOpen TaskHttpReadChunk TaskHttpSendBodyChunk
     TaskHttpCancel TaskHttpSaveFile
-    TaskTransfer TaskTransferWait
+    TaskTransfer TaskTransferWait TaskTransferSubscribe TaskTransferSubNext TaskTransferUnsubscribe
     TaskWsConnect TaskWsSend TaskWsRecv TaskWsClose
-    TaskSleep TaskClock TaskLifeState TaskLifeNext TaskLifeBegin TaskLifeEnd
-    TaskSecret TaskFile TaskBg
+    TaskSleep TaskClock TaskLifeState TaskLifeNext TaskLifeSubscribe TaskLifeSubNext TaskLifeUnsubscribe
+    TaskLifeBegin TaskLifeEnd
+    TaskSecret TaskFile TaskFileWatchNext TaskFileWatchStop TaskBg
     task-ok task-fail task-bind task-catch task-join task-join-all task-race task-spawn
     task-on-drop state-get state-set state-update after-failure reopen
     table-keep table-release
@@ -68,18 +74,77 @@
     http-cancel http-save-file
     transfer-call transfer-download transfer-upload transfer-status transfer-list
     transfer-cancel transfer-forget transfer-wait
+    transfer-subscribe transfer-sub-next transfer-unsubscribe
     ws-connect ws-send ws-send-text ws-send-binary ws-send-ping ws-send-pong
     ws-recv ws-close
-    sleep clock-now life-state life-next life-begin-task life-end-task
+    sleep clock-now life-state life-next life-subscribe life-sub-next life-unsubscribe
+    life-begin-task life-end-task
     secret-call secret-read secret-write secret-delete
     file-call file-dirs file-asset file-private-read file-private-write
     file-private-remove file-private-list
+    file-watch-start file-watch-next file-watch-stop
     bg-call bg-availability bg-register bg-request bg-unregister
-    ;; Macros & string/number helpers
-    task-do str-trim str-lower str-repeat f64-int-str f64<= f64>= list-length list-map)
+    ;; Macros & stack-safe string/number/list helpers
+    task-do str-trim str-lower str-repeat f64-int-str f64<= f64>=
+    list-length list-map list-rev list-rev-append list-append)
 
-  (import exact_pv :only (PvVal PvNum PvBool PvText PvUnit PvNone PvSome PvList PvRec))
+  (import exact_abi :as abi)
+  (import exact_pv :as pv)
   (import exact_slab :only (Table Rows))
+
+  ;; Constants re-exported from generated `exact_abi` (P15).
+  (def WS_TEXT () -> i64 (abi/WS_TEXT))
+  (def WS_BINARY () -> i64 (abi/WS_BINARY))
+  (def WS_PING () -> i64 (abi/WS_PING))
+  (def WS_PONG () -> i64 (abi/WS_PONG))
+  (def LIFE_FOREGROUND () -> i64 (abi/LIFE_FOREGROUND))
+  (def LIFE_BACKGROUND () -> i64 (abi/LIFE_BACKGROUND))
+  (def LIFE_MEMORY_WARNING () -> i64 (abi/LIFE_MEMORY_WARNING))
+  (def LIFE_TASK_EXPIRING () -> i64 (abi/LIFE_TASK_EXPIRING))
+  (def FILE_CHANGE_CREATED () -> i64 (abi/FILE_CHANGE_CREATED))
+  (def FILE_CHANGE_MODIFIED () -> i64 (abi/FILE_CHANGE_MODIFIED))
+  (def FILE_CHANGE_REMOVED () -> i64 (abi/FILE_CHANGE_REMOVED))
+  (def FILE_CHANGE_RENAMED () -> i64 (abi/FILE_CHANGE_RENAMED))
+  (def FILE_CHANGE_RESCAN () -> i64 (abi/FILE_CHANGE_RESCAN))
+  (def SECRET_READ () -> i64 (abi/SECRET_READ))
+  (def SECRET_WRITE () -> i64 (abi/SECRET_WRITE))
+  (def SECRET_DELETE () -> i64 (abi/SECRET_DELETE))
+  (def SECRET_KEY_MAKE () -> i64 (abi/SECRET_KEY_MAKE))
+  (def SECRET_KEY_PUBLIC () -> i64 (abi/SECRET_KEY_PUBLIC))
+  (def SECRET_KEY_SIGN () -> i64 (abi/SECRET_KEY_SIGN))
+  (def SECRET_KEY_DECRYPT () -> i64 (abi/SECRET_KEY_DECRYPT))
+  (def SECRET_KEY_AGREE () -> i64 (abi/SECRET_KEY_AGREE))
+  (def SECRET_KEY_DELETE () -> i64 (abi/SECRET_KEY_DELETE))
+  (def FILE_DIRS () -> i64 (abi/FILE_DIRS))
+  (def FILE_ASSET () -> i64 (abi/FILE_ASSET))
+  (def FILE_PICK () -> i64 (abi/FILE_PICK))
+  (def FILE_OPEN_PICKED () -> i64 (abi/FILE_OPEN_PICKED))
+  (def FILE_CLOSE_PICKED () -> i64 (abi/FILE_CLOSE_PICKED))
+  (def FILE_WATCH_START () -> i64 (abi/FILE_WATCH_START))
+  (def FILE_WATCH_STOP () -> i64 (abi/FILE_WATCH_STOP))
+  (def FILE_PRIVATE_READ () -> i64 (abi/FILE_PRIVATE_READ))
+  (def FILE_PRIVATE_WRITE () -> i64 (abi/FILE_PRIVATE_WRITE))
+  (def FILE_PRIVATE_REMOVE () -> i64 (abi/FILE_PRIVATE_REMOVE))
+  (def FILE_PRIVATE_LIST () -> i64 (abi/FILE_PRIVATE_LIST))
+  (def BG_AVAILABILITY () -> i64 (abi/BG_AVAILABILITY))
+  (def BG_REGISTER () -> i64 (abi/BG_REGISTER))
+  (def BG_REQUEST () -> i64 (abi/BG_REQUEST))
+  (def BG_UNREGISTER () -> i64 (abi/BG_UNREGISTER))
+  (def TRANSFER_START_DOWNLOAD () -> i64 (abi/TRANSFER_START_DOWNLOAD))
+  (def TRANSFER_START_UPLOAD () -> i64 (abi/TRANSFER_START_UPLOAD))
+  (def TRANSFER_LIST () -> i64 (abi/TRANSFER_LIST))
+  (def TRANSFER_CANCEL () -> i64 (abi/TRANSFER_CANCEL))
+  (def TRANSFER_STATUS () -> i64 (abi/TRANSFER_STATUS))
+  (def TRANSFER_FORGET () -> i64 (abi/TRANSFER_FORGET))
+  (def TRANSFER_EVENT_PROGRESS () -> i64 (abi/TRANSFER_EVENT_PROGRESS))
+  (def TRANSFER_EVENT_COMPLETED () -> i64 (abi/TRANSFER_EVENT_COMPLETED))
+  (def TRANSFER_EVENT_FAILED () -> i64 (abi/TRANSFER_EVENT_FAILED))
+  (def TRANSFER_EVENT_CANCELLED () -> i64 (abi/TRANSFER_EVENT_CANCELLED))
+
+  ;; Constant-stack list utilities re-exported from `exact_pv`.
+  (def (list-rev-append a) ((rev (list a)) (tail (list a))) -> (list a) (pv/pv-list-rev-append rev tail))
+  (def (list-rev a) ((xs (list a))) -> (list a) (pv/pv-list-rev xs))
+  (def (list-append a) ((xs (list a)) (ys (list a))) -> (list a) (pv/pv-list-append xs ys))
 
   ;; --- Core value structs & ADTs ---
   (struct AppError
@@ -125,10 +190,17 @@
     (file-start i64)
     (file-len i64)
     (has-file-len bool)
-    (progress bool))
+    (progress bool)
+    (on-progress any))
+
+  (struct HttpProgress
+    (upload bool)
+    (bytes-done i64)
+    (has-total bool)
+    (bytes-total i64))
 
   (def http-request ((method str) (url str)) -> HttpReq
-    (make-HttpReq method url nil "" nil 0 nil 0 "" 0 0 nil nil))
+    (make-HttpReq method url nil "" nil 0 nil 0 "" 0 0 nil nil nil))
 
   (def http-get ((url str)) -> HttpReq (http-request "GET" url))
   (def http-post ((url str)) -> HttpReq (http-request "POST" url))
@@ -137,7 +209,7 @@
   (def http-delete ((url str)) -> HttpReq (http-request "DELETE" url))
 
   (def http-header ((r HttpReq) (name str) (val str)) -> HttpReq
-    (HttpReq-with-headers r (append (HttpReq-headers r) (list (make-Header name val)))))
+    (HttpReq-with-headers r (list-append (HttpReq-headers r) (list (make-Header name val)))))
 
   (def http-bearer ((r HttpReq) (token str)) -> HttpReq
     (http-header r "Authorization" (cat "Bearer " token)))
@@ -185,6 +257,9 @@
   (def http-report-progress ((r HttpReq)) -> HttpReq
     (HttpReq-with-progress r t))
 
+  (def http-on-progress ((r HttpReq) (cb fn)) -> HttpReq
+    (HttpReq-with-on-progress (HttpReq-with-progress r t) cb))
+
   (struct HttpReply
     (ok bool)
     (status i64)
@@ -216,11 +291,6 @@
     (done bool))
 
   ;; --- WebSockets ---
-  (def WS_TEXT () -> i64 1)
-  (def WS_BINARY () -> i64 2)
-  (def WS_PING () -> i64 3)
-  (def WS_PONG () -> i64 4)
-
   (struct WsSocket
     (id i64)
     (protocol str)
@@ -243,7 +313,7 @@
     (status i64)
     (headers (list Header)))
 
-  ;; --- Clock, Life, Services, Background, Transfers ---
+  ;; --- Clock, Life, Files, Services, Background, Transfers ---
   (struct Clock
     (wall-secs f64)
     (wall-nanos f64)
@@ -256,11 +326,6 @@
 
   (def clock-mono-ms ((c Clock)) -> f64
     (f64+ (f64* (Clock-mono-secs c) 1000.0) (f64/ (Clock-mono-nanos c) 1000000.0)))
-
-  (def LIFE_FOREGROUND () -> i64 1)
-  (def LIFE_BACKGROUND () -> i64 2)
-  (def LIFE_MEMORY_WARNING () -> i64 3)
-  (def LIFE_TASK_EXPIRING () -> i64 4)
 
   (struct LifeEvent
     (kind i64)
@@ -275,9 +340,14 @@
     (ok bool)
     (has-data bool)
     (data str)
-    (meta PvVal)
+    (meta pv/PvVal)
     (code str)
     (message str))
+
+  (struct FileChange
+    (watch-id i64)
+    (kind i64)
+    (path str))
 
   (struct TransferEv
     (id str)
@@ -286,45 +356,6 @@
     (has-status bool)
     (status i64)
     (error str))
-
-  (def SECRET_READ () -> i64 1)
-  (def SECRET_WRITE () -> i64 2)
-  (def SECRET_DELETE () -> i64 3)
-  (def SECRET_KEY_MAKE () -> i64 4)
-  (def SECRET_KEY_PUBLIC () -> i64 5)
-  (def SECRET_KEY_SIGN () -> i64 6)
-  (def SECRET_KEY_DECRYPT () -> i64 7)
-  (def SECRET_KEY_AGREE () -> i64 8)
-  (def SECRET_KEY_DELETE () -> i64 9)
-
-  (def FILE_DIRS () -> i64 1)
-  (def FILE_ASSET () -> i64 2)
-  (def FILE_PICK () -> i64 3)
-  (def FILE_OPEN_PICKED () -> i64 4)
-  (def FILE_CLOSE_PICKED () -> i64 5)
-  (def FILE_WATCH_START () -> i64 6)
-  (def FILE_WATCH_STOP () -> i64 7)
-  (def FILE_PRIVATE_READ () -> i64 8)
-  (def FILE_PRIVATE_WRITE () -> i64 9)
-  (def FILE_PRIVATE_REMOVE () -> i64 10)
-  (def FILE_PRIVATE_LIST () -> i64 11)
-
-  (def BG_AVAILABILITY () -> i64 1)
-  (def BG_REGISTER () -> i64 2)
-  (def BG_REQUEST () -> i64 3)
-  (def BG_UNREGISTER () -> i64 4)
-
-  (def TRANSFER_START_DOWNLOAD () -> i64 1)
-  (def TRANSFER_START_UPLOAD () -> i64 2)
-  (def TRANSFER_LIST () -> i64 3)
-  (def TRANSFER_CANCEL () -> i64 4)
-  (def TRANSFER_STATUS () -> i64 5)
-  (def TRANSFER_FORGET () -> i64 6)
-
-  (def TRANSFER_EVENT_PROGRESS () -> i64 1)
-  (def TRANSFER_EVENT_COMPLETED () -> i64 2)
-  (def TRANSFER_EVENT_FAILED () -> i64 3)
-  (def TRANSFER_EVENT_CANCELLED () -> i64 4)
 
   ;; --- Single-threaded cooperative Task ADT ---
   (data Task
@@ -348,8 +379,11 @@
     (TaskHttpSendBodyChunk (req-id i64) (data str) (has-data bool) (eof bool))
     (TaskHttpCancel (req-id i64))
     (TaskHttpSaveFile (req HttpReq) (dest str))
-    (TaskTransfer (action i64) (tid str) (extra PvVal))
+    (TaskTransfer (action i64) (tid str) (extra pv/PvVal))
     (TaskTransferWait (tid str))
+    (TaskTransferSubscribe)
+    (TaskTransferSubNext (sub-id i64))
+    (TaskTransferUnsubscribe (sub-id i64))
     (TaskWsConnect (url str) (headers (list Header)) (protocols (list str)))
     (TaskWsSend (sid i64) (kind i64) (payload str))
     (TaskWsRecv (sid i64))
@@ -358,11 +392,16 @@
     (TaskClock)
     (TaskLifeState)
     (TaskLifeNext)
+    (TaskLifeSubscribe)
+    (TaskLifeSubNext (sub-id i64))
+    (TaskLifeUnsubscribe (sub-id i64))
     (TaskLifeBegin (name str))
     (TaskLifeEnd (tid i64))
-    (TaskSecret (action i64) (key str) (data str) (has-data bool) (opts PvVal))
-    (TaskFile (action i64) (arg str) (data str) (has-data bool) (extra PvVal))
-    (TaskBg (action i64) (tid str) (extra PvVal)))
+    (TaskSecret (action i64) (key str) (data str) (has-data bool) (opts pv/PvVal))
+    (TaskFile (action i64) (arg str) (data str) (has-data bool) (extra pv/PvVal))
+    (TaskFileWatchNext (watch-id i64))
+    (TaskFileWatchStop (watch-id i64))
+    (TaskBg (action i64) (tid str) (extra pv/PvVal)))
 
   ;; --- Task constructors & combinators ---
   (def task-ok ((v any)) -> Task (TaskOk v))
@@ -400,33 +439,38 @@
   (def http-cancel ((req-id i64)) -> Task (TaskHttpCancel req-id))
   (def http-save-file ((req HttpReq) (dest str)) -> Task (TaskHttpSaveFile req dest))
 
-  (def transfer-call ((action i64) (tid str) (extra PvVal)) -> Task (TaskTransfer action tid extra))
-  (def- headers-to-pv-loop ((hs (list Header)) (acc (list PvVal))) -> (list PvVal)
+  (def transfer-call ((action i64) (tid str) (extra pv/PvVal)) -> Task (TaskTransfer action tid extra))
+  (def- headers-to-pv-loop ((hs (list Header)) (acc (list pv/PvVal))) -> (list pv/PvVal)
     (if (null hs)
-      (reverse acc)
+      (list-rev acc)
       (let ((h (car hs)))
         (headers-to-pv-loop (cdr hs)
-                            (cons (PvList (list (PvText (Header-name h)) (PvText (Header-value h)))) acc)))))
-  (def- headers-to-pv ((hs (list Header))) -> PvVal
-    (PvList (headers-to-pv-loop hs nil)))
+                            (cons (pv/PvList (list (pv/PvText (Header-name h)) (pv/PvText (Header-value h)))) acc)))))
+  (def- headers-to-pv ((hs (list Header))) -> pv/PvVal
+    (pv/PvList (headers-to-pv-loop hs nil)))
   (def transfer-download ((id str) (url str) (dest str) (headers (list Header))) -> Task
-    (TaskTransfer 1 id (PvList (list (PvText "GET") (PvText url) (headers-to-pv headers) (PvText dest)))))
+    (TaskTransfer (TRANSFER_START_DOWNLOAD) id
+      (pv/PvList (list (pv/PvText "GET") (pv/PvText url) (headers-to-pv headers) (pv/PvText dest)))))
   (def transfer-upload ((id str) (url str) (src str) (headers (list Header))) -> Task
-    (TaskTransfer 2 id (PvList (list (PvText "PUT") (PvText url) (headers-to-pv headers) (PvText src)))))
-  (def transfer-list () -> Task (TaskTransfer 3 "" (PvUnit)))
-  (def transfer-cancel ((id str)) -> Task (TaskTransfer 4 id (PvUnit)))
-  (def transfer-status ((id str)) -> Task (TaskTransfer 5 id (PvUnit)))
-  (def transfer-forget ((id str)) -> Task (TaskTransfer 6 id (PvUnit)))
+    (TaskTransfer (TRANSFER_START_UPLOAD) id
+      (pv/PvList (list (pv/PvText "PUT") (pv/PvText url) (headers-to-pv headers) (pv/PvText src)))))
+  (def transfer-list () -> Task (TaskTransfer (TRANSFER_LIST) "" (pv/PvUnit)))
+  (def transfer-cancel ((id str)) -> Task (TaskTransfer (TRANSFER_CANCEL) id (pv/PvUnit)))
+  (def transfer-status ((id str)) -> Task (TaskTransfer (TRANSFER_STATUS) id (pv/PvUnit)))
+  (def transfer-forget ((id str)) -> Task (TaskTransfer (TRANSFER_FORGET) id (pv/PvUnit)))
   (def transfer-wait ((id str)) -> Task (TaskTransferWait id))
+  (def transfer-subscribe () -> Task (TaskTransferSubscribe))
+  (def transfer-sub-next ((sub-id i64)) -> Task (TaskTransferSubNext sub-id))
+  (def transfer-unsubscribe ((sub-id i64)) -> Task (TaskTransferUnsubscribe sub-id))
 
   (def ws-connect ((url str) (headers (list Header)) (protocols (list str))) -> Task
     (TaskWsConnect url headers protocols))
   (def ws-send ((sock WsSocket) (kind i64) (payload str)) -> Task
     (TaskWsSend (WsSocket-id sock) kind payload))
-  (def ws-send-text ((sock WsSocket) (text str)) -> Task (ws-send sock 1 text))
-  (def ws-send-binary ((sock WsSocket) (bytes str)) -> Task (ws-send sock 2 bytes))
-  (def ws-send-ping ((sock WsSocket) (bytes str)) -> Task (ws-send sock 3 bytes))
-  (def ws-send-pong ((sock WsSocket) (bytes str)) -> Task (ws-send sock 4 bytes))
+  (def ws-send-text ((sock WsSocket) (text str)) -> Task (ws-send sock (WS_TEXT) text))
+  (def ws-send-binary ((sock WsSocket) (bytes str)) -> Task (ws-send sock (WS_BINARY) bytes))
+  (def ws-send-ping ((sock WsSocket) (bytes str)) -> Task (ws-send sock (WS_PING) bytes))
+  (def ws-send-pong ((sock WsSocket) (bytes str)) -> Task (ws-send sock (WS_PONG) bytes))
   (def ws-recv ((sock WsSocket)) -> Task (TaskWsRecv (WsSocket-id sock)))
   (def ws-close ((sock WsSocket) (code i64) (reason str)) -> Task
     (TaskWsClose (WsSocket-id sock) code reason))
@@ -435,43 +479,45 @@
   (def clock-now () -> Task (TaskClock))
   (def life-state () -> Task (TaskLifeState))
   (def life-next () -> Task (TaskLifeNext))
+  (def life-subscribe () -> Task (TaskLifeSubscribe))
+  (def life-sub-next ((sub-id i64)) -> Task (TaskLifeSubNext sub-id))
+  (def life-unsubscribe ((sub-id i64)) -> Task (TaskLifeUnsubscribe sub-id))
   (def life-begin-task ((name str)) -> Task (TaskLifeBegin name))
   (def life-end-task ((tid i64)) -> Task (TaskLifeEnd tid))
 
-  (def secret-call ((action i64) (key str) (data str) (has-data bool) (opts PvVal)) -> Task
+  (def secret-call ((action i64) (key str) (data str) (has-data bool) (opts pv/PvVal)) -> Task
     (TaskSecret action key data has-data opts))
   (def secret-read ((key str)) -> Task
-    (TaskSecret 1 key "" nil (PvList nil)))
+    (TaskSecret (SECRET_READ) key "" nil (pv/PvList nil)))
   (def secret-write ((key str) (data str)) -> Task
-    (TaskSecret 2 key data t (PvList nil)))
+    (TaskSecret (SECRET_WRITE) key data t (pv/PvList nil)))
   (def secret-delete ((key str)) -> Task
-    (TaskSecret 3 key "" nil (PvList nil)))
+    (TaskSecret (SECRET_DELETE) key "" nil (pv/PvList nil)))
 
-  (def file-call ((action i64) (arg str) (data str) (has-data bool) (extra PvVal)) -> Task
+  (def file-call ((action i64) (arg str) (data str) (has-data bool) (extra pv/PvVal)) -> Task
     (TaskFile action arg data has-data extra))
-  (def file-dirs () -> Task (TaskFile 1 "" "" nil (PvUnit)))
-  (def file-asset ((path str)) -> Task (TaskFile 2 path "" nil (PvUnit)))
-  (def file-private-read ((path str)) -> Task (TaskFile 8 path "" nil (PvUnit)))
-  (def file-private-write ((path str) (data str)) -> Task (TaskFile 9 path data t (PvUnit)))
-  (def file-private-remove ((path str)) -> Task (TaskFile 10 path "" nil (PvUnit)))
-  (def file-private-list ((path str)) -> Task (TaskFile 11 path "" nil (PvUnit)))
+  (def file-dirs () -> Task (TaskFile (FILE_DIRS) "" "" nil (pv/PvUnit)))
+  (def file-asset ((path str)) -> Task (TaskFile (FILE_ASSET) path "" nil (pv/PvUnit)))
+  (def file-private-read ((path str)) -> Task (TaskFile (FILE_PRIVATE_READ) path "" nil (pv/PvUnit)))
+  (def file-private-write ((path str) (data str)) -> Task (TaskFile (FILE_PRIVATE_WRITE) path data t (pv/PvUnit)))
+  (def file-private-remove ((path str)) -> Task (TaskFile (FILE_PRIVATE_REMOVE) path "" nil (pv/PvUnit)))
+  (def file-private-list ((path str)) -> Task (TaskFile (FILE_PRIVATE_LIST) path "" nil (pv/PvUnit)))
+  (def file-watch-start ((path str)) -> Task (TaskFile (FILE_WATCH_START) path "" nil (pv/PvUnit)))
+  (def file-watch-next ((watch-id i64)) -> Task (TaskFileWatchNext watch-id))
+  (def file-watch-stop ((watch-id i64)) -> Task (TaskFileWatchStop watch-id))
 
-  (def bg-call ((action i64) (tid str) (extra PvVal)) -> Task (TaskBg action tid extra))
-  (def bg-availability () -> Task (TaskBg 1 "" (PvUnit)))
+  (def bg-call ((action i64) (tid str) (extra pv/PvVal)) -> Task (TaskBg action tid extra))
+  (def bg-availability () -> Task (TaskBg (BG_AVAILABILITY) "" (pv/PvUnit)))
   (def bg-register ((id str) (kind str) (handler str) (earliest-ms i64) (net bool) (charging bool)) -> Task
-    (TaskBg 2 id
-      (PvList (list (PvText kind) (PvText handler)
-                    (if (> earliest-ms 0) (PvSome (PvNum (f64 earliest-ms))) (PvNone))
-                    (PvBool net) (PvBool charging)))))
+    (TaskBg (BG_REGISTER) id
+      (pv/PvList (list (pv/PvText kind) (pv/PvText handler)
+                       (if (> earliest-ms 0) (pv/PvSome (pv/PvNum (f64 earliest-ms))) (pv/PvNone))
+                       (pv/PvBool net) (pv/PvBool charging)))))
   (def bg-request ((id str) (earliest-ms i64)) -> Task
-    (TaskBg 3 id (if (> earliest-ms 0) (PvSome (PvNum (f64 earliest-ms))) (PvNone))))
-  (def bg-unregister ((id str)) -> Task (TaskBg 4 id (PvUnit)))
+    (TaskBg (BG_REQUEST) id (if (> earliest-ms 0) (pv/PvSome (pv/PvNum (f64 earliest-ms))) (pv/PvNone))))
+  (def bg-unregister ((id str)) -> Task (TaskBg (BG_UNREGISTER) id (pv/PvUnit)))
 
   ;; --- Hygienic `task-do` sequential await macro ---
-  ;; Supports:
-  ;;   (var <- task-expr)  — awaits `task-expr` and binds `var`
-  ;;   (let var pure-expr) — binds local `var` without awaiting
-  ;;   task-expr           — awaits `task-expr` and discards its result
   (defmacro task-do (&rest forms)
     (if (null (cdr forms))
       (car forms)
@@ -536,7 +582,7 @@
 
   (def- list-map-loop ((f fn) (xs (list any)) (acc (list any))) -> (list any) !dyn
     (if (null xs)
-      (reverse acc)
+      (list-rev acc)
       (list-map-loop f (cdr xs) (cons (f (car xs)) acc))))
 
   (def list-map ((f fn) (xs (list any))) -> (list any) !dyn

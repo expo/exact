@@ -52,6 +52,8 @@ mod swift_pkg_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod typed_alien_faults_tests;
+#[cfg(test)]
 mod typed_alien_tests;
 #[cfg(test)]
 mod typed_blood_tests;

@@ -537,7 +537,7 @@ fn emit_record(
          \x20     (Ok (strbuf-to-str (json-w-{n} (strbuf-new 64) __rec)))))\n\
          \x20 (def- {n}-list-jdec ((__xs (list JVal)) (__i i64) (__acc (list {n}))) -> any\n\
          \x20   (if (null __xs)\n\
-         \x20     (cons 'ok (reverse __acc))\n\
+         \x20     (cons 'ok (list-rev __acc))\n\
          \x20     (let ((__r (json-r-{n} (car __xs) (cat \"/\" (number-to-string __i)))))\n\
          \x20       (if (eq (car __r) 'err)\n\
          \x20         __r\n\
@@ -1068,7 +1068,7 @@ fn emit_table(
             "  (def {n}-rows-get ((__r {n}Rows) (__i i64)) -> {n} !ffi\n\
              \x20   (make-{n} {}))\n\
              \x20 (def- {n}-rows-loop ((__r {n}Rows) (__i i64) (__n i64) (__acc (list {n}))) -> (list {n}) !ffi\n\
-             \x20   (if (>= __i __n) (reverse __acc) ({n}-rows-loop __r (+ __i 1) __n (cons ({n}-rows-get __r __i) __acc))))\n\
+             \x20   (if (>= __i __n) (list-rev __acc) ({n}-rows-loop __r (+ __i 1) __n (cons ({n}-rows-get __r __i) __acc))))\n\
              \x20 (def {n}-rows-to-list ((__r {n}Rows)) -> (list {n}) !ffi\n\
              \x20   ({n}-rows-loop __r 0 ({n}-rows-len __r) nil))\n\
              \x20 (def {n}-builder-push ((__b {n}Builder) (__row {n})) -> bool !ffi\n\
@@ -1229,7 +1229,7 @@ pub(crate) fn pv_read_expr(
             let _ = writeln!(
                 helpers,
                 "{indent}(def- {hname}-loop ((__b str) (__p i64) (__rem i64) (__acc {lty})) -> any\n\
-                 {indent}  (if (<= __rem 0) (cons (reverse __acc) __p)\n\
+                 {indent}  (if (<= __rem 0) (cons (list-rev __acc) __p)\n\
                  {indent}    (let ((__re {r_elem}))\n\
                  {indent}      (if (and (pairp __re) (eq (car __re) 'err)) __re\n\
                  {indent}        ({hname}-loop __b (cdr __re) (- __rem 1) (cons (car __re) __acc))))))\n\
@@ -1388,7 +1388,7 @@ fn json_read_expr(
             let _ = writeln!(
                 helpers,
                 "{indent}(def- {hname}-loop ((__xs (list JVal)) (__base str) (__idx i64) (__acc {lty})) -> any\n\
-                 {indent}  (if (null __xs) (cons 'ok (reverse __acc))\n\
+                 {indent}  (if (null __xs) (cons 'ok (list-rev __acc))\n\
                  {indent}    (let ((__er {r_elem}))\n\
                  {indent}      (if (eq (car __er) 'err) __er\n\
                  {indent}        ({hname}-loop (cdr __xs) __base (+ __idx 1) (cons (cdr __er) __acc))))))\n\

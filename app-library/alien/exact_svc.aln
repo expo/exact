@@ -1,0 +1,369 @@
+;; Timers, clock, lifecycle, secrets, files, file watches, background work, and table keeping
+;; runtime handlers for Exact Alien (LLP 1279 D1, D4, D6; LLP 1279.000 D3).
+(module exact_svc
+  (export
+    keep-table-step release-table-step handle-kept
+    start-sleep handle-timer-fired handle-clock
+    start-life-next start-life-subscribe start-life-sub-next start-life-unsubscribe
+    start-life-begin start-life-end handle-life handle-life-task-result
+    start-svc-view-op start-bg-op handle-svc-view-result handle-svc-val-result
+    start-file-watch-next start-file-watch-stop handle-file-changed)
+
+  (import exact_abi)
+  (import exact_plat :only (plat-slab-retain plat-slab-release))
+  (import exact_pv :only (pv-w-num pv-w-str pv-w-unit pv-w-none pv-w-some pv-w-list pv-w-val
+                          pv-r-num pv-r-bool pv-r-str pv-r-opt pv-r-list pv-r-val PvVal pv-list-append))
+  (import exact_slab :only (Table make-Table Table-kind Table-slab-h Table-exact-h Table-ptr Table-len
+                            Table-schema-id Table-stride Table-has-null Table-row-count
+                            Table-rows-off Table-pool-off Table-pool-len slab-table-release))
+  (import exact_app :only (make-AppError Ok Err make-Clock LifeEvent make-LifeEvent make-LifeTask
+                           make-SvcReply FileChange make-FileChange))
+  (import exact_rt :only (Rt WorkRec make-WorkRec Cont Waiter make-Waiter Waiter-scope-id
+                          SubSt make-SubSt SubSt-owner-scope SubSt-waiter SubSt-queue
+                          SubSt-with-waiter SubSt-with-queue
+                          WatchSt make-WatchSt WatchSt-owner-scope WatchSt-waiter WatchSt-queue
+                          WatchSt-with-waiter WatchSt-with-queue
+                          Rt-timers Rt-svc-waiters Rt-life-waiters Rt-life-subs Rt-watches
+                          Rt-kept-exact
+                          Rt-with-clock Rt-with-life-state Rt-with-timers Rt-with-svc-waiters
+                          Rt-with-life-waiters Rt-with-life-subs Rt-with-watches Rt-with-kept-exact
+                          alloc-id call-source-name push-work push-simple-work
+                          resume-ok resume-err scope-alive? rt-scope-call-id
+                          scope-add-timer scope-del-timer scope-add-svc scope-del-svc
+                          scope-add-life-waiter scope-del-life-waiter
+                          scope-add-life-sub scope-del-life-sub
+                          scope-add-watch scope-del-watch
+                          scope-add-watch-waiter scope-del-watch-waiter
+                          r-int-list-loop view-bytes-str))
+
+  ;; --- Keeping & releasing tables across turns ---
+  (def keep-table-step ((rt Rt) (scope-id i64) (tbl Table) (ks (list Cont))) -> Rt !ffi
+    (let ((w (make-Waiter scope-id ks))
+          (k (Table-kind tbl)))
+      (if (= k 1)
+        (progn
+          (plat-slab-retain (Table-slab-h tbl))
+          (resume-ok rt w tbl))
+        (let ((eh (Table-exact-h tbl)))
+          (if (= eh 0)
+            (resume-ok rt w tbl)
+            (let* ((sh (Table-slab-h tbl))
+                   (cur (map-get (Rt-kept-exact rt) eh))
+                   (kept-tbl (make-Table 3 sh eh (Table-ptr tbl) (Table-len tbl)
+                                         (Table-schema-id tbl) (Table-stride tbl)
+                                         (Table-has-null tbl) (Table-row-count tbl)
+                                         (Table-rows-off tbl) (Table-pool-off tbl)
+                                         (Table-pool-len tbl))))
+              (if (not (= sh 0)) (plat-slab-retain sh) nil)
+              (if (null cur)
+                (let* ((sb (pv-w-num (pv-w-num (pv-w-list (strbuf-new 24) 2) (f64 (WORK_KEEP))) (f64 eh)))
+                       (rt1 (push-simple-work (Rt-with-kept-exact rt (map-put (Rt-kept-exact rt) eh 1))
+                                              (strbuf-to-str sb))))
+                  (resume-ok rt1 w kept-tbl))
+                (resume-ok (Rt-with-kept-exact rt (map-put (Rt-kept-exact rt) eh (+ cur 1)))
+                           w kept-tbl))))))))
+
+  (def release-table-step ((rt Rt) (scope-id i64) (tbl Table) (ks (list Cont))) -> Rt !ffi
+    (let ((w (make-Waiter scope-id ks))
+          (k (Table-kind tbl)))
+      (cond
+        ((= k 1)
+         (slab-table-release tbl)
+         (resume-ok rt w nil))
+        ((= k 3)
+         (let* ((eh (Table-exact-h tbl))
+                (sh (Table-slab-h tbl))
+                (cur (map-get (Rt-kept-exact rt) eh)))
+           (if (not (= sh 0)) (plat-slab-release sh) nil)
+           (if (or (null cur) (<= cur 1))
+             (let* ((sb (pv-w-num (pv-w-num (pv-w-list (strbuf-new 24) 2) (f64 (WORK_RELEASE))) (f64 eh)))
+                    (rt1 (push-simple-work (Rt-with-kept-exact rt (map-del (Rt-kept-exact rt) eh))
+                                           (strbuf-to-str sb))))
+               (resume-ok rt1 w nil))
+             (resume-ok (Rt-with-kept-exact rt (map-put (Rt-kept-exact rt) eh (- cur 1))) w nil))))
+        (t (resume-ok rt w nil)))))
+
+  (def handle-kept ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64)
+    (let* ((rh (pv-r-num buf pos))
+           (rb (pv-r-bool buf (cdr rh))))
+      (cons rt (cdr rb))))
+
+  ;; --- Timers & Clock ---
+  (def start-sleep ((rt Rt) (scope-id i64) (ms i64) (ks (list Cont))) -> Rt
+    (let* ((call-id (rt-scope-call-id rt scope-id))
+           (pr (alloc-id rt))
+           (tid (car pr))
+           (rt1 (cdr pr))
+           (m (if (< ms 0) 0 ms))
+           (secs (/ m 1000))
+           (nanos (* (mod m 1000) 1000000))
+           (sb0 (pv-w-list (strbuf-new 48) 5))
+           (sb1 (pv-w-num sb0 (f64 (WORK_TIMER_SET))))
+           (sb2 (pv-w-num sb1 (f64 call-id)))
+           (sb3 (pv-w-num sb2 (f64 tid)))
+           (sb4 (pv-w-num sb3 (f64 secs)))
+           (sb5 (pv-w-num sb4 (f64 nanos)))
+           (rt2 (push-simple-work rt1 (strbuf-to-str sb5)))
+           (rt3 (Rt-with-timers rt2 (map-put (Rt-timers rt2) tid (make-Waiter scope-id ks)))))
+      (scope-add-timer rt3 scope-id tid)))
+
+  (def handle-timer-fired ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64)
+    (let* ((rtid (pv-r-num buf pos))
+           (tid (f64->int (car rtid)))
+           (w (map-get (Rt-timers rt) tid)))
+      (if (null w)
+        (cons rt (cdr rtid))
+        (let* ((rt1 (Rt-with-timers rt (map-del (Rt-timers rt) tid)))
+               (rt2 (scope-del-timer rt1 (Waiter-scope-id w) tid)))
+          (cons (resume-ok rt2 w nil) (cdr rtid))))))
+
+  (def handle-clock ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64)
+    (let* ((r1 (pv-r-num buf pos))
+           (r2 (pv-r-num buf (cdr r1)))
+           (r3 (pv-r-num buf (cdr r2)))
+           (r4 (pv-r-num buf (cdr r3)))
+           (rl (pv-r-list buf (cdr r4)))
+           (re (r-int-list-loop buf (cdr rl) (car rl) nil))
+           (clk (make-Clock (car r1) (car r2) (car r3) (car r4) (car re))))
+      (cons (Rt-with-clock rt clk) (cdr re))))
+
+  ;; --- Lifecycle (no unbounded unsolicited queue) ---
+  (def start-life-next ((rt Rt) (scope-id i64) (ks (list Cont))) -> Rt
+    (let* ((pr (alloc-id rt))
+           (wid (car pr))
+           (rt1 (cdr pr))
+           (rt2 (Rt-with-life-waiters rt1 (map-put (Rt-life-waiters rt1) wid (make-Waiter scope-id ks)))))
+      (scope-add-life-waiter rt2 scope-id wid)))
+
+  (def start-life-subscribe ((rt Rt) (scope-id i64) (ks (list Cont))) -> Rt
+    (let* ((pr (alloc-id rt))
+           (sub-id (car pr))
+           (rt1 (cdr pr))
+           (rt2 (Rt-with-life-subs rt1 (map-put (Rt-life-subs rt1) sub-id (make-SubSt sub-id scope-id nil nil))))
+           (rt3 (scope-add-life-sub rt2 scope-id sub-id)))
+      (resume-ok rt3 (make-Waiter scope-id ks) sub-id)))
+
+  (def start-life-sub-next ((rt Rt) (scope-id i64) (sub-id i64) (ks (list Cont))) -> Rt
+    (let ((sub (map-get (Rt-life-subs rt) sub-id))
+          (w (make-Waiter scope-id ks)))
+      (if (null sub)
+        (resume-err rt w "E_CLOSED" "life subscription closed")
+        (let ((q (SubSt-queue sub)))
+          (if (not (null q))
+            (let ((rt1 (Rt-with-life-subs rt (map-put (Rt-life-subs rt) sub-id (SubSt-with-queue sub (cdr q))))))
+              (resume-ok rt1 w (car q)))
+            (Rt-with-life-subs rt (map-put (Rt-life-subs rt) sub-id (SubSt-with-waiter sub w))))))))
+
+  (def start-life-unsubscribe ((rt Rt) (scope-id i64) (sub-id i64) (ks (list Cont))) -> Rt
+    (let* ((sub (map-get (Rt-life-subs rt) sub-id))
+           (rt1 (Rt-with-life-subs rt (map-del (Rt-life-subs rt) sub-id)))
+           (rt2 (if (null sub) rt1 (scope-del-life-sub rt1 (SubSt-owner-scope sub) sub-id))))
+      (resume-ok rt2 (make-Waiter scope-id ks) nil)))
+
+  (def- wake-life-waiters ((rt Rt) (ids (list i64)) (ev LifeEvent)) -> Rt
+    (if (null ids)
+      rt
+      (let* ((wid (car ids))
+             (w (map-get (Rt-life-waiters rt) wid)))
+        (if (null w)
+          (wake-life-waiters rt (cdr ids) ev)
+          (let* ((rt1 (Rt-with-life-waiters rt (map-del (Rt-life-waiters rt) wid)))
+                 (rt2 (scope-del-life-waiter rt1 (Waiter-scope-id w) wid)))
+            (wake-life-waiters (resume-ok rt2 w ev) (cdr ids) ev))))))
+
+  (def- push-life-subs ((rt Rt) (ids (list i64)) (ev LifeEvent)) -> Rt
+    (if (null ids)
+      rt
+      (let* ((sub-id (car ids))
+             (sub (map-get (Rt-life-subs rt) sub-id)))
+        (if (null sub)
+          (push-life-subs rt (cdr ids) ev)
+          (let ((w (SubSt-waiter sub)))
+            (if (null w)
+              (let ((rt1 (Rt-with-life-subs rt (map-put (Rt-life-subs rt) sub-id
+                           (SubSt-with-queue sub (pv-list-append (SubSt-queue sub) (list ev)))))))
+                (push-life-subs rt1 (cdr ids) ev))
+              (if (scope-alive? rt (Waiter-scope-id w))
+                (let ((rt1 (Rt-with-life-subs rt (map-put (Rt-life-subs rt) sub-id (SubSt-with-waiter sub nil)))))
+                  (push-life-subs (resume-ok rt1 w ev) (cdr ids) ev))
+                (let ((rt1 (Rt-with-life-subs rt (map-put (Rt-life-subs rt) sub-id
+                             (SubSt-with-queue sub (pv-list-append (SubSt-queue sub) (list ev)))))))
+                  (push-life-subs rt1 (cdr ids) ev)))))))))
+
+  (def handle-life ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64)
+    (let* ((rk (pv-r-num buf pos))
+           (lk (f64->int (car rk)))
+           (rtid (pv-r-num buf (cdr rk)))
+           (tid (f64->int (car rtid)))
+           (rt1 (if (or (= lk (LIFE_FOREGROUND)) (= lk (LIFE_BACKGROUND))) (Rt-with-life-state rt lk) rt))
+           (ev (make-LifeEvent lk tid))
+           (rt2 (wake-life-waiters rt1 (map-keys (Rt-life-waiters rt1)) ev))
+           (rt3 (push-life-subs rt2 (map-keys (Rt-life-subs rt2)) ev)))
+      (cons rt3 (cdr rtid))))
+
+  (def start-life-begin ((rt Rt) (scope-id i64) (name str) (ks (list Cont))) -> Rt
+    (let* ((call-id (rt-scope-call-id rt scope-id))
+           (pr (alloc-id rt))
+           (req-id (car pr))
+           (rt1 (cdr pr))
+           (sb0 (pv-w-list (strbuf-new 48) 4))
+           (sb1 (pv-w-num sb0 (f64 (WORK_LIFE_BEGIN_TASK))))
+           (sb2 (pv-w-num sb1 (f64 call-id)))
+           (sb3 (pv-w-num sb2 (f64 req-id)))
+           (sb4 (pv-w-str sb3 name))
+           (rt2 (push-simple-work rt1 (strbuf-to-str sb4)))
+           (rt3 (Rt-with-svc-waiters rt2 (map-put (Rt-svc-waiters rt2) req-id (make-Waiter scope-id ks)))))
+      (scope-add-svc rt3 scope-id req-id)))
+
+  (def start-life-end ((rt Rt) (scope-id i64) (tid i64) (ks (list Cont))) -> Rt
+    (let* ((sb (pv-w-num (pv-w-num (pv-w-list (strbuf-new 24) 2) (f64 (WORK_LIFE_END_TASK))) (f64 tid)))
+           (rt1 (push-simple-work rt (strbuf-to-str sb))))
+      (resume-ok rt1 (make-Waiter scope-id ks) nil)))
+
+  (def handle-life-task-result ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64)
+    (let* ((rr (pv-r-num buf pos))
+           (req-id (f64->int (car rr)))
+           (rok (pv-r-bool buf (cdr rr)))
+           (rtid (pv-r-num buf (cdr rok)))
+           (ropt (pv-r-opt buf (cdr rtid)))
+           (rrem (if (car ropt) (pv-r-num buf (cdr ropt)) (cons 0.0 (cdr ropt))))
+           (rc (pv-r-str buf (cdr rrem)))
+           (rm (pv-r-str buf (cdr rc)))
+           (w (map-get (Rt-svc-waiters rt) req-id)))
+      (if (null w)
+        (cons rt (cdr rm))
+        (let* ((rt1 (Rt-with-svc-waiters rt (map-del (Rt-svc-waiters rt) req-id)))
+               (rt2 (scope-del-svc rt1 (Waiter-scope-id w) req-id))
+               (val (if (car rok)
+                      (Ok (make-LifeTask (f64->int (car rtid)) (car ropt) (car rrem)))
+                      (Err (make-AppError (car rc) (car rm))))))
+          (cons (resume-ok rt2 w val) (cdr rm))))))
+
+  ;; --- Secrets, Files, File Watches, Background ---
+  (def start-svc-view-op ((rt Rt) (scope-id i64) (work-kind i64) (action i64) (arg str)
+                          (data str) (has-data bool) (tail-val PvVal) (ks (list Cont))) -> Rt
+    (let* ((call-id (rt-scope-call-id rt scope-id))
+           (src (call-source-name rt call-id))
+           (pr (alloc-id rt))
+           (req-id (car pr))
+           (rt1 (cdr pr))
+           (sb0 (pv-w-list (strbuf-new 96) 7))
+           (sb1 (pv-w-num sb0 (f64 work-kind)))
+           (sb2 (pv-w-num sb1 (f64 call-id)))
+           (sb3 (pv-w-num sb2 (f64 req-id)))
+           (sb4 (pv-w-num sb3 (f64 action)))
+           (sb5 (pv-w-str sb4 arg))
+           (pfx (strbuf-to-str (if has-data (pv-w-some sb5) (pv-w-none sb5))))
+           (sfx (strbuf-to-str (pv-w-val (strbuf-new 32) tail-val)))
+           (wr (if has-data
+                 (make-WorkRec pfx sfx 1 data 0 0 0 call-id src)
+                 (make-WorkRec (cat pfx sfx) "" 0 "" 0 0 0 call-id src)))
+           (rt2 (push-work rt1 wr))
+           (rt3 (Rt-with-svc-waiters rt2 (map-put (Rt-svc-waiters rt2) req-id (make-Waiter scope-id ks)))))
+      (scope-add-svc rt3 scope-id req-id)))
+
+  (def start-bg-op ((rt Rt) (scope-id i64) (action i64) (tid str) (extra PvVal) (ks (list Cont))) -> Rt
+    (let* ((call-id (rt-scope-call-id rt scope-id))
+           (pr (alloc-id rt))
+           (req-id (car pr))
+           (rt1 (cdr pr))
+           (sb0 (pv-w-list (strbuf-new 96) 6))
+           (sb1 (pv-w-num sb0 (f64 (WORK_BG))))
+           (sb2 (pv-w-num sb1 (f64 call-id)))
+           (sb3 (pv-w-num sb2 (f64 req-id)))
+           (sb4 (pv-w-num sb3 (f64 action)))
+           (sb5 (pv-w-str sb4 tid))
+           (sb6 (pv-w-val sb5 extra))
+           (rt2 (push-simple-work rt1 (strbuf-to-str sb6)))
+           (rt3 (Rt-with-svc-waiters rt2 (map-put (Rt-svc-waiters rt2) req-id (make-Waiter scope-id ks)))))
+      (scope-add-svc rt3 scope-id req-id)))
+
+  (def handle-svc-view-result ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64) !ffi
+    (let* ((rr (pv-r-num buf pos))
+           (req-id (f64->int (car rr)))
+           (rok (pv-r-bool buf (cdr rr)))
+           (ropt (pv-r-opt buf (cdr rok)))
+           (rpl (if (car ropt) (pv-r-num buf (cdr ropt)) (cons -1.0 (cdr ropt))))
+           (rmeta (pv-r-val buf (cdr rpl) 0))
+           (rc (pv-r-str buf (cdr rmeta)))
+           (rm (pv-r-str buf (cdr rc)))
+           (w (map-get (Rt-svc-waiters rt) req-id)))
+      (if (null w)
+        (cons rt (cdr rm))
+        (let* ((rt1 (Rt-with-svc-waiters rt (map-del (Rt-svc-waiters rt) req-id)))
+               (rt2 (scope-del-svc rt1 (Waiter-scope-id w) req-id))
+               (data (if (car ropt) (view-bytes-str rt2 (f64->int (car rpl))) ""))
+               (rep (make-SvcReply (car rok) (car ropt) data (car rmeta) (car rc) (car rm))))
+          (cons (resume-ok rt2 w rep) (cdr rm))))))
+
+  (def handle-svc-val-result ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64)
+    (let* ((rr (pv-r-num buf pos))
+           (req-id (f64->int (car rr)))
+           (rok (pv-r-bool buf (cdr rr)))
+           (rv (pv-r-val buf (cdr rok) 0))
+           (rc (pv-r-str buf (cdr rv)))
+           (rm (pv-r-str buf (cdr rc)))
+           (w (map-get (Rt-svc-waiters rt) req-id)))
+      (if (null w)
+        (cons rt (cdr rm))
+        (let* ((rt1 (Rt-with-svc-waiters rt (map-del (Rt-svc-waiters rt) req-id)))
+               (rt2 (scope-del-svc rt1 (Waiter-scope-id w) req-id))
+               (rep (make-SvcReply (car rok) nil "" (car rv) (car rc) (car rm))))
+          (cons (resume-ok rt2 w rep) (cdr rm))))))
+
+  (def start-file-watch-next ((rt Rt) (scope-id i64) (watch-id i64) (ks (list Cont))) -> Rt
+    (let ((st (map-get (Rt-watches rt) watch-id))
+          (w (make-Waiter scope-id ks)))
+      (if (null st)
+        (let* ((st0 (make-WatchSt watch-id scope-id w nil))
+               (rt1 (Rt-with-watches rt (map-put (Rt-watches rt) watch-id st0)))
+               (rt2 (scope-add-watch rt1 scope-id watch-id)))
+          (scope-add-watch-waiter rt2 scope-id watch-id))
+        (let ((q (WatchSt-queue st)))
+          (if (not (null q))
+            (let ((rt1 (Rt-with-watches rt (map-put (Rt-watches rt) watch-id (WatchSt-with-queue st (cdr q))))))
+              (resume-ok rt1 w (car q)))
+            (let ((rt1 (Rt-with-watches rt (map-put (Rt-watches rt) watch-id (WatchSt-with-waiter st w)))))
+              (scope-add-watch-waiter rt1 scope-id watch-id)))))))
+
+  (def start-file-watch-stop ((rt Rt) (scope-id i64) (watch-id i64) (ks (list Cont))) -> Rt
+    (let* ((st (map-get (Rt-watches rt) watch-id))
+           (rt1 (Rt-with-watches rt (map-del (Rt-watches rt) watch-id)))
+           (rt2 (if (null st) rt1 (scope-del-watch rt1 (WatchSt-owner-scope st) watch-id)))
+           (call-id (rt-scope-call-id rt2 scope-id))
+           (pr (alloc-id rt2))
+           (req-id (car pr))
+           (rt3 (cdr pr))
+           (sb0 (pv-w-list (strbuf-new 64) 7))
+           (sb1 (pv-w-num sb0 (f64 (WORK_FILE))))
+           (sb2 (pv-w-num sb1 (f64 call-id)))
+           (sb3 (pv-w-num sb2 (f64 req-id)))
+           (sb4 (pv-w-num sb3 (f64 (FILE_WATCH_STOP))))
+           (sb5 (pv-w-str sb4 (number-to-string watch-id)))
+           (sb6 (pv-w-none sb5))
+           (sb7 (pv-w-unit sb6))
+           (rt4 (push-simple-work rt3 (strbuf-to-str sb7))))
+      (resume-ok rt4 (make-Waiter scope-id ks) nil)))
+
+  (def handle-file-changed ((rt Rt) (buf str) (pos i64)) -> (pair Rt i64)
+    (let* ((rw (pv-r-num buf pos))
+           (watch-id (f64->int (car rw)))
+           (rk (pv-r-num buf (cdr rw)))
+           (kind (f64->int (car rk)))
+           (rp (pv-r-str buf (cdr rk)))
+           (ev (make-FileChange watch-id kind (car rp)))
+           (st (map-get (Rt-watches rt) watch-id)))
+      (if (null st)
+        (cons rt (cdr rp))
+        (let ((w (WatchSt-waiter st)))
+          (if (null w)
+            (let ((rt1 (Rt-with-watches rt (map-put (Rt-watches rt) watch-id
+                         (WatchSt-with-queue st (pv-list-append (WatchSt-queue st) (list ev)))))))
+              (cons rt1 (cdr rp)))
+            (if (scope-alive? rt (Waiter-scope-id w))
+              (let* ((rt1 (Rt-with-watches rt (map-put (Rt-watches rt) watch-id (WatchSt-with-waiter st nil))))
+                     (rt2 (scope-del-watch-waiter rt1 (Waiter-scope-id w) watch-id)))
+                (cons (resume-ok rt2 w ev) (cdr rp)))
+              (let ((rt1 (Rt-with-watches rt (map-put (Rt-watches rt) watch-id
+                           (WatchSt-with-queue st (pv-list-append (WatchSt-queue st) (list ev)))))))
+                (cons rt1 (cdr rp))))))))))

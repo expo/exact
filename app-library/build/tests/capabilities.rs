@@ -68,6 +68,12 @@ fn generated_abi_files_and_matrix_are_current() {
     );
 
     check_or_bless(
+        &root.join("app-library/alien/exact_abi.aln"),
+        &capabilities::render_alien_abi(),
+        "app-library/alien/exact_abi.aln",
+    );
+
+    check_or_bless(
         &root.join("app-library/CAPABILITIES.md"),
         &capabilities::render_matrix_markdown(),
         "app-library/CAPABILITIES.md",

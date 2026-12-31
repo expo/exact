@@ -1,13 +1,19 @@
 ;; Strict RFC 8259 JSON parser & encoder with RFC 6901 JSON Pointer error paths (`E_JSON`)
 ;; for Exact Alien SDK (LLP 1279 D1, D4, D6; LLP 1279.000 D2).
+;;
+;; Uses an iterative explicit-frame state machine (O(1) C stack) with container nesting depth
+;; limit 127 matching Rust, C, Zig, Swift, and Kotlin.
 (module exact_json
   (export JVal JNull JBool JNum JStr JArr JObj
+          JSON_MAX_DEPTH
           json-parse json-err-path json-escape-ptr
           json-w-null json-w-bool json-w-f64 json-w-str
           json-check-f64)
 
-  (import exact_pv :only (pv-f64-finite?))
+  (import exact_pv :only (pv-f64-finite? pv-list-rev))
   (import exact_slab :only (slab-utf8-valid?))
+
+  (def JSON_MAX_DEPTH () -> i64 127)
 
   (data JVal
     (JNull)
@@ -16,6 +22,10 @@
     (JStr (val str))
     (JArr (items (list JVal)))
     (JObj (fields (map str JVal))))
+
+  (data JFrame
+    (JFArr (acc (list JVal)))
+    (JFObj (key str) (acc (map str JVal))))
 
   (def json-escape-ptr ((seg str)) -> str
     (let ((n (len seg)))
@@ -102,7 +112,6 @@
                     (if (< u1 0)
                       (cons 'err "invalid unicode escape")
                       (if (and (>= u1 55296) (<= u1 56319))
-                        ;; High surrogate: require valid low surrogate \uDC00..\uDFFF.
                         (if (or (> (+ pos 12) n)
                                 (not (= (char-code-at s (+ pos 6)) 92))
                                 (not (= (char-code-at s (+ pos 7)) 117)))
@@ -138,7 +147,6 @@
         (let ((p1 (if (= (char-code-at s p0) 48)
                     (+ p0 1)
                     (scan-digits s (+ p0 1) n))))
-          ;; Reject leading zero followed by digit (RFC 8259).
           (if (and (= (char-code-at s p0) 48) (< p1 n) (digit? (char-code-at s p1)))
             (cons 'err "leading zero in number")
             (let ((p2 (if (and (< p1 n) (= (char-code-at s p1) 46))
@@ -162,91 +170,111 @@
                         (cons (JNum v) p3)
                         (cons 'err "non-finite number"))))))))))))
 
-  (def- parse-arr-loop ((s str) (pos i64) (n i64) (depth i64) (acc (list JVal))) -> any
-    (let ((p (skip-ws s pos n)))
-      (if (>= p n)
-        (cons 'err "unterminated array")
-        (let ((r (parse-val s p n (+ depth 1))))
-          (if (and (pairp r) (eq (car r) 'err))
-            r
-            (let* ((next-acc (cons (car r) acc))
-                   (p2 (skip-ws s (cdr r) n)))
-              (if (>= p2 n)
-                (cons 'err "unterminated array")
-                (let ((c (char-code-at s p2)))
-                  (if (= c 93)
-                    (cons (JArr (reverse next-acc)) (+ p2 1))
-                    (if (= c 44)
-                      (parse-arr-loop s (+ p2 1) n depth next-acc)
-                      (cons 'err "expected ',' or ']' in array")))))))))))
-
-  (def- parse-obj-loop ((s str) (pos i64) (n i64) (depth i64) (acc (map str JVal))) -> any
-    (let ((p (skip-ws s pos n)))
-      (if (>= p n)
-        (cons 'err "unterminated object")
-        (let ((kr (parse-str s p n)))
-          (if (and (pairp kr) (eq (car kr) 'err))
-            kr
-            (let* ((k (car kr))
-                   (p1 (skip-ws s (cdr kr) n)))
-              (if (map-has acc k)
-                (cons 'err (cat "duplicate key \"" k "\""))
-                (if (or (>= p1 n) (not (= (char-code-at s p1) 58)))
-                  (cons 'err "expected ':' after object key")
-                  (let ((vr (parse-val s (+ p1 1) n (+ depth 1))))
-                    (if (and (pairp vr) (eq (car vr) 'err))
-                      vr
-                      (let* ((next-acc (map-put acc k (car vr)))
-                             (p2 (skip-ws s (cdr vr) n)))
-                        (if (>= p2 n)
-                          (cons 'err "unterminated object")
-                          (let ((c (char-code-at s p2)))
-                            (if (= c 125)
-                              (cons (JObj next-acc) (+ p2 1))
-                              (if (= c 44)
-                                (parse-obj-loop s (+ p2 1) n depth next-acc)
-                                (cons 'err "expected ',' or '}' in object"))))))))))))))))
-
   (def- match-lit ((s str) (pos i64) (n i64) (lit str)) -> bool
     (let ((m (len lit)))
       (and (<= (+ pos m) n) (equal (sub s pos (+ pos m)) lit))))
 
-  (def- parse-val ((s str) (pos i64) (n i64) (depth i64)) -> any
-    (if (> depth 64)
-      (cons 'err "JSON nesting depth exceeded")
-      (let ((p (skip-ws s pos n)))
-        (if (>= p n)
-          (cons 'err "unexpected end of JSON")
-          (let ((c (char-code-at s p)))
-            (cond
-              ((= c 110)
-               (if (match-lit s p n "null") (cons (JNull) (+ p 4)) (cons 'err "invalid literal")))
-              ((= c 116)
-               (if (match-lit s p n "true") (cons (JBool t) (+ p 4)) (cons 'err "invalid literal")))
-              ((= c 102)
-               (if (match-lit s p n "false") (cons (JBool nil) (+ p 5)) (cons 'err "invalid literal")))
-              ((= c 34)
-               (let ((r (parse-str s p n)))
-                 (if (and (pairp r) (eq (car r) 'err)) r (cons (JStr (car r)) (cdr r)))))
-              ((= c 91)
-               (let ((p1 (skip-ws s (+ p 1) n)))
-                 (if (and (< p1 n) (= (char-code-at s p1) 93))
-                   (cons (JArr nil) (+ p1 1))
-                   (parse-arr-loop s p1 n depth nil))))
-              ((= c 123)
-               (let ((p1 (skip-ws s (+ p 1) n)))
-                 (if (and (< p1 n) (= (char-code-at s p1) 125))
-                   (cons (JObj (make-map)) (+ p1 1))
-                   (parse-obj-loop s p1 n depth (make-map)))))
-              ((or (= c 45) (digit? c)) (parse-num s p n))
-              (t (cons 'err "unexpected character in JSON"))))))))
+  ;; Single-function iterative parser state machine (O(1) call stack).
+  ;; mode=0: expecting a JSON value at `pos`
+  ;; mode=1: finished a JSON value `cur` at `pos`, attach to top frame
+  ;; mode=2: expecting an object key at `pos` with `cur` holding the (map str JVal)
+  (def- parse-machine ((s str) (pos i64) (n i64) (mode i64) (cur any) (frames (list JFrame)) (depth i64)) -> any
+    (cond
+      ((= mode 0)
+       (let ((p (skip-ws s pos n)))
+         (if (>= p n)
+           (cons 'err "unexpected end of JSON")
+           (let ((c (char-code-at s p)))
+             (cond
+               ((= c 110)
+                (if (match-lit s p n "null")
+                  (parse-machine s (+ p 4) n 1 (JNull) frames depth)
+                  (cons 'err "invalid literal")))
+               ((= c 116)
+                (if (match-lit s p n "true")
+                  (parse-machine s (+ p 4) n 1 (JBool t) frames depth)
+                  (cons 'err "invalid literal")))
+               ((= c 102)
+                (if (match-lit s p n "false")
+                  (parse-machine s (+ p 5) n 1 (JBool nil) frames depth)
+                  (cons 'err "invalid literal")))
+               ((= c 34)
+                (let ((r (parse-str s p n)))
+                  (if (and (pairp r) (eq (car r) 'err))
+                    r
+                    (parse-machine s (cdr r) n 1 (JStr (car r)) frames depth))))
+               ((= c 91)
+                (if (>= depth (JSON_MAX_DEPTH))
+                  (cons 'err "JSON nesting depth exceeded")
+                  (let ((p1 (skip-ws s (+ p 1) n)))
+                    (if (and (< p1 n) (= (char-code-at s p1) 93))
+                      (parse-machine s (+ p1 1) n 1 (JArr nil) frames depth)
+                      (parse-machine s p1 n 0 nil (cons (JFArr nil) frames) (+ depth 1))))))
+               ((= c 123)
+                (if (>= depth (JSON_MAX_DEPTH))
+                  (cons 'err "JSON nesting depth exceeded")
+                  (let ((p1 (skip-ws s (+ p 1) n)))
+                    (if (and (< p1 n) (= (char-code-at s p1) 125))
+                      (parse-machine s (+ p1 1) n 1 (JObj (make-map)) frames depth)
+                      (parse-machine s p1 n 2 (make-map) frames (+ depth 1))))))
+               ((or (= c 45) (digit? c))
+                (let ((r (parse-num s p n)))
+                  (if (and (pairp r) (eq (car r) 'err))
+                    r
+                    (parse-machine s (cdr r) n 1 (car r) frames depth))))
+               (t (cons 'err "unexpected character in JSON")))))))
+
+      ((= mode 2)
+       (let ((p (skip-ws s pos n)))
+         (if (>= p n)
+           (cons 'err "unterminated object")
+           (let ((kr (parse-str s p n)))
+             (if (and (pairp kr) (eq (car kr) 'err))
+               kr
+               (let* ((k (car kr))
+                      (p1 (skip-ws s (cdr kr) n)))
+                 (if (map-has cur k)
+                   (cons 'err (cat "duplicate key \"" k "\""))
+                   (if (or (>= p1 n) (not (= (char-code-at s p1) 58)))
+                     (cons 'err "expected ':' after object key")
+                     (parse-machine s (+ p1 1) n 0 nil (cons (JFObj k cur) frames) depth)))))))))
+
+      (t
+       (if (null frames)
+         (cons cur pos)
+         (let ((f (car frames))
+               (rest (cdr frames))
+               (p2 (skip-ws s pos n)))
+           (match f
+             ((JFArr acc)
+              (let ((next-acc (cons cur acc)))
+                (if (>= p2 n)
+                  (cons 'err "unterminated array")
+                  (let ((c (char-code-at s p2)))
+                    (cond
+                      ((= c 93)
+                       (parse-machine s (+ p2 1) n 1 (JArr (pv-list-rev next-acc)) rest (- depth 1)))
+                      ((= c 44)
+                       (parse-machine s (+ p2 1) n 0 nil (cons (JFArr next-acc) rest) depth))
+                      (t (cons 'err "expected ',' or ']' in array")))))))
+             ((JFObj k acc)
+              (let ((next-acc (map-put acc k cur)))
+                (if (>= p2 n)
+                  (cons 'err "unterminated object")
+                  (let ((c (char-code-at s p2)))
+                    (cond
+                      ((= c 125)
+                       (parse-machine s (+ p2 1) n 1 (JObj next-acc) rest (- depth 1)))
+                      ((= c 44)
+                       (parse-machine s (+ p2 1) n 2 next-acc rest depth))
+                      (t (cons 'err "expected ',' or '}' in object")))))))))))))
 
   ;; Returns `(cons 'ok JVal)` or `(cons 'err msg)`.
   (def json-parse ((s str)) -> any
     (if (not (slab-utf8-valid? s))
       (cons 'err "invalid UTF-8 in JSON")
       (let* ((n (len s))
-             (r (parse-val s 0 n 0)))
+             (r (parse-machine s 0 n 0 nil nil 0)))
         (if (and (pairp r) (eq (car r) 'err))
           r
           (let ((tail (skip-ws s (cdr r) n)))
