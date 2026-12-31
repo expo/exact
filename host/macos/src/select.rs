@@ -759,6 +759,7 @@ selection_flags! {
         button_tint: true derived((base.markdown_editor || base.button_face
             && (uses_button(plan, "push-accent") || uses_button(plan, "glass-accent")))
             && (exact_core_link::plan_uses_accent_color(plan) || exact_core_link::app_accent(plan).is_some())),
+        text_shadow: true [hint] from exact_core_link::plan_uses_alpha_shadow(plan),
         box_shadow: true [hint] from exact_core_link::plan_uses_box_shadow(plan),
         gradient: true from exact_core_link::plan_uses_gradient(plan),
         text_selection: true from exact_core_plan::uses_text_selection(plan),

@@ -1213,6 +1213,8 @@ class SceneDrawingView: SceneIdentifiedView {
   }
 }
 
+@inline(__always) private func macShadowInk<T>(_: T) -> CALayer? { nil }
+
 // The layer owns the image. Retain only the inputs needed to detect an unchanged draw.
 class SceneBitmapView: SceneDrawingView {
   var bitmapHeight: CGFloat { bounds.height }
@@ -1237,6 +1239,7 @@ class SceneBitmapView: SceneDrawingView {
   }
   override func clearDisplay() {
     bitmap = nil
+    macShadowInk(self)?.contents = nil
     super.clearDisplay()
   }
 
@@ -1244,8 +1247,8 @@ class SceneBitmapView: SceneDrawingView {
     _ appearance: NSAppearance, space: CGColorSpace? = nil, target: CALayer? = nil,
     draw: (CGFloat, CGColorSpace) -> CGImage?
   ) {
-    guard let layer = target ?? layer, !isHiddenOrHasHiddenAncestor, bounds.width > 0.5,
-      bounds.height > 0.5
+    guard let layer = target ?? macShadowInk(self) ?? layer, !isHiddenOrHasHiddenAncestor,
+      bounds.width > 0.5, bounds.height > 0.5
     else { return clearDisplay() }
     let scale = backingScale
     let space = macTemplateSpace(self) ?? space ?? macWindowRGBSpace(window)
