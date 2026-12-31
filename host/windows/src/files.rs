@@ -30,7 +30,12 @@ struct Pending {
     id: Id,
     authored_id: Option<String>,
     picker: Picker,
-    answer: Option<Result<Option<Batch>, Refused>>,
+    answer: Option<Answer>,
+}
+
+struct Answer {
+    press: Option<u64>,
+    result: Result<Option<Batch>, Refused>,
 }
 
 #[derive(Debug)]
@@ -96,15 +101,16 @@ impl Files {
         }))
     }
 
-    /// Whether the dialog has closed and its files are copied.
-    #[cfg(all(windows, feature = "copy-text"))]
-    pub(crate) fn answered(&self) -> bool {
-        let pending = self.pending.lock().unwrap();
-        pending.as_ref().is_some_and(|job| job.answer.is_some())
-    }
-
     /// Returns a failed import that had no listener, for the window to report.
     pub fn finish<C: Sources>(&mut self, host: &mut Host<C>) -> Result<Option<Refused>, String> {
+        self.finish_with_press(host, |_| true)
+    }
+
+    pub(crate) fn finish_with_press<C: Sources>(
+        &mut self,
+        host: &mut Host<C>,
+        activate: impl FnOnce(u64) -> bool,
+    ) -> Result<Option<Refused>, String> {
         let mut pending = self.pending.lock().unwrap();
         let Some(answer) = pending.as_mut().and_then(|job| job.answer.take()) else {
             return Ok(None);
@@ -125,13 +131,14 @@ impl Files {
         if !live(host) {
             return Ok(None);
         }
-        match answer {
+        let press = answer.press.is_some_and(activate);
+        match answer.result {
             Err(why) => {
                 let reason = match why {
                     Refused::TooMany => TOO_MANY_FILES,
                     Refused::Unreadable => "",
                 };
-                return Ok((!host.pick_files(node, Some(reason))?).then_some(why));
+                return Ok((!host.pick_files_from(node, Some(reason), press)?).then_some(why));
             }
             Ok(None) => {
                 host.pick_files(node, None)?;
@@ -142,7 +149,7 @@ impl Files {
                 for (path, span) in &batch.entries {
                     host.register_file(path, &batch.copy, span.clone());
                 }
-                if host.pick_files(node, Some(&batch.wire))? {
+                if host.pick_files_from(node, Some(&batch.wire), press)? {
                     self.count += batch.entries.len();
                     self.bytes += batch.bytes;
                     if !batch.entries.is_empty() {
@@ -162,8 +169,18 @@ impl Dialog {
     /// Present on the window thread. Walk and copy on a worker, including for a network drive.
     /// `choose` gets no filters for a folder.
     pub fn show(
+        self,
+        choose: impl FnOnce(&str, &[(&str, &str)], bool) -> io::Result<Vec<PathBuf>>,
+        wake: impl FnOnce() + Send + Clone + 'static,
+    ) {
+        // A host without focus changes has a single interval.
+        self.show_with_press(choose, || Some(0), wake);
+    }
+
+    pub(crate) fn show_with_press(
         mut self,
         choose: impl FnOnce(&str, &[(&str, &str)], bool) -> io::Result<Vec<PathBuf>>,
+        capture: impl FnOnce() -> Option<u64>,
         wake: impl FnOnce() + Send + Clone + 'static,
     ) {
         let accept = std::mem::take(&mut self.input.accept);
@@ -176,12 +193,17 @@ impl Dialog {
             let start = usize::from(pattern.is_empty());
             choose(&self.title, &filters[start..], multiple)
         };
+        // Only a selection starts a press. Keep it with the result even if the copy fails.
+        let press = match &selected {
+            Ok(paths) if !paths.is_empty() => capture(),
+            _ => None,
+        };
         // The window drops its slot when it closes.
         let window = Arc::downgrade(&self.pending.take().unwrap());
         let slot = window.clone();
         let done = move |result| {
             if let Some(slot) = slot.upgrade() {
-                slot.lock().unwrap().as_mut().unwrap().answer = Some(result);
+                slot.lock().unwrap().as_mut().unwrap().answer = Some(Answer { press, result });
             }
             wake();
         };
@@ -357,17 +379,28 @@ fn the_file_button_shows_its_selection_without_a_text_editor() {
     let mut files = Files::default();
     let dialog = files.take(&mut display.host).unwrap().unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
-    dialog.show(
+    files
+        .finish_with_press(&mut display.host, |_| panic!("still waiting"))
+        .unwrap();
+    dialog.show_with_press(
         |_, _, _| {
             Ok(vec![
                 PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")
             ])
         },
+        || Some(17),
         move || tx.send(()).unwrap(),
     );
     rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
-    assert_eq!(files.finish(&mut display.host).unwrap(), None);
+    let mut press = None;
+    files
+        .finish_with_press(&mut display.host, |interval| {
+            press = Some(interval);
+            true
+        })
+        .unwrap();
     assert_eq!(display.host.field_text(node), "Cargo.toml");
+    assert_eq!(press, Some(17));
 }
 
 #[test]

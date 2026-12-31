@@ -614,7 +614,7 @@ component Import:
 
 To open the dialog from your own button or menu, give the input an `id` and [call `showPicker`](../controls.md#which-control-each-host-draws).
 
-Choosing files counts as a press, so `change` can call `copyText` or `openURL`. Cancel does not. Both commands do nothing if the person has moved to another window by the time the files are copied.
+Choosing files counts as a press, so `input` and `change` can call `copyText` or `openURL`. If the copy fails, `error` can use the same press. Cancelling or failing to open the dialog gives no press. Switching to another window during the copy ends the press, even if you switch back.
 
 Cancel keeps the previous selection. If any copy fails, only `error` runs. Choose up to 64 files at once. The window keeps up to 10,000 files or 512 MiB in all. To [send a file](../typescript.md#send-an-app-file), use the `path` of its [`Picked` record](../contract-grammar.md#records-and-lists) in the same window. A file input can also [take a whole folder](#choose-a-folder).
 

@@ -275,12 +275,15 @@ pub(super) fn engine<C: crate::Sources>(
             #[cfg(feature = "controls")]
             if let Some(files) = &mut files {
                 #[cfg(feature = "copy-text")]
-                if files.answered() {
-                    press.set(targets.copies.lock().unwrap().choice());
-                }
-                let refused = files.finish(&mut display.host)?;
+                let refused = files.finish_with_press(&mut display.host, |interval| {
+                    let active = interval == targets.copies.lock().unwrap().interval();
+                    press.set(active.then_some(interval));
+                    active
+                })?;
                 #[cfg(feature = "copy-text")]
                 press.set(None);
+                #[cfg(not(feature = "copy-text"))]
+                let refused = files.finish(&mut display.host)?;
                 if let Some(why) = refused {
                     let why = options::failure(why);
                     if unsafe { PostMessageW(handle as HWND, options::FAILED, why, 0) } == 0 {

@@ -357,6 +357,11 @@ const IMPORT: &str = r#"component Import:
     showPicker("other")
   action disable:
     off = !off
+  action received(files: Picked[]):
+    copyText("input")
+  action failed(message: string):
+    log = log + " " + message
+    copyText(message)
   action picked(files: Picked[]):
     log = log + files.map(f => f.name).join("+")
     copyText(files.map(f => f.name).join("+"))
@@ -369,8 +374,8 @@ const IMPORT: &str = r#"component Import:
       button "Import" press=choose aria-keyshortcuts="F6" testId="import"
       button "Twice" press=twice testId="twice"
       button "Disable" press=disable testId="disable"
-      input id="docs" type="file" accept=".csv" disabled=off change=picked cancel=cancelled display="none" aria-label="Document"
-      input id="other" type="file" change=picked aria-label="Other"
+      input id="docs" type="file" accept=".csv" disabled=off change=picked cancel=cancelled error=failed display="none" aria-label="Document"
+      input id="other" type="file" input=received change=picked aria-label="Other"
 "#;
 
 fn import() -> (Display<Standard>, Rc<RefCell<Vec<String>>>) {
@@ -396,14 +401,31 @@ fn a_chosen_file_counts_as_a_press_and_cancel_does_not() {
     let mut files = Files::default();
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
     click(&mut page, "other");
-    answer(&mut files, &mut page, |_, _, _| Ok(vec![path]));
+    answer(&mut files, &mut page, |_, _, _| Ok(vec![path.clone()]));
     assert_eq!(
         said.take(),
-        ["copy Cargo.toml", "open https://chosen.example/"]
+        [
+            "copy input",
+            "copy Cargo.toml",
+            "open https://chosen.example/"
+        ]
     );
     click(&mut page, "import");
     answer(&mut files, &mut page, |_, _, _| Ok(vec![]));
     assert_eq!(page.host.root_string("log"), Some("Cargo.toml cancel"));
+    assert!(said.borrow().is_empty());
+
+    click(&mut page, "import");
+    answer(&mut files, &mut page, |_, _, _| Ok(vec![path.join("gone")]));
+    assert_eq!(said.take(), ["copy copy-failed"]);
+    click(&mut page, "import");
+    answer(&mut files, &mut page, |_, _, _| {
+        Err(std::io::Error::other("dialog failed"))
+    });
+    assert_eq!(
+        page.host.root_string("log"),
+        Some("Cargo.toml cancel copy-failed copy-failed")
+    );
     assert_eq!(said.take(), Vec::<String>::new());
 }
 
@@ -422,8 +444,11 @@ fn show_picker_opens_the_dialog_of_the_input_that_it_names() {
     });
     assert_eq!(page.host.root_string("log"), Some("one.csv"));
 
+    let previous = page.host.find("twice").unwrap();
+    page.host.set_focus(Some(previous));
     send(&mut page, Input::Stroke("F6", Held::default(), false));
     answer(&mut files, &mut page, |_, _, _| Ok(vec![]));
+    assert_eq!(page.host.focus(), Some(previous), "a shortcut keeps focus");
     // One press opens one dialog.
     click(&mut page, "twice");
     answer(&mut files, &mut page, |title, _, _| {

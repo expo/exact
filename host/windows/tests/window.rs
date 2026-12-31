@@ -880,20 +880,19 @@ fn seeded_delayed_copy_dies_on_focus_loss_and_never_replaces_an_earlier_write() 
 #[cfg(feature = "copy-text")]
 #[test]
 fn a_chosen_file_is_a_press_until_the_window_loses_the_focus() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
     let mut copies = copies::Pending::default();
+    let choice = Some(copies.interval());
     let sends = |copies: &mut copies::Pending| {
-        let press = copies.choice();
-        copies.queue(press, copies::Output::Copy("name".into()), || true)
+        copies.queue(choice, copies::Output::Copy("name".into()), || true)
     };
-    assert!(!sends(&mut copies));
-    // The dialog takes the focus and gives it back.
-    copies.cancel();
-    copies.note_choice(true);
     assert!(sends(&mut copies));
-    copies.cancel();
+    assert!(!copies::expires(WM_ACTIVATE, WA_ACTIVE as usize));
+    if copies::expires(WM_ACTIVATE, WA_INACTIVE as usize) {
+        copies.cancel();
+    }
     assert!(!sends(&mut copies));
-    copies.note_choice(false);
-    assert!(!sends(&mut copies));
+    assert!(copies.take().is_none());
 }
 
 #[cfg(feature = "fields")]

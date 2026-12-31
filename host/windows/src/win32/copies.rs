@@ -1,6 +1,15 @@
 //! Writes wait for the window thread and expire when focus leaves.
 use std::collections::VecDeque;
 
+/// A child editor can receive WM_KILLFOCUS while the parent sees only WM_ACTIVATE.
+pub(crate) fn expires(message: u32, wparam: usize) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    matches!(
+        message,
+        WM_KILLFOCUS | WM_CANCELMODE | WM_CLOSE | WM_ENDSESSION
+    ) || message == WM_ACTIVATE && wparam as u32 & 0xffff == WA_INACTIVE
+}
+
 pub(crate) enum Output {
     Copy(String),
     #[cfg(feature = "outside")]
@@ -51,8 +60,6 @@ pub(crate) struct Pending {
     #[cfg(all(windows, feature = "tray"))]
     outside: Option<u64>,
     writes: VecDeque<Output>,
-    #[cfg(any(feature = "controls", test))]
-    chosen: Option<u64>,
     #[cfg(feature = "text-export")]
     save: Option<(String, String)>,
     #[cfg(feature = "player")]
@@ -79,19 +86,6 @@ impl Pending {
     #[cfg(all(windows, feature = "tray"))]
     pub(super) fn outside(&self) -> bool {
         self.outside == Some(self.interval)
-    }
-
-    /// Note whether the last file dialog gave the window back to the person. The files can be
-    /// copied long after that, and the window can lose the focus in between.
-    #[cfg(any(feature = "controls", test))]
-    pub(crate) fn note_choice(&mut self, active: bool) {
-        self.chosen = active.then_some(self.interval);
-    }
-
-    /// The press that chose the files of the last file dialog.
-    #[cfg(any(feature = "controls", test))]
-    pub(crate) fn choice(&self) -> Option<u64> {
-        self.chosen
     }
 
     pub(crate) fn cancel(&mut self) {

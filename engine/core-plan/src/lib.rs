@@ -175,7 +175,7 @@ pub const DIALOG_ROWS: bool = cfg!(exact_dialog_rows);
 pub const FORMAT_HOURS: bool = cfg!(exact_format_hours);
 /// Whether the host tells the first day of the week that a person chose.
 pub const FIRST_DAY: bool = cfg!(exact_first_day);
-#[cfg(not(exact_core_product))]
+#[cfg(not(any(exact_core_product, exact_core_no_std)))]
 pub use queries::file_picker_targets;
 #[cfg(not(exact_core_no_std))]
 pub use queries::{

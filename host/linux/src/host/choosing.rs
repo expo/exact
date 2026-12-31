@@ -72,11 +72,21 @@ impl<C: Calls, H: Http> Host<C, H> {
         self.calls.picked(name, file, bytes);
     }
 
-    /// Deliver what the person chose, or None for Cancel. A choice counts as a press.
+    /// Deliver a result without a press, or None for Cancel.
     pub fn pick_files(&mut self, node: u32, value: Option<&str>) -> Result<bool, String> {
+        self.pick_files_from(node, value, false)
+    }
+
+    /// A dialog failure and an expired choice can still report a result without a press.
+    pub fn pick_files_from(
+        &mut self,
+        node: u32,
+        value: Option<&str>,
+        press: bool,
+    ) -> Result<bool, String> {
         let heard = self.engine.pick_files(node, value)?;
         if heard {
-            self.settle_from(value.is_some())?;
+            self.settle_from(press && value.is_some())?;
         }
         Ok(heard)
     }
