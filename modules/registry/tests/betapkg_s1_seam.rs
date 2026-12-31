@@ -738,6 +738,7 @@ fn clipboard_picture_by_address() {
             package.join("swift/PicturePNG.swift"),
             package.join("swift/ReadImage.swift"),
             package.join("swift/WriteImage.swift"),
+            package.join("swift/WritePng.swift"),
             package.join("tests/Picture.swift"),
         ],
     );

@@ -70,7 +70,8 @@ func strutted(
       if last, container.maximumNumberOfLines > 0, container.lineBreakMode == .byTruncatingTail,
         text.attribute(noWrap, at: 0, effectiveRange: nil) == nil
       {
-        let rest = CTTypesetterCreateWithAttributedString(text.attributedSubstring(from: row))
+        let rest = CTTypesetterCreateWithAttributedString(
+          lineAdvances(text.attributedSubstring(from: row), within: container.size.width))
         row.length = CTTypesetterSuggestLineBreak(rest, 0, container.size.width)
       }
       var fonts = [strut]

@@ -391,3 +391,36 @@ fn glass_pair_keeps_separate_actions() -> Result<()> {
         },
     )
 }
+
+#[test]
+#[ignore = "compares glass and the child clip with UIKit on a rounded display"]
+fn glass_panel_follows_the_window_corners() -> Result<()> {
+    let source = contract_source("window-corners", include_str!("window-corners.contract"))?;
+    check_products(
+        "window-corners",
+        &source,
+        build::build_app_core_from,
+        |device, product| {
+            let (tree, _) = launch(device, product, "corners.json", &["--window-corners"], None)?;
+            if tree["cornerRescheduled"] != false {
+                return Err("sampling the resized window scheduled another viewport pass".into());
+            }
+            let corners = &tree["windowCorners"];
+            let radius = &corners[0][0];
+            if radius.as_f64().unwrap_or_default() <= 24.
+                || corners
+                    != &json!([
+                        [radius, radius, 24, 1],
+                        [24, 24, 24, 1],
+                        [radius, radius, 24, 1]
+                    ])
+            {
+                return Err(format!(
+                    "system, glass, top and clip at the edge, away and back: {corners}"
+                )
+                .into());
+            }
+            Ok(())
+        },
+    )
+}

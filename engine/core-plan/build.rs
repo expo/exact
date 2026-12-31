@@ -345,6 +345,7 @@ fn update_kinds() {
 }
 
 fn main() {
+    product::marked("exact_action_calls", product::code_links::ACTION_CALLS);
     product::marked("exact_swipe_groups", product::code_links::SWIPE_GROUPS);
     product::marked("exact_layout_reads", product::code_links::LAYOUT_READS);
     product::marked("exact_leaf_refresh", product::code_links::LEAF_REFRESH);
@@ -360,6 +361,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_field_decorations)");
     println!("cargo:rustc-check-cfg=cfg(exact_file_error)");
     println!("cargo:rustc-check-cfg=cfg(exact_show_picker)");
+    println!("cargo:rustc-check-cfg=cfg(exact_android_file_drops)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_file_drops)");
     println!("cargo:rustc-check-cfg=cfg(exact_inline_atoms)");
     println!("cargo:rustc-check-cfg=cfg(exact_vertical_input)");
@@ -508,12 +510,15 @@ fn main() {
     if opens_any_plan() {
         println!("cargo:rustc-cfg=exact_list_pins");
     }
+    println!("cargo:rustc-check-cfg=cfg(exact_window_rotors)");
+    if opens_any_plan() && env::var_os("CARGO_CFG_EXACT_NATIVE").is_some() {
+        println!("cargo:rustc-cfg=exact_window_rotors");
+    }
     println!("cargo:rustc-check-cfg=cfg(exact_list_selection)");
     if opens_any_plan() {
         println!("cargo:rustc-cfg=exact_list_selection");
     }
     println!("cargo:rustc-check-cfg=cfg(exact_text_root)");
-    println!("cargo:rustc-check-cfg=cfg(exact_text_root_admission)");
     println!("cargo:rustc-check-cfg=cfg(exact_native)");
     println!("cargo:rustc-check-cfg=cfg(exact_scene_admission)");
     let native = env::var_os("CARGO_CFG_EXACT_NATIVE").is_some();

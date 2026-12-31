@@ -195,6 +195,7 @@ typealias MacRowImages = MacImageClockCache<MacTextImageKey>
   }
   guard let window = view.window,
     let host = window.contentView as? SessionView ?? pageBesideSidebar(window)
+      ?? previewPage(window)
   else { return draw() }
   let reports = host.scrollReports
   let images =
@@ -207,3 +208,4 @@ typealias MacRowImages = MacImageClockCache<MacTextImageKey>
 
 // An app whose tabs can be a sidebar links the concrete overload.
 @inline(__always) private func pageBesideSidebar<T>(_: T) -> SessionView? { nil }
+@inline(__always) private func previewPage<T>(_: T) -> SessionView? { nil }

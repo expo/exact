@@ -242,7 +242,58 @@ fn a_worker_whose_source_keeps_a_secret_needs_a_presenter_that_keeps_it() {
     assert!(refuse_grants(&root).is_ok());
     assert!(grants("GRANTS").unwrap_err().contains("one string"));
     grants("\"secret.keep token\"").unwrap();
-    assert!(refuse_grants(&root)
-        .unwrap_err()
-        .contains("secret.keep token"));
+    let refused = refuse_grants(&root).unwrap_err();
+    assert!(refused.contains("secret.keep token"), "{refused}");
+    assert!(!refused.contains("module") && !refused.contains("clipboard"));
+}
+
+#[test]
+fn requests_beside_live_queries_select_the_presenter_the_handoff_and_the_certificates() {
+    let dir = tempfile::tempdir().unwrap();
+    app(dir.path());
+    let root = dir.path().join("app");
+    let load =
+        |method: &str, url: &str| format!("source load() -> string:\n  url \"{url}\"\n{method}");
+    let app = |state: &str, shown: &str| {
+        format!("component App:\n  state away = false\n  resource total = twice(1) as shape number\n{state}  view:\n    column:\n      text total.toString(){shown}\n")
+    };
+    let picture = |url: &str| {
+        let shown = format!("\n      image \"{url}.png\" width=8 height=8 alt=\"A\"");
+        app("", &shown)
+    };
+    let (web, local) = ("https://team.example/a", "http://127.0.0.1:8080/a");
+    let read = "  resource names = load() as shape string\n";
+    let send = "  mutation names as shape string\n  action go:\n    send names = load()\n";
+    let fade = " opacity=(away ? 0 : 1) transition=\"opacity 1s\"";
+    let reads = &[api::live::READS][..];
+    let sends = &[api::live::SENDS, api::live::MOTION];
+    for (source, needs, keeps, certificates) in [
+        (load("", web) + &app(read, ""), reads, false, true),
+        (load("", local) + &app(read, ""), reads, false, false),
+        (picture(web), reads, false, true),
+        (picture(local), reads, false, false),
+        (
+            load("  method \"POST\"\n", web) + &app(send, fade),
+            sends,
+            true,
+            true,
+        ),
+        (app("", fade), &[api::live::MOTION], false, false),
+    ] {
+        file(&root, "app.contract", &source);
+        let plan = contract::compile_path(&root.join("app.contract")).unwrap();
+        let app = api::live::describe(&root, &plan, false, "app-logic").unwrap();
+        let named: Vec<_> = super::super::parts(&app, &plan)
+            .into_iter()
+            .map(|(part, _)| part)
+            .collect();
+        assert_eq!(named, needs, "{source}");
+        assert_eq!(super::super::keeps(&app, &plan), keeps, "{source}");
+        let depends = super::super::debian_dependencies(&app, &plan, false);
+        assert_eq!(
+            depends.contains("ca-certificates"),
+            certificates,
+            "{source}"
+        );
+    }
 }

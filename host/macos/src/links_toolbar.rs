@@ -207,11 +207,20 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
       if let bar = th.toolbar as? MacSavedToolbar, bar.delegate == nil {
         while let id = parts.next() { bar.defaults.append(.init("exact.command.\(id)")) }
       }
-      let item = MacToolbarHost.ItemSpec(identifier: "exact.command.\(command)",
+"#),
+        optional(selected.archive_plan.bar_placement, if selected.choice_states {
+            r#"      let authored: ExactSceneAuthored? = snapshot.row(id, .authored)
+      let selected = (authored?.state ?? 0) & macChoiceMask != 0
+      let flags = row.flags & macPriorityMask | (selected ? 512 : 0)
+"#
+        } else {
+            "      let flags = row.flags & macPriorityMask\n"
+        }),
+        optional(selected.archive_plan.bar_placement, r#"      let item = MacToolbarHost.ItemSpec(identifier: "exact.command.\(command)",
         title: title.isEmpty ? name : title, toolTip: macAdvisoryTitle(snapshot, id),
         symbolName: symbol.isEmpty ? nil : symbol, nodeId: id,
         enabled: snapshot.acceptsTarget(id, generation: node.generation) && row.flags & 2 == 0,
-        leading: false, flags: row.flags & macPriorityMask,
+        leading: false, flags: flags,
         detail: name.isEmpty || title.isEmpty || name == title ? nil : name,
         hasMenu: snapshotContextMenuTarget(snapshot, id) != nil)
       return MacToolbarHost.Action(route: 0, ordinal: row.ordinal, item: item)
@@ -258,6 +267,11 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
   installMacToolbar(host, snapshot, win, source, source, host.routeRoots.toolbarRoutes,
     host.routeRoots.showBack, host.routeRoots.backRoute)
 "#,
+        optional(selected.dialogs && selected.menus, r#"  if let menus = host.menuHostStorage as? MacMenuHost {
+    menus.publishCommands()
+    if macMenuSubmenus || macMenuGroups { menus.syncMountedProjection() }
+  }
+"#),
         optional(route_toolbars(selected), "  syncRouteToolbars(host, snapshot)\n"),
         r#"
 }
@@ -288,7 +302,7 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     syncMacSearchMenu(host, snapshot, search)
     let items = actions.filter { action in
       if action.item.flags & macSegmentFlag != 0 { return false }
-      if action.item.searchFlags != 0 {
+      if action.item.isSearchControl {
         return actions.contains { $0.field && $0.route == action.route && $0.item.identifier == search?.itemIdentifier.rawValue }
       }
       return !action.field && onPage(action)

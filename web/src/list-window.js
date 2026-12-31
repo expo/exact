@@ -44,6 +44,7 @@ function windowRows(node,row){
     /*work{*/node.windowRowWork={/*}else{*//*}work*//*measured-end{*//*work{*/endMoves:0,/*}else{*//*}work*//*}else{*//*}measured-end*//*work{*/frames:0,reads:0,positions:0,mounted:0,removed:0,patches:0,prefix:0,measurements:0,discovered:0,reindexed:0};/*}else{*//*}work*//*fragments{*//*work{*/node.windowRowWork.fragments=0;/*}else{*//*}work*//*}else{*//*}fragments*//*fragment-children{*//*work{*/node.windowRowWork.fragmentNodes=0;/*}else{*//*}work*//*}else{*//*}fragment-children*/
     scrollTarget.addEventListener('scroll',/*scroll-events{*/event=>{/*either-extent{*/if(state.observer)/*}else{*//*}either-extent*//*measured-end{*//*either-extent{*/{/*}else{*//*}either-extent*/const s=state,y=port.scrollTop,d=y-(s.y||0);s.y=y;if(d&&s.total&&node._edgeQueue){/*work{*/node.windowRowWork.endMoves++;/*}else{*//*}work*/let a=s.scrolling&&s.a;if(!a){const x=/*either-port{*/(port===node?y:-rail.getBoundingClientRect().top)/*}else{*//*document-port{*/-rail.getBoundingClientRect().top/*}else{*/y/*}document-port*//*}either-port*//*padded{*/-(state.inset??0)/*}else{*//*}padded*/-d;a=s.a={n:s.total,o:x,x,h:port.clientHeight};}a.o=Math.min(a.o,a.x+=d);}s.scrolling=d<0?-1:1;/*either-extent{*/}/*}else{*//*}either-extent*//*}else{*//*measured{*/state.scrolling=true;/*}else{*//*}measured*//*}measured-end*//*scroll{*/if(row.windowScroll)state.scrollPending=true;/*}else{*//*}scroll*/onScroll(event);/*after-scroll{*/if(state.scrollPending)viewportAfterScroll();/*}else{*//*}after-scroll*/}/*}else{*/onScroll/*}scroll-events*/,{passive:true,signal});
     observer.observe(port);
+    /*holds-end{*/if(state.hold)addEventListener('input',()=>{if(state.edited=state.stays)queue();},{capture:true,signal});/*}else{*//*}holds-end*/
     /*either-port{*/if(port!==node)observer.observe(rail);/*}else{*//*document-port{*/observer.observe(rail);/*}else{*//*}document-port*//*}either-port*/
     /*pins{*//*either-pins{*/if(row.windowPins){node._windowPins=true;/*}else{*//*}either-pins*/node.addEventListener('focusout',queue,{signal});document.addEventListener('selectionchange',queue,{signal});/*either-pins{*/}/*}else{*//*}either-pins*//*}else{*//*}pins*/
   }
@@ -247,8 +248,12 @@ if(i>=0)offset+=offsetAt(i)-top;/*}recorded*//*}window-kept*//*exact{*/
     /*pinned{*/for(const i of state.pins||[])if(i<first||i>=end)leave(i);/*}else{*//*}pinned*/
     /*enters{*/const enter=/*}else{*/windowOutside(first,end,state.first,state.end,/*}enters*/i=>{
       /*pinned{*/if(slots.has(i))return;/*}else{*//*}pinned*/
-      /*recycle{*/let slot;if(/*either-recycle{*/state.recycle&&/*}else{*//*}either-recycle*/state.pool.length)slot=windowTakePool(state.pool,state,i);else{/*}else{*//*}recycle*/const fragment=document.createDocumentFragment();patch(fragment,[windowSlot(state,i)]);/*recycle{*//*}else{*/const /*}recycle*/slot=fragment.firstElementChild;/*recycle{*/}/*}else{*//*}recycle*/let next=slots.get(i+1)||null;/*leads{*/if(i<first&&!next)next=slots.get(first)||null;/*}else{*//*}leads*/
-      /*pinned{*/for(const pin of pins)if(pin>i&&(!next||pin<Number(/*sections{*/next.dataset.sectionPos??/*}else{*//*}sections*//*widgets{*/next.dataset.windowPos??/*}else{*//*}widgets*/next.getAttribute('aria-posinset'))-1))next=slots.get(pin);/*}else{*//*}pinned*/
+      /*recycle{*/let slot;if(/*either-recycle{*/state.recycle&&/*}else{*//*}either-recycle*/state.pool.length)slot=windowTakePool(state.pool,state,i);else{/*}else{*//*}recycle*/const fragment=document.createDocumentFragment();patch(fragment,[windowSlot(state,i)]);/*recycle{*//*}else{*/const /*}recycle*/slot=fragment.firstElementChild;/*recycle{*/}/*}else{*//*}recycle*/let next=slots.get(i+1)||null;
+      /*pinned{*/if(!next&&pins.length){
+        let after=/*leads{*/i<first?first:/*}else{*//*}leads*/rows.length;
+        for(const pin of pins)if(pin>i&&pin<after&&slots.has(pin))after=pin;
+        next=slots.get(after)||null;
+      }/*}else{*//*}pinned*/
       rail.insertBefore(slot,next);
       slots.set(i,slot);
       /*work{*/windowWork.positions++;windowWork.mounted++;windowWork.patches++;/*}else{*//*}work*/

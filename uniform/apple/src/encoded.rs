@@ -333,7 +333,7 @@ mod tests {
         let vectors = Vectors::default();
         let page = lower(&[drawing], &[], &pictures, &vectors, Scheme::Light, 1.).unwrap();
         match page.items[..] {
-            [Item::Image(image)] => image.key,
+            [Item::Image(index)] => page.images[index as usize].key,
             _ => panic!("not one picture: {:?}", page.items),
         }
     }

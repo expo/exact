@@ -266,8 +266,13 @@ pub(crate) fn wire_cold_patch(
         route_keys.map_or_else(String::new, |(guard, frame)| format!("{guard}{key}{frame}"));
     // The SVG owns its published paths. They have no child rows to adopt.
     let descend = pick(artwork, "&&!row.attrs?.['data-symbol']");
+    // A highlight needs its DOM range even when the published text is already correct.
+    let paint = pick(
+        out.contains("syncDecorations(node,row)"),
+        "&&!row.decorations",
+    );
     let loop_head_to = format!(
-        "for(const row of rows){{let node,fresh;if(coldKids){{node=coldKids[coldIdx++];fresh=false;node._k=row.key;{route_keys}{mount}if(row.keep){{node._row=row;continue;}}if(row.text===undefined{descend})patch(node,row.children);if(!row.press&&!row.events&&!row.event&&!row.control{frame}){{node._row=row;continue;}}}}else{{if(empty){{node=null;fresh=true;}}else{{{lookup}if(row.keep&&node){{{placement}continue;}}{identity_check}}}if(!node){{node=document.createElement(row.tag);node._k=row.key;{key}{mount}}}}}if((row.press||row.events||row.event||row.control)&&!node._door){{"
+        "for(const row of rows){{let node,fresh;if(coldKids){{node=coldKids[coldIdx++];fresh=false;node._k=row.key;{route_keys}{mount}if(row.keep){{node._row=row;continue;}}if(row.text===undefined{descend})patch(node,row.children);if(!row.press&&!row.events&&!row.event&&!row.control{frame}{paint}){{node._row=row;continue;}}}}else{{if(empty){{node=null;fresh=true;}}else{{{lookup}if(row.keep&&node){{{placement}continue;}}{identity_check}}}if(!node){{node=document.createElement(row.tag);node._k=row.key;{key}{mount}}}}}if((row.press||row.events||row.event||row.control)&&!node._door){{"
     );
     out.patch(&format!("{loop_head_from}{mount}"), &loop_head_to)?;
 

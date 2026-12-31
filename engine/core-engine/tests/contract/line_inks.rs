@@ -69,12 +69,15 @@ fn each_line_has_the_colour_of_the_box_that_draws_it() {
     }
 }
 
+// The hosts that show UIKit or AppKit views have no distance for a line.
+#[cfg(not(exact_native))]
 fn offset(app: &mut Shown, id: &str) -> Option<f32> {
     let node = app.node(id);
     let (row, _) = app.scene.row::<TextLineInk>(node)?;
     (row.lines & 4 != 0).then_some(row.underline_offset)
 }
 
+#[cfg(not(exact_native))]
 #[test]
 fn an_underline_has_the_distance_that_the_box_drawing_it_gives() {
     let plan = contract::compile(
@@ -123,6 +126,7 @@ fn an_underline_has_the_distance_that_the_box_drawing_it_gives() {
     }
 }
 
+#[cfg(not(exact_native))]
 #[test]
 fn an_underline_distance_can_be_a_calculation() {
     let plan = contract::compile(

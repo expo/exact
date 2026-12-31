@@ -25,12 +25,9 @@ mod tools;
 #[path = "../../../engine/core-engine/tests/scroll_placement/shown.rs"]
 mod shown;
 
-#[cfg(any(
-    exact_orientationlock,
-    exact_window_requests,
-    all(exact_android_share, exact_android_haptics)
-))]
 mod wire;
+#[path = "jvm/world.rs"]
+mod world;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -38,6 +35,9 @@ use std::process::Command;
 
 #[path = "jvm/links.rs"]
 mod links;
+#[cfg(all(exact_reminder_clicks, exact_local_calls))]
+#[path = "jvm/reminders.rs"]
+mod reminders;
 
 #[path = "jvm/account.rs"]
 mod account;
@@ -55,6 +55,8 @@ mod event_streams;
 mod frame_counts;
 #[path = "jvm/kept_secrets.rs"]
 mod kept_secrets;
+#[path = "jvm/library_http.rs"]
+mod library_http;
 #[cfg(exact_orientationlock)]
 #[path = "jvm/orientation.rs"]
 mod orientation;
@@ -164,8 +166,12 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             && !p.ends_with("world/ExactSurfaceHost.kt")
             && !p.ends_with("world/SurfaceNative.kt")
     });
-    // A release has no AppCodeDev.kt, an app without inline atoms no MarkdownLabels.kt.
-    let left_out = ["appcode/AppCodeDev.kt", "atoms/MarkdownLabels.kt"];
+    // A release uses AppCode.kt, an app without inline atoms no MarkdownLabels.kt.
+    let left_out = [
+        "appcode/AppCodeDev.kt",
+        "appcode/AppCodeKotlinDev.kt",
+        "atoms/MarkdownLabels.kt",
+    ];
     full_kt.retain(|p| !left_out.iter().any(|name| p.ends_with(name)));
     full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/RustSourcesStub.kt"));
     full_kt.push(root.join("android/hybrid/app/src/main/java/exact/android/DeliveryStub.kt"));
@@ -217,6 +223,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageDiskCacheTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageEventsTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageLoadTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/ImageRoomTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/SourcePicturesTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FontWeightAxisTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FrameDocumentTest.kt"));
@@ -252,6 +259,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         .iter()
         .filter(|file| {
             file.starts_with(root.join("android/hybrid/app"))
+                && !file.ends_with("pickers/FileFolders.kt")
                 && !file.ends_with("world/ExactWorldHost.kt")
                 && !file.ends_with("ExactWorldPostQueue.kt")
                 && !file.ends_with("atoms/Atoms.kt")
@@ -261,6 +269,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
         .cloned()
         .collect::<Vec<_>>();
     surfaces.extend([
+        host.join("pickers/FileFoldersStub.kt"),
         host.join("world/ExactSurfaceHost.kt"),
         host.join("world/SurfaceNative.kt"),
         host.join("world/SurfaceKeyboard.kt"),
@@ -284,6 +293,25 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
             .arg(&surface_classes),
         "kotlinc the activity with the host of an app's own surfaces",
     );
+
+    // D8 keeps unused methods. An ordinary picker must compile without tree references.
+    let package = surface_classes.join("exact/android");
+    assert!(!package.join("FolderOverflow.class").exists());
+    for class in ["FilePicker", "FilePickerKt"] {
+        let bytes = fs::read(package.join(format!("{class}.class"))).unwrap();
+        for name in [
+            "OPEN_DOCUMENT_TREE",
+            "Choose folder",
+            "too-many-files",
+            "10,000",
+            "FileFoldersStubKt",
+        ] {
+            assert!(
+                !bytes.windows(name.len()).any(|w| w == name.as_bytes()),
+                "{class} keeps {name}"
+            );
+        }
+    }
 
     // Run the compiled controller and canvas with framework, image and JNI stand-ins.
     let gesture_classes = stage.0.join("gesture-classes");
@@ -584,9 +612,13 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
                                 | "SocketStreamStub.kt"
                                 // Only a linear gradient needs the alias for its single ramp.
                                 | "BackgroundLayersStub.kt"
+                                // Only a file input needs the folder stub.
+                                | "FileFoldersStub.kt"
                                 // They stand in for parts of SelectMenu.kt.
                                 | "OptionGroupsStub.kt"
                                 | "OptionLinesStub.kt"
+                                // It needs the code that an app wrote.
+                                | "AppCodeKotlinStub.kt"
                         )
                 })
             }));

@@ -532,6 +532,15 @@ pub struct LayoutJob<T: LayoutTree = SimpleTree> {
     pub(crate) state: JobState,
 }
 
+pub(crate) type Placements = HashMap<NodeKey, Option<Located>>;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Located {
+    pub fragment: FragmentId,
+    /// Extra probes into this box's children. None once they are indexed.
+    pub skipped: Option<u16>,
+}
+
 #[derive(Default)]
 pub(crate) struct JobState {
     pub(crate) session: u64,
@@ -547,7 +556,7 @@ pub(crate) struct JobState {
     pub(crate) patched_live: crate::receipt::PatchedLive,
     /// What [`LayoutJob::accepted_fragment`] found, which each operation that can change the
     /// accepted layout or free a fragment of it empties.
-    pub(crate) placed: RefCell<HashMap<NodeKey, Option<FragmentId>>>,
+    pub(crate) placed: RefCell<Placements>,
     /// For each node above a patched boundary, how many lie below it.
     pub(crate) patched_above: Pages<u32>,
     pub(crate) any_patched_descendant: bool,
@@ -560,6 +569,10 @@ pub(crate) struct JobState {
     pub(crate) stands_anew: bool,
     /// Whether a record may hold layouts at the widths of several turns.
     pub(crate) any_widths: bool,
+    /// The environment of the first layout.
+    pub(crate) first_env: Option<crate::EnvRevision>,
+    /// Whether a root was laid out in another one, so that a record may hold answers of several.
+    pub(crate) several_envs: bool,
     /// Each box whose questions were forgotten, the first layout made since then, and how many
     /// boxes had been `edited`.
     #[cfg(debug_assertions)]

@@ -1077,7 +1077,8 @@ macro_rules! window_flags {
             $($vis $field: bool,)+
             pub reach: bool,
             pub margin: Option<EdgeMargin>,
-            pub page_items_indexed: Option<bool>,
+            pub pages: bool,
+            pub indexed: bool,
             pub lazy: bool,
             pub recycle: bool,
         }
@@ -1089,9 +1090,20 @@ macro_rules! window_flags {
 
             pub(crate) fn merge_from(&mut self, other: &Self) {
                 $(self.$field |= other.$field;)+
+                // As in `include`, lists whose margins differ read them from their elements.
+                self.margin = match (self.reach, other.reach) {
+                    (_, false) => self.margin,
+                    (false, true) => other.margin,
+                    (true, true) => {
+                        let uniform = |margin: Option<EdgeMargin>| margin.and_then(EdgeMargin::uniform);
+                        let own = uniform(self.margin);
+                        let margin = own.filter(|_| own == uniform(other.margin));
+                        if self.end { margin } else { Some(EdgeMargin::start_only(margin)) }
+                    }
+                };
                 self.reach |= other.reach;
-                self.margin = self.margin.or(other.margin);
-                self.page_items_indexed = self.page_items_indexed.or(other.page_items_indexed);
+                self.pages |= other.pages;
+                self.indexed |= other.indexed;
                 self.lazy |= other.lazy;
                 self.recycle |= other.recycle;
             }
@@ -1156,15 +1168,12 @@ impl Selection {
                 continue;
             }
             self.include(window);
-            self.include_lazy(window);
-            if window.lazy
+            self.include_lazy(window, session);
+            self.pages |= window.lazy
                 && window.item_only_key
                 && session
                     .regions_at(Some(id), node.arm)
-                    .any(|(_, r)| crate::derive::page_view(session, r.subject).is_some())
-            {
-                self.page_items_indexed = Some(crate::expr::indexed(session));
-            }
+                    .any(|(_, r)| crate::derive::page_view(session, r.subject).is_some());
         }
     }
 
@@ -1186,7 +1195,8 @@ impl Selection {
         self.include_flags(window);
     }
 
-    pub(crate) fn include_lazy(&mut self, window: Window) {
+    pub(crate) fn include_lazy(&mut self, window: Window, plan: &Plan) {
+        self.indexed |= window.lazy && crate::expr::indexed(plan);
         self.lazy |= window.lazy;
         self.recycle |= window.recycle;
     }

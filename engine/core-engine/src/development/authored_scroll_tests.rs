@@ -1156,6 +1156,29 @@ fn interactive_save_repaints_conditional_text_without_changing_the_program() {
     check(&mut engine, "Top rated", "1 rating");
 }
 
+/// The programs are the same after this save, but the progress value has moved to the
+/// bytes of the other width.
+#[test]
+fn interactive_save_refuses_styles_that_move_retained_code() {
+    let source = r#"component App:
+  view:
+    column:
+      box width=5 height=9
+      box width=6 height=9
+      progress value=6 max=9 aria-label="Done"
+"#;
+    let (_dir, mut engine) = open(source, true);
+    let save = |first: u8, second: u8| {
+        let saved = source
+            .replace("width=5", &format!("width={first}"))
+            .replace("width=6 height", &format!("width={second} height"));
+        contract::compile(&saved).unwrap().encode()
+    };
+    let error = engine.replace_presentation(&save(6, 5)).unwrap_err();
+    assert!(error.contains("code addresses changed"), "{error}");
+    engine.replace_presentation(&save(5, 6)).unwrap();
+}
+
 #[test]
 fn report_axis_for_an_authored_drag_follows_the_strip() {
     let (_dir, mut engine) = open(

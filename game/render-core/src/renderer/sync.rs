@@ -376,6 +376,7 @@ impl Renderer {
                 store: &mut slot.store,
                 scope,
                 poses: &mut self.poses.instances,
+                textures: &mut slot.registered.textures,
                 geometry: &mut slot.registered.geometry,
                 counters: &mut self.counters,
                 producer: slot.registered.name,

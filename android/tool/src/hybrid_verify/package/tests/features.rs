@@ -584,6 +584,32 @@ fn a_context_menu_selects_the_long_press_and_the_place_it_reports() {
 }
 
 #[test]
+fn only_a_hover_that_takes_a_pointer_selects_pointer_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    for (args, down, pointer) in [
+        ("", "", false),
+        ("", " pointerdown=press", true),
+        (", e: PointerEvent", "", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state on = false\n  action go(inside: bool{args}):\n    on = inside\n  action press(e: PointerEvent):\n    on = e.shiftKey\n  view:\n    box width=40 height=40 hover=go{down}\n"
+        )).unwrap();
+        let features = Features::for_plan(&plan);
+        let sources = features.kotlin_sources(&root, dir.path()).unwrap();
+        assert!(!sources.contains(&root.join("press/EventFacts.kt")));
+        assert!(!features.link_flags.contains(&"--cfg=exact_event_facts"));
+        for file in ["press/PointerInput.kt", "gestures/TapPositions.kt"] {
+            assert_eq!(sources.contains(&root.join(file)), pointer, "{file}");
+        }
+        assert_eq!(
+            features.link_flags.contains(&"--cfg=exact_pointer_events"),
+            pointer
+        );
+    }
+}
+
+#[test]
 fn a_pointer_handler_selects_the_hold_and_the_place_it_reports() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);

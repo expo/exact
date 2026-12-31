@@ -437,11 +437,21 @@ impl<'a> Preflight<'a> {
                     "texture rows that start inside a pixel; fix: use a pitch of whole pixels",
                 )
             }
+            CopyTexture { source, .. } => require(
+                matches!(
+                    view.texture(source)?.format,
+                    Format::Rgba8Unorm | Format::R8Unorm
+                ),
+                "CopyTexture needs linear RGBA8 or R8; fix: copy a linear eight-bit color texture",
+            ),
             ReadTexture { texture, .. } => {
                 let desc = view.texture(texture)?;
                 require(
-                    matches!(desc.format, Format::Rgba8Unorm | Format::Rgba8UnormSrgb),
-                    "reads back RGBA8 alone; fix: draw the picture into an RGBA8 texture",
+                    matches!(
+                        desc.format,
+                        Format::R8Unorm | Format::Rgba8Unorm | Format::Rgba8UnormSrgb
+                    ),
+                    "reads back only R8 and RGBA8; fix: draw the picture into an RGBA8 texture",
                 )?;
                 readback(desc.size)
             }
@@ -490,6 +500,13 @@ impl<'a> Preflight<'a> {
             DrawIndexed(indices, base, instances) => {
                 self.draw(&view, indices, Some(*base), instances)
             }
+            #[cfg(target_os = "android")]
+            Present {
+                target: PresentTarget::Surface { texture, .. },
+            } => require(
+                view.texture(texture)?.format == Format::Rgba8Unorm,
+                "Android window needs Rgba8Unorm; fix: draw into an Rgba8Unorm texture",
+            ),
             CreateTextureView(..)
             | CreatePipelineLayout(..)
             | Destroy(..)

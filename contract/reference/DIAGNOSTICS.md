@@ -20,7 +20,7 @@ Choose a section by ID prefix.
 - [Imports and blocks](#imports-and-blocks): `contract-*`
 - [First frame](#first-frame): `bake-*`
 - [App manifests](#app-manifests): `manifest-*`, `app-*`, `grant-*`, `intents-*`, `module-*`, `quick-actions-*`, `search-index-*`, `strings-*`
-- [Hosts and targets](#hosts-and-targets): `android-*`, `character-range-*`, `event-field-*`, `event-stream-*`, `focus-*`, `ios-*`, `mouse-*`, `ndjson-*`, `orientationlock-*`, `page-platform-*`, `permission-*`, `screenshot-*`, `send-key-*`, `share-*`, `style-undrawn`, `surface-*`, `target-*`, `unbounded-*`, `warn-*`, `web-plan-*`
+- [Hosts and targets](#hosts-and-targets): `android-*`, `character-range-*`, `event-field-*`, `event-stream-*`, `focus-*`, `ios-*`, `model-*`, `mouse-*`, `ndjson-*`, `orientationlock-*`, `page-platform-*`, `permission-*`, `screenshot-*`, `send-key-*`, `share-*`, `style-undrawn`, `surface-*`, `target-*`, `unbounded-*`, `warn-*`, `web-plan-*`
 - [Design files](#design-files): `forma-*`
 - [Data and sources](#data-and-sources): `data-*`, `source-*`, `call-*`
 - [Widgets, watch and terminal](#widgets-watch-and-terminal): `snapshot-*`, `watch-*`, `terminal-*`
@@ -113,6 +113,8 @@ component A:
 ```text
 `…` expands past the limit of … ….
 `…` expands to … …. The limit is ….
+`…` expands to … …. With the actions before it that expand past …, that makes …. The limit is ….
+`…` holds … …. The limit is ….
 ```
 
 ### `syntax-call-target`
@@ -656,7 +658,7 @@ component A:
 ```
 
 ```text
-2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember layout`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `defer call`, `release call`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
+2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember layout`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `defer call`, `release call`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `expect`, `on`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
 ```
 
 ### `syntax-expected-string`
@@ -1182,6 +1184,24 @@ component Bad:
 
 ```text
 6:3 [syntax-no-two-way-binding] `in-out` two-way bindings violate single-owner state: declare `in` prop plus an `event` callback instead
+```
+
+### `syntax-outlet-content`
+
+```contract
+routes nav:
+  home "/" Home
+component App:
+  view:
+    main:
+      outlet padding=20
+component Home:
+  view:
+    text "Home"
+```
+
+```text
+6:14 [syntax-outlet-content] Move `padding` to the box around `outlet`.
 ```
 
 ### `syntax-outlet-key`
@@ -3419,6 +3439,15 @@ component Row(@footer: view):
 3:5 [type-missing-slot] `Row` needs `@footer`
 ```
 
+### `type-model-argument`
+
+```text
+`loadModel` answers `true` once the model is on the device, and `unloadModel` answers `false`: declare `mutation shown as shape bool`
+`loadModel` takes the name of the game's canvas as a literal, the name of a place and the URL of a converted model: `send shown = loadModel("world", "stage", url)`
+`unloadModel` takes the name of the game's canvas as a literal and the name of a place: `send shown = unloadModel("world", "stage")`
+… names no canvas surface `…`
+```
+
 ### `type-more-not-paginated`
 
 ```contract
@@ -3699,6 +3728,24 @@ component A:
 `…`: `empty` takes `field=value` pairs; `…` got a positional argument
 ```
 
+### `type-placeholder-fn`
+
+```contract
+type Radio = {
+  on: bool,
+  title: string,
+}
+fn silent() -> Radio = Radio(on=false, title="Off")
+component App:
+  resource radio = radioOf() as shape Radio else silent()
+  view:
+    text radio.title
+```
+
+```text
+7:50 [type-placeholder-fn] `radio`'s placeholder calls a `fn`, and a placeholder is a source's answer: write `else empty(field=…)`, the shape's zero with `field=constant` overrides
+```
+
 ### `type-placeholder-reads`
 
 ```contract
@@ -3731,7 +3778,7 @@ component A:
 ```
 
 ```text
-6:47 [type-placeholder-shape] `todo`'s placeholder calls the shape `Todo`: write `else empty(field=…)`, the shape's zero with `field=constant` overrides
+6:47 [type-placeholder-shape] `todo`'s placeholder calls a shape: write `else empty(field=…)`, the shape's zero with `field=constant` overrides
 ```
 
 ### `type-placeholder-type`
@@ -6294,7 +6341,7 @@ a `…` on the slot's chain in `…`: …, and the slot's fill would not show
 ### `lower-anatomy-slot-placement`
 
 ```text
-`children` in `…` is …: a library component places its slot unconditionally
+`children` in `…` is …. Place it once outside any branch, loop or component call. For conditional or forwarded content, declare `@content: view` in place of `slot`, place `@content` in the body and fill `@content:` at the call.
 `…` declares `slot` and places no `children`: a library component places its slot once
 `…` places `children` again (the first at line …): a library component places its slot once
 ```
@@ -6618,7 +6665,7 @@ routes nav:
   p "/" P
 component App:
   view:
-    outlet(nav)
+    outlet
 component P:
   chrome:
     scroll-edge = primary
@@ -6654,7 +6701,7 @@ component App:
   state shown = true
   view:
     column:
-      outlet(nav)
+      outlet
       row(role="tablist", display=(shown ? "flex" : "none")):
         text("Tabs")
 component P:
@@ -6675,7 +6722,7 @@ routes nav:
   p "/" P
 component App:
   view:
-    outlet(nav)
+    outlet
 component P:
   state hide = false
   chrome:
@@ -6696,7 +6743,7 @@ routes nav:
   p "/" P
 component App:
   view:
-    outlet(nav)
+    outlet
 component P:
   chrome:
     tab-bar = false
@@ -7145,9 +7192,10 @@ component A:
 ### `lower-decoration-field`
 
 ```text
-A field draws either `atoms` or `decorations`. Remove one
 An `input` has one font, so it cannot draw the `…` of `decoration …`. Use a `textarea`, or remove `…`
-`decorations` paints a plain `textarea` or an `input` whose `type` is `text`, `search`, `email`, `url` or `tel`. A `markup="markdown"` field's paint is its Markdown editor's
+Remove either `atoms` or `decorations`
+The `…` of `decoration …` can change line breaks on `text`. Remove `…` or keep that decoration in a separate file
+`decorations` paints a `text` with its own string outside an inline run or SVG, a plain `textarea` or an `input` whose `type` is `text`, `search`, `email`, `url` or `tel`. A `markup="markdown"` field's paint is its Markdown editor's
 ```
 
 ### `lower-decoration-style`
@@ -7155,7 +7203,7 @@ An `input` has one font, so it cannot draw the `…` of `decoration …`. Use a 
 ```text
 `decoration …`'s `…` takes a literal value
 `decoration …`'s line takes no colour of its own. Write `…` without the colour, and the line is drawn in the decoration's `color`
-`…` cannot draw the `…` of `decoration …` in a field. Remove `decorations` to keep the plain field, or target web, iOS, macOS or Android.
+`…` cannot draw the `…` of `decoration …` in a field. Remove `decorations` to keep the plain field, or target web, iOS, macOS, Android or Linux.
 `…` cannot style a decoration. Use `color`, `background-color`, `text-decoration`, `text-decoration-line`, `font-style` or `font-weight`
 ```
 
@@ -10274,12 +10322,17 @@ no `members "…"` line in `…` lists this text, so its members belong to no co
 ### `contract-module-argument`
 
 ```text
+Choose a reminder action other than the reserved Apple default and dismiss identifiers.
 Declare `…` in `background_tasks` of app.json, as in `{"id": "…", "kind": "refresh", "handler": "refreshFeeds"}`. The handler is an app source that app.ts exports.
 For `fetch=`, import a local async operation with a final string argument and a { type: string, body: bytes } result. Leave out the path, as in fetch=illustration(book).
+Give each reminder button a title and a distinct, nonempty action.
+Omit at, daily and tapUrl for an immediate reminder with actions.
 Pass `at` for one time or `daily` for every day, not both.
 Pass `group` with `groupSummary`: a summary stands for the reminders of its group.
+Use a nonblank textInputButtonTitle with a placeholder, or set textInputButtonTitle=none.
 Write `daily` as hours and minutes from "00:00" to "23:59", as in "08:30", not "…".
 Write `kind` as text: the `kind` of an entry of `widgets` in app.json.
+Write actions as a list of ReminderAction records with literal fields.
 `…` declares no word `…` for `…`; its words are …
 `…` has no option `…`; its options are …
 `…` is one of …, given `…`
@@ -10301,6 +10354,7 @@ no implementation of `…` declares words for `…` on `…`; the platforms with
 Use `…` only in `fetch=`. Contract cannot store its bytes.
 … carries bytes, which Contract has none of, and `app.ts` cannot …: change the provider to give Contract a type it can read, such as the path of a file with the bytes
 … carries bytes, which Contract has none of: call it in `app.ts` and send Contract what it needs
+… carries bytes, which Contract has none of: on Linux and Windows read it in `app.ts` with `for await`, and elsewhere change the provider to give Contract a type it can read, such as the path of a file with the bytes
 ```
 
 ### `contract-module-color`
@@ -10332,7 +10386,7 @@ notification action names must be nonempty, contain neither `,` nor `=`, and be 
 ### `contract-module-kind`
 
 ```text
-Use `…` from `…` as a Contract resource. TypeScript can call only `async` operations.
+Use `…` from `…` as a Contract resource. TypeScript can call only `async` operations….
 `…` is a send of `…`: a mutation sends it, `send m = …(…)`
 `…` is a source of `…`: a resource reads it, `resource r = …(…) as shape …`
 `…` is a stream. Use a `read` for `pages` or `for`, or subscribe once without either clause.
@@ -10397,6 +10451,7 @@ Read the full message for this ID in the compiler output for your program.
 ### `contract-module-target-unsupported`
 
 ```text
+Bind notificationclick on the root to receive scheduleLocal actions.
 Cannot collect frame_health on … with this manifest. Set frame_health.mode to "off" or build for iOS with host.ios.minimumOS of 18.0 or later.
 On …, `writeText` from `@exact/clipboard` runs only as a Contract statement. Remove it from the TypeScript import and call it in an action.
 On …, `…` from `@exact/notifications` runs only from Contract. Remove it from the TypeScript import and call it in an action.
@@ -10405,12 +10460,14 @@ Remove `…` from `…` on `…`. …
 Remove `…` from `…` on `…`. ……
 Remove `…` from scheduleLocal on …, or make the call under `if page.platform == "ios":`, where `page` is the resource `exactPage()`. On … a reminder shows when the call runs.
 Remove `…` on … or use it in a macOS entry.
+Remove actions from scheduleLocal on …. Only iOS and macOS support local reminder buttons.
 Remove alternate_icons for … or build for iOS or Android.
 Remove controls for …. Recording controls require a standalone iOS development build.
-Remove notificationclick on …. Only iOS and macOS deliver reminder clicks.
-Remove tapUrl from scheduleLocal on …. Only iOS, macOS, Android and Linux open reminder paths.
+Remove notificationclick on …. Use tapUrl on Windows. iOS, macOS, Android, Linux and the web deliver reminder clicks.
+Remove tapUrl from scheduleLocal on …. Use iOS, macOS, Android, Linux, Windows or the web to open reminder paths.
 Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
+The web cannot load `exact:secrets`, because every script of a page can read what the page stores. Remove the import. Let your server keep the login in an HttpOnly cookie.
 Use … from … on … in a standalone app without ….
 Use … with scheduleLocal in the same app.
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
@@ -10550,6 +10607,7 @@ component A:
 
 ```text
 A confined dataActor needs bytecode alone for iOS or macOS. Rebuild without --map.
+The installed exact-ts-build is older than this build of Exact and cannot compile this app.ts. Run this from the clone: cargo install --locked --force --path js/ts-build --root "…"
 expected a stateless native bytecode profile
 invalid TypeScript driver refusal
 invalid TypeScript driver result: expected bundle and manifest
@@ -10717,6 +10775,7 @@ keep the app and its Contract source on the same filesystem path root
 ### `contract-use-standard-unavailable`
 
 ```text
+`…` is a TypeScript package. Import it in app.ts and call your own function from Contract, as in `resource list = messages() as shape string[]`.
 cannot verify `…`'s compiled declaration; restore it or rebuild from source
 standard module `…` is not available in this tree; remove its import and uses or restore its pinned checkout declaration and use the package's root name
 ```
@@ -11397,6 +11456,12 @@ Read the full message for this ID in the compiler output for your program.
 iOS cannot load this image data URL. For SVG, bind `d` and `fill` on a `path` inside an inline `svg`. For raster images, use a PNG asset.
 ```
 
+### `model-target`
+
+```text
+`…` does not answer `…` yet: only the web hands a model to a running game. Call it only where the `platform` field of `exactPage()` is `"web"`.
+```
+
 ### `mouse-detail-target`
 
 ```text
@@ -11446,13 +11511,14 @@ This plan is for another platform. Rebuild it for ….
 ### `permission-target`
 
 ```text
-`…` does not answer `requestPermission("accelerometer", …)`, which a browser needs before a game can take a shake. Call it only where the `platform` field of `exactPage()` is `"web"`.
+For `requestPermission("accelerometer", …)`, declare the canvas name under `worlds` in app.json with the game's package.
+`…` does not answer `requestPermission("accelerometer", …)`. Use the `platform` field of `exactPage()` to call it only on `"web"`, `"ios"` or `"android"`.
 ```
 
 ### `screenshot-target`
 
 ```text
-`…` cannot compare screenshot regions. Mark this test `on web` and run `exact test web`.
+`…` cannot compare screenshot regions. Mark this test `on web` and run `exact test web`, or `on windows` and run `exact test windows`.
 ```
 
 ### `share-file-target`
@@ -11483,8 +11549,8 @@ This plan is for another platform. Rebuild it for ….
 ### `surface-color-target`
 
 ```text
-`…=color("…")` names a token that follows a mode or a dial, which a surface does not get yet. Name a token with one value, or with one for each scheme
-`…=color(…)` passes a colour to a surface, which … does not do yet. The web, Android, iOS and macOS do. For …, keep the colours in the surface and pass a number or a boolean that says which to draw
+`…=color("…")` names a token with a `-exact-platform-color()`, which only a surface on the web gets. For …, name a token whose colours the design writes, or a colour role
+`…=color(…)` passes a colour to a surface, which … does not do yet. The web, Android, iOS, macOS and Linux do. For …, keep the colours in the surface and pass a number or a boolean that says which to draw
 ```
 
 ### `surface-declaration-stale`
@@ -13013,9 +13079,9 @@ failed to set deterministic preview clock: …
 
 ```text
 Give setup once as `setup="words/threeWords"` for modules/words/previews/threeWords.swift.
-Swift preview setup requires exact dev macos --preview. Remove setup to use sample props on this host.
+Swift preview setup requires exact dev ios --preview on a Simulator or exact dev macos --preview. Remove setup to use sample props on this host.
 preview option `height` must be a finite positive number
-preview option `now` must be a finite epoch millisecond number
+preview option `now` must be Unix milliseconds in years 1 through 9999
 preview option `reduced-motion` must be a boolean (`true` or `false`)
 preview option `scheme` must be `"light"` or `"dark"`
 preview option `text-scale` must be a finite positive number

@@ -25,7 +25,7 @@ pub use exact_gpu_device::{
 pub use glyphs::Boxes;
 pub use glyphs::{Bitmap, Font, Glyphs, Metrics, Pixels};
 pub use gpu::{Gpu, Pass, VertexBuffer};
-pub use input::{Edit, Input, Key, Modifiers, Phase, Pinch, Pointer, Wheel};
+pub use input::{Edit, Input, Key, Modifiers, Phase, Pinch, Pointer, PointerKind, Wheel};
 #[cfg(feature = "capture")]
 #[doc(hidden)]
 pub use link::Capture;
@@ -206,6 +206,15 @@ impl Waker {
     pub fn send(&self, text: impl Into<String>) -> Result<(), Full> {
         self.0.link.send(text.into())
     }
+    /// Positions input method candidates on Apple devices, Linux and the web. Give the top of the insertion
+    /// point and the line height in canvas points, after scrolling and scaling.
+    pub fn set_text_cursor(&self, at: [f32; 2], height: f32) {
+        #[cfg(feature = "text-cursor")]
+        self.0.link.set_text_cursor(at, height);
+        #[cfg(not(feature = "text-cursor"))]
+        let _ = (at, height);
+    }
+
     pub(crate) fn take(&self) -> bool {
         self.0.woken.swap(false, SeqCst)
     }

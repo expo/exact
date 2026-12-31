@@ -65,9 +65,9 @@ pub fn check_inputs(request: &Request) -> Result<(), &'static str> {
     if request.host == Some("macos") && arg("device").is_none() && !profiles.is_empty() {
         return_if!(!request.flag("release") || request.flag("unsigned")
             || identity.is_none_or(|id| matches!(id.trim(), "" | "-"))
-            || profiles.len() != 1 || profiles[0].trim().is_empty()
+            || profiles.len() > 2 || profiles.iter().any(|p| p.trim().is_empty())
             || !matches!(arg("profile").unwrap_or("direct"), "direct" | "app-store") =>
-            Err("Use one --provisioning-profile with --sign-identity and without --unsigned for a direct or app-store macOS release."));
+            Err("Use one --provisioning-profile per bundle with --sign-identity and without --unsigned for a direct or app-store macOS release."));
         return Ok(());
     }
     let ios_only = !profiles.is_empty() || arg("device").is_some();
@@ -82,6 +82,12 @@ pub fn check_inputs(request: &Request) -> Result<(), &'static str> {
     {
         return Err("Use development signing only with exact build ios --sdk device --profile direct. Omit --unsigned, --release, --plan, unpinned hosts and store inputs.");
     }
+    check_development(request)
+}
+
+pub fn check_development(request: &Request) -> Result<(), &'static str> {
+    let identity = request.string("sign-identity");
+    let profiles = request.strings("provisioning-profile");
     return_if!(identity.is_none_or(|id| matches!(id.trim(), "" | "-")) =>
         Err("Supply --sign-identity with the development certificate fingerprint."));
     return_if!(profiles.is_empty() || profiles.iter().any(|p| p.trim().is_empty()) =>
@@ -108,7 +114,25 @@ pub fn simulator(module_link: bool) -> Result<Box<SignBundle>, StampError> {
     }))
 }
 
-pub type Extensions = BTreeMap<PathBuf, Entitlements>;
+pub fn ios_output(request: &Request, sdk: SdkTarget) -> PathBuf {
+    let destination = if request.string("sign-identity").is_some() {
+        "device-signed"
+    } else {
+        sdk.as_str()
+    };
+    request
+        .string("out")
+        .map(|p| request.cwd.join(p))
+        .unwrap_or_else(|| request.cwd.join(".exact/build/ios").join(destination))
+}
+
+#[derive(serde::Serialize)]
+pub struct Extension {
+    pub(crate) executable: String,
+    pub(crate) entitlements: Entitlements,
+}
+
+pub type Extensions = BTreeMap<PathBuf, Extension>;
 
 pub fn prepare(
     request: &Request,
@@ -161,24 +185,22 @@ pub fn mac_identity(identity: &str, profile: Option<&Path>) -> Result<(String, b
 /// Embed only the bytes that authorized the staged Mac app and pin codesign to the matched leaf.
 pub fn mac_profile(
     driver: Command,
-    profile: &Path,
+    profiles: &[PathBuf],
+    widget_plan: Option<&Path>,
     identity: &str,
     identifier: &str,
     plan: &Path,
     contents: &Path,
-) -> Result<String, String> {
+) -> Result<(String, bool), String> {
     let result = run_driver(
         driver,
         serde_json::json!({
-            "profile": profile, "identity": identity, "identifier": identifier,
+            "profiles": profiles, "widget_plan": widget_plan, "identity": identity, "identifier": identifier,
             "plan": plan, "contents": contents,
         }),
     )
     .map_err(|e| e.to_string())?;
-    result
-        .as_str()
-        .map(str::to_owned)
-        .ok_or_else(|| "Missing Mac signing identity".into())
+    serde_json::from_value(result).map_err(|_| "Missing Mac signing identity".into())
 }
 
 pub fn development_driver() -> Command {
@@ -264,8 +286,8 @@ fn unsigned_bundle(
         }
         code.insert(binary);
     }
-    for path in extensions.keys() {
-        code.insert(root.join(path).join(path.file_stem().ok_or_else(invalid)?));
+    for (path, extension) in extensions {
+        code.insert(root.join(path).join(&extension.executable));
     }
     while let Some(dir) = pending.pop() {
         for entry in std::fs::read_dir(dir)? {

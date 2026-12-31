@@ -1,5 +1,7 @@
 [package]
 name = "exact-auth-door"
+# Add new suites to tests/all.rs. Keep suites with short time limits separate.
+autotests = false
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,9 +13,10 @@ description = "The account link: sign-in, the account sources and one account's 
 doctest = false
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_no_system_spacing)', 'cfg(exact_wall_clock)', 'cfg(exact_page)', 'cfg(exact_bundle_version)', 'cfg(exact_root_settings)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_no_system_spacing)', 'cfg(exact_wall_clock)', 'cfg(exact_page)', 'cfg(exact_account_display)', 'cfg(exact_bundle_version)', 'cfg(exact_root_settings)'] }
 
 [features]
+account-actor = ["exact-engine-origin/app-modules"]
 stream-retirement = ["exact-engine-origin/event-streams"]
 
 [dependencies]
@@ -45,3 +48,23 @@ exact-data-seam = { path = "../../data/seam" }
 serde_json = "1"
 tempfile = "3"
 ureq = { version = "=3.5.2", default-features = false }
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "refresh"
+path = "tests/refresh.rs"
+
+[[test]]
+name = "seeds"
+path = "tests/seeds.rs"
+
+[[test]]
+name = "sessions"
+path = "tests/sessions.rs"
+
+[[test]]
+name = "steps"
+path = "tests/steps.rs"

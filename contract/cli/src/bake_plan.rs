@@ -9,17 +9,31 @@ pub fn bake<D: DataSource>(plan: Plan, data: D) -> Result<Plan, BakeError> {
     bake_with_warnings(plan, data).map(|(plan, _)| plan)
 }
 
+/// Boot the plan once against `data` to bake a subset of resources while leaving unselected
+/// resources at their placeholders (skipping layout-lint verdicts that could rest on placeholders).
+pub fn bake_selected<D: DataSource>(plan: Plan, data: D) -> Result<Plan, BakeError> {
+    bake_inner(plan, data, false).map(|(plan, _)| plan)
+}
+
 /// Bake the first frame and retain warnings about calls deferred until launch.
 pub fn bake_with_warnings<D: DataSource>(
+    plan: Plan,
+    data: D,
+) -> Result<(Plan, Vec<String>), BakeError> {
+    bake_inner(plan, data, true)
+}
+
+fn bake_inner<D: DataSource>(
     mut plan: Plan,
     data: D,
+    answered: bool,
 ) -> Result<(Plan, Vec<String>), BakeError> {
     // The manifest names the app. An unnamed stand-in source preserves it;
     // Runner::boot refuses a nonempty source identity that disagrees.
     if plan.app_id.is_empty() {
         plan.app_id = data.app_id().to_string();
     }
-    let runner = first_frame(&plan, data, true)?;
+    let runner = first_frame(&plan, data, answered)?;
     let sources = runner.resource_sources();
     plan.clear_account_initials(sources);
     let mut b = PlanBuilder::from_plan(plan);
@@ -29,7 +43,7 @@ pub fn bake_with_warnings<D: DataSource>(
     let plan = runner.plan();
     for (i, row) in plan.resources.iter().enumerate() {
         if matches!(plan.str(row.source), "exactGeometry" | "exactNativeChain")
-            || plan.str(plan.type_(row.ty).name) == Plan::SPLIT_READ
+            || plan.is_split_viewport(row.ty)
             || sources.get(i).is_some_and(|source| source.account_scoped())
             || !row.each.is_empty()
             || plan.pagination(ResourcesId(i as u32)).is_some()
@@ -192,8 +206,7 @@ fn fact_shape(
         }
         let name = plan.str(row.name);
         let ty = plan.type_(row.ty);
-        if (source == exact_plan_analysis::viewport::SOURCE
-            && plan.str(ty.name) == Plan::SPLIT_READ)
+        if (source == exact_plan_analysis::viewport::SOURCE && plan.is_split_viewport(row.ty))
             || (source == exact_plan::page::SOURCE && name == exact_plan::page::KEYBOARD)
         {
             continue;

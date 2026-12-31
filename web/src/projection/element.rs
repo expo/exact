@@ -71,7 +71,7 @@ pub(super) fn open(
         page.note_popover(plan, at);
     }
     if census.native {
-        for key in crate::census::sites(&authored) {
+        for key in crate::census::sites(site, &authored) {
             if !census.drops(&key) {
                 census.record(key, "markup");
             }
@@ -98,8 +98,15 @@ pub(super) fn open(
         String::new()
     };
     let live_key = |prefix: char| {
-        live.then(|| format!(" data-k=\"{prefix}{}{suffix}\"", site.0))
-            .unwrap_or_default()
+        live.then(|| {
+            let mut key = format!(" data-k=\"{prefix}{}{suffix}\"", site.0);
+            key.push_if(
+                prefix == 'n' && plan.marked_scroller(site.0 as usize),
+                " data-exact-scroll",
+            );
+            key
+        })
+        .unwrap_or_default()
     };
     // The outlet adopts visits as direct children. A window rail would be
     // adopted as the first visit and leave its old row inside the new one.
@@ -149,7 +156,7 @@ pub(super) fn open(
         if !*live {
             for id in authored.bindings.iter() {
                 if !page.active.bound(site, plan.binding(id).id) {
-                    census.record(format!("binding {}", id.0), "markup");
+                    census.record(crate::census::binding_key(site, id), "markup");
                 }
             }
         }
@@ -506,7 +513,7 @@ pub(super) fn open(
                     let art =
                         props::symbol(plan, value.as_str().unwrap_or_default()).map_err(needs)?;
                     attrs.push_str(&art.attributes(plan, site.0 as usize, decorative, node));
-                    page.file_symbol |= art.mask.is_some();
+                    art.note_retry(&mut page.file_symbol);
                     symbol = Some(art);
                 }
                 PropId::Min if stepped_range => {}
@@ -733,7 +740,7 @@ pub(super) fn open(
                 && !*live
                 && !crate::active::reads_state(plan, b.expr)
             {
-                census.record(format!("binding {}", binding.0), "markup");
+                census.record(crate::census::binding_key(site, binding), "markup");
             }
         }
         census.record(key, "markup");

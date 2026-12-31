@@ -30,6 +30,7 @@ impl Services for Server {
     fn stop(&mut self, token: Token) {
         let _ = self.0.send(Heard::Stopped(token));
     }
+    fn close_opening(&mut self, _: u64) {}
 }
 
 struct Session {
@@ -105,7 +106,18 @@ impl Session {
 
 fn value(answered: &Receiver<Answer>) -> Result<Value, Failure> {
     let answer = answered.recv_timeout(LONG).expect("an answer");
-    answer.map(|bytes| Value::from_bytes(&bytes).unwrap())
+    answer.map(|val| match val {
+        exact_library_carrier::AnswerValue::Bytes(bytes) => Value::from_bytes(&bytes).unwrap(),
+        exact_library_carrier::AnswerValue::Table(_) => panic!("expected Value answer, got Table"),
+    })
+}
+
+fn table_answer(answered: &Receiver<Answer>) -> Result<Table, Failure> {
+    let answer = answered.recv_timeout(LONG).expect("an answer");
+    answer.map(|val| match val {
+        exact_library_carrier::AnswerValue::Table(table) => table,
+        exact_library_carrier::AnswerValue::Bytes(_) => panic!("expected Table answer, got Value"),
+    })
 }
 
 fn waits(answered: &Receiver<Answer>) -> bool {
@@ -531,5 +543,158 @@ fn a_dropped_call_gets_no_answer_and_stops_its_request() {
         assert!(read.recv().is_err());
         assert_eq!(session.get("count", vec![]), Ok(count(3, false)));
         session.carrier.close();
+    });
+}
+
+#[test]
+fn a_call_runs_two_hundred_concurrent_requests_with_timeout_and_returns_all_replies() {
+    each(|language, library| {
+        let session = Session::new(library);
+        let fan = session.ask("fanOut", vec![Value::Number(200.0)]);
+        let mut tokens = Vec::with_capacity(200);
+        for _ in 0..200 {
+            let (token, request) = session.sent();
+            assert_eq!(request.method, "GET", "{language}");
+            assert_eq!(
+                request.timeout,
+                exact_library_carrier::Timeout::LimitMs(2500),
+                "{language}"
+            );
+            tokens.push(token);
+        }
+        for token in tokens {
+            session.replies.give(token, ok(200, "ok"));
+        }
+        assert_eq!(value(&fan), Ok(Value::Number(200.0)), "{language}");
+        session.carrier.close();
+    });
+}
+
+#[test]
+fn spawned_session_work_outlives_caller_cancellation_and_stops_on_close() {
+    each(|language, library| {
+        let session = Session::new(library);
+        let (call_id, fg_answer) = session.ask_with("spawnWork", vec![], vec![]);
+        let mut fg_token = None;
+        let mut bg_token = None;
+        for _ in 0..2 {
+            let (token, request) = session.sent();
+            if request.url.ends_with("/bg") {
+                assert_eq!(
+                    request.timeout,
+                    exact_library_carrier::Timeout::None,
+                    "{language}"
+                );
+                bg_token = Some(token);
+            } else if request.url.ends_with("/fg") {
+                assert_eq!(
+                    request.timeout,
+                    exact_library_carrier::Timeout::Idle,
+                    "{language}"
+                );
+                fg_token = Some(token);
+            } else {
+                panic!("{language} unexpected request url: {}", request.url);
+            }
+        }
+        let fg_token = fg_token.expect("foreground token");
+        let bg_token = bg_token.expect("background token");
+
+        // Dropping the calling source stops /fg, NOT the session-owned /bg request.
+        session.carrier.drop_call(call_id);
+        assert_eq!(session.stopped(), fg_token, "{language}");
+        assert!(fg_answer.recv().is_err(), "{language}");
+        assert!(
+            session
+                .heard
+                .recv_timeout(Duration::from_millis(50))
+                .is_err(),
+            "{language}: spawned session request was stopped when caller dropped"
+        );
+
+        // Closing the opening stops the spawned session request.
+        assert_eq!(
+            session.get("signOut", vec![]),
+            Ok(Value::Unit),
+            "{language}"
+        );
+        assert_eq!(session.stopped(), bg_token, "{language}");
+        session.carrier.close();
+    });
+}
+
+#[test]
+fn a_library_hands_over_a_table_and_passes_one_through() {
+    let over_16_mib = 17usize << 20;
+    let payload: Vec<u8> = (0..over_16_mib).map(|i| (i % 251) as u8).collect();
+    let shared_input = Table::new(&payload);
+    each(|language, library| {
+        let session = Session::new(library);
+
+        // 1. Hand over a small table and a > 16 MiB table without a copy.
+        for size in [4_096usize, over_16_mib] {
+            let received =
+                table_answer(&session.ask("makeTable", vec![Value::Number(size as f64)]))
+                    .unwrap_or_else(|e| panic!("{language} makeTable({size}) failed: {e:?}"));
+            assert_eq!(received.bytes().len(), size, "{language}");
+            assert_eq!(received.bytes()[0], 0, "{language}");
+            assert_eq!(
+                received.bytes()[size - 1],
+                ((size - 1) % 251) as u8,
+                "{language}"
+            );
+            assert_eq!(
+                received.bytes()[size / 2],
+                ((size / 2) % 251) as u8,
+                "{language}"
+            );
+        }
+
+        // 2. Pass an incoming > 16 MiB table back in the same turn with zero copy.
+        let input_ptr = shared_input.bytes().as_ptr() as usize;
+        let (_, echoed_now) = session.ask_with(
+            "echoTable",
+            vec![Value::Number(0.0)],
+            vec![shared_input.clone()],
+        );
+        let echoed_now = table_answer(&echoed_now)
+            .unwrap_or_else(|e| panic!("{language} echoTable(0) failed: {e:?}"));
+        assert_eq!(echoed_now.bytes().len(), over_16_mib, "{language}");
+        assert_eq!(
+            echoed_now.bytes().as_ptr() as usize,
+            input_ptr,
+            "{language} echoTable(0) copied instead of passing through"
+        );
+
+        // 3. Keep an incoming > 16 MiB table across an HTTP turn and return it with zero copy.
+        let (_, echoed_later) = session.ask_with(
+            "echoTable",
+            vec![Value::Number(1.0)],
+            vec![shared_input.clone()],
+        );
+        let (token, _) = session.sent();
+        session.replies.give(token, ok(200, "ok"));
+        let echoed_later = table_answer(&echoed_later)
+            .unwrap_or_else(|e| panic!("{language} echoTable(1) failed: {e:?}"));
+        assert_eq!(echoed_later.bytes().len(), over_16_mib, "{language}");
+        assert_eq!(
+            echoed_later.bytes().as_ptr() as usize,
+            input_ptr,
+            "{language} echoTable(1) copied instead of passing through"
+        );
+
+        // 4. A handed-over table stays valid after `close()` and can be dropped from another thread.
+        let kept_past_close =
+            table_answer(&session.ask("makeTable", vec![Value::Number(65_536.0)])).unwrap();
+        session.carrier.close();
+        let checked = std::thread::spawn(move || {
+            let b = kept_past_close.bytes();
+            let ok = b.len() == 65_536 && b[0] == 0 && b[65_535] == (65_535 % 251) as u8;
+            drop(kept_past_close);
+            ok
+        })
+        .join()
+        .unwrap();
+        assert!(checked, "{language}");
     });
 }

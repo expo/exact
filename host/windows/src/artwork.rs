@@ -2,7 +2,8 @@
 use crate::detail::Detail;
 use crate::picture::File;
 use crate::web_pictures::Web;
-use display::host::artwork::{Art, Artist, Part, Subject};
+use display::frame::Place;
+use display::host::artwork::{Art, Artist, Near, Part, Subject};
 use display::{Picture, Pictures};
 use exact_core_plan::vocab::{NodeType, PropId};
 use exact_plan::{BindingKind, Plan};
@@ -21,6 +22,17 @@ const KEPT: usize = 4 << 20;
 /// How long a finished picture waits for a page that moved on.
 const UNTAKEN: Duration = Duration::from_secs(10);
 
+#[cfg(feature = "provider-images")]
+#[derive(Clone, Default)]
+pub struct Decoders(pub BTreeMap<String, exact_linux_api::providers::Decoder>);
+
+#[cfg(feature = "provider-images")]
+impl std::fmt::Debug for Decoders {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.0.keys()).finish()
+    }
+}
+
 /// What a package holds beside its plan.
 #[derive(Clone, Debug, Default)]
 pub struct Artwork {
@@ -33,6 +45,10 @@ pub struct Artwork {
     /// Where the app saves files, which `app:/data/` names.
     #[cfg(feature = "own-pictures")]
     pub folder: Option<std::path::PathBuf>,
+    #[cfg(feature = "provider-images")]
+    pub decoders: Option<Box<Decoders>>,
+    #[cfg(feature = "clipboard-read-image")]
+    pub(crate) pasted: exact_linux_api::pasted::Pasted,
 }
 
 impl Artwork {
@@ -57,6 +73,10 @@ impl Artwork {
             codec: Default::default(),
             #[cfg(feature = "own-pictures")]
             folder: None,
+            #[cfg(feature = "provider-images")]
+            decoders: None,
+            #[cfg(feature = "clipboard-read-image")]
+            pasted: Default::default(),
         })
     }
 
@@ -148,9 +168,10 @@ pub(crate) fn pictures(
 ) -> (Pictures, Box<dyn Artist>) {
     let sizes = Sizes::default();
     #[cfg(feature = "own-pictures")]
-    let mut own = artwork.folder.clone().map(|folder| {
-        crate::own_pictures::Files::new(folder, artwork.codec.clone(), detail.clone(), wake.clone())
-    });
+    let mut own = artwork
+        .folder
+        .as_ref()
+        .map(|_| crate::own_pictures::Files::new(artwork.clone(), detail.clone(), wake.clone()));
     let painter = Painter {
         artwork: artwork.clone(),
         local: sizes.clone(),
@@ -179,17 +200,20 @@ pub(crate) fn pictures(
                 return None;
             }
             // The uniform renderer decodes on threads of its own.
-            let small = cfg!(feature = "uniform") || !exact_linux_api::large_jpeg(bytes);
+            let small = cfg!(feature = "uniform")
+                || !(exact_linux_api::large_jpeg(bytes) || detail.can_wait(source));
             let (packed, detail_of) = (artwork.clone(), detail.clone());
             let decode = move |source: &str| {
                 let codec = packed.codec.clone();
                 let bytes = Arc::new(Packed(packed, source.to_owned()));
-                crate::picture::shown(bytes, File::Named, &codec, detail_of.cover(source))
+                crate::picture::shown(bytes, File::Named, &codec, &detail_of.cover(source, true))
             };
             let shown = match large.take(source) {
                 Some(Some(shown)) => shown,
                 Some(None) => return None,
                 None if small => decode(source),
+                // The next one that is done wakes the page, which asks again.
+                None if large.full() => return None,
                 None => {
                     let wake = wake.clone();
                     let done = move || {
@@ -322,10 +346,18 @@ impl Artist for Painter {
         Some(picture)
     }
 
-    fn drawn(&mut self, source: &str, size: (u32, u32)) {
-        if self.detail.drawn(source, size) {
+    fn drawn(&mut self, source: &str, place: Place) {
+        if self.detail.drawn(source, place) {
             (self.wake)();
         }
+    }
+
+    fn expects(&mut self, source: &str, near: Near) {
+        self.detail.expects(source, near);
+    }
+
+    fn keeps(&mut self, sources: &[&str], left: bool) {
+        self.detail.keeps(sources, left);
     }
 
     fn wants(&self, source: &str) -> bool {

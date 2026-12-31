@@ -412,6 +412,10 @@ impl Scope for BakeScope<'_> {
 
     // The evaluator asks for the body of an unsettled derive when it runs it.
     fn executable(&self, id: u32) -> Option<Rc<[Step]>> {
+        if id & exact_core_eval::FUNCTION != 0 {
+            let body = exact_core_eval::executable_code(self.plan, id)?;
+            return self.state.lowered_code(self.plan, body, 0).ok();
+        }
         self.state.read.borrow_mut().insert(id as usize);
         self.state.derives.get(id as usize).and_then(|s| s.clone())
     }
@@ -759,7 +763,12 @@ impl BakedSession {
                 let reads_before = store.reads();
                 let draws_before = store.entropy_draws();
                 store.set_clock_ms(0.0);
-                let answer = data.answer(&mut store, &source, &args);
+                let answer = data.answer_for(
+                    exact_data_seam::Target::Resource(i),
+                    &mut store,
+                    &source,
+                    &args,
+                );
                 let reads = store.reads() - reads_before;
                 let draws = store.entropy_draws() - draws_before;
                 if reads > 0 {

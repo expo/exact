@@ -97,6 +97,7 @@ pub(super) fn init(
             worker: false,
             mixer: false,
             shake: false,
+            models: false,
         });
     }
     plan.facts.worlds = worlds;

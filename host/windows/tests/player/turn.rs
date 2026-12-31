@@ -737,3 +737,30 @@ fn seeded_video_fits_before_clipping_and_yields_to_a_cover() {
         );
     }
 }
+
+#[test]
+fn seeded_bounds_added_while_playing_report_the_time_from_their_start() {
+    let track = AudioTrack {
+        node: 1,
+        generation: 1,
+        source: "clip".into(),
+        paused: false,
+    };
+    let told = |state: &mut State| match state.take_event(true) {
+        Some(AudioEvent::TimeUpdate(seconds)) => Some(seconds),
+        _ => None,
+    };
+    let mut state = State::default();
+    state.video = true;
+    state.update(Some(&track));
+    let load = state.load;
+    state.sample(load, Sample::Position(3 * audio::SECOND));
+    assert_eq!(told(&mut state), Some(3.));
+
+    let before = state.epoch();
+    state.attached(load, audio::SECOND);
+    assert_ne!(state.epoch(), before, "a position read earlier is stale");
+    assert_eq!(told(&mut state), Some(1.));
+    assert!(state.sample(load, Sample::Position(2 * audio::SECOND)));
+    assert_eq!(told(&mut state), Some(2.));
+}

@@ -1,0 +1,21 @@
+{
+  "app": { "id": "dev.exact.suite.action", "name": "SuiteAction" },
+  "auth": {
+    "kind": "oauth2-pkce",
+    "issuer": "https://id.example",
+    "clientId": "suite-action",
+    "authorizationEndpoint": "https://id.example/authorize",
+    "tokenEndpoint": "https://id.example/token",
+    "userInfoEndpoint": "https://id.example/me",
+    "resource": "https://api.example.test/action",
+    "scopes": ["openid"],
+    "callback": "dev.exact.suite.action:/oauth",
+    "secret": "auth.access_token",
+    "web": {
+      "kind": "cookie-session",
+      "session": "/auth/session",
+      "signIn": "/auth/sign-in",
+      "signOut": "/auth/sign-out"
+    }
+  }
+}

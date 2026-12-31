@@ -67,7 +67,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else {
             None
         };
-        self.resize_placed_at::<true>(next, gap, Some(window), native, false)
+        let mut width = next.width;
+        if self.view.sites.custom_sidebar() {
+            if let Some(frames) = frames {
+                width = (f64::from(frames.content.width) / frames.page_zoom) as f32;
+            }
+        }
+        self.resize_placed_at::<true>(next, gap, Some(window), native, false, width)
     }
 
     fn resize_with_insets(&mut self, viewport: Viewport, insets: SafeAreaInsets) -> Verdict {
@@ -81,7 +87,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             next.font = viewport.font;
             next.safe_area = insets;
             let gap = self.window.layout_env().keyboard_gap;
-            return self.resize_placed_at::<true>(next, gap, None, None, false);
+            return self.resize_placed_at::<true>(next, gap, None, None, false, next.width);
         }
         self.log.resize_refused = None;
         let Some(values) = LayoutEnv::edges_units(inset_edges(insets)) else {
@@ -94,6 +100,31 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    /// Keep the window with the boxes that can follow it. It affects only paint.
+    pub fn set_window_corners(&mut self, frame: [f32; 4], radii: [f32; 4]) -> Verdict {
+        if !frame.into_iter().all(f32::is_finite)
+            || frame[2] <= 0.
+            || frame[3] <= 0.
+            || !radii.into_iter().all(|r| r.is_finite() && r >= 0.)
+        {
+            return Verdict::AppRefused;
+        }
+        let window = exact_core_plan::paint::WindowCorners { frame, radii };
+        let sample = self.view.sites.concentric.get_mut();
+        if sample.as_ref().is_some_and(|held| held.window == window) {
+            return Verdict::Idle;
+        }
+        self.drain();
+        let sample = self.view.sites.concentric.get_mut();
+        let held = sample.get_or_insert_with(Default::default);
+        held.window = window;
+        if held.boxes.is_empty() {
+            return Verdict::Idle;
+        }
+        self.view.status.changed(true);
+        Verdict::Accepted
+    }
+
     /// Give `env(-exact-display-corner-radius)` its value, in points. `None` leaves the name
     /// undefined, so that a fallback applies. Only the boxes that read it are published again.
     pub fn set_display_corner(&mut self, radius: Option<f32>) -> Verdict {
@@ -114,6 +145,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 self.window.viewport,
                 self.window.body,
                 Sample {
+                    points: self.window.points.unwrap_or(env.viewport),
                     preferences: self.window.preferences(),
                     ..Sample::from_env(&env)
                 },

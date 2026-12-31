@@ -16,7 +16,7 @@ const MAP: &str = "out.plan.map.json";
 
 #[test]
 fn native_build_refuses_inline_screenshot_steps_before_writing_a_plan() {
-    let app = App::new("screenshot-target");
+    let app = App::new();
     let source = r#"component App:
   view:
     box testId="stage"
@@ -39,7 +39,7 @@ test "read":
 
 #[test]
 fn typescript_requires_tools_and_names_the_entry_that_refuses_the_module() {
-    let app = App::new("typescript-unsupported");
+    let app = App::new();
     app.write(
         "app.contract",
         include_str!("../fixtures/typescript-unsupported/app.contract"),
@@ -117,7 +117,7 @@ component Card:
 
 #[test]
 fn activity_text_in_a_typescript_app_is_separate_from_its_native_inputs() {
-    let app = App::new("activity-text");
+    let app = App::new();
     app.write(
         "app.json",
         r#"{"app":{"id":"dev.exact.test","name":"Test"},"live_activities":[
@@ -200,7 +200,7 @@ fn activity_text_in_a_typescript_app_is_separate_from_its_native_inputs() {
 
 #[test]
 fn watch_entry_needs_no_phone_code_and_refuses_app_calls_before_publishing() {
-    let app = App::new("watch-typescript");
+    let app = App::new();
     let mut manifest = serde_json::json!({
         "app": {"id": "dev.exact.test", "name": "Test"},
         "watch": {"source": "wrist.contract", "component": "Wrist"}
@@ -282,7 +282,7 @@ fn typescript_declared_grant_and_publication_are_checked_through_the_cli() {
         eprintln!("SKIP: set EXACT_TS_TOOLS_DIR to the native TypeScript tool pack");
         return;
     }
-    let app = App::new("typescript-publication");
+    let app = App::new();
     app.write(
         "app.contract",
         include_str!("../../../../apps/web-fixture/data/app.contract"),
@@ -355,8 +355,20 @@ fn typescript_declared_grant_and_publication_are_checked_through_the_cli() {
 }
 
 #[test]
+fn a_typescript_package_in_contract_is_sent_to_app_ts() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        "use convex from \"@exact/convex\"\ncomponent App\n  view\n    text \"hello\"\n",
+    );
+    let errors = diagnostics(&app.run(&["app.contract", "--json", "-o", "out.plan"]), 1);
+    let message = errors[0]["message"].as_str().unwrap();
+    assert!(message.contains("Import it in app.ts"), "{message}");
+}
+
+#[test]
 fn a_missing_standard_module_has_a_named_refusal_and_a_fix() {
-    let app = App::new("standard-unavailable");
+    let app = App::new();
     app.write(
         "app.contract",
         "use Missing from \"@exact/nonexistent\"\ncomponent App\n  view\n    text \"hello\"\n",
@@ -401,10 +413,49 @@ pub(super) fn install_driver(app: &App) -> std::path::PathBuf {
     tools
 }
 
+/// One helper refuses a field that it does not know. An older one ignores the functions of
+/// `app.rs` and cannot find `exact:app`.
+#[cfg(unix)]
+#[test]
+fn an_outdated_typescript_helper_is_named() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        include_str!("../../../../apps/web-fixture/data/app.contract"),
+    );
+    app.write("app.ts", "export {countLetters} from 'lookup'");
+    app.write(
+        "app.rs",
+        "fn twice(x: f64) -> f64 { x * 2.0 }\nexact_app::export!(direct: twice);",
+    );
+    let tools = install_driver(&app);
+    for reply in [
+        "echo 'Error: unknown field `direct_hex`' >&2; exit 1",
+        r#"echo '{"Err":{"code":"contract-ts-check","message":"Cannot find module '"'exact:app'"'"}}'"#,
+    ] {
+        fs::write(
+            tools.join("bin/exact-ts-build"),
+            format!("#!/bin/sh\ncat >/dev/null\n{reply}\n"),
+        )
+        .unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
+            .args(["build", "--target", "android"])
+            .args(PLAIN)
+            .env("EXACT_TS_TOOLS_DIR", &tools)
+            .current_dir(&app.0)
+            .output()
+            .unwrap();
+        let errors = diagnostics(&out, 1);
+        let message = errors[0]["message"].as_str().unwrap();
+        assert!(message.contains("exact-ts-build is older"), "{message}");
+        assert!(message.contains("cargo install"), "{message}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn stateless_bytecode_replaces_esm_only_on_supported_native_targets() {
-    let app = App::new("stateless-bytecode");
+    let app = App::new();
     app.write(
         "app.contract",
         include_str!("../../../../apps/web-fixture/data/app.contract"),
@@ -493,7 +544,7 @@ esac
 #[cfg(unix)]
 #[test]
 fn the_driver_learns_that_the_sources_share_an_actor() {
-    let app = App::new("driver-actor");
+    let app = App::new();
     app.write(
         "app.contract",
         r#"component App:
@@ -586,7 +637,7 @@ echo '{{"Ok":[{esm},"{{}}","{bytes}"]}}'
 #[cfg(unix)]
 #[test]
 fn stateless_fetch_grant_warns_on_check_and_build() {
-    let app = App::new("stateless-fetch");
+    let app = App::new();
     let tools = install_driver(&app);
     app.write(
         "app.contract",
@@ -641,7 +692,7 @@ export function countLetters(text: string) { return text.length; }
 #[cfg(unix)]
 #[test]
 fn typescript_driver_publishes_and_rolls_back_app_ibc_atomically() {
-    let app = App::new("typescript-ibc-publication");
+    let app = App::new();
     app.write(
         "app.contract",
         include_str!("../../../../apps/web-fixture/data/app.contract"),
@@ -739,7 +790,7 @@ fn typescript_driver_publishes_and_rolls_back_app_ibc_atomically() {
 
 #[test]
 fn barcode_scanner_needs_a_host_its_grant_and_known_formats() {
-    let app = App::new("barcode-scanner");
+    let app = App::new();
     let manifest = |rest: &str| {
         app.write(
             "app.json",
@@ -860,7 +911,7 @@ component App:
 
 #[test]
 fn a_viewfinder_shares_the_camera_slice_and_framing_is_web_only() {
-    let app = App::new("viewfinder");
+    let app = App::new();
     app.write(
         "app.json",
         r#"{"app":{"id":"example.scan","name":"Scan"},"packages":["@exact/media"],"grants":["media.camera"],"permissions":{"android.permission.CAMERA":"Photograph a card."},"apple":{"permissions":{"NSCameraUsageDescription":"Photograph a card."}}}"#,
@@ -901,6 +952,18 @@ component Scan:
     contract::preflight(&app.0, Some("web")).unwrap();
     contract::check_plan_target(&plan, "web", None, &file).unwrap();
     let shared = source.replace(r#" object-fit="cover" zoom=near"#, "");
+    let reporting = shared
+        .replace("takePhoto from", "CameraReport, takePhoto from")
+        .replace("  action snap:", "  action report(info: CameraReport):\n    why = info.settings.facingMode ?? \"unknown\"\n  action snap:")
+        .replace("camera-view facingMode", "camera-view settingschange=report facingMode");
+    diagnostics(&build(&reporting), 0);
+    let report = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
+    contract::check_plan_target(&report, "android", None, &file).unwrap();
+    let errors = contract::check_plan_target(&report, "ios", None, &file).unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.message.contains("settingschange")),
+        "{errors:?}"
+    );
     diagnostics(&build(&shared), 0);
     let plain = exact_plan::Plan::decode(&fs::read(&file).unwrap()).unwrap();
     for target in ["macos", "linux", "windows", "tvos"] {
@@ -1013,7 +1076,7 @@ component Scan:
 
 #[test]
 fn browser_panel_selects_only_the_appkit_slice_and_checks_saved_plans() {
-    let app = App::new("browser-panel");
+    let app = App::new();
     let source = r#"use Browser as browser-tab from "@exact/webview"
 component App:
   view:

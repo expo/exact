@@ -44,7 +44,37 @@ calls between realms, and no app has asked for one.
 
 The first call creates a realm on the session worker. Its key combines the
 session, navigation reset epoch, SHA-256 of the admitted bytecode and runtime
-generation. Standalone apps have no host login. The author must reset navigation
+generation. In a single-window iOS or macOS account development app, the login worker
+owns the realm and its reply queue. A login change drops both. A navigation
+reset retires only the actor. When the door queues a call, the engine’s
+ticket boundary identifies calls from before the last reset. Calls from the
+reset action itself belong to the new epoch. The worker checks the issuing
+epoch before dispatch and the door checks it again at delivery, even after
+waiting for the store lease. A token refresh preserves the login and realm.
+The account worker runs timers, socket events and iterator pulls as
+serial turns. When a timer and a queued event are both ready, they alternate.
+The host checks that the login still owns the socket before handing each
+message to the transport. Each iterator step waits for the door to commit the previous
+one on its original ticket under the login lease. The actor owns the
+socket and closes it when its realm ends. Only the handshake visits the
+door. The actor needs a `net.websocket` grant, and the door adds the bearer
+only for the issuer origin, matching `wss` to `https` and `ws` to `http`.
+The host drops an echoed token and ends the connection. A refresh leaves
+existing sockets alone. Only a bundle with a socket grant links the transport.
+
+The account worker can await a complete
+`exact:http` reply. Each hop needs its own `net.fetch` grant and uses the
+address checked by the HTTP carrier. The door removes the fragment before
+matching the issuer origin and sending the request. Only the account door
+may add the bearer, while signed in and for the issuer origin. A 401 uses the same
+refresh and single retry as a declared request. If a reply echoes the
+bearer, only a 401 status may pass through. The door checks the login,
+navigation epoch and realm before resuming a shared promise. Each call
+keeps its own engine ticket. Retiring the realm cancels its HTTP requests
+even if the engine still expects a mutation result. This includes retirement
+by Ibex when a call exceeds its time or memory limit. Only a build with
+an HTTP actor links the Swift relay and reads its port from the request.
+In apps without a host login the author must reset navigation
 at sign-out and on every change of user. State changes alone preserve the
 realm. Every navigation reset retires it. Unguarded resets stay local to the
 window. Guarded routes keep their existing shared authentication fence.
@@ -55,7 +85,7 @@ The pump records the epoch of each outgoing actor ticket. It sends every
 completion through the engine with the original capability. A reset can
 overtake a resource call before the worker knows whether it returns an
 iterator. A resource that still awaits that call asks again on a fresh ticket
-(LLP 1209.001 D1). For a mutation, a page or an `each` member, the pump
+(LLP 1209.001 D1). For a mutation or a page, the pump
 replaces the retired actor's result with a source-named failure. Replies
 from outside the actor pass through unchanged. The engine decides whether
 the caller can still receive the answer. A provider operation belongs to the

@@ -6,13 +6,18 @@ use exact_scene::{Font, Item, Kind, Node, Tables, Text, TextColour, TextStyle};
 
 #[cfg(exact_accent_roles)]
 pub(crate) mod accents;
+#[cfg(all(exact_native, exact_bottom_bar))]
+pub(crate) mod bottom_bar;
 #[cfg(exact_translate_math)]
 pub(crate) mod offsets;
 mod project;
+#[cfg(all(exact_native, exact_window_rotors))]
+pub(crate) mod rotors;
 mod sites;
 mod structure;
 mod typeset;
 mod update;
+pub(crate) mod visibility;
 pub(super) use sites::Sites;
 
 impl<const SELECT: u32> Sites<SELECT> {
@@ -24,7 +29,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         sides: &mut exact_scene::Sides,
     ) -> Result<Item, String> {
         let kind = if site.node_type == NodeType::Control as u8 {
-            Self::kind(&self.plan, site, Some(&host.row), self.hidden_text)
+            Self::kind(&self.plan, site, Some(&host.row), self.hidden_text())
                 .map_err(fault)?
                 .0
         } else {
@@ -64,6 +69,29 @@ impl<const SELECT: u32> Sites<SELECT> {
         if const { SELECT & exact_core_plan::HIDDEN_TEXT != 0 } && site.hidden {
             return finish(record(exact_scene::flag::AUTHOREDINERT), host.children);
         }
+        if self.projects_visibility() && visibility::hidden(&core.reader(), row.id) {
+            // An empty box keeps its frame. Inertness covers children too, so only
+            // a leaf or a control that owns its caption can take it unconditionally.
+            let inert = host.children.is_empty()
+                || site.node_type != NodeType::View as u8
+                || row.properties.flag(PropId::Inert as u16) == Some(true);
+            let flags = if inert {
+                exact_scene::flag::AUTHOREDINERT
+            } else {
+                0
+            };
+            let empty = Node::new(
+                node,
+                generation,
+                Kind::Box as u32,
+                flags,
+                x,
+                y,
+                width,
+                height,
+            );
+            return finish(empty, host.children);
+        }
         if cfg!(exact_text_root) {
             let text = row.text.try_string().map_err(fault)?;
             #[cfg(exact_android_canvas)]
@@ -93,11 +121,24 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(all(exact_native, exact_list_rotors))]
         if let Some(name) = carried_ref.and_then(|set| carried::column_text(set, PropId::ListRotor))
         {
-            insert(
-                sides,
-                exact_scene::ListRotor::new(node),
-                name.try_string().map_err(fault)?,
-            );
+            let name = name.try_string().map_err(fault)?;
+            #[cfg(exact_window_rotors)]
+            // Escape a mounted name so a single leading newline always marks a window.
+            let name = if name.starts_with('\n') && cfg!(target_os = "ios") {
+                format!("\n{name}")
+            } else if const { SELECT & exact_core_plan::WINDOWS != 0 } {
+                let declaration = self.plan.node(exact_plan::NodesId(site.declaration));
+                if exact_core_plan::node_bindings(&self.plan, &declaration)
+                    .any(|b| exact_core_plan::window_rotor(&b))
+                {
+                    rotors::project(core, row.id, name)
+                } else {
+                    name
+                }
+            } else {
+                name
+            };
+            insert(sides, exact_scene::ListRotor::new(node), name);
         }
         #[cfg(all(exact_native, exact_keyboard_context))]
         if kind == Kind::Field {
@@ -217,15 +258,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     .and_then(|t| t.try_string().ok());
                 let control = dynamic_type.as_deref().or_else(|| site.control(&self.plan));
                 let margins = extended.map(|e| e.field_margins()).unwrap_or_default();
-                crate::native::field(sides, node, margins, site, control, row, linked)?;
-                #[cfg(exact_field_decorations)]
-                crate::native::decorations::publish(
-                    &self.plan,
-                    sides,
-                    node,
-                    &row.properties,
-                    self.columns,
-                )?;
+                crate::native::field(sides, node, margins, site, control, row, linked, &self.plan)?;
                 #[cfg(exact_inline_atoms)]
                 self.atoms.publish_field(
                     &self.plan,
@@ -254,6 +287,10 @@ impl<const SELECT: u32> Sites<SELECT> {
                         sides,
                     );
                 }
+            }
+            #[cfg(exact_bottom_bar)]
+            if kind == Kind::Scroll {
+                bottom_bar::reserve(&core.reader(), row, node, sides);
             }
             #[cfg(any(exact_host_appkit, not(exact_core_product)))]
             if kind == Kind::Scroll
@@ -637,10 +674,11 @@ impl<const SELECT: u32> Sites<SELECT> {
         // UIKit can publish a text button without linking the native side tables.
         let text_action = cfg!(exact_native)
             || (cfg!(target_os = "ios") && SELECT & exact_core_plan::PROPERTY_WORDS != 0);
-        // Without native_flags a pressed layout box still needs a UIKit control.
-        let box_action = cfg!(all(target_os = "ios", not(exact_native)))
-            && SELECT & exact_core_plan::CARRIED != 0
-            && kind == Kind::Box;
+        // Without native_flags a pressed layout box still needs a control on Apple hosts.
+        let box_action = !cfg!(exact_native)
+            && kind == Kind::Box
+            && (cfg!(exact_host_appkit)
+                || cfg!(target_os = "ios") && SELECT & exact_core_plan::CARRIED != 0);
         let activation = if (text_action && kind == Kind::Text || box_action) && site.press {
             exact_scene::flag::PRESSABLE | exact_scene::flag::FOCUSABLE
         } else {
@@ -703,7 +741,11 @@ impl<const SELECT: u32> Sites<SELECT> {
                 use exact_scene::flag as f;
                 let mut flags =
                     (columns.flags)(&row.properties, flags, [f::FOCUSABLE, f::DISABLED]);
-                if carried_flag(PropId::Inert) {
+                let state = (columns.state)(&row.properties);
+                if carried_flag(PropId::Inert)
+                    || columns.visibility()
+                        && state.authored.0 & exact_scene::state::DISPLAYNONE != 0
+                {
                     flags |= f::AUTHOREDINERT;
                 }
                 if carried_flag(PropId::Autofocus) {
@@ -713,7 +755,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 if loading == crate::carried::ImageLoading::Lazy {
                     flags |= f::IMAGELAZY;
                 }
-                (flags, (columns.state)(&row.properties))
+                (flags, state)
             }
             _ => (flags, Default::default()),
         };
@@ -820,17 +862,25 @@ impl<const SELECT: u32> Sites<SELECT> {
         #[cfg(all(exact_native, exact_list_selection))]
         if kind == Kind::Scroll && self.list_selection(site.declaration).is_some() {
             use exact_scene::state::{BOUNDLIST, SELECTED, SELECTIONMODE};
-            // On AppKit `SELECTED` says that the list has a selected row, which a menu can take,
-            // and `SELECTIONMODE` that its `delete=` can.
-            let held = cfg!(exact_host_appkit) && state.0 & SELECTED != 0;
-            let deletes = held
+            // Menus need a selection. A list can receive Paste even when it has no rows.
+            if site.paste {
+                side(
+                    sides,
+                    exact_scene::FieldHints {
+                        node,
+                        editor_events: 4,
+                        ..Default::default()
+                    },
+                );
+            }
+            let deletes = cfg!(exact_host_appkit)
+                && state.0 & SELECTED != 0
                 && self
                     .plan
                     .node(exact_plan::NodesId(site.declaration))
                     .handlers
                     .iter()
                     .any(|h| self.plan.handler(h).event == exact_plan::EventKind::Delete);
-            state.0 &= !(if held { 0 } else { SELECTED });
             state.0 |= if bound_list { BOUNDLIST } else { 0 };
             state.0 |= if deletes { SELECTIONMODE } else { 0 };
         } else if row
@@ -871,19 +921,37 @@ impl<const SELECT: u32> Sites<SELECT> {
                 use exact_scene::motion::hover_flag::{HAS_BG, HAS_OPACITY, HAS_SCALE};
                 let background = if look.roles & 255 == 0 { HAS_BG } else { 0 };
                 let flags = look.flags & (HAS_OPACITY | HAS_SCALE | background);
-                if look.up == 0 && flags != 0 {
-                    side(
-                        sides,
-                        exact_scene::FocusFeedback {
-                            node,
-                            flags,
-                            opacity: look.opacity,
-                            scale_x: look.scale_x,
-                            scale_y: look.scale_y,
-                            bg_light: look.bg_light,
-                            bg_dark: look.bg_dark,
-                        },
-                    );
+                if look.up == 0 {
+                    #[cfg_attr(not(target_os = "ios"), allow(unused_mut))]
+                    let mut focus = exact_scene::FocusFeedback {
+                        node,
+                        flags,
+                        opacity: look.opacity,
+                        scale_x: look.scale_x,
+                        scale_y: look.scale_y,
+                        bg_light: look.bg_light,
+                        bg_dark: look.bg_dark,
+                        ..Default::default()
+                    };
+                    #[cfg(target_os = "ios")]
+                    if let Some(line) = looks
+                        .of(site.declaration, core, row)
+                        .and_then(|l| l.outline)
+                    {
+                        [focus.outline_width, focus.outline_offset] = line.dimensions(core, row);
+                        focus.outline = if focus.outline_width == 0. {
+                            1
+                        } else if let Some(colour) = line.colour {
+                            [focus.outline_light, focus.outline_dark] =
+                                hover::outline_ink(row, colour);
+                            2
+                        } else {
+                            3
+                        };
+                    }
+                    if flags != 0 || focus.outline != 0 {
+                        side(sides, focus);
+                    }
                 }
             }
         }
@@ -1221,13 +1289,13 @@ impl<const SELECT: u32> Sites<SELECT> {
                         .and_then(|s| s.try_string().ok())
                         .unwrap_or_default()
                 });
-            #[cfg(all(exact_list_selection, exact_host_appkit))]
+            #[cfg(all(exact_list_selection, any(exact_host_appkit, target_os = "ios")))]
             let takes_keys = self
                 .plan
                 .nodes
                 .get(site.declaration as usize)
                 .is_some_and(|n| exact_core_plan::lists::takes_menu_keys(&self.plan, &n));
-            #[cfg(not(all(exact_list_selection, exact_host_appkit)))]
+            #[cfg(not(all(exact_list_selection, any(exact_host_appkit, target_os = "ios"))))]
             let takes_keys = false;
             if !menu_placement.is_empty() || !key_shortcuts.is_empty() || takes_keys {
                 let title = sides
@@ -1259,7 +1327,9 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         let is_markdown =
             !cfg!(exact_no_markdown) && kind == Kind::Text && carried::markdown_in(carried_ref);
-        if let Some(mut text) = fields.text {
+        #[cfg(all(exact_native, exact_field_decorations))]
+        let mut before_transform = None;
+        let displayed = if let Some(mut text) = fields.text {
             let record = Text::new(node);
             #[cfg(exact_native)]
             let record = crate::submit::text_record(self, site, record);
@@ -1267,11 +1337,24 @@ impl<const SELECT: u32> Sites<SELECT> {
                 let transform = computed_style.as_deref().map_or(0, |s| s.text_transform());
                 // The Markdown reader transforms the words it shows, never the source.
                 if transform != 0 && !is_markdown {
-                    text =
+                    let shown =
                         exact_core::style_ir::apply_text_transform(&text, transform).into_owned();
+                    #[cfg(all(exact_native, exact_field_decorations))]
+                    {
+                        before_transform = Some((text, transform));
+                    }
+                    text = shown;
                 }
                 #[cfg(not(any(exact_core_no_std, exact_no_markdown)))]
                 if is_markdown {
+                    #[cfg(all(exact_native, exact_field_decorations))]
+                    if transform != 0
+                        && carried_ref
+                            .and_then(|set| carried::column_text(set, PropId::Decorations))
+                            .is_some()
+                    {
+                        before_transform = Some((carried::markdown_text(&text, 0), transform));
+                    }
                     #[cfg(not(exact_inline_atoms))]
                     let pieces = carried::markdown_pieces(&text, transform);
                     #[cfg(exact_inline_atoms)]
@@ -1319,6 +1402,23 @@ impl<const SELECT: u32> Sites<SELECT> {
                     text = hyphens.shown(text.into()).into_owned();
                 }
             }
+            Some((record, text))
+        } else {
+            None
+        };
+        #[cfg(all(exact_native, exact_field_decorations))]
+        if matches!(kind, Kind::Field | Kind::Text) {
+            crate::decorations::publish(
+                &self.plan,
+                sides,
+                node,
+                &row.properties,
+                self.columns,
+                displayed.as_ref().map_or("", |(_, text)| text),
+                before_transform,
+            )?;
+        }
+        if let Some((record, text)) = displayed {
             insert(sides, record, text);
         }
         #[cfg(exact_tier2_text)]

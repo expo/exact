@@ -291,6 +291,10 @@ final class MacControlServer {
   @MainActor
   private func handleRequest(_ request: Message?) async -> Message {
     guard let cmd = request else { return Self.failure("invalid request") }
+    if let host, let answer = previewRequest(host, cmd) {
+      inspected = nil
+      return answer
+    }
     if attached { return sessionRecord(cmd) }
     guard let host else { return Self.failure("host closed") }
     func currentURL() -> String { host.session.map { queryAppSessionURL($0) } ?? "/" }
@@ -398,7 +402,7 @@ final class MacControlServer {
         }
       }
       do {
-        _ = try host.captureSnapshotPNG(to: URL(fileURLWithPath: path), complete: true)
+        try await host.captureControlPage(to: URL(fileURLWithPath: path))
       } catch is SessionView.MissingWorldFrame {
         return Self.failure("a Metal world has not drawn a frame at this size yet")
       } catch {
@@ -455,6 +459,11 @@ final class MacControlServer {
   }
 }
 
+@inline(__always) private func previewSites(_: some NSView) -> URL? { nil }
+@inline(__always) private func previewRequest(_: some NSView, _: [String: Any]) -> [String: Any]? {
+  nil
+}
+
 extension MacControlServer {
   @MainActor private func sessionRecord(_ record: Message) -> Message {
     guard let window = host?.commandWindow,
@@ -503,7 +512,9 @@ extension MacControlServer {
         return Self.failure("No mounted node named \(name)")
       }
       if inspected !== view {
-        guard let url = Bundle.main.url(forResource: "app", withExtension: "sites"),
+        guard
+          let url = previewSites(view)
+            ?? Bundle.main.url(forResource: "app", withExtension: "sites"),
           let data = try? Data(contentsOf: url), installMacSites(session, data)
         else { return Self.failure("This build has no development source table.") }
         inspected = view

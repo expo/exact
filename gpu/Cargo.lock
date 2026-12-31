@@ -249,6 +249,7 @@ dependencies = [
  "exact-gpu-bake",
  "exact-gpu-device",
  "exact-gpu-manifest",
+ "exact-gpu-vulkan",
 ]
 
 [[package]]

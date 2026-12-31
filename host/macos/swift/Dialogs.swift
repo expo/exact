@@ -158,7 +158,7 @@ final class MacDialogOpening {
 final class MacDialogHost {
   weak var host: SessionView?
   let transitions = MacSheetTransitions()
-  private let background: Bool
+  let background: Bool
 
   init(background: Bool = ProcessInfo.processInfo.arguments.contains("--exact-background")) {
     self.background = background
@@ -186,10 +186,6 @@ final class MacDialogHost {
   }
   var openDialogIds: Set<UInt32> {
     surfaceCount == 0 ? [] : Set(openSheets.keys).union(openAlerts.keys).union(openPopovers.keys)
-  }
-  /// What the sheet in front holds. In the background a card over the page stands for the sheet.
-  var frontSheet: NSView? {
-    stack.last { openSheets[$0.node] != nil }.flatMap { host?.views[$0.node]?.superview }
   }
   func isOpenDialog(_ id: UInt32) -> Bool {
     openSheets[id] != nil || openAlerts[id] != nil || openPopovers[id] != nil
@@ -491,6 +487,7 @@ final class MacDialogHost {
       let targetGeneration, current.node(tgt)?.generation == targetGeneration
     else { return true }
     // Resolve toggle-popover against the stack left by the action.
+    if handlePageMenu(host, current, buttonId, tgt, cmd) { return true }
     if cmd == 6 { cmd = isOpenDialog(tgt) ? 5 : 4 }
     runCommand(cmd, tgt, buttonId, explicit: false)
     return true
@@ -870,7 +867,7 @@ final class MacDialogHost {
 
   // A single turn can close and reopen the same mount. Preserve its first
   // old state and final new state, including a round trip (LLP 1021).
-  private func notifyToggle(_ opening: MacDialogOpening, open: Bool) {
+  func notifyToggle(_ opening: MacDialogOpening, open: Bool) {
     guard macosHasToggleEvents else { return }
     let next = open ? "open" : "closed"
     if toggles.isEmpty {

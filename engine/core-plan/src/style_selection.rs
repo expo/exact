@@ -206,9 +206,9 @@ impl<'p, const SELECT: u32> StyleOptOuts<'p, SELECT> {
                 );
             }
             let excluded = match (self.preview || matches!(self.host, AppKit | UIKit), kind) {
-                (true, Some(Text)) if self.host != UIKit => true,
+                (true, Some(Text)) if self.host != UIKit && self.host != AppKit => true,
                 (wide, Some(Text)) => {
-                    (wide || *passive) && !grouped_inline_run(&self.mounts, &node)
+                    (wide || *passive) && !grouped_inline_run(&self.mounts, &node, self.host)
                 }
                 (true, Some(View | Image | ScrollView | List | Pressable)) => true,
                 (_, Some(View)) => *passive,
@@ -219,9 +219,12 @@ impl<'p, const SELECT: u32> StyleOptOuts<'p, SELECT> {
     }
 }
 
-// UIKit collects a whole paragraph as one label. An exclusion on a run
-// cannot remove its substring from that label's selection document.
-fn grouped_inline_run<const SELECT: u32>(mounts: &Mounts<'_, SELECT>, node: &NodesRow) -> bool {
+// A native reader selects a whole paragraph. It cannot omit one run.
+fn grouped_inline_run<const SELECT: u32>(
+    mounts: &Mounts<'_, SELECT>,
+    node: &NodesRow,
+    host: AdmissionHost,
+) -> bool {
     let p = mounts.plan;
     use NodeType::{Control, List, Pressable, ScrollView, TextInput, View};
     let boundary = |id, _, _| {
@@ -237,7 +240,11 @@ fn grouped_inline_run<const SELECT: u32>(mounts: &Mounts<'_, SELECT>, node: &Nod
     mounts
         .ancestors_until(node.parent, node.arm, Some(&text), boundary)
         .into_iter()
-        .any(|at| selection_boundary(p, at, true) == Some(true))
+        .any(|at| {
+            selection_boundary(p, at, true) == Some(true)
+                && (host != AdmissionHost::AppKit
+                    || crate::literal_text(p, &p.node(at), PropId::SemanticTag) != Some("article"))
+        })
 }
 
 fn passive(p: &Plan, node: &NodesRow) -> bool {
@@ -338,23 +345,30 @@ pub(super) fn selection_boundary(p: &Plan, id: NodesId, uikit: bool) -> Option<b
 
 /// Whether a native text row should present a read-only selectable paragraph.
 pub fn selectable_text<const SELECT: u32>(p: &Plan, id: NodesId, host: AdmissionHost) -> bool {
-    reader_test::<SELECT>(p, host)(id)
+    reader_test::<SELECT>(p, host, false)(id)
 }
 
 pub fn paragraph_readers<const SELECT: u32>(
     p: &Plan,
     host: AdmissionHost,
 ) -> impl Iterator<Item = NodesId> + '_ {
-    let mut reader = reader_test::<SELECT>(p, host);
+    let mut reader = reader_test::<SELECT>(p, host, false);
     (0..p.nodes.len())
         .map(|i| NodesId(i as u32))
         .filter(move |&id| reader(id))
+}
+
+/// The AppKit group presenter needs at least one reader that inherits from a box.
+pub fn uses_appkit_selection_group(p: &Plan) -> bool {
+    let mut grouped = reader_test::<{ u32::MAX }>(p, AdmissionHost::AppKit, true);
+    (0..p.nodes.len()).any(|i| grouped(NodesId(i as u32)))
 }
 
 // Share the paragraph and glyph analysis across all readers of a plan.
 fn reader_test<const SELECT: u32>(
     p: &Plan,
     host: AdmissionHost,
+    groups_only: bool,
 ) -> impl FnMut(NodesId) -> bool + '_ {
     use AdmissionHost::{AppKit, UIKit};
     let leaf = crate::leaf_test(p);
@@ -375,7 +389,7 @@ fn reader_test<const SELECT: u32>(
             return false;
         }
         if requests_text_selection(p, &node) {
-            return host != UIKit || !labels_runs(p, id);
+            return !groups_only && (host != UIKit || !labels_runs(p, id));
         }
         if !matches!(host, UIKit | AppKit)
             || selection_boundary(p, id, false).is_some()
@@ -386,23 +400,28 @@ fn reader_test<const SELECT: u32>(
         }
         let mut cache = Default::default();
         let mounts = Mounts::<SELECT>::new(p, &mut cache);
-        let boundary = |at, _, _| {
-            let parent = p.node(at);
-            !matches!(
-                NodeType::from_wire(parent.node_type),
-                Some(NodeType::View | NodeType::ScrollView)
-            ) || crate::sites::press_handler(p, &parent)
-                || selection_boundary(p, at, false).is_some()
-        };
-        let article = mounts
-            .ancestors_until(node.parent, node.arm, None, boundary)
-            .into_iter()
-            .any(|at| {
+        // Article navigation crosses independent scrollers. A drag selection stops there.
+        let inherits = |article: bool| {
+            let boundary = |at, _, _| {
                 let parent = p.node(at);
-                crate::literal_text(p, &parent, PropId::SemanticTag) == Some("article")
-                    && requests_text_selection(p, &parent)
-            });
-        article
+                !(parent.node_type == NodeType::View as u8
+                    || article && parent.node_type == NodeType::ScrollView as u8)
+                    || crate::sites::press_handler(p, &parent)
+                    || selection_boundary(p, at, false).is_some()
+            };
+            mounts
+                .ancestors_until(node.parent, node.arm, None, boundary)
+                .into_iter()
+                .any(|at| {
+                    let parent = p.node(at);
+                    parent.node_type == NodeType::View as u8
+                        && requests_text_selection(p, &parent)
+                        && (crate::literal_text(p, &parent, PropId::SemanticTag) == Some("article"))
+                            == article
+                        && (article || passive(p, &parent))
+                })
+        };
+        (host == AppKit && inherits(false) || !groups_only && inherits(true))
             && (leaf(id)
                 || !split
                     .get_or_insert_with(|| crate::runs::split_paragraphs(&mounts))

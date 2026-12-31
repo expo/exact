@@ -15,6 +15,11 @@ fn transform_and_hover_reads_follow_the_selected_scene() {
     for (attrs, transform, hover) in [
         ("", false, false),
         (" transform=\"skewX(2deg)\"", true, false),
+        (
+            r#" transform="skewX(2deg)" transition="transform 300ms""#,
+            true,
+            false,
+        ),
         (" scale=0.5", true, false),
         (" hover=point", false, true),
         (
@@ -40,6 +45,10 @@ fn transform_and_hover_reads_follow_the_selected_scene() {
         assert_eq!(
             links.contains("CATransform3DMakeAffineTransform"),
             attrs.contains("skewX")
+        );
+        assert_eq!(
+            links.contains(exact_apple_tool::build::appkit::LIST_TRANSITION),
+            attrs.contains("transition=")
         );
         let reads = |name: &str| links.contains(name) || common.iter().any(|s| s.contains(name));
         assert_eq!(

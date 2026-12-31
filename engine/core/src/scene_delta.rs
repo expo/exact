@@ -716,12 +716,9 @@ impl Pending {
             .as_ref()
             .map(|row| base.nodes.read_row(row))
             .filter(|node| node.id == id);
-        let old_directed = if previous.is_none() {
-            old.is_some() && base.is_member(Members::Directed, id.slot)
-        } else {
-            old.as_ref()
-                .is_some_and(|n| n.layout.is_some_and(|l| l.parent.is_some()))
-        };
+        let old_directed = old
+            .as_ref()
+            .is_some_and(|n| n.layout.is_some_and(|l| l.parent.is_some()));
         let promoted = old_directed && new.is_some() && !directed;
         let directed = directed || (old_directed && new.is_none());
         let changed = old.as_ref().zip(new.as_ref()).is_some_and(|(old, new)| {
@@ -877,13 +874,12 @@ pub(crate) struct Scene {
 impl Scene {
     #[cfg(debug_assertions)]
     pub fn counters(&self, mut counters: CoreCounters) -> CoreCounters {
-        let sets = self.reader.sets.as_ref().map_or(0, NodeSets::row_reads);
         let children = self
             .pending
             .children
             .as_ref()
             .map_or(0, |t| t.row_reads.get());
-        counters.reader_row_reads = self.reader.nodes.row_reads.get() + sets;
+        counters.reader_row_reads = self.reader.nodes.row_reads.get();
         counters.delta_row_reads = self.pending.edits.row_reads.get() + children;
         counters
     }
@@ -984,13 +980,14 @@ impl crate::CoreSession {
             self.layout.rows.rows.trim();
         }
     }
-    /// Read one frame from the committed scene without retaining the row or its fields.
+    /// Borrow one committed row without retaining the projection or its fields.
+    /// Keep snapshots alive while reading the shared pages.
+    pub fn with_row<R>(&self, id: SlotId, read: impl FnOnce(&TextNode) -> R) -> Option<R> {
+        self.scene.reader.with_row(id, read)
+    }
+
     pub fn reader_frame(&self, id: SlotId) -> Option<[f32; 4]> {
-        let nodes = &self.scene.reader.nodes;
-        nodes.at(id.slot, |handle| {
-            let row = nodes.read_row(handle);
-            (row.id == id).then(|| row.frame())
-        })?
+        self.with_row(id, TextNode::frame)
     }
 
     /// Compare frames across all edits since the last publication. A new
@@ -1022,6 +1019,15 @@ impl crate::CoreSession {
     /// Whether the edits since the last publication change a node's properties. Its text and
     /// its layout, `display` included, are not among them.
     pub fn pending_property_change(&self, id: SlotId) -> bool {
+        self.pending_properties_differ(id, |old, new| old != new)
+    }
+
+    /// Compare a projection of the properties before and after the pending edits.
+    pub fn pending_properties_differ(
+        &self,
+        id: SlotId,
+        differs: impl FnOnce(&Properties, &Properties) -> bool,
+    ) -> bool {
         let edits = &self.scene.pending.edits;
         edits.at(id.slot, |h| {
             let record = edits.read_row(h);
@@ -1030,7 +1036,7 @@ impl crate::CoreSession {
                 return true;
             };
             let (old, new) = (old.get(), new.get());
-            old.properties != new.properties
+            differs(&old.properties, &new.properties)
         }) == Some(true)
     }
 

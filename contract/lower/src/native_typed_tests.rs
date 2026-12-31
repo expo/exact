@@ -59,3 +59,36 @@ fn an_enum_agrees_with_a_declaration_by_its_cases() {
     assert!(fits("string", &plain_buy));
     assert!(!receives(&plain_buy, "string"));
 }
+
+#[test]
+fn shared_view_checks_the_declared_font_type_only_for_local_fields() {
+    let file = contract_syntax::parse(
+        "component App:
+  view:
+    column:
+      Label(amount=12)
+      Label(amount=18)
+component Label(amount: number):
+  view:
+    audio-panel font-size=amount
+",
+    )
+    .unwrap();
+    let checked = contract_types::check(&file, crate::tags::style).unwrap();
+    let fits = |extension: &str, ty: &str| {
+        let view = super::DeclaredView {
+            extension: extension.into(),
+            props: [("fontSize".into(), ty.into())].into(),
+            ..Default::default()
+        };
+        super::views_fit(
+            &file.components[1],
+            &checked.types.components[1],
+            &checked.types,
+            &[("audio-panel".into(), view)].into(),
+        )
+    };
+    assert!(fits("audio", "string"));
+    assert!(fits("local/audio", "number"));
+    assert!(!fits("local/audio", "string"));
+}

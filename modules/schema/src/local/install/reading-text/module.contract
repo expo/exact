@@ -17,6 +17,10 @@ module:
     prop revealed: string[]
     prop highlighted: option<string[]> = null
     prop highlightColor: option<string> = null
+    prop lang: option<string> = null
+    prop fontFamily: option<string> = null
+    prop fontSize: option<string> = null
+    prop color: option<string> = null
     prop scale: number = 0.5
     prop singleLine: boolean = false
     event activated(id: string)

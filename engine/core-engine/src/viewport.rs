@@ -14,7 +14,7 @@ use exact_scene::{flag, text::StyledPlatform, ClipRect, ScrollExtent, Sides};
 
 mod keyboard;
 mod measure;
-mod owner;
+pub(crate) mod owner;
 mod window;
 
 pub(crate) use measure::*;
@@ -309,7 +309,37 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             env.safe_area,
             true,
         )?;
-        let (mut overlap, reach, gap, local) = session.port_observation(slot, Some(document))?;
+        #[cfg(not(exact_native))]
+        let awaits_owner = |_| false;
+        #[cfg(exact_native)]
+        let awaits_owner = |root| {
+            if !self.admitted.links().uikit_scene() {
+                return false;
+            }
+            let Some(node) = self.view.numbers.held(root) else {
+                return false;
+            };
+            let scene = self.view.scene.snapshot();
+            let Some((dialog, _)) = scene.row::<exact_scene::Dialog>(node) else {
+                return false;
+            };
+            // LLP 1123 D7. Match UIKit's document placement for painted
+            // dialogs and banners. Only sheets and anchored popovers report.
+            let painted = dialog.has_detents == 0
+                && dialog.grabber == 0
+                && scene
+                    .row::<exact_scene::Paint>(node)
+                    .is_some_and(|(paint, _)| {
+                        (paint.background_light | paint.background_dark) & 255 != 0
+                    });
+            match dialog.kind {
+                1 => !painted,
+                3 => !painted || dialog.closedby != 0,
+                _ => false,
+            }
+        };
+        let (mut overlap, reach, gap, local) =
+            session.port_observation(slot, document, awaits_owner)?;
         // System clearance must not create travel on a clipped axis. Under
         // `always` UIKit adjusts every edge, so keep the full overlap.
         let [clip_x, clip_y] = session
@@ -639,17 +669,30 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.resize_placed(sample_in, gap)
     }
 
+    /// A pane changes the page constraints without changing the window that
+    /// exactViewport observes. Otherwise a breakpoint can close its own pane.
+    #[cfg(not(exact_core_no_std))]
+    pub fn resize_beside_sidebar(&mut self, page: Viewport, window_width: f32) -> Verdict {
+        let mut next = self.viewport_sample();
+        next.width = page.width;
+        next.height = page.height;
+        next.font = page.font;
+        let gap = self.window.layout_env().keyboard_gap;
+        self.resize_placed_at::<true>(next, gap, None, None, false, window_width)
+    }
+
     /// Change the preferences alone. The host has not measured a keyboard by reporting them.
     pub fn resize_preferences(&mut self, preferences: u32) -> Verdict {
         let mut next = self.viewport_sample();
         next.preferences = preferences;
         let gap = self.window.layout_env().keyboard_gap;
-        self.resize_placed_at::<true>(next, gap, None, None, false)
+        let width = self.window.points.map_or(next.width, |points| points[0]);
+        self.resize_placed_at::<true>(next, gap, None, None, false, width)
     }
 
     /// Commit the host measurement and the clearance already supplied by placement together.
     pub fn resize_placed(&mut self, sample_in: ViewportSample, gap: f32) -> Verdict {
-        self.resize_placed_at::<true>(sample_in, gap, None, None, true)
+        self.resize_placed_at::<true>(sample_in, gap, None, None, true, sample_in.width)
     }
 
     /// Install the document's native targets and viewport as a single sample.
@@ -671,7 +714,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if !bands.valid() {
             return Verdict::AppRefused;
         }
-        self.resize_placed_at::<true>(sample, gap, None, Some(bands), true)
+        self.resize_placed_at::<true>(sample, gap, None, Some(bands), true, sample.width)
     }
 
     fn resize_placed_at<const DRAIN: bool>(
@@ -681,6 +724,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         window: Option<exact_engine_api::WindowInsets>,
         document: Option<NativeReport<'_>>,
         reports_keyboard: bool,
+        window_width: f32,
     ) -> Verdict {
         self.log.resize_refused = None;
         if !gap.is_finite() || gap < 0. || sample_in.validate().is_err() {
@@ -758,7 +802,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else {
             previous.cloned()
         };
-        let points = [sample_in.width, sample_in.height];
+        let points = [window_width, sample_in.height];
         let viewport_changed = next != self.window.viewport
             || body != self.window.body
             || self.window.points.is_some_and(|old| points != old);
@@ -815,6 +859,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             let epoch = session.reader().epoch();
             let vp_sample = Sample {
+                points,
                 preferences: sample_in.preferences,
                 ..Sample::from_env(&core_env)
             };
@@ -843,7 +888,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         self.finish_resize(
-            viewport,
+            Viewport {
+                width: window_width,
+                ..viewport
+            },
             next,
             body,
             viewport_changed || published,
@@ -851,7 +899,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         );
         self.window.insets = next_insets;
         let default_fold = exact_core::layout_seam::ViewportFold::continuous();
-        if chain.is_some()
+        if window_width != viewport.width
+            || chain.is_some()
             || keyboard_reported
             || core_env.titlebar_area.is_some()
             || core_env.window_content.is_some()

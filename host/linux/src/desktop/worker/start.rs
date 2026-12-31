@@ -42,9 +42,13 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
     // Resolve fonts and fixed image reductions while GTK opens the window.
     let measure = font.prepare(&plan);
     let images = raster::Opening::prepare(images, &plan, channels.scale);
+    #[cfg(feature = "custom-sidebar")]
+    let mut initial_sidebar = None;
     let (w, h) = loop {
         match channels.events.recv() {
             Ok(Action::Size(w, h)) => break (w, h),
+            #[cfg(feature = "custom-sidebar")]
+            Ok(Action::Sidebar(sb)) => initial_sidebar = Some(sb),
             // A sibling may finish a submission before this window maps.
             Ok(Action::Wake) => continue,
             Ok(action @ (Action::Appearance(_) | Action::Screen(_))) => {
@@ -57,6 +61,7 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
             _ => return Ok(()),
         }
     };
+    channels.follow_turns(&plan);
     #[cfg(feature = "commands")]
     let ticket = windows::Ticket::for_port(channels.port.as_ref());
     #[cfg(feature = "commands")]
@@ -155,14 +160,22 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
     // Stop at the first other input and never wait for another allocation.
     let mut size = host.size();
     for action in channels.events.try_iter().take(8) {
-        let Action::Size(w, h) = action else {
-            interactions.first = Some(action);
-            break;
-        };
-        size = dimensions(w, h)?;
+        match action {
+            Action::Size(w, h) => size = dimensions(w, h)?,
+            #[cfg(feature = "custom-sidebar")]
+            Action::Sidebar(sb) => initial_sidebar = Some(sb),
+            action => {
+                interactions.first = Some(action);
+                break;
+            }
+        }
     }
     if size != host.size() {
-        host.set_viewport(size, 1.);
+        host.set_viewport(size, 1.)?;
+    }
+    #[cfg(feature = "custom-sidebar")]
+    if let Some(sb) = initial_sidebar {
+        host.set_custom_sidebar(Some(sb))?;
     }
     host.settle()?;
     #[cfg(feature = "commands")]

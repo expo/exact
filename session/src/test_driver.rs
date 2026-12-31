@@ -88,6 +88,11 @@ impl CompileMode {
         }
     }
 
+    /// The platform whose steps a test runs: the web without a target, as `exactPage()` says.
+    pub fn runs_as(self) -> &'static str {
+        self.platform().unwrap_or("web")
+    }
+
     pub(crate) fn is_verification(self) -> bool {
         matches!(self, Self::Verification | Self::VerificationFor(_))
     }
@@ -297,7 +302,8 @@ pub fn start_replay(
 }
 
 pub fn parse(app: &Path, source: &str, mode: CompileMode) -> Result<Vec<TestDecl>, String> {
-    let tests = contract::app_tests(source, &entry(app)).map_err(|error| error.to_string())?;
+    let tests = contract::app_tests(source, &entry(app), mode.runs_as())
+        .map_err(|error| error.to_string())?;
     check_calls(&tests, app, mode, None)?;
     Ok(tests)
 }
@@ -501,7 +507,9 @@ pub(crate) fn host_requirement_at(test: &TestDecl) -> Option<(Span, String)> {
             | Step::TapRefusal {
                 form, modifiers, ..
             } => tap_requirement(form, modifiers)?,
-            Step::ScreenshotRegion { .. } => "a screenshot comparison. Run `exact test web`",
+            Step::ScreenshotRegion { .. } => {
+                "a screenshot comparison. Run `exact test web` or `exact test windows`"
+            }
             Step::Key {
                 phase, duration, ..
             } if phase.is_some() || duration.is_some() => "a key phase or held key",

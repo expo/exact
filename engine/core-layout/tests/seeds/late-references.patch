@@ -1,4 +1,4 @@
-# test: exact-layout publication a_frames_children_are_the_list_made_in_one_call_and_take_their_references_as_placed
+# test: exact-layout all publication::a_frames_children_are_the_list_made_in_one_call_and_take_their_references_as_placed
 # expect: references held of 31 placed
 --- a/layout/api/src/child_list.rs
 +++ b/layout/api/src/child_list.rs

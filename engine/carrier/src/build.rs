@@ -367,6 +367,9 @@ impl Inputs {
     ) -> Result<Self, String> {
         // The crates are named without links, and they are compared with these folders.
         let (named, data, tree) = (tree, &real(data), &real(tree));
+        // Match the drive paths that rust::crates and rust::lock_folder return.
+        #[cfg(windows)]
+        let (data, tree) = (plain(data), plain(tree));
         let lock_folder = rust::lock_folder(data)?;
         let app_lock = app_lock(data, tree)?
             .filter(|file| supply != Supply::Sdk && file.exists())

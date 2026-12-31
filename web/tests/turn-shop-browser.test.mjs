@@ -116,7 +116,7 @@ describe('routed source turn costs',()=>{
   await expect(run(64,'other',{hide:true,seed:s=>once(s,'[resources[0].value,routeTop()?.[4]?.[0]]','[resources[0].value]')})).rejects.toThrow();
  });
  test('re-expanding a mapped argument per group fails the same card-call bound',async()=>{
-  const row=await run(64,'append',{seed:s=>once(s,'(l0,(a1*4)',`(${countedRows},(a1*4)`)});
+  const row=await run(64,'append',{seed:s=>once(s,'($step,l0,(a1*4)',`($step,${countedRows},(a1*4)`)});
   expect(shopFailures([row],[64],['append']).some(f=>f.law==='pure')).toBe(true);
  });
  test('re-parsing retained decimal fields fails the same append bound',async()=>{

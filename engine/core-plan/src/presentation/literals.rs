@@ -1,5 +1,5 @@
 //! Presentation changes that leave the running program intact (LLP 1231.000 D30).
-use crate::{translate, Links, PlanRef};
+use crate::{sites::BindingKey, translate, Links, PlanRef};
 use exact_plan::{bytecode::instructions, BindingKind, Opcode, Operand, Plan};
 use exact_schema::PropId;
 use std::collections::BTreeSet;
@@ -105,7 +105,7 @@ pub struct Edit {
 
 fn addresses(plan: &Plan) -> Vec<exact_plan::Code> {
     let mut refs = Vec::new();
-    plan.clone().each_code_mut(&mut |code| refs.push(*code));
+    plan.each_code(&mut |code| refs.push(code));
     refs
 }
 
@@ -236,4 +236,24 @@ impl Edit {
             sites,
         })
     }
+}
+
+/// Whether `b` can say no more than that root tabs or an `aside` may be a sidebar. A host without
+/// native sidebar projection draws the authored element where it is written.
+pub fn optional_sidebar(
+    plan: &Plan,
+    node: &exact_plan::NodesRow,
+    b: &exact_plan::BindingsRow,
+) -> bool {
+    if !b.is_prop(PropId::ToolbarPlacement) {
+        return false;
+    }
+    let aside = super::node_bindings(plan, node)
+        .any(|p| p.is_prop(PropId::SemanticTag) && p.direct_text(plan) == Some("aside"));
+    crate::literal_values(plan, b).is_some_and(|all| {
+        (all.iter()).all(|v| {
+            matches!(v.as_str(), Some("" | "sidebar-adaptable"))
+                || (aside && v.as_str() == Some("sidebar"))
+        })
+    })
 }

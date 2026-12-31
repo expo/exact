@@ -64,7 +64,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   // The row can change or retire before UIKit finishes dismissing this opening.
   typealias Presentation = (seq: UInt64, shown: NativeTarget, popover: Bool)
   private(set) var presented: [UInt32: Presentation] = [:]
-  private var nextSeq: UInt64 = 0, nextTransition: UInt64 = 0
+  private(set) var nextSeq: UInt64 = 0
+  private var nextTransition: UInt64 = 0
   private typealias PendingShow = (
     opener: SheetOpener?, generation: UInt32, animated: Bool, seq: UInt64, modal: Bool
   )
@@ -76,10 +77,11 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   private var deferredCloseTargets: [ObjectIdentifier: (epoch: UInt64, target: Presentation)] = [:]
   private var pendingPostedCloses: [UInt64: [NativeTarget]] = [:]
   private var pendingShows: [UInt32: PendingShow] = [:], pendingShowOrder: [UInt32] = []
+  var hasPendingShow: Bool { !pendingShows.isEmpty }
   private var drainingPendingShows = false
   private func removePendingShow(_ id: UInt32) {
     pendingShowOrder.removeAll { $0 == id }
-    pendingShows[id] = nil
+    if pendingShows.removeValue(forKey: id) != nil, let host { listDialogChanged(host) }
     replacing.remove(id)
   }
   private func setController(_ id: UInt32, _ vc: UIViewController?) {
@@ -258,6 +260,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
 
     private func reportStack() {
       retiredPresentation = false
+      if let host { listDialogChanged(host) }
       guard let session = host?.session else { return }
       #if DEVELOPMENT
         let witness = argument("--dialog-stack-witness")
@@ -279,7 +282,9 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
   #else
     @inline(__always) private func noteRetiredPresentation() {}
     @inline(__always) func publishRetiredStack() {}
-    @inline(__always) private func reportStack() {}
+    private func reportStack() {
+      if let host { listDialogChanged(host) }
+    }
   #endif
   /// The dialog is open, and is not one that an earlier close is taking away.
   func stands(_ id: UInt32) -> Bool {
@@ -1415,3 +1420,5 @@ extension SessionView {
 @MainActor private func interruptPointer(_: some AnyObject) {}
 
 @MainActor @inline(__always) private func retiresAnchor(_: some Any) -> Bool { false }
+
+private func listDialogChanged(_: some UIView) {}

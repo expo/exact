@@ -1,6 +1,4 @@
-mod common;
-
-use common::*;
+use crate::common::*;
 use exact_layout::*;
 
 #[test]
@@ -146,7 +144,7 @@ fn positioned_margins_credit_clearance_only_at_padding_edges() {
         let mut child = BoxStyle {
             position: Position::Absolute,
             inset: [Px(4.), Px(20.), Px(20.), Px(20.)],
-            inset_credit: 0b1011,
+            positioned_flags: 0b1011,
             margin: [Auto; 4],
             ..sized(20., 20.)
         };

@@ -431,20 +431,20 @@ fn every_device_draws_the_stored_picture() {
 fn every_device_covers_the_same_part_of_each_pixel() {
     each(all(), |screen, name, scale| {
         let size @ [width, height] = size(name, scale);
-        let page = page(&list(name), scale);
+        let mut page = page(&list(name), scale);
         let scrolled = scrolled(name, &page, scale);
         let mut all = vec![0; (width * height * 4) as usize];
         // Each box alone. Every other glyph is clear of the last, so two frames show them all.
         let mut frames = vec![vec![], vec![]];
         for mut item in page.items.iter().skip(1).cloned() {
             match &mut item {
-                Item::Quad(quad) => {
-                    quad.colour = [255; 4];
+                Item::Quad(index) => {
+                    page.quads[*index as usize].colour = [255; 4];
                     frames.push(vec![item]);
                 }
                 Item::Image(_) | Item::Gradient(_) => frames.push(vec![item]),
-                Item::Shadow(shadow) => {
-                    shadow.colour = [255; 4];
+                Item::Shadow(index) => {
+                    page.shadows[*index as usize].colour = [255; 4];
                     frames.push(vec![item]);
                 }
                 Item::Outlined(outlined) => {
@@ -459,17 +459,17 @@ fn every_device_covers_the_same_part_of_each_pixel() {
             }
         }
         for items in frames {
-            let (groups, fades) = (page.groups.clone(), vec![]);
             let drawn = screen.draw(
                 size,
                 [0; 3],
                 &Page {
                     items,
-                    groups,
-                    fades,
-                    apart: vec![],
-                    lacks: vec![],
-                    changes: vec![],
+                    quads: page.quads.clone(),
+                    images: page.images.clone(),
+                    gradients: page.gradients.clone(),
+                    shadows: page.shadows.clone(),
+                    groups: page.groups.clone(),
+                    ..Page::default()
                 },
                 &pictures(),
                 &scrolled,
@@ -928,14 +928,15 @@ fn seeded_boxes_out_of_order_are_refused() {
 #[ignore = "requires a GPU and its shader compiler"]
 fn seeded_inner_curve_with_the_outer_radii_is_refused() {
     let fault = |page: &mut Page| {
-        let border = |item: &mut Item| match item {
-            Item::Quad(quad) if quad.hole != Default::default() => {
+        let border = |quad: &mut exact_uniform::Quad| {
+            if quad.hole != Default::default() {
                 quad.hole.corners = quad.outer.corners;
                 true
+            } else {
+                false
             }
-            _ => false,
         };
-        assert!(page.items.iter_mut().any(border));
+        assert!(page.quads.iter_mut().any(border));
     };
     refused("border", |_| (), fault);
 }
@@ -966,11 +967,9 @@ fn seeded_square_clip_is_refused() {
 #[ignore = "requires a GPU and its shader compiler"]
 fn seeded_gradient_two_pixels_along_its_line_is_refused() {
     let along = |page: &mut Page| {
-        for item in &mut page.items {
-            if let Item::Gradient(gradient) = item {
-                let [right, down, whole, part] = gradient.line;
-                gradient.line = [right, down, whole, part + 2 * (right + down)];
-            }
+        for gradient in &mut page.gradients {
+            let [right, down, whole, part] = gradient.line;
+            gradient.line = [right, down, whole, part + 2 * (right + down)];
         }
     };
     refused("gradient", |_| (), along);
@@ -980,10 +979,8 @@ fn seeded_gradient_two_pixels_along_its_line_is_refused() {
 #[ignore = "requires a GPU and its shader compiler"]
 fn seeded_shadow_a_pixel_low_is_refused() {
     let low = |page: &mut Page| {
-        for item in &mut page.items {
-            if let Item::Shadow(shadow) = item {
-                shadow.origin[1] += 1;
-            }
+        for shadow in &mut page.shadows {
+            shadow.origin[1] += 1;
         }
     };
     refused("shadow", |_| (), low);
@@ -1000,10 +997,8 @@ fn seeded_opacity_is_refused() {
 #[ignore = "requires a GPU and its shader compiler"]
 fn seeded_picture_with_square_corners_is_refused() {
     let square = |page: &mut Page| {
-        for item in &mut page.items {
-            if let Item::Image(image) = item {
-                image.shape.corners = Corners::default();
-            }
+        for image in &mut page.images {
+            image.shape.corners = Corners::default();
         }
     };
     refused("picture", |_| (), square);
@@ -1014,13 +1009,10 @@ fn seeded_picture_with_square_corners_is_refused() {
 #[ignore = "requires a GPU and its shader compiler"]
 fn seeded_picture_that_is_not_enlarged_is_refused() {
     let same = |page: &mut Page| {
-        let enlarged = |item: &&mut Item| matches!(item, Item::Image(it) if it.enlarged.is_some());
         let mut found = 0;
-        for item in page.items.iter_mut().filter(enlarged) {
-            if let Item::Image(image) = item {
-                image.enlarged = None;
-                found += 1;
-            }
+        for image in page.images.iter_mut().filter(|it| it.enlarged.is_some()) {
+            image.enlarged = None;
+            found += 1;
         }
         assert_eq!(found, 1);
     };

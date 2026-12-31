@@ -105,7 +105,7 @@ component App:
   action go:
     title = "Done"
   view:
-    column:
+    column border-radius="max(24px, -exact-concentric)":
       text wall.epochAtZero
       text page.visibilityState
       input aria-label="Title" submit=go
@@ -263,6 +263,7 @@ fn link_host(out: &std::path::Path, swift: &EmbeddedSwift, sdk: &str, target: &s
 #[cfg(target_os = "macos")]
 const SESSION: &str = r#"
 #define STUB(name) void exact_##name(void) { __builtin_trap(); }
+STUB(apple_recovery_order)
 STUB(session_refresh_wall_clock) STUB(session_window_visibility)
 #define CLOCK(name) STUB(clock_shown_##name)
 CLOCK(acknowledge) CLOCK(acknowledge_dialogs) CLOCK(alert_target) CLOCK(back)
@@ -278,7 +279,7 @@ CLOCK(scroll_padding) CLOCK(scroll_terms) CLOCK(set_presented_dialogs) CLOCK(sho
 CLOCK(submit) CLOCK(take) CLOCK(text) CLOCK(update_controller) CLOCK(update_controller_chain)
 CLOCK(update_controller_native) CLOCK(update_controller_regions) CLOCK(update_owner)
 CLOCK(update_scroll_geometry) CLOCK(update_view_geometry) CLOCK(url) CLOCK(viewport_cover)
-CLOCK(viewport_layout_pass) CLOCK(wake)
+CLOCK(viewport_layout_pass) CLOCK(wake) CLOCK(window_corners)
 #define SNAPSHOT(name) STUB(snapshot_##name)
 SNAPSHOT(accepts_target) SNAPSHOT(all) SNAPSHOT(apply) SNAPSHOT(children) SNAPSHOT(create)
 SNAPSHOT(entries) SNAPSHOT(error) SNAPSHOT(font) SNAPSHOT(free) SNAPSHOT(grid_update)

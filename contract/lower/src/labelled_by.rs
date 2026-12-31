@@ -800,16 +800,17 @@ impl crate::Lowerer<'_> {
         let mut children = children.to_vec();
         let (mut title, mut input) = (None, None);
         collect_label(&mut children, &mut title, &mut input, &self.cx)?;
-        let (Some(title), Some(attrs)) = (title, input) else {
+        let Some(attrs) = input else {
             return crate::err("lower-attr-tag", REMEDY, span);
         };
-        if matches!(&title, Expr::Str(s, _) if s.is_empty()) {
-            return crate::err(
-                "lower-control-unnamed",
-                "Give the `label` a nonempty text title.",
-                span,
-            );
-        }
+        // The name check validates both the caption and the explicit name
+        // at each call. A blank sibling contributes no fallback.
+        let Some(title) = title.filter(|t| !matches!(t, Expr::Str(s, _) if s.is_empty())) else {
+            if attr(attrs, "aria-label").is_some() {
+                return Ok(Some(children));
+            }
+            return crate::err("lower-attr-tag", REMEDY, span);
+        };
         if self.cx.native_scene {
             if let Some(label) = attrs.iter_mut().rev().find(|a| a.name == "aria-label") {
                 label.value = fallback(flat(&label.value), title);

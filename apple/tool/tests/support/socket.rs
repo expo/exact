@@ -35,14 +35,18 @@ impl Request {
     /// Accept the connection, with `extra` header lines.
     pub fn accept(&self, stream: &mut TcpStream, extra: &str) -> Result<()> {
         let key = self.header("Sec-WebSocket-Key").expect("a WebSocket key");
-        let proof = Sha1::digest(format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11"));
-        let proof = base64::engine::general_purpose::STANDARD.encode(proof);
-        write!(
-            stream,
-            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
-             Sec-WebSocket-Accept: {proof}\r\n{extra}\r\n"
-        )
+        accept(stream, key, extra)
     }
+}
+
+pub fn accept(stream: &mut TcpStream, key: &str, extra: &str) -> Result<()> {
+    let proof = Sha1::digest(format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11"));
+    let proof = base64::engine::general_purpose::STANDARD.encode(proof);
+    write!(
+        stream,
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+             Sec-WebSocket-Accept: {proof}\r\n{extra}\r\n"
+    )
 }
 
 pub fn send(stream: &mut TcpStream, kind: u8, body: &[u8]) -> Result<()> {

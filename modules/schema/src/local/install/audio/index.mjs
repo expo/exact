@@ -93,7 +93,7 @@ export function implementation(context, host = globalThis) {
     transportTime() {
       if (active) measureStart();
       const ms = active ? Math.max(0, (audio.currentTime - start) * 1000) : duration;
-      return {take, timeMs: active?.loop ? ms : Math.min(ms, duration), startClockMs};
+      return {take, timeMs: active?.loop ? ms : Math.min(ms, duration), startClockMs, clockMs: host.performance.now()};
     },
     stopTransport,
     destroy: stopTransport,

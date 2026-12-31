@@ -82,7 +82,7 @@ mod hook_selection;
 #[path = "host_hooks.rs"]
 mod host_hooks;
 #[path = "row_raster.rs"]
-mod row_raster;
+pub(super) mod row_raster;
 pub use row_raster::{emit_row_raster_list_links, WORKER_ENGINE_C_HEADER};
 #[path = "page_ground.rs"]
 mod page_ground;
@@ -432,6 +432,9 @@ pub(super) struct SwiftHooks {
     pub pad_buttons: bool,
     pub press_detail: bool,
     pub press_activation: bool,
+    pub custom_controls: bool,
+    pub control_focus: bool,
+    pub grid_keys: bool,
     pub key_target: bool,
     pub press_pointer: bool,
     pub key_caps: bool,
@@ -442,6 +445,7 @@ pub(super) struct SwiftHooks {
     pub popover_rect: bool,
     pub popover_range: bool,
     pub box_transforms: bool,
+    pub list_transitions: bool,
     pub background_layers: bool,
     pub pane_choice: bool,
     pub menu_commands: bool,
@@ -454,6 +458,7 @@ pub(super) struct SwiftHooks {
     pub pointer_titles: bool,
     pub access_options: bool,
     pub list_rotors: bool,
+    pub window_rotors: bool,
     pub accessibility_actions: bool,
     pub page_turn: bool,
     pub access_focus: bool,
@@ -601,8 +606,10 @@ pub(super) struct SwiftHooks {
     pub accent_follows_dial: bool,
     pub window_tint: bool,
     pub hover: bool,
+    pub hover_pointer: bool,
     pub pointer_events: bool,
     pub pointer_samples: bool,
+    pub touch_facts: bool,
     pub context_events: bool,
     pub visual_effects: bool,
     pub snap: bool,
@@ -627,6 +634,7 @@ pub(super) struct SwiftHooks {
     pub sidebar_counts: bool,
     pub delete_rows: bool,
     pub swipe_actions: bool,
+    pub list_menus: bool,
     pub chrome_badges: bool,
     pub chrome_readouts: bool,
     pub chrome_prominence: bool,
@@ -652,6 +660,7 @@ pub(super) struct SwiftHooks {
     pub contact_surfaces: Vec<(String, u8)>,
     pub surfaces: bool,
     pub surface_colours: bool,
+    pub surface_editor: bool,
     pub shaders: bool,
     pub canvas_capture: bool,
     pub surface_events: bool,
@@ -875,6 +884,44 @@ impl SwiftHooks {
             || self.native_callback_acceptance
     }
 
+    pub(super) fn emit_pointer_stubs(&self, out: &mut String) {
+        out.when(
+            self.pointer_events && !self.touch_facts,
+            r#"
+@MainActor struct TouchFacts {
+  @inline(__always) func sample(_: UITouch, _: CGPoint, _: CGPoint, _: Bool, on _: UIGestureRecognizer) {}
+  @inline(__always) static func locks(_: UIKeyModifierFlags) -> Int { 0 }
+  @inline(__always) func value(_ point: String, _: Bool) -> String { point }
+}
+"#,
+        );
+        out.when(
+            self.context_events && !self.touch_facts,
+            r#"
+@MainActor struct MenuFacts {
+  @inline(__always) func sample(_: UITouch) {}
+  @inline(__always) func forView(_: UIView, observedBy _: UIGestureRecognizer) -> Self { self }
+  @inline(__always) func flags(_: UIKeyModifierFlags, _ flags: Int) -> Int { flags }
+  @inline(__always) func value(_ point: String) -> String { point }
+}
+"#,
+        );
+        out.when(
+            self.pointer_events && !self.pointer_samples,
+            r#"
+@MainActor struct PointerSamples {
+  @inline(__always) static func location(_ touch: UITouch, in view: UIView?) -> CGPoint {
+    touch.location(in: view)
+  }
+  @inline(__always) static func history(_: UIEvent, _: UITouch) -> [UITouch]? { nil }
+  @inline(__always) var full: Bool { false }
+  @inline(__always) func append(_: CGPoint, _: UITouch) {}
+  @inline(__always) func take() -> String { "" }
+}
+"#,
+        );
+    }
+
     pub(super) fn emit(&self, out: &mut String) {
         out.reserve(8192);
         self.emit_scroll_links(out);
@@ -1002,7 +1049,9 @@ struct HistoryPop {
 "#];
             self.scroll_touch && !self.hrefs => ["typealias LinkFeedbackControl = UIControl\n"];
             !self.scroll_touch && self.hrefs => ["typealias SceneControlBase = LinkFeedbackControl\n"];
-            !self.scroll_touch && !self.hrefs => ["typealias SceneControlBase = UIControl\n"];
+            !self.scroll_touch && !self.hrefs => [
+                swift(self.custom_controls, "class SceneControlBase: UIControl {}\n", "typealias SceneControlBase = UIControl\n")
+            ];
             !self.scroll_touch && self.button => ["typealias SceneButtonBase = UIButton\n"];
             !self.row_recycle => ["typealias RowRecyclePlan = Void\ntypealias RecycledViews = Void\n"];
             !self.text_size_limit => ["@inline(__always) func limitedBody(_: SessionView, _: UInt32, _ body: UIFont) -> UIFont { body }\n\
@@ -1010,27 +1059,14 @@ struct HistoryPop {
             self.sdui => ["typealias ExactSduiHostRef = ExactSduiSessionBridge\n"]
                 else "typealias ExactSduiHostRef = Void\n";
         }
-        out.when(
-            self.pointer_events && !self.pointer_samples,
-            r#"
-@MainActor struct PointerSamples {
-  @inline(__always) static func location(_ touch: UITouch, in view: UIView?) -> CGPoint {
-    touch.location(in: view)
-  }
-  @inline(__always) static func history(_: UIEvent, _: UITouch) -> [UITouch]? { nil }
-  @inline(__always) var full: Bool { false }
-  @inline(__always) func append(_: CGPoint, _: UITouch) {}
-  @inline(__always) func take() -> String { "" }
-}
-"#,
-        );
+        self.emit_pointer_stubs(out);
         out.when(!self.pointer_events, "@inline(__always) func applyPointer(_: SessionView, _: Snapshot, _: UIView, _: UInt32, _: Bool) {}\n");
         out.when(self.shaders, "@MainActor func isShaderCanvas(_ view: UIView) -> Bool { (view as? SurfaceView)?.isShader == true }\n");
         out.push_str("extension SessionView {\n");
         let field = [
             (self.field, "fieldFace(id);"),
             (
-                self.field_decorations,
+                self.field_decorations && self.field,
                 " (views[id] as? UITextField)?.applyDecorations();",
             ),
             (
@@ -1073,6 +1109,9 @@ struct HistoryPop {
         let menu_interactions = self.uses_menu_interactions();
         let controls = self.inline_controls;
         if self.tier2_text {
+            methods! { out;
+                self.appearance, "labelInk(_ ink: ExactSceneTextColour?) -> UIColor", ".label";
+            }
             out.push_str("  func tier2TextViewType(_ id: UInt32) -> UIView.Type? { (snapshot?.row(id, .glyphlines) as ExactSceneGlyphLines?) != nil ? GlyphTextView.self : nil }\n");
             out.push_str("  func isNonInteractiveTextView(_ view: UIView) -> Bool {\n");
             out.when(

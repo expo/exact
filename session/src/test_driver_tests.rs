@@ -64,6 +64,8 @@ mod mutation_guide_tests;
 mod off_screen_tests;
 #[path = "test_driver_tests/opened_http_tests.rs"]
 mod opened_http_tests;
+#[path = "test_driver_tests/script_actor_screen_tests.rs"]
+mod script_actor_screen_tests;
 #[path = "test_driver_tests/script_actor_tests.rs"]
 mod script_actor_tests;
 #[path = "test_driver_tests/script_http_tests.rs"]
@@ -1272,7 +1274,6 @@ test "second"
     }
     let build = crate::cli::AppBuilder {
         typescript: |input| build(input.app, input.declarations, input.sources),
-        rust: |_, _| Ok(None),
         web: |_, _, _| false,
     };
     let mode = CompileMode::Authored;

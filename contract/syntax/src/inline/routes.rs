@@ -257,7 +257,7 @@ pub fn expand_outlets(file: &File, view: &[Node]) -> Option<Vec<Node>> {
     let mut out = view.to_vec();
     if outlet {
         let expanded = rewrite_nodes(&mut out, file, routes);
-        key_root_by_visit(&mut out, file, routes);
+        key_root_by_visit(&mut out, file);
         return expanded.then_some(out);
     }
     let mut held = build_pending_outlet_node(routes, routes.span);
@@ -293,8 +293,8 @@ pub fn expand_outlets(file: &File, view: &[Node]) -> Option<Vec<Node>> {
 
 /// Marks the root's key as the compiler's when the `outlet` keys its pages by visit. Lowering puts
 /// the top visit's id for such a key.
-fn key_root_by_visit(view: &mut [Node], file: &File, routes: &RoutesDecl) {
-    if !keys_by_visit(file, view, routes) {
+fn key_root_by_visit(view: &mut [Node], file: &File) {
+    if !keys_by_visit(file) {
         return;
     }
     if let Some(Node::Element { attrs, .. }) = view.first_mut() {
@@ -304,20 +304,11 @@ fn key_root_by_visit(view: &mut [Node], file: &File, routes: &RoutesDecl) {
     }
 }
 
-/// Whether the `outlet` in `view` keys its pages by their visits. No other key on the root matches
-/// a screen without one, so the author's keys stay only when every screen has its own. They stay too
+/// Whether the `outlet` keys its pages by their visits. Another key on the root or a screen, such as
+/// the name of the tab, would not tell a pushed page from the one below it. The author's keys stay
 /// in an app with a function named `top`, which the key that lowering writes would call.
-pub(super) fn keys_by_visit(file: &File, view: &[Node], routes: &RoutesDecl) -> bool {
-    if file.fns.iter().any(|f| f.name == "top") {
-        return false;
-    }
-    let root = match view.first() {
-        Some(Node::Element { attrs, .. }) => attrs.iter().find(|a| a.name == "navigationKey"),
-        _ => None,
-    };
-    let seen = &mut BTreeSet::new();
-    let mut screens = routes.rows.iter().filter_map(|r| r.component.as_deref());
-    root.is_none_or(|key| is_top_id(&key.value)) || !screens.all(|name| keyed(file, name, seen))
+pub(super) fn keys_by_visit(file: &File) -> bool {
+    !file.fns.iter().any(|f| f.name == "top")
 }
 
 /// `top(nav).id`, alone or as a whole template.
@@ -331,30 +322,6 @@ fn is_top_id(key: &Expr) -> bool {
     };
     matches!(id, Expr::Member(top, id, _)
         if id == "id" && matches!(&**top, Expr::Call(f, ..) if f == "top"))
-}
-
-/// Whether every outermost element that component `name` draws writes a `navigationKey`.
-fn keyed<'a>(file: &'a File, name: &'a str, seen: &mut BTreeSet<&'a str>) -> bool {
-    if !seen.insert(name) {
-        return true;
-    }
-    let component = file.components.iter().find(|c| c.name == name);
-    let mut nodes: Vec<&Node> = component.iter().flat_map(|c| &c.view).collect();
-    while let Some(node) = nodes.pop() {
-        let own = match node {
-            Node::Element { attrs, .. } => attrs.iter().any(|a| a.name == "navigationKey"),
-            Node::Use { name, .. } => keyed(file, name, seen),
-            Node::Children { .. } => false,
-            node => {
-                nodes.extend(node.child_lists().into_iter().flatten());
-                true
-            }
-        };
-        if !own {
-            return false;
-        }
-    }
-    true
 }
 
 /// Marks the keys that a screen's outermost elements write as the compiler's.

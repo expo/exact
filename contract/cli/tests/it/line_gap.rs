@@ -18,7 +18,7 @@ const GAPS: [&str; 6] = [
 
 #[test]
 fn supported_hosts_open_the_lines_and_the_others_say_what_to_write() {
-    let files = crate::diagnostics::App::new("line-gap");
+    let files = crate::diagnostics::App::new();
     for (index, style) in GAPS.into_iter().enumerate() {
         let source = app(style);
         let path = files.write(&format!("app{index}.contract"), &source);

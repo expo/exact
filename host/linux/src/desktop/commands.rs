@@ -191,6 +191,11 @@ impl Policy {
     }
 }
 
+/// Whether a command can answer this chord, also after an earlier one that has it.
+fn names(item: &Item, key: &Chord) -> bool {
+    item.keys.contains(key) || item.shared.contains(key)
+}
+
 /// The chords to show for a command. A controller button has no key label.
 fn hints(item: &Item) -> impl Iterator<Item = &Chord> {
     item.keys.iter().filter(|key| !key.pad())
@@ -207,16 +212,29 @@ pub(super) struct Bindings {
 impl Bindings {
     pub fn read(surface: &backend::Surface<'_>, visit: u64) -> Self {
         let (scene, companion) = (surface.view.snapshot, surface.view.companion);
+        // A dialog that is not open has no place in the window.
+        let closed = |node| {
+            let mut around = std::iter::successors(Some(node), |&n| scene.parent(n));
+            let dialog = around.find(|&n| companion.modal_box(n));
+            dialog.is_some_and(|n| companion.closed_dialog(n))
+        };
         let mut items = surface.engine.desktop_commands(
             scene,
             |node| {
-                !surface.inert(node)
+                !closed(node)
+                    && !surface.inert(node)
                     && !companion.behind_dialog(scene, node)
                     && !companion.unseen(scene, node)
             },
             Chord::authored,
         );
+        // The first owner of a chord keeps it alone, unless it can play away.
+        let mut kept = std::collections::BTreeSet::new();
         for item in &mut items {
+            item.shared.retain(|key| !kept.contains(key));
+            if !companion.can_play_away(scene, item.node) {
+                kept.extend(item.keys.iter().chain(&item.shared).cloned());
+            }
             let key = hints(item).next().filter(|_| item.help.ends_with(')'));
             if let Some(help) = key.map(|key| key.help(&item.help)) {
                 item.help = help;
@@ -242,7 +260,7 @@ impl Bindings {
             self.target(i) == target
                 && i.enabled
                 && match key {
-                    Some(k) => i.keys.contains(k),
+                    Some(k) => names(i, k),
                     None => placement(&i.placement).is_some(),
                 }
         })
@@ -291,7 +309,7 @@ impl Shown {
     fn press(&self, chord: &Chord) -> Option<Action> {
         let mut items = self.bindings.items.iter().zip(&self.buttons);
         let (item, _) = items.find(|(item, button)| {
-            item.keys.contains(chord) && !button.upgrade().is_some_and(|w| native::concealed(&w))
+            names(item, chord) && !button.upgrade().is_some_and(|w| native::concealed(&w))
         })?;
         Some(Action::Command(
             self.bindings.target(item),

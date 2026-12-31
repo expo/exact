@@ -82,12 +82,13 @@ impl Align {
     }
 }
 
-/// A row of a list: the offsets of the list that satisfy the command, the top and the bottom of
-/// the row in the list's content, and how the scrollers around the list show the row. Lengths
-/// are float bits.
+/// A row of a list: whether the list scrolls sideways, the offsets of the list that satisfy the
+/// command, where the row starts and ends in the list's content, and how the scrollers around
+/// the list show the row. Lengths are float bits.
 #[cfg(feature = "list-seek")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RowAim {
+    pub across: bool,
     pub within: [u64; 2],
     pub row: [u64; 2],
     pub around: Align,
@@ -109,13 +110,16 @@ pub(crate) fn row_aim<const D: bool, const E: bool, const R: bool, const S: u32>
         smooth: false,
         ..Align::read(options)
     };
+    let across = engine.reports_scroll_x(node);
+    let edge = if across { align.inline } else { align.block };
     let (within, around) = match offset.as_number() {
         Some(offset) => ([row[0] + offset; 2], Align::NEAREST),
-        None => (align.block.span(edges), align),
+        None => (edge.span(edges), align),
     };
     within[0].is_finite().then_some((
         node,
         RowAim {
+            across,
             within: within.map(f64::to_bits),
             row: row.map(f64::to_bits),
             around,

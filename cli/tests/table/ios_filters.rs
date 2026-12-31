@@ -497,6 +497,29 @@ fn ios_does_not_offer_a_literal_paint_for_a_canvas_refusal() {
     assert_eq!(out.findings.len(), 2, "{:?}", out.findings);
 }
 
+/// One `rotate` declaration sets an angle and an axis, and the host refuses both.
+#[test]
+fn a_refused_rotate_is_named_once() {
+    let check = |host: &str, row: &str| {
+        let source = format!(
+            r#"component App:
+  state angle = "45deg"
+  view:
+    column:
+      {row}
+"#
+        );
+        let command = format!("exact check {host}");
+        let out = run(&command, &[("app.contract", source.as_bytes())]).0;
+        let keys = out.findings.iter().map(|f| f.actual.clone().unwrap());
+        keys.collect::<Vec<_>>()
+    };
+    for host in ["ios", "android", "macos"] {
+        let keys = check(host, r#"text "Turn" rotate=angle"#);
+        assert_eq!(keys, ["value.style.rotate"], "{host}");
+    }
+}
+
 #[test]
 fn ios_keeps_independent_paint_repairs_at_their_own_sites() {
     let check = |styles: &str| {
@@ -660,22 +683,19 @@ fn a_rotation_whose_condition_the_host_cannot_follow_names_the_condition() {
     );
     let mixed = format!("{source}      text \"Turn\" rotate=angle\n");
     for host in ["ios", "android"] {
-        let hints = |source: &str| {
+        let hint = |source: &str| {
             let command = format!("exact check {host}");
             let (out, _) = run(&command, &[("app.contract", source.as_bytes())]);
-            ["value.style.rotate", "value.style.rotate_axis"].map(|key| {
-                let found = finding(&out, key)?;
-                found.expected.clone()
-            })
+            finding(&out, "value.style.rotate")?.expected.clone()
         };
         let condition = |hint: &Option<String>| {
-            let hint = hint.as_deref().unwrap_or_default();
-            hint.contains("`includes()`") && hint.contains("`if` and `else`")
+            let text = hint.as_deref().unwrap_or_default();
+            text.contains("`includes()`") && text.contains("`if` and `else`")
         };
-        let found = hints(source);
-        assert!(found.iter().all(condition), "{host}: {found:?}");
-        assert_eq!(hints(&repaired), [None, None], "{host}");
-        let both = hints(&mixed);
-        assert!(!both.iter().any(condition), "{host}: {both:?}");
+        let found = hint(source);
+        assert!(condition(&found), "{host}: {found:?}");
+        assert_eq!(hint(&repaired), None, "{host}");
+        let both = hint(&mixed);
+        assert!(!condition(&both), "{host}: {both:?}");
     }
 }

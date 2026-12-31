@@ -1,10 +1,12 @@
 //! GTK owns native editing and the display clock. The worker owns the session.
 #[cfg(feature = "account")]
 pub mod account;
+#[cfg(feature = "desktop-app-code")]
+pub mod app_code;
 mod details;
 mod disclosure;
-#[cfg(feature = "documents")]
-mod documents;
+#[cfg(feature = "documents-host")]
+pub mod documents;
 #[cfg(any(feature = "script", all(feature = "providers", feature = "origin")))]
 mod script;
 #[cfg(feature = "documents")]
@@ -49,6 +51,7 @@ pub use facts::run_facts;
 mod close_tests;
 mod gesture;
 mod ground;
+mod groups;
 mod heif;
 mod recovery;
 #[cfg(feature = "reads")]
@@ -74,9 +77,17 @@ pub mod regions;
 mod reorder;
 mod screen;
 mod scroll;
+#[cfg(feature = "custom-sidebar")]
+mod sidebar;
 mod text;
 #[cfg(feature = "tray")]
 mod tray;
+#[cfg(feature = "orientation")]
+mod turn;
+/// The build gives an app that reads the orientation to no presenter without the feature.
+#[cfg(not(feature = "orientation"))]
+#[path = "desktop/no_turn.rs"]
+mod turn;
 #[cfg(feature = "uniform")]
 mod uniform;
 #[cfg(feature = "signed-updates")]
@@ -91,6 +102,7 @@ pub use vector::draw_static;
 mod entry;
 #[cfg(any(feature = "wall-clock", feature = "origin"))]
 pub(crate) mod wall;
+mod widgets;
 #[cfg(feature = "commands")]
 mod windows;
 mod worker;
@@ -127,41 +139,8 @@ use std::{
     sync::mpsc::{self, Sender},
     thread,
 };
+use widgets::{drawing_area, recycle, refill, Widgets};
 use worker::{Action, Background, Control, Frame, Receipt, Target};
-
-fn drawing_area(widget: &Widget) -> DrawingArea {
-    #[cfg(feature = "canvas-trial")]
-    if let Some(overlay) = widget.downcast_ref::<gtk4::Overlay>() {
-        return overlay.child().and_downcast().unwrap();
-    }
-    if let Some(button) = widget.downcast_ref::<Button>() {
-        button
-            .child()
-            .and_downcast::<DrawingArea>()
-            .unwrap_or_else(|| {
-                let child = DrawingArea::new();
-                child.set_accessible_role(gtk4::AccessibleRole::Presentation);
-                button.set_child(Some(&child));
-                child
-            })
-    } else {
-        widget.clone().downcast::<DrawingArea>().unwrap()
-    }
-}
-
-type Widgets = HashMap<Target, Native>;
-
-fn refill(map: &mut Widgets, spare: Option<Widgets>, count: usize) -> Widgets {
-    let n = map.len().min(count);
-    let next = spare.filter(|s| (n..=n * 2).contains(&s.capacity()));
-    std::mem::replace(map, next.unwrap_or_else(|| Widgets::with_capacity(n)))
-}
-
-fn recycle(mut old: Widgets, live: usize) -> Option<Widgets> {
-    let retired = !old.is_empty();
-    old.clear();
-    (retired && old.capacity() <= live * 2).then_some(old)
-}
 
 struct WindowState {
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
@@ -192,7 +171,10 @@ struct WindowState {
     pins: Rc<scroll::Pins>,
     layers: layers::Display,
     editors: Rc<native::Editors>,
+    groups: groups::Keys,
     body: gtk4::ScrolledWindow,
+    #[cfg(feature = "custom-sidebar")]
+    sidebar: Option<Box<sidebar::SidebarPane>>,
     card: Rc<native::DialogSlot>,
     card_background: native::Background,
     veil: native::Background,
@@ -213,15 +195,6 @@ struct WindowState {
 }
 
 impl WindowState {
-    fn container(&self, parent: Option<Target>, modal: bool) -> &Fixed {
-        match parent {
-            #[cfg(feature = "commands")]
-            Some(t) if let Some(pane) = self.workspace.as_ref().and_then(|w| w.pane(t)) => pane,
-            Some(t) => self.widgets[&t].container(),
-            None if modal => self.card.popup(),
-            None => &self.fixed,
-        }
-    }
     fn set_background(&self, pixels: Vec<u8>, size: (u32, u32)) -> Result<(), String> {
         #[cfg(feature = "world-trial")]
         if let Some(output) = &self.game_output {
@@ -230,61 +203,6 @@ impl WindowState {
         let node = Ground::background(pixels, size);
         self.ground.imp().node.replace(Some(node));
         Ok(())
-    }
-
-    /// Hand over the boxes that play an exit: the outermost ones gone from a page still shown.
-    fn leave(&self, old: &mut Widgets, visits: [u64; 2], folded: &HashMap<u32, u32>) {
-        let Some(motion) = &self.motion else { return };
-        let gone = |t: &Target| {
-            visits.contains(&t.visit)
-                && !folded.contains_key(&t.node)
-                && !self.widgets.contains_key(t)
-        };
-        // A list also drops the rows that scroll away.
-        let seen = |w: &Widget| {
-            let port = w.ancestor(gtk4::ScrolledWindow::static_type());
-            port.is_none_or(|port| {
-                let (wide, high) = (port.width() as f32, port.height() as f32);
-                let view = gtk4::graphene::Rect::new(0., 0., wide, high);
-                let bounds = w.compute_bounds(&port);
-                bounds.is_some_and(|b| b.intersection(&view).is_some())
-            })
-        };
-        // A list has an item of its own around each row, and it goes with the row.
-        let item = |row: &Widget| {
-            let item = row.parent().filter(|w| {
-                w.accessible_role() == gtk4::AccessibleRole::ListItem
-                    && w.first_child() == w.last_child()
-            })?;
-            old.values().any(|n| n.widget == item).then_some(item)
-        };
-        let mut roots: Vec<_> = old
-            .iter()
-            .filter(|(t, n)| {
-                gone(t) && motion.exits(**t) && n.widget.is_mapped() && seen(&n.widget)
-            })
-            .map(|(t, n)| (*t, item(&n.widget).unwrap_or(n.widget.clone())))
-            .collect();
-        roots.retain(|(_, root)| {
-            root.parent().is_some_and(|w| w.is::<Fixed>())
-                && !old.values().any(|n| root.is_ancestor(&n.widget))
-        });
-        for (target, root) in roots {
-            let inside = |w: &Widget| *w == root || w.is_ancestor(&root);
-            let focus = || gtk4::prelude::GtkWindowExt::focus(&self.window).filter(inside);
-            if let Some((w, parent)) = focus().zip(root.parent().and_downcast()) {
-                scroll::retire_press(&w, &parent);
-            }
-            if focus().is_some() {
-                gtk4::prelude::GtkWindowExt::set_focus(&self.window, None::<&Widget>);
-            }
-            let parts = old.extract_if(|_, n| inside(&n.widget)).map(|(_, n)| n);
-            let parts: Vec<_> = parts.collect();
-            for part in &parts {
-                self.editors.forget(&part.widget);
-            }
-            motion.leave(target, root, parts);
-        }
     }
 
     fn present(&mut self, mut frame: Frame) -> Result<(), String> {
@@ -307,8 +225,9 @@ impl WindowState {
         match frame.background {
             _ if cfg!(feature = "uniform") => (),
             Some(Background::Fills(fills)) => {
-                let node = self.ground.fills(&fills, frame.size);
-                ground.node.replace(Some(node));
+                ground
+                    .node
+                    .replace(Some(self.ground.fills(&fills, frame.size)));
                 ground.fills.replace(Some((fills, frame.size)));
             }
             Some(Background::Pixels(pixels)) => {
@@ -321,8 +240,11 @@ impl WindowState {
         if frame.watch_focus {
             native::hover::follow_focus(self.window.upcast_ref());
         }
+        if frame.pictured && !self.ground.imp().pictured.replace(true) {
+            scroll::follow_page(&self.body, scroll::QUARTER, &self.input);
+        }
         if frame.observed && !self.ground.imp().follows.replace(true) {
-            scroll::follow_page(&self.body, &self.input);
+            scroll::follow_page(&self.body, 0., &self.input);
             self.layers.follow(&self.card, &self.input);
         }
         self.card.shown.set(frame.dialog.as_ref().map(|d| d.target));
@@ -367,13 +289,14 @@ impl WindowState {
             self.veil.apply(&dialog.backdrop, veil.unwrap_or_default());
             // It takes the focus and the keys when nothing in it does.
             native::name_node(card.upcast_ref(), modal.target);
-            dialog.listen(modal, &self.input);
+            dialog.listen(modal, &self.mounts, &self.input);
             match &self.motion {
                 Some(player) if modal.motion.is_some() => player.fade(modal, card.upcast_ref()),
                 _ => card.set_opacity(modal.opacity.clamp(0., 1.).into()),
             }
         }
         let mut extent = (320, 360);
+        let mut sidebar_height = 1;
         let mut mounts = Vec::new();
         let mut order = Vec::new();
         #[cfg(feature = "transfers")]
@@ -393,7 +316,7 @@ impl WindowState {
             .find_map(|(t, n)| n.widget.has_focus().then_some(*t));
         let mut focus = None;
         let mut held = None;
-        let mut autofocus = None;
+        let mut autofocus = Vec::new();
         let mut siblings = native::Siblings::new();
         let mut headers = Vec::new();
         #[cfg(feature = "showcase")]
@@ -419,6 +342,10 @@ impl WindowState {
         } else {
             controls
         };
+        let groups = (frame.groups)
+            .then(|| self.groups.groups.facts(&controls))
+            .unwrap_or_default();
+        self.groups.groups.hold(&controls, frame.dialog.is_some());
         let recover = recovery::allowed(self.window.is_active(), &frame.aim, &controls);
         let replacements = focused
             .filter(|_| recover && !modal_changed)
@@ -428,6 +355,10 @@ impl WindowState {
         let mut controls = controls.into_iter();
         self.pins.clear();
         while let Some(mut c) = controls.next() {
+            #[cfg(feature = "custom-sidebar")]
+            let in_sidebar = c.sidebar;
+            #[cfg(not(feature = "custom-sidebar"))]
+            let in_sidebar = false;
             if c.pinned {
                 self.pins.shift(&mut c.rect);
             }
@@ -480,7 +411,7 @@ impl WindowState {
                     if new.widget.is::<Button>() {
                         attach_button = true;
                     } else {
-                        let parent = self.container(c.parent, c.modal);
+                        let parent = self.container(c.parent, c.modal, in_sidebar);
                         let next = controls.as_slice().first();
                         pending = scroll::NewRow::put(parent, &new.widget, &c, next, &old);
                     }
@@ -489,7 +420,7 @@ impl WindowState {
             };
             let mut joins = !reuse;
             if reuse && !popup {
-                let home = self.container(c.parent, c.modal);
+                let home = self.container(c.parent, c.modal, in_sidebar);
                 let away = native.widget.parent();
                 if away.as_ref() != Some(home.upcast_ref()) {
                     // A box or button that changes its role gets a new widget, and what it
@@ -522,7 +453,7 @@ impl WindowState {
             native.apply(&c, frame.edit, &mut self.sources);
             // GTK exposes buttons, including pickers, when they acquire a parent.
             if attach_button {
-                self.container(c.parent, c.modal).put(
+                self.container(c.parent, c.modal, in_sidebar).put(
                     &native.widget,
                     c.rect.x.into(),
                     c.rect.y.into(),
@@ -531,9 +462,12 @@ impl WindowState {
             if let Some(layer) = &native.scroll {
                 let allow = self.widgets.is_empty()
                     && old.is_empty()
-                    && c.port.as_ref().is_some_and(|p| p.rows.is_some())
+                    && c.port
+                        .as_ref()
+                        .is_some_and(|p| p.rows.is_some() && !p.across)
                     && !ordering
                     && !c.modal
+                    && c.keys.is_none()
                     && c.parent.is_none();
                 let program = c.port.as_ref().and_then(|p| p.program.as_ref());
                 layer.project_rows(target, &mut controls, &self.input, allow, program, &mut old);
@@ -543,6 +477,9 @@ impl WindowState {
                 child.apply(c.child_data()?.1)?;
             }
             if popup {
+                if let Some(motion) = &self.motion {
+                    motion.place(&c, &native.widget);
+                }
                 self.widgets.insert(target, native);
                 continue;
             }
@@ -570,7 +507,8 @@ impl WindowState {
                         disabled: false,
                         ..
                     })
-                ) || matches!(c.kind, Kind::Pressable | Kind::Button | Kind::Field)
+                ) || recovery::member(c.kind)
+                    || c.kind == Kind::Field
                     || c.kind == Kind::Box && c.meta.tab_index == Some(0))
             {
                 order.push((u64::from(target.node), native.widget.clone()));
@@ -585,7 +523,7 @@ impl WindowState {
                     part,
                 });
             }
-            let container = self.container(c.parent, c.modal);
+            let container = self.container(c.parent, c.modal, in_sidebar);
             if let Some(row) = ready {
                 row.show(container, &native.widget, c.rect);
             } else if let Some(rest) = &native.pose {
@@ -615,19 +553,21 @@ impl WindowState {
             if c.pinned {
                 self.pins.add(&native.widget);
             } else if !c.modal && c.parent.is_none() {
-                extent.0 = extent.0.max(c.rect.x.saturating_add(c.rect.w));
-                extent.1 = extent.1.max(c.rect.y.saturating_add(c.rect.h));
+                if in_sidebar {
+                    sidebar_height = sidebar_height.max(c.rect.y.saturating_add(c.rect.h));
+                } else {
+                    extent.0 = extent.0.max(c.rect.x.saturating_add(c.rect.w));
+                    extent.1 = extent.1.max(c.rect.y.saturating_add(c.rect.h));
+                }
             }
             if !reuse
-                && autofocus.is_none()
                 && c.enabled
                 && !c.hidden
                 && c.modal == frame.dialog.is_some()
                 && c.kind == Kind::Field
                 && c.meta.preferences.as_ref().is_some_and(|p| p.autofocus)
-                && !native::concealed(&native.widget)
             {
-                autofocus = Some(
+                autofocus.push(
                     native::editor(&native.widget)
                         .map_or_else(|| native.widget.clone(), |view| view.upcast()),
                 );
@@ -708,6 +648,13 @@ impl WindowState {
             motion.lose(&frame.lost);
         }
         self.leave(&mut old, frame.visits, &folded);
+        if focused.is_some_and(|t| !self.widgets.contains_key(&t))
+            && native::aim::focuses(&aim, &self.widgets)
+        {
+            // The action's own `focus` comes once the frame is drawn. Until then GTK would give
+            // the focus to the next control, and scroll to it.
+            gtk4::prelude::GtkWindowExt::set_focus(&self.window, None::<&Widget>);
+        }
         let selected = (!self.parked.is_empty())
             .then(|| disclosure::selections(self.parked.values().chain(self.widgets.values())));
         let kept = self.parked.values().map(|n| &n.widget);
@@ -717,10 +664,13 @@ impl WindowState {
             disclosure::reselect(selected);
         }
         self.mounts.retire(&old, &self.widgets);
+        self.groups.show(&self.window, groups, &self.widgets);
         if let Some(motion) = &self.motion {
             motion.lift(frame.lifted, &self.widgets);
             motion.commit(frame.receipt.revision);
         }
+        // The window can place a control before the box that hides it, so ask now.
+        let autofocus = autofocus.into_iter().find(|w| !native::concealed(w));
         self.spare = recycle(old, self.widgets.len());
         self.sources.retire();
         for header in headers {
@@ -785,6 +735,14 @@ impl WindowState {
                 native.ask(ask);
             }
         }
+        #[cfg(feature = "videos")]
+        for (node, second) in frame.seeks {
+            let mut shown = self.widgets.iter();
+            let shown = shown.find(|(target, _)| target.node == node);
+            if let Some(view) = shown.and_then(|(_, n)| n.widget.downcast_ref::<video::View>()) {
+                view.seek(second);
+            }
+        }
         for (target, urgent, message) in frame.live {
             use gtk4::AccessibleAnnouncementPriority::{High, Medium};
             if let Some(native) = self.widgets.get(&target) {
@@ -810,6 +768,13 @@ impl WindowState {
             update(mounts, order, frame.receipt);
         }
         self.ground.set_size_request(extent.0, extent.1);
+        #[cfg(feature = "custom-sidebar")]
+        if let Some(sidebar) = &self.sidebar {
+            sidebar.scroll.set_visible(frame.has_sidebar);
+            sidebar
+                .ground
+                .set_size_request(sidebar::MIN_WIDTH, sidebar_height);
+        }
         ground.drawn.set(false);
         let receipt = Some(frame.receipt.id);
         #[cfg(feature = "origin")]
@@ -840,8 +805,12 @@ pub use origin::run_script_product as run_origin_script;
 mod start;
 #[cfg(feature = "surfaces")]
 mod surface;
+#[cfg(feature = "videos")]
+mod video;
 #[cfg(feature = "queries")]
 pub use start::run_queries;
+#[cfg(all(feature = "query-clock", feature = "commands"))]
+pub use start::run_query_windows;
 #[cfg(feature = "sends")]
 pub use start::run_sends;
 pub use start::{present, run};
@@ -897,15 +866,28 @@ async fn session(
     overlay.add_overlay(&fixed);
     let scroll = gtk4::ScrolledWindow::builder().child(&overlay).build();
     let root = gtk4::Overlay::new();
+    #[cfg(not(feature = "commands"))]
+    let (input, events) = mpsc::channel();
+    #[cfg(feature = "custom-sidebar")]
+    let sidebar = options
+        .custom_sidebar
+        .then(|| Box::new(sidebar::SidebarPane::new(&scroll)));
+    #[cfg(feature = "custom-sidebar")]
+    let content: &gtk4::Widget = match &sidebar {
+        Some(pane) => pane.paned.upcast_ref(),
+        None => scroll.upcast_ref(),
+    };
+    #[cfg(not(feature = "custom-sidebar"))]
+    let content: &gtk4::Widget = scroll.upcast_ref();
     #[cfg(not(feature = "uniform"))]
-    root.set_child(Some(&scroll));
+    root.set_child(Some(content));
     #[cfg(feature = "uniform")]
     let stage = uniform::Stage::new(&name, &scroll);
     #[cfg(feature = "uniform")]
     {
         root.set_child(Some(&stage));
-        root.add_overlay(&scroll);
-        root.set_measure_overlay(&scroll, true);
+        root.add_overlay(content);
+        root.set_measure_overlay(content, true);
     }
     #[cfg(feature = "origin")]
     ground
@@ -916,8 +898,6 @@ async fn session(
     if let Some(signal) = options.sample_failure {
         regions::warn(&root, signal);
     }
-    #[cfg(not(feature = "commands"))]
-    let (input, events) = mpsc::channel();
     let editors = native::Editors::watch(&window, input.clone());
     #[cfg(feature = "commands")]
     let workspace = port
@@ -980,7 +960,13 @@ async fn session(
     }
     if !follow_canvas_scale {
         let tx = input.clone();
+        #[cfg(feature = "custom-sidebar")]
+        let split = sidebar.as_ref().map(|pane| pane.paned.downgrade());
         scroll::watch_size(&scroll, move |w, h| {
+            #[cfg(feature = "custom-sidebar")]
+            if let Some(paned) = split.as_ref().and_then(|p| p.upgrade()) {
+                return sidebar::report(&paned, &tx, w, h);
+            }
             let _ = tx.send(Action::Size(w, h));
         });
     }
@@ -1094,6 +1080,10 @@ async fn session(
             system,
             ..Default::default()
         },
+        #[cfg(feature = "orientation")]
+        turns: Some(turn::Door::new(&window, &input)),
+        #[cfg(not(feature = "orientation"))]
+        turns: None,
         entry: options.entry,
         #[cfg(feature = "commands")]
         commands: commands.is_some(),
@@ -1119,6 +1109,7 @@ async fn session(
     {
         mounts.pages = options.pages;
     }
+    let groups = groups::Keys::default();
     let mut state = WindowState {
         #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
         projected,
@@ -1139,7 +1130,7 @@ async fn session(
         }),
         reorder: options
             .reorder
-            .then(|| reorder::install(&root, input.clone())),
+            .then(|| reorder::install(&root, groups.groups.clone(), input.clone())),
         receipt: Rc::default(),
         url: String::new(),
         name,
@@ -1153,7 +1144,10 @@ async fn session(
         pins: scroll::Pins::watch(&scroll),
         layers: layers::Display::new(&root, &window, input.clone(), options.hint_delays),
         editors,
+        groups,
         body: scroll,
+        #[cfg(feature = "custom-sidebar")]
+        sidebar,
         card,
         card_background: native::Background::default(),
         veil: Default::default(),
@@ -1210,6 +1204,10 @@ async fn session(
     });
     #[cfg(feature = "providers")]
     let mut presentation = Box::pin(editor::serve(options.editors, &window, state.card.clone()));
+    #[cfg(feature = "notifications")]
+    if let Some(receiver) = &options.reminders {
+        receiver.launch(&window);
+    }
     window.present();
     let receipt_tx = state.input.clone();
     #[cfg(feature = "signed-live")]

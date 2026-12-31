@@ -22,7 +22,7 @@ pub fn names(source: &str) -> bool {
 #[derive(Clone, Debug, Default)]
 pub struct Pasted(Arc<Mutex<BTreeMap<String, Picture>>>);
 
-/// A PNG in a file without a name, which the system removes with the process.
+/// A private PNG that the system drops with the last handle.
 #[derive(Debug)]
 pub struct Picture {
     file: File,
@@ -30,7 +30,7 @@ pub struct Picture {
 }
 
 impl Picture {
-    /// Writes `png` in the folder `cache`, under a name of its own that is gone at once.
+    /// No other process can open the file once it contains pixels.
     pub fn save(png: &[u8], cache: &Path, key: &str) -> Result<Self> {
         std::fs::create_dir_all(cache)?;
         let path = cache.join(format!("exact-paste-{key}"));
@@ -38,7 +38,16 @@ impl Picture {
         options.read(true).write(true).create_new(true);
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x04000000;
+            options
+                .share_mode(0)
+                .custom_flags(FILE_FLAG_DELETE_ON_CLOSE);
+        }
         let mut file = options.open(&path)?;
+        #[cfg(not(windows))]
         std::fs::remove_file(&path)?;
         file.write_all(png)?;
         let size = png.len() as u64;
@@ -87,20 +96,24 @@ mod tests {
         let save = |key| Picture::save(b"a picture", folder.path(), key).unwrap();
         let name = pasted.keep("one", save("one")).unwrap();
         assert_eq!(name, "app:/tmp/picked/one/image.png");
+        #[cfg(not(windows))]
         assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
+        assert!(File::open(folder.path().join("exact-paste-one")).is_err());
         for _ in 0..2 {
             assert_eq!(window.read(&name, 64).unwrap(), b"a picture");
         }
         assert_eq!(window.read(&name, 3).unwrap(), b"a p");
         assert!(window.holds(&name) && !window.holds("app:/tmp/picked/two/image.png"));
+        drop((pasted, window));
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
     }
 
     #[test]
     fn a_window_holds_at_most_512_mib_of_pasted_pictures() {
         let folder = tempfile::tempdir().unwrap();
         let pasted = Pasted::default();
-        let sized = |size| {
-            let picture = Picture::save(b"", folder.path(), "one").unwrap();
+        let sized = |size: u64| {
+            let picture = Picture::save(b"", folder.path(), &size.to_string()).unwrap();
             Picture { size, ..picture }
         };
         assert!(pasted.keep("one", sized(MAX_BYTES)).is_some());
@@ -108,6 +121,8 @@ mod tests {
         assert!(!pasted.holds("app:/tmp/picked/two/image.png"));
     }
 
+    // macOS gives a process 256 open files.
+    #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn a_window_keeps_open_at_most_512_pasted_pictures() {
         let folder = tempfile::tempdir().unwrap();
@@ -117,7 +132,7 @@ mod tests {
             let picture = Picture::save(b"", folder.path(), &key).unwrap();
             pasted.keep(&key, picture)
         };
-        assert!((0..MAX_PICTURES).all(|key| keep(key).is_some()));
-        assert!(keep(MAX_PICTURES).is_none());
+        assert!((0..512).all(|key| keep(key).is_some()));
+        assert!(keep(512).is_none());
     }
 }

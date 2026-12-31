@@ -9,7 +9,7 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.startCoroutine
 
 data class SoundCue(val sample: Long, val atMs: Double, val gain: Double)
-data class TransportPosition(val take: Double, val timeMs: Double, val startClockMs: Double?)
+data class TransportPosition(val take: Double, val timeMs: Double, val startClockMs: Double?, val clockMs: Double)
 
 private fun <T> call(body: suspend () -> T): Result<T> {
     var reply: Result<T>? = null
@@ -32,8 +32,10 @@ fun main() {
             listOf(cue, cue.copy(gain = 1.0), half, half.copy(gain = 0.1)))
     }
     fun expect(take: Double, ms: Double, start: Double? = null) {
+        val before = System.nanoTime() / 1e6
         val position = call { transportTime(lease()) }.getOrThrow()
-        check(position == TransportPosition(take, ms, start)) { "Expected $take at $ms, got $position" }
+        check(position.clockMs in before..(System.nanoTime() / 1e6))
+        check(position == TransportPosition(take, ms, start, position.clockMs)) { "Expected $take at $ms, got $position" }
     }
 
     // Interleave a rejected replacement with a valid take still being prepared.

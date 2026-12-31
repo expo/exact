@@ -35,6 +35,72 @@ fn profile(request: &Request) -> Option<&str> {
         .and_then(|_| request.string("profile"))
 }
 
+pub(super) fn show_bundle_requirements(out: &mut Outcome) {
+    use std::fmt::Write;
+    let Some(rows) = out.result["bundle_requirements"].as_object() else {
+        return;
+    };
+    let mut groups = json!({});
+    let mut show_groups = rows.len() > 1;
+    for (id, row) in rows {
+        let list = &row["entitlements"]["com.apple.security.application-groups"];
+        show_groups |= list.is_array();
+        groups[id] = if list.is_array() {
+            list.clone()
+        } else {
+            json!([])
+        };
+    }
+    for (id, row) in rows {
+        if !out.text.is_empty() && !out.text.ends_with('\n') {
+            out.text.push('\n');
+        }
+        if show_groups {
+            let names = groups[id]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>();
+            let list = if names.is_empty() {
+                "none".into()
+            } else {
+                names.join(", ")
+            };
+            writeln!(out.text, "App Groups for {id}  {list}").unwrap();
+        }
+        let grants = row["grants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        write!(
+            out.text,
+            "Grants for {id}  {}",
+            if grants.is_empty() { "none" } else { &grants }
+        )
+        .unwrap();
+        for (title, field) in [
+            ("Entitlements", "entitlements"),
+            ("Info.plist", "info_plist"),
+        ] {
+            let keys = row[field].as_object().unwrap();
+            write!(out.text, "\n{title} for {id}").unwrap();
+            if keys.is_empty() {
+                out.text.push_str("  none");
+            }
+            for (key, value) in keys {
+                write!(out.text, "\n  {key}  {value}").unwrap();
+            }
+        }
+    }
+    if show_groups {
+        out.result["app_groups"] = groups;
+    }
+}
+
 pub(super) fn direct_profile(request: &Request) -> bool {
     profile(request).is_none_or(|value| value.eq_ignore_ascii_case("direct"))
 }
@@ -520,6 +586,10 @@ fn test_steps(
         return (false, vec![]);
     }
     let steps = file.launch.iter().chain(selected.flat_map(|t| &t.steps));
+    let steps = steps.flat_map(|step| match host {
+        None => step.flat(),
+        Some(host) => step.flat_on(host),
+    });
     if host.is_none() && !steps.clone().any(|s| s.secret_step().is_some()) {
         return (false, vec![]);
     }

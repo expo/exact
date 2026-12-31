@@ -454,11 +454,14 @@ impl CoreLeaf {
                 }
             }
             LayoutKind::Field | LayoutKind::TextArea => {
-                // The sample is measured at the width offered, and its answer kept
-                // under that width: unoffered in the intrinsic slot, offered in the other.
+                // The platform measures the sample unwrapped at every offer.
+                // A grid or custom measurer can wrap it at the offered width.
+                let measurer = self.measurer.borrow();
+                let width = known[0]
+                    .filter(|_| measurer.uses_default_grid() || measurer.uses_custom_measurer());
                 let multiline = self.kind == LayoutKind::TextArea;
-                let w = known[0].map_or(i32::MAX, LayoutUnit::raw);
-                let kept = match known[0] {
+                let w = width.map_or(i32::MAX, LayoutUnit::raw);
+                let kept = match width {
                     None => self.intrinsic.get().map(|(m, _)| m),
                     Some(_) => self
                         .at_width
@@ -469,7 +472,6 @@ impl CoreLeaf {
                 let nat = if let Some(m) = kept {
                     m
                 } else {
-                    let measurer = self.measurer.borrow();
                     let ask = |multiline, font| {
                         self.asked.host.set(self.asked.host.get() + 1);
                         let (m, ..) = measurer
@@ -480,7 +482,7 @@ impl CoreLeaf {
                     let m = ask(multiline, font)?;
                     #[cfg(exact_host_appkit)]
                     let m = self.field_in_border(m, font, ask)?;
-                    match known[0] {
+                    match width {
                         None => self.intrinsic.set(Some((m, None))),
                         Some(_) => self.at_width.set(Some((w, m))),
                     }

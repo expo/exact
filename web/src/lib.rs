@@ -476,7 +476,8 @@ fn prepare_inner(
             Some(app_data::Input::TypeScript(modules, module)) => {
                 // bundle_local_esm already checks against the generated local module interfaces.
                 if !module.local_imports {
-                    type_warning = app_data::types::check(app, authored, map, &modules, None)?;
+                    type_warning =
+                        app_data::types::check(app, authored, map, &modules, None, None)?;
                 }
                 inputs.extend(modules);
                 app_module = module;
@@ -485,16 +486,24 @@ fn prepare_inner(
             Some(app_data::Input::AppCode {
                 ts_inputs,
                 ts_sources,
-                file_name,
-                app_rs,
+                code_files,
+                direct,
                 module,
             }) => {
                 if !ts_inputs.is_empty() && !module.local_imports {
-                    type_warning =
-                        app_data::types::check(app, authored, map, &ts_inputs, Some(&ts_sources))?;
+                    type_warning = app_data::types::check(
+                        app,
+                        authored,
+                        map,
+                        &ts_inputs,
+                        Some(&ts_sources),
+                        direct.as_ref(),
+                    )?;
                 }
                 inputs.extend(ts_inputs);
-                inputs.insert(file_name.into(), app_rs);
+                for (name, bytes) in code_files {
+                    inputs.insert(name.into(), bytes);
+                }
                 app_module = module;
                 None
             }
@@ -589,9 +598,6 @@ fn prepare_inner(
     if !app_module.fetch_origins.is_empty() {
         collected.head_sources.connect(&app_module.fetch_origins);
     }
-    if plan.has_pictures() || modules::pastes_pictures(&plan) {
-        collected.head_sources.pictures();
-    }
     plan.facts.data_symbols = projection::props::artwork::data_symbols(&plan);
     let fonts = projection::styles::font_faces(&plan, &collected.fingerprints)
         .map_err(input_error("Use a local font file in the assets directory"))?;
@@ -662,6 +668,13 @@ fn prepare_inner(
     }
     census.modules.address(&mut assets);
     plan.facts.modules = census.modules.clone();
+    if plan.has_pictures() || modules::pastes_pictures(&plan) || modules::shows_picked(&plan) {
+        collected.head_sources.pictures();
+    }
+    if commands::selected(&plan).model_send {
+        // A file that the page made has a `blob:` URL.
+        collected.head_sources.connect(&["blob:".into()]);
+    }
     world::link_host_records(&mut plan, standalone && snapshot.is_none());
     if manifest["web_routes"]["report_visible_visits"] == true {
         world::link_navigation_record(&mut plan).map_err(diagnostic::input_error(
@@ -816,6 +829,7 @@ fn prepare_inner(
             )
         })
         .transpose()?;
+    drop(editable_inputs);
     let exact_paths = static_pages::parse_exact_paths(manifest)?;
     if static_pages::ignores_shell(&plan) {
         plan.facts.route_options.client_shell = false;
@@ -985,6 +999,7 @@ fn prepare_inner(
         Default::default()
     };
     census.literal_regions = literal_regions;
+    plan.facts.route_options.mark_scrollers = plan.needs_scroll_marks(options.development);
     let baked_stack = census.split_regions && !regions::stack_views(&plan).is_empty();
     // Startup transports run before the document can fence a change of login.
     census.route_launch = !account && standalone && snapshot.is_none();
@@ -1083,9 +1098,9 @@ fn prepare_inner(
         local_sites,
         ..
     } = out;
-    for (selected, node) in local_sites.into_iter().zip(plan.nodes.iter()) {
+    for (idx, (selected, node)) in local_sites.into_iter().zip(plan.nodes.iter()).enumerate() {
         if !selected {
-            census.unshown(&node);
+            census.unshown(exact_plan::NodesId(idx as u32), &node);
         }
     }
     census.cold_documents = colds;
@@ -1139,8 +1154,11 @@ fn prepare_inner(
         startup_modules::request(&plan, &routes, &mut files);
     }
     // A cold shell can mount its first mask from a sibling template.
-    if split.file_mask {
-        mask_retries.extend(split.scripted.iter().cloned());
+    if let Some(retry) = split.file_mask {
+        for file in &split.scripted {
+            let entry = mask_retries.entry(file.clone()).or_insert(retry);
+            *entry = (*entry).max(retry);
+        }
     }
     let mut tab_scripted = std::collections::BTreeSet::new();
     let openers = match options.fragment.is_none() && census.embed.is_none() {
@@ -1151,8 +1169,11 @@ fn prepare_inner(
     let start = if census.offline { offline::START } else { "" };
     for file in &document_files {
         let bytes = files.get_mut(file).expect("a published document exists");
-        if mask_retries.contains(file) && !split.stripped.contains(file) {
-            projection::props::artwork::emit_mask_retry(bytes, options.fragment.as_deref());
+        if let Some(&retry) = mask_retries
+            .get(file)
+            .filter(|_| !split.stripped.contains(file))
+        {
+            projection::props::artwork::emit_mask_retry(retry, bytes, options.fragment.as_deref());
         }
         if let Some(script) = tabs_by_document.remove(file) {
             tab_scripted.insert(file.clone());
@@ -1269,6 +1290,7 @@ fn prepare_inner(
         warnings.extend(motion_warning);
         warnings.extend(routes::split::sheet_notes(&plan, map, app));
         warnings.extend(drawing::keyboard_notes(&plan, map, app));
+        warnings.extend(control::style_notes(&plan, map, app));
         warnings.extend(plan.facts.worlds.shake_note());
     }
     if census.emitted_live && (options.development || routes::enabled(&plan)) {

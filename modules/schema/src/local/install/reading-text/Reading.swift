@@ -6,11 +6,9 @@ import enum ExactModules.ModuleCallError
 #if os(iOS)
   import UIKit
   typealias Ink = UIColor
-  typealias BodyFont = UIFont
 #else
   import AppKit
   typealias Ink = NSColor
-  typealias BodyFont = NSFont
 #endif
 
 final class ReadingTextModule: ExactModule {
@@ -24,7 +22,7 @@ private struct Part {
   let range: NSRange
 }
 
-private struct Document {
+private final class Document {
   let text: String
   var bases: [Part] = []
   var spans: [Part] = []
@@ -69,6 +67,17 @@ final class Sentence: LocalReadingText_ReadingText {
   private let page = ReadingView()
   private var props: Props?
   private var document: Document?
+  private var typography = ReadingFont()
+  private var foreground: Ink?
+  #if os(iOS)
+    private var preferred: UIContentSizeCategory?
+    private var textSize: UIContentSizeCategory {
+      page.traitCollection.preferredContentSizeCategory
+    }
+  #else
+    private var preferred: BodyFont?
+    private var textSize: BodyFont { page.bodyFont }
+  #endif
   private var body: BodyFont?
   private var label: (line: NSAttributedString, visible: Int)?
   private var reported = CGSize.zero
@@ -89,19 +98,45 @@ final class Sentence: LocalReadingText_ReadingText {
       throw ModuleCallError.invalidArgument(
         field: "scale", detail: "Use a number above 0 and up to 1.")
     }
-    let fill = try next.highlightColor.map(highlight)
-    // Canonically equivalent bases can have different span offsets.
-    let sameRuns = props?.runs.elementsEqual(next.runs) {
-      $0 == $1 && $0.base.utf16.elementsEqual($1.base.utf16)
+    let fill = try next.highlightColor.map { try paint($0, field: "highlightColor") }
+    let nextFont = try ReadingFont(family: next.fontFamily, size: next.fontSize, lang: next.lang)
+    let ink: Ink?
+    switch next.color?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+    case nil, "-exact-label": ink = nil
+    case "-exact-secondary-label":
+      #if os(iOS)
+        ink = .secondaryLabel
+      #else
+        ink = .secondaryLabelColor
+      #endif
+    case let raw?: ink = try paint(raw, field: "color")
+    }
+    // Contract keys preserve their bytes. Span offsets refer to the original UTF-16 base.
+    let sameRuns = props?.runs.elementsEqual(next.runs) { old, new in
+      old.id.utf8.elementsEqual(new.id.utf8) && old.base.utf16.elementsEqual(new.base.utf16)
+        && old.reading == new.reading
+        && old.spans.elementsEqual(new.spans) {
+          $0.start == $1.start && $0.end == $1.end && $0.id.utf8.elementsEqual($1.id.utf8)
+        }
     }
     let replace = sameRuns != true || props?.singleLine != next.singleLine
     if replace { document = try Document(next.runs) }
-    let restyle = replace || props?.scale != next.scale
-    let reveal = restyle || props?.revealed != next.revealed
+    let restyle =
+      replace || props?.scale != next.scale || typography != nextFont
+      || props?.color != next.color
+    typography = nextFont
+    foreground = ink
+    let reveal =
+      restyle
+      || props?.revealed.elementsEqual(next.revealed) {
+        $0.utf8.elementsEqual($1.utf8)
+      } != true
     props = next
     guard let document else { return }
-    let marked = Set(next.highlighted ?? [])
-    marks = (document.bases + document.spans).filter { marked.contains($0.id) }
+    let marked = Set((next.highlighted ?? []).map { Data($0.utf8) })
+    marks =
+      marked.isEmpty
+      ? [] : (document.bases + document.spans).filter { marked.contains(Data($0.id.utf8)) }
     color = fill
     if restyle || (reveal && next.singleLine) {
       style(replace: replace)
@@ -111,9 +146,11 @@ final class Sentence: LocalReadingText_ReadingText {
     page.refresh()
   }
 
-  private func style(replace: Bool) {
+  private func style(replace: Bool, traitsChanged: Bool = false) {
     guard let document, let props else { return }
-    let font = page.bodyFont
+    preferred = textSize
+    let font = typography.resolve(in: page)
+    if traitsChanged && font == body { return }
     body = font
     let paragraph = NSMutableParagraphStyle()
     // TextKit reserves the horizontal advance of ruby but uses the base font for line height.
@@ -137,8 +174,12 @@ final class Sentence: LocalReadingText_ReadingText {
     } else if replace {
       storage.mutableString.setString(document.text)
     }
+    var attributes: [NSAttributedString.Key: Any] = [
+      .font: font, .foregroundColor: foreground ?? page.ink, .paragraphStyle: paragraph,
+    ]
+    attributes[.init(kCTLanguageAttributeName as String)] = props.lang
     storage.setAttributes(
-      [.font: font, .foregroundColor: page.ink, .paragraphStyle: paragraph],
+      attributes,
       range: NSRange(location: 0, length: storage.length))
     annotate()
     storage.endEditing()
@@ -148,13 +189,13 @@ final class Sentence: LocalReadingText_ReadingText {
 
   private func annotate() {
     guard let document, let props else { return }
-    let visible = Set(props.revealed)
+    let visible = Set(props.revealed.map { Data($0.utf8) })
     let storage = page.storage
     storage.beginEditing()
     var spoken: [String] = []
     for (base, reading) in document.readings {
       var attributes: [CFString: Any] = [kCTRubyAnnotationSizeFactorAttributeName: props.scale]
-      if visible.contains(base.id) {
+      if !visible.isEmpty && visible.contains(Data(base.id.utf8)) {
         if !props.singleLine {
           spoken.append("\((document.text as NSString).substring(with: base.range)) \(reading)")
         }
@@ -217,7 +258,9 @@ final class Sentence: LocalReadingText_ReadingText {
 
   func layout() {
     guard page.bounds.width > 0 else { return }
-    if body != page.bodyFont { style(replace: false) }
+    if typography.followsBody && preferred != textSize {
+      style(replace: false, traitsChanged: true)
+    }
     if let line = label?.line, let document, reported.width != page.bounds.width {
       let visible = fit(line, document: document, width: page.bounds.width)
       label?.visible = visible
@@ -257,6 +300,29 @@ final class Sentence: LocalReadingText_ReadingText {
     context.fillPath()
   }
 
+  func lookupActions<Action>(
+    addingTo actions: [Action]?, make: (String, @escaping () -> Bool) -> Action
+  ) -> [Action]? {
+    guard let document, props?.singleLine == false, !document.spans.isEmpty else { return actions }
+    let text = document.text as NSString
+    var result = actions ?? []
+    for (index, span) in document.spans.enumerated() {
+      let name = "\(text.substring(with: span.range)) \(index + 1)"
+      result.append(
+        make(name) { [weak self, weak document] in
+          // VoiceOver can keep an action after the view has changed sentences.
+          guard let self, let document, self.document === document else { return false }
+          do {
+            try self.emitActivated(span.id)
+            return true
+          } catch {
+            return false
+          }
+        })
+    }
+    return result
+  }
+
   func span(at point: CGPoint) -> String? {
     guard let document else { return nil }
     for span in document.spans {
@@ -268,7 +334,7 @@ final class Sentence: LocalReadingText_ReadingText {
   }
 }
 
-private func highlight(_ raw: String) throws -> Ink {
+private func paint(_ raw: String, field: String) throws -> Ink {
   let value = raw.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
   func hex(_ text: String) -> Ink? {
     let digits = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -287,7 +353,7 @@ private func highlight(_ raw: String) throws -> Ink {
     let light = hex(pair[0]), let dark = hex(pair[1])
   else {
     throw ModuleCallError.invalidArgument(
-      field: "highlightColor",
+      field: field,
       detail: "Use a hex color or light-dark() with two hex colors.")
   }
   #if os(iOS)

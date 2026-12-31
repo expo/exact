@@ -1,18 +1,96 @@
 import AppKit
 
+// AppKit caches the default row size. Observe its preference so an open window
+// receives the new value even before another table is created.
+extension UserDefaults {
+  @objc fileprivate dynamic var NSTableViewDefaultSizeMode: Int {
+    integer(forKey: "NSTableViewDefaultSizeMode")
+  }
+}
+
+@MainActor private func sampleSidebarSize(_ view: NSView, _ reading: inout SchemeReading) {
+  guard let host = view as? SessionView else { return }
+  reading.display |= host.sidebarLists.sizeBits(host)
+}
+
 /// Each expanded split selects the link to the first page of its detail stack.
 @MainActor final class MacSidebarLists {
+  private var sizeObservation: NSKeyValueObservation?
+  private(set) var sampledSize: UInt32 = 0
+  /// The size of the rows in the scene. A worker can still publish scenes at an older size.
+  private var shownSize: UInt32 = 0
+
+  fileprivate func sizeBits(_ host: SessionView) -> UInt32 {
+    let defaults = UserDefaults.standard
+    if sizeObservation == nil {
+      sizeObservation = defaults.observe(\.NSTableViewDefaultSizeMode) { [weak host] _, _ in
+        DispatchQueue.main.async {
+          guard let host, !host.retired else { return }
+          host.needsLayout = true
+        }
+      }
+    }
+    switch NSTableView.RowSizeStyle(rawValue: defaults.NSTableViewDefaultSizeMode) {
+    case .small: sampledSize = 1 << 27
+    case .large: sampledSize = 1 << 29
+    default: sampledSize = 0
+    }
+    return sampledSize
+  }
+
   private var lists: Set<UInt32> = []
   private var columns: [UInt32: MacSidebarColumn] = [:]
 
+  private var edges: (title: NSLayoutConstraint, full: NSLayoutConstraint)?
+  private var trackingChanged = false
+
+  func track(_ view: NSView, in page: NSView) -> NSLayoutConstraint {
+    let title = view.bottomAnchor.constraint(equalTo: page.safeAreaLayoutGuide.topAnchor)
+    if #available(macOS 26, *) {
+      edges = (title, view.bottomAnchor.constraint(equalTo: page.bottomAnchor))
+      trackingChanged = true
+    }
+    return title
+  }
+
+  func untrack() {
+    edges = nil
+    trackingChanged = true
+  }
+
+  /// The route container can still be empty while AppKit installs the toolbar.
+  func routeFrame(_ host: SessionView, _ pane: ExactSceneEntry, _ view: NSView, in page: NSView)
+    -> CGRect
+  {
+    guard view.bounds.isEmpty, let scene = host.snapshot else {
+      return view.convert(view.bounds, to: page)
+    }
+    let primary = host.placement(pane.node, in: scene)
+    return primary.parent.convert(primary.frame, to: page)
+  }
+
+  /// A page can be one row tall, and the route root can include a tab strip below the split.
+  /// Measure the container that lays out the columns.
+  private func fillsWindow(_ host: SessionView, _ scene: Snapshot, _ entry: ExactSceneEntry) -> Bool
+  {
+    guard edges != nil, entry.column == 0, let parent = UInt32(exactly: scene.parent(entry.node))
+    else { return false }
+    let split = host.placement(parent, in: scene)
+    // At fractional page zoom the scene and AppKit can round the same edge differently.
+    func snapped(_ rect: CGRect) -> CGRect { split.grid.snapRect(rect, origin: rect.origin) }
+    return snapped(split.parent.convert(split.frame, to: host)) == snapped(host.bounds)
+  }
+
   func clear() {
+    sizeObservation = nil
+    untrack()
     for column in columns.values { column.clear() }
     columns.removeAll()
     lists.removeAll()
   }
 
-  func updateFocus() {
-    for column in columns.values { column.updateFocus() }
+  func updateFocus(_ focused: UInt32? = nil) {
+    for (id, column) in columns { column.updateFocus(id == focused) }
   }
 
   func column(_ scroll: UInt32) -> MacSidebarColumn? { columns[scroll] }
@@ -25,16 +103,22 @@ import AppKit
     for site in revision.sites where site.grouped_edges & (1 << 13) != 0 {
       lists.insert(site.node)
     }
+    let size = macSidebarSceneSize(host)
+    let resized = size != shownSize
+    shownSize = size
     guard !lists.isEmpty || !columns.isEmpty else { return }
     let tables = [SceneTable.entry, .href, .chrome].reduce(UInt64(0)) { $0 | 1 << $1.rawValue }
     let changed =
-      revision.header.whole != 0 || revision.header.tables & tables != 0
-      || !revision.removals.isEmpty
+      trackingChanged || revision.header.whole != 0 || revision.header.tables & tables != 0
+      || !revision.route_sources.isEmpty || !revision.removals.isEmpty
+    trackingChanged = false
     for list in lists.union(columns.keys) {
       guard changed || touches(scene, list, touched) else { continue }
       if scene.node(list) == nil { lists.remove(list) }
       let shown = lists.contains(list) ? pane(host, scene, list) : nil
-      guard let (page, path) = shown, let scroll = host.views[list] as? SceneScrollView else {
+      guard let (entry, detail) = shown, let page = host.views[entry.node],
+        let scroll = host.views[list] as? SceneScrollView
+      else {
         if let column = columns.removeValue(forKey: list) {
           column.clear()
           host.keyViewLoopDirty = true
@@ -43,7 +127,14 @@ import AppKit
       }
       let column = columns[list] ?? MacSidebarColumn()
       columns[list] = column
-      column.display(host, scene, page, scroll, path)
+      column.display(
+        host, scene, page, scroll, detail, full: fillsWindow(host, scene, entry), resized: resized)
+    }
+    guard let edges else { return }
+    let full = columns.values.contains { $0.inWindow }
+    if edges.full.isActive != full {
+      (full ? edges.title : edges.full).isActive = false
+      (full ? edges.full : edges.title).isActive = true
     }
   }
 
@@ -55,27 +146,26 @@ import AppKit
       || touched.contains { above($0).contains(list) }
   }
 
-  /// The page that holds the list and the URL of the page beside it. A placeholder has none.
-  private func pane(_ host: SessionView, _ scene: Snapshot, _ list: UInt32) -> (NSView, String)? {
+  /// The page that holds the list and the first page beside it.
+  private func pane(_ host: SessionView, _ scene: Snapshot, _ list: UInt32) -> (
+    ExactSceneEntry, ExactSceneEntry
+  )? {
     let entries = scene.entries
     let above = Set(sequence(first: list) { UInt32(exactly: scene.parent($0)) })
     guard
       let entry = entries.first(where: {
         $0.modal_group == 0 && $0.column < 2 && above.contains($0.node)
           && host.routeRoots.visible.contains($0.node)
-      }), let page = host.views[entry.node],
+      }),
       let chrome: ExactSceneChrome = scene.row(entry.node, .chrome), chrome.scroll == list
     else { return nil }
     // Retained visits in another tab can have the same outlet, column and order.
     let detail = entries.lazy.filter {
       $0.modal_group == 0 && $0.outlet == entry.outlet && $0.column == entry.column + 1
         && entryPresentedStack($0) == entryPresentedStack(entry)
-    }.min { $0.order < $1.order }
+    }.min { $0.stackOrder < $1.stackOrder }
     guard let detail else { return nil }
-    let path = stringBytes {
-      exact_snapshot_side_text(scene.raw, SceneTable.entry.rawValue, detail.visit, $0)
-    }
-    return (page, path)
+    return (entry, detail)
   }
 }
 
@@ -84,39 +174,55 @@ import AppKit
   private var selected: UInt32?
   /// The row that a key pressed last. The engine may still owe the revision that selects it.
   private var pressed: (row: UInt32, time: TimeInterval)?
-  private let backing = MacSidebarBacking(.sidebar)
+  fileprivate private(set) var inWindow = false
+  private var backing: MacSidebarBacking?
   private let plate = MacSidebarPlate(.selection)
 
-  fileprivate func updateFocus() { plate.update() }
+  private var prefix = ""
+  private var typedAt: TimeInterval = 0
+
+  fileprivate func updateFocus(_ focused: Bool) {
+    plate.update()
+    if !focused { prefix = "" }
+  }
 
   fileprivate func clear() {
-    backing.removeFromSuperview()
+    backing?.removeFromSuperview()
     mark(nil, nil)
   }
 
   fileprivate func display(
     _ host: SessionView, _ scene: Snapshot, _ page: NSView, _ scroll: SceneScrollView,
-    _ path: String
+    _ detail: ExactSceneEntry, full: Bool, resized: Bool
   ) {
-    // The author's own background replaces the material.
-    let paint = (page as? SceneBoxView)?.paint
-    if paint.map({ $0.background_light | $0.background_dark }) ?? 0 != 0 {
-      backing.removeFromSuperview()
-    } else if backing.superview !== page {
-      backing.frame = page.bounds
-      page.addSubview(backing, positioned: .below, relativeTo: nil)
+    let colour =
+      (page as? SceneBoxView)?.paint.map { $0.background_light | $0.background_dark } ?? 0
+    let painted = colour != 0 || NativeGradient.current(page) != nil
+    inWindow = full && !painted
+    if inWindow || painted {
+      backing?.removeFromSuperview()
+      backing = nil
+    } else {
+      let backing = backing ?? MacSidebarBacking(.sidebar)
+      self.backing = backing
+      var bounds = page.bounds
+      if bounds.isEmpty, let box = page as? SceneBoxView, let node = scene.node(box.nodeId) {
+        bounds.size = node.frame.size
+      }
+      if backing.frame != bounds { backing.frame = bounds }
+      if backing.superview !== page {
+        page.addSubview(backing, positioned: .below, relativeTo: nil)
+      }
     }
     var destinations: [UInt32] = []
-    var matches: [UInt32] = []
+    var selection = SidebarSelection(scene, detail)
     for section in scene.children(scroll.nodeId) {
       for id in scene.subtree([section]) {
         guard let link: ExactSceneHref = scene.row(id, .href), link.external == 0,
           host.views[id] is SceneControlView
         else { continue }
         destinations.append(id)
-        if !path.isEmpty, scene.sideText(id, .href).utf8.elementsEqual(path.utf8) {
-          matches.append(id)
-        }
+        selection.consider(scene, id)
       }
     }
     if destinations != rows {
@@ -124,10 +230,20 @@ import AppKit
       rows = destinations
       pressed = nil
     }
-    let next = matches.count == 1 ? matches.first : nil
+    let next = selection.selected
     if next != selected { pressed = nil }
     selected = next
-    mark(next.flatMap { host.views[$0] as? SceneControlView }, scroll)
+    let row = next.flatMap { host.views[$0] as? SceneControlView }
+    // A fixed-height row can move when earlier rows or sections grow.
+    if resized, let row, plate.row === row {
+      DispatchQueue.main.async { [weak self, weak scroll, weak row] in
+        guard let scroll, let row, self?.plate.row === row,
+          let target = scroll.sidebarTarget(row)
+        else { return }
+        scroll.revealPosition(target)
+      }
+    }
+    mark(row, scroll)
   }
 
   private func mark(_ row: SceneControlView?, _ scroll: SceneScrollView?) {
@@ -143,8 +259,31 @@ import AppKit
     if plate.frame != row.frame { plate.frame = row.frame }
   }
 
-  /// Presses the row above or below, or the first or last one. Returns the view to bring in sight.
-  func move(_ host: SessionView, up: Bool, toEnd: Bool, at time: TimeInterval) -> NSView? {
+  func typedText(_ event: NSEvent) -> String? {
+    guard event.specialKey == nil, event.modifierFlags.isDisjoint(with: [.command, .control]),
+      let text = event.characters, !text.isEmpty,
+      text.rangeOfCharacter(from: .controlCharacters) == nil
+    else { return nil }
+    if event.timestamp - typedAt > 1 { prefix = "" }
+    if prefix.isEmpty && text.first?.isWhitespace == true { return nil }
+    return text
+  }
+
+  private func matches(_ scene: Snapshot, _ id: UInt32) -> Bool {
+    // The accessible name can include the count or replace the visible title.
+    for child in scene.subtree([id]) {
+      let title = scene.text(child)
+      if title.isEmpty { continue }
+      return title.range(
+        of: prefix, options: [.anchored, .caseInsensitive, .diacriticInsensitive], locale: .current
+      ) != nil
+    }
+    return false
+  }
+
+  func move(_ host: SessionView, event: NSEvent, text: String?) -> NSView? {
+    let time = event.timestamp
+    let up = event.specialKey == .upArrow
     guard let scene = host.snapshot else { return nil }
     // A refused visit brings no revision. A table would not wait for one either.
     if let last = pressed, time - last.time > 1 { pressed = nil }
@@ -154,13 +293,19 @@ import AppKit
     }
     let from = pressed?.row ?? selected
     var target = up ? open.last : open.first
-    if toEnd {
+    if text == nil { prefix = "" }
+    if let text {
+      prefix += text
+      typedAt = time
+      target = open.first { matches(scene, $0) }
+    } else if event.modifierFlags.contains(.option) {
       target = up ? open.first : open.last
     } else if let from, let at = open.firstIndex(of: from) {
       let next = at + (up ? -1 : 1)
       target = open.indices.contains(next) ? open[next] : nil
     }
-    guard let target, target != from, let view = host.views[target] else { return nil }
+    guard let target, let view = host.views[target] else { return nil }
+    if target == from { return text == nil ? nil : view }
     pressed = (target, time)
     _ = host.performAccessiblePress(target)
     return view
@@ -174,13 +319,18 @@ class MacSidebarBacking: NSVisualEffectView {
     self.material = material
     blendingMode = .behindWindow
     state = .followsWindowActiveState
-    autoresizingMask = [.width, .height]
+    autoresizingMask = []
     wantsLayer = true
     layer?.zPosition = -1
     setAccessibilityElement(false)
   }
 
   required init?(coder: NSCoder) { nil }
+
+  // The page can grow from zero after the backing already has its scene size.
+  override func resize(withOldSuperviewSize oldSize: NSSize) {
+    if material == .sidebar, let page = superview, frame != page.bounds { frame = page.bounds }
+  }
 
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
@@ -196,7 +346,6 @@ private final class MacSidebarPlate: MacSidebarBacking {
 
   override init(_ material: Material) {
     super.init(material)
-    autoresizingMask = []
     // The radius of a selected row in a source list (macOS 27.3).
     if #available(macOS 26.0, *) { layer?.cornerRadius = 8 } else { layer?.cornerRadius = 5 }
     layer?.masksToBounds = true
@@ -244,5 +393,5 @@ private final class MacSidebarPlate: MacSidebarBacking {
 @inline(__always) func isMacSidebarBacking(_ view: NSView) -> Bool { view is MacSidebarBacking }
 
 @MainActor func syncMacSidebarFocus(_ window: ExactWindow) {
-  window.sessionView?.sidebarLists.updateFocus()
+  window.sessionView?.sidebarLists.updateFocus(macListKeyNode(window.firstResponder))
 }

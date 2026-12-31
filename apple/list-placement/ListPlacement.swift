@@ -30,7 +30,7 @@ private final class UIKitPlacement: AppliedPlacement {
       resolved = (row.sequence, Double(translation))
       return
     }
-    guard let shift = visible.movement(snapshot) else { return }
+    guard let shift = visible.movement(snapshot, moved: remainder(row) != 0) else { return }
     resolved = (row.sequence, Double(translation) + shift)
   }
 

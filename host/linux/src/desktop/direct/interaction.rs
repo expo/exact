@@ -112,8 +112,8 @@ fn inside(r: Rect, x: f32, y: f32) -> bool {
     x >= r.x as f32 && y >= r.y as f32 && x < (r.x + r.w) as f32 && y < (r.y + r.h) as f32
 }
 
-const HOME: u32 = 0xff50;
-const END: u32 = 0xff57;
+pub(super) const HOME: u32 = 0xff50;
+pub(super) const END: u32 = 0xff57;
 const PAGE_UP: u32 = 0xff55;
 const PAGE_DOWN: u32 = 0xff56;
 
@@ -195,14 +195,6 @@ fn word(text: &str, i: usize) -> (usize, usize) {
 }
 
 impl Control {
-    // This display does not scroll sideways. Leftward content starts at its right end.
-    pub(in crate::desktop) fn content_left(&self, left: i32) -> i32 {
-        match &self.port {
-            Some(port) if port.leftward => left - (port.extent.0 - self.rect.w).max(0),
-            _ => left,
-        }
-    }
-
     pub(super) fn interactive(&self) -> bool {
         matches!(self.kind, Kind::Button | Kind::Field | Kind::Pressable)
     }
@@ -211,13 +203,15 @@ impl Control {
 impl Model {
     pub fn accept(&mut self, mut frame: Frame) {
         // The only template the plan reader admits is a root list. Refuse
-        // to extrapolate if mounted controls disagree with its bindings.
+        // to extrapolate if mounted controls disagree with its bindings, or
+        // if its built-in keys move between them.
         if let Some((root, children)) = frame.controls.split_first_mut() {
+            let keys = root.keys.is_some();
             if let Some(port) = &mut root.port {
-                port.program = port
-                    .program
-                    .take()
-                    .filter(|data| scroll::surface::matches_template(root.target, data, children));
+                port.program =
+                    port.program.take().filter(|_| !keys).filter(|data| {
+                        scroll::surface::matches_template(root.target, data, children)
+                    });
             }
         }
         let old = std::mem::replace(&mut self.frame, frame);
@@ -227,6 +221,7 @@ impl Model {
             self.hold_page();
         }
         self.keep_art(&old.controls);
+        self.keep_stops(&old.controls);
         let controls = &self.frame.controls;
         self.offsets
             .retain(|t, _| controls.iter().any(|c| c.target == *t && c.port.is_some()));
@@ -359,18 +354,37 @@ impl Model {
         if let Some(Hit::Control(t)) = self.focused.filter(|_| self.focused != focused) {
             self.reveal(t);
         }
-        self.tell_page();
+        self.tell_places();
         self.follow_handlers();
     }
-    /// Tell an app that reads places how far its page has scrolled, when that changes.
-    fn tell_page(&mut self) {
-        let root = self.frame.controls.first();
-        let Some(root) = root.filter(|c| self.frame.observed && c.kind != Kind::Scroll) else {
-            return;
+    /// Tell the worker how far the page has scrolled, each step if the app reads places. For the
+    /// pictures of an app, tell each quarter of the window that the page or a scroller moves, and
+    /// where a new scroller is.
+    fn tell_places(&mut self) {
+        let quarter = (f64::from(self.viewport.1) * scroll::QUARTER).max(1.) as i32;
+        let step = match &self.frame {
+            frame if frame.observed => 1,
+            frame if frame.pictured => quarter,
+            _ => return,
         };
-        let top = self.top(root.target);
-        if std::mem::replace(&mut self.told_top, top) != top {
+        let controls = &self.frame.controls;
+        let page = controls.first().filter(|c| c.kind != Kind::Scroll);
+        let top = page.map_or(0, |c| self.top(c.target));
+        if (top - self.told_top).abs() >= step {
+            self.told_top = top;
             let _ = self.input.send(Action::Page([0., top as f32]));
+        }
+        let ports = controls.iter().filter(|c| c.kind == Kind::Scroll);
+        for c in ports.filter(|_| self.frame.pictured) {
+            let Some(port) = &c.port else { continue };
+            let top = self.top(c.target);
+            let told = self.told.get(&c.target);
+            if told.is_none_or(|told| (top - told).abs() >= quarter) {
+                self.told.insert(c.target, top);
+                // The worker does not know which rows a list shows that the window scrolls alone.
+                let at = port.program.is_none().then_some([0., top as f32]);
+                let _ = self.input.send(Action::Scrolled(c.target, at));
+            }
         }
     }
     /// A page taller than its window scrolls as a whole.
@@ -394,6 +408,7 @@ impl Model {
                 hide_bars: false,
                 leftward: false,
                 joins_press: false,
+                pictured: false,
                 quiet: None,
                 across: false,
                 rows: None,
@@ -752,6 +767,9 @@ impl Model {
         self.focused = hit;
         self.dirty = self.frame.size != (0, 0);
         let Some(Hit::Control(t)) = hit else { return };
+        if let Some(group) = self.group_of(t).map(|c| c.target) {
+            self.stops.insert(node(group), node(t));
+        }
         let field = |c: &&Control| c.target == t && c.kind == Kind::Field;
         let Some(c) = self.frame.controls.iter().find(field) else {
             return;
@@ -984,7 +1002,7 @@ impl Model {
                 let _ = self.input.send(Action::Scroll(t, pos));
             }
         }
-        self.tell_page();
+        self.tell_places();
         self.moved = true;
         self.show_bar(t);
     }
@@ -1086,12 +1104,14 @@ impl Model {
             return;
         }
         // A pinned box paints late and keeps its place in the page.
+        let passed = self.passed();
         let mut placed: Vec<_> = self.placed.iter().map(|p| p.index).collect();
         placed.sort_unstable();
         let items: Vec<_> = placed
             .into_iter()
             .map(|i| &self.frame.controls[i])
             .filter(|c| c.enabled && !c.passive && c.interactive())
+            .filter(|c| !passed.contains(&c.target))
             .map(|c| Hit::Control(c.target))
             .chain(self.back_button())
             .collect();
@@ -1134,7 +1154,7 @@ impl Model {
     }
     // A Tab into an overscan row must expose it and ask the worker
     // for the next window before traversal reaches the last mount.
-    fn reveal(&mut self, target: Target) {
+    pub(super) fn reveal(&mut self, target: Target) {
         self.show(target, None, None);
     }
     /// Scroll the ports around a target, or around the part of it between two heights, to where
@@ -1231,6 +1251,9 @@ impl Model {
                 return;
             }
         }
+        if self.editor.is_none() && !k.shift && self.move_in_group(k.symbol, k.control) {
+            return;
+        }
         match k.symbol {
             HOME | END | PAGE_UP | PAGE_DOWN if self.editor.is_none() && !k.control && !k.shift => {
                 return self.page(k.symbol);
@@ -1247,7 +1270,12 @@ impl Model {
                 }
                 return;
             }
-            0xff52 | 0xff54 if self.editor.is_none() => return self.step(k.symbol == 0xff52),
+            0xff52 | 0xff54 if self.editor.is_none() => {
+                if !self.in_group() {
+                    self.step(k.symbol == 0xff52);
+                }
+                return;
+            }
             0xff1b => return self.focus(None),
             _ => {}
         }

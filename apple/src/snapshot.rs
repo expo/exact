@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 pub struct Held {
     pub(crate) scene: Snapshot,
     grid: exact_scene::PixelGrid,
+    // Between walks the empty traversal stack can hold one verified place shift.
     stack: UnsafeCell<Vec<u32>>,
     order: UnsafeCell<Vec<u32>>,
     order_ready: Cell<bool>,
@@ -155,15 +156,23 @@ impl Held {
         self.inert.get().is_some()
     }
 
+    #[cfg(all(test, exact_native))]
+    pub(super) fn cached_inert(&self, node: u32) -> Option<bool> {
+        let slots = self.inert.get()?;
+        let (id, value) = slots[node as usize % slots.len()].get()?;
+        (id == node).then_some(value)
+    }
+
     fn clear_inert(&mut self) {
         if let Some(slots) = self.inert.get_mut() {
             **slots = Default::default();
         }
     }
 
-    // Repeated rows share a parent, and controls within different rows often
-    // share a grandparent. Beyond those two levels use the iterative scene walk.
-    fn inert_ancestor(&self, node: u32, parent: bool) -> bool {
+    // The cache is direct-mapped over eight slots. Native bar coverage can
+    // require a walk to the root, so check up to eight ancestors against it.
+    // Otherwise check two before walking iteratively to the nearest inert flag.
+    fn inert_ancestor(&self, node: u32, depth: usize) -> bool {
         let slots = self.inert.get_or_init(Box::default);
         let slot = &slots[node as usize % slots.len()];
         if let Some((id, value)) = slot.get() {
@@ -171,9 +180,9 @@ impl Held {
                 return value;
             }
         }
-        let value = if parent {
+        let value = if depth == 0 || (depth + 1 < slots.len() && self.scene.has_covered()) {
             self.scene
-                .inert_with_parent(node, |id| self.inert_ancestor(id, false))
+                .inert_with_parent(node, |id| self.inert_ancestor(id, depth + 1))
         } else {
             self.scene.inert(node)
         };
@@ -181,7 +190,7 @@ impl Held {
         value
     }
 
-    fn sync_applied(&mut self, r: &Revision) {
+    fn sync_applied(&mut self, r: &Revision, (same_tree, same_order): (bool, bool)) {
         self.name = String::new();
         let whole = r.header.whole != 0;
         if whole {
@@ -208,6 +217,14 @@ impl Held {
                 self.modal_nodes.remove(&row.node);
             }
         }
+        if same_order {
+            return;
+        }
+        self.order_ready.set(false);
+        if same_tree {
+            return;
+        }
+        self.all_ready.set(false);
         if whole || !r.removals.is_empty() {
             // A scroll can replace as many nodes as it removes. Size the
             // invalidated traversal buffers against the applied tree.
@@ -250,6 +267,7 @@ impl Held {
         let stack = unsafe { &mut *self.stack.get() };
         let all = unsafe { &mut *self.all.get() };
         all.clear();
+        stack.clear();
         stack.extend(self.scene.roots().iter().rev());
         while let Some(id) = stack.pop() {
             visit();
@@ -289,17 +307,15 @@ pub unsafe extern "C" fn exact_snapshot_apply(raw: *mut c_void, revision: *const
         h.error = e.into();
         return false;
     }
-    match h.scene.apply(r) {
-        Ok(()) => {
+    match h.scene.apply_tracking_orders(r) {
+        Ok(orders) => {
             // A fixed text leaf has no siblings, modals or navigation entries.
             if cfg!(exact_text_root) {
                 return true;
             }
             h.clear_inert();
-            h.order_ready.set(false);
-            h.all_ready.set(false);
             h.filled.set(None);
-            h.sync_applied(r);
+            h.sync_applied(r, orders);
             true
         }
         Err(e) => {
@@ -366,9 +382,9 @@ pub unsafe extern "C" fn exact_snapshot_name(
         return exact_snapshot_text(raw, node, len);
     }
     let h = &mut *raw.cast::<Held>();
-    h.name = h.scene.name(node).unwrap_or_default();
-    *len = h.name.len();
-    h.name.as_ptr()
+    let name = h.scene.name_with(node, &mut h.name).unwrap_or_default();
+    *len = name.len();
+    name.as_ptr()
 }
 /// # Safety
 /// Consumer is live. Returns the generated role discriminant.
@@ -382,7 +398,7 @@ pub unsafe extern "C" fn exact_snapshot_role(raw: *const c_void, node: u32) -> u
 pub unsafe extern "C" fn exact_snapshot_inert(raw: *const c_void, node: u32) -> bool {
     let h = &*raw.cast::<Held>();
     h.scene
-        .inert_with_parent(node, |parent| h.inert_ancestor(parent, true))
+        .inert_with_parent(node, |parent| h.inert_ancestor(parent, 0))
 }
 
 /// # Safety
@@ -465,6 +481,16 @@ pub unsafe extern "C" fn exact_snapshot_scroll_extent_inset(
         let mut max_y = 0.0f32;
         for &id in ids {
             let Some(item) = scene.item(id) else { continue };
+            // A share template and its descendants belong to a detached view.
+            // Only inert boxes can be templates. Bit 8 reserves the scale bits for swipe actions.
+            #[cfg(exact_native)]
+            if item.node.flags & exact_scene::flag::AUTHOREDINERT != 0
+                && scene.row::<exact_scene::Site>(id).is_some_and(|(site, _)| {
+                    site.grouped_edges & 256 == 0 && site.grouped_edges & (3 << 14) != 0
+                })
+            {
+                continue;
+            }
             // UIKit mounts a commanded dialog in its own controller or storage, outside this scroll view.
             #[cfg(exact_native)]
             if scene
@@ -602,9 +628,30 @@ pub unsafe extern "C" fn exact_snapshot_all(raw: *const c_void, count: *mut usiz
 /// held; -1 for a node the scene does not show.
 #[no_mangle]
 pub unsafe extern "C" fn exact_snapshot_place(raw: *const c_void, node: u32) -> i64 {
-    let all = (*raw.cast::<Held>()).ensure_all();
-    let place = all.iter().position(|id| *id == node);
-    place.map_or(-1, |at| at as i64)
+    let held = &*raw.cast::<Held>();
+    let Some(slot) = held.scene.item_slot(node) else {
+        return -1;
+    };
+    // A whole scene usually arrives in preorder. A move can change it without moving the slot.
+    let all = held.ensure_all();
+    if all.get(slot) == Some(&node) {
+        return slot as i64;
+    }
+    // An insertion can shift a whole run by the same amount. Verify the hint even
+    // within a revision, since the next query may name a different run.
+    // The walk is complete and no reader borrows its scratch space. Slots fit in u32.
+    let scratch = &mut *held.stack.get();
+    if let Some(&shift) = scratch.first() {
+        let shifted = (slot as u32).wrapping_add(shift) as usize;
+        if all.get(shifted) == Some(&node) {
+            return shifted as i64;
+        }
+    }
+    all.iter().position(|&id| id == node).map_or(-1, |at| {
+        scratch.clear();
+        scratch.push((at as u32).wrapping_sub(slot as u32));
+        at as i64
+    })
 }
 
 /// # Safety
@@ -778,6 +825,9 @@ pub unsafe extern "C" fn exact_snapshot_side_text(
             Table::Hatch => read::<exact_scene::Hatch>(scene, node),
             Table::TabBarItem => read::<exact_scene::TabBarItem>(scene, node),
             Table::BoxShadow => read::<exact_scene::BoxShadow>(scene, node),
+            Table::Transform if exact_scene::Transform::HAS_TEXT => {
+                read::<exact_scene::Transform>(scene, node)
+            }
             Table::KeyframeAnim => read::<exact_scene::KeyframeAnim>(scene, node),
             Table::Shortcut => read::<exact_scene::Shortcut>(scene, node),
             _ => None,
@@ -896,6 +946,55 @@ pub unsafe extern "C" fn exact_snapshot_title(raw: *const c_void, count: *mut us
     title.map_or(ptr::null(), str::as_ptr)
 }
 
+#[cfg(not(exact_text_root))]
+#[test]
+fn reading_orders_survive_moves_but_follow_inert_nodes_and_roots() {
+    use exact_scene::{flag, Acknowledgement, Item, Producer, Tables};
+
+    let mut producer = Producer::new(1, 1).unwrap();
+    let mut held = Held::default();
+    let mut check = |roots: [u32; 2], x: f32, inert, (tree, order)| {
+        let mut tables = Tables {
+            roots: roots.to_vec(),
+            ..Tables::default()
+        };
+        for node in roots {
+            tables.items.push(Item {
+                node: Node {
+                    node,
+                    generation: 1,
+                    x,
+                    flags: if node == inert {
+                        flag::AUTHOREDINERT
+                    } else {
+                        0
+                    },
+                    ..Node::default()
+                },
+                children: vec![],
+            });
+        }
+        let change = producer.next(tables).unwrap().unwrap();
+        unsafe {
+            assert!(exact_snapshot_apply(
+                ptr::from_mut(&mut held).cast(),
+                ptr::from_ref(&change).cast()
+            ));
+        }
+        assert_eq!(held.order_ready.get(), order);
+        assert_eq!(held.all_ready.get(), tree);
+        assert_eq!(held.ensure_order(), held.scene.reading_order());
+        assert_eq!(held.ensure_all(), roots);
+        producer
+            .acknowledge(&Acknowledgement::new(1, change.header.revision, 1))
+            .unwrap();
+    };
+    check([1, 2], 0., 1, (false, false));
+    check([1, 2], 4., 1, (true, true));
+    check([1, 2], 4., 2, (true, false));
+    check([2, 1], 4., 2, (false, false));
+}
+
 #[cfg(all(test, exact_scene_admission))]
 #[test]
 fn only_tied_active_titles_need_reading_order() {
@@ -931,6 +1030,8 @@ fn only_tied_active_titles_need_reading_order() {
                 .insert(u64::from(id), (DocumentTitle::new(id), id.to_string()));
         }
         let revision = producer.next(tables).unwrap().unwrap();
+        // Start cold so an earlier tie cannot hide a needless walk.
+        held.all_ready.set(false);
         let mut count = 0;
         unsafe {
             let raw = ptr::from_mut(&mut held).cast();

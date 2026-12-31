@@ -7,7 +7,7 @@ void *exact_ibex_carrier_create(const uint8_t *, size_t, const uint8_t *, size_t
 bool exact_ibex_carrier_call(void *, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t **, size_t *);\n\
 const uint8_t *exact_ibex_carrier_error(void *, size_t *);\n\
 void exact_ibex_carrier_free(void *);\n";
-const APP_WORKER_HEADER: &str = "void *exact_mac_calls_start(const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));\n\
+pub(in crate::build) const APP_WORKER_HEADER: &str = "void *exact_mac_calls_start(const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));\n\
 bool exact_mac_calls_pump(void *, void *);\n\
 void exact_mac_calls_close(void *);\n";
 
@@ -287,11 +287,15 @@ impl SwiftHooks {
         sources.swift(worker, "native-views/AppWorker");
         sources.swift(queries, "queries/Queries");
         sources.swift(self.ibex_carrier, "swift/IbexCarrier");
-        header.when(self.secret_unlocks, "const void *exact_secret_begin(const void *, const uint8_t *, size_t, const void **);\n\
-            bool exact_secret_set(const void *, const uint8_t *, size_t, const void *, void (*)(const void *), const void **);\n");
+        header.when(self.secret_unlocks, "const void *exact_secret_begin(const void *, const uint8_t *, size_t, bool, const void **);\n\
+            bool exact_secret_set(const void *, const uint8_t *, size_t, bool, const void *, void (*)(const void *), const void **);\n");
         sources.swift(self.secret_unlocks, "native-views/SecretUnlocks");
-        header.when(self.app_http, super::super::APP_HTTP_HEADER);
-        sources.swift(self.app_http, "native-views/HttpSender");
+        let ibex_http = self.app_http && (self.ibex_carrier || !self.app_code);
+        let library_http = self.app_http && self.app_code;
+        header.when(ibex_http, super::super::APP_HTTP_HEADER);
+        sources.swift(ibex_http, "native-views/HttpSender");
+        header.when(library_http, super::super::LIBRARY_HTTP_HEADER);
+        sources.swift(library_http, "native-views/LibraryHttp");
         header.when(self.app_upload, super::super::APP_UPLOAD_HEADER);
         sources.swift(self.app_upload, "native-views/HttpUpload");
         header.when(self.app_download, super::super::APP_DOWNLOAD_HEADER);

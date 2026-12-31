@@ -344,11 +344,13 @@ static exact_library g_notes_library = {
     kotlin_turn,
     kotlin_release,
     kotlin_close,
+    kotlin_drop_view,
 };
 
 static void init_notes_exports(void) {
     static const char *const names[] = {
-        "addNote", "putNote", "readNotes", "count", "sum", "crash", "addThenCrash", "signOut", "reading", "best"
+        "addNote", "putNote", "readNotes", "count", "sum", "crash", "addThenCrash", "signOut", "reading",
+        "fanOut", "spawnWork", "makeTable", "echoTable", "best"
     };
     const uint32_t count = (uint32_t)(sizeof(names) / sizeof(names[0]));
     size_t pos = 0;
@@ -383,6 +385,7 @@ static const exact_library g_careless_library = {
     kotlin_turn,
     kotlin_release,
     kotlin_close,
+    kotlin_drop_view,
 };
 
 static const exact_library g_waiting_library = {
@@ -395,6 +398,7 @@ static const exact_library g_waiting_library = {
     kotlin_turn,
     kotlin_release,
     kotlin_close,
+    kotlin_drop_view,
 };
 
 const exact_library *exact_library_careless_kotlin(const exact_platform *platform) {

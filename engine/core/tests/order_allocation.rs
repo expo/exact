@@ -197,7 +197,7 @@ fn replacing_all_children_builds_only_the_retained_spans() {
         slot,
         generation: 3,
     });
-    for (n, limit) in [(1, 0), (2, 0), (3, 2), (2, 0), (1, 0), (0, 0)] {
+    for (n, limit) in [(1, 0), (2, 0), (3, 1), (2, 0), (1, 0), (0, 0)] {
         let base = SceneBase {
             acknowledged: 2,
             frozen: Some(3),

@@ -47,6 +47,101 @@ component Pane:
     assert_eq!(orders, [root, root]);
 }
 
+#[cfg(all(exact_native, not(exact_host_appkit)))]
+#[test]
+fn a_default_detail_owns_search_results_and_toolbar_items_on_its_page() {
+    use exact_scene::{Chrome, ChromeItem, Covered};
+    let mut h = wide(
+        r#"routes nav:
+  tab start "/" split Page width=320 default=one:
+    one "/one" First
+  tab home "/library" split Page width=320 default=all:
+    all "/library/all" Decks
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      column flex=1:
+        outlet
+      row role="tablist":
+        button "Start" role="tab" aria-controls="panel-start" aria-selected=(nav.tab == "start") press=pick("start")
+        button "Home" role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home")
+component Page:
+  view:
+    text "Page"
+component First:
+  view:
+    column:
+      header:
+        h2 "First"
+component Decks:
+  action add:
+    nav = push(nav, "/library/all")
+  view:
+    column:
+      header:
+        h2 "All Decks"
+        input type="search" aria-label="Find" aria-controls="found" searchResultsPlacement="detail" testId="field"
+      column id="found" testId="results":
+        text "Matches"
+      row role="toolbar" toolbarPlacement="bottom" testId="tools":
+        button "Add" press=add testId="add"
+"#,
+    );
+    let entry = selected(&h)[1];
+    let [field, results, tools, add] = ["field", "results", "tools", "add"].map(|id| h.node(id));
+    let (chrome, title) = h.scene.row::<Chrome>(entry.node).unwrap();
+    let search = h.scene.row::<ChromeItem>(field).unwrap().0;
+    let button = h.scene.row::<ChromeItem>(add).map(|(item, _)| item.route);
+    assert_eq!(title, "All Decks");
+    assert_eq!((search.route, search.results), (entry.node, results));
+    assert_eq!(button, Some(entry.node));
+    assert!(h.scene.native_chrome_control_exposed(add));
+    assert!(h.scene.row::<Covered>(tools).is_some());
+    assert_eq!(chrome.implicit_backgrounds, 1);
+}
+
+#[test]
+fn a_placeholder_mounts_and_leaves_without_a_route_change() {
+    let source = r#"routes nav:
+  home "/" split width=320:
+    item "/item/:id"
+component App:
+  state ready = false
+  action toggle:
+    ready = !ready
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          button "Toggle" press=toggle testId="toggle"
+          if ready:
+            column navigationSplit="placeholder" testId="nothing":
+              text "Nothing Selected"
+"#;
+    let mut h = Host::new(&contract::compile(source).unwrap());
+    h.engine.open("/").unwrap();
+    h.engine.resize(Viewport {
+        width: 1024.,
+        height: 768.,
+        font: 16.,
+    });
+    h.apply(&Op::Present);
+    assert_eq!(h.scene.entries().len(), 1);
+    h.apply(&Op::Press("toggle"));
+    h.apply(&Op::Present);
+    let placeholder = h.node("nothing");
+    let entries = h.scene.entries();
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[1].0.column, 1);
+    assert_eq!(entries[1].0.node, placeholder);
+    assert_eq!(columns(&mut h), [320, 704]);
+    h.apply(&Op::Press("toggle"));
+    assert_eq!(columns(&mut h), [1024]);
+    assert_eq!(h.scene.entries().len(), 1);
+}
+
 #[test]
 fn the_selected_list_owns_its_mounted_placeholder() {
     let source = r#"routes nav:
@@ -64,8 +159,10 @@ component Page:
 component First:
   view:
     column:
-      column navigationSplit="placeholder":
-        text "First"
+      column navigationSplit="placeholder" testId="first":
+        column:
+          header testId="inactive-header":
+            h2 "First"
 component Second:
   state shown = true
   action turn:
@@ -75,7 +172,9 @@ component Second:
       button "Turn" press=turn testId="turn"
       if shown:
         column navigationSplit="placeholder" testId="second":
-          text "Second"
+          column:
+            header:
+              h2 "Second"
 "#;
     let single = source.replace(
         "  tab start \"/\" split First width=320:",
@@ -84,6 +183,13 @@ component Second:
     for app in [source, &single] {
         let mut h = wide(app);
         let list = selected(&h)[0].node;
+        #[cfg(all(exact_native, not(exact_host_appkit)))]
+        if app == source {
+            let first = h.node("first");
+            let header = h.node("inactive-header");
+            assert!(h.scene.row::<exact_scene::Chrome>(first).is_none());
+            assert!(h.scene.row::<exact_scene::Covered>(header).is_none());
+        }
         for panes in [1, 0, 1] {
             assert_eq!(selected(&h).len(), 1 + panes);
             if panes == 1 {
@@ -95,6 +201,94 @@ component Second:
             let live = h.scene.entries().into_iter().map(|(entry, _)| *entry);
             assert_eq!(whole, live.collect::<Vec<_>>());
             h.apply(&Op::Press("turn"));
+            h.apply(&Op::Present);
+        }
+    }
+}
+
+#[cfg(all(exact_native, not(exact_host_appkit)))]
+#[test]
+fn a_modal_back_guard_skips_a_split_detail_without_a_column() {
+    let source = r#"routes nav:
+  library "/" split Library width=320:
+    deck "/deck" Deck
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="cancel":
+      outlet
+component Library:
+  view:
+    column:
+      column navigationSplit="placeholder" testId="pane":
+        column:
+          header:
+            h2 "All Decks"
+component Deck:
+  view:
+    column:
+      header:
+        button "Cancel" id="cancel" commandfor="discard" command="show-modal" testId="cancel"
+        h2 "Deck"
+      dialog id="discard" aria-label="Discard?":
+        text "Discard?"
+"#;
+    let mut h = Host::new(&contract::compile(source).unwrap());
+    assert!(h.engine.view.sites.modal_back);
+    h.engine.open("/deck").unwrap();
+    h.apply(&Op::Present);
+    let pane = h.node("pane");
+    assert!(h.scene.row::<exact_scene::Chrome>(pane).is_none());
+    let cancel = h.node("cancel");
+    let deck = h.scene.entries().last().unwrap().0.node;
+    assert_eq!(
+        h.scene.row::<exact_scene::Chrome>(deck).unwrap().0.back,
+        cancel
+    );
+}
+
+#[cfg(exact_native)]
+#[test]
+fn a_split_detail_updates_its_bar_when_the_header_mounts_or_leaves() {
+    for (detail, child) in [("default=all", "Decks"), ("empty=Decks", "Library")] {
+        let mut h = wide(&format!(
+            r#"routes nav:
+  start "/" Library
+  library "/library" split Library width=320 {detail}:
+    all "/all" {child}
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}` width="100%" height="100%":
+      outlet
+component Library:
+  view:
+    text "Library"
+component Decks:
+  state shown = true
+  action toggle:
+    shown = !shown
+  view:
+    column:
+      if shown:
+        header:
+          h2 "All Decks"
+      button "Toggle" press=toggle testId="toggle"
+"#
+        ));
+        let page = h
+            .scene
+            .entries()
+            .into_iter()
+            .find(|(e, _)| e.column == 1)
+            .unwrap()
+            .0
+            .node;
+        for title in ["All Decks", "", "All Decks"] {
+            assert_eq!(
+                h.scene.row::<exact_scene::Chrome>(page).unwrap().1,
+                title,
+                "{detail}"
+            );
+            h.apply(&Op::Press("toggle"));
             h.apply(&Op::Present);
         }
     }
@@ -609,4 +803,79 @@ fn a_terminal_that_refreshes_or_reloads_keeps_the_columns_its_pane_asks_for() {
         "the entries follow the carried request"
     );
     assert_eq!(columns(&mut reloaded), [280, 744]);
+}
+
+#[test]
+fn split_sources_follow_the_preceding_page_but_shared_elements_stay_in_the_column() {
+    for tab in ["", "tab "] {
+        for (folder_route, column) in [("Folder", 1), ("split Folder width=260", 2)] {
+            let source = format!(
+                r#"routes nav:
+  {tab}home "/" split Home width=260:
+    folder "/folder" {folder_route}:
+      item "/detail" Item
+component App:
+  view:
+    main width="100%" height="100%":
+      outlet
+component Home:
+  view:
+    column:
+      link "Folder" id="folder" testId="folder" href="/folder" sharedElement="icon"
+component Folder:
+  view:
+    column navigationSource="folder":
+      link "Item" id="item" testId="item" href="/detail" sharedElement="icon"
+component Item:
+  view:
+    column navigationSource="item":
+      text "Item" testId="icon" sharedElement="icon"
+"#
+            );
+            let h = beside(&source);
+            let entries: Vec<_> = h
+                .scene
+                .entries()
+                .into_iter()
+                .map(|(entry, _)| *entry)
+                .collect();
+            assert_eq!(
+                entries.iter().map(|e| e.column).collect::<Vec<_>>(),
+                [0, 1, column]
+            );
+            let sides = &h.scene.tables().sides;
+            let beneath = |index: usize, named| {
+                crate::routing::source_page(entries[index].visit, &sides.entries, named)
+                    .map(|page| page.node)
+            };
+            assert_eq!(beneath(1, true), Some(entries[0].node));
+            assert_eq!(beneath(2, true), Some(entries[1].node));
+            assert_eq!(beneath(1, false), None);
+            assert_eq!(beneath(2, false), (column == 1).then_some(entries[1].node));
+            #[cfg(exact_native)]
+            {
+                let mut h = h;
+                let folder = h.node("folder");
+                let item = h.node("item");
+                let icon = h.node("icon");
+                let sources = &sides.route_sources;
+                let source = |node: u32| sources.get(&u64::from(node)).map(|(row, _)| row.source);
+                assert_eq!(
+                    source(entries[1].node),
+                    Some(folder),
+                    "{tab}{folder_route} folder"
+                );
+                assert_eq!(
+                    source(entries[2].node),
+                    Some(item),
+                    "{tab}{folder_route} item"
+                );
+                assert_eq!(source(item), None);
+                assert_eq!(
+                    source(icon),
+                    (cfg!(exact_route_flights) && column == 1).then_some(item)
+                );
+            }
+        }
+    }
 }

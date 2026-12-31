@@ -34,5 +34,5 @@ component App:
       text picked
       button press=visit aria-label="東京駅から新宿駅まで" appearance="none" width="9rem" height="3.5rem":
         row width="100%" gap=8 pointer-events="none":
-          reading-text runs=route revealed=["tokyo", "shinjuku"] singleLine=true flex=1 min-width=0 min-height=1
+          reading-text lang="ja" font-family="Hiragino Sans" font-size="-exact-scaled(21px, -exact-headline)" color="-exact-secondary-label" runs=route revealed=["tokyo", "shinjuku"] singleLine=true flex=1 min-width=0 min-height=1
           text "12"

@@ -13,6 +13,9 @@ pub fn macos_mapped(
     map: Option<&contract::SourceMap>,
 ) -> Result<Packages, String> {
     let mut packages = check_macos(plan, app, map).map_err(messages)?;
+    if let Some(map) = map {
+        packages.preview_setup(app, map)?;
+    }
     packages.documents = contract::Manifest::read(app)?
         .host("macos")
         .contains_key("document");
@@ -31,23 +34,20 @@ fn widget_package(
     map: Option<&contract::SourceMap>,
     json: &Value,
 ) -> Result<Option<Box<MacWidgets>>, String> {
-    // The host also accepts app.json without an app section. Only parse a
-    // Contract manifest when the app declares widgets.
-    let declared = if json.get("widgets").is_some() {
-        crate::mac_widgets::select_mapped(app, plan, map)?
-    } else {
-        None
-    };
     let Some(value) = json.pointer("/host/macos/widgetBundle") else {
+        // The host also accepts app.json without an app section. Only parse a
+        // Contract manifest when the app declares widgets.
+        let declared = if json.get("widgets").is_some() {
+            crate::mac_widgets::select_mapped(app, plan, map)?
+        } else {
+            None
+        };
         return Ok(declared.map(|widget| Box::new(MacWidgets::Declared(widget))));
     };
     let name = value
         .as_str()
         .filter(|s| !s.is_empty())
         .ok_or("Set /host/macos/widgetBundle to the Swift source folder.")?;
-    if declared.is_some() {
-        return Err("Choose widgets or host.macos.widgetBundle for the Mac extension.".into());
-    }
     let files =
         crate::build::widgets::own::sources(app, name, "macos").map_err(|e| e.to_string())?;
     Ok(Some(Box::new(MacWidgets::Own(files))))

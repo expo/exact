@@ -99,7 +99,7 @@ internal fun testTruncatedExglTailThrowsWithoutMutatingTier2Host() {
 internal fun testTruncatedRun() {
     // The ellipsis is drawn at byte 2 but has no source bytes of its own.
     val run = ExglWire.GlyphRun(
-        0, 18f.toBits(), 0, 0, intArrayOf(1, 2),
+        DEVICE_FACE, 18f.toBits(), 0, 0, intArrayOf(1, 2),
         floatArrayOf(0f, 0f, 10f, 0f), floatArrayOf(10f, 8f), intArrayOf(0, 2), intArrayOf(2, 2),
     )
     val line = ExglWire.DecodedLine(0f, 0f, 13f, 18f, 20f, listOf(run))
@@ -329,6 +329,23 @@ internal fun testReadingRowAfterResize() {
     scene.nodes.getValue(1).scrollY = 0f
     scene.readingLayout(320f)
     requireHybridEquals(0f, scene.nodes.getValue(1).scrollY, "the start stays at the start")
+}
+
+internal fun testReadingRowArrival() {
+    for (columns in 0..1) {
+        val scene = SceneState()
+        val inset = columns * 12f
+        scene.readingLayout(320f, whole = true, columns = columns, removed = 2)
+        val list = scene.nodes.getValue(1)
+        list.scrollY = 787f + inset
+        scene.readingLayout(320f, columns = columns)
+        requireHybridEquals(807f + inset, list.scrollY, "a row that arrives above the reader")
+        scene.readingLayout(320f, columns = columns, removed = 2)
+        requireHybridEquals(787f + inset, list.scrollY, "a row that leaves above the reader")
+        list.scrollY = 0f
+        scene.readingLayout(320f, columns = columns)
+        requireHybridEquals(0f, list.scrollY, "a reader at the start sees the new row")
+    }
 }
 
 internal fun testReadingRowInColumns() {

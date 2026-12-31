@@ -9,10 +9,17 @@ pub fn before_unload(plan: &Plan) -> bool {
     exact_core_plan::native_tables::root_before_unload(plan) != Ok(false)
 }
 
+/// Whether an element hears a key. Only then does the window listen for keys.
 pub fn keydown(plan: &Plan) -> bool {
-    plan.handlers
-        .iter()
-        .any(|h| h.event == exact_plan::EventKind::Key)
+    use exact_plan::EventKind::Key;
+    key_routes(plan) || plan.handlers.iter().any(|h| h.event == Key)
+}
+
+/// Whether an element hears the release of a key, or a key on its way in.
+pub(super) fn key_routes(plan: &Plan) -> bool {
+    use exact_plan::EventKind::{Keycapture, Keyup};
+    let mut handlers = plan.handlers.iter();
+    handlers.any(|h| matches!(h.event, Keycapture | Keyup))
 }
 
 /// Whether a command only changes the colours of its window, so that a window without other
@@ -64,7 +71,9 @@ pub(super) fn interactions(plan: &Plan, drawing: bool) -> Interactions {
             Some(ReorderFor | ReorderGroup | HeightDragFor) => drags = true,
             Some(AccessibilityKeyShortcuts) => collection_commands |= !drawing,
             Some(MenuPlacement | MenuRemove | Title) if cfg!(feature = "tray") => placed = true,
-            Some(MenuPlacement | MenuRemove | MenuKeys | Title) => collection_commands = true,
+            Some(MenuPlacement | MenuRemove | MenuKeys | Title | Decorations) => {
+                collection_commands = true
+            }
             Some(SemanticTag) => collection_commands |= b.direct_text(plan) == Some("label"),
             Some(Type) => {
                 collection_commands |= b
@@ -108,6 +117,8 @@ const WINDOW: NativeTables = {
         .with_before_unload();
     #[cfg(feature = "reader")]
     let window = window.with_frame_moves();
+    #[cfg(feature = "videos")]
+    let window = window.with_gtk_video();
     window
 };
 

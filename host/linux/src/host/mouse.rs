@@ -58,7 +58,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         // A press on a slider is the slider's alone.
         let slider = self.slider_position().map(|(node, _)| node);
         if let Some((node, corner)) = self
-            .pointer_target(x, y, |_| true)
+            .pointer_target(x, y, PointerHandlers::takes_pointer)
             .filter(|(node, _)| slider.is_none_or(|s| s == *node))
         {
             self.hold(node, corner, at, keys)?;
@@ -214,14 +214,20 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         item.is_some_and(|n| n.node.generation == c.generation)
     }
 
-    fn handlers(&self, node: u32) -> PointerHandlers {
+    /// Cursor-only regions cannot change the destination of a queued press.
+    #[cfg(feature = "windows-cursor")]
+    pub fn takes_pointer(&self, node: u32) -> bool {
+        self.handlers(node).takes_pointer()
+    }
+
+    pub(super) fn handlers(&self, node: u32) -> PointerHandlers {
         let meta = self.companion.nodes.get(&node);
         meta.map(|m| m.pointer).unwrap_or_default()
     }
 
     /// The innermost element under a point whose handlers pass `hears`, unless a control
     /// outside it covers the point.
-    fn pointer_target(
+    pub(super) fn pointer_target(
         &self,
         x: f32,
         y: f32,
@@ -230,16 +236,17 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         let (px, py) = (x.floor() as i32, y.floor() as i32);
         let frame = self.presented()?;
         let mut pointers = frame.pointers.iter().enumerate();
-        let (at, (target, before)) = pointers.rfind(|(_, (p, _))| {
+        let (at, (target, before)) = pointers.rfind(|(at, (p, _))| {
             p.covers(px, py)
+                && frame.shows(Target::Pointer(*at), px, py)
                 && self.enabled(p.node)
                 && !self.inert(p.node)
                 && hears(self.handlers(p.node))
         })?;
-        let over = frame.controls.iter().skip(*before);
+        let over = frame.controls.iter().enumerate().skip(*before);
         let covered = over
-            .filter(|c| c.covers(px, py))
-            .any(|c| c.node != target.node && !self.inside(c.node, target.node));
+            .filter(|(at, c)| c.covers(px, py) && frame.shows(Target::Control(*at), px, py))
+            .any(|(_, c)| c.node != target.node && !self.inside(c.node, target.node));
         (!covered).then(|| {
             let corner = frame.corner(Target::Pointer(at), target.rect);
             (target.node, corner)

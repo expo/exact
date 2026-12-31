@@ -73,6 +73,26 @@ fn macos_refuses_dblclick_where_a_native_view_keeps_the_mouse() {
 }
 
 #[test]
+fn macos_refuses_an_image_role_where_the_native_view_keeps_its_role() {
+    let dir = tempfile::tempdir().unwrap();
+    for element in ["scroll height=40", r#"text "★""#] {
+        let source =
+            format!("component App:\n  view:\n    {element} role=\"img\" aria-label=\"Rating\"\n");
+        let errors =
+            admit_plan(&contract::compile(&source).unwrap(), dir.path(), false).unwrap_err();
+        assert!(
+            errors.iter().any(|r| {
+                r.key.as_deref() == Some("host.macos.unpresented-role.image")
+                    && r.guidance
+                        .as_deref()
+                        .is_some_and(|hint| hint.contains("box"))
+            }),
+            "{element}: {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn macos_presents_an_own_spinbutton_that_hears_the_arrow_keys() {
     let dir = tempfile::tempdir().unwrap();
     for (attributes, admitted) in [
@@ -203,43 +223,56 @@ fn macos_reports_the_end_of_a_reveal_only_in_a_standalone_app() {
     assert!(!refused(&source(""), true));
 }
 
-/// A standalone AppKit product links the placement consumer and admits a list that opens at
-/// its end; a shared host has no consumer and refuses it. Following needs no consumer
-/// (LLP 1172.002.001).
 #[test]
-fn macos_admits_an_end_start_only_where_the_placement_consumer_is_linked() {
+fn a_strip_needs_the_appkit_placement_consumer() {
+    let dir = tempfile::tempdir().unwrap();
+    let plan = contract::compile(
+        r#"component App:
+  state w = 100
+  view:
+    list virtualized=true display="flex" height=(w * 1.3) gap=14 estimated-item-width=w:
+      for i in range(1000) key=i:
+        text `${i}` width=w
+"#,
+    )
+    .unwrap();
+    let shared = admit_plan(&plan, dir.path(), true).unwrap_err();
+    assert!(
+        shared
+            .iter()
+            .any(|r| r.key.as_deref() == Some("list.window-axis")
+                && r.message.contains("estimated-item-width")),
+        "{shared:?}"
+    );
+    admit_plan(&plan, dir.path(), false).unwrap();
+}
+
+/// An app with or without a collection links the placement consumer, follows a list's end and
+/// opens a list there (LLP 1172.002.001). Only the session without a collection windows a strip.
+#[test]
+fn macos_places_the_lists_of_an_app_with_a_collection() {
     let source = |option: &str| {
         format!(
             "component App\n  view\n    list virtualized=true listStyle=\"none\" height=200 {option}\n      for i in range(40) key=i\n        row height=40\n          text `Row ${{i}}`\n"
         )
     };
     let dir = tempfile::tempdir().expect("tempdir");
-    let refused = |refusals: &[MacosAdmissionRefusal]| {
-        refusals
-            .iter()
-            .any(|r| r.key.as_deref() == Some("list.window-policy"))
-    };
-    let end = contract::compile(&source("scroll-start=\"end\"")).unwrap();
-    let follow = contract::compile(&source("scrollFollowEnd=true")).unwrap();
-    admit_plan(&end, dir.path(), false).expect("a standalone product links the consumer");
-    let shared = admit_plan(&end, dir.path(), true).expect_err("a shared host has no consumer");
-    assert!(refused(&shared), "{shared:?}");
-    admit_plan(&follow, dir.path(), false).expect("following needs no consumer");
-    if let Err(refusals) = admit_plan(&follow, dir.path(), true) {
-        assert!(!refused(&refusals), "{refusals:?}");
+    let end = contract::compile(&source("scroll-start=\"end\" scrollFollowEnd=true")).unwrap();
+    for origin in [false, true] {
+        admit_plan(&end, dir.path(), origin).unwrap();
+        for release in [false, true] {
+            let config = crate::MacosAppConfig::defaults_for("End");
+            let mut selected = crate::build::select_for_plan(&end, &config, release);
+            selected.origin = origin;
+            let prefix = crate::links_optional::list_placement_prefix(&selected);
+            assert_eq!(prefix, Some(selected.view_prefix()));
+        }
     }
-    // `exact check macos` and `exact build macos` decide on the same selection.
-    for release in [false, true] {
-        let config = crate::MacosAppConfig::defaults_for("End");
-        let mut selected = crate::build::select_for_plan(&end, &config, release);
-        assert!(crate::links_optional::list_placement_prefix(&selected).is_some());
-        selected.origin = true;
-        assert!(crate::links_optional::list_placement_prefix(&selected).is_none());
-    }
-    assert!(check_list_placement(&end, true).is_ok());
-    let refusal = check_list_placement(&end, false).unwrap_err();
-    assert!(refusal.message.contains("scroll-start=\"start\""));
-    assert!(check_list_placement(&follow, false).is_ok());
+    let strip =
+        source("display=\"flex\" estimated-item-width=40").replace("row height", "row width");
+    let strip = contract::compile(&strip).unwrap();
+    assert!(check_list_strip(&strip, true).is_ok());
+    assert!(check_list_strip(&strip, false).is_err());
 }
 
 #[test]

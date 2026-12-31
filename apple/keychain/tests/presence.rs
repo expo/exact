@@ -324,3 +324,102 @@ fn a_policy_this_store_cannot_apply_is_refused() {
     assert_eq!(store.protect(NAME, ""), Ok(()));
     assert_eq!(store.protection(NAME), None, "no words keep a plain secret");
 }
+
+/// The words of a name whose unlock can serve its reads for five minutes.
+const HELD: &str = "user-presence apple.accessible=whenUnlockedThisDeviceOnly hold=5m";
+const UNHELD: &str = "user-presence apple.accessible=whenUnlockedThisDeviceOnly";
+
+impl Unlocker {
+    fn grant_hold(&self, name: &str) {
+        let id = self.granted.fetch_add(1, Ordering::SeqCst) + 1;
+        let ended = self.ended.clone();
+        // SAFETY: Only the double receives these identifiers. It never dereferences them.
+        let unlock = unsafe {
+            Unlock::new(id as *const _, move |_| {
+                ended.fetch_add(1, Ordering::SeqCst);
+            })
+        };
+        assert!(self.slot.hold(name, &mut Some(unlock)).is_some());
+    }
+}
+
+#[test]
+fn a_hold_serves_reads_but_a_write_needs_its_own_unlock() {
+    let (ops, unlocks, dir) = (
+        Keychain::default(),
+        Unlocker::default(),
+        tempfile::tempdir().unwrap(),
+    );
+    let store = store(&ops, &unlocks, dir.path());
+    store.protect(NAME, HELD).unwrap();
+    unlocks.grant(NAME);
+    assert_eq!(store.write(NAME, None, Some(KEY)), Ok(true));
+
+    unlocks.grant_hold(NAME);
+    for _ in 0..3 {
+        assert_eq!(store.read(NAME), Ok(Some(KEY.into())));
+    }
+    assert_eq!(
+        unlocks.ended.load(Ordering::SeqCst),
+        1,
+        "the hold outlives its reads"
+    );
+    needs_presence(store.write(NAME, None, Some("other")));
+    needs_presence(store.write(NAME, None, None));
+    unlocks.grant(NAME);
+    assert_eq!(store.write(NAME, None, Some("other")), Ok(true));
+    assert_eq!(
+        store.read(NAME),
+        Ok(Some("other".into())),
+        "the hold still reads"
+    );
+}
+
+#[test]
+fn a_refused_hold_ends_and_the_next_read_needs_presence() {
+    let (ops, unlocks, dir) = (
+        Keychain::default(),
+        Unlocker::default(),
+        tempfile::tempdir().unwrap(),
+    );
+    let store = store(&ops, &unlocks, dir.path());
+    store.protect(NAME, HELD).unwrap();
+    unlocks.grant(NAME);
+    assert_eq!(store.write(NAME, None, Some(KEY)), Ok(true));
+    unlocks.grant_hold(NAME);
+    ops.refuse.store(true, Ordering::SeqCst);
+    needs_presence(store.read(NAME));
+    assert_eq!(
+        unlocks.ended.load(Ordering::SeqCst),
+        2,
+        "the refused hold ended"
+    );
+    ops.refuse.store(false, Ordering::SeqCst);
+    needs_presence(store.read(NAME));
+    assert!(ops.holds(KEY));
+}
+
+#[test]
+fn a_name_without_a_hold_refuses_one_and_a_hold_keeps_the_same_item() {
+    let (ops, unlocks, dir) = (
+        Keychain::default(),
+        Unlocker::default(),
+        tempfile::tempdir().unwrap(),
+    );
+    let unheld = store(&ops, &unlocks, dir.path());
+    unheld.protect(NAME, UNHELD).unwrap();
+    assert!(unlocks.slot.holds(NAME).is_none());
+    unlocks.grant(NAME);
+    assert_eq!(unheld.write(NAME, None, Some(KEY)), Ok(true));
+
+    let unlocks = Unlocker::default();
+    let held = store(&ops, &unlocks, dir.path());
+    held.protect(NAME, HELD).unwrap();
+    assert!(unlocks.slot.holds(NAME).is_some());
+    unlocks.grant_hold(NAME);
+    assert_eq!(
+        held.read(NAME),
+        Ok(Some(KEY.into())),
+        "adding a hold does not hide the kept value"
+    );
+}

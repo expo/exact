@@ -1,0 +1,50 @@
+use Count from "exact:content"
+routes nav:
+  tab library "/" split Library minWidth=600:
+    deck "/deck" Deck
+    painted "/painted" Painted
+  tab art "/art" split Art empty=Painted:
+    work "/work" Painted
+
+component App:
+  view:
+    main navigationBack="back" width="100%" height="100%":
+      outlet
+
+component Library:
+  view:
+    column navigationScroll="decks" background-color=(top(nav).name == "painted" ? "#123456" : "rgba(18, 52, 86, 0)"):
+      list id="decks" listStyle="sidebar":
+        section:
+          link href="/deck" testId="open":
+            image "symbol:sf/folder" aria-hidden=true testId="folder"
+            text "Study" testId="title"
+            Count(value=42)
+
+component Deck:
+  action zoom(n: number):
+    setPageZoom(n)
+  action art:
+    nav = select(nav, "art")
+  view:
+    column:
+      text "Study" testId="study"
+      link "Use a colour" href="/painted" testId="paint"
+      button "Art" press=art testId="art"
+      button "Larger" press=zoom(1.1) testId="larger"
+      button "Smaller" press=zoom(0.9) testId="smaller"
+      button "Reset" press=zoom(1) testId="reset"
+
+component Art:
+  action library:
+    nav = select(nav, "library")
+  view:
+    column navigationScroll="works" height="100%" background-image="linear-gradient(red, blue)":
+      list id="works" listStyle="sidebar":
+        section:
+          link "Work" href="/work"
+          button "Library" press=library testId="library"
+
+component Painted:
+  view:
+    text "Painted"

@@ -8,7 +8,8 @@ def repo = file('../../../..')
 // The fields of an app without `maxlength` end a composition by themselves. An app that reads and sets no
 // scheme takes the mode of the system by itself.
 def plain = project.hasProperty('plainHost')
-layout.buildDirectory = new File(repo, plain ? 'target/android/plain-host' : 'target/android/material-controls')
+def painted = project.hasProperty('paintedFocus')
+layout.buildDirectory = new File(repo, painted ? 'target/android/painted-focus' : plain ? 'target/android/plain-host' : 'target/android/material-controls')
 
 // Select every optional provider, as the full JVM regression host does.
 def host = tasks.register('hostSources', Sync) {
@@ -18,15 +19,16 @@ def host = tasks.register('hostSources', Sync) {
         // tests/jvm_regressions.rs compiles FrameTabs, which needs androidx.webkit.
         exclude '**/*Stub.kt', '**/delivery/**', '**/RustSources.kt', '**/QueryFolders.kt', '**/FrameTabs.kt'
         // The tests take the markdown text with inline atoms.
-        exclude '**/atoms/MarkdownLabels.kt'
+        exclude '**/atoms/MarkdownLabels.kt', '**/appcode/*Dev.kt'
         exclude '**/world/SurfaceKeyboard.kt', '**/world/ExactSurfaceHost.kt', '**/world/SurfaceNative.kt'
         if (plain) exclude '**/FieldLength.kt', '**/WindowScheme.kt', '**/AppScheme.kt', '**/settings/**'
     }
     from("$repo/android/hybrid/app/src/main/java") {
         include '**/ExactProtocolStub.kt', '**/DeliveryStub.kt', '**/RustSourcesStub.kt', '**/FrameTabsStub.kt'
+        if (painted) include '**/ExactControlsStub.kt'
         if (plain) include '**/FieldLengthStub.kt', '**/WindowSchemeStub.kt', '**/AppSchemeStub.kt', '**/SettingsStub.kt'
     }
-    from("$repo/android/hybrid/app/src/material/controls") { into 'controls' }
+    if (!painted) from("$repo/android/hybrid/app/src/material/controls") { into 'controls' }
     from("$repo/android/hybrid/tests/jvm/url/Grants.kt")
     from("$repo/android/hybrid/tests/jvm/capture/CaptureGrants.kt")
     from("$repo/android/hybrid/tests/jvm/share/ShowFileGrants.kt")
@@ -67,12 +69,15 @@ android {
         assets.srcDirs = ['widget/assets', layout.buildDirectory.dir('fonts').get().asFile]
     }
     // DocumentsTest declares the types that a build generates for the provider.
-    sourceSets.test.kotlin.srcDirs = [
+    sourceSets.test.kotlin.srcDirs = painted ? [projectDir] : [
         projectDir,
         "$repo/modules/schema/src/local/install/documents",
         "$repo/modules/schema/src/local/install/camera",
         "$repo/android/hybrid/tests/fixtures/slots/modules/card/android",
     ]
+    if (painted) {
+        sourceSets.test.kotlin.exclude { !it.directory && !(it.name in ['FocusStopsTest.kt', 'PaintedFocusTest.kt']) }
+    } else sourceSets.test.kotlin.exclude '**/PaintedFocusTest.kt'
     // CameraReviewTest supplies a lens that has a frame ready at once.
     sourceSets.test.kotlin.exclude '**/Capture.kt'
     // It sets a `maxlength`.
@@ -80,6 +85,10 @@ android {
     testOptions.unitTests {
         includeAndroidResources = true
         all {
+            if (painted) {
+                include '**/PaintedFocusTest.class'
+                inputs.file(System.getenv('EXACT_ANDROID_JNI'))
+            }
             maxHeapSize = '2400m'
             // Robolectric's Android 16 and later sandboxes reach into these JDK packages.
             jvmArgs '--add-opens=java.base/jdk.internal.access=ALL-UNNAMED', '--add-opens=java.base/java.io=ALL-UNNAMED'

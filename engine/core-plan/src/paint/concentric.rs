@@ -12,16 +12,25 @@ pub type Declared<'a> = &'a dyn Fn(SlotId) -> Option<u32>;
 
 const SQUARE: Corners = [[0.; 2]; 4];
 
+/// Window bounds in page coordinates and radii clockwise from the top left.
+/// A host without a report has four square corners.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct WindowCorners {
+    pub frame: [f32; 4],
+    pub radii: [f32; 4],
+}
+
 /// The code for corners that follow the box around. The operation that sets such a corner holds
 /// it, so an app without the value links none of it.
 pub struct Following {
-    resolve: fn(&Reader<'_>, Declared<'_>, &TextNode, &PaintInputs<'_>) -> Corners,
+    resolve: fn(&Reader<'_>, Declared<'_>, &TextNode, &PaintInputs<'_>, &WindowCorners) -> Corners,
     /// Keep the boxes that still follow, and add those whose corners `differ` from the last ones
     /// shown to the rows that change. A box that was never shown does not differ.
     pub refresh: fn(
         &Reader<'_>,
         Declared<'_>,
         differ: &dyn Fn(SlotId, &Corners) -> bool,
+        window: &WindowCorners,
         boxes: &mut Vec<SlotId>,
         changed: Option<&mut Vec<TextNode>>,
     ),
@@ -42,6 +51,10 @@ impl Concentric {
         self.code = Some(&FOLLOWING);
     }
 
+    pub fn following(&self) -> Option<&'static Following> {
+        self.code
+    }
+
     pub(super) fn follow(&mut self, corner: u8) {
         self.corners |= 1 << corner;
         self.watch();
@@ -55,9 +68,10 @@ impl PaintInputs<'_> {
         core: &Reader<'_>,
         declared: Declared<'_>,
         row: &TextNode,
+        window: &WindowCorners,
     ) -> Option<&'static Following> {
         let code = self.concentric.code?;
-        self.corners = (code.resolve)(core, declared, row, self);
+        self.corners = (code.resolve)(core, declared, row, self, window);
         Some(code)
     }
 }
@@ -66,6 +80,7 @@ fn refresh(
     core: &Reader<'_>,
     declared: Declared<'_>,
     differ: &dyn Fn(SlotId, &Corners) -> bool,
+    window: &WindowCorners,
     boxes: &mut Vec<SlotId>,
     changed: Option<&mut Vec<TextNode>>,
 ) {
@@ -85,7 +100,7 @@ fn refresh(
         let Some(mut paint) = paint else {
             return false;
         };
-        let follows = paint.round(core, declared, &row).is_some();
+        let follows = paint.round(core, declared, &row, window).is_some();
         if follows && differ(id, &paint.corners) && changed.iter().all(|row| row.id != id) {
             changed.push(row);
         }
@@ -101,25 +116,30 @@ fn resolve(
     declared: Declared<'_>,
     row: &TextNode,
     input: &PaintInputs<'_>,
+    window: &WindowCorners,
 ) -> Corners {
     if input.concentric.corners == 0 {
         return input.corners;
     }
     let [mut left, mut top, width, height] = core.host_frame(row);
     let mut out = input.corners;
+    let gaps = |left: f32, top: f32, w: f32, h: f32| {
+        let (right, bottom) = (w - left - width, h - top - height);
+        [[left, top], [right, top], [right, bottom], [left, bottom]]
+    };
     let around = |row: &TextNode| core.reader().get(row.layout?.parent?);
+    let mut root = row.id;
     let mut next = around(row);
     while let Some(outer) = next {
         let [x, y, w, h] = core.host_frame(&outer);
         let corners = declared(outer.id)
             .and_then(|site| core.paint(site, &outer, [w, h]))
             .map_or(SQUARE, |mut paint| {
-                paint.round(core, declared, &outer);
+                paint.round(core, declared, &outer, window);
                 fitted(paint.corners, [w, h])
             });
         if corners != SQUARE {
-            let (right, bottom) = (w - left - width, h - top - height);
-            let distances = [[left, top], [right, top], [right, bottom], [left, bottom]];
+            let distances = gaps(left, top, w, h);
             for (i, out) in out.iter_mut().enumerate() {
                 if input.concentric.corners & 1 << i == 0 {
                     continue;
@@ -131,10 +151,31 @@ fn resolve(
                     *out = [inner[0].max(out[0]), inner[1].max(out[1])];
                 }
             }
-            break;
+            return out;
         }
+        root = outer.id;
         (left, top) = (left + x, top + y);
         next = around(&outer);
+    }
+    if window.radii == [0.; 4] || core.is_top_layer(root) {
+        return out;
+    }
+    // Glass takes a single radius per corner. Keep its clip circular even when
+    // the panel leaves one edge before the other.
+    let [x, y, w, h] = window.frame;
+    for (i, [dx, dy]) in gaps(left - x, top - y, w, h).into_iter().enumerate() {
+        let far = dx.abs().max(dy.abs());
+        if input.concentric.corners & 1 << i == 0 || far > window.radii[i] {
+            continue;
+        }
+        // While both edges reach the corner, AppKit uses the nearer edge
+        // and UIKit uses the farther one.
+        let inset = if cfg!(exact_host_appkit) {
+            dx.abs().min(dy.abs())
+        } else {
+            far
+        };
+        out[i] = [(window.radii[i] - inset).max(out[i][0]); 2];
     }
     out
 }

@@ -1,6 +1,6 @@
 use exact_macos::{admit_plan, build::emit_links, select::select_for_plan, MacosAppConfig};
 #[cfg(target_os = "macos")]
-use exact_pkg_webview::artifact_jail::{WEBKIT_DOCUMENT_CSP, WEBKIT_DOCUMENT_RULES};
+use exact_pkg_webview::artifact_jail::{ARTIFACT_SANDBOX_CSP, WEBKIT_DOCUMENT_RULES};
 
 fn frame(attrs: &str) -> exact_plan::Plan {
     contract::compile(&format!(
@@ -240,7 +240,7 @@ fn a_document_has_covered_edges_only_where_the_app_says_so() {
 }
 
 #[test]
-fn seeded_reader_links_only_report_passive_frame_activations() {
+fn seeded_reader_links_on_a_passive_frame_need_no_tap_observer() {
     let dir = tempfile::tempdir().unwrap();
     let source = r#"routes nav
   home "/"
@@ -270,6 +270,7 @@ component App
             let (_, swift) = emit_links(&selected);
             assert_eq!(swift.contains("SceneNativeEvent.navigate"), enabled);
             assert_eq!(swift.contains("ReaderLinkGate"), enabled);
+            assert!(!swift.contains("ReaderTapGate"));
             assert!(!swift.contains("SceneNativeEvent.message"));
             assert!(!selected.open_url);
             if enabled {
@@ -333,7 +334,7 @@ fn a_document_links_its_place_only_where_the_app_sets_or_hears_it() {
 }
 
 #[test]
-fn scripted_reader_needs_an_explicit_message_channel_and_a_local_source() {
+fn scripted_reader_needs_a_message_or_link_handler_and_a_local_source() {
     let dir = tempfile::tempdir().unwrap();
     let source = r#"component App:
   state note = "Waiting"
@@ -364,28 +365,31 @@ fn scripted_reader_needs_an_explicit_message_channel_and_a_local_source() {
         true,
     ));
     assert!(!passive.contains("SceneNativeEvent.message"));
-    for handlers in [
-        r#"sandbox="allow-scripts" message=receive"#,
-        r#"sandbox="" message=receive"#,
-        r#"sandbox="" close=closed"#,
-    ] {
+    assert!(!swift.contains("ReaderTapGate"));
+    for handler in ["", "message=receive close=closed"] {
         let linked = source.replace(
-            r#"sandbox="allow-scripts" message=receive close=closed"#,
-            &format!("{handlers} navigate=closed"),
+            "message=receive close=closed",
+            &format!("{handler} navigate=closed"),
         );
-        let errors =
-            admit_plan(&contract::compile(&linked).unwrap(), dir.path(), false).unwrap_err();
-        let message = &errors[0].message;
-        assert!(
-            message.contains("`navigate=`") && message.contains("passive"),
-            "{message}"
+        let plan = contract::compile(&linked).unwrap();
+        admit_plan(&plan, dir.path(), false).unwrap();
+        let (_, swift) = emit_links(&select_for_plan(&plan, &cfg, true));
+        assert!(swift.contains("ReaderTapGate"));
+        assert_eq!(
+            swift.contains("SceneNativeEvent.message"),
+            !handler.is_empty()
         );
     }
     for other in [
         source.replace("allow-scripts", ""),
+        source.replace(
+            r#"sandbox="allow-scripts""#,
+            r#"sandbox="" navigate=closed"#,
+        ),
         source.replace("allow-scripts", "allow-scripts allow-same-origin"),
         source.replace("src=body", r#""https://example.invalid""#),
         source.replace(" message=receive", ""),
+        source.replace("message=receive", "navigate=closed"),
     ] {
         let plan = contract::compile(&other).unwrap();
         assert!(admit_plan(&plan, dir.path(), false).is_err(), "{other}");
@@ -483,7 +487,6 @@ fn run_reader(program: &str, others: &[&str], (from, to): (&str, &str)) -> bool 
             edited
         })
         .collect();
-    assert!(found, "{from}");
     let compile = |args: &[&str]| {
         let mut command = Command::new("xcrun");
         command
@@ -522,8 +525,13 @@ fn run_reader(program: &str, others: &[&str], (from, to): (&str, &str)) -> bool 
         use exact_pkg_webview::artifact_jail::{READER_IMAGE_POLICY, READER_IMAGE_RULES};
         [READER_IMAGE_POLICY, READER_IMAGE_RULES]
     } else {
-        [WEBKIT_DOCUMENT_CSP, WEBKIT_DOCUMENT_RULES]
+        [ARTIFACT_SANDBOX_CSP, WEBKIT_DOCUMENT_RULES]
     };
+    let jail = jail.map(|value| {
+        found |= value.contains(from);
+        value.replace(from, to)
+    });
+    assert!(found, "{from}");
     Command::new(bin).args(jail).status().unwrap().success()
 }
 
@@ -533,6 +541,25 @@ fn run_reader(program: &str, others: &[&str], (from, to): (&str, &str)) -> bool 
 fn seeded_local_policy_is_single_use_and_drops_stale_decisions() {
     let others = ["../../apple/reader/ReaderLinkGate.swift"];
     assert!(run_reader("tests/ReaderPolicy.swift", &others, ("", "")));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "delivers mouse events to a scripted WebKit document"]
+fn seeded_a_reader_reports_only_a_clicked_link() {
+    let program = "tests/reader/Taps.swift";
+    let others = [
+        "../../apple/reader/ReaderLinkGate.swift",
+        "../../apple/reader/ReaderTapGate.swift",
+    ];
+    assert!(run_reader(program, &others, ("", "")));
+    for fault in [
+        ("let pressed = takePress()", "let pressed = true"),
+        ("lastPress < 0.5", "lastPress < 60"),
+        ("defer { lastPress = -.infinity }", ""),
+    ] {
+        assert!(!run_reader(program, &others, fault), "{fault:?}");
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -698,6 +725,7 @@ fn seeded_a_document_with_scripts_reaches_no_network() {
         // A child frame whose own load is refused keeps the constructor.
         ("sandbox allow-scripts; ", ""),
         ("config.userContentController.add(list)", ""),
+        ("img-src data:; ", ""),
         ("\"exact:document\"", "\"about:blank\""),
     ] {
         assert!(!run_reader(program, &shared, fault), "{fault:?}");

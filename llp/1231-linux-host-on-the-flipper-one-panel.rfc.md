@@ -186,6 +186,7 @@ These are the system interface's own rules, from its guide to writing an app (`d
     at the row centre with a 128-bit integer square root. Count odd
     half-pixel distances up to that reach. A small clip on a large box
     then costs bounded work per visible row and the products fit.
+  - Blend two channels at a time in separate 16-bit lanes. For each channel the result must equal `round((source × alpha + destination × (255 − alpha)) / 255)`. Use 255 as the source value for the coverage channel.
   - For opaque fills with four equal corners under a rectangular clip, fit the radii once. Each row has equal insets on both sides. Write the intersection of that span and the visible rectangle. The filled pixels must match those selected by inversion, including a clipped or oversized corner.
   - A presenter can collect opaque fills with equal circular corners under rectangular clips. Keep the fitted radius, unclipped box and visible edges in paint order. Cap the list at 65,536 and the longest box edge at 16,384 pixels so doubled distances fit the shader's integer arithmetic. At the first unsupported draw or exceeded bound, replay the prefix into the frame and finish there in the same walk. Input and scroll records are collected on either path.
   - With `smooth-pictures`, blend the rim of an unbordered circular picture
@@ -366,10 +367,11 @@ These are the system interface's own rules, from its guide to writing an app (`d
 
   Resolve each image's tint in its local colour scheme. A named role
   follows the active palette. `currentColor` uses the computed text
-  colour or defaults to `CanvasText`. Mask the tint with the source
-  alpha before applying inherited opacity. High contrast shows a tint
-  in the colour that it gives to text: a link keeps its role, and every
-  other tint takes the text colour. Other uses of the same picture keep
+  colour or defaults to `CanvasText`. Tint only the samples needed by
+  clipped rows. Round the product of source and tint alpha at each
+  sample before filtering and applying inherited opacity.
+  In high contrast a link keeps its role and every other tint takes
+  the text colour. Other uses of the same picture keep
   their own colours. Drawing a picture directly with
   `Frame::picture` preserves its supplied pixels.
 
@@ -427,7 +429,7 @@ Each is a limit of this slice, stated so that no reader assumes otherwise.
 - **Text.** One font and one weight, ASCII only. A field's Return is not sent: text typed reaches the page's `input` handler and no `submit`.
 - **Typing.** A keyboard is read as a US keyboard whatever keymap the compositor holds, and there is no input method. A field is typed at its end: the caret does not move, and there is no selection and no clipboard. A `keydown` handler is given the key's name and not the modifiers held.
 - **Streams.** A stream is a call answered when there is more, which the page asks again. The answer can now come later; no app here streams yet.
-- **Input.** No horizontal scrolling. Tab and the D-pad skip a negative `tabindex` while allowing explicit focus. A box can opt in with `tabindex=0`. Tab goes to the positive indexes first, from the lowest, and then follows page order. It stops at a box with `tabindex` before the controls in it, which the D-pad does not. A key's release reaches no page: the engine has a door for `keydown` and none for `keyup`. A `keydown` handler cannot tell a repeat from a press.
+- **Input.** No horizontal scrolling. Tab and the D-pad skip a negative `tabindex` while allowing explicit focus. A box can opt in with `tabindex=0`. Tab goes to the positive indexes first, from the lowest, and then follows page order. It stops at a box with `tabindex` before the controls in it, which the D-pad does not. A key's release reaches no page: the loop of the panel keeps no element for a key that is down, as a GTK window does (LLP 1231.000). A `keydown` handler cannot tell a repeat from a press.
 - **Pointer and touch.** Only the pointer's first button is read, and nothing is told that the pointer is over it. One finger is followed, and a scroller stops where the finger lifts. A control is hit by its box: a box that takes no input does not shield a control painted under it.
 - **Density.** A display is served at a whole multiple; a fraction is left to the compositor to scale.
 - **Settings rows.** A row that uses Left and Right to change a value needs a `keydown` handler that calls `preventDefault()` to keep those keys from moving focus (`session.rs`, `a_settings_row_changes_its_value_with_left_and_right`).

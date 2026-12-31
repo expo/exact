@@ -99,6 +99,7 @@ fn vertical_preview_remeasures_its_columns() {
         text writing-mode="vertical-rl" height=130 width=96 font-size=20 line-height="24px" user-select="text" testId="padded":
           text "今日"
           strong "ABC" padding-left=6
+      text testId="fractional" user-select="text" width=300 font-size=13 line-height=1.45 "The quick brown fox jumps over the lazy dog, then it runs along the river until the evening and comes home by the light of the moon."
       text report testId="report"
       button press=enlarge testId="size":
         text "Font size"
@@ -132,4 +133,23 @@ fn vertical_forms_link_only_with_the_paragraph_mode() {
             linked
         );
     }
+}
+
+#[test]
+#[ignore = "checks hit testing, focus and accessibility in an AppKit window"]
+fn bound_visibility_keeps_space_and_passes_presses_through() {
+    let app = tempfile::tempdir().unwrap();
+    let root = workspace_root();
+    fs::copy(
+        root.join("apple/tool/tests/accessibility/visibility.contract"),
+        app.path().join("app.contract"),
+    )
+    .unwrap();
+    super::exercise_window(
+        app.path(),
+        &root.join("target/macos-visibility"),
+        "Visibility",
+        include_str!("VisibilityWindow.swift"),
+        false,
+    );
 }

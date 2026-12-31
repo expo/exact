@@ -26,8 +26,11 @@ pub(super) enum BuildAction<'a> {
         signer: Box<exact_apple_stamp::stamp::SignBundle>,
     },
     LinkSimulatorApp,
+    PhoneHost,
     /// Whether it is for this machine alone, after the directory that takes it.
     ModuleHost(&'a Path, bool),
+    /// A local Simulator kit for a preview with Swift setup.
+    ModulePreview(&'a Path),
     /// Link that product again, with the host's launch mark compiled in.
     LinkObserved(core_product::Own),
     LinkOrigin,

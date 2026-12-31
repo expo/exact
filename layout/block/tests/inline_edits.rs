@@ -5,8 +5,7 @@
 //! only character of a text run, a decorated span and a nested span,
 //! inserted and deleted; a decoration added and removed; a width that moves
 //! the line count by one each way; an empty span added and removed.
-mod common;
-use common::*;
+use crate::common::*;
 use exact_layout::*;
 
 #[derive(Clone)]

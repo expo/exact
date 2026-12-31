@@ -467,20 +467,28 @@ pub type StyleOf<V> = fn(
     Option<crate::style_ir::named::NamedStyles>,
 ) -> Option<crate::style_ir::StyleValue>;
 
-/// A role writes scene metadata without observing or changing layout. A border
-/// needs the publisher to set its edge as well as its scalar value.
+// These fields write scene metadata without reading or changing the box.
+fn metadata(field: Field) -> bool {
+    use crate::scene_delta::StringProperty::{Id, ImageSource, Label, TestId};
+    matches!(
+        field,
+        Field::Role | Field::HostStyle(_) | Field::String(ImageSource | Label | Id | TestId)
+    )
+}
+
+// A border needs the publisher to set its edge as well as its scalar value.
 fn prepare<V>(
     turn: &Turn<'_>,
     node: &Node<V>,
     read: StyleOf<V>,
-    through_roles: bool,
+    through_metadata: bool,
 ) -> Result<(InlineStyle, usize), CoreFault> {
     let mut inline = InlineStyle::default();
     let names = turn.session.layout.names();
     let len = node
         .fields
         .iter()
-        .take_while(|(f, _)| matches!(f, Field::Style(..)) || (through_roles && *f == Field::Role))
+        .take_while(|(f, _)| matches!(f, Field::Style(..)) || (through_metadata && metadata(*f)))
         .count();
     if matches!(node.fields.get(len), Some((Field::Border { .. }, _))) {
         return Ok(Default::default());
@@ -498,6 +506,9 @@ fn prepare<V>(
             len.min(16) as u8,
         )?;
     }
+    if inline.is_empty() {
+        return Ok(Default::default());
+    }
     Ok((inline, len))
 }
 
@@ -508,7 +519,8 @@ fn same_prefix<V>(node: &Node<V>, prior: &[(Field, Option<V>)], n: usize, same: 
     ) && prior.len() >= n
         && node.fields.get(..n).is_some_and(|fields| {
             fields.iter().zip(prior).all(|((a, x), (b, y))| {
-                a == b && x.as_ref().zip(y.as_ref()).is_some_and(|(x, y)| same(x, y))
+                a == b
+                    && (metadata(*a) || x.as_ref().zip(y.as_ref()).is_some_and(|(x, y)| same(x, y)))
             })
         })
 }
@@ -521,7 +533,10 @@ struct Prepared {
 
 impl Prepared {
     fn matches<V>(&self, node: &Node<V>, next: &Instances<V>, same: Same<V>) -> bool {
-        !matches!(node.fields.get(self.count), Some((Field::Role, _)))
+        !node
+            .fields
+            .get(self.count)
+            .is_some_and(|(f, _)| metadata(*f))
             && same_prefix(node, next.fields(self.id), self.count, same)
     }
 }
@@ -558,7 +573,7 @@ fn initial_style<V>(
 }
 
 /// A publisher can opt in when it sets literal inline styles directly
-/// and writes roles independently of the computed style.
+/// and writes scene metadata and host paint independently of layout.
 /// Sharing their leading block keeps the field history and permits later
 /// writes or clears to change the inline declarations on one row.
 pub fn place_prepared<V: Clone>(
@@ -1030,7 +1045,7 @@ fn descend<V: Clone>(
             let skip = skips.next().unwrap_or_default();
             // Only the style was installed at mount. Retain the full field history.
             for (field, value) in &node.fields[..skip] {
-                if *field == Field::Role {
+                if metadata(*field) {
                     publish(*field, turn, id, value.as_ref())?;
                 }
             }

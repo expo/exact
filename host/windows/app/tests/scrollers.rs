@@ -1,7 +1,7 @@
-//! `scrollBy` and `scrollMetrics` on Windows (LLP 1172.002 E7).
+//! `scrollBy`, `scrollMetrics` and sideways lists on Windows (LLP 1172.002 E7, LLP 1070 H6).
 #![cfg(feature = "standard")]
 mod support;
-use exact_windows::{Display, Input};
+use exact_windows::{tree::Action, Display, Held, Input};
 use exact_windows_app::Standard;
 use support::*;
 
@@ -120,4 +120,365 @@ fn the_page_in_front_moves_and_the_one_below_stays() {
     }
     let seen = display.host.text("seen-next").unwrap();
     assert_eq!(seen, "0,240 200x550 200x100");
+}
+
+const PORT: i32 = 390;
+
+/// Every third card is 40 points wider than the list estimates. `add` puts a card in front.
+const STRIP: &str = r#"component App:
+  state before = 0
+  state w = 100
+  action add:
+    before = before + 1
+  action widen:
+    w = 150
+  view:
+    column width=390:
+      row:
+        button "Add" press=add testId="add"
+        button "Widen" press=widen testId="widen"
+      list id="shelf" virtualized=true display="flex" gap=14 height=(w * 1.3) estimated-item-width=w overflow-x="scroll" overflow-y="hidden":
+        for i in range(1000 + before) key=i - before:
+          button testId=`card-${i - before}` width=((i - before) % 3 == 0 ? w + 40 : w) height="100%" flex-shrink=0:
+            text `Card ${i - before}`
+"#;
+
+fn stroke(display: &mut Display<Standard>, name: &'static str, shift: bool) {
+    let held = Held {
+        shift,
+        ..Held::default()
+    };
+    send(display, Input::Stroke(name, held, false));
+}
+
+/// The first and last cards in view, and where the first starts in the strip's port. Every card
+/// in view must stand 14 points after the one before.
+fn cards(display: &Display<Standard>) -> (i32, i32, i32) {
+    let shown = display.host.presented().unwrap();
+    let nodes = &display.host.view().companion.nodes;
+    let number = |id: &str| id.strip_prefix("card-")?.parse::<i32>().ok();
+    let mounted = nodes.iter();
+    let mounted = mounted.filter_map(|(&node, m)| Some((number(m.test_id.as_deref()?)?, node)));
+    let mut mounted: Vec<_> = mounted.collect();
+    mounted.sort_unstable();
+    assert!(mounted.len() < 30, "{} cards are mounted", mounted.len());
+    let place = |node| shown.controls.iter().find(|c| c.node == node);
+    let seen = mounted
+        .iter()
+        .filter_map(|&(n, id)| Some((n, place(id)?.rect)));
+    let seen: Vec<_> = seen.filter(|(_, r)| r.x < PORT && r.x + r.w > 0).collect();
+    for pair in seen.windows(2) {
+        let [(a, left), (b, right)] = pair else {
+            unreachable!()
+        };
+        assert_eq!((a + 1, left.x + left.w + 14), (*b, right.x), "{seen:?}");
+    }
+    let (first, last) = (seen.first().unwrap(), seen.last().unwrap());
+    assert!(
+        first.1.x <= 14 && last.1.x + last.1.w >= PORT - 14,
+        "{seen:?}"
+    );
+    (first.0, last.0, first.1.x)
+}
+
+#[test]
+fn a_strip_builds_the_cards_near_its_port() {
+    let mut display = open(&STRIP.replace("1000", "200"));
+    let start = cards(&display);
+    assert_eq!((start.0, start.2), (0, 0));
+
+    // The arrows reach the last card, which ends at the edge of the strip.
+    let shelf = display.host.find("shelf").unwrap();
+    let extent = |d: &Display<Standard>| {
+        let axis = exact_linux::bars::Axis::Across;
+        d.host.extent(shelf, axis).unwrap()
+    };
+    let mut before = start;
+    while extent(&display).0 < extent(&display).1 {
+        stroke(&mut display, "ArrowRight", false);
+        let now = cards(&display);
+        // A card that proves wider than estimated moves nothing that was in view.
+        assert!(
+            (now.0, -now.2) > (before.0, -before.2),
+            "{before:?} {now:?}"
+        );
+        before = now;
+    }
+    assert_eq!(cards(&display).1, 199);
+    let last = display.host.find("card-199").unwrap();
+    let shown = display.host.presented().unwrap();
+    let last = shown.controls.iter().find(|c| c.node == last).unwrap().rect;
+    assert_eq!(last.x + last.w, PORT);
+    // Each card on the way was measured: 67 wide ones, 133 others and 199 gaps.
+    let width = 67. * 140. + 133. * 100. + 199. * 14.;
+    assert_eq!(extent(&display).1 + PORT as f32, width);
+
+    while extent(&display).0 > 0. {
+        stroke(&mut display, "ArrowLeft", false);
+    }
+    assert_eq!(cards(&display), start);
+}
+
+#[test]
+fn a_strip_keeps_its_place_and_its_focused_card() {
+    let mut display = open(STRIP);
+    // A jump over cards that nobody measured, and small steps back over them.
+    send(&mut display, Input::Pan(200, 100, 60_000.));
+    let mut before = cards(&display);
+    for _ in 0..60 {
+        send(&mut display, Input::Pan(200, 100, -48.));
+        let now = cards(&display);
+        let card = display.host.find(&format!("card-{}", before.0)).unwrap();
+        let shown = display.host.presented().unwrap();
+        let card = shown.controls.iter().find(|c| c.node == card).unwrap();
+        assert!(
+            (card.rect.x - before.2 - 48).abs() <= 1,
+            "{before:?} {now:?}"
+        );
+        before = now;
+    }
+
+    // Tab goes from card to card, and brings the focused one into view.
+    let name = |n: i32| format!("card-{n}");
+    let focus = display.host.find(&name(before.0 + 1)).unwrap();
+    let (x, y) = middle(&display, &name(before.0 + 1));
+    press(&mut display, x, y);
+    assert_eq!(display.host.focus(), Some(focus));
+    for _ in 0..40 {
+        stroke(&mut display, "Tab", false);
+    }
+    let focused = before.0 + 41;
+    let node = display.host.find(&name(focused)).unwrap();
+    assert_eq!(display.host.focus(), Some(node));
+    let there = cards(&display);
+    assert!((there.0..=there.1).contains(&focused));
+
+    // Wider cards leave the first visible card and the focus, and so does a new one in front.
+    let watch = display.targets().watch();
+    show(&mut display);
+    let act = |display: &mut Display<Standard>, name: &str| {
+        let tree = watch.tree();
+        let button = tree.items.iter().find(|e| e.name == name).unwrap().id;
+        let message = display.targets().act(button, Action::Press);
+        display.deliver(message, |frame, _| Ok(frame)).unwrap();
+        show(display);
+    };
+    act(&mut display, "Add");
+    assert_eq!(cards(&display), there);
+    assert_eq!(display.host.focus(), Some(node));
+    act(&mut display, "Widen");
+    let wide = cards(&display);
+    assert_eq!(wide.0, there.0);
+    assert_eq!(display.host.find(&name(focused)), Some(node));
+    assert_eq!(display.host.focus(), Some(node));
+}
+
+#[test]
+fn a_new_row_in_front_moves_nothing_that_is_being_read() {
+    let down = "height=300 estimated-item-height=100";
+    let across = r#"display="flex" height=100 estimated-item-width=100"#;
+    for (list, sideways) in [(down, false), (across, true)] {
+        let mut display = open(&format!(
+            r#"component App:
+  state before = 0
+  action add:
+    before = before + 1
+  view:
+    column width=390:
+      button "Add" press=add testId="add"
+      list virtualized=true {list}:
+        for i in range(1000 + before) key=i - before:
+          button testId=`row-${{i - before}}` width=100 height=100 flex-shrink=0:
+            text `Row ${{i - before}}`
+"#
+        ));
+        let travel = |display: &mut Display<Standard>, by: f32| {
+            let input = match sideways {
+                true => Input::Pan(50, 100, by),
+                false => Input::Wheel(50, 100, by),
+            };
+            send(display, input);
+        };
+        travel(&mut display, 5030.);
+        let read = middle(&display, "row-51");
+        click(&mut display, "add");
+        assert_eq!(middle(&display, "row-51"), read, "{list}");
+        // A list at its start shows the new row.
+        travel(&mut display, -9000.);
+        let start = middle(&display, "row--1");
+        click(&mut display, "add");
+        assert_eq!(middle(&display, "row--2"), start, "{list}");
+    }
+}
+
+#[test]
+fn a_list_returns_to_its_place_after_a_resize() {
+    let across = STRIP.replace("width=390:", r#"width="100%":"#);
+    let down = r#"component App:
+  view:
+    list virtualized=true width="100%" height="100%" estimated-item-height=100:
+      for i in range(1000) key=i:
+        button testId=`card-${i}` width=100 height=(i % 3 == 0 ? 140 : 100) flex-shrink=0:
+          text `Card ${i}`
+"#;
+    // The start and end of a card on the axis of its list.
+    let place = |display: &Display<Standard>, card: &str, sideways: bool| {
+        let node = display.host.find(card).unwrap();
+        let shown = display.host.presented().unwrap();
+        let r = shown.controls.iter().find(|c| c.node == node).unwrap().rect;
+        match sideways {
+            true => (r.x, r.x + r.w),
+            false => (r.y, r.y + r.h),
+        }
+    };
+    // A longer window shows the end of the list, and mounts cards in front that prove longer
+    // than estimated.
+    for (source, sideways) in [(across.as_str(), true), (down, false)] {
+        for back in [0., -300.] {
+            let mut display = open(source);
+            for by in [200_000., back] {
+                let input = match sideways {
+                    true => Input::Pan(200, 100, by),
+                    false => Input::Wheel(200, 100, by),
+                };
+                send(&mut display, input);
+            }
+            let read = place(&display, "card-997", sideways);
+            let size = |length| match sideways {
+                true => Input::Size(length, 400),
+                false => Input::Size(400, length),
+            };
+            for length in [1200, 800, 1200] {
+                send(&mut display, size(length));
+            }
+            assert_eq!(place(&display, "card-999", sideways).1, 1200);
+            send(&mut display, size(400));
+            let now = place(&display, "card-997", sideways);
+            assert_eq!(now, read, "sideways {sideways}, back {back}");
+        }
+    }
+}
+
+/// Rows of three heights, none of them the estimate.
+const LONG: &str = r#"component App:
+  action start:
+    scrollIntoView("rows", 700, block="start")
+  action center:
+    scrollIntoView("rows", 700, block="center")
+  action end:
+    scrollIntoView("rows", 700, block="end")
+  action nearest:
+    scrollIntoView("rows", 700, block="nearest")
+  action last:
+    scrollIntoView("rows", 999, block="end")
+  view:
+    column width=390:
+      row:
+        button "Start" press=start testId="start"
+        button "Center" press=center testId="center"
+        button "End" press=end testId="end"
+        button "Nearest" press=nearest testId="nearest"
+        button "Last" press=last testId="last"
+      list id="rows" virtualized=true listStyle="none" height=300 estimated-item-height=40:
+        for i in range(1000) key=i:
+          button testId=`row-${i}` width="100%" height=(i % 3 == 0 ? 110 : i % 3 == 1 ? 25 : 60) flex-shrink=0:
+            text `Row ${i}`
+"#;
+
+#[test]
+fn a_key_brings_a_row_that_was_never_measured_into_view() {
+    // Row 700 is 25 high, in a list of 300.
+    for (block, top) in [
+        ("start", 0),
+        ("center", 137),
+        ("end", 275),
+        ("nearest", 275),
+    ] {
+        let mut display = open(LONG);
+        assert_eq!(display.host.find("row-700"), None);
+        let [_, list, ..] = bounds(&display, "rows");
+        click(&mut display, block);
+        let (y, _) = within(&display, "row-700", list);
+        assert!((y - top).abs() <= 1, "{block}: {y}");
+        // From further down, the nearest edge is the top one.
+        click(&mut display, "last");
+        assert_eq!(within(&display, "row-999", list).1, 300);
+        click(&mut display, "nearest");
+        assert_eq!(within(&display, "row-700", list).0, 0);
+    }
+}
+
+#[test]
+fn a_key_brings_a_far_card_of_a_strip_into_view() {
+    let source = STRIP
+        .replace(
+            "  action add:",
+            "  action seek:\n    scrollIntoView(\"shelf\", 700, inline=\"start\")\n  action add:",
+        )
+        .replace(
+            "      list id",
+            "        button \"Seek\" press=seek testId=\"seek\"\n      list id",
+        );
+    let mut display = open(&source);
+    click(&mut display, "seek");
+    let (first, _, x) = cards(&display);
+    assert_eq!((first, x), (700, 0));
+}
+
+/// Where a control starts and ends in the port of the list, which is at `list`.
+fn within(display: &Display<Standard>, row: &str, list: i32) -> (i32, i32) {
+    let node = display.host.find(row).expect("the row is mounted");
+    let shown = display.host.presented().unwrap();
+    let rect = shown.controls.iter().find(|c| c.node == node).unwrap().rect;
+    (rect.y - list, rect.y + rect.h - list)
+}
+
+#[test]
+fn a_new_last_row_is_shown_by_the_action_that_adds_it() {
+    let mut display = open(
+        r#"component App:
+  state count = 500
+  action send:
+    let last = count
+    count = last + 1
+    scrollIntoView("rows", last, block="end")
+  view:
+    column width=390:
+      button "Send" press=send testId="send"
+      list id="rows" virtualized=true listStyle="none" height=300 estimated-item-height=40:
+        for i in range(count) key=i:
+          button testId=`row-${i}` width="100%" height=(i % 3 == 0 ? 110 : 60) flex-shrink=0:
+            text `Row ${i}`
+"#,
+    );
+    let [_, list, ..] = bounds(&display, "rows");
+    for row in ["row-500", "row-501"] {
+        click(&mut display, "send");
+        assert_eq!(within(&display, row, list).1, 300, "{row}");
+    }
+}
+
+#[test]
+fn a_key_brings_a_row_of_a_far_section_into_view() {
+    let mut display = open(
+        r#"component App:
+  action go:
+    scrollIntoView("rows", "s40-r7", block="start")
+  view:
+    column width=390:
+      button "Go" press=go testId="go"
+      list id="rows" virtualized=true listStyle="inset-grouped" height=300 estimated-item-height=600:
+        for g in range(60) key=`s${g}`:
+          section:
+            header:
+              text `Group ${g}`
+            for r in range(20) key=`s${g}-r${r}`:
+              button testId=`s${g}-r${r}` press=go:
+                text `Row ${r}`
+"#,
+    );
+    let [_, list, ..] = bounds(&display, "rows");
+    click(&mut display, "go");
+    let (top, bottom) = within(&display, "s40-r7", list);
+    assert!((0..=1).contains(&top) && bottom > 20, "{top} {bottom}");
 }

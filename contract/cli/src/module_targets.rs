@@ -26,6 +26,15 @@ pub(crate) use web_provider::source_web_providers;
 /// Targets accepted by the Contract build command.
 pub const MODULE_TARGETS: &[&str] = &["ios", "macos", "tvos", "android", "web", "linux", "windows"];
 
+pub(crate) fn name_operation_in_refusal(package: &str, slice: &str) -> bool {
+    matches!(
+        (package, slice),
+        (local::NOTIFICATIONS, "badge" | "push")
+            | ("local/documents", "android")
+            | ("local/speech-synthesis", "ios")
+    )
+}
+
 struct ModuleName<'a> {
     source: &'a str,
     declared: &'a str,
@@ -241,6 +250,11 @@ pub fn check_plan_target(
     }
     if map.is_none() {
         if let Some(error) = saved_suggestions_refusal(plan, target) {
+            return Err(vec![error]);
+        }
+    }
+    if map.is_none() && exact_core_plan::has_bottom_bar(plan) {
+        if let Some(error) = bottom_bar_refusal(target, Span::default()) {
             return Err(vec![error]);
         }
     }
@@ -498,7 +512,7 @@ fn check_target_with(
                 }
                 let message = if (pkg, slice) == (local::webview::PACKAGE_ID, local::webview::BROWSER) {
                     browser_refusal(target)
-                } else if package_reason.is_none() && matches!((pkg, slice), (local::NOTIFICATIONS, "badge" | "push") | ("local/documents", "android")) {
+                } else if package_reason.is_none() && name_operation_in_refusal(pkg, slice) {
                     format!("Remove `{}` from `{pkg}` on `{target}`. {why}", name.declared)
                 } else if package_reason.is_some() {
                     let names = || {

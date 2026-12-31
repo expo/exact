@@ -3,6 +3,7 @@
 //! host would refuse or ignore at run time; each names its repair, fails no
 //! build, and what the compiler cannot see through is given the benefit.
 
+use crate::folder::Folder;
 /// The ids and lines of the warnings `src` earns, after checking that it
 /// still compiles.
 fn warned(src: &str) -> Vec<(String, u32)> {
@@ -326,9 +327,10 @@ fn an_outlets_root_is_keyed_by_the_visit_on_top() {
 }
 
 /// A screen's own key matches no root that names a visit, so an `outlet` keys that screen by its
-/// visit too, unless every screen has a key and the root names them.
+/// visit too. Keys on every screen change nothing: a root that names the tab, say, would keep a
+/// pushed page out of sight.
 #[test]
-fn an_outlet_keys_a_page_by_its_visit_unless_every_page_has_a_key() {
+fn an_outlet_keys_a_page_by_its_visit_whatever_the_author_writes() {
     let app = |root: &str, home: &str, far: &str| {
         format!("routes nav\n  home \"/\" Home\n    far \"/far\" Far\ncomponent App\n  view\n    main{root}\n      outlet\ncomponent Home\n  view\n    column{home}\n      text \"Home\"\ncomponent Far\n  view\n    column{far}\n      text \"Far\"\n")
     };
@@ -347,11 +349,17 @@ fn an_outlet_keys_a_page_by_its_visit_unless_every_page_has_a_key() {
         (url, "", far),
         (id, home, far),
         (home, home, ""),
+        (url, home, far),
+        (" navigationKey=nav.tab", home, far),
+        (
+            " navigationKey=nav.tab",
+            " navigationKey=nav.tab",
+            " navigationKey=nav.tab",
+        ),
     ] {
         assert_eq!(warned(&app(root, home, far)), [], "{root}{home}{far}");
         assert_eq!(plan(root, home, far), by_visit, "{root}{home}{far}");
     }
-    assert_ne!(plan(url, home, far), by_visit);
     let refused = contract::compile(&app(url, " navigationKey=true", ""));
     let refused = refused.map(|_| ()).unwrap_err().to_string();
     assert!(refused.contains("this expression is `bool`"), "{refused}");
@@ -390,14 +398,11 @@ fn a_navigation_split_where_no_host_reads_it_is_named_with_its_repair() {
 const IMAGE: &str = "lower-image-source";
 
 /// The warnings of a file that uses a package part (`exact:content`), as a build prints them.
-fn warned_file(name: &str, src: &str) -> Vec<(String, u32, String)> {
-    let dir = std::env::temp_dir().join(format!("exact-miswiring-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+fn warned_file(src: &str) -> Vec<(String, u32, String)> {
+    let dir = Folder::new();
     let path = dir.join("app.contract");
     std::fs::write(&path, src).unwrap();
     let (result, warnings) = contract::compile_path_all_warned(&path, false);
-    let _ = std::fs::remove_dir_all(&dir);
     if let Err(e) = result {
         panic!("a warning never fails a build: {e:?}\n{src}");
     }
@@ -412,7 +417,7 @@ fn an_image_source_that_is_neither_a_symbol_nor_a_file_is_named_with_its_repair(
     // habit-tracker, `EmptyState(symbol="sparkles")` drew a blank, and event-rsvp's
     // `symbol="calendar"` the same; the warning points at the call's own line.
     let src = "use EmptyState from \"exact:content\"\ncomponent App\n  view\n    column\n      EmptyState(symbol=\"sparkles\", title=\"Nothing\", message=\"Add one\")\n      image \"gear\" alt=\"\"\n      image \"banner\" alt=\"\"\n";
-    let got = warned_file("blank", src);
+    let got = warned_file(src);
     assert_eq!(
         got.iter()
             .map(|(id, line, _)| (id.as_str(), *line))
@@ -723,6 +728,14 @@ fn a_template_location_names_its_path() {
             "{location}: {e}"
         );
     }
+    // A computed route: each address is a call with the route's name.
+    let e = refusal("`/${k}/${k}`");
+    assert_eq!(e.id, "route-template", "{e}");
+    assert!(e.message.contains("To choose between routes"), "{e}");
+    contract::compile(&app(
+        "match k { case \"day\" => path(\"day\", k), case _ => path(\"home\") }",
+    ))
+    .unwrap();
 }
 
 const GEOMETRY: &str = "lower-geometry-id";

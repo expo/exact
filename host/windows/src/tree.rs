@@ -4,7 +4,7 @@
 //! window's half is `win32/tree.rs`.
 use super::*;
 #[cfg(feature = "toggles")]
-use display::host::choosing::Choice;
+use display::host::choosing::{colour, Choice};
 use display::{bars::Axis, frame::Grid, paint::Control, Rect};
 use exact_scene::{flag, state, Authored, Kind as SceneKind, Role, Snapshot, Text};
 use std::{
@@ -74,7 +74,7 @@ pub struct Element {
     pub name: String,
     /// A field's text or a select's option. A password has none.
     pub value: Option<String>,
-    /// The text that `aria-describedby` names.
+    /// A file button’s selection or a colour, and the text that `aria-describedby` names.
     pub description: String,
     /// The keys that press it, as `aria-keyshortcuts` spells them.
     pub keys: Option<String>,
@@ -167,6 +167,8 @@ pub enum Movement {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     Press,
+    /// Close what this element expanded.
+    Collapse,
     CloseDialog,
     Focus,
     Show,
@@ -175,6 +177,8 @@ pub enum Action {
     Scroll([Option<Movement>; 2]),
     #[cfg(feature = "toggles")]
     Choose(Choice),
+    #[cfg(feature = "toggles")]
+    Colour(String),
 }
 
 pub(super) struct Request {
@@ -225,10 +229,16 @@ impl Watch {
 }
 
 impl Viewport {
-    /// Keep what a tree needs only while a client reads the page.
+    /// Keep the places of all elements only while a client reads the page or a menu needs one.
     pub(super) fn follow_readers<C: Sources>(&self, host: &mut Host<C>) {
+        // A menu can stand beside a box that nobody presses.
+        #[cfg(feature = "tray")]
+        let beside = host.menu_anchor().is_some();
+        #[cfg(not(feature = "tray"))]
+        let beside = false;
         host.keep_places(
-            cfg!(feature = "authored-tests")
+            beside
+                || cfg!(feature = "authored-tests")
                 || self.targets.tree.0.lock().unwrap().strong_count() > 0,
         );
     }
@@ -277,7 +287,10 @@ impl Viewport {
         match request.action {
             Action::Show => host.show_node(node),
             _ if !host.usable(node) => (),
-            Action::Press => host.press(node)?,
+            // A press on the button of a menu would also run its action.
+            #[cfg(feature = "tray")]
+            Action::Collapse if host.unfolds(node).is_some() => host.fold(node),
+            Action::Press | Action::Collapse => host.press(node)?,
             Action::CloseDialog => host.request_dialog_close(node, request.id.opening)?,
             Action::Scroll(moves) => {
                 // Resolve relative moves here so successive calls before a paint add up.
@@ -302,6 +315,8 @@ impl Viewport {
             }
             #[cfg(feature = "toggles")]
             Action::Choose(choice) => host.choose(node, &choice)?,
+            #[cfg(feature = "toggles")]
+            Action::Colour(value) => host.pick_colour(node, value)?,
             #[cfg(feature = "toggles")]
             Action::Write(title) if host.choices(node).is_some() => {
                 let all = host.choices(node).unwrap().options;
@@ -386,20 +401,18 @@ fn build<C: Sources>(
     let scene = host.snapshot();
     let companion = host.companion();
     let index = std::cell::OnceCell::new();
-    let explain = |node: u32, ids: &str| {
+    let explain = |node: u32, ids: &str, all: &mut String| {
         let named = index.get_or_init(|| {
             let ids = companion.nodes.values();
             let ids = ids.filter_map(|m| m.described_by.as_deref());
             let wanted: HashSet<_> = ids.flat_map(str::split_ascii_whitespace).collect();
             companion.nearest(scene, |id| wanted.contains(id))
         });
-        let mut all = String::new();
         for id in ids.split_ascii_whitespace() {
             if let Some(text) = named.find(scene, node, id) {
-                words(scene, text, &mut all);
+                words(scene, text, all);
             }
         }
-        all
     };
     // A dialog's place in the page is where its author wrote it. What the
     // dialog covers was not painted into `places`.
@@ -415,6 +428,12 @@ fn build<C: Sources>(
         };
         let authored = scene.row::<Authored>(node).map(|(row, _)| *row);
         let states = authored.map_or(0, |row| row.state);
+        #[cfg(feature = "tray")]
+        let states = match host.unfolds(node) {
+            Some(true) => states & !state::COLLAPSED | state::EXPANDED,
+            Some(false) => states & !state::EXPANDED | state::COLLAPSED,
+            None => states,
+        };
         if states & (state::HIDDEN | state::DISPLAYNONE) != 0 || host.hides(node) {
             continue;
         }
@@ -460,6 +479,19 @@ fn build<C: Sources>(
             let usable = host.usable(node);
             let reach = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
             let facts = host.companion().nodes.get(&node);
+            let mut description = String::new();
+            if cfg!(feature = "controls") && SceneKind::of(item.node.kind) == Some(SceneKind::File)
+            {
+                description.push_str(host.field_text(node));
+            }
+            #[cfg(feature = "toggles")]
+            if SceneKind::of(item.node.kind) == Some(SceneKind::Color) {
+                let shown = colour(host.field_text(node)) >> 8;
+                description = format!("#{shown:06x}");
+            }
+            if let Some(ids) = facts.and_then(|m| m.described_by.as_deref()) {
+                explain(node, ids, &mut description);
+            }
             tree.items.push(Element {
                 id,
                 kind,
@@ -474,9 +506,7 @@ fn build<C: Sources>(
                 bounds,
                 state: states,
                 enabled: usable,
-                description: facts
-                    .and_then(|m| m.described_by.as_ref())
-                    .map_or_else(String::new, |ids| explain(node, ids)),
+                description,
                 keys: facts.and_then(|m| m.aria_keyshortcuts.clone()),
                 multiline: flags & flag::FIELDMULTILINE != 0,
                 read_only: facts
@@ -534,6 +564,10 @@ fn describe<C: Sources>(host: &Host<C>, node: u32) -> Option<(Kind, String)> {
     }
     if SceneKind::of(item.kind) == Some(SceneKind::Select) {
         return Some((Kind::Choice, label()));
+    }
+    if SceneKind::of(item.kind) == Some(SceneKind::Color) {
+        let name = Some(label()).filter(|n| !n.is_empty());
+        return Some((Kind::Button, name.unwrap_or_else(|| "Choose color".into())));
     }
     #[cfg(feature = "web")]
     if SceneKind::of(item.kind) == Some(SceneKind::WebView) {

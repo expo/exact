@@ -1340,8 +1340,9 @@
     },
     {
       "name": "functions", "format_extension": true, "function_extension": true,
-      "_comment": "A Contract fn of arithmetic on its number parameters, compiled once. CallFn runs its body with the top arity values as its first locals.",
+      "_comment": "A Contract fn compiled once. CallFn runs its body with the top arity values as its first locals. `form` 0 holds number operators on number parameters, which the call runs itself. Form 1 leaves a number and form 2 a bool. Their bodies read only their parameters, run on evaluator steps and call only the rows before them.",
       "fields": [
+        {"name": "form", "codec": "u8"},
         {"name": "arity", "codec": "u16"},
         {"name": "body", "codec": "code"}
       ]
@@ -1883,6 +1884,7 @@
       ],
       "_comment": "@ref LLP 1161.001 D1: `current(x)`: once the resource settled, whether the value it shows answers its current call arguments: not its placeholder, and not an answer kept from other call arguments (`with` values aside)."
     },
+    { "name": "CallActionProp", "operands": ["idx:actions", "u16"], "_comment": "Run an action with the given argument count in the current turn: the action itself, or the one that a component's action prop placeholder is bound to (LLP 1243.002 D1)." },
     { "name": "MoreResource", "operands": ["idx:resources"], "format_extension": "resource_pages" },
     { "name": "RetryResource", "operands": ["idx:resources"], "format_extension": "resource_pages" },
     { "name": "HasMoreResource", "operands": ["idx:resources"], "format_extension": "resource_pages" },
@@ -1890,7 +1892,6 @@
     { "name": "PendingMoreResource", "operands": ["idx:resources"], "format_extension": "resource_pages" },
     { "name": "FailedMoreResource", "operands": ["idx:resources"], "format_extension": "resource_pages" },
     { "name": "FailureMoreResource", "operands": ["idx:resources"], "format_extension": "resource_pages" },
-    { "name": "CallActionProp", "operands": ["idx:actions", "u16"], "format_extension": "component_use_actions", "_comment": "Call the action prop placeholder with the given argument count in the current turn (LLP 1243.002 D1)." },
     { "name": "CallFn", "operands": ["idx:functions"], "format_extension": "functions" },
     { "name": "CountScalars", "operands": [], "format_extension": "scalar_counts" },
     { "name": "SendKey", "operands": ["idx:mutations"], "format_extension": "send_keys", "_comment": "Consume one key immediately before the matching Send. Send counts only source arguments." },

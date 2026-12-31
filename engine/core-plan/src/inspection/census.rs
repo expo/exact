@@ -18,9 +18,7 @@ pub(super) fn count<'a, const DATA: bool, const SELECT: u32>(
 ) -> KeyTable<usize> {
     let preview = links.preview(host);
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
-    let silent = links
-        .native
-        .is_some_and(|t| t.preview && t.sequence_observer);
+    let silent = links.silent_sequence();
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     if links.native.is_some_and(|t| t.sequence_observer)
         && (p.sequences.len() > 1

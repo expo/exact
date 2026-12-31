@@ -34,6 +34,11 @@ extension UniformPages {
   }
 }
 
+/// Opens the GPU on another thread while the app makes its first window.
+@MainActor func prepareRenderer(_ app: UIApplication) {
+  if app.applicationState != .background { exact_uniform_prepare() }
+}
+
 extension UniformPages {
   /// An app in the background [may not use the GPU](https://developer.apple.com/documentation/metal/gpu_devices_and_work_submission/preparing_your_metal_app_to_run_in_the_background),
   /// and the less memory it holds, the longer iOS keeps it.

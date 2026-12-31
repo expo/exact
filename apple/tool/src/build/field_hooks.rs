@@ -29,6 +29,7 @@ impl SwiftHooks {
             || exact_core_plan::paragraph_readers::<{ u32::MAX }>(plan, AdmissionHost::UIKit).any(
                 |id| exact_core_plan::handles(plan, &plan.node(id), EventKind::Selectionchange),
             );
+        sources.swift(self.paragraph_selection, "selection/ParagraphRange");
         sources.swift(self.paragraph_selection, "selection/ParagraphSelection");
         sources.swift(
             self.paragraph_selection && (reloadable || selection::selection_actions(plan)),
@@ -94,6 +95,10 @@ impl SwiftHooks {
             sources.group("keyboard", &["TextAreaFind", "FindEscape"]);
         }
         self.field_decorations = config.field_decorations;
+        sources.swift(
+            self.field_decorations && selection::text_decorations(plan),
+            "controls/DecoratedLabel",
+        );
         self.decoration_checks = simulator && app == "field-decorations" && self.field_decorations;
         if simulator {
             let pads_runs = enabled(exact_core_plan::pads_runs);
@@ -102,6 +107,8 @@ impl SwiftHooks {
         self.keyboard_context = self.field && enabled(selection::keyboard_context);
         config.uikit.keyboard_context = self.keyboard_context;
         config.uikit.keyboard_accessory = textarea && enabled(selection::keyboard_accessory);
+        config.uikit.inline_cancel = self.field && enabled(selection::inline_cancel);
+        sources.swift(config.uikit.inline_cancel, "search/InlineSearch");
         config.uikit.number_field = self.field && enabled(selection::number_field);
         sources.swift(
             config.uikit.keyboard_accessory,
@@ -135,7 +142,9 @@ impl SwiftHooks {
         let paste = reloadable && !canvas && !origin;
         self.textarea = textarea;
         self.select_paste(plan, paste, sources);
-        (config.paste, config.paste_html) = (self.paste, self.paste_html);
+        config.paste = self.paste || exact_core_plan::lists::uses_paste(plan);
+        config.paste_html = config.paste && (paste || exact_core_plan::paste_html_required(plan));
+        config.paste_items = config.paste && (paste || exact_core_plan::paste_items_required(plan));
         textarea
     }
 }
@@ -171,6 +180,42 @@ fn field_sources(
         &mut sources,
     );
     (config, sources, hooks)
+}
+
+#[test]
+fn inline_search_links_cancel_only_for_a_handler_or_reload() {
+    let header = contract::compile(include_str!(
+        "../../tests/navigation/header_search.contract"
+    ))
+    .unwrap();
+    assert!(!selection::inline_cancel(&header));
+    for (attribute, reloadable, expected) in [
+        ("", false, false),
+        ("cancel=clear", false, true),
+        ("", true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state query = ""
+  action clear:
+    query = ""
+  view:
+    scroll height=300:
+      column:
+        input type="search" bind=query {attribute} aria-label="Find a word"
+        text query
+"#
+        ))
+        .unwrap();
+        let (config, sources, _) = field_sources(&plan, false, reloadable);
+        assert_eq!(config.uikit.inline_cancel, expected);
+        assert_eq!(
+            sources
+                .iter()
+                .any(|path| path.ends_with("InlineSearch.swift")),
+            expected
+        );
+    }
 }
 
 #[test]
@@ -397,4 +442,30 @@ fn emit_string(
     let read = format!("{prefix}snapshot_{symbol}");
     *header += &format!("const uint8_t *{read}(const void *, uint32_t, size_t *);\n");
     *registry += &format!("func {function}(_ scene: Snapshot, _ id: UInt32) -> String {{ stringBytes {{ {read}(scene.raw, id, $0) }} }}\n");
+}
+
+#[test]
+fn a_list_can_paste_without_an_editor_or_private_data() {
+    for (value, items) in [
+        ("e.text", false),
+        ("e.items.map(i => i.type).join(\",\")", true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state selected: string[] = []
+  state log = ""
+  action pasteCards(e: ClipboardEvent):
+    log = {value}
+  view:
+    list virtualized=true bind=selected paste=pasteCards height=120 estimated-item-height=40:
+      for key in ["A"] key=key:
+        button key height=40
+"#
+        ))
+        .unwrap();
+        let (config, sources, hooks) = field_sources(&plan, false, false);
+        assert!(config.paste && !config.paste_html && !hooks.paste);
+        assert_eq!(config.paste_items, items);
+        assert!(!sources.iter().any(|p| p.ends_with("PasteReport.swift")));
+    }
 }

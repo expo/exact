@@ -361,6 +361,11 @@ pub(crate) fn on_node(
             Carried::Fixed(&["e.type==='pointerenter'", "pointerPayload(e)"])
         };
     }
+    if matches!(kind, EventKind::Copy | EventKind::Cut | EventKind::Paste)
+        && exact_core_plan::paste_items_required(plan)
+    {
+        return Err("The web cannot read session-private `ClipboardEvent.items`. Read the public text with `e.text`.".into());
+    }
     let html = || exact_core_plan::paste_html_required(plan);
     if kind == EventKind::Paste {
         row.carried = Carried::Paste(html());
@@ -618,10 +623,13 @@ pub(crate) fn node_field(plan: &Plan, id: NodesId, kind: EventKind) -> String {
 }
 
 fn attached_field(row: Lowered) -> String {
-    format!(
-        ",event:{}",
-        serde_json::json!([row.dom, format!("{:?}", row.attachment)])
-    )
+    // An ordinary listener needs only its DOM name. A capture of the same event
+    // keeps its own entry in the element's handler table.
+    let event = match row.attachment {
+        Attachment::Listener => serde_json::json!([row.dom]),
+        mode => serde_json::json!([row.dom, format!("{mode:?}")]),
+    };
+    format!(",event:{event}")
 }
 #[path = "drops.rs"]
 pub(crate) mod drops;
@@ -877,7 +885,14 @@ fn runtime_for(
             ownership && picture_lifecycle(kinds),
             "if(node.localName==='video')node._pictureOwner=retireOwner();",
         );
-        removal.push_str(&format!("function retireEvents(node){{node._retired=true;{clear_end}{picture}{focus}{release}{pointer}{unobserve}{uncut}{unseen}{unlisten}for(const child of node.children??node._slots.values())retireEvents(child);}}"));
+        // Walk siblings directly so even a leaf needs no live collection.
+        // A virtual range keeps its children in slot order.
+        removal.push_str(&format!(
+            "function retireEvents(node){{node._retired=true;{clear_end}{picture}{focus}\
+             {release}{pointer}{unobserve}{uncut}{unseen}{unlisten}\
+             if(!node.nodeType)return node._slots.forEach(retireEvents);\
+             for(let c=node.firstElementChild;c;c=c.nextElementSibling)retireEvents(c);}}"
+        ));
     }
     if attachments.is_empty() {
         return removal;
@@ -899,11 +914,23 @@ fn runtime_for(
         hooks.text_input,
         "if(n._control&&row.event[0]==='input')return;",
     );
-    out.push_str(if multi {
-        "const id=row.event.join(':');(n._events??={})[id]=row.press;"
+    // A window scroll callback belongs to the list state the continuation replaces.
+    // Its own key leaves the continuation to install its callback.
+    let handoff = owned && hooks.window_scroll;
+    if multi {
+        out.push_str("const t=row.event,");
+        out.push_if(
+            handoff,
+            "own=t[1]==='Frame'&&windowLists.get(n)?.scrollRecord,",
+        );
+        out.push_str("id=");
+        out.push_if(handoff, "own?'window':");
+        out.push_str(
+            "t[1]?t.join(':'):t[0],seen=Object.hasOwn(n._events??={},id);n._events[id]=row.press;",
+        );
     } else {
-        "n._eventRun=row.press;"
-    });
+        out.push_str("n._eventRun=row.press;");
+    }
     let live = if retire { "!n._retired&&" } else { "" };
     if has(Attachment::Form) {
         let form_live = if retire { "&&!n._retired" } else { "" };
@@ -947,16 +974,11 @@ fn runtime_for(
         out.push_if(multi, "n._eventRun=row.press;");
         out.push_str("listEdge(n,row);return;}");
     }
-    let attach = choose(
-        multi,
-        "if((n._eventAttached??=new Set()).has(id))return;n._eventAttached.add(id);",
-        "if(n._eventAttached)return;n._eventAttached=true;",
-    );
-    // A window scroll callback belongs to the list state the continuation replaces.
-    let attach = if owned && hooks.window_scroll {
-        format!("if(row.event[1]!=='Frame'||!windowLists.get(n)?.scrollRecord){{{attach}}}")
-    } else {
-        attach.to_owned()
+    let attach = match (multi, handoff) {
+        (true, true) => "if(seen&&!own)return;",
+        (true, false) => "if(seen)return;",
+        (false, true) => "if(row.event[1]!=='Frame'||!windowLists.get(n)?.scrollRecord){if(n._eventAttached)return;n._eventAttached=true;}",
+        (false, false) => "if(n._eventAttached)return;n._eventAttached=true;",
     };
     let call = choose(multi, "n._events[id]", "n._eventRun");
     let mut guard = String::new();

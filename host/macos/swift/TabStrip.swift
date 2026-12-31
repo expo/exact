@@ -44,9 +44,17 @@ final class MacTabStrip: MacSegments {
       }
       group.axHidden = true
       let enabled = strip.acceptsFirstResponder
+      strip.applySize(row.size)
       strip.configure(snapshot, group, row.buttons, row.selection, hidden, radio: row.radio)
       if existing == nil || enabled != strip.acceptsFirstResponder { host.keyViewLoopDirty = true }
     }
+  }
+
+  private func applySize(_ size: NSControl.ControlSize) {
+    guard controlSize != size else { return }
+    controlSize = size
+    // The font observer would start another sync while this one is measuring the strip.
+    super.font = .systemFont(ofSize: NSFont.systemFontSize(for: size))
   }
 
   private func restoreButtons(in group: SceneBoxView) {
@@ -63,7 +71,7 @@ final class MacTabStrip: MacSegments {
   private static func tabs(
     in group: SceneBoxView, _ host: SessionView, _ snapshot: Snapshot, _ hidden: Bool
   )
-    -> (buttons: [SceneControlView], selection: Int, radio: Bool)?
+    -> (buttons: [SceneControlView], selection: Int, radio: Bool, size: NSControl.ControlSize)?
   {
     let role = snapshot.role(group.nodeId)
     let own: ExactSceneAuthored? = snapshot.row(group.nodeId, .authored)
@@ -77,6 +85,7 @@ final class MacTabStrip: MacSegments {
     guard children.count >= 2 else { return nil }
     var tabs: [SceneControlView] = []
     var selected: Int?
+    var size: UInt32?
     for child in children {
       guard let button = host.views[child] as? SceneControlView, button.superview === group,
         button.isPressable, !button.hasAuthoredPaint, !button.pointerEventsNone,
@@ -86,6 +95,12 @@ final class MacTabStrip: MacSegments {
         let node = snapshot.node(child), node.kind == SceneKind.button.rawValue,
         let authored: ExactSceneAuthored = snapshot.row(child, .authored)
       else { return nil }
+      if radio {
+        let raw = button.face?.faceSpec.controlSize ?? 0
+        let current = raw == 0 ? 3 : raw
+        if let size, size != current { return nil }
+        size = current
+      }
       let labels = snapshot.children(child)
       // AppKit draws a segment's template in its own ink. Another picture stays a button.
       guard labels.count == 1, let label = snapshot.node(labels[0]), label.width == 0,
@@ -107,7 +122,7 @@ final class MacTabStrip: MacSegments {
       }
       tabs.append(button)
     }
-    return selected.map { (tabs, $0, radio) }
+    return selected.map { (tabs, $0, radio, macControlSize(size ?? 0)) }
   }
 
   private func configure(

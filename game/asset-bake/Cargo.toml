@@ -1,6 +1,8 @@
 [package]
 name = "exact-game-asset-bake"
-description = "The bake's asset part: PNG and WAV decoders, import settings, layout and placement, facts, the catalogue, the ledger and budgets. A native tool, never linked by a game."
+# Add new suites to tests/all.rs. Keep allocator and file-locking suites separate.
+autotests = false
+description = "The bake's asset part: import settings, the WAV decoder, layout and placement, facts, the catalogue, the ledger and budgets. A native tool, never linked by a game."
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -9,6 +11,7 @@ license.workspace = true
 exact-game-clips.workspace = true
 exact-game-core.workspace = true
 exact-game-asset.workspace = true
+exact-game-glb.workspace = true
 
 [dev-dependencies]
 exact-game-clips-indexed.workspace = true
@@ -18,3 +21,23 @@ exact-game-replay.workspace = true
 [[example]]
 name = "asset_bake_wasm"
 crate-type = ["cdylib"]
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
+
+[[test]]
+name = "aseprite"
+path = "tests/aseprite.rs"
+
+[[test]]
+name = "laws"
+path = "tests/laws.rs"
+
+[[test]]
+name = "limits"
+path = "tests/limits.rs"
+
+[[test]]
+name = "png"
+path = "tests/png.rs"

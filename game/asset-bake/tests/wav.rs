@@ -2,9 +2,7 @@
 //! channel or two, to sixteen bits rounded to nearest; a hostile file refused
 //! with a sentence.
 
-mod common;
-
-use common::encode::wav;
+use crate::common::encode::wav;
 use exact_game_asset_bake::wav::{decode, Sound};
 
 /// Each format's bytes for the values -1, -0.5, 0, a small step and nearly 1,

@@ -1,12 +1,18 @@
 use super::*;
 
 fn exercise(app: impl AsRef<Path>, name: &str, checks: &str) -> tempfile::TempDir {
-    exercise_window(
+    let home = build_pane_window(app, name, checks);
+    run_window(&home, name, []);
+    home
+}
+
+fn build_pane_window(app: impl AsRef<Path>, name: &str, checks: &str) -> tempfile::TempDir {
+    build_window_fixture(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join(app),
         &workspace_root().join(format!("target/macos-{}", name.to_lowercase())),
         name,
         &[include_str!("PaneChecks.swift"), checks].concat(),
-        true,
+        WindowMode::Visible,
     )
 }
 
@@ -121,4 +127,89 @@ fn default_toolbar() {
     fs::write(dir.join("app.json"), r#"{"app":{"name":"Decks","id":"org.exact.decks"},"host":{"macos":{"workerEngine":false}}}"#).unwrap();
     fs::write(dir.join("app.contract"), include_str!("decks.contract")).unwrap();
     exercise(dir, "Decks", include_str!("Decks.swift"));
+}
+
+#[test]
+#[ignore = "compares a split route with a system sidebar in two Mac windows"]
+fn sidebar_window() {
+    let home = build_pane_window(
+        "tests/panes/sidebar",
+        "Study",
+        include_str!("Sidebar.swift"),
+    );
+    for size in ["1", "2", "3"] {
+        run_window(&home, "Study", ["-NSTableViewDefaultSizeMode", size]);
+    }
+}
+
+#[test]
+#[ignore = "answers a native sheet in an offscreen AppKit window"]
+fn confirm_leave() {
+    let root = workspace_root();
+    exercise_window(
+        &root.join("apple/tool/tests/navigation/departure"),
+        &root.join("target/macos-departure"),
+        "Departure",
+        include_str!("Departure.swift"),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "answers the same AppKit sheet with a worker-owned editor"]
+fn worker_confirm_leave() {
+    let root = workspace_root();
+    let app = root.join("apple/tool/tests/navigation/departure");
+    let directory = tempfile::tempdir_in(root.join("target")).unwrap();
+    let fixture = directory.path();
+    fs::copy(app.join("app.json"), fixture.join("app.json")).unwrap();
+    let mut source = fs::read_to_string(app.join("app.contract")).unwrap();
+    source.push_str(
+        r#"      list virtualized=true height=100 estimated-item-height=20:
+        for n in range(50) key=n:
+          row height=20:
+            text `${n}`
+"#,
+    );
+    fs::write(fixture.join("app.contract"), source).unwrap();
+    let (plan, _) = exact_macos::build::compile_app_plan(fixture).unwrap();
+    let config = exact_macos::MacosAppConfig::load(fixture).unwrap();
+    assert!(exact_macos::select::select_for_plan(&plan, &config, true).worker_engine);
+    exercise_window(
+        fixture,
+        &root.join("target/macos-departure-worker"),
+        "Departure",
+        include_str!("Departure.swift"),
+        false,
+    );
+}
+
+#[test]
+fn only_editors_that_ask_link_the_departure_sheet() {
+    use exact_macos::build::{emit_links, select_for_plan};
+    let source = include_str!("../../../../apple/tool/tests/navigation/departure/app.contract");
+    let plain = source.replace(r#" -exact-confirm-leave=(draft != "")"#, "");
+    let config = exact_macos::MacosAppConfig::load(
+        &workspace_root().join("apple/tool/tests/navigation/departure"),
+    )
+    .unwrap();
+    for (app, expected) in [(source, true), (plain.as_str(), false)] {
+        let plan = contract::compile(app).unwrap();
+        let (header, swift) = emit_links(&select_for_plan(&plan, &config, true));
+        assert_eq!(header.contains("answer_departure"), expected);
+        assert_eq!(swift.contains("class MacDeparture"), expected);
+        assert_eq!(swift.contains("var departure: MacDeparture?"), expected);
+    }
+}
+
+#[test]
+#[ignore = "saves a routed draft through its workspace button in an offscreen window"]
+fn workspace_confirm_leave() {
+    exercise_window(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/panes/save"),
+        &workspace_root().join("target/macos-departure-save"),
+        "Save",
+        include_str!("save/Window.swift"),
+        false,
+    );
 }

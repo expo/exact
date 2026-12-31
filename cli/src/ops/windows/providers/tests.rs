@@ -52,6 +52,52 @@ fn seeded_the_identity_follows_the_app_and_its_providers() {
 }
 
 #[test]
+fn seeded_app_ts_calls_a_module_that_carries_bytes() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    const CALL: &str = r#"import { shrink } from "local/meter";
+export async function size(): Promise<number> {
+  return (await shrink({ image: new Uint8Array(3) })).length;
+}
+"#;
+    let build = |script: &str| {
+        let files = [
+            (
+                "app.contract",
+                "component App:\n  mutation size as shape number\n  action go:\n    send size = size()\n  view:\n    button \"Go\" press=go\n",
+            ),
+            (
+                MODULE,
+                "module:\n  async shrink(image: bytes) -> bytes\n  stream frames: bytes lossless(2)\n",
+            ),
+            ("modules/meter/rust/lib.rs", "// The build compiles it."),
+            ("app.ts", script),
+        ];
+        compiled(r#""id":"org.exact.one"}"#, &files)
+    };
+    assert!(build(CALL).unwrap().is_some());
+    const READ: &str = r#"import { frames } from "local/meter";
+export async function size(): Promise<number> {
+  for await (const frame of frames()) return frame.length;
+  return 0;
+}
+"#;
+    assert!(build(READ).unwrap().is_some());
+    let sends = CALL
+        .replacen("\n", "\nimport { fetch } from \"exact:http\";\nexport const grants = \"net.fetch https://a.test\";\n", 1)
+        .replace(".length", ".length + fetch(\"https://a.test\").length");
+    let error = build(&sends).unwrap_err();
+    assert!(
+        error.contains("cannot both call a native module"),
+        "{error}"
+    );
+    // The bytecode leaves this import out.
+    let unused = CALL.replacen("\n", "\nimport { fetch } from \"exact:http\";\n", 1);
+    assert!(build(&unused).unwrap().is_some());
+}
+
+#[test]
 fn seeded_a_module_is_checked_where_the_page_never_shows_it() {
     let id = r#""id":"org.exact.one"}"#;
     let hidden = [("app.contract", &*page("Read", false)), (MODULE, READ)];
@@ -98,6 +144,11 @@ fn seeded_a_shared_rust_provider_brings_its_crates() {
 
     let first = compiled(&action, READ, &[lock("version = 4\n")]).unwrap();
     assert!(first.is_some());
+    let picture = format!("{action}        image \"app:/data/modules/meter/a\" alt=\"Meter\"\n");
+    assert_ne!(
+        first,
+        compiled(&picture, READ, &[lock("version = 4\n")]).unwrap()
+    );
     let other = compiled(&action, READ, &[lock("version = 3\n")]).unwrap();
     assert_ne!(first, other);
     // A provider for Windows alone comes first, and reads no lock.
@@ -139,6 +190,52 @@ fn windows_modules_leave_cargo_room_for_import_libraries() {
     }
 }
 
+fn guide_block(start: &str) -> &'static str {
+    include_str!("../../../../../modules/PACKAGES.md")
+        .split("\n```")
+        .filter_map(|part| part.split_once('\n'))
+        .map(|(_, code)| code)
+        .find(|code| code.starts_with(start))
+        .unwrap()
+}
+
+#[test]
+fn a_picture_paste_links_only_the_reader_and_needs_a_read_grant() {
+    let source = contract::root::checkout();
+    let fixture = source.join("modules/packages/clipboard/tests/paste-picture");
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        guide_block("use readImage,"),
+    )
+    .unwrap();
+    fs::copy(fixture.join("app.json"), app.path().join("app.json")).unwrap();
+    let package = super::super::compile(app.path(), false).unwrap();
+    let (stage, _) = package.modules.unwrap();
+    let schema: exact_module_schema::ModuleSchema =
+        serde_json::from_slice(&stage.files[super::IMAGE]).unwrap();
+    assert_eq!(schema.operations.len(), 1);
+    let read = &schema.operations[0];
+    assert_eq!(read.name, "readImage");
+    assert!(read.requires_user_activation && read.requires_foreground);
+    let (_, manifest) = super::program(
+        (&stage, false, false),
+        &source,
+        package.runner,
+        "picture",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(manifest.contains("clipboard-read-image"));
+    assert!(!manifest.contains("clipboard-image"));
+
+    let write = fixture.with_file_name("image").join("app.json");
+    fs::copy(write, app.path().join("app.json")).unwrap();
+    let error = super::super::compile(app.path(), false).err().unwrap();
+    assert!(error.contains("clipboard.read"), "{error}");
+}
+
 #[test]
 fn a_copy_without_an_image_node_packages_the_picture_and_its_provider() {
     let root = contract::root::checkout().join("modules/packages/clipboard/tests/image");
@@ -151,6 +248,7 @@ fn a_copy_without_an_image_node_packages_the_picture_and_its_provider() {
         serde_json::from_slice(&stage.files[super::IMAGE]).unwrap();
     assert_eq!(schema.operations.len(), 1);
     assert_eq!(schema.operations[0].name, "writeImage");
+    assert!(stage.clipboard_write_image && !stage.clipboard_read_image);
 }
 
 #[test]
@@ -205,6 +303,58 @@ component App:
         .set_len((64 << 20) + 1)
         .unwrap();
     assert!(compile("example").err().unwrap().contains("64 MiB"));
+}
+
+#[test]
+fn an_app_with_pictures_on_the_clipboard_plays_no_video() {
+    let modules = contract::root::checkout().join("modules/packages/clipboard/tests");
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::create_dir(root.join("assets")).unwrap();
+    fs::copy(
+        modules.join("image/assets/badge.png"),
+        root.join("assets/badge.png"),
+    )
+    .unwrap();
+    fs::write(root.join("assets/clip.mp4"), b"clip").unwrap();
+    for (fixture, names, answer, call) in [
+        (
+            "image",
+            "writeImage",
+            "unit parallel",
+            "writeImage(source=\"assets/badge.png\")",
+        ),
+        (
+            "paste-picture",
+            "readImage, ClipboardImage",
+            "ClipboardImage",
+            "readImage()",
+        ),
+    ] {
+        fs::copy(
+            modules.join(fixture).join("app.json"),
+            root.join("app.json"),
+        )
+        .unwrap();
+        let page = format!(
+            r#"use {names} from "@exact/clipboard"
+component App:
+  mutation answer as shape {answer}
+  action run:
+    send answer = {call}
+  view:
+    column:
+      video "assets/clip.mp4"
+      button "Run" press=run
+"#
+        );
+        fs::write(root.join("app.contract"), page).unwrap();
+        let error = super::super::compile(root, false).err().unwrap();
+        assert!(
+            error.contains("without `readImage` or `writeImage`"),
+            "{error}"
+        );
+    }
 }
 
 #[test]
@@ -318,6 +468,67 @@ component App:
         .iter()
         .all(|op| op.requires_user_activation && !op.requires_foreground));
     assert!(manifest.contains("login-item"));
+}
+
+/// The app of the documentation (`docs/site/pages/platforms/windows.md`).
+#[test]
+fn reminders_link_with_the_apps_name_and_icon() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let guide = include_str!("../../../../../docs/site/pages/platforms/windows.md");
+    let section = guide.split("## Show a reminder").nth(1).unwrap();
+    let example = section.split("```contract\n").nth(1).unwrap();
+    let example = example.split("```").next().unwrap();
+    let mut icon = Vec::new();
+    let mut header = png::Encoder::new(&mut icon, 1, 1).write_header().unwrap();
+    header.write_image_data(&[90]).unwrap();
+    header.finish().unwrap();
+    fs::write(root.join("icon.png"), &icon).unwrap();
+    fs::write(root.join("app.contract"), example).unwrap();
+    let link = |id: &str, icons: &str, dev: bool| {
+        let manifest = format!(
+            r#"{{"app":{{"id":"{id}","name":"My \"Notes\""}},{icons}"packages":["@exact/notifications"],"grants":["notifications.deliver"]}}"#
+        );
+        fs::write(root.join("app.json"), manifest).unwrap();
+        let package = super::super::compile(root, dev).unwrap();
+        let (stage, _) = package.modules.unwrap();
+        let sdk = contract::root::sdk_root();
+        super::program((&stage, false, false), sdk, package.runner, "", &[], None).unwrap()
+    };
+    let (stage, manifest) = link(
+        "com.example.notes",
+        r#""icons":[{"src":"icon.png"}],"#,
+        false,
+    );
+    let source = |name: &str| String::from_utf8_lossy(&stage.files[name]).into_owned();
+    assert!(manifest.contains(r#""reminders""#), "{manifest}");
+    assert!(source("src/main.rs").contains("reminders::package()?"));
+    let module = source("src/reminders/mod.rs");
+    for part in [
+        r#"ID: &str = "com.example.notes""#,
+        r#"NAME: &str = "My \"Notes\"""#,
+        r#"Some(include_bytes!("icon.png"))"#,
+    ] {
+        assert!(module.contains(part), "{part} in {module}");
+    }
+    assert_eq!(stage.files["src/reminders/icon.png"], icon);
+    let schema: exact_module_schema::ModuleSchema =
+        serde_json::from_slice(&stage.files["src/reminders/schema.json"]).unwrap();
+    let mut slices: Vec<_> = schema.slices.iter().map(|slice| &*slice.name).collect();
+    slices.sort();
+    assert_eq!(slices, ["dismiss", "local"]);
+
+    let (stage, _) = link("com.example.notes", "", true);
+    let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);
+    assert!(module.contains(r#""com.example.notes-dev""#), "{module}");
+    assert!(module.contains("ICON: Option<&[u8]> = None"), "{module}");
+
+    // An AppUserModelID has at most 128 characters, and so has an app.id.
+    let long = format!("com.{}", "n".repeat(124));
+    let (stage, _) = link(&long, "", true);
+    let module = String::from_utf8_lossy(&stage.files["src/reminders/mod.rs"]);
+    let sender = format!("ID: &str = \"{}-dev\"", &long[..124]);
+    assert!(module.contains(&sender), "{module}");
 }
 
 fn screenshot_program(read: &str) -> super::super::Package {
@@ -463,11 +674,12 @@ fn windows_test_links_the_picture_cache_runner() {
 
 #[test]
 fn portable_program_includes_only_its_own_package_and_libraries() {
-    let stage = super::Stage::default();
     let source = contract::root::checkout();
-    let libraries = [("exact_module_meter.dll".into(), [2; 32])];
-    let main = |portable| {
-        let (files, _) = super::program(
+    let main = |portable, images, decoder| {
+        let mut stage = super::Stage::default();
+        stage.provider_images = images;
+        let libraries = [("exact_module_meter.dll".into(), [2; 32], decoder)];
+        let (files, manifest) = super::program(
             (&stage, false, portable),
             &source,
             super::api::Runner::Standard,
@@ -476,10 +688,17 @@ fn portable_program_includes_only_its_own_package_and_libraries() {
             Some(([1; 32], true)),
         )
         .unwrap();
-        String::from_utf8(files.files["src/main.rs"].clone()).unwrap()
+        assert_eq!(
+            manifest.contains("provider-images"),
+            images && decoder.is_some()
+        );
+        let code = String::from_utf8(files.files["src/main.rs"].clone()).unwrap();
+        assert_eq!(code.contains(r#"&["meter"]"#), images && decoder.is_some());
+        code
     };
-    assert!(!main(false).contains("include_bytes!"));
-    let code = main(true);
+    assert!(!main(false, true, None).contains("include_bytes!"));
+    assert!(!main(false, false, Some("meter")).contains("include_bytes!"));
+    let code = main(true, true, Some("meter"));
     syn::parse_file(&code).unwrap();
     for file in ["app.exact", "surface.dll", "exact_module_meter.dll"] {
         assert!(
@@ -487,6 +706,72 @@ fn portable_program_includes_only_its_own_package_and_libraries() {
             "{code}"
         );
     }
+}
+
+#[test]
+fn app_code_program_for_web_streams_sockets_and_portable_avoids_js_when_standalone() {
+    let stage = super::Stage::default();
+    let source = contract::root::checkout();
+    for (runner, expected_feature) in [
+        (super::api::Runner::Web, "\"web-only\""),
+        (super::api::Runner::Streams, "\"streams-only\""),
+        (super::api::Runner::Sockets, "\"sockets-only\""),
+    ] {
+        let (_, manifest) = super::program_for(
+            (&stage, false, false, Some((false, true))),
+            &source,
+            runner,
+            "id",
+            &[],
+            None,
+        )
+        .unwrap();
+        assert!(
+            manifest.contains(expected_feature)
+                && manifest.contains("\"app-code-http\"")
+                && !manifest.contains("\"script\""),
+            "{runner:?}: {manifest}"
+        );
+    }
+
+    let (_, with_ts) = super::program_for(
+        (&stage, false, false, Some((true, false))),
+        &source,
+        super::api::Runner::Web,
+        "id",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(
+        with_ts.contains("\"web\"") && with_ts.contains("\"script-app-code\""),
+        "{with_ts}"
+    );
+
+    let (files, portable_manifest) = super::program_for(
+        (&stage, false, true, Some((false, false))),
+        &source,
+        super::api::Runner::AppCode,
+        "id",
+        &[],
+        None,
+    )
+    .unwrap();
+    let main = String::from_utf8(files.files["src/main.rs"].clone()).unwrap();
+    syn::parse_file(&main).unwrap();
+    assert!(
+        portable_manifest.contains("\"portable\""),
+        "{portable_manifest}"
+    );
+    assert!(
+        portable_manifest.contains("\"app-code\""),
+        "{portable_manifest}"
+    );
+    assert!(main.contains(r#"include_bytes!("app.exact")"#), "{main}");
+    assert!(
+        main.contains(r#"include_bytes!("exact_app_code.dll")"#),
+        "{main}"
+    );
 }
 
 #[test]
@@ -533,11 +818,285 @@ fn release_programs_shorten_source_paths_and_keep_the_renderer_flags() {
 }
 
 #[test]
+fn windows_build_tools_match_the_processor() {
+    let arm = super::msvc("aarch64");
+    assert_eq!(arm.clang, "CC_aarch64_pc_windows_msvc");
+    assert_eq!(
+        arm.component,
+        "Microsoft.VisualStudio.Component.VC.Tools.ARM64"
+    );
+    let x64 = super::msvc("x86_64");
+    assert_eq!(x64.clang, "CC_x86_64_pc_windows_msvc");
+    assert_eq!(
+        x64.component,
+        "Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
+    );
+}
+
+#[test]
 fn plain_windows_tests_name_the_build_prerequisites() {
-    let tools = super::missing_tools(&["Rust"]);
+    let tools = super::missing_tools(&["Rust", super::CPP]);
+    assert!(tools.contains("ARM64"), "{tools}");
     let source = super::missing_source(std::path::Path::new("windows-sdk"));
     assert!(
         tools.contains("Windows tests") && source.contains("Windows tests"),
         "{tools} {source}"
     );
+}
+
+fn reader() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let file = |path: &str, text: &str| {
+        let path = dir.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    let sdk = dir.path().join("sdk");
+    file(
+        "sdk/rust-toolchain.toml",
+        include_str!("../../../../../rust-toolchain.toml"),
+    );
+    file("sdk/Cargo.toml", "[workspace]\n");
+    file("sdk/Cargo.lock", "version = 4\npackage=[]\n");
+    file(
+        "sdk/engine/carrier/Cargo.toml",
+        "[package]\nname='exact-engine-carrier'\nversion='0.1.0'\n",
+    );
+    file(
+        "sdk/data/seam/Cargo.toml",
+        "[package]\nname='exact-data-seam'\nversion='0.1.0'\n",
+    );
+    file("sdk/data/seam/src/lib.rs", "");
+    let seam = super::quoted(&sdk.join("data/seam")).unwrap();
+    let abi = super::quoted(&sdk.join("logic/abi")).unwrap();
+    file("Cargo.toml", "[workspace]\nresolver='2'\nmembers=['app/data', 'shared']\n[workspace.dependencies]\nshared={path='shared'}\n");
+    file(
+        "shared/Cargo.toml",
+        "[package]\nname='shared'\nversion='0.1.0'\n",
+    );
+    file("shared/src/lib.rs", "");
+    file("app/app.contract", "component App:\n  resource count = articles(1) as shape number\n  view:\n    text count.toString()\n");
+    file(
+        "app/app.json",
+        r#"{"app":{"id":"org.example.live","name":"Live"},"rust":{"module":{"package":"reader-logic"}}}"#,
+    );
+    file("app/logic/Cargo.toml", &format!("[package]\nname='reader-logic'\n[lib]\ncrate-type=['cdylib']\n[dependencies]\nreader-data={{path='../data'}}\nexact-logic-abi={{path={abi}}}\n"));
+    file(
+        "app/logic/src/lib.rs",
+        "exact_logic_abi::export!(reader_data::Queries,reader_data::Queries);",
+    );
+    file("app/data/Cargo.toml", &format!("[package]\nname='reader-data'\nversion='0.1.0'\nedition='2021'\n[dependencies]\nshared.workspace=true\nexact-data-seam={{path={seam}}}\n"));
+    file("app/data/src/lib.rs", "pub struct Queries;");
+    dir
+}
+
+#[test]
+fn reader_rebuilds_for_workspace_edits() {
+    let dir = reader();
+    let app = dir.path().join("app");
+    for name in ["shared/src/lib.rs", "Cargo.toml", "Cargo.lock"] {
+        let before = super::super::compile(&app, true).unwrap();
+        let mut inputs = super::super::watch(&app);
+        let file = dir.path().join(name);
+        let old = fs::read_to_string(&file).unwrap_or_default();
+        fs::write(file, old + "\n").unwrap();
+        let mut builds = 0;
+        inputs.rebuild(false, |_| builds += 1);
+        let after = super::super::compile(&app, true).unwrap();
+        let (_, plan) = before.modules.unwrap();
+        let changed = super::verify_providers(&app, &plan, &before.app).is_err();
+        assert_eq!(
+            (builds, before.app.providers != after.app.providers, changed),
+            (1, true, true),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn reader_builds_with_its_vendored_registry() {
+    let dir = reader();
+    let app = dir.path().join("app");
+    let data = app.join("data");
+    fs::create_dir_all(data.join(".cargo")).unwrap();
+    fs::write(
+        data.join(".cargo/config.toml"),
+        r#"
+[registries.harbor]
+index = "https://harbor.invalid/index"
+[source.harbor]
+registry = "https://harbor.invalid/index"
+replace-with = "vendored"
+[source.vendored]
+directory = "vendor"
+"#,
+    )
+    .unwrap();
+    let tides = data.join("vendor/tides");
+    fs::create_dir_all(tides.join("src")).unwrap();
+    fs::write(tides.join(".cargo-checksum.json"), r#"{"files":{}}"#).unwrap();
+    fs::write(
+        tides.join("Cargo.toml"),
+        "[package]\nname='tides'\nversion='1.0.0'\n",
+    )
+    .unwrap();
+    fs::write(tides.join("src/lib.rs"), "pub const HIGH:u8=4;").unwrap();
+    let file = data.join("Cargo.toml");
+    let text = fs::read_to_string(&file).unwrap();
+    fs::write(file, text + "tides={version='1',registry='harbor'}\n").unwrap();
+    fs::write(data.join("src/lib.rs"), "pub use tides::HIGH;").unwrap();
+    let cargo = std::path::Path::new("cargo");
+    assert!(std::process::Command::new(cargo)
+        .current_dir(&data)
+        .args(["generate-lockfile", "--offline"])
+        .status()
+        .unwrap()
+        .success());
+    let (mut stage, _) = super::super::compile(&app, true).unwrap().modules.unwrap();
+    stage.files.insert(
+        "src/main.rs".into(),
+        b"fn main(){assert_eq!(reader_data::HIGH,4);}".to_vec(),
+    );
+    let sdk = stage.queries.as_ref().unwrap().0.sdk.clone();
+    let manifest = format!("[package]\nname='reader'\nversion='0.1.0'\nedition='2021'\n[dependencies]\nreader-data={{path={}}}\n", super::quoted(&data).unwrap());
+    super::Sdk {
+        host: "Windows",
+        root: &sdk,
+        lock: &fs::read(sdk.join("Cargo.lock")).unwrap(),
+        manifest: &manifest,
+        builds: &dir.path().join("builds"),
+        key: [0; 32],
+    }
+    .build(
+        &stage,
+        cargo,
+        false,
+        ("reader", &dir.path().join("reader")),
+        |cargo, _, _| {
+            assert!(cargo.get_args().any(|arg| arg == "--locked"));
+            assert!(!cargo.get_args().any(|arg| arg == "--offline"));
+            Ok(())
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn reader_links_only_the_services_it_grants() {
+    let dir = reader();
+    let app = dir.path().join("app");
+    for grants in [
+        "",
+        "secret.keep token",
+        "fs.read app:/data",
+        "secret.keep token\nfs.write app:/tmp",
+    ] {
+        fs::write(
+            app.join("data/src/lib.rs"),
+            format!("fn grants(&self) -> &str {{\n    {grants:?}\n}}\n"),
+        )
+        .unwrap();
+        let package = super::super::compile(&app, true).unwrap();
+        let (stage, _) = package.modules.unwrap();
+        let (files, manifest) = super::program(
+            (&stage, false, false),
+            &dir.path().join("sdk"),
+            package.runner,
+            "reader",
+            &[],
+            None,
+        )
+        .unwrap();
+        let main = std::str::from_utf8(&files.files["src/main.rs"]).unwrap();
+        for (service, granted) in [
+            ("secrets", grants.contains("secret.keep")),
+            ("files", grants.contains("fs.")),
+        ] {
+            assert_eq!(
+                manifest.contains(&format!("query-{service}")),
+                granted,
+                "{manifest}"
+            );
+            assert_eq!(
+                main.contains(&format!("query_{service}(")),
+                granted,
+                "{main}"
+            );
+        }
+        if !grants.is_empty() {
+            assert!(main.contains(&format!("{grants:?}")), "{main}");
+        }
+    }
+}
+
+#[test]
+fn pixels_need_the_modules_clipboard_grant() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let module = root.join("modules/snip");
+    fs::create_dir_all(module.join("windows")).unwrap();
+    fs::write(
+        module.join("windows/lib.rs"),
+        guide_block("use super::api::{write_rgba"),
+    )
+    .unwrap();
+    fs::write(root.join("app.contract"), guide_block("use copySelection ")).unwrap();
+    fs::write(root.join("app.json"), r#"{"app":{"id":"dev.exact.shot","name":"Shot"},"packages":["local/snip"],"grants":["clipboard.write"]}"#).unwrap();
+    let declaration = guide_block("module:\n  requires clipboard.write\n  async copySelection");
+    for granted in [false, true] {
+        let source = if granted {
+            declaration.to_owned()
+        } else {
+            declaration.replace("  requires clipboard.write\n", "")
+        };
+        fs::write(module.join("module.contract"), source).unwrap();
+        let package = super::super::compile(root, true).unwrap();
+        let (stage, _) = package.modules.unwrap();
+        let api = String::from_utf8_lossy(&stage.files["src/provider0/api.rs"]);
+        assert_eq!(api.contains("::write_rgba;"), granted);
+        let (_, manifest) = super::program(
+            (&stage, false, false),
+            contract::root::sdk_root(),
+            package.runner,
+            "pixels",
+            &[],
+            None,
+        )
+        .unwrap();
+        assert_eq!(manifest.contains("clipboard-rgba"), granted);
+        assert!(!manifest.contains("clipboard-image"));
+    }
+}
+
+#[test]
+fn custom_sidebar_selects_the_windows_program_only_for_an_aside() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap();
+    for (name, sidebar) in [("hello", false), ("custom-sidebar", true)] {
+        let package = super::super::compile(&root.join("apps").join(name), false).unwrap();
+        assert_eq!(package.modules.is_some(), sidebar, "{name}");
+        if let Some((stage, _)) = package.modules {
+            let (_, manifest) = super::program(
+                (&stage, false, false),
+                root,
+                package.runner,
+                "sidebar",
+                &[],
+                None,
+            )
+            .unwrap();
+            assert!(manifest.contains("custom-sidebar"));
+        }
+    }
+}
+
+#[test]
+fn seeded_only_a_program_that_runs_typescript_needs_clang() {
+    use super::api::Runner;
+    // The video program has the engine of app.ts in every app.
+    assert!(super::needs_clang(Runner::Video, false));
+    assert!(super::needs_clang(Runner::Sockets, true));
+    assert!(!super::needs_clang(Runner::Sockets, false));
+    assert!(!super::needs_clang(Runner::Standard, false));
 }

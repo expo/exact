@@ -81,6 +81,8 @@ pub(crate) struct List {
     /// Whether any kept row carries a numbered duplicate identity (`d<n>:...`).
     duplicates: bool,
     index: Rc<RefCell<SizeIndex>>,
+    #[cfg(exact_window_rotors)]
+    rotor_changed: bool,
     sections: section::Sections,
     subject: Rc<BTreeSet<usize>>,
     subject_props: Rc<BTreeSet<u32>>,
@@ -459,12 +461,20 @@ const FNS: rows::Fns = rows::Fns {
 };
 impl Patch {
     fn install(self, target: &mut List, live: &mut Instances<Value>) {
+        // An edit rebuilds the mounted sequence even when only distant keys
+        // move. A scroll that confirms the same window retains it.
+        #[cfg(exact_window_rotors)]
+        let changed = self.index_turn.is_some() && !Rc::ptr_eq(&target.mounted, &self.list.mounted);
         if let Some(armed) = self.index_turn {
             armed.0.borrow_mut().disarm();
             armed.1.borrow_mut().disarm();
         }
         *live = self.live;
         *target = self.list;
+        #[cfg(exact_window_rotors)]
+        {
+            target.rotor_changed |= changed;
+        }
         target.fold();
         target.measured_reads.settle();
     }
@@ -481,7 +491,7 @@ impl Standing<'_> {
 }
 impl exact_core_regions::template::Kept for Standing<'_> {
     /// Reads the row `stands` read at the same index, so it counts no visit.
-    fn identity(&self, index: usize, key: &Value) -> Option<String> {
+    fn identity(&self, index: usize, key: &Value) -> Option<Rc<str>> {
         let row = self.0.get_row(index)?;
         exact_core_eval::equivalent(&row.key, key).then(|| row.identity.clone())
     }
@@ -561,6 +571,8 @@ impl List {
             #[cfg(all(test, debug_assertions))]
             compare_unchanged: false,
             index: Rc::new(RefCell::new(index)),
+            #[cfg(exact_window_rotors)]
+            rotor_changed: false,
             sections: section::Sections::new(p, parent),
             subject: Default::default(),
             subject_props: Default::default(),
@@ -896,6 +908,7 @@ impl List {
                     || (old_start == removed
                         && removed <= self.prefix.len() - self.staged_pop_front));
             if grows || trims {
+                self.placement.steps_back = 0;
                 let front = old_start != 0 || new_start != 0;
                 if trims || body_changed || front {
                     self.remember_rows(&index, self.offset);
@@ -927,17 +940,13 @@ impl List {
                     index.compact_after_trim().map_err(corrupt)?;
                 } else if front {
                     for (_, row) in found.keyed.into_iter().rev() {
-                        index
-                            .push_front(Rc::from(row.identity.as_str()))
-                            .map_err(corrupt)?;
+                        index.push_front(row.identity.clone()).map_err(corrupt)?;
                         self.staged_prefix.push(row);
                     }
                     self.start_armed = true;
                 } else {
                     for (_, row) in found.keyed {
-                        index
-                            .push_back(Rc::from(row.identity.as_str()))
-                            .map_err(corrupt)?;
+                        index.push_back(row.identity.clone()).map_err(corrupt)?;
                         self.staged_suffix.push(row);
                     }
                     self.edge_armed = true;
@@ -998,31 +1007,37 @@ impl List {
         }
         // Fill gaps between fresh keys from the surviving runs. Without a
         // reorder every retained item stands at its original index.
-        let (mut items, mut keyed, mut runs) = (
-            Vec::with_capacity(found.len),
-            found.keyed.into_iter().peekable(),
-            found.runs.map(Vec::into_iter),
-        );
-        while items.len() < found.len {
-            let at = items.len();
-            if let Some((_, row)) = keyed.next_if(|(i, _)| *i == at) {
-                items.push(row);
-                continue;
-            }
-            let kept = match &mut runs {
-                Some(runs) => {
-                    let (old, new, len) = runs.next().expect("missing retained run");
-                    assert_eq!(new, at);
-                    old..old + len
+        let items = if found.runs.is_none() && found.keyed.len() == found.len {
+            found.keyed.into_iter().map(|(_, row)| row).collect()
+        } else {
+            let (mut items, mut keyed, mut runs) = (
+                Vec::with_capacity(found.len),
+                found.keyed.into_iter().peekable(),
+                found.runs.map(Vec::into_iter),
+            );
+            while items.len() < found.len {
+                let at = items.len();
+                if let Some((_, row)) = keyed.next_if(|(i, _)| *i == at) {
+                    items.push(row);
+                    continue;
                 }
-                None => at..keyed.peek().map_or(found.len, |(i, _)| *i),
-            };
-            visits += kept.len() as u64;
-            items.extend(kept.map(|i| self.row(i).clone()));
-        }
+                let kept = match &mut runs {
+                    Some(runs) => {
+                        let (old, new, len) = runs.next().expect("missing retained run");
+                        assert_eq!(new, at);
+                        old..old + len
+                    }
+                    None => at..keyed.peek().map_or(found.len, |(i, _)| *i),
+                };
+                visits += kept.len() as u64;
+                items.extend(kept.map(|i| self.row(i).clone()));
+            }
+            items
+        };
+        self.placement.steps_back = 0;
         self.remember_rows(&index, self.offset);
         let summary = index
-            .replace_key_strs(items.iter().map(|r| r.identity.as_str()), anchor.as_mut())
+            .replace_unique_rc_keys(items.iter().map(|r| r.identity.clone()), anchor.as_mut())
             .map_err(corrupt)?;
         let survived = summary.survived;
         let position = |i| index.position(&self.row(i).identity);
@@ -1053,7 +1068,7 @@ impl List {
         if let (Some(anchor), Some((port, ..))) = (anchor, self.port) {
             let moved = self.pending_reorder_drop.take().is_some_and(|mut rows| {
                 let left = (0..old_len).any(|i| {
-                    let key = &self.row(i).identity;
+                    let key = &*self.row(i).identity;
                     rows.remove(key) && index.position(key) != Some(i)
                 });
                 left || rows.iter().any(|key| index.position(key).is_some())
@@ -1286,9 +1301,9 @@ impl List {
                         || enclosing_changed
                         || self.row_written(b, writes)
                         || (!changed.is_empty()
-                            && selected
-                                .as_ref()
-                                .is_none_or(|keys| keys.contains(&self.row(b).identity))
+                            && selected.as_ref().is_none_or(|keys| {
+                                keys.iter().any(|k| k == &*self.row(b).identity)
+                            })
                             && held.is_some_and(|m| {
                                 m.facts.changed(self, b, p, scope, &mut scratch, changed)
                             }))

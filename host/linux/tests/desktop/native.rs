@@ -253,6 +253,9 @@ fn seeded_sticky_glass_replaces_sharp_ink_inside_the_corner_clip() {
     header.set_visible(false);
     assert_eq!(capture(white, glass), sharp);
     header.set_visible(true);
+    header.imp().hollow.set(true);
+    assert_eq!(capture(white, glass), sharp);
+    header.imp().hollow.set(false);
     owner.move_(&header, 16., 56.);
     let moved = capture(white, glass);
     assert_eq!(&moved[..4], &sharp[..4]);

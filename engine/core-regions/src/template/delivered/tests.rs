@@ -61,6 +61,7 @@ const REFUSED: &[Opcode] = &[
     Opcode::FailedMutation,
     Opcode::FailureMutation,
     Opcode::CurrentResource,
+    Opcode::CallActionProp,
     Opcode::MoreResource,
     Opcode::RetryResource,
     Opcode::HasMoreResource,
@@ -68,7 +69,6 @@ const REFUSED: &[Opcode] = &[
     Opcode::PendingMoreResource,
     Opcode::FailedMoreResource,
     Opcode::FailureMoreResource,
-    Opcode::CallActionProp,
     Opcode::SendKey,
     Opcode::PendingKey,
 ];

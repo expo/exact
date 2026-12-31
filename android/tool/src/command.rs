@@ -162,6 +162,8 @@ fn command(args: Vec<OsString>) -> Result<()> {
                 host::check_secret_owner(Some(&manifest.json))?;
             }
             println!("app_secrets={}", u8::from(!kept.is_empty()));
+            let has_direct = exact_js_ibex::has_direct_trailer(&ibc).map_err(|e| e.to_string())?;
+            println!("app_direct={}", u8::from(has_direct));
         }
         [command, plan_file, app] if command == "event-streams" => {
             let plan = read_plan(Path::new(plan_file))?;
@@ -253,7 +255,7 @@ fn command(args: Vec<OsString>) -> Result<()> {
                 plan.uses_tap_positions()
                     || plan.reads_mouse_record()
                     || exact_core_link::plan_uses_context_menus(&plan)
-                    || exact_core_plan::pointer_events(&plan)
+                    || exact_core_link::android_pointer_events(&plan)
                     || exact_core_plan::pinches(&plan),
             );
             flag("text_root", host::is_fixed_text(&plan));

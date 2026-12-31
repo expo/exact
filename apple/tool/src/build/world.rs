@@ -115,8 +115,12 @@ pub(super) fn motion_stub(worlds: &BTreeMap<String, String>) -> &'static str {
     if worlds.is_empty() || has_game(worlds) {
         ""
     } else {
-        "struct WorldMotion { func listen(_ generation: UInt32, shaken: @escaping (Double) -> Void) {} }\n"
+        "struct WorldMotion { var available: Bool { false }\n  func listen(_ generation: UInt32, shaken: @escaping (Double) -> Void) {} }\n"
     }
+}
+
+pub(super) fn motion_header(prefix: &str) -> String {
+    format!("bool {prefix}motion_target(void *, uint32_t *);\nbool {prefix}answer_motion(void *, bool, bool);\n")
 }
 
 pub(super) fn attach(
@@ -130,6 +134,7 @@ pub(super) fn attach(
     return_if!(worlds.is_empty());
     *bridge += header();
     if !captured {
+        *bridge += &motion_header("exact_session_");
         *bridge += "bool exact_session_set_surface_record(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n     bool exact_session_take_surface_message(void *, const uint8_t **, size_t *, const uint8_t **, size_t *);\n";
     }
     if two_contacts {
@@ -252,8 +257,13 @@ pub(super) fn emit_view_hooks(out: &mut String, selection: &super::swift_hooks::
     }
     let world_type = format!("{world_type}.self");
     // A game beside the surfaces keeps the view that its world hears.
+    let surface = if selection.surface_editor {
+        "WritingSurface"
+    } else {
+        "SurfaceView"
+    };
     let drawn = format!(
-        "drawsSurface(worldSurface(snapshot?.row(id, .site))) ? SurfaceView.self : {world_type}"
+        "drawsSurface(worldSurface(snapshot?.row(id, .site))) ? {surface}.self : {world_type}"
     );
     let canvas_type = if selection.surfaces {
         &drawn
@@ -364,6 +374,22 @@ pub(super) fn emit_swift_hooks(
           _ = world.postMessage(text)
         }
       }
+    }
+    var node: UInt32 = 0
+    var answered = false
+    while exact_session_motion_target(s, &node) {
+      var available: Bool?
+      if let world = views[node] as? WorldView, let handle = world.handle, !world.isShader {
+        var enabled = false
+        if exact_world_gamepad_ready(handle, &enabled) {
+          available = world.accelerometerAvailable
+        }
+      }
+      _ = exact_session_answer_motion(s, available != nil, available == true)
+      answered = true
+    }
+    if answered {
+      DispatchQueue.main.async { [weak self] in self?.take() }
     }
   }
 "#,
@@ -601,10 +627,13 @@ pub(super) fn linked(
                 .or_else(|| dependency(game_ws.get("workspace")?, &game_dir, package))
                 .or_else(|| game_member_dir(package))
                 .ok_or_else(|| {
-                    format!(
+                    let why = format!(
                         "{key}.{surface} names {package}, which neither {} nor game/Cargo.toml lists as a path dependency; fix: add {package} with its path to the app's [dependencies] or game/Cargo.toml",
                         app_manifest.display()
-                    )
+                    );
+                    crate::Failure::Findings(vec![
+                        Diagnostic::new(ids::CHECK_FINDING, why).actual(key)
+                    ])
                 })?
         };
         world_dirs.insert(surface.clone(), dir.clone());
@@ -717,6 +746,10 @@ fn darwin_platform(
     match target {
         "aarch64-apple-ios" => Some(("arm64", "ios", "16.0", "iphoneos")),
         "aarch64-apple-ios-sim" => Some(("arm64", "ios-simulator", "16.0", "iphonesimulator")),
+        "aarch64-apple-watchos" => Some(("arm64", "watchos", "26.0", "watchos")),
+        "aarch64-apple-watchos-sim" => {
+            Some(("arm64", "watchos-simulator", "26.0", "watchsimulator"))
+        }
         "aarch64-apple-darwin" => Some(("arm64", "macos", "13.0", "macosx")),
         "x86_64-apple-darwin" => Some(("x86_64", "macos", "13.0", "macosx")),
         _ => None,
@@ -996,6 +1029,10 @@ pub(super) fn build_archive_with_options(
         target,
         "--message-format=json-render-diagnostics",
     ]);
+    let editor = given.editor && surface::has_drawer(worlds);
+    if editor {
+        cargo_args.extend(strings(&["--features", "exact-apple-world/editor"]));
+    }
     if given.capture {
         cargo_args.extend(strings(&["--features", "exact-apple-world/capture"]));
     }
@@ -1031,6 +1068,7 @@ pub(super) fn build_archive_with_options(
         (two_contacts, contact_header()),
         (surface::has_drawer(worlds), surface::header()),
         (given.capture, surface::CAPTURE_HEADER),
+        (editor, surface::EDITOR_HEADER),
     ]
     .into_iter()
     .filter_map(|(selected, header)| selected.then_some(header))

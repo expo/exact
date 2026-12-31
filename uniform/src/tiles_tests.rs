@@ -459,11 +459,11 @@ fn a_page_shown_again_draws_the_tiles_that_differ() {
     window.rest(0);
     window.tiles.show(&page).unwrap();
     assert_eq!(window.rest(0), 0);
-    let Item::Quad(quad) = &mut page.items[4] else {
+    let Item::Quad(index) = page.items[4] else {
         panic!("{:?}", page.items[4])
     };
     // From 200 to 240, in the second tile.
-    quad.colour = [1, 2, 3, 255];
+    page.quads[index as usize].colour = [1, 2, 3, 255];
     window.tiles.show(&page).unwrap();
     let before = window.layers.clone();
     assert_eq!(window.plan(0).0.len(), 1);
@@ -592,10 +592,10 @@ fn a_place_that_keeps_changing_keeps_a_screen_of_what_it_showed() {
     window.rest(0);
     let before = window.textures;
     let mut change = |window: &mut Window, colour| {
-        let Item::Quad(quad) = &mut page.items[4] else {
+        let Item::Quad(index) = page.items[4] else {
             panic!("{:?}", page.items[4])
         };
-        quad.colour = [colour, 2, 3, 255];
+        page.quads[index as usize].colour = [colour, 2, 3, 255];
         window.tiles.show(&page).unwrap();
         window.rest(0)
     };
@@ -835,6 +835,30 @@ fn a_page_that_is_cleared_lets_go_of_its_pictures() {
     assert_eq!(pictures::made(&frame), [0, window.pictures]);
 }
 
+#[test]
+fn a_picture_that_ends_frees_its_textures_of_every_size() {
+    let mut window = Window::new(&album(40));
+    window.plan(0);
+    let wanted = window.wanted.clone();
+    for has_textures in [false, true] {
+        for key in &wanted {
+            window.tiles.give(*key, key.resample(&halves(4, 2)));
+        }
+        if has_textures {
+            window.plan(0);
+        }
+        let mut frame = Frame::default();
+        window.tiles.end_picture(wanted[0].picture + 1, &mut frame);
+        assert_eq!(pictures::made(&frame), [0, 0], "another picture");
+        let held = wanted.iter().filter(|key| window.tiles.has(key)).count();
+        assert!(held > 1);
+        window.tiles.end_picture(wanted[0].picture, &mut frame);
+        assert!(!wanted.iter().any(|key| window.tiles.has(key)));
+        let ended = if has_textures { held } else { 0 };
+        assert_eq!(pictures::made(&frame), [0, ended]);
+    }
+}
+
 /// Such a host keeps no tile that is scrolled away, and a scroll back draws it without making its
 /// pictures again.
 #[test]
@@ -912,10 +936,10 @@ fn a_changed_tile_waits_a_little_for_its_picture() {
     window.rest(0);
     let before = window.layers.clone();
     let mut page = album(5);
-    let Item::Image(image) = &mut page.items[0] else {
+    let Item::Image(index) = page.items[0] else {
         panic!("{:?}", page.items[0])
     };
-    image.key.size[0] += 100;
+    page.images[index as usize].key.size[0] += 100;
     window.tiles.show(&page).unwrap();
     for _ in 0..12 {
         assert_eq!(window.plan(0).0.len(), 0);

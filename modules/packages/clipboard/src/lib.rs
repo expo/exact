@@ -42,6 +42,17 @@ pub use identity::{
 
 pub const KOTLIN_PACKAGE: &str = "exact.modules.exact_clipboard";
 
+const INVALID_PNG: &str = "INVALID_PNG";
+const WRITE_IMAGE_ERRORS: [&str; 3] = ["UNREADABLE_SOURCE", "INVALID_IMAGE", "PAYLOAD_TOO_LARGE"];
+
+/// Public failure codes for picture writes on hosts that link the clipboard sanitizer.
+pub fn picture_write_error(body: &[u8]) -> Option<&'static str> {
+    WRITE_IMAGE_ERRORS
+        .into_iter()
+        .chain([INVALID_PNG])
+        .find(|code| body == code.as_bytes())
+}
+
 /// The Kotlin that the Android host links for the operations of `linked`, each file with its name.
 /// `ExactClipboard.kt` is the session adapter.
 pub fn android_sources(linked: &ModuleSchema) -> Vec<(&'static str, &'static str)> {
@@ -49,6 +60,12 @@ pub fn android_sources(linked: &ModuleSchema) -> Vec<(&'static str, &'static str
     let mut sources = Vec::new();
     if calls(READ_TEXT) {
         sources.push(("ReadText.kt", include_str!("../android/ReadText.kt")));
+    }
+    if calls(READ_IMAGE) || calls(WRITE_IMAGE) {
+        sources.push(("Picture.kt", include_str!("../android/Picture.kt")));
+    }
+    if calls(READ_IMAGE) {
+        sources.push(("ReadImage.kt", include_str!("../android/ReadImage.kt")));
     }
     let pictures = calls(WRITE_PNG) || calls(WRITE_IMAGE);
     if calls(WRITE_TEXT) || calls(WRITE_HTML) || pictures {
@@ -175,8 +192,6 @@ fn apple_sources(files: &[&str]) -> Vec<BundleContribution> {
             target,
             paths: files
                 .iter()
-                .copied()
-                .filter(|name| *name != "WritePng" || target == Target::Ios)
                 .map(|name| format!("swift/{name}.swift"))
                 .collect(),
         })
@@ -290,9 +305,8 @@ pub fn schema() -> ModuleSchema {
                             Some("A page cannot see what the clipboard holds without asking to read it."),
                         ),
                         Target::Ios | Target::Macos => (None, None),
-                        Target::Android => (Some(vec![CORE, IMAGE]), Some("writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS.")),
-                        _ => (
-                            Some(vec![CORE, IMAGE]),
+                        Target::Android | Target::Windows => (
+                            Some(vec![CORE, IMAGE, PASTE]),
                             Some("writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS."),
                         ),
                     };
@@ -487,7 +501,7 @@ pub fn schema() -> ModuleSchema {
                 result: TypeRef::Unit,
                 errors: vec![
                     "PAYLOAD_TOO_LARGE".into(),
-                    "INVALID_PNG".into(),
+                    INVALID_PNG.into(),
                     "SPILL_FAILED".into(),
                 ],
                 resources: vec![ResourceKey::new(PACKAGE_ID, "pasteboard")],

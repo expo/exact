@@ -715,7 +715,7 @@ fn ios_app_code_check_and_build_plans_admit_valid_apps_and_refuse_unsupported_on
 
     let base_manifest = r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"grants":["net.fetch http://127.0.0.1:9"]}"#;
     let contract = "component App:\n  resource greeting = greeting() as shape string\n  view:\n    text greeting\n";
-    let rust = "use exact_app::{Answering, App, Table, Value};\nuse std::rc::Rc;\nstruct Notes;\nexact_app::export!(Notes: greeting);\nimpl App for Notes {\n  fn open(_: bool) -> Self { Notes }\n  fn call(self: Rc<Self>, _: &str, _: Vec<Value>, _: Vec<Table>) -> Answering { Box::pin(async { Ok(Value::Text(\"hi\".into())) }) }\n}\n";
+    let rust = "use exact_app::Error;\n#[derive(Default)]\nstruct Notes;\nexact_app::export!(Notes: greeting);\nimpl Notes {\n  async fn greeting(&self) -> Result<String, Error> { Ok(\"hi\".into()) }\n}\n";
     write("app.json", base_manifest);
     write("app.contract", contract);
     write("app.rs", rust);
@@ -738,12 +738,12 @@ fn ios_app_code_check_and_build_plans_admit_valid_apps_and_refuse_unsupported_on
         assert_eq!(env.verdict, Verdict::Pass, "{args:?}: {}", messages(&env));
     }
 
-    // Refused: host pack, non-direct profile, signed device build.
+    // A device build needs a signing choice.
     let ios_standalone = exact_apple_tool::build::app_code::ios_standalone("app.rs");
     for (args, expected) in [
         (
             &["check", "ios", "--host-pack", "pack"][..],
-            ios_standalone.as_str(),
+            "--sign-identity",
         ),
         (
             &["build", "ios", "--host-pack", "pack", "--plan"][..],
@@ -984,7 +984,7 @@ final class MeterModule: ExactModule {
             assert_eq!(fs::read_to_string(root.join("version")).unwrap(), "1");
             assert!(mac.child.as_mut().unwrap().try_wait().unwrap().is_none());
             assert!(start.elapsed() < Duration::from_secs(30), "{expected}");
-            thread::sleep(Duration::from_millis(50));
+            std::thread::sleep(Duration::from_millis(50));
         }
         if expected == "1++" {
             fs::rename(&folder, root.join("moved")).unwrap();
@@ -1022,11 +1022,14 @@ component App:
     Words()
 
 component Words:
+  state filter = ""
   resource value = read() as shape string
   view:
-    text value
+    column:
+      input aria-label="Filter" height=44 bind=filter
+      text value
 
-preview "Three words"(setup="words/threeWords"):
+preview "Three words"(setup="words/threeWords", width=320):
   Words()
 
 preview "Empty"(setup="words/empty"):
@@ -1041,6 +1044,33 @@ preview "Empty"(setup="words/empty"):
 import struct ExactModules.CallContext
 import Foundation
 
+import AppKit
+
+@MainActor func editFilter(_ folder: URL) async throws {
+  func field(_ view: NSView) -> NSTextField? {
+    if let input = view as? NSTextField, input.isEditable { return input }
+    return view.subviews.lazy.compactMap(field).first
+  }
+  while true {
+    for window in NSApp.windows {
+      guard let frame = window.contentView, let page = frame.subviews.first,
+        page.bounds.width == 320, let input = field(page),
+        window.makeFirstResponder(input), let editor = input.currentEditor() as? NSTextView
+      else { continue }
+      editor.insertText("two", replacementRange: NSRange(location: 0, length: 0))
+      editor.setSelectedRange(NSRange(location: 1, length: 0))
+      try "ready".write(to: folder.appendingPathComponent("typed"), atomically: true, encoding: .utf8)
+      while page.bounds.width != 1200 { try await Task.sleep(nanoseconds: 50_000_000) }
+      window.layoutIfNeeded()
+      precondition(input.window === window && window.firstResponder === editor)
+      precondition(editor.string == "two" && editor.selectedRange() == NSRange(location: 1, length: 0))
+      try "kept".write(to: folder.appendingPathComponent("edited"), atomically: true, encoding: .utf8)
+      return
+    }
+    try await Task.sleep(nanoseconds: 50_000_000)
+  }
+}
+
 final class WordsModule: ExactModule {
   func read(context: CallContext, args: LocalWords_ReadArgs) async throws -> String {
     guard let folder = self.context.developmentDataDirectory else { throw CocoaError(.fileNoSuchFile) }
@@ -1050,6 +1080,7 @@ final class WordsModule: ExactModule {
     if words.count == 3 && FileManager.default.fileExists(atPath: archive.path) {
       try FileManager.default.removeItem(at: archive)
       words.removeFirst()
+      Task { try await editFilter(folder) }
       try words.joined(separator: ",").write(to: file, atomically: true, encoding: .utf8)
     }
     let result = "\(words.count) " + words.joined(separator: ",")
@@ -1089,22 +1120,56 @@ func threeWords(_ folder: URL) throws {
         let start = Instant::now();
         while !folder.join("seen").exists() {
             assert!(runner.is_running() && start.elapsed() < Duration::from_secs(30));
-            thread::sleep(Duration::from_millis(50));
+            std::thread::sleep(Duration::from_millis(50));
         }
         assert_eq!(fs::read_to_string(folder.join("seen")).unwrap(), expected);
         folder
     };
     let zero = seen(&mut empty, "0 ");
     let original = seen(&mut three, "2 two,three");
+    let wait = |runner: &mut MacosRunner, file: &str| {
+        let start = Instant::now();
+        while !original.join(file).exists() {
+            assert!(
+                runner.is_running() && start.elapsed() < Duration::from_secs(30),
+                "{file}"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    wait(&mut three, "typed");
+    let pid = three.child.as_ref().unwrap().id();
+    let mut inputs = InputWatch::new(root);
+    // A relink can happen to produce identical bytes and keep the same process.
+    let decision = three.cache_dir.join("host-decision.json");
+    fs::remove_file(&decision).unwrap();
+    for display in [
+        "width=1200",
+        "width=1200, height=400",
+        "scheme=\"dark\"",
+        "text-scale=1.5",
+        "reduced-motion=true",
+        "width=320",
+    ] {
+        write("app.contract", &source.replace("width=320", display));
+        inputs.rebuild(false, |inputs| three.reload(inputs).unwrap());
+        assert_eq!(three.child.as_ref().unwrap().id(), pid);
+        assert!(!decision.exists(), "rebuilt for {display}");
+        if display == "width=1200" {
+            wait(&mut three, "edited");
+        }
+        assert_eq!(
+            fs::read_to_string(original.join("words")).unwrap(),
+            "two,three"
+        );
+    }
     fs::remove_file(original.join("seen")).unwrap();
     write(
         "app.contract",
-        &source.replace(
-            "text value",
-            "column:\n      text value\n      text \"Updated\"",
-        ),
+        &source.replace("text value", "text value\n      text \"Updated\""),
     );
-    three.reload(&mut inputs).unwrap();
+    inputs.rebuild(false, |inputs| three.reload(inputs).unwrap());
+    assert!(decision.is_file());
     assert_eq!(seen(&mut three, "2 two,three"), original);
     write(
         "modules/words/previews/threeWords.swift",

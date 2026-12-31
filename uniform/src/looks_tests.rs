@@ -41,8 +41,18 @@ fn look(node: u32, state: State, element: u32, other: Other) -> Look {
 }
 
 fn colours(page: &Page) -> Vec<u32> {
-    let colour = |item: &mut Item| u32::from_be_bytes(*item.colour_mut().unwrap());
-    page.items.clone().iter_mut().map(colour).collect()
+    page.items
+        .iter()
+        .map(|item| {
+            let colour = match item {
+                Item::Quad(index) => page.quads[*index as usize].colour,
+                Item::Glyph(glyph) => glyph.colour,
+                Item::Outlined(outlined) => outlined.colour,
+                other => panic!("no colour: {other:?}"),
+            };
+            u32::from_be_bytes(colour)
+        })
+        .collect()
 }
 
 const CLEAR: u32 = 0;

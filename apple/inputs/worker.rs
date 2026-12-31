@@ -146,6 +146,10 @@ impl SharedClock {
 // Each queued clock marker consumes exactly one payload, even if a later
 // deadline arrives before the worker reaches an earlier image measurement.
 enum WorkerSignal {
+    #[cfg(all(exact_host_appkit, exact_restoration_state))]
+    ExportWindow(mac::WindowReply),
+    #[cfg(all(exact_host_appkit, exact_restoration_state))]
+    RestoreWindow(Vec<u8>),
     #[cfg(exact_button_metrics)]
     Buttons(exact_apple_session::button_metrics::Snapshot),
     #[cfg(exact_delivery_check)]
@@ -282,8 +286,14 @@ impl WorkerCore {
         #[cfg(any(exact_sounds, not(exact_core_product)))]
         let ops = self.loaded.engine.take_sounds(&mut self.voices);
         let armed = self.loaded.engine.armed_deadline();
+        #[cfg(all(exact_host_appkit, exact_leave_reply))]
+        let departure = self.loaded.engine.departure_ticket().unwrap_or(0);
         let kept = self.loaded.take_kept();
         let mut m = self.meta.0.lock().unwrap();
+        #[cfg(all(exact_host_appkit, exact_leave_reply))]
+        {
+            self.wake_pending |= m.appkit.publish_departure(departure);
+        }
         #[cfg(target_os = "macos")]
         {
             let burst = std::mem::take(&mut self.burst);
@@ -345,6 +355,18 @@ impl WorkerCore {
                 let mut signals = self.pending_signals.lock().unwrap();
                 pop_trimmed(&mut signals)
             } {
+                #[cfg(all(exact_host_appkit, exact_restoration_state))]
+                Some(WorkerSignal::ExportWindow(reply)) => {
+                    reply.send(self.loaded.engine.export_nav_snapshot());
+                    Verdict::Accepted
+                }
+                #[cfg(all(exact_host_appkit, exact_restoration_state))]
+                Some(WorkerSignal::RestoreWindow(bytes)) => {
+                    if let Err(reason) = self.loaded.engine.restore_nav_snapshot(&bytes) {
+                        eprintln!("Exact refused saved window. {reason}");
+                    }
+                    Verdict::Accepted
+                }
                 #[cfg(all(exact_host_appkit, exact_native))]
                 Some(WorkerSignal::Shortcut(target, shown, request)) => {
                     self.requests.shortcut = Some(request);
@@ -359,7 +381,7 @@ impl WorkerCore {
                 Some(WorkerSignal::Buttons(snapshot)) => snapshot.install(&mut self.loaded.engine),
                 #[cfg(exact_wall_clock)]
                 Some(WorkerSignal::WallClock) => match self.loaded.engine.refresh_wall_clock() {
-                    Ok(()) => Verdict::Accepted,
+                    Ok(_) => Verdict::Accepted,
                     Err(_) => Verdict::CommitRefused,
                 },
                 #[cfg(any(exact_page, test))]
@@ -928,9 +950,7 @@ impl WorkerSession {
                     // A newer edit may supersede a pending app reply.
                     #[cfg(any(exact_mac_calls, exact_mac_modules))]
                     Verdict::Cancelled => {}
-                    v => {
-                        self.error = format!("worker turn {v:?}");
-                    }
+                    v => self.error = format!("worker turn {v:?}"),
                 },
                 Notification::Opened { sequence, result } => {
                     opened(sequence, result.is_ok());
@@ -938,12 +958,13 @@ impl WorkerSession {
                         self.error = format!("open refused: {r:?}");
                     }
                 }
-                Notification::Stopped { panicked: true, .. } => {
+                Notification::Stopped { .. } => {
+                    #[cfg(exact_mac_calls)]
+                    self.worker.take();
                     if let Some(err) = self.meta.0.lock().unwrap().error.take() {
                         self.error = err;
                     }
                 }
-                _ => {}
             }
         }
         if self.drained.notifications.capacity() > 64 {
@@ -1168,18 +1189,6 @@ pub unsafe extern "C" fn exact_worker_scroll_interactive(_raw: *mut c_void, _act
     #[cfg(exact_host_appkit)]
     {
         (*_raw.cast::<WorkerSession>()).scroll_interactive = _active;
-    }
-}
-
-/// A gesture can outlast a report batch or produce no reports at all.
-/// # Safety
-/// Main owns a live worker session and pairs each start with one end.
-#[cfg(target_os = "macos")]
-#[no_mangle]
-pub unsafe extern "C" fn exact_worker_scroll_active(raw: *mut c_void, active: bool) {
-    if let Some(session) = raw.cast::<WorkerSession>().as_ref() {
-        let meta = &session.meta;
-        meta.0.lock().unwrap().idle_relief.scroll(meta, active);
     }
 }
 
@@ -1443,6 +1452,8 @@ pub unsafe extern "C" fn exact_worker_free(raw: *mut c_void) {
 #[cfg(target_os = "macos")]
 #[path = "worker_boot.rs"]
 mod boot;
+#[cfg(target_os = "macos")]
+pub use boot::exact_worker_scroll_active;
 #[path = "worker_commands.rs"]
 mod commands;
 #[cfg(any(test, feature = "worker-haptics"))]

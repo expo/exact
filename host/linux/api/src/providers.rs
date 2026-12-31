@@ -40,6 +40,17 @@ impl Linked {
         describe_inner(root, plan, dev, Some(Payload::Providers(self)))
     }
 
+    #[cfg(feature = "app-code")]
+    pub fn describe_with_app_code(
+        self,
+        root: &Path,
+        plan: &Plan,
+        dev: bool,
+        app_code: Option<app_code::AppCode>,
+    ) -> Result<App, Refusals> {
+        describe_with_app_code(root, plan, dev, Some(Payload::Providers(self)), app_code)
+    }
+
     pub fn envelope(&self) -> Result<Option<exact_plan::collection::CollectionPlan>, String> {
         self.collection
             .as_deref()
@@ -230,8 +241,42 @@ pub(super) fn validate(app: &App, plan: &Plan) -> Result<(), String> {
             );
         }
         if !exact_core_plan::has_app_sources(plan) {
-            return Err("Linux live Rust expects declared resource queries".into());
+            return Err(
+                "Linux live Rust expects a resource or a mutation that the data crate answers"
+                    .into(),
+            );
         }
+    }
+    #[cfg(feature = "app-code")]
+    if let Some(code) = &app.app_code {
+        if data.collection.is_some() || data.has_queries() {
+            return Err(
+                "Use compiled app code without collections or rust.module.package on Linux.".into(),
+            );
+        }
+        if let Some(module) = &data.module {
+            #[cfg(not(feature = "script"))]
+            {
+                let _ = module;
+                return Err("Use a Linux provider linked with app.ts.".into());
+            }
+            #[cfg(feature = "script")]
+            {
+                if app.images.remote() || !plan.fetches.is_empty() {
+                    return Err("To use app.ts beside the clipboard or native modules on Linux, omit network requests and remote images.".into());
+                }
+                app_code::verify_script(plan, module, &code.sources)?;
+                return Ok(());
+            }
+        }
+        if let Some(missing) = exact_core_plan::app_source_names(plan)
+            .find(|name| !code.sources.iter().any(|s| s == name))
+        {
+            return Err(format!(
+                "Linux compiled app code package does not list declared source `{missing}`"
+            ));
+        }
+        return network(app, plan);
     }
     if data.collection.is_some() || data.module.is_some() {
         if data.collection.is_some() && !reminders(plan) && !clipboard(plan) {
@@ -312,23 +357,6 @@ pub fn links(plan: &Plan) -> exact_core_plan::Links {
     .with_clipboard_writer(exact_core_plan::clipboard_writer_required(plan))
 }
 
-#[derive(Clone, Copy)]
-pub enum Transport {
-    Offline,
-    Reads,
-    Sends,
-}
-
-pub fn transport(app: &App, plan: &Plan) -> Transport {
-    if plan.fetches.iter().any(|f| plan.str(f.method) != "GET") {
-        Transport::Sends
-    } else if app.images.remote() || !plan.fetches.is_empty() {
-        Transport::Reads
-    } else {
-        Transport::Offline
-    }
-}
-
 pub fn check_identity(bytes: &[u8], expected: [u8; 32]) -> Result<(), String> {
     if Sha256::digest(bytes)[..] != expected {
         return Err("Linux executable and application come from different builds".into());
@@ -372,4 +400,58 @@ pub fn decode(bytes: &[u8], expected: [u8; 32]) -> Result<(App, Plan), String> {
     };
     header.app.payload = Some(Payload::Providers(linked));
     Ok((validate_header::<false, true>(header, &plan)?, plan))
+}
+
+/// Files the app can show, and the decoder of each module that owns them.
+#[derive(Clone)]
+pub struct Saved {
+    /// None if the session has no folder for the app's data.
+    pub root: Option<std::path::PathBuf>,
+    pub decoders: std::collections::BTreeMap<String, Decoder>,
+}
+
+pub type Decoder = std::sync::Arc<
+    dyn Fn(&[u8], (u32, u32)) -> Option<Result<(Raster, (u32, u32)), String>>
+        + Send
+        + Sync
+        + std::panic::RefUnwindSafe,
+>;
+
+impl std::fmt::Debug for Saved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Saved").field(&self.root).finish()
+    }
+}
+
+impl Saved {
+    /// What can decode the picture of `source`. A file that a module saved is for that module
+    /// alone. The others go to each module in the order of their names, until one knows the format.
+    pub fn decoder(&self, source: &str) -> Option<Decoder> {
+        if own_file(source) {
+            return self.decoders.get(Self::owner(source)?).cloned();
+        }
+        let all: Vec<_> = self.decoders.values().cloned().collect();
+        let ask = move |file: &[u8], cover| all.iter().find_map(|decode| decode(file, cover));
+        (!self.decoders.is_empty()).then(|| std::sync::Arc::new(ask) as Decoder)
+    }
+
+    pub fn owner(source: &str) -> Option<&str> {
+        let (slug, _) = source.strip_prefix("app:/data/modules/")?.split_once('/')?;
+        Some(slug)
+    }
+
+    /// Whether a module can get the file of `source`. A recognized file stays with its decoder
+    /// even if damaged or over budget.
+    pub fn accepts(source: &str, bytes: &[u8]) -> bool {
+        use image::ImageFormat::*;
+        if heif(bytes) {
+            return heif_fits(bytes).is_ok() && heif_size(bytes).is_ok();
+        }
+        let most = if own_file(source) {
+            STILL_BYTES
+        } else {
+            8 << 20
+        };
+        bytes.len() <= most && !matches!(image::guess_format(bytes), Ok(Png | Jpeg | WebP))
+    }
 }

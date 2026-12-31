@@ -12,6 +12,9 @@ component App:
   state listed = true
   state mode = "Write"
   state mirrored = false
+  state scale = 0
+  action resize:
+    scale = (scale + 1) % 3
   action show(name: string):
     shown = name
     presses = presses + 1
@@ -50,10 +53,10 @@ component App:
             text (renamed ? "Rows" : "List")
           else:
             image (renamed ? "symbol:sf/list.dash" : "symbol:sf/list.bullet")
-        button role="radio" aria-label="Grid" aria-checked=(shown == "grid") disabled=locked press=show("grid"):
+        button role="radio" -exact-control-size="regular" aria-label="Grid" aria-checked=(shown == "grid") disabled=locked press=show("grid"):
           image (missing ? "symbol:sf/exact.unavailable" : "symbol:sf/square.grid.2x2")
       input type="date" bind=until aria-label="Read by" testId="until"
-      row role="radiogroup" aria-label="Mode" direction=(mirrored ? "rtl" : "ltr"):
+      row role="radiogroup" aria-label="Mode" -exact-control-size=(scale == 1 ? "small" : (scale == 2 ? "large" : "regular")) direction=(mirrored ? "rtl" : "ltr"):
         for item in ["Read", "Write", "Listen"] key=item:
           button role="radio" aria-checked=(mode == item) press=choose(item) flex-grow=1 flex-basis=0:
             text item
@@ -92,6 +95,10 @@ component App:
       row role="tablist" aria-label="Own range" appearance="none":
         button "Early" role="tab" aria-selected=(!quiet) press=hush
         button "Late" role="tab" aria-selected=quiet press=hush
+      button "Resize" press=resize
+      row role="radiogroup" aria-label="Mixed" -exact-control-size="large":
+        button "Short" role="radio" aria-checked=(scale == 0) press=resize -exact-control-size="extra-large"
+        button "Tall" role="radio" aria-checked=(scale != 0) press=resize
       row role="radiogroup" aria-label="Flag":
         button role="radio" aria-label="Red" aria-checked=(shown != "none") press=show("red"):
           image "symbol:sf/flag" -exact-tint-color="red"

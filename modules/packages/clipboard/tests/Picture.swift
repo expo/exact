@@ -81,7 +81,7 @@ struct Picture {
           && pasted.height == (badge ? 1 : 32))
       let saved = try read(pasted.path!)
       precondition(saved == png)
-      try putPicture(saved, on: board)
+      try putPicture(saved, on: board, invalid: ClipboardPicture.invalid)
       let reader = Process()
       reader.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
       reader.arguments = [board.name.rawValue, name]
@@ -90,6 +90,7 @@ struct Picture {
       precondition(reader.terminationStatus == 0, name)
     }
     let badge = try read("assets/badge.png")
+    try await checkPNG(board, badge)
     let photo = try read("assets/photo.jpg")
     func offer(_ types: [(String, Data)]) {
       board.clearContents()
@@ -195,10 +196,54 @@ struct Picture {
       _ = try ClipboardPicture.png(wide)
       fatalError("Oversized image accepted")
     } catch ModuleCallError.custom(code: "PAYLOAD_TOO_LARGE", message: _) {}
+    // The PNG has valid chunk checksums but its pixels cannot be decompressed.
+    let damaged = try Data(contentsOf: bundle.appendingPathComponent("damaged.png"))
+    for data in [Data([0]), damaged] {
+      do {
+        _ = try ClipboardPicture.png(data)
+        fatalError("Damaged picture accepted")
+      } catch ModuleCallError.custom(code: "INVALID_IMAGE", message: _) {}
+    }
+  }
+
+  @MainActor static func checkPNG(_ board: NSPasteboard, _ badge: Data) async throws {
+    let writer = ExactClipboardModule(context: ExactModuleContext())
+    let call = CallContext(
+      sessionId: 1, generation: 1, owner: 1, requestId: 1, origin: .app,
+      userActivation: false, foreground: true)
+    func copy(_ data: Data) async throws {
+      try await writer.writePng(context: call, args: .init(png: Array(data)), to: board) { true }
+    }
+    let note = Data("private note".utf8)
+    precondition(badge.range(of: note) != nil)
+    try await copy(badge)
+    guard let data = board.data(forType: .png), data.range(of: note) == nil,
+      let bitmap = NSBitmapImageRep(data: data), bitmap.pixelsWide == 2, bitmap.pixelsHigh == 1,
+      let red = bitmap.colorAt(x: 0, y: 0), let green = bitmap.colorAt(x: 1, y: 0),
+      red.redComponent > 0.9, red.greenComponent < 0.1, red.blueComponent < 0.1,
+      green.greenComponent > 0.9, green.redComponent < 0.1, green.blueComponent < 0.1
+    else { fatalError("Expected the two pixels without the private note") }
+
+    let change = board.changeCount
     do {
-      _ = try ClipboardPicture.png(Data([0]))
-      fatalError("Damaged picture accepted")
-    } catch ModuleCallError.custom(code: "INVALID_IMAGE", message: _) {}
+      try await writer.writePng(context: call, args: .init(png: Array(badge)), to: board) { false }
+      fatalError("Copied from an inactive app")
+    } catch ModuleCallError.declaredRefusal {}
+    precondition(board.changeCount == change)
+    // The checksums are valid but color type 1 is undefined.
+    let unreadable = Data(
+      base64Encoded:
+        "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAEAAABp9UczAAAAD0lEQVR4nGP4z8DA8J8BAAf/Af8Bf4mnAAAAAElFTkSuQmCC"
+    )!
+    for damaged in [Data(badge.dropFirst()), unreadable] {
+      do {
+        try await copy(damaged)
+        fatalError("Copied a damaged PNG")
+      } catch ModuleCallError.custom(let code, _) {
+        precondition(code == "INVALID_PNG")
+      }
+      precondition(board.changeCount == change && board.data(forType: .png) == data)
+    }
   }
 
   @MainActor static func checkWrites(_ board: NSPasteboard, png: Data) async throws {

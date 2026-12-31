@@ -1,3 +1,6 @@
+const hex = '#(?:[a-f0-9]{3,4}|[a-f0-9]{6}|[a-f0-9]{8})';
+const readingColor = new RegExp(String.raw`^(?:${hex}|light-dark\(\s*${hex}\s*,\s*${hex}\s*\))$`);
+
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 function ordered({ id, base, spans }, offset, edges) {
@@ -25,12 +28,33 @@ class ReadingText {
     element.append(this.root);
   }
 
-  setProps({ runs, revealed, highlighted, highlightColor, scale = 0.5, singleLine = false }) {
+  setProps({ runs, revealed, highlighted, highlightColor, scale = 0.5, singleLine = false,
+    lang, fontFamily, fontSize, color: ink }) {
     if (!(scale > 0 && scale <= 1)) throw Error('Give scale a number above 0 and up to 1');
     const color = highlightColor ?? 'color-mix(in srgb, var(--exact-accent, AccentColor) 25%, transparent)';
     const fill = `linear-gradient(${color} 0 0)`;
     // `inherit` passes the first check alone, and `red, blue` the second.
     if (!CSS.supports('color', color) || !CSS.supports('background', fill)) throw Error('Give highlightColor a CSS color');
+    fontSize = fontSize?.trim();
+    const scaled = /^-exact-scaled\(\s*([\d.]+px)\s*,\s*-exact-(?:large-title|title[123]|headline|subheadline|body|callout|footnote|caption[12])\s*\)$/i.exec(fontSize);
+    const size = scaled?.[1] ?? fontSize;
+    if (size != null && (!/^(?:\d*\.)?\d+px$/i.test(size) || !(parseFloat(size) > 0) || !Number.isFinite(parseFloat(size)) || !CSS.supports('font-size', size))) {
+      throw Error('Use a positive px font-size or -exact-scaled(21px, -exact-headline).');
+    }
+    const wide = /^(inherit|initial|revert|revert-layer|unset)$/i;
+    const role = ink?.trim().toLowerCase();
+    const foreground = role === '-exact-secondary-label' ? 'light-dark(#3c3c4399, #ebebf599)'
+      : role === '-exact-label' ? 'CanvasText' : ink;
+    if (role != null && role !== '-exact-label' && role !== '-exact-secondary-label' && !readingColor.test(role)) {
+      throw Error('Give color a label role, a hex color or light-dark() with two hex colors.');
+    }
+    if (fontFamily != null) {
+      const generic = /^(serif|sans-serif|monospace|system-ui|cursive|fantasy|ui-serif|ui-sans-serif|ui-monospace|ui-rounded|emoji|math|fangsong)$/i;
+      const names = fontFamily.split(',').map(name => name.replace(/^[\s'"]+|[\s'"]+$/g, '')).filter(Boolean);
+      const invalid = names.find(name => wide.test(name) || generic.test(name));
+      if (invalid || !names.length) throw Error(`Give font-family installed font names. Received ${fontFamily}.`);
+      fontFamily = names.map(name => JSON.stringify(name)).join(', ');
+    }
     // Replacing the text would drop the selection, so a reveal or a highlight only changes how it looks.
     const text = JSON.stringify(runs);
     if (this.text !== text || this.singleLine !== singleLine) {
@@ -54,6 +78,11 @@ class ReadingText {
       this.bases = bases;
       this.text = text;
     }
+    if (lang == null) this.root.removeAttribute('lang');
+    else this.root.lang = lang;
+    this.root.style.fontFamily = fontFamily ?? '';
+    this.root.style.fontSize = size ?? '';
+    this.root.style.color = foreground ?? '';
     for (const [id, rt] of this.readings) {
       rt.style.fontSize = scale + 'em';
       // A hidden box keeps its place in the line and leaves the accessibility tree.

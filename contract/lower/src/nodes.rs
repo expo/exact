@@ -15,6 +15,7 @@ const GROUPED: u8 = 3;
 
 pub(super) struct ElementStep<'n> {
     pub(super) id: NodesId,
+    pub(super) radio_group: bool,
     pub(super) control_size: Option<Box<Attr>>,
     pub(super) group: Option<Box<fieldset::Group>>,
     pub(super) children: std::borrow::Cow<'n, [Node]>,
@@ -128,12 +129,22 @@ impl Lowerer<'_> {
         let (mut button_context, mut separated, mut acting, mut shadow_part) =
             (None, None, None, None);
         let (mut sheet, mut unmarked) = (Vec::new(), None);
+        let mut grouped_heading = false;
         if attrs
             .iter()
             .any(|a| a.name.starts_with(grouped::MARK) || a.name.starts_with('$'))
         {
-            if tag == "strong" && attrs.iter().any(|a| a.name == grouped::HEADING) {
-                t.fixed_styles = &[];
+            grouped_heading = attrs.iter().any(|a| a.name == grouped::HEADING);
+            if grouped_heading {
+                // The section supplies the font even when the title is a heading.
+                match tag.as_str() {
+                    "strong" => t.fixed_styles = &[],
+                    "text" => {
+                        t.fixed_props =
+                            &[(exact_kernel_style::PropId::AccessibilityRole, "heading")]
+                    }
+                    _ => {}
+                }
             }
             button_context = grouped::button_context(attrs);
             separated = grouped::row_separator(attrs);
@@ -410,6 +421,7 @@ impl Lowerer<'_> {
         let expanded = composed.as_deref().unwrap_or(expanded);
         self.check_required_row(n, attrs, expanded, placed_row, native_button)?;
         let in_svg = svg::in_svg(self.svg_depth > 0, parent_tag);
+        decorations::check_target(tag, expanded, !in_text && !in_svg && children.is_empty())?;
         svg::check_authored_names(tag, in_svg, expanded)?;
         let lengths = svg::coerce_lengths(tag, in_svg, expanded);
         let expanded = lengths.as_deref().unwrap_or(expanded);
@@ -880,7 +892,9 @@ impl Lowerer<'_> {
             locals,
             &mut bindings,
         );
-        self.heading_style(tag, expanded, scope, locals, &mut bindings)?;
+        if !grouped_heading {
+            self.heading_style(tag, expanded, scope, locals, &mut bindings)?;
+        }
         // UIKit presents the options inside the field. Keep their control out of the flow.
         if self.cx.ios_target && kind == Some("select multiple") {
             use exact_kernel_style::StyleId;
@@ -1163,7 +1177,15 @@ impl Lowerer<'_> {
                 &self.components,
             )?;
         }
-        self.record_text_style(tag, native_font, expanded, *span, *instance);
+        self.record_text_style(
+            tag,
+            native_font,
+            t.fixed_props
+                .contains(&(exact_kernel_style::PropId::AccessibilityRole, "heading")),
+            expanded,
+            *span,
+            *instance,
+        );
         // Before the node is made: a refusal leaves no node behind.
         let looks = states.as_ref().map_or(&[][..], |s| s.looks.as_slice());
         let class = class_label.as_deref().map(|label| (label, &class_spans));
@@ -1298,6 +1320,7 @@ impl Lowerer<'_> {
             menu_rows::Parent::step(self.menu_parent, tag, control, is_button, expanded);
         Ok(ElementStep {
             id,
+            radio_group: self.radio_picker(expanded, &children, control_size.as_deref()),
             control_size,
             group,
             children,
