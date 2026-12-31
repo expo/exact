@@ -14,6 +14,10 @@ pub struct Notebook {
 
 pub const NOTES: &str = include_str!("../../../../apps/notes/release/app.contract");
 
+/// A PNG of one pixel.
+const DOT: &[u8] = b"\x89PNG\x0d\x0a\x1a\x0a\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0c\
+    IDATx\x9cc\xb8\xe0\xa0\x00\x00\x03\x14\x011\xf7\xbf\xccV\x00\x00\x00\x00IEND\xaeB`\x82";
+
 pub fn notebook(source: &str) -> Result<Notebook, String> {
     notebook_with(
         source,
@@ -43,9 +47,7 @@ pub fn notebook_at(
     let provider = TestIdp::spawn(IdpConfig {
         accounts: vec!["north".into(), "south".into()],
         mount,
-        picture: Some(include_bytes!(
-            "../../../../web/tests/pictures/assets/thumb.png"
-        )),
+        picture: Some(DOT),
         api_key: manifest.contains("tokenRequest").then_some("public-key"),
         allowed_callback_schemes: vec!["com.exact.notebookauth".into()],
         ..Default::default()
