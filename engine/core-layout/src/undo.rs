@@ -33,6 +33,7 @@ pub(super) enum DriverUndo {
     Absolute(SlotId, bool),
     MathReader(SlotId, bool),
     InlineLines(SlotId, Option<LinesId>),
+    Letters(u64),
     RunChildren(SlotId, Option<Vec<NodeKey>>),
     Intrinsic(SlotId, Option<(f32, f32)>),
     Reservation(SlotId, Option<Rc<str>>),
