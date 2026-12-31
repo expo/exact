@@ -184,6 +184,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
         (plan.app_services.secrets, "exact_app_library_secrets"),
         (plan.app_services.files, "exact_app_files"),
         (plan.app_services.background, "exact_app_background"),
+        (plan.app_services.sockets, "exact_app_sockets"),
         (plan.module_emissions, "exact_module_emissions"),
         (plan.uikit.push_wakes, "exact_push_wakes"),
         (plan.app_upload, "exact_app_upload"),
@@ -291,6 +292,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
             (plan.uikit.tab_customization, "exact_tab_customization"),
             (plan.uikit.sidebar_content, "exact_sidebar_content"),
             (plan.uikit.compact_tabs, "exact_compact_tabs"),
+            (plan.uikit.bar_customization, "exact_bar_customization"),
             (plan.uikit.title_editor, "exact_title_editor"),
             (plan.title_segments, "exact_title_segments"),
             (plan.uikit.title_group, "exact_title_group"),
@@ -326,6 +328,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
                 "exact_audio_reports",
             ),
             (plan.playback.video_policy, "exact_video_policy"),
+            (plan.playback.video_cuts, "exact_video_cuts"),
             (plan.playback.video_start, "exact_video_start"),
             (plan.playback.poster, "exact_video_poster"),
             (plan.playback.picture, "exact_video_picture"),
@@ -385,6 +388,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_tab_customization"),
         (true, "exact_sidebar_content"),
         (true, "exact_compact_tabs"),
+        (true, "exact_bar_customization"),
         (true, "exact_title_editor"),
         (true, "exact_title_segments"),
         (true, "exact_title_group"),
@@ -422,6 +426,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_scroll_zoom"),
         (true, "exact_image_fade"),
         (true, "exact_pane_choice"),
+        (true, "exact_visible_visits"),
         (true, "exact_leave_reply"),
         (true, "exact_wall_clock"),
         (true, "exact_page"),
@@ -591,6 +596,7 @@ pub struct UIKitFeatures {
     pub(super) brightness: bool,
     pub(super) scene_capture: bool,
     pub(super) bar_menus: bool,
+    pub(super) bar_customization: bool,
     pub(super) title_editor: bool,
     pub(super) title_group: bool,
     pub(super) split_detail_bar: bool,
@@ -697,6 +703,7 @@ pub struct CoreArchivePlan {
     pub mac_type_select: bool,
     /// A toolbar or a grid is one Tab stop and takes the arrow keys.
     pub mac_key_groups: bool,
+    pub mac_alert_quit: bool,
     pub mac_first_click: bool,
     /// An AppKit box moves under a drag and sends `swipeleft` or `swiperight`.
     pub mac_swipes: bool,
@@ -741,12 +748,14 @@ pub struct CoreArchivePlan {
     pub mac_split_resize: bool,
     /// The app shows and hides the first column of a split.
     pub pane_choice: bool,
+    pub visible_visits: bool,
     pub confirm_leave: bool,
     pub mac_replacements: bool,
     pub mac_focus: bool,
     pub focus_pairs: bool,
     pub event_facts: bool,
     pub mac_characters: bool,
+    pub mac_before_unload: bool,
     pub mac_text_export: bool,
     pub mac_show_file: bool,
     pub document_commands: bool,
@@ -1000,7 +1009,7 @@ impl CoreArchivePlan {
         self.layout_pan = exact_core_plan::presentation::conditional_pan(plan);
         self.invokers = exact_core_plan::native_tables::uses_invokers(plan);
         self.visibility =
-            mask & exact_core_plan::HIDDEN_TEXT != 0 && exact_core_link::canvas_visibility(plan);
+            mask & exact_core_plan::HIDDEN_TEXT != 0 && exact_core_link::apple_visibility(plan);
         self.paint_order = mask & exact_core_plan::PAINT_ORDER != 0;
         Ok(links)
     }
@@ -1074,6 +1083,7 @@ pub fn core_archive_recipe(
 pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static str> {
     let mac = plan.appkit_host;
     cfgs([
+        (plan.visible_visits, "exact_visible_visits"),
         (plan.uikit.widget_values, "exact_widget_values"),
         (plan.uikit.tile_reorder, "exact_tile_reorder"),
         (plan.link_drags, "exact_link_drags"),
@@ -1145,6 +1155,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_save, "exact_mac_save"),
         (mac && plan.mac_meter, "exact_mac_meter"),
         (mac && plan.mac_type_select, "exact_mac_type_select"),
+        (mac && plan.mac_alert_quit, "exact_mac_alert_quit"),
         (mac && plan.mac_first_click, "exact_mac_first_click"),
         (!mac && plan.uikit.control_focus, "exact_control_focus"),
         (mac && plan.mac_key_groups, "exact_mac_key_groups"),
@@ -1229,6 +1240,7 @@ fn host_cfgs(plan: &CoreArchivePlan, linkage: Linkage) -> impl Iterator<Item = &
         (mac && plan.mac_split_resize, "exact_mac_split_resize"),
         (mac && plan.mac_replacements, "exact_mac_replacements"),
         (mac && plan.toolbar_changes, "exact_mac_toolbar_changes"),
+        (mac && plan.mac_before_unload, "exact_mac_before_unload"),
         (mac && plan.mac_text_export, "exact_mac_text_export"),
         (plan.document_commands, "exact_document_commands"),
         (mac && plan.mac_export_check, "exact_mac_export_check"),

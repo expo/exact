@@ -54,7 +54,8 @@ pub(super) fn link(
     let share_code = share_handler
         .map(|handler| {
             let ((_, map), ..) = compiled.as_ref().expect("checked share target");
-            share_target::compile(*handler, map, development).map_err(Failure::check)
+            let checked_app = app_bytecode.is_some() && app_dir.join("app.ts").is_file();
+            share_target::compile(*handler, map, development, checked_app).map_err(Failure::check)
         })
         .transpose()?;
     let unpublished = embedded || compile_only || reference;
@@ -140,6 +141,7 @@ pub(super) fn link(
     own.config.clipboard_writer |=
         (dynamic_core && !own.module_host) || resident.is_some_and(|recipe| recipe.live);
     own.config.sounds |= resident.is_some_and(|recipe| recipe.live);
+    own.config.uniform |= resident.is_some_and(|recipe| recipe.uniform);
     let mut typography = reloadable;
     let mut catalogue = String::new();
     let mut piece = "session";
@@ -425,6 +427,7 @@ pub(super) fn link(
         sources.swift(hooks.surface_editor, "surface/swift/SurfaceDraft");
         sources.swift(hooks.surface_editor, "surface/swift/TouchEditor");
         hooks.surface_colours = reloadable || plan.has_surface_colors();
+        hooks.surface_platform = reloadable || surface_platform(&plan, "ios");
         hooks.shaders = has_shader(&plan);
         hooks.surface_events =
             hooks.surfaces && (reloadable || hooks.canvas_capture || hears_surfaces(&plan));
@@ -544,15 +547,14 @@ pub(super) fn link(
             sources.sidebar_delegate(owner.sidebar);
         }
         let mut delivery_header = String::new();
-        delivery_json =
-            delivery::prepare(app_dir, &mut delivery_header, &mut sources, &own.packages)?;
-        delivery_json = delivery::record_ios_needs(
-            &bundle,
-            delivery_json,
-            &plan,
-            app_dir,
-            &manifest,
-            own.config.app_secrets || origin.as_ref().is_some_and(|app| app.account_secrets),
+        let secrets =
+            own.config.app_secrets || origin.as_ref().is_some_and(|app| app.account_secrets);
+        delivery_json = delivery::prepare_ios(
+            (&bundle, app_dir),
+            (&plan, &manifest),
+            &own.packages,
+            (secrets, app_code),
+            (&mut delivery_header, &mut sources),
         )?;
         own.config.uikit.delivery_check = delivery_json.is_some();
         own.config.update_refusals = exact_core_plan::host_facts::reads_delivery_refusal(&plan);
@@ -726,15 +728,8 @@ pub(super) fn link(
             ibex_carrier,
             app_code,
             app_code_loaded: app_code && simulator && development,
-            app_services: own.config.app_services.any(),
-            app_group: manifest
-                .json
-                .pointer("/host/ios/appGroups/0")
-                .and_then(|v| {
-                    v.as_str()
-                        .or_else(|| v.get("id").and_then(|id| id.as_str()))
-                })
-                .map(str::to_owned),
+            app_services: own.config.app_services,
+            app_group: swift_hooks::app_group_id(&manifest.json),
             secret_unlocks: own.config.app_secrets && own.packages.local_auth(),
             rust_queries: own.config.queries.is_some(),
             app_http,
@@ -1165,16 +1160,15 @@ pub(super) fn link(
             .keys()
             .any(|key| key.starts_with("UIApplicationShortcutItems"));
         hooks.prepare_background(
+            app_dir,
             &identifier,
             &manifest,
             &plan,
             app_bytecode.as_deref(),
             own.packages.launches(),
+            &mut header,
+            &mut sources,
         )?;
-        if app_http && !hooks.background_tasks.is_empty() && hooks.ibex_carrier {
-            header += http_links::WAKE_HTTP_HEADER;
-            sources.swift(true, "background/WakeHTTP");
-        }
         hooks.select_image_readers(&plan, reloadable);
         hooks.link_images(
             &own.config,
@@ -1475,6 +1469,7 @@ pub(super) fn link(
                 &out,
                 options,
                 (&catalogue, target, piece),
+                resident,
                 &minimum_os,
             )?,
             two_contacts: !contact_surfaces.is_empty(),

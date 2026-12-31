@@ -28,6 +28,11 @@ fn plan(view: &str) -> Plan {
             "  action open:\n    nav = push(nav, \"/page\")\n  action close:\n    nav = back(nav)\n"
         }
     };
+    let root = if view.contains("tabpanel") {
+        r#"main navigationKey=`${top(nav).id}` navigationBack="close" position="relative""#
+    } else {
+        "column"
+    };
     contract::compile(&format!(
         r#"{routes}component App:
   state error = false
@@ -52,7 +57,7 @@ fn plan(view: &str) -> Plan {
     title = next
     divisor = 0
 {moves}  view:
-    column:
+    {root}:
 {lines}component Row:
   props:
     item: number
@@ -342,23 +347,32 @@ fn each_page_keeps_its_own_list() {
 #[test]
 fn a_root_list_whose_rows_change_shape_is_no_longer_kept() {
     let view = "if error:\n  text title\nfor item in items key=item:\n  if item == chosen:\n    text `chosen`\n  else:\n    Row(item=item, chosen=chosen)";
-    let mut sessions = sessions(&plan(view));
-    let set = list(0..LONG);
-    let what = "two shapes";
-    step(&mut sessions, what, |s| {
-        s.action(ActionsId(3), core::slice::from_ref(&set)).unwrap()
-    });
-    assert_eq!(sessions[0].keeps_rows(), Some(true));
-    let [first, _] = step(&mut sessions, what, |s| {
-        s.action(ActionsId(2), &[Value::Number(4.)]).unwrap()
-    });
-    assert!(first > LONG, "{first}");
-    assert_eq!(sessions[0].keeps_rows(), Some(false));
-    let [next, _] = step(&mut sessions, what, |s| {
-        s.action(ActionsId(2), &[Value::Number(5.)]).unwrap()
-    });
-    assert!(next < LONG, "{next}");
-    script(&mut sessions, what);
+    for view in [view.to_owned(), paged(view)] {
+        let counts = [LONG, 2400].map(|size| {
+            let mut sessions = sessions(&plan(&view));
+            let set = list(0..size);
+            let what = "two shapes";
+            step(&mut sessions, what, |s| {
+                s.action(ActionsId(3), core::slice::from_ref(&set)).unwrap()
+            });
+            assert_eq!(sessions[0].keeps_rows(), Some(true));
+            let [first, _] = step(&mut sessions, what, |s| {
+                s.action(ActionsId(2), &[Value::Number(4.)]).unwrap()
+            });
+            assert!(first > size, "{first}");
+            assert_eq!(sessions[0].keeps_rows(), Some(false));
+            let [next, _] = step(&mut sessions, what, |s| {
+                s.action(ActionsId(2), &[Value::Number(5.)]).unwrap()
+            });
+            assert!(next < size, "{next}");
+            if size == LONG {
+                script(&mut sessions, what);
+            }
+            next
+        });
+        let expected = if view.contains("stack(nav)") { 4 } else { 3 };
+        assert_eq!(counts, [expected; 2]);
+    }
 }
 
 /// Content and rows that a turn refuses together: the refusal names the site that a whole
@@ -462,4 +476,77 @@ fn classifying_lists_without_a_router_reads_no_bytecode() {
     assert!(!crate::rows_beside(&cold));
     assert!(!rows::beside::pages(&cold, 0));
     assert_eq!(cold.code_cache_pages(), 0);
+}
+
+#[test]
+fn changing_shapes_beside_a_window_or_in_a_panel() {
+    let rows = r#"for item in items key=item:
+  if item == chosen:
+    text "chosen"
+  else:
+    text `Item ${item}`"#;
+    let window = r#"if !error:
+  list virtualized=true height=96 width=120 estimated-item-height=24 testId="port":
+    for i in range(40) key=i:
+      view height=24:
+        text `row ${i}`"#;
+    let panel = r#"row role="tablist":
+  button role="tab" aria-selected=true aria-controls="panel" press=flip:
+    text "Choose"
+column position="absolute" inset=0 role="tabpanel" id="panel":
+  for e in stack(nav) key=e.id:
+    column navigationKey=`${e.id}` position="absolute" inset=0:
+      ROWS"#;
+    for view in [
+        format!("{rows}\n{window}"),
+        panel.replace("ROWS", &rows.replace('\n', "\n      ")),
+    ] {
+        let p = plan(&view);
+        let tabs = crate::tabs::tab_panels(&p) > 0;
+        let counts = [LONG, 2400].map(|size| {
+            let mut pair = core::array::from_fn(|_| {
+                let bounds = Constraints::new(240 * 64, 192 * 64);
+                if tabs {
+                    let links = crate::Links {
+                        regions: Some(crate::TAB_REGIONS),
+                        columns: Some(&crate::TAB_COLUMNS),
+                        ..crate::DYNAMIC
+                    };
+                    boot_selected(&p, 1, bounds, "/", 0., links).unwrap()
+                } else {
+                    panel_session(&p)
+                }
+            });
+            pair[1].state.as_mut().unwrap().force_whole = true;
+            step(&mut pair, "boot", |_| ());
+            let mut act = |action, value: Option<Value>| {
+                let control = pair[1].state.as_mut().unwrap();
+                control.region.as_mut().unwrap().reads.invalidate();
+                let [fast, full] = step(&mut pair, &view, |s| {
+                    s.action(ActionsId(action), value.as_slice()).unwrap()
+                });
+                assert_eq!(
+                    pair[0].windows().map(Windows::charges),
+                    pair[1].windows().map(Windows::charges)
+                );
+                assert!(full >= size, "{full}");
+                fast
+            };
+            act(3, Some(list(0..size)));
+            let edit = act(2, Some(Value::Number(4.)));
+            let insert = act(3, Some(list([size].into_iter().chain(0..size))));
+            let remove = act(3, Some(list(0..size)));
+            let back = if tabs {
+                act(7, None);
+                act(8, None)
+            } else {
+                act(4, Some(list(1..size + 1)));
+                act(4, Some(list(0..size)));
+                0
+            };
+            [edit, insert, remove, back]
+        });
+        let expected = if tabs { [2, 2, 2, 1] } else { [1, 1, 1, 0] };
+        assert_eq!(counts, [expected; 2], "{view}");
+    }
 }

@@ -766,7 +766,9 @@ component App:
         if host != AdmissionHost::UIKit {
             for key in ["style.filter", "style.text_shadow", "style.scroll_behavior"] {
                 // The Android canvas blurs images and shades the text of a label.
-                if host == AdmissionHost::AndroidCanvas && key != "style.scroll_behavior" {
+                if host == AdmissionHost::AndroidCanvas && key != "style.scroll_behavior"
+                    || host == AdmissionHost::AppKit && key == "style.text_shadow"
+                {
                     assert!(matches!(lookup(key), Some(Lower::Paint(_))), "{key}");
                     continue;
                 }
@@ -797,7 +799,7 @@ component App:
             }
         }
         let stop = "style.scroll_snap_stop";
-        if apple || host == AdmissionHost::AndroidCanvas {
+        if apple || matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk) {
             assert_eq!(
                 lookup(stop),
                 Some(Lower::Style(StylePropId::SCROLL_SNAP_STOP))
@@ -818,7 +820,8 @@ component App:
         if mobile {
             assert!(expected.insert("prop.screenbrightness".into()));
         }
-        if apple || host == AdmissionHost::AndroidCanvas {
+        let apple_canvas = apple || host == AdmissionHost::AndroidCanvas;
+        if apple_canvas {
             assert!(expected.insert("prop.textAxis".into()));
             assert!(expected.insert("prop.atomFaces".into()));
             assert!(expected.insert("table.sounds".into()));
@@ -828,8 +831,8 @@ component App:
         assert_eq!(lookup("style.text_underline_offset").is_some(), offset);
         assert!(offset || expected.remove("style.text_underline_offset"));
         let start = "style.animation_start_time";
-        assert_eq!(lookup(start).is_some(), mobile);
-        assert!(mobile || expected.remove(start));
+        assert_eq!(lookup(start).is_some(), apple_canvas);
+        assert!(apple_canvas || expected.remove(start));
         for key in [
             "style.max_text_size",
             "style.content_transition",

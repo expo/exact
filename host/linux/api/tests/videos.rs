@@ -1,5 +1,19 @@
 //! Which videos a GTK window plays, and what an app hears about the others (LLP 1042).
-use exact_linux_api::{describe, videos};
+use exact_linux_api::{
+    describe,
+    videos::{
+        self,
+        rendition::{best, most, renditions, Rates, Room},
+    },
+};
+use std::time::{Duration, Instant};
+
+/// Values of `object-fit`.
+const FILL: u32 = 1;
+const CONTAIN: u32 = 2;
+const COVER: u32 = 3;
+const NONE: u32 = 4;
+const SCALE_DOWN: u32 = 5;
 
 const HEAD: &str = "component App:
   state from = 0
@@ -177,4 +191,91 @@ fn seeded_a_poster_from_data_leaves_the_icons_of_the_app_alone() {
         assert_eq!(plan.icons.len(), 1, "{icon}");
         describe(folder.path(), &plan, false).unwrap();
     }
+}
+
+#[test]
+fn seeded_the_last_four_rates_count_for_half_a_minute() {
+    let (rates, start) = (Rates::default(), Instant::now());
+    let after = |seconds| start + Duration::from_secs(seconds);
+    assert_eq!(rates.budget(start), None);
+    for (second, rate) in [
+        (0, 9_000_000),
+        (1, 5_000_000),
+        (2, 0),
+        (3, 1_000_000),
+        (4, 2_000_000),
+    ] {
+        rates.record(after(second), rate);
+    }
+    assert_eq!(rates.budget(after(5)), Some(7_200_000.));
+    rates.record(after(5), 1_000_000);
+    assert_eq!(rates.budget(after(6)), Some(4_000_000.));
+    assert_eq!(rates.budget(after(31)), Some(1_600_000.));
+    assert_eq!(rates.budget(after(35)), None);
+    // 500 kB in two seconds.
+    rates.transfer(after(40), 500_000, Duration::ZERO);
+    assert_eq!(rates.budget(after(40)), None);
+    rates.transfer(after(40), 500_000, Duration::from_secs(2));
+    assert_eq!(rates.budget(after(41)), Some(1_600_000.));
+}
+
+#[test]
+fn seeded_a_choice_of_renditions_follows_the_box_and_the_rate() {
+    let line =
+        |rates: &str, size: &str| format!("#EXT-X-STREAM-INF:{rates},RESOLUTION={size}\r\nx\r\n");
+    let master = [
+        "#EXTM3U\r\n".into(),
+        line("NAME=\"a,AVERAGE-BANDWIDTH=1\",BANDWIDTH=900000", "640x360"),
+        line("AVERAGE-BANDWIDTH=4000000,BANDWIDTH=9000000", "1920x1080"),
+        line("BANDWIDTH=5000000,AVERAGE-BANDWIDTH=2000000", "1280x720"),
+    ];
+    let all = renditions(&master.concat());
+    let start = |size, fit, budget| best(&all, Room { size, fit }, budget).map(|r| r.rate);
+    let limit = |size, fit| most(&all, Room { size, fit }, |r| r.rate);
+    let (p360, p720, p1080) = (Some(900_000), Some(2_000_000), Some(4_000_000));
+
+    assert_eq!(start((1920, 1080), CONTAIN, None), p1080);
+    assert_eq!(start((1920, 1080), CONTAIN, Some(3_999_999.)), p720);
+    assert_eq!(start((1920, 1080), CONTAIN, Some(4_000_000.)), p1080);
+    assert_eq!(start((1920, 1080), CONTAIN, Some(100.)), p360);
+    assert_eq!(start((1279, 720), CONTAIN, Some(9e9)), p360);
+    // A picture that covers its box needs one side that fits.
+    assert_eq!(start((1080, 1080), CONTAIN, None), p360);
+    assert_eq!(start((1080, 1080), COVER, None), p1080);
+    assert_eq!(start((1079, 1079), COVER, None), p720);
+    assert_eq!(start((9, 9), COVER, None), p360);
+
+    // A banner fits this box on one side, and the limit leaves it out.
+    let wide = renditions(
+        &[&master[1..], &[line("BANDWIDTH=3000000", "2560x360")]]
+            .concat()
+            .concat(),
+    );
+    let room = Room {
+        size: (640, 360),
+        fit: COVER,
+    };
+    assert_eq!(best(&wide, room, None).map(|r| r.rate), p360);
+
+    // The limit is the first rendition that the box does not enlarge.
+    assert_eq!(limit((640, 360), CONTAIN), p360);
+    assert_eq!(limit((640, 900), CONTAIN), p360);
+    assert_eq!(limit((640, 900), SCALE_DOWN), p360);
+    assert_eq!(limit((640, 900), COVER), p1080);
+    assert_eq!(limit((640, 900), FILL), p1080);
+    // A picture at its own size grows with each rendition.
+    assert_eq!(limit((9, 9), NONE), p1080);
+    assert_eq!(limit((641, 361), CONTAIN), p720);
+    assert_eq!(limit((3840, 2160), CONTAIN), p1080);
+    assert_eq!(limit((0, 9), CONTAIN), None);
+    assert_eq!(start((0, 9), CONTAIN, None), None);
+    let media = renditions("#EXTM3U\n#EXTINF:2,\n1.ts\n");
+    let room = Room {
+        size: (9, 9),
+        fit: CONTAIN,
+    };
+    assert_eq!(
+        (best(&media, room, None), most(&media, room, |r| r.rate)),
+        (None, None)
+    );
 }

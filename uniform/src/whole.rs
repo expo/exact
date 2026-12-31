@@ -101,6 +101,14 @@ impl Whole {
         renderer.add(draws, None, commands, reads);
     }
 
+    /// The frame that draws it all into `target`, where it copies nothing.
+    fn end(mut self, target: Handle<TextureView>) -> Frame {
+        let (_, drawn) = self.drawn.remove(0);
+        let clear = self.clear.map(|part| f32::from(part) / 255.);
+        pass(&mut self.frame, target, clear, drawn);
+        self.frame
+    }
+
     /// The frame that draws it all into `target`.
     pub fn finish(self, target: Handle<TextureView>, copier: &mut Copier) -> Frame {
         let mut frame = self.frame;
@@ -255,6 +263,19 @@ impl Tiles {
         groups.position(|group| group.scrolls && group.node == node)
     }
 
+    /// The pictures that [`Self::whole`] wants for a frame of this size.
+    pub fn wanted(
+        &self,
+        size: Size,
+        at: [i32; 2],
+        clip: [i32; 4],
+        scrolled: impl Fn(u32) -> [i32; 2],
+    ) -> Vec<RasterKey> {
+        let placed = placed_in(&self.renderer.groups, base(at, clip), scrolled);
+        let screen = [size.width as f32, size.height as f32];
+        self.renderer.wanted_in(screen, &placed)
+    }
+
     /// Adds to a frame what drawing the page needs, and gives the draws, which are to be added in their
     /// order with [`Self::draw`]. Also the pictures that it wants. No tile changes.
     pub fn whole(
@@ -334,6 +355,22 @@ impl Tiles {
             .map_or(0, |instances| instances.start);
         let end = instances.next_back().map_or(0, |instances| instances.end);
         (start..end, before..before + count(held))
+    }
+
+    /// The frame that draws the page into `target` over nothing, without the parts that views of
+    /// their own show. For a picture of it: no tile changes.
+    pub fn still(
+        &mut self,
+        target: Handle<TextureView>,
+        size: Size,
+        scrolled: impl Fn(u32) -> [i32; 2],
+    ) -> Frame {
+        let mut whole = Whole::clear(size, self.renderer.memory());
+        let (mut spans, _) = self.whole(&mut whole, [0; 2], all(size), scrolled);
+        for over in 0..=self.apart.len() {
+            self.draw(&mut whole, &mut spans, over);
+        }
+        whole.end(target)
     }
 
     /// Adds the draws that are over `over` of the page's parts and under the others.

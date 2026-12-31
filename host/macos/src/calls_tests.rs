@@ -51,15 +51,35 @@ fn a_source_that_both_files_answer_is_refused() {
 }
 
 #[test]
-fn app_rs_is_refused_where_it_cannot_run() {
+fn app_rs_combines_with_store_and_delivery_and_refuses_store_overlap() {
     let (app, plan, mut config) = app(&[]);
     let refusal =
         |config: &_, origin| compile(&plan, app.path(), config, origin, false).unwrap_err();
     config.store = true;
-    assert!(refusal(&config, false).contains("without host.macos.store"));
+    fs::write(app.path().join("store.rs"), "pub struct Store;\n").unwrap();
+    // Without storeSources, combining store.rs with app.rs/app.ts asks to list storeSources.
+    assert!(refusal(&config, false).contains("host.macos.storeSources"));
+    // Overlapping source between app.rs and storeSources is refused.
+    config.store_sources = vec!["quick".into()];
+    assert!(refusal(&config, false).contains("app.rs and store.rs both answer `quick`"));
+    // Disjoint storeSources beside app.rs (without app.ts) compiles and keeps uses_app_code = true.
+    fs::remove_file(app.path().join("app.ts")).unwrap();
+    config.store_sources = vec!["script".into()];
+    let prov = compile_mapped(&plan, app.path(), None, &config, false, false, None).unwrap();
+    assert!(prov.uses_app_code);
+    assert!(prov.ibc.is_none());
+    // Signed updates (delivery.json) combine cleanly with app.rs + app.ts.
     config.store = false;
+    config.store_sources.clear();
+    fs::write(
+        app.path().join("app.ts"),
+        "export function script(n: number): string { return `${n}`; }\n",
+    )
+    .unwrap();
     fs::write(app.path().join("delivery.json"), "{}").unwrap();
-    assert!(refusal(&config, false).contains("Remove delivery.json."));
+    let prov = compile_mapped(&plan, app.path(), None, &config, false, false, None).unwrap();
+    assert!(prov.uses_app_code);
+    assert!(prov.ibc.is_some());
 }
 
 #[test]
@@ -442,5 +462,170 @@ fn direct_only_and_unused_source_app_rs_stay_used_and_non_rust_direct_is_refused
     assert!(
         ent_xml.contains("<key>com.apple.security.device.bluetooth</key><true/>"),
         "{ent_xml}"
+    );
+}
+
+#[test]
+fn multi_language_compiled_apps_combine_with_collections_delivery_actor_and_store() {
+    let collection_contract = r#"type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  resource a = fromCompiled() as shape string
+  view:
+    column:
+      text a
+      list virtualized=true height=200 estimated-item-height=40:
+        for n in notes:
+          row height=40:
+            text n.title
+"#;
+    let actor_contract = r#"component App:
+  resource a = fromCompiled() as shape string
+  resource b = fromStore() as shape string
+  resource c = fromActor() as shape string
+  view:
+    column:
+      text a
+      text b
+      text c
+"#;
+    let cases = [
+        ("app.cpp", "EXACT_EXPORT(App, fromCompiled);\n"),
+        (
+            "app.zig",
+            "pub const exact_sources = .{\"fromCompiled\"};\n",
+        ),
+        ("app.lsr", "const EXACT_SOURCES = \"fromCompiled\"\n"),
+        (
+            "app.blood",
+            "pub const EXACT_SOURCES: str = \"fromCompiled\"\n",
+        ),
+    ];
+    for (file, code) in cases {
+        // 1. Origin collection + delivery.json + compiled file.
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("app.contract"), collection_contract).unwrap();
+        fs::write(
+            dir.path().join("app.json"),
+            r#"{"app":{"id":"dev.exact.mac.lang","name":"MacLang"}}"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join("delivery.json"), "{}").unwrap();
+        fs::write(dir.path().join(file), code).unwrap();
+        let plan = crate::build::compile_app_plan(dir.path()).unwrap().0;
+        let config = MacosAppConfig::load(dir.path()).unwrap();
+        let compiled = compile_mapped(&plan, dir.path(), None, &config, true, false, None)
+            .unwrap_or_else(|e| panic!("{file} origin: {}", e.message));
+        assert!(compiled.uses_app_code && compiled.ibc.is_none(), "{file}");
+
+        // 2. dataActor in app.ts + host.macos.store + compiled file.
+        let dir2 = tempfile::tempdir().unwrap();
+        fs::write(dir2.path().join("app.contract"), actor_contract).unwrap();
+        fs::write(
+            dir2.path().join("app.json"),
+            r#"{"app":{"id":"dev.exact.mac.actor","name":"MacActor"},"dataActor":{"scope":"session-reset","sources":["fromActor"]},"host":{"macos":{"store":true,"storeSources":["fromStore"]}}}"#,
+        )
+        .unwrap();
+        fs::write(dir2.path().join("store.rs"), "// store\n").unwrap();
+        fs::write(dir2.path().join(file), code).unwrap();
+        fs::write(
+            dir2.path().join("app.ts"),
+            "export function fromActor(): string { return 'ts'; }\n",
+        )
+        .unwrap();
+        let plan2 = crate::build::compile_app_plan(dir2.path()).unwrap().0;
+        let config2 = MacosAppConfig::load(dir2.path()).unwrap();
+        let compiled2 = compile_mapped(&plan2, dir2.path(), None, &config2, false, false, None)
+            .unwrap_or_else(|e| panic!("{file} actor: {}", e.message));
+        assert!(compiled2.uses_app_code && compiled2.ibc.is_some(), "{file}");
+    }
+
+    // In a mixed-language app (`app.rs` + `app.cpp`), overlap errors name the exporting file.
+    let mixed = tempfile::tempdir().unwrap();
+    fs::write(mixed.path().join("app.contract"), actor_contract).unwrap();
+    fs::write(mixed.path().join("store.rs"), "// store\n").unwrap();
+    fs::write(
+        mixed.path().join("app.rs"),
+        "exact_app::export!(App: fromCompiled);\n",
+    )
+    .unwrap();
+    fs::write(
+        mixed.path().join("app.cpp"),
+        "EXACT_EXPORT(CppApp, fromStore);\n",
+    )
+    .unwrap();
+    fs::write(
+        mixed.path().join("app.ts"),
+        "export function fromActor(): string { return 'ts'; }\n",
+    )
+    .unwrap();
+    fs::write(
+        mixed.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.mac.mix","name":"MacMix"},"host":{"macos":{"store":true,"storeSources":["fromStore"]}}}"#,
+    )
+    .unwrap();
+    let plan = crate::build::compile_app_plan(mixed.path()).unwrap().0;
+    let config = MacosAppConfig::load(mixed.path()).unwrap();
+    let store_err = compile_mapped(&plan, mixed.path(), None, &config, false, false, None)
+        .err()
+        .expect("app.cpp overlapping store source must fail");
+    assert!(
+        store_err.message.contains("app.cpp") && store_err.message.contains("fromStore"),
+        "{}",
+        store_err.message
+    );
+    fs::write(
+        mixed.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.mac.mix","name":"MacMix"},"dataActor":{"scope":"session-reset","sources":["fromStore"]}}"#,
+    )
+    .unwrap();
+    let config = MacosAppConfig::load(mixed.path()).unwrap();
+    let actor_err = compile_mapped(&plan, mixed.path(), None, &config, false, false, None)
+        .err()
+        .expect("app.cpp overlapping dataActor source must fail");
+    assert!(
+        actor_err.message.contains("app.cpp") && actor_err.message.contains("fromStore"),
+        "{}",
+        actor_err.message
+    );
+}
+
+#[test]
+fn macos_background_op_emits_unified_background_runner_with_plan_budget_cancel_folders_and_http() {
+    let (_app, plan, config) = app(&[]);
+    let mut selected = crate::select::select_for_plan(&plan, &config, true);
+    selected.archive_plan.app_code = true;
+    selected.archive_plan.app_http = true;
+    selected.archive_plan.app_services.background = true;
+    selected.archive_plan.app_services.timers = true;
+    selected.archive_plan.app_services.secrets = true;
+    selected.archive_plan.app_services.files = true;
+    let (header, swift) = crate::build::emit_links(&selected);
+    assert!(
+        header
+            .contains("int32_t exact_library_background_run(const uint8_t *, size_t, const void *"),
+        "macOS header must declare unified exact_library_background_run: {header}"
+    );
+    assert!(
+        swift.contains("let budgetMs: UInt64 = kind == \"processing\" ? 600_000 : 30_000"),
+        "macOS background op must pass task budget: {swift}"
+    );
+    assert!(
+        swift.contains("exactMacBundledPlan(&planLen)")
+            && swift.contains("exactWithAppleFolders(appGroupId: exactLibraryAppGroupId())")
+            && swift.contains("cancel.pointer")
+            && swift.contains("ExactAppleHttpHooks(")
+            && swift.contains("exact_library_background_run("),
+        "macOS background op must wire plan, folders, cancel, and HTTP hooks: {swift}"
+    );
+
+    // Without net.fetch, no HTTP hooks are passed (P9).
+    selected.archive_plan.app_http = false;
+    let (_header, plain_swift) = crate::build::emit_links(&selected);
+    assert!(
+        plain_swift.contains("exact_library_background_run(")
+            && !plain_swift.contains("ExactAppleHttpHooks("),
+        "macOS background op without net.fetch must omit HTTP hooks: {plain_swift}"
     );
 }

@@ -218,6 +218,9 @@ class MacMenuView: SceneSelectView {
         splits && !settings => ["func exact_mac_prepare_probe_settings() { prepareSplitDirectory() }\n"]);
     swift_sources!(swift; settings || splits => [include_str!("../swift/ProbeSettings.swift")]
         else "@inline(__always) func macProbeSettingsError(_ view: SessionView) -> String? { nil }\n");
+    if selected.font_leading {
+        swift.push_str(&exact_apple_tool::build::font_leading_swift(false));
+    }
     swift_sources!(swift; selected.line_room => [include_str!("../../../apple/fonts/LineRoom.swift")];
         selected.line_room && selected.worker_engine => [include_str!("../../../apple/worker/LineRoom.swift")]);
     if selected.worlds {
@@ -262,6 +265,7 @@ class MacMenuView: SceneSelectView {
     swift_sources!(swift; selected.archive_plan.editor_find && selected.field => [
         include_str!("../swift/TextAreaFind.swift")
     ] else r#"@inline(__always) func macEditorFind(_ host: SessionView, _ event: NSEvent) -> Bool { false }
+@inline(__always) func macOpenEditorFind(_ host: SessionView, _ id: UInt32) -> Bool { false }
 @inline(__always) func macReleaseFindBar(_ scroll: NSScrollView) {}
 "#);
     if selected.markdown_editor || selected.field_atoms {
@@ -577,7 +581,34 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
 @inline(__always) func reconcileMacServices(_ view: SessionView, _ session: UnsafeMutableRawPointer) {}
 @inline(__always) func reviewMacServicesQuit(_ view: SessionView?) -> NSApplication.TerminateReply { .terminateNow }
 "#);
+    swift_sources!(swift; selected.router && selected.account.is_none() => ["func postAppBack(_ session: UnsafeMutableRawPointer) -> Bool { exact_session_back(session) && exact_session_run(session) }\n"]
+        else "@inline(__always) func postAppBack(_ session: UnsafeMutableRawPointer) -> Bool { false }\n");
+
+    let collection_back = selected.local_collection_back();
+    if collection_back {
+        swift.push_str(include_str!("../swift/CollectionBack.swift"));
+    } else {
+        swift_sources!(swift; selected.has_menu_host() => ["@inline(__always) func macCollectionBackItem() -> NSMenuItem? { nil }\n"]);
+        hooks! { swift, selected.has_menu_host() && selected.native_hints;
+            "appMenuAllowsBack(_ host: SessionView) -> Bool" =>
+                "(host.menuHostStorage as? MacMenuHost)?.allowsBack ?? true", "true";
+        }
+    }
+    if selected.workspace || collection_back {
+        swift.push_str("extension SessionView: NSMenuItemValidation {\n  func validateMenuItem(_ item: NSMenuItem) -> Bool {\n");
+        swift_sources!(swift;
+            collection_back => ["    if item.action == #selector(collectionBack(_:)) { return appMenuAllowsBack(self) }\n"];
+            selected.workspace => ["    return validateWorkspaceItem(item)\n"] else "    return true\n"
+        );
+        swift.push_str("  }\n}\n");
+    }
+
     if selected.origin {
+        if collection_back {
+            let prefix = selected.view_prefix();
+            writeln!(header, "bool {prefix}back(void *);").unwrap();
+            writeln!(swift, "let exact_session_back = {prefix}back").unwrap();
+        }
         return appkit::origin(
             header,
             swift,
@@ -596,6 +627,7 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
     } else {
         ("create", "ExactMeasure", "measurePlainTextMac")
     };
+    let panes = selected.archive_plan.visible_visits && !selected.worker_engine;
     if let Some(captured) = selected.captured {
         let prefix = captured.prefix();
         let commands = selected.dialog_commands && selected.archive_plan.piece == "inputs";
@@ -628,9 +660,9 @@ fn emit_session_and_input_links(selected: &SelectedPlan, header: &mut String, sw
             );
             swift.push_str(include_str!("../swift/WorkerDialogs.swift"));
         } else if commands {
-            appkit::emit_dialog_ack(header, swift, prefix);
+            appkit::emit_dialog_ack(header, swift, prefix, panes);
         } else {
-            swift.push_str(appkit::PLAIN_ACK);
+            appkit::emit_plain_ack(swift, panes);
         }
         captured.emit_appkit(
             header,
@@ -737,7 +769,7 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
             ));
         }
     } else {
-        swift.push_str(appkit::PLAIN_ACK);
+        appkit::emit_plain_ack(swift, panes);
     }
 
     swift_sources!(swift; selected.scroll => ["let queryAppScrollQuiet = exact_session_scroll_quiet\n\
@@ -751,9 +783,6 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
   postShownInput(session, target, snapshot) {{ {prefix}submit(session, &$0, $1, &$2) }}
 }}
 "#)] else "@inline(__always) func postAppFieldSubmit(_ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ snapshot: Snapshot) -> Bool { false }\n");
-    swift_sources!(swift; selected.router => ["func postAppBack(_ session: UnsafeMutableRawPointer) -> Bool { exact_session_back(session) && exact_session_run(session) }\n"]
-        else "@inline(__always) func postAppBack(_ session: UnsafeMutableRawPointer) -> Bool { false }\n");
-
     // The inputs piece keeps the site for a plan update that adds a handler.
     let submit = selected.field_submit || (field && selected.archive_plan.piece == "inputs");
     let installers = [field, submit, selected.field_keys, selected.hover, false]

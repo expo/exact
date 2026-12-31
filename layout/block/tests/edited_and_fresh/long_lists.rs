@@ -277,6 +277,43 @@ fn an_item_moves_out_of_a_long_column_whose_height_stays() {
     }
 }
 
+/// A size from its content as its basis takes the place of an item's own (CSS Flexbox 1 §7.2.3).
+#[test]
+fn an_item_of_a_long_list_with_a_basis_from_its_content_follows_it() {
+    let words = |n| text(style(Display::Block), n);
+    let mut column = flex(FlexDirection::Column);
+    column.size[1] = px(5000.);
+    let mut rows = flex(FlexDirection::Row);
+    rows.flex_wrap = FlexWrap::Wrap;
+    for (axis, list) in [(1, column), (0, rows)] {
+        for keyword in [
+            IntrinsicSizeKeyword::MinContent,
+            IntrinsicSizeKeyword::MaxContent,
+            IntrinsicSizeKeyword::FitContent,
+        ] {
+            let mut first = style(Display::Block);
+            first.size[axis] = px(100.);
+            first.flex_item_keywords.set_basis(Some(keyword));
+            let row = || node(sized(px(200.), LengthValue::Auto), vec![words(1)]);
+            // 0 page > { 1 box, 2 list > { 3 first > 4 text, 5 row > 6 text, ... } }
+            let mut items = vec![node(first, vec![words(1)])];
+            items.extend((0..15).map(|_| row()));
+            let above = |height| BoxStyle {
+                min_size: [LengthValue::Auto, px(height)],
+                ..style(Display::Block)
+            };
+            let list = node(list.clone(), items);
+            let page = node(style(Display::Block), vec![node(above(10.), vec![]), list]);
+            // An edit in one item lays out a wrapping row again only with a new style in the page.
+            let with_style = |height, words| {
+                Edit::AtOnce(vec![Edit::Style(1, above(height)), Edit::Text(4, words)])
+            };
+            println!("axis {axis}, {keyword:?}");
+            assert_fresh(page, &[with_style(20., 60), with_style(10., 1)]);
+        }
+    }
+}
+
 /// A box that holds this many words, one on a line where it is 40 wide, and `below` them.
 fn words(s: BoxStyle, words: i32, below: Vec<Node>) -> Node {
     let first = text(style(Display::Block), words);

@@ -1,7 +1,20 @@
 use super::SwiftFiles;
 use crate::selection;
 use exact_schema::PropId;
+use std::collections::BTreeSet;
 use std::fmt::Write;
+
+/// The host indexes its native style names with the same row number as the engine.
+pub fn font_leading_swift(ios: bool) -> String {
+    let font = if ios { "UIFont" } else { "NSFont" };
+    let styles = exact_schema::TEXT_STYLES
+        .iter()
+        .map(|row| format!(".{}", if ios { row.ios } else { row.macos }))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let source = include_str!("../../../fonts/FontLeading.swift");
+    format!("{source}\nprivate let leadingStyles: [{font}.TextStyle] = [{styles}]\n")
+}
 
 // A hook has one signature for both implementations. Omit the body when
 // the selected host supplies it. Omit the fallback for a no-op.
@@ -63,6 +76,16 @@ pub(super) fn swift<'a>(selected: bool, enabled: &'a str, disabled: &'a str) -> 
     } else {
         disabled
     }
+}
+
+pub(super) fn app_group_id(manifest: &serde_json::Value) -> Option<String> {
+    manifest
+        .pointer("/host/ios/appGroups/0")
+        .and_then(|v| {
+            v.as_str()
+                .or_else(|| v.get("id").and_then(|id| id.as_str()))
+        })
+        .map(str::to_owned)
 }
 
 #[path = "background.rs"]
@@ -410,6 +433,7 @@ pub(super) struct SwiftHooks {
     pub typography: bool,
     pub middle_ellipsis: bool,
     pub line_room: bool,
+    pub font_leading: bool,
     pub inline_controls: bool,
     pub text_controls: bool,
     pub button: bool,
@@ -561,6 +585,7 @@ pub(super) struct SwiftHooks {
     pub keyboard_context: bool,
     pub slider_marks: bool,
     pub suggestions: bool,
+    pub field_suggestions: bool,
     pub date_suggestions: bool,
     pub switch_control: bool,
     pub checkbox: bool,
@@ -662,6 +687,7 @@ pub(super) struct SwiftHooks {
     pub contact_surfaces: Vec<(String, u8)>,
     pub surfaces: bool,
     pub surface_colours: bool,
+    pub surface_platform: bool,
     pub surface_editor: bool,
     pub shaders: bool,
     pub canvas_capture: bool,
@@ -695,7 +721,7 @@ pub(super) struct SwiftHooks {
     pub ibex_carrier: bool,
     pub app_code: bool,
     pub app_code_loaded: bool,
-    pub app_services: bool,
+    pub app_services: exact_library_build::ServicesNeed,
     pub app_group: Option<String>,
     pub secret_unlocks: bool,
     pub rust_queries: bool,
@@ -710,6 +736,8 @@ pub(super) struct SwiftHooks {
     pub background_tasks: Vec<exact_apple_stamp::plist::BackgroundTaskSpec>,
     /// Each activity with buttons, and the app source that a press runs.
     pub activity_presses: Vec<(String, String)>,
+    /// Background task and Live Activity press handlers answered by compiled app code.
+    pub compiled_background_handlers: BTreeSet<String>,
     pub gestures: bool,
     pub gesture_commits: bool,
     pub tap_positions: bool,
@@ -1010,6 +1038,10 @@ impl SwiftHooks {
                 *out += "extension SessionView: UIScrollViewDelegate {}\n";
             }
         }
+        if self.owner.scroll_drag_start {
+            let _ = writeln!(out, "typealias DragInputScrollBase = {scroll}");
+            scroll = "DragInputScroll";
+        }
         if self.owner.scroll_drag_end {
             let _ = writeln!(out, "typealias DragScrollBase = {scroll}");
             out.push_str(include_str!("../../../scroll/DragScroll.swift"));
@@ -1121,10 +1153,12 @@ struct HistoryPop {
         super::world::emit_view_hooks(out, self);
         let menu_interactions = self.uses_menu_interactions();
         let controls = self.inline_controls;
-        if self.tier2_text {
+        if self.tier2_text || self.accessibility {
             methods! { out;
                 self.appearance, "labelInk(_ ink: ExactSceneTextColour?) -> UIColor", ".label";
             }
+        }
+        if self.tier2_text {
             out.push_str("  func tier2TextViewType(_ id: UInt32) -> UIView.Type? { (snapshot?.row(id, .glyphlines) as ExactSceneGlyphLines?) != nil ? GlyphTextView.self : nil }\n");
             out.push_str("  func isNonInteractiveTextView(_ view: UIView) -> Bool {\n");
             out.when(

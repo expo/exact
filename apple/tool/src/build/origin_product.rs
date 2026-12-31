@@ -98,6 +98,22 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
         (plan.restoration_state, "exact_restoration_state"),
         (markdown, "exact_apple_markdown"),
         (plan.interest, "exact_invokers"),
+        (plan.app_code, "exact_app_library"),
+        (plan.app_code && plan.app_http, "exact_app_http"),
+        (
+            plan.app_code && plan.app_services.timers,
+            "exact_app_timers",
+        ),
+        (plan.app_code && plan.app_services.life, "exact_app_life"),
+        (
+            plan.app_code && plan.app_services.secrets,
+            "exact_app_library_secrets",
+        ),
+        (plan.app_code && plan.app_services.files, "exact_app_files"),
+        (
+            plan.app_code && plan.app_services.background,
+            "exact_app_background",
+        ),
     ]));
     flags
 }
@@ -130,6 +146,9 @@ pub(super) fn target_directory(
     let mut directory =
         archive_directory(out, private.as_deref(), false, (selected.collection, timer));
     directory.as_mut_os_string().push(selected.colour_suffix());
+    if plan.app_modules {
+        directory.as_mut_os_string().push("-app-modules");
+    }
     if plan.app_socket {
         directory.as_mut_os_string().push("-socket");
     }
@@ -195,6 +214,9 @@ pub fn build_target_origin_archive_with_options(
         }
     }
     super::streams::archive(&plan.event_streams, &mut args, &mut flags);
+    if account && plan.app_modules {
+        args.extend(strings(&["--features", "account-modules"]));
+    }
     if account && !plan.data_actor.is_empty() {
         account_actor(&plan.data_actor, plan.app_socket, &mut args);
     }
@@ -262,8 +284,11 @@ pub(super) fn account_archive<'a>(
     hooks: &swift_hooks::SwiftHooks,
 ) -> delivery::AccountArchive<'a> {
     delivery::AccountArchive {
+        app_modules: hooks.app_modules,
         opening_display: hooks.owner.insets.opening_display,
         app_socket: hooks.app_socket,
+        app_code: hooks.app_code,
+        app_http: hooks.app_http,
         restoration_state: hooks.state_only_scene,
         catalogue,
         archive,
@@ -482,6 +507,37 @@ pub(super) fn command(
             selected.list_selection,
             "-list-selection",
             "exact_list_selection",
+        ),
+        (hooks.app_code, "-app-code", "exact_app_library"),
+        (
+            hooks.app_code && hooks.app_http,
+            "-app-http",
+            "exact_app_http",
+        ),
+        (
+            hooks.app_code && hooks.app_services.timers,
+            "-app-timers",
+            "exact_app_timers",
+        ),
+        (
+            hooks.app_code && hooks.app_services.life,
+            "-app-life",
+            "exact_app_life",
+        ),
+        (
+            hooks.app_code && hooks.app_services.secrets,
+            "-app-secrets",
+            "exact_app_library_secrets",
+        ),
+        (
+            hooks.app_code && hooks.app_services.files,
+            "-app-files",
+            "exact_app_files",
+        ),
+        (
+            hooks.app_code && hooks.app_services.background,
+            "-app-bg",
+            "exact_app_background",
         ),
         (selected.list_primary, "-list-primary", "exact_list_primary"),
     ] {

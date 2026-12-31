@@ -18,7 +18,8 @@ pub(super) fn emit_media_and_vector_links(
                 .unwrap();
             }
         }
-        swift.push_str(include_str!("../../swift/SelectionColours.swift"));
+        swift_sources!(swift; selected.uniform => [include_str!("../../swift/UniformSelection.swift")]
+            else include_str!("../../swift/SelectionColours.swift"));
     }
     if selected.system_backgrounds || selected.vector_colours {
         use std::fmt::Write;

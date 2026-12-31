@@ -276,6 +276,9 @@ pub fn embedded_swift_mapped(
     map: Option<&contract::SourceMap>,
     out: &Path,
 ) -> Result<EmbeddedSwift, String> {
+    reject_if!(exact_core_plan::native_tables::root_before_unload(plan) != Ok(false)
+        || exact_core_plan::calls_command(plan, "cancelClose") =>
+        "Remove beforeunload and cancelClose() from the embedded session. They require one standalone window.");
     EmbeddedSwift::check_inputs(app, plan)?;
     let config = MacosAppConfig::load(app)?;
     config.validate_workspace(plan)?;
@@ -442,7 +445,7 @@ fn admit_manifest(
     account: bool,
     release: bool,
 ) -> Result<(contract::Manifest, String), String> {
-    manifest.admit_data_actor(standalone || account, !release)?;
+    manifest.admit_data_actor(standalone || account, true)?;
     let streams =
         exact_apple_tool::build::streams::rows(&manifest, plan, standalone, account, !release)?;
     Ok((manifest, streams))
@@ -678,8 +681,9 @@ fn build_compiled(
         selected.archive_plan.app_services = app_code::services_need(app_dir, &manifest.json);
     }
     selected.archive_plan.quick = !options.release && !release.export_host_pack;
-    selected.archive_plan.app_http =
-        compiled.account.is_none() && plan::app_http(&config, &manifest, ibc.as_deref());
+    selected.archive_plan.app_http = (compiled.account.is_none()
+        && exact_apple_tool::build::app_http(ibc.as_deref()))
+        || (config.app_code && app_code::sends(&manifest.json));
     selected.archive_plan.app_upload = exact_apple_tool::build::app_upload(ibc.as_deref());
     selected.archive_plan.app_download = exact_apple_tool::build::app_download(ibc.as_deref());
     selected.archive_plan.app_secrets = exact_apple_tool::build::app_secrets(ibc.as_deref());
@@ -932,7 +936,7 @@ fn build_compiled(
     let mut swift_sources = host_sources(
         &selected,
         work_dir,
-        ibex || config.store || live || config.app_code,
+        selected.account.is_none() && (ibex || config.store || live || config.app_code),
     );
     if selected.account.is_some()
         && !selected.archive_plan.data_actor.is_empty()
@@ -1014,7 +1018,11 @@ fn build_compiled(
         (build()?, swift)
     };
     let uniform_archive = apple_tool!("build the uniform renderer" => selected.uniform
-        .then(|| uniform_archive(&selected.archive_plan, &config.minimum_os, options.release, &local_work))
+        .then(|| {
+            let plan = &selected.archive_plan;
+            let recipe = core_archive_recipe("out", plan, Some("links.rs"))?;
+            uniform_archive(&plan.target, &recipe, &config.minimum_os, options.release, &local_work)
+        })
         .transpose());
     let mut swift_args = driver.clone();
     swift_args.extend_from_slice(&clipboard_args);
@@ -1100,6 +1108,11 @@ fn build_compiled(
         true => fs::read(resources_dir.join("vectors.bin")).map_err(|e| e.to_string())?,
         false => delivery::NO_VECTORS.to_vec(),
     };
+    let app_code_digest = if selected.archive_plan.app_code {
+        app_code::delivery_digest(app_dir, plan, &manifest.json)?
+    } else {
+        None
+    };
     let delivery_json = crate::links::updates::record_host(
         delivery_json,
         &selected,
@@ -1107,6 +1120,7 @@ fn build_compiled(
         (plan, &compiled.plan_bytes),
         &vectors,
         is_update,
+        app_code_digest.as_deref(),
     )?;
     apple_tool!("write Mac update manifest" =>
         delivery::record(&resources_dir, delivery_json.as_deref(), "plan.bin",

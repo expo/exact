@@ -56,6 +56,8 @@ mod handed_up;
 mod heights_in_grids;
 #[path = "edited_and_fresh/heights_in_rows.rs"]
 mod heights_in_rows;
+#[path = "edited_and_fresh/held_below.rs"]
+mod held_below;
 #[path = "edited_and_fresh/held_items.rs"]
 mod held_items;
 #[path = "edited_and_fresh/held_widths.rs"]
@@ -88,6 +90,8 @@ mod percent_of_vertical_text;
 mod positioned_rows;
 #[path = "edited_and_fresh/random.rs"]
 mod random;
+#[path = "edited_and_fresh/ratio_frames.rs"]
+mod ratio_frames;
 #[path = "edited_and_fresh/records.rs"]
 mod records;
 #[path = "edited_and_fresh/repeated_edits.rs"]

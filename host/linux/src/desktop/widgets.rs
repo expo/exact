@@ -48,15 +48,6 @@ impl WindowState {
         }
     }
 
-    pub(super) fn roots(&self, dialog: bool) -> places::Roots {
-        #[cfg(feature = "custom-sidebar")]
-        let sidebar = self.sidebar.as_ref().map(|sidebar| sidebar.fixed.clone());
-        #[cfg(not(feature = "custom-sidebar"))]
-        let sidebar = None;
-        let card = dialog.then(|| self.card.popup().clone());
-        [Some(self.fixed.clone()), card, sidebar]
-    }
-
     /// Hand over the boxes that play an exit: the outermost ones gone from a page still shown.
     pub(super) fn leave(&self, old: &mut Widgets, visits: [u64; 2], folded: &HashMap<u32, u32>) {
         let Some(motion) = &self.motion else { return };

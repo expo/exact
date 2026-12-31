@@ -84,6 +84,7 @@ pub struct Pictures {
     sizes: HashMap<String, Size>,
     next: u32,
     letters: HashMap<LetterKey, Letter>,
+    renewed: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -119,12 +120,7 @@ impl Pictures {
     #[cfg(feature = "reduced-pictures")]
     pub(crate) fn reduced(&mut self, source: &str, pixels: [u32; 2]) {
         let size = self.sizes.get_mut(source).unwrap();
-        assert!(
-            pixels
-                .iter()
-                .zip(size.natural)
-                .all(|(&n, max)| n > 0 && n <= max)
-        );
+        assert!(pixels.iter().all(|&side| side > 0));
         size.pixels = pixels;
     }
 
@@ -140,12 +136,19 @@ impl Pictures {
 
     /// Adds what a glyph of one of the platform's fonts draws.
     pub fn letter(&mut self, key: LetterKey, letter: Letter) {
-        self.letters.insert(key, letter);
+        let before = self.letters.insert(key, letter);
+        self.renewed += u32::from(before.is_some());
     }
 
     /// Lets go of the letters, whose faces have other numbers now.
     pub fn forget_letters(&mut self) {
         self.letters.clear();
+        self.renewed += 1;
+    }
+
+    /// How often a letter that a page can have was replaced.
+    pub(crate) fn renewed(&self) -> u32 {
+        self.renewed
     }
 
     pub fn find_letter(&self, key: &LetterKey) -> Option<&Letter> {
@@ -605,6 +608,12 @@ impl RasterKey {
             let size = pixels;
             (own, Enlarged { from, step, size })
         })
+    }
+
+    /// How many pixels of this raster the whole picture has, for a host that draws it at any size.
+    pub fn picture_size(&self) -> [f32; 2] {
+        let whole = self.whole.map(f32::from_bits);
+        [whole[2] - whole[0], whole[3] - whole[1]]
     }
 
     /// Rows of red, green, blue and alpha, premultiplied, clear where the picture does not

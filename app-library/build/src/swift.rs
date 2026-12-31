@@ -36,7 +36,7 @@ fn swiftc_base(
     .args(["-parse-as-library", "-I"])
     .arg(c_include)
     .args(if release {
-        &["-O", "-whole-module-optimization"][..]
+        &["-O", "-whole-module-optimization", "-gline-tables-only"][..]
     } else {
         &["-Onone", "-gline-tables-only"][..]
     });

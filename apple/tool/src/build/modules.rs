@@ -21,9 +21,9 @@ mod surface;
 pub use surface::{
     apple_shaders, canvas_refusals, capture_folders, capture_links, drawn_selector, draws_with_gpu,
     given as given_to_surfaces, has_drawer, has_shader, hears_surfaces, linux_library,
-    repairs as surface_repairs, surface_args_header, surface_editor,
+    repairs as surface_repairs, surface_args_header, surface_editor, surface_platform,
     swift_hooks as surface_swift_hooks, web_module as web_surface_module, Given as GivenToSurfaces,
-    WebModule as WebSurfaceModule, CAPTURE_HEADER, EDITOR_HEADER,
+    WebModule as WebSurfaceModule, CAPTURE_HEADER, EDITOR_HEADER, MAC_SURFACE_TRAITS,
 };
 mod uniform;
 pub use uniform::uniform_archive;
@@ -71,7 +71,9 @@ pub use origin_product::{
 };
 mod app_bytecode;
 pub mod app_code;
-pub use app_bytecode::{admit_account_actor, admit_kept, resolve as resolve_app_bytecode};
+pub use app_bytecode::{
+    admit_account_actor, admit_kept, admit_release_sockets, resolve as resolve_app_bytecode,
+};
 
 pub mod actor;
 
@@ -83,7 +85,9 @@ pub use http_links::{
     app_direct, app_download, app_http, app_socket, app_upload, http_reader_link,
     APP_DOWNLOAD_HEADER, APP_DOWNLOAD_STUB, APP_HTTP_HEADER, APP_HTTP_STUB, APP_SOCKET_HEADER,
     APP_SOCKET_STUB, APP_UPLOAD_HEADER, APP_UPLOAD_STUB, LIBRARY_BG_OP_STUB, LIBRARY_HTTP_HEADER,
-    LIBRARY_HTTP_STUB, LIBRARY_SERVICES_HEADER, LIBRARY_SERVICES_STUB,
+    LIBRARY_HTTP_STUB, LIBRARY_SERVICES_HEADER, LIBRARY_SERVICES_STUB, LIBRARY_SOCKETS_HEADER,
+    LIBRARY_SOCKETS_STUB, LIBRARY_TRANSFERS_APP_DELEGATE, LIBRARY_TRANSFERS_STUB,
+    LIBRARY_TRANSFER_WAKE_HEADER,
 };
 
 pub(crate) mod activities;
@@ -134,8 +138,8 @@ pub use swift_hooks::window_hooks::{
     emit_activity_hooks, emit_fitted_axis, emit_fold_hooks, SCROLL_EDGE_HOOKS,
 };
 pub use swift_hooks::{
-    emit_image_loader_hooks, emit_row_raster_list_links, emit_slider_limits, frame_layer_hook,
-    length_override, scene_catalogue, standalone_search_hooks, text_input_hints,
+    emit_image_loader_hooks, emit_row_raster_list_links, emit_slider_limits, font_leading_swift,
+    frame_layer_hook, length_override, scene_catalogue, standalone_search_hooks, text_input_hints,
     GESTURE_BRIDGE_C_HEADER, HEADER_SELECTION, TEXT_INPUT_ALIGNMENT, TEXT_INPUT_DIRECTION,
     TIER2_TEXT_C_HEADER, TRANSFORM_FRAME_VIEW_HOOK, WORKER_ENGINE_C_HEADER,
 };

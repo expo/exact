@@ -15,4 +15,8 @@ Removing an element ends its state. When the same `if` or key brings it back dur
 - Each remaining property returns to the new view's value with the easing of its own exit animation. It takes the time that animation has played, up to one iteration. A delay counts when a backwards fill holds an explicit first frame. As with a [reversed CSS transition](https://www.w3.org/TR/css-transitions-1/#reversing), a change that has gone a short way comes back quickly.
 - If the element leaves again on its way back, an exit without an explicit first frame starts from the displayed value. Time still to go counts toward the next return.
 
-An exit that nothing interrupts is unchanged. The web host does this. A native host sees only that one node left and another arrived, and node numbers are recycled, so it needs the engine to name the leaving node that a new one replaces.
+An exit that nothing interrupts is unchanged. The web host implements the full return.
+
+A native exit has an address made from its declaration and the enclosing occurrence path, including typed keys and their duplicate numbers. A presenter compares the bytes only within one session and under the same surviving parent. A node number can be reused for a different element. The engine writes the address after the exit tracks in EXKA. A host that reads the engine directly can ask for the address while the mount is live. An app without exits keeps no address table.
+
+On macOS the returning view replaces the picture when it still declares an exit under the same surviving parent. A fade without an entrance opacity track resumes from the picture's displayed opacity. Entrance tracks and transforms still start at their authored values.

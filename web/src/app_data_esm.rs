@@ -5,7 +5,7 @@ use crate::diagnostic::{reject_if, Refused};
 use crate::events::Template;
 use crate::{plan::Plan, resource::quote};
 use exact_js_ts_build::{Factory, GrantExport, GrantedCapabilities, MapWriter};
-use exact_plan::{ResourcesRow, TypeKind, TypesId};
+use exact_plan::{ResourcesId, ResourcesRow, TypeKind, TypesId};
 use oxc_ast::{ast, AstKind};
 use oxc_span::{GetSpan, SourceType, Span};
 use sha2::{Digest, Sha256};
@@ -18,48 +18,10 @@ mod admit;
 mod erase;
 use admit::{
     check_object_pattern_purity, check_top_const_decls, is_forbidden_prop_name, is_math_ident,
-    is_object_or_reflect_ident, key_name, restricted_object, static_string_expr,
+    is_object_or_reflect_ident, key_name, restricted_object, static_string_expr, FORBIDDEN_GLOBALS,
 };
 
 const MAX_ESM_BYTES: usize = 256 * 1024;
-
-const FORBIDDEN_GLOBALS: &[&str] = &[
-    "__exactNativeCall",
-    "__exactDirect",
-    "Date",
-    "localStorage",
-    "sessionStorage",
-    "indexedDB",
-    "fetch",
-    "XMLHttpRequest",
-    "WebSocket",
-    "EventSource",
-    "navigator",
-    "window",
-    "document",
-    "location",
-    "history",
-    "performance",
-    "crypto",
-    "eval",
-    "Function",
-    "setTimeout",
-    "setInterval",
-    "requestAnimationFrame",
-    "queueMicrotask",
-    "Worker",
-    "SharedWorker",
-    "BroadcastChannel",
-    "process",
-    "Bun",
-    "Deno",
-    "require",
-    "globalThis",
-    "self",
-    "top",
-    "parent",
-    "frames",
-];
 
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct AppModule {
@@ -68,7 +30,11 @@ pub(crate) struct AppModule {
     /// Local names backed by app.ts, app.rs or a typed package operation.
     pub(crate) exports: BTreeSet<String>,
     pub(super) assets: BTreeMap<String, Vec<u8>>,
+    /// The standalone entry includes app.ts.
+    pub(crate) typescript: bool,
     pub(crate) local_imports: bool,
+    pub(super) iterator_sources: BTreeSet<String>,
+    pub(crate) owned_sources: bool,
     pub(crate) client: Option<Client>,
     pub(crate) wasm_paths: Vec<String>,
     pub(crate) extra_modules: Vec<String>,
@@ -82,6 +48,7 @@ impl AppModule {
         Self {
             asset_path: APP_SOURCES.into(),
             exports: names.into_iter().collect(),
+            owned_sources: true,
             client,
             ..Self::default()
         }
@@ -92,7 +59,11 @@ impl AppModule {
     }
 
     pub(crate) fn has_owned_sources(&self) -> bool {
-        self.asset_path == APP_SOURCES
+        self.owned_sources || self.asset_path == APP_SOURCES
+    }
+
+    pub(crate) fn has_standalone_asset(&self) -> bool {
+        !self.asset_path.is_empty() && self.asset_path != APP_SOURCES
     }
 
     pub(crate) fn attach(mut self, plan: &mut Plan, assets: &mut BTreeMap<String, Vec<u8>>) {
@@ -121,6 +92,19 @@ impl AppModule {
 /// True when `row` is answered by the bundled browser ESM `app.ts` carrier.
 pub(crate) fn resource(plan: &Plan, row: &ResourcesRow) -> bool {
     plan.facts.app_module.enabled() && plan.facts.app_module.has_source(plan.str(row.source))
+}
+
+/// A page can use the module adapter without displaying intermediate results.
+pub(crate) fn script_streams(plan: &Plan) -> bool {
+    let module = &plan.facts.app_module;
+    let names = &module.iterator_sources;
+    module.local_imports
+        && !names.is_empty()
+        && plan.resources.iter().enumerate().any(|(i, row)| {
+            row.each.is_empty()
+                && plan.pagination(ResourcesId(i as u32)).is_none()
+                && names.contains(plan.str(row.source))
+        })
 }
 
 /// True when this plan needs the ESM dispatcher.
@@ -204,6 +188,7 @@ pub(crate) fn prepare_with_direct(
     required_exports: &[String],
     client: Option<Client>,
     plan: &exact_plan::Plan,
+    map: &contract::SourceMap,
     resolve: &mut crate::ResolveInput,
     private: Option<&mut PrivateMaps>,
     direct: Option<DirectLink<'_>>,
@@ -218,6 +203,7 @@ pub(crate) fn prepare_with_direct(
     let mut maps = private.as_ref().map(|_| Vec::new());
     let mut grants = GrantedCapabilities::default();
     let mut local = false;
+    let mut iterator_sources = BTreeSet::new();
     let mut direct_fns = BTreeSet::new();
     let mut direct_table = false;
     let mut required = vec![(0, required_exports.to_vec())];
@@ -260,6 +246,9 @@ pub(crate) fn prepare_with_direct(
             .with_build_nodes(true)
             .build(&parsed.program)
             .semantic;
+        if modules.is_empty() && map.imports_module_stream() {
+            iterator_sources = admit::iterator_sources(&semantic, required_exports);
+        }
         // Linking consumes runtime imports. Only the checker needs the rest.
         let mut imports = parsed.module_record.requested_modules;
         if (imports.keys()).any(|id| id.starts_with(exact_js_ts_build::CONVEX)) {
@@ -368,7 +357,7 @@ pub(crate) fn prepare_with_direct(
     let has_direct_imports = !direct_fns.is_empty() || direct_table;
     let bundled_with_direct = has_direct_imports && (local || account || client.is_some());
     if bundled_with_direct {
-        // Esbuild wraps `local` in an IIFE (`bind`) and `account`/`client` in an async factory
+        // The bundler wraps `local` in a function (`bind`) and `account`/`client` in an async factory
         // (`create`) where nested ES imports are illegal; route through a virtual bridge module
         // reading `__exactDirect` and prepend the static ES import at the top of the output.
         let bridge_idx = modules.len();
@@ -392,7 +381,8 @@ pub(crate) fn prepare_with_direct(
     }
     if local {
         use exact_js_ts_build::{bundle_local_esm, BuildMode, BuildRequest};
-        let contract_dts = contract::typescript(plan)?;
+        let mut contract_dts = contract::typescript(plan)?;
+        map.declare_stream_reads(plan, &mut contract_dts);
         let req = BuildRequest {
             app_dir: root,
             entry_file: super::MODULE,
@@ -500,7 +490,9 @@ pub(crate) fn prepare_with_direct(
         inputs,
         AppModule {
             asset_path: path(0),
+            typescript: true,
             local_imports: local,
+            iterator_sources,
             client,
             exports: required_exports.iter().cloned().collect(),
             assets,
@@ -865,7 +857,7 @@ fn transpile_and_admit(
         }
     }
 
-    let js = apply_edits(source, edits, positions);
+    let js = erase::apply(source, edits, positions);
 
     // Fail-closed: verify stripped output parses cleanly as standard browser ESM.
     let js_alloc = oxc_allocator::Allocator::default();
@@ -874,45 +866,6 @@ fn transpile_and_admit(
         return Err(format!("app.ts has syntax that the web cannot turn into JavaScript, such as an enum or a parameter property: {error}"));
     }
     Ok((js, exports))
-}
-
-fn apply_edits(
-    source: &str,
-    mut edits: Vec<(Span, String)>,
-    mut positions: Option<&mut MapWriter>,
-) -> String {
-    // Outer edits own nested syntax. For equal spans a replacement takes priority.
-    edits.sort_by_key(|(span, text)| (span.start, std::cmp::Reverse(span.end), text.is_empty()));
-    let mut out = String::with_capacity(source.len());
-    let mut at = 0;
-    let mut removed = false;
-    for (span, text) in edits {
-        if span.start < at {
-            if removed && text.is_empty() && span.end > at {
-                if let Some(map) = &mut positions {
-                    map.remove(&source[at as usize..span.end as usize]);
-                }
-                at = span.end;
-            }
-            continue;
-        }
-        let copied = &source[at as usize..span.start as usize];
-        if let Some(map) = &mut positions {
-            map.copy(copied);
-            map.remove(span.source_text(source));
-            map.insert(&text);
-        }
-        out.push_str(copied);
-        out.push_str(&text);
-        at = span.end;
-        removed = text.is_empty();
-    }
-    let rest = &source[at as usize..];
-    if let Some(map) = positions {
-        map.copy(rest);
-    }
-    out.push_str(rest);
-    out
 }
 
 /// Express a Contract value at a JavaScript call boundary, naming record fields by their declared type.
@@ -1035,11 +988,10 @@ pub(crate) fn request_id(plan: &Plan) -> &'static str {
 
 // An owned source gets a private copy of each list, including those inside
 // records. Compare only the immutable Contract inputs, never the module's copy.
-fn reuse_inputs(plan: &Plan, row: &ResourcesRow) -> bool {
+pub(crate) fn reuse_inputs(plan: &Plan, row: &ResourcesRow) -> bool {
     plan.facts.app_module.has_owned_sources()
         && !crate::admission::auth::declared(plan)
         && plan.resource_pages.is_empty()
-        && row.each.is_empty()
         && resource(plan, row)
         && plan.sources.iter().any(|s| {
             s.name == row.source
@@ -1052,6 +1004,12 @@ fn reuse_inputs(plan: &Plan, row: &ResourcesRow) -> bool {
         })
 }
 
+pub(crate) fn split_arguments(plan: &Plan, row: &ResourcesRow) -> Result<(String, String), String> {
+    let raw = request_arguments(plan, row, false)?.join(",");
+    let indexed = request_arguments(plan, row, true)?;
+    Ok((raw, source_arguments(plan, plan.str(row.source), &indexed)?))
+}
+
 /// Emit the `resources[i]` table entry for a resource backed by `app.ts` ESM.
 pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, String> {
     if !row.each.is_empty() {
@@ -1060,13 +1018,8 @@ pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, St
     let initial = crate::resource::sources::resource(plan, row)?;
     let source_name = plan.str(row.source);
     let args = if reuse_inputs(plan, row) {
-        let raw = request_arguments(plan, row, false)?;
-        let indexed = request_arguments(plan, row, true)?;
-        let encoded = source_arguments(plan, source_name, &indexed)?;
-        format!(
-            "rawArgs:()=>[{}],args(args=this.rawArgs()){{return [{encoded}]}}",
-            raw.join(",")
-        )
+        let (raw, encoded) = split_arguments(plan, row)?;
+        format!("rawArgs:()=>[{raw}],args(args=this.rawArgs()){{return [{encoded}]}}")
     } else {
         format!("args:()=>[{}]", arguments(plan, row)?)
     };
@@ -1108,15 +1061,35 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     }
     let module = &plan.facts.app_module;
     let account = crate::admission::auth::declared(plan);
-    let mut load = format!("import({})", quote(&format!("/{}", module.asset_path)));
+    // Import off the session stack so the browser need not reparse it to locate the caller.
+    let path = quote(&format!(
+        "{}{}",
+        crate::embed_build::root(plan),
+        module.asset_path
+    ));
+    let mut load = format!("Promise.resolve().then(()=>import({path}))");
     let owned = module.has_owned_sources();
-    if owned {
+    if owned && module.asset_path == APP_SOURCES {
         load = if account {
             "$modReady.then(h=>{accountStill(gen);return h.dataSources()})"
         } else {
             "$modReady.then(h=>h.dataSources())"
         }
         .to_owned();
+    } else if owned {
+        load = if module.client.is_some() {
+            format!(
+                "Promise.all([$modReady.then(h=>h.dataSources()),{load}]).then(([a,b])=>({{create:async c=>Object.assign(await a.create(c),b.create()),'exact:close':b['exact:close']}}))"
+            )
+        } else if account {
+            format!(
+                "Promise.all([$modReady.then(h=>{{accountStill(gen);return h.dataSources()}}),{load}.then(m=>{{accountStill(gen);return m.create()}})]).then(([a,b])=>Object.assign({{}},a,b))"
+            )
+        } else {
+            format!(
+                "Promise.all([$modReady.then(h=>h.dataSources()),{load}]).then(([a,b])=>Object.assign({{}},a,b))"
+            )
+        };
     } else if account && !module.local_imports {
         // Package imports export bind instead. Each call binds to its own login-checked lease.
         load.push_str(".then(m=>{accountStill(gen);return m.create({})})");
@@ -1181,11 +1154,15 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         crate::resource::sources::keyed(plan),
         "familyRows(resources[row.family]);",
     );
-    let (stream, retire_stream, start) = if owned || module.client.is_some() {
-        let stream =
-            crate::routes::select_template(include_str!("source-stream.js"), "owned", owned);
+    let scripts = script_streams(plan);
+    let iterators = scripts || module.client.is_some();
+    let (stream, retire_stream, start) = if owned || iterators {
+        use crate::routes::select_template;
+        let stream = select_template(include_str!("source-stream.js"), "owned", owned);
+        let stream = select_template(&stream, "client", module.client.is_some());
+        let stream = select_template(&stream, "script", scripts);
         (
-            crate::routes::select_template(&stream, "client", module.client.is_some()),
+            select_template(&stream, "iterator", iterators),
             "$retireSources();",
             "$sourceResult(i,seq,v,settle)",
         )
@@ -1195,10 +1172,14 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     let wasm = module.links_wasm();
     let call = choose(owned, "$sourceCall(fn,args)", "fn(...args)");
     let live = "{read:seq,live:()=>resources[i]?.seq===seq&&resources[i].pending}";
-    let release_inner = if wasm {
-        "m['exact:with']?m['exact:with']($ac.signal,()=>fn(...args)):fn(...args)"
-    } else {
-        call
+    let release_inner = match (owned, wasm) {
+        (true, true) => {
+            "m['exact:with']?m['exact:with']($ac.signal,()=>$sourceCall(fn,args)):$sourceCall(fn,args)"
+        }
+        (false, true) => {
+            "m['exact:with']?m['exact:with']($ac.signal,()=>fn(...args)):fn(...args)"
+        }
+        (_, false) => call,
     };
     let call = crate::test_hooks::source_call(plan, "fnName", "args", call, live);
     let release_call = crate::test_hooks::source_call(plan, "fnName", "args", release_inner, live);
@@ -1234,11 +1215,26 @@ pub(crate) fn runtime(plan: &Plan) -> String {
                }}));\
              }}"
         );
+        // The first yield clears pending. Its iterator still owns the module calls.
+        let active = choose(
+            scripts,
+            "(resources[i].pending||$readers.get(i)?.seq===seq)",
+            "resources[i].pending",
+        );
+        let sweep = "for(const [lease,live]of $appScopes)if(hidden||!live()){$appScopes.delete(lease);lease.abort();}";
+        let (loader, retire) = if scripts {
+            (
+                format!("{loader}function $retireScopes(){{{sweep}}}"),
+                "$retireScopes();",
+            )
+        } else {
+            (loader, sweep)
+        };
         (
             "false",
             loader,
-            "for(const [lease,live]of $appScopes)if(hidden||!live()){$appScopes.delete(lease);lease.abort();}",
-            format!(",()=>{current}resources[i]?.seq===seq&&resources[i].pending"),
+            retire,
+            format!(",()=>{current}resources[i]?.seq===seq&&{active}"),
         )
     } else {
         (
@@ -1266,7 +1262,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         )
     };
     let keeps_records = plan.facts.keeps_records.get()
-        && crate::number_rows::repeats(plan, |row| resource(plan, row));
+        && crate::number_rows::repeats(plan, |_, row| resource(plan, row));
     let [answer, late_answer] = [("row", "out"), ("cur", "val")].map(|(row, value)| {
         let answer = format!("{row}.decode({value})");
         if keeps_records {
@@ -1280,7 +1276,8 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         crate::resource::sources::engine_words(plan, crate::resource::sources::APP_FIELDS.into())
     });
     // The snapshot restores the inputs with lastKey on a refused turn.
-    let (forget, prepare) = if plan.resources.iter().any(|r| reuse_inputs(plan, r)) {
+    let reusable = |r: &ResourcesRow| r.each.is_empty() && reuse_inputs(plan, r);
+    let (forget, prepare) = if plan.resources.iter().any(reusable) {
         ("row.previousArgs=null;", concat!(
             "const raw=row.rawArgs?.();",
             "if(raw&&row.enabled&&!forced.has(i)&&row.previousArgs?.every((v,j)=>Object.is(v,raw[j])))continue;",

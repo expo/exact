@@ -7,7 +7,7 @@ use std::{collections::BTreeMap, rc::Rc};
 const LIMIT: u8 = 64;
 
 // Charge each copy before a nested choice can double the text again.
-const BUDGET: usize = 16 << 20;
+pub(super) const BUDGET: usize = 16 << 20;
 const EXHAUSTED: &str = "expression probe exceeded its work budget";
 
 impl Scope {

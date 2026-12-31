@@ -321,16 +321,13 @@ impl Resource {
                 return pages.ask(self, plan, run, scope, demand, prior, seal);
             }
         }
-        let force = matches!(demand, Demand::Refresh);
+        let force = matches!(demand, Demand::Refresh | Demand::Restart);
         if let Some(family) = MEMBERS.then(|| self.family()).flatten() {
             let reply = match prior {
                 Some(Question::Family(update)) => update.get::<members::Land>(),
                 _ => None,
             };
             return family.ask(self, plan, run, scope, demand, reply, seal);
-        }
-        if demand == Demand::Close {
-            return Ok(Some(Question::Unmount(self.placeholder.clone())));
         }
         self.ask_one(&self.held, plan, run, scope, force, sample, seal)
     }

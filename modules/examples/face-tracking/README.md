@@ -94,7 +94,23 @@ For example, read left blink at 8 and jaw opening at 24. The model supplies
 51 matching weights. The adapter ignores `_neutral` and leaves `tongueOut`
 at zero. Slots 52–55 are the camera-relative head quaternion in x, y, z, w
 order. Hold the camera steady when comparing with world-space motion.
-The model supplies no eye transforms, so slots 56–63 hold two identities.
+Apply slots 56–59 to the subject’s left eye joint and 60–63 to the right,
+both relative to the head and in x, y, z, w order. Positive x rotation
+turns the eyes down. Positive y rotation turns them toward the right of
+the unmirrored image (the subject’s left). Let the joints inherit the
+head turn once.
+
+These are animation estimates. The adapter measures each
+[iris center](https://github.com/google-ai-edge/mediapipe/blob/master/mediapipe/modules/face_landmark/tensors_to_face_landmarks_with_attention.pbtxt)
+from the midpoint of the corners horizontally and the midpoint of the
+lids vertically, in units of eye width. A shift of one fifth of the width
+along one axis gives about 23° of turn. Each axis alone tops out at 33°.
+The estimate has no twist or individual calibration. Lid motion, head angle
+and camera perspective can shift the result. Don’t use it to select a
+screen target. Missing landmarks or a lid gap below 10% of eye width give
+identity. If you call `AvatarFrames.accept` directly, pass the upright
+width divided by height as a float before the detector lambda. The two-argument
+form assumes a square image.
 
 ## Check the installed camera
 
@@ -124,7 +140,8 @@ For a local test, put this in `receive` in the installed `android/Provider.kt`.
 if (values == null) android.util.Log.i("Avatar", "reset")
 else {
     check(values.size == 64)
-    android.util.Log.i("Avatar", "jaw=${values[24]}")
+    android.util.Log.i("Avatar", "jaw=${values[24]} headY=${values[53]} " +
+        "leftY=${values[57]} rightY=${values[61]}")
 }
 ```
 
@@ -136,7 +153,10 @@ Grant access on the next press. In `adb logcat -s Avatar`, check that the
 jaw score rises as the mouth opens. If the emulator holds the first frame,
 compare two runs with the closed and open expressions as the first frame. Press Stop while the face is visible.
 Expect one reset and no active client in `adb shell dumpsys media.camera`.
-Repeat with Home in place of Stop. Remove the logging before shipping.
+Repeat with Home in place of Stop. To check direction, look at the lens
+while turning the face toward the right of the unmirrored image. Expect
+positive head Y and negative eye Y on both sides. Turn the other way and
+check that all three signs reverse. Remove the logging before shipping.
 
 ## Run a manual check on Android
 

@@ -96,5 +96,7 @@
 # A fragment without the split runtime chooses its own scroll code (+1 line).
 # A split divider leaves keyboard shortcuts alone, and a list keeps marked text (+2 lines).
 # Back focuses the opener before the browser confirms it, and an open dialog keeps focus (+41 lines).
+# Back keeps the keyboard, the lower sheets and untouched panes as they were (+27 lines).
+# Shared lists and searches choose between more forms of an expression (+12 lines).
 # Changes land side by side, so the limit keeps room for about thirty lines.
-lines = 5988
+lines = 6020

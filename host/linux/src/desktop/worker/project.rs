@@ -52,6 +52,7 @@ impl Inner {
 
 #[cfg_attr(test, derive(Default))]
 pub(super) struct Pictures<'a> {
+    pub previous: u64,
     pub palette: paint::Palette,
     /// The presenter composes every box itself, so none is painted into the ground.
     pub whole: bool,
@@ -143,6 +144,7 @@ pub(super) fn project<const MOTION: bool>(
     routed: bool,
     parts: &HashMap<u32, exact_core_engine::ReorderPart>,
     Pictures {
+        previous,
         palette,
         whole,
         #[cfg(feature = "commands")]
@@ -166,6 +168,7 @@ pub(super) fn project<const MOTION: bool>(
     let active = visits.active;
     let scene = host.view.snapshot;
     let companion = host.view.companion;
+    let skip = MOTION && crate::skip_transitions(companion, previous);
     #[cfg(all(feature = "commands", feature = "origin"))]
     let addresses = std::cell::OnceCell::new();
     for meta in companion.nodes.values() {
@@ -302,8 +305,9 @@ pub(super) fn project<const MOTION: bool>(
             in_dialog = true;
             if top == Some(node) {
                 let motion = meta.motion.take().filter(|_| MOTION);
-                let motion = motion
-                    .map(|m| motion::Motion::read(*m, host.engine.plan(), scene, companion, node));
+                let motion = motion.map(|m| {
+                    motion::Motion::read(*m, host.engine.plan(), scene, companion, node, skip)
+                });
                 dialog = Some(Modal {
                     target: Target {
                         visit: active,
@@ -358,6 +362,8 @@ pub(super) fn project<const MOTION: bool>(
             .flatten();
         let mut photo = photos.remove(&node);
         let mut graphic = drawings.remove(&node);
+        // The uniform renderer draws each symbol that the package has.
+        symbol = symbol.filter(|_| !(cfg!(feature = "uniform") && graphic.is_some()));
         let clips = scene.row::<exact_scene::ClipRect>(node).is_some();
         let row = lines.and_then(|rows| rows.get(&node)).copied();
         let mut group = false;
@@ -457,6 +463,12 @@ pub(super) fn project<const MOTION: bool>(
         // that has lost its last child can still hold that child's exit. An image is a box too,
         // and the widget that draws it takes its opacity.
         let pictured = symbol.is_some() || photo.is_some() || graphic.is_some();
+        // One without a picture is in the lines of a text, or has no source.
+        #[cfg(feature = "uniform")]
+        let kind = match kind {
+            Kind::Image if !pictured => Kind::Box,
+            kind => kind,
+        };
         let fades = !whole
             && !pictured
             && matches!(kind, Kind::Box | Kind::Scroll)
@@ -653,9 +665,9 @@ pub(super) fn project<const MOTION: bool>(
             }
             Kind::Pressable => {
                 let child = &item.children[0];
-                symbol = icon(*child);
                 photo = photos.remove(child);
                 graphic = drawings.remove(child);
+                symbol = icon(*child).filter(|_| !(cfg!(feature = "uniform") && graphic.is_some()));
                 delegated.insert(*child);
                 if let Some((_, title)) = scene.row::<Text>(*child) {
                     title.clone()
@@ -751,7 +763,7 @@ pub(super) fn project<const MOTION: bool>(
             Kind::Progress => String::new(),
             Kind::Field => paint::field_value(scene, companion, host.view.typed, node).to_owned(),
             _ if pictured => String::new(),
-            Kind::Box if flags & (flag::SCROLLS | flag::EDITABLE | flag::PRESSABLE) == 0 => {
+            Kind::Box if flags & (flag::SCROLLS | flag::EDITABLE) == 0 => {
                 passive = meta.semantic_tag.as_deref() != Some("label")
                     && background.is_none()
                     && material(palette, &meta).is_none()
@@ -1019,7 +1031,7 @@ pub(super) fn project<const MOTION: bool>(
             style,
             meta,
             motion: match motion
-                .map(|m| motion::Motion::read(*m, host.engine.plan(), scene, companion, node))
+                .map(|m| motion::Motion::read(*m, host.engine.plan(), scene, companion, node, skip))
             {
                 Some(Ok(motion)) => Some(motion.place(scene, companion, node)),
                 Some(Err(why)) => {
@@ -1069,6 +1081,8 @@ pub(super) fn project<const MOTION: bool>(
         },
         batch.then_some(&mut *fills),
         &|id| effects.get(id),
+        #[cfg(feature = "motion-ends")]
+        &[],
         None,
         Default::default(),
     );

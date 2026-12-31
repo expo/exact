@@ -61,16 +61,28 @@ pub enum Face {
     Given(String),
 }
 
+impl Status {
+    fn rows(&self) -> impl Iterator<Item = &Row> {
+        self.menu.iter().flatten().chain([&self.button])
+    }
+}
+
 impl Placed {
     #[cfg(all(feature = "tray", feature = "origin"))]
     pub(crate) fn status(&self) -> &[Status] {
         &self.status
     }
 
+    /// Whether the person used an icon or a row of its menu, and not the app's window.
+    pub(crate) fn holds(&self, [node, generation]: [u32; 2]) -> bool {
+        let mut rows = self.status.iter().flat_map(Status::rows);
+        rows.any(|row| (row.node, row.generation) == (node, generation))
+    }
+
     /// The buttons and rows that a panel can press.
     pub(crate) fn icons(&self) -> impl Iterator<Item = &Row> {
         let enabled = self.status.iter().filter(|s| s.button.enabled);
-        enabled.flat_map(|s| s.menu.iter().flatten().chain([&s.button]))
+        enabled.flat_map(Status::rows)
     }
 }
 
@@ -246,7 +258,7 @@ impl<
         };
         let children = &self.snapshot.item(status.button.node)?.children;
         children.iter().find_map(|id| {
-            if let Some(rows) = artwork.vectors.get(id) {
+            if let Some(rows) = artwork.drawings.vectors.get(id) {
                 let palette = crate::paint::Palette {
                     dark,
                     ..Default::default()

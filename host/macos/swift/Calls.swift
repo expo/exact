@@ -17,9 +17,17 @@ final class MacCalls: AppWorker {
   private var awaitingComposition = false
 
   static func start(_ host: SessionView, plan: Data, bytes: Data, library: String?) -> Bool {
-    let worker = withDecodedPlanBytes(plan) {
-      MacCalls(owner: host, plan: $0, ibc: bytes, library: library)
-    }
+    let worker: MacCalls? =
+      if host.appHandle != nil || plan.isEmpty {
+        MacCalls(
+          owner: host, app: host.appHandle, plan: UnsafeBufferPointer(start: nil, count: 0),
+          ibc: bytes, library: library
+        )
+      } else {
+        withDecodedPlanBytes(plan) {
+          MacCalls(owner: host, plan: $0, ibc: bytes, library: library)
+        }
+      }
     guard let worker else {
       host.presentRefusal("Cannot start the app worker. Check the bundled plan and app data.")
       return false

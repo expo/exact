@@ -645,3 +645,353 @@ export function summary(least: number): string {
     let web = exact(&["test", "web"], dir.path());
     assert_all_tests_passed(&web, "mixed Rust+Blood+TS web");
 }
+
+#[test]
+#[ignore = "compiles app.cpp and app.rs for hostless and Chrome exact test"]
+fn cpp_guide_example_and_mixed_rust_cpp_ts_pass_hostless_and_web() {
+    let guide = tempfile::tempdir().unwrap();
+    fs::write(
+        guide.path().join("app.json"),
+        r#"{"name":"Trips","app":{"id":"com.example.trips","name":"Trips"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        guide.path().join("app.contract"),
+        r#"type Trip = {
+  name: string,
+  km: number,
+  minutes: number,
+}
+
+type Summary = {
+  count: number,
+  km: number,
+  fastest: string,
+}
+
+type Saved = {
+  name: string,
+}
+
+component App:
+  state least = 0
+  state draft = ""
+  resource trips = trips() as shape Trip[] else empty()
+  resource summary = summarize(trips, least) as shape Summary
+  mutation saved as shape Saved refreshes trips
+  derive saveCode = match failure(saved) { case some(f) => f.code, case none => "" }
+  action edit(v: string):
+    draft = v
+  action save:
+    send saved = addTrip(draft, 12)
+  action onlyLong:
+    least = 10
+  view:
+    column gap=8 padding=16:
+      text `Trips: ${summary.count}, ${summary.km} km, fastest: ${summary.fastest}` testId="summary"
+      button "Only long trips" press=onlyLong testId="long"
+      input value=draft input=edit aria-label="Name" placeholder="Name" testId="draft"
+      button "Add 12 km" press=save testId="save"
+      if saveCode != "":
+        text `Not saved: ${saveCode}` role="status" testId="save-code"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        guide.path().join("app.cpp"),
+        r#"#include "exact_types.hpp"
+
+struct App {
+    std::vector<Trip> added;
+
+    exact::Task<exact::Table<Trip>> trips() {
+        exact::TableBuilder<Trip> b(2u + added.size());
+        b.push(Trip{ "Harbor", 4.0, 14.0 });
+        b.push(Trip{ "Forest", 18.0, 52.0 });
+        for (const auto &t : added) b.push(t);
+        co_return co_await b.finish();
+    }
+
+    exact::Task<Summary> summarize(exact::Table<Trip> trips, double least) {
+        co_return trips.rows([least](exact::Rows<Trip> rows) {
+            Summary out{ 0.0, 0.0, "none" };
+            double best = 0.0;
+            for (auto trip : rows) {
+                if (trip.km() < least) continue;
+                out.count += 1.0;
+                out.km += trip.km();
+                double speed = trip.km() / trip.minutes();
+                if (speed > best) {
+                    best = speed;
+                    out.fastest = std::string(trip.name());
+                }
+            }
+            return out;
+        });
+    }
+
+    exact::Task<Saved> addTrip(std::string name, double km) {
+        std::string clean = exact::detail::trim_copy(name);
+        if (clean.empty()) {
+            co_return exact::Error::code("E_EMPTY", "A name is required");
+        }
+        added.push_back(Trip{ clean, km, 30.0 });
+        co_return Saved{ clean };
+    }
+};
+
+EXACT_EXPORT(App, trips, summarize, addTrip);
+"#,
+    )
+    .unwrap();
+    fs::write(
+        guide.path().join("app.test.contract"),
+        r#"test "Adds a trip and refuses an empty name":
+  expect text "summary" == "Trips: 2, 22 km, fastest: Forest"
+  tap "save"
+  expect text "save-code" == "Not saved: E_EMPTY"
+  type "draft" "Coast"
+  tap "save"
+  expect text "summary" == "Trips: 3, 34 km, fastest: Coast"
+"#,
+    )
+    .unwrap();
+
+    let guide_hostless = exact(&["test"], guide.path());
+    assert_all_tests_passed(&guide_hostless, "C++ guide example hostless");
+    let guide_web = exact(&["test", "web"], guide.path());
+    assert_all_tests_passed(&guide_web, "C++ guide example web");
+
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.mixed.cpp","name":"MixedCpp"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.contract"),
+        r#"type Order = { price: number, quantity: number }
+type Total = { amount: number, orders: number }
+
+component App:
+  resource r = fromRust() as shape string
+  resource c = fromCpp() as shape string
+  resource s = combined(10) as shape string
+  view:
+    column:
+      text r testId="rust"
+      text c testId="cpp"
+      text s testId="summary"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.rs"),
+        r#"use exact_app::{Error, Rows};
+use exact_types::Order;
+
+#[derive(Default)]
+struct RustPart;
+exact_app::export!(RustPart: fromRust; rustCount);
+impl RustPart {
+    async fn from_rust(&self) -> Result<String, Error> { Ok("rust-ok".into()) }
+}
+fn rustCount(orders: Rows<'_, Order>) -> f64 { orders.len() as f64 }
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.cpp"),
+        r#"#include "exact_types.hpp"
+
+struct CppPart {
+    exact::Task<std::string> fromCpp() {
+        co_return std::string("cpp-ok");
+    }
+};
+
+static Total cppTotal(exact::Rows<Order> orders, double least) {
+    Total t{ 0.0, 0.0 };
+    for (auto o : orders) {
+        if (o.price() >= least) {
+            t.amount += o.price() * o.quantity();
+            t.orders += 1.0;
+        }
+    }
+    return t;
+}
+
+EXACT_EXPORT(CppPart, fromCpp);
+EXACT_EXPORT_DIRECT(cppTotal);
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.ts"),
+        r#"import { rustCount, cppTotal } from "exact:app";
+import { table } from "exact:table";
+
+const orders = table.Order([
+  { price: 4, quantity: 10 },
+  { price: 12.5, quantity: 2 },
+  { price: 30, quantity: 1 },
+]);
+
+export function combined(least: number): string {
+  const n = rustCount(orders);
+  const t = cppTotal(orders, least);
+  return `${n}:${t.orders}:${t.amount}`;
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.test.contract"),
+        r#"test "mixed Rust + C++ + TS sources and shared table direct calls":
+  expect text "rust" == "rust-ok"
+  expect text "cpp" == "cpp-ok"
+  expect text "summary" == "3:2:55"
+"#,
+    )
+    .unwrap();
+
+    let hostless = exact(&["test"], dir.path());
+    assert_all_tests_passed(&hostless, "mixed Rust+C+++TS hostless");
+    let web = exact(&["test", "web"], dir.path());
+    assert_all_tests_passed(&web, "mixed Rust+C+++TS web");
+}
+
+#[test]
+#[ignore = "compiles C++, Zig, Laser S, and Blood beside a TypeScript dataActor"]
+fn hostless_data_actor_in_app_ts_beside_multi_language_compiled_apps() {
+    use exact_library_build::{test_compiler, Language};
+
+    let cases: &[(Language, &str)] = &[
+        (
+            Language::Cpp,
+            r#"#include "exact_types.hpp"
+struct ActorCpp {
+    uint32_t calls = 0;
+    exact::Task<std::string> banner(double step) {
+        calls += 1;
+        co_return "cpp#" + std::to_string(calls) + "@" + std::to_string(static_cast<uint32_t>(step));
+    }
+};
+static double scale(double value) { return value * 10.0; }
+EXACT_EXPORT(ActorCpp, banner);
+EXACT_EXPORT_DIRECT(scale);
+"#,
+        ),
+        (
+            Language::Zig,
+            r#"const std = @import("std");
+const exact = @import("exact_app");
+pub const exact_sources = .{"banner"};
+pub const exact_direct = .{"scale"};
+pub const App = struct {
+    calls: u32 = 0,
+    pub fn banner(self: *App, call: *exact.Call, step: f64) void {
+        self.calls += 1;
+        const out = std.fmt.allocPrint(call.turnAllocator(), "zig#{d}@{d}", .{ self.calls, @as(u32, @intFromFloat(step)) }) catch {
+            call.fail("E_OOM", "oom");
+            return;
+        };
+        call.answer(out);
+    }
+};
+pub fn scale(value: f64) f64 { return value * 10.0; }
+"#,
+        ),
+        (
+            Language::Laser,
+            r#"use exact_app
+use exact_types
+const EXACT_SOURCES = "banner"
+const EXACT_DIRECT = "scale"
+record App:
+	calls: u32
+fn banner(edit app: App, call: u64, step: f64):
+	app.calls += 1
+	var out: u8[+]
+	out.add_all("laser#")
+	out.add_number(app.calls)
+	out.add(64)
+	out.add_number(u32(step))
+	answer_banner(call, out)
+fn scale(value: f64) -> f64:
+	return value * 10.0
+"#,
+        ),
+        (
+            Language::Blood,
+            r#"namespace app
+pub const EXACT_SOURCES: str = "banner"
+pub const EXACT_DIRECT: str = "scale"
+pub struct App { pub calls: u32 }
+pub fn app_init() -> App { App { calls: 0 } }
+pub fn banner(mut app: App, call: exact.Call, step: f64) needs { exact.Host } {
+    app.calls = app.calls + 1
+    let s: u32 = step.to_u32()
+    exact_types.answer_banner(call, "blood#${app.calls}@${s}")
+}
+pub fn scale(value: f64) -> f64 { value * 10.0 }
+"#,
+        ),
+    ];
+
+    for &(lang, code) in cases {
+        if !test_compiler(lang) {
+            continue;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("app.json"),
+            r#"{"app":{"id":"dev.exact.test.actor.lang","name":"ActorLang"},"dataActor":{"scope":"session-reset","sources":["nextScore"]}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("app.contract"),
+            r#"routes nav:
+  tab home "/"
+  tab account "/account"
+    when signedIn else redirect signedOut
+  signedOut "/out"
+
+component App:
+  state signedIn = true
+  state step = 1
+  resource banner = banner(step) as shape string
+  resource score = nextScore(step) as shape number
+  action bump:
+    step = step + 1
+  action leave:
+    signedIn = false
+  view:
+    column:
+      text `${top(nav).name}:${banner}:${score}` testId="status"
+      button "Bump" press=bump testId="bump"
+      button "Leave" press=leave testId="leave"
+"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join(lang.file_name()), code).unwrap();
+        fs::write(
+            dir.path().join("app.ts"),
+            "import { scale } from \"exact:app\";\nlet total = 0;\nexport function nextScore(step: number): number { total += scale(step); return total; }\n",
+        )
+        .unwrap();
+        let tag = lang.id();
+        fs::write(
+            dir.path().join("app.test.contract"),
+            format!(
+                "test \"dataActor beside {tag}\":\n  expect text \"status\" == \"home:{tag}#1@1:10\"\n  tap \"bump\"\n  expect text \"status\" == \"home:{tag}#2@2:30\"\n  tap \"leave\"\n  expect text \"status\" == \"signedOut:{tag}#1@2:20\"\n  tap \"bump\"\n  expect text \"status\" == \"signedOut:{tag}#2@3:50\"\n  expect no failures\n"
+            ),
+        )
+        .unwrap();
+        let out = exact(&["test"], dir.path());
+        assert_all_tests_passed(
+            &out,
+            &format!("hostless dataActor beside {}", lang.file_name()),
+        );
+    }
+}

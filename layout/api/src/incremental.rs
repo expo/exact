@@ -109,6 +109,11 @@ pub(crate) enum TxnUndo {
         parent_epoch: Epoch,
         parent_run: u64,
     },
+    /// The mark of a box whose record the turn had not saved when it changed the mark.
+    Held {
+        key: NodeKey,
+        old: observe::Held,
+    },
     AcceptedRoot {
         key: NodeKey,
         old: Option<Box<(SpaceId, Solver, FragmentId)>>,
@@ -374,6 +379,11 @@ impl TxnState {
     /// Whether the turn still has to save the record of `key`, once.
     fn saves_observed(&mut self, key: NodeKey) -> bool {
         self.active && !self.inserted(key) && self.observed_saved.insert(key)
+    }
+    /// Whether a rollback needs one field of the record of `key` that changes alone. A record saved
+    /// later in the turn has the new value, and is put back before the old one.
+    fn saves_observed_field(&self, key: NodeKey) -> bool {
+        self.active && !self.inserted(key) && !self.observed_saved.contains(&key)
     }
     fn inserted(&self, key: NodeKey) -> bool {
         key.index as usize >= self.initial_slots || self.recycled.contains(&key)
@@ -958,6 +968,14 @@ impl LayoutJob {
         if change != crate::style::StyleChangeKind::SelfOnly {
             self.child_changed(key);
         }
+        // Nothing asks a span again, but its parent or its old containing block can go on under the
+        // number of the run in its record.
+        if self.tree.parent(key).is_some_and(|parent| {
+            let solver = self.tree.style(parent).display.child_solver();
+            observe::has_no_record(solver, self.tree.style(key))
+        }) {
+            self.forget_parent_run(key, placed_by);
+        }
         if change != crate::style::StyleChangeKind::PlacementOnly {
             self.state.txn.mark_dirty(key);
         }
@@ -1141,7 +1159,7 @@ impl LayoutJob {
             self.state.txn.moved = true;
             // Another root may record its layouts, and it would reuse these answers.
             if !self.state.deferred.roots.is_empty() {
-                self.drop_answers_below(key);
+                self.drop_answers_below(key, true);
             }
             self.forget_parent_run(key, old_parent);
             self.leaves_containing_blocks(key);

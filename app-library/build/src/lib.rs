@@ -17,6 +17,7 @@ mod codegen_schema_c;
 pub mod codegen_swift;
 pub mod codegen_zig;
 mod cpp;
+pub mod delivery;
 pub mod desktop;
 pub mod direct;
 mod direct_blood;
@@ -33,6 +34,8 @@ mod kotlin;
 mod kotlin_android_tests;
 mod kotlin_maven;
 mod laser;
+#[cfg(test)]
+mod random_tests;
 pub mod rust_naming;
 mod services;
 mod swift;
@@ -47,8 +50,6 @@ mod typed_blood_tests;
 mod typed_c_tests;
 #[cfg(test)]
 mod typed_cpp_tests;
-#[cfg(test)]
-mod random_tests;
 #[cfg(test)]
 mod typed_kotlin_tests;
 #[cfg(test)]
@@ -66,6 +67,7 @@ pub use c::{c_headers, c_types_source};
 pub use capabilities::Host;
 pub use codegen::{ContractPlans, StringEnumDecl, TaggedEnumDecl, TaggedVariantDecl};
 pub use cpp::{cpp_headers, cpp_types_source};
+pub use delivery::delivery_digest;
 pub use desktop::{
     build_shared, check_desktop, library_file, uses_any, DesktopAppCode, EXPORT as DESKTOP_EXPORT,
 };
@@ -872,6 +874,18 @@ pub fn sends(manifest: &serde_json::Value) -> bool {
     })
 }
 
+/// Whether the app declares any `net.websocket` grant so the host links its native WebSocket client.
+pub fn opens_sockets(manifest: &serde_json::Value) -> bool {
+    manifest["grants"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|line| {
+            line.as_str()
+                .is_some_and(|line| capability(line) == "net.websocket")
+        })
+}
+
 /// Whether the app declares any `secret.keep` grant so the host links its native secret store.
 pub fn keeps_secrets(manifest: &serde_json::Value) -> bool {
     manifest["grants"]
@@ -1307,7 +1321,7 @@ impl Package<'_> {
         let release_profile = if self.target.starts_with("wasm32") {
             "opt-level = \"z\"\nlto = true\ncodegen-units = 1\npanic = \"abort\"\nstrip = true"
         } else {
-            "opt-level = 3\nlto = true\ncodegen-units = 1"
+            "opt-level = 3\nlto = true\ncodegen-units = 1\ndebug = \"line-tables-only\""
         };
         let sdk_path = self.root.join("app-library/sdk");
         let plans = self

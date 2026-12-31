@@ -898,7 +898,7 @@ fn menu_nodes(
         return_if!(above.into_iter().any(menu) || has(root, NavigationKey) => None);
         // The engine looks up entries by their key, also in an app without routes.
         let entry = entry_of(root);
-        single_mount_scope(plan, &comp_regions, root, entry)?;
+        let single = single_mount_scope(plan, &comp_regions, root, entry).is_some();
         let name = open_id_pattern(plan, &prop(root, Id)?);
         return_if!(!name.iter().any(|piece| matches!(piece, IdPiece::Lit(_))) => None);
         let scope = node_scope(plan, root)?;
@@ -941,7 +941,13 @@ fn menu_nodes(
                             || word(id, AccessibilityRole).as_deref() == Some("button"))
                         && !mounts.ancestors(&plan.node(id)).into_iter().any(menu)
                 };
-                !in_bar(id) && (link() || button()) && mounted_with(id)
+                let list = || {
+                    let node = plan.node(id);
+                    crate::classify::list_menu(plan, &node)
+                        && node.arm == plan.node(root).arm
+                        && !rows_around(plan, node.arm).is_empty()
+                };
+                !in_bar(id) && (link() || button()) && mounted_with(id) && (single || list())
             })
             .collect::<Vec<_>>();
         (!openers.is_empty()).then_some(openers)
@@ -1453,9 +1459,7 @@ pub fn inspect(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> Admiss
 
 /// Only a page button can use a named menu anchor.
 pub fn page_menu_anchor(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> bool {
-    if !uses_any_prop(plan, &[PropId::PositionAnchor]) {
-        return false;
-    }
+    return_if!(!uses_any_prop(plan, &[PropId::PositionAnchor]) => false);
     let mut built = Default::default();
     let mounts = Mounts::new(plan, &mut built);
     let mut anchors = BTreeSet::new();
@@ -1469,9 +1473,7 @@ pub fn unread_menu_bindings(
     inactive_site: fn(&Plan, NodesId) -> bool,
 ) -> Vec<(NodesId, BindingsId)> {
     use PropId::*;
-    if !uses_any_prop(plan, &[Popover]) {
-        return Vec::new();
-    }
+    return_if!(!uses_any_prop(plan, &[Popover]) => Vec::new());
     let mut built = Default::default();
     let mounts = Mounts::new(plan, &mut built);
     let mut page_anchors = BTreeSet::new();

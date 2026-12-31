@@ -73,13 +73,19 @@ class Elem {
   get isConnected() { let n = this; while (n.parentElement) n = n.parentElement; return n === root && !root.detached; }
   closest() { return null; }
   addEventListener(type, f) { ((this.listeners ??= {})[type] ??= []).push(f); }
-  emit(type) { for (const f of this.listeners?.[type] || []) f({ ...ev(), type, target: this }); }
+  emit(type) { for (const f of this.listeners?.[type] || []) f({ ...ev(), type, target: this, currentTarget: this }); }
   replaceChildren(...nodes) { this.children = []; for (const n of nodes) this.appendChild(n); }
 }
 const root = new Elem('div');
 const cur = new Elem('script');
 root.appendChild(cur);
+globalThis.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
 globalThis.document = {
+  getSelection: () => null,
   // A script can remove itself, and the next one is in the root again.
   get currentScript() { if (!cur.parentElement) root.appendChild(cur); return cur; },
   head: new Elem('head'),

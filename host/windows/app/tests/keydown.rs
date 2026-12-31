@@ -144,3 +144,31 @@ fn key_facts_follow_the_focused_button_through_bubbling() {
     }
     assert_eq!(log(&display), "save:true save:false");
 }
+
+#[test]
+fn a_key_keeps_the_order_of_its_commands_beside_a_picker() {
+    let mut display = open(
+        r#"component App:
+  action pick:
+    showPicker("docs")
+  action hear(k: string):
+    focus()
+    hideWindow()
+  view:
+    column keydown=hear:
+      button -exact-menu="status" aria-label="Import" press=pick:
+        image "symbol:star"
+      button "Import" testId="import" press=pick
+      input id="docs" type="file" display="none" aria-label="Document"
+"#,
+    );
+    for pressed in [false, true] {
+        if pressed {
+            click(&mut display, "import");
+            assert!(display.host.take_file().is_some());
+        }
+        display.host.take_window();
+        send(&mut display, Typed('h', NONE, false));
+        assert_eq!(display.host.take_window(), Some(false), "{pressed}");
+    }
+}

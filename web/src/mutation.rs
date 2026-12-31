@@ -522,6 +522,9 @@ pub(crate) fn script(
     let adopt_windows = page.window_baked || continued;
     let component_keys = !census.emitted_component_defs.is_empty();
     census.emitted_component_defs.clear();
+    if crate::shapes::shares_literals(plan) {
+        census.view_functions.share_reads();
+    }
     let view_functions = census.view_functions.take();
     let mut view = view?;
     let direct_ranges = plan.facts.range_selection.get()
@@ -644,7 +647,12 @@ pub(crate) fn script(
         )?;
         let mut template = plan.facts.replies.transport(plan, template, launch)?;
         if transport.pictures {
-            template.before("function release(){", include_str!("pictures.js"))?;
+            let pictures = crate::control_emission::select_template(
+                include_str!("pictures.js"),
+                "decoder",
+                crate::image_decoder::selected(plan),
+            );
+            template.before("function release(){", &pictures)?;
             template.after("function release(){", "dropPictures();")?;
         }
         let mut runtime = transaction_with_requests(
@@ -657,7 +665,7 @@ pub(crate) fn script(
             plan.facts
                 .drawings
                 .enabled()
-                .then(|| crate::drawing::runtime(&plan.facts.drawings))
+                .then(|| crate::drawing::runtime(plan))
                 .as_deref()
                 .map(|runtime| (runtime, crate::viewport_list::enabled(plan))),
         )?;
@@ -852,12 +860,12 @@ pub(crate) fn script(
         && (!delivery || plan.resource_pages.is_empty())
     {
         if flat && f.binding_graph.get() {
-            // Surface replies decode fresh arrays. Share each comparison across
+            // Surface records and replies decode fresh arrays. Share each comparison across
             // retained rows without keeping either immutable input alive.
             js.push_script(&crate::control_emission::select_template(
                 include_str!("cache-lists.js"),
                 "lists",
-                f.worlds.reads_records() && crate::bindings::compares_surface_lists(plan),
+                crate::bindings::compares_lists(plan),
             ));
         } else {
             js.push_str(crate::bindings::EQUALITY);
@@ -1009,7 +1017,7 @@ pub(crate) fn script(
                 let guard = crate::tx_patch::repeated_key_guard(plan);
                 (guard, crate::tx_patch::frame_step(plan))
             }),
-            plan.facts.live_rows.borrow().has_artwork(),
+            (plan.facts.live_rows.borrow().has_artwork(), offsets),
             plan.facts.fixed_buttons.get(),
             row_hooks.mount,
             row_hooks.placement(),
@@ -1252,7 +1260,11 @@ pub(crate) fn script(
     } else {
         activation.push_str("const view=");
         let start = activation.len();
-        let _ = write!(activation, "()=>{view};");
+        if crate::expr::Helper::SlotGroup.needed(plan) {
+            let _ = write!(activation, "()=>$withSlots(()=>{view});");
+        } else {
+            let _ = write!(activation, "()=>{view};");
+        }
         page.activation_view = Some(start..activation.len() - 1);
     }
     if census.split_regions {

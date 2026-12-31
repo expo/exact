@@ -125,12 +125,9 @@ impl<'a> ResourceRows<'a> {
             || row.family().is_some_and(|family| family.live.streams())
     }
 
-    pub fn is_family(&self, index: usize) -> bool {
-        self.rows[index].family().is_some()
-    }
-
-    pub fn actor_reads(&self) -> impl Iterator<Item = usize> + '_ {
-        (0..self.rows.len()).filter(|&i| self.is_actor_read(i))
+    /// Whether the resource has members or pages, which hold its value.
+    pub fn is_list(&self, index: usize) -> bool {
+        self.rows[index].family.is_some()
     }
 
     #[cfg(exact_rereads)]
@@ -482,6 +479,9 @@ book! {
         facts: host_facts::HostFacts,
     ) -> Option<host_facts::HostFacts> {
         let host = self.host_facts.as_mut()?;
+        // The last accepted scene owns pane widths across unrelated host updates.
+        #[cfg(exact_visible_visits)]
+        let facts = host_facts::HostFacts { navigation: host.sample.navigation.clone(), ..facts };
         // Attaching the window counter leaves the other host resources unchanged.
         #[cfg(any(not(exact_core_product), exact_frame_counts))]
         if host.sample.frames != facts.frames {

@@ -452,6 +452,34 @@ const SWIPE_TOGGLES: &str = "host.ios.v1.swipe_toggles";
 const FRAME_COUNTS: &str = "host.ios.v1.frame_counts";
 const PLACED_KIND: &str = "host.ios.v1.placed:";
 
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prepare_ios(
+    paths: (&Path, &Path),
+    app: (&exact_plan::Plan, &contract::Manifest),
+    packages: &native_views::local::Packages,
+    flags: (bool, bool),
+    out: (&mut String, &mut Vec<PathBuf>),
+) -> Result<Option<Vec<u8>>> {
+    let (bundle, app_dir) = paths;
+    let (plan, manifest) = app;
+    let (secrets, app_code) = flags;
+    let bootstrap = prepare(app_dir, out.0, out.1, packages)?;
+    let app_code_digest = if app_code {
+        super::app_code::delivery_digest(app_dir, plan, &manifest.json).map_err(Failure::check)?
+    } else {
+        None
+    };
+    record_ios_needs(
+        bundle,
+        bootstrap,
+        plan,
+        app_dir,
+        manifest,
+        secrets,
+        app_code_digest.as_deref(),
+    )
+}
+
 pub(super) fn record_ios_needs(
     bundle: &Path,
     bootstrap: Option<Vec<u8>>,
@@ -459,12 +487,17 @@ pub(super) fn record_ios_needs(
     app_dir: &Path,
     manifest: &contract::Manifest,
     secrets: bool,
+    app_code_digest: Option<&str>,
 ) -> Result<Option<Vec<u8>>> {
     let_or_return!(Some(bytes) = bootstrap => Ok(None));
     let mut cfg: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bytes)?;
     cfg.linked_capabilities.extend(ios_needs(plan));
     if secrets {
         cfg.linked_capabilities.insert(SECRET_STORE.into());
+    }
+    if let Some(digest) = app_code_digest {
+        cfg.linked_capabilities
+            .insert(format!("{}{digest}", exact_delivery::IOS_APP_CODE));
     }
     file_grants(&mut cfg.linked_capabilities, "host.ios.v1", bundle, plan)?;
     let worlds = publication::worlds(&manifest.json)?;
@@ -834,8 +867,11 @@ pub fn target_archive(plan: &CoreArchivePlan) -> Result<PathBuf> {
 
 #[derive(Clone, Copy)]
 pub(super) struct AccountArchive<'a> {
+    pub app_modules: bool,
     pub opening_display: bool,
     pub app_socket: bool,
+    pub app_code: bool,
+    pub app_http: bool,
     pub restoration_state: bool,
     pub catalogue: &'a str,
     pub archive: crate::selection::OriginArchive,
@@ -909,6 +945,7 @@ fn archive_variant(
             refusals || account.is_some_and(|a| a.archive.update_refusals),
             "-refusals",
         ),
+        (account.is_some_and(|a| a.app_modules), "-app-modules"),
         (account.is_some_and(|a| a.update_script), "-update-script"),
         (account.is_some_and(|a| a.link_moves), "-link-moves"),
         (account.is_some_and(|a| a.drag_results), "-drag-results"),
@@ -1038,6 +1075,11 @@ fn archive_variant(
             account.is_some_and(|a| a.origin.account_windows),
             "-windows",
         ),
+        (account.is_some_and(|a| a.app_code), "-app-code"),
+        (
+            account.is_some_and(|a| a.app_code && a.app_http),
+            "-app-http",
+        ),
     ])
     .collect();
     // The account archive publishes the scene. Its array IDs must match Scene.swift.
@@ -1151,11 +1193,14 @@ fn archive_variant(
             (account.archive.list_selection, "exact_list_selection"),
             (account.archive.list_primary, "exact_list_primary"),
             (account.archive.geometry, "exact_geometry_observers"),
+            (account.app_code, "exact_app_library"),
+            (account.app_code && account.app_http, "exact_app_http"),
         ]));
         let clipboard = app.account_clipboard;
         for feature in selected([
             (clipboard, "exact-apple-session/clipboard-writer"),
             (app.account_gestures, "exact-apple-session/gestures"),
+            (account.app_modules, "account-modules"),
             (app.account_files, "account-files"),
             (app.account_windows, "windows"),
             (app.account_sources && !app.account_files, "app-sources"),
