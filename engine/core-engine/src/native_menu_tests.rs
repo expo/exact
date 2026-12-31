@@ -498,11 +498,12 @@ fn page_button_opens_the_menu_beside_it_and_routes_the_choice() {
               text a
       text picked testId="picked"
 "#;
-    page_menu_routes_the_choice(
-        &source
-            .replace(r#"popovertarget="picker" popovertargetaction="hide" "#, "")
-            .replace("menuitemradio", "menuitemcheckbox"),
-    );
+    let persistent = source.replace(r#"popovertarget="picker" popovertargetaction="hide" "#, "");
+    page_menu_routes_the_choice(&persistent.replace("menuitemradio", "menuitemcheckbox"));
+    page_menu_routes_the_choice(&persistent.replace(
+        r#"role="menuitemradio" aria-checked=(a == picked)"#,
+        r#"role="menuitem""#,
+    ));
     for shared in [
         source.replace(
             "        button popovertarget=",
@@ -566,10 +567,10 @@ fn page_menu_routes_the_choice(source: &str) {
     assert_eq!(h.scene.row::<DialogPart>(second).unwrap().0.owner, menu);
     assert_eq!(
         h.scene.row::<DialogPart>(second).unwrap().0.part,
-        if source.contains("menuitemcheckbox") {
-            6
-        } else {
+        if source.contains("popovertargetaction") {
             4
+        } else {
+            6
         }
     );
     let checked = |h: &Host| {
@@ -587,7 +588,7 @@ fn page_menu_routes_the_choice(source: &str) {
     );
     assert_eq!(h.engine.run(), Verdict::Accepted);
     assert!(h.apply(&Op::Present).starts_with("taken"));
-    assert!(checked(&h));
+    assert_eq!(checked(&h), source.contains("aria-checked"));
 }
 
 #[test]

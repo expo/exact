@@ -228,3 +228,55 @@ fn seeded_a_pager_builds_the_pages_near_its_port() {
         },
     );
 }
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn seeded_a_strip_keeps_the_card_that_it_names() {
+    in_window(
+        "scroll::strip_tests::seeded_a_strip_keeps_the_card_that_it_names",
+        page("keep-mounted=[40]"),
+        async {
+            let hand = Hand::opened("Card 0").await;
+            let port = port_of(&hand, "Card 0");
+            rests(&hand, &port, 0, 0, 100).await;
+            press(&hand, "Enter");
+            rests(&hand, &port, 40, (PORT - 100) / 2, 100).await;
+            hand.focused("Field").await;
+            let field = gtk4::prelude::GtkWindowExt::focus(&hand.0);
+            press(&hand, "Start");
+            rests(&hand, &port, 1500, 0, 100).await;
+            assert!(built(port.upcast_ref()).contains(&40));
+            assert_eq!(gtk4::prelude::GtkWindowExt::focus(&hand.0), field);
+
+            // Until the worker supplies the new cards, the strip must still show built cards.
+            let card = labelled(port.upcast_ref(), "Card 1500").unwrap();
+            let layer = card.ancestor(Layer::static_type()).unwrap();
+            let rows = layer.downcast::<Layer>().unwrap().imp().rows.clone();
+            let axis = port.hadjustment();
+            let stride = f64::from(100 + GAP);
+            axis.set_value(36. * stride);
+            let shown = rows.visible(&axis, true);
+            assert!(
+                (1480. * stride..=1500. * stride).contains(&shown),
+                "{shown}"
+            );
+            rests(&hand, &port, 36, 0, 100).await;
+
+            // The field now lies just beyond the right edge, inside the window.
+            let field_widget = field.as_ref().unwrap();
+            let [x, y, w, h] = bounds(field_widget, &hand.0).unwrap();
+            let (x, y) = (x + w / 2, y + h / 2);
+            assert!(x >= PORT && x < hand.0.width());
+            let hit = hand
+                .0
+                .pick(x.into(), y.into(), gtk4::PickFlags::DEFAULT)
+                .unwrap();
+            assert!(!hit.is_ancestor(&port), "{hit:?}");
+
+            press(&hand, "Enter");
+            rests(&hand, &port, 40, (PORT - 100) / 2, 100).await;
+            assert_eq!(gtk4::prelude::GtkWindowExt::focus(&hand.0), field);
+            hand.0.close();
+        },
+    );
+}

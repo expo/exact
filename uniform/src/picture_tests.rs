@@ -613,3 +613,45 @@ fn enlarged_reduced_provider_raster() {
         [CLEAR, RED, BLUE, CLEAR]
     );
 }
+
+#[test]
+fn a_large_picture_has_a_raster_for_each_part_of_its_box() {
+    let photo = photo([6, 4], (0..96u8).map(|nth| nth.wrapping_mul(37)).collect());
+    let shape = Shape {
+        edges: [3.25, 1.5, 40.5, 33.25],
+        corners: Corners {
+            x: [4., 0., 6., 5.],
+            y: [3., 0., 6., 5.],
+        },
+    };
+    for fit in [Fit::Fill, Fit::Contain, Fit::Cover] {
+        let whole = RasterKey::new(0, photo.size, fit, &shape, 2.);
+        assert_eq!(whole.pieces(&shape, 38), [(whole, shape)]);
+        let pixels = whole.resample(&photo);
+        let pieces = whole.pieces(&shape, 16);
+        assert_eq!(pieces.len(), 3 * 3);
+        let corners = |of: fn(&Corners) -> [f32; 4]| -> Vec<f32> {
+            let mut radii: Vec<_> = pieces
+                .iter()
+                .flat_map(|(_, piece)| of(&piece.corners))
+                .collect();
+            radii.retain(|radius| *radius > 0.);
+            radii
+        };
+        assert_eq!(corners(|corners| corners.x), [4., 5., 6.]);
+        assert_eq!(corners(|corners| corners.y), [3., 5., 6.]);
+        let mut covered = 0.;
+        for (key, piece) in &pieces {
+            let [left, top, right, bottom] = piece.edges;
+            covered += (right - left) * (bottom - top);
+            let from = [left.floor() as usize - 3, top.floor() as usize - 1];
+            let part = key.resample(&photo);
+            for (nth, pixel) in part.as_chunks::<4>().0.iter().enumerate() {
+                let [x, y] = [nth % key.size[0] as usize, nth / key.size[0] as usize];
+                let at = (from[1] + y) * whole.size[0] as usize + from[0] + x;
+                assert_eq!(*pixel, pixels.as_chunks::<4>().0[at], "{fit:?} at {x}, {y}");
+            }
+        }
+        assert_eq!(covered, (40.5 - 3.25) * (33.25 - 1.5));
+    }
+}

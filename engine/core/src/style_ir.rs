@@ -546,6 +546,7 @@ impl ComputedStyle {
                     && self.extension(StylePropId::FIXED_CONTAINER)
                         == other.extension(StylePropId::FIXED_CONTAINER)
                     && self.content_sized_field() == other.content_sized_field()
+                    && self.view_that_fits() == other.view_that_fits()
                     && self.grid_columns() == other.grid_columns()
                     && self.grid_rows() == other.grid_rows()
                     && self.justify_items() == other.justify_items()
@@ -868,6 +869,8 @@ impl ComputedStyle {
             (p, v) if p.scroll_spacing() => self.set_extension(p, v)?,
             #[cfg(exact_text_fit)]
             (P::TEXT_FIT, v) => self.set_extension(p, v)?,
+            #[cfg(exact_view_that_fits)]
+            (P::VIEW_THAT_FITS, v) => self.set_extension(p, v)?,
             #[cfg(exact_theme_modes)]
             (P::MODE, v) => self.set_extension(p, v)?,
             #[cfg(exact_face_options)]

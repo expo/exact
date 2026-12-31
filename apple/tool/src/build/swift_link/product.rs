@@ -225,7 +225,7 @@ pub(super) fn link_and_finalize(
     )?;
     fs::write(ctx.out.join("symbols.txt"), &symbols)?;
     let binary = fs::read(ctx.executable)?;
-    let index = selection::SymbolIndex::parse(&symbols)?;
+    let index = selection::SymbolIndex::parse_host(&symbols, &names.module)?;
     check_image_roots(&ctx.hooks, &index)?;
     let hooks = &ctx.hooks;
     macro_rules! check_hosts {
@@ -239,7 +239,6 @@ pub(super) fn link_and_finalize(
             )+
         };
     }
-    // Use only Exact's own symbols here. App modules may use any system class or function.
     check_hosts! {
         ctx.own.config.uikit.inline_cancel, "inline search with `cancel`", "InlineSearch.swift" => ["InlineSearch"];
         ctx.own.config.uikit.show_file, "showFile", "apple/share-files" => ["ShownFile", "FilePreview", "FilePreviewCommand"];
@@ -309,7 +308,7 @@ pub(super) fn link_and_finalize(
         ctx.keyboard_host, "keyboard resize", "KeyboardHost.swift" => ["KeyboardHost"];
         ctx.hooks.image_events.any(), "<image load=...>", "ImageLoad.swift" => ["ImageLoadHost"];
     }
-    reject_if!(symbols.contains("SceneAudioView") != ctx.own.config.playback.audio =>
+    reject_if!(index.has_root("SceneAudioView") != ctx.own.config.playback.audio =>
         "SceneAudioView must link exactly when the plan declares audio");
     let sites_symbol = sites_symbol(ctx.origin, ctx.selected_inputs, ctx.hooks.worker_engine);
     publication::verify_executable_markers(

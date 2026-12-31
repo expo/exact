@@ -149,10 +149,15 @@ impl<
     }
 
     pub(crate) fn press_with(&mut self, node: u32, event: Event) -> Result<(), String> {
-        let meta = self.companion.nodes.get(&node);
         if !self.enabled(node) || self.inert(node) {
             return Ok(());
         }
+        self.press_command(node, event)
+    }
+
+    /// A press already checked against the page or the system menu's live rows.
+    pub(super) fn press_command(&mut self, node: u32, event: Event) -> Result<(), String> {
+        let meta = self.companion.nodes.get(&node);
         #[cfg(feature = "toggles")]
         if matches!(
             self.kind(node),
@@ -175,10 +180,7 @@ impl<
                 };
                 binding = next;
             }
-            if self.menus.activate(binding) {
-                self.project_panes();
-                self.stale = true;
-            }
+            self.activate_menu(binding);
             return Ok(());
         }
         self.run(node, event)
@@ -262,7 +264,11 @@ impl<
             clicks.begin(target, x, y, at);
             clicks.touch = false;
         }
+        #[cfg(feature = "status-item")]
+        let before = self.focus;
         self.aim(self.pressed);
+        #[cfg(feature = "status-item")]
+        self.dismiss_outside_panel(x, y, before);
         #[cfg(feature = "dialogs")]
         self.press_outside(x, y);
         #[cfg(feature = "slider")]

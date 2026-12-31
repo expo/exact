@@ -661,6 +661,10 @@ fn the_host_commands_are_listed_and_answer_by_name() {
     let all = stdout(&vocab(&["--all"]));
     assert!(all.contains("host commands ("), "{all}");
     assert!(all.contains("setRootFontSize"), "{all}");
+    let range = stdout(&vocab(&["setSelectionRange"]));
+    for side in ["upstream", "downstream"] {
+        assert!(range.contains(&format!(r#"affinity="{side}""#)), "{range}");
+    }
     let one = stdout(&vocab(&["setRootFontSize"]));
     assert!(one.contains("setRootFontSize: host command"), "{one}");
     assert!(one.contains(":root { font-size }"), "{one}");

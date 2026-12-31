@@ -1215,10 +1215,7 @@ export function start(module, services) {
       const wallNanos = Math.min(999_999_999, Math.floor((nowMs - wallSecs * 1000) * 1e6));
       const monoSecs = Math.floor(monoMs / 1000);
       const monoNanos = Math.min(999_999_999, Math.floor((monoMs - monoSecs * 1000) * 1e6));
-      const entropy = new Uint32Array(8);
-      if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-        crypto.getRandomValues(entropy);
-      }
+      const entropy = crypto.getRandomValues(new Uint32Array(8));
       events.prependClock(wallSecs, wallNanos, monoSecs, monoNanos, entropy);
     }
 

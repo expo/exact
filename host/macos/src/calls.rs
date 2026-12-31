@@ -125,7 +125,7 @@ pub(crate) fn compile_mapped(
             {
                 if config
                     .deployment_target()
-                    .is_ok_and(|ver| ver[0] < req.major)
+                    .map_or(true, |ver| ver[0] < req.major)
                 {
                     return Err(req.refusal.to_owned().into());
                 }
@@ -133,7 +133,7 @@ pub(crate) fn compile_mapped(
         }
         reject_if!(origin || config.store =>
             format!("Use {file} in a standalone app without collections and without host.macos.store.").into());
-        reject_if!(dir.join("delivery.json").exists() =>
+        reject_if!(contract::delivery_file(dir).exists() =>
             format!("An app with {file} takes no signed updates yet. Remove delivery.json.").into());
         let manifest_json = map
             .and_then(|m| m.admitted_manifest())
