@@ -14,12 +14,17 @@ pub(crate) const FIRST_COUNT: usize = 1_024;
 /// How many components and fills a count names.
 pub(crate) const NAMED: usize = 5;
 
-/// The environment variable that asks for a report. The commands set it for `--progress`.
-pub const VARIABLE: &str = "EXACT_FRAMING_CENSUS";
+/// The environment variable that asks for a report.
+const VARIABLE: &str = "EXACT_FRAMING_CENSUS";
 
 /// The name of the thread that compiles the program for one target while another compiles the
 /// whole one. Its records carry this name, since those of both programs mix.
 pub const SELECTED: &str = "selected";
+
+/// Ask for a report, as `--progress` does. Call it before the compile starts a thread.
+pub fn ask() {
+    std::env::set_var(VARIABLE, "progress");
+}
 
 /// Whether this compile reports its progress.
 pub fn asked() -> bool {
@@ -67,20 +72,26 @@ fn write_end(name: &str, ms: usize, counts: &[(&str, usize)]) {
     record("ended", name, &[&[("ms", ms)], counts].concat(), "");
 }
 
-/// Write one line. `rest` holds further JSON fields, each after a comma.
-/// A closed standard error does not stop the compile.
+/// Write the record of an event. `rest` holds further JSON fields, each after a comma.
 pub(crate) fn record(event: &str, name: &str, counts: &[(&str, usize)], rest: &str) {
-    let mut line = format!("EXACT_FRAMING_PROGRESS {{\"provisional\":true,\"{event}\":\"{name}\"");
+    let mut fields = format!("\"{event}\":\"{name}\"");
+    for (count, value) in counts {
+        let _ = write!(fields, ",\"{count}\":{value}");
+    }
+    fields.push_str(rest);
+    write(&fields);
+}
+
+/// Write one line with the JSON fields `fields`, the program that they belong to and the memory
+/// that the process holds. A closed standard error does not stop the compile.
+pub fn write(fields: &str) {
+    let mut line = format!("EXACT_FRAMING_PROGRESS {{\"provisional\":true,{fields}");
     if std::thread::current().name() == Some(SELECTED) {
         let _ = write!(line, ",\"program\":\"{SELECTED}\"");
-    }
-    for (count, value) in counts {
-        let _ = write!(line, ",\"{count}\":{value}");
     }
     if let Some(mib) = resident_kib().map(|kib| kib / 1024) {
         let _ = write!(line, ",\"rss_mib\":{mib}");
     }
-    line.push_str(rest);
     line.push_str("}\n");
     let _ = std::io::stderr().write_all(line.as_bytes());
 }

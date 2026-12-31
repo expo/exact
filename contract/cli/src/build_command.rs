@@ -138,6 +138,7 @@ struct Options<'a> {
     output: Option<&'a str>,
     json: bool,
     errors_only: bool,
+    progress: bool,
     map: Option<Map>,
     /// The file's text is stdin's, read as if saved at `input` (an editor's
     /// unsaved buffer): its `use` lines and diagnostics name that path.
@@ -163,6 +164,7 @@ fn options(args: &[String]) -> Option<Options<'_>> {
     let (mut input, mut output, mut json, mut map, mut entry) = (None, None, false, None, None);
     let (mut errors_only, mut stdin, mut profile, mut target) = (false, false, None, None);
     let (mut stdin_as, mut dev, mut skip_typecheck, mut dep_root) = (None, false, false, None);
+    let mut progress = false;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -170,8 +172,7 @@ fn options(args: &[String]) -> Option<Options<'_>> {
             "--errors-only" if !errors_only => errors_only = true,
             "--map" if map.is_none() => map = Some(Map::Source),
             "--map-detail" if map.is_none() => map = Some(Map::Detail),
-            // `main` reads it before any thread starts.
-            "--progress" => {}
+            "--progress" if !progress => progress = true,
             "--stdin" if !stdin => stdin = true,
             "--dev" if !dev => dev = true,
             "--skip-typecheck" if !skip_typecheck => skip_typecheck = true,
@@ -227,6 +228,7 @@ fn options(args: &[String]) -> Option<Options<'_>> {
         output,
         json,
         errors_only,
+        progress,
         map,
         stdin,
         stdin_as,
@@ -284,6 +286,7 @@ fn build_entry(options: &Options, kind: &str, output: &str) -> ExitCode {
     } else {
         crate::snapshot::entry_build_warnings(dir, &manifest, kind, entry)
     };
+    let phase = progress::phase("encode", || [("nodes", entry.plan.nodes.len())]);
     let bytes = entry.plan.encode();
     let output_path = Path::new(output);
     let admission_path = crate::package_admission_path(output_path);
@@ -297,6 +300,7 @@ fn build_entry(options: &Options, kind: &str, output: &str) -> ExitCode {
     ) {
         return report(&error, json, 1);
     }
+    phase.end(|| [("plan_bytes", bytes.len())]);
     if json {
         return report_all(&session, &[], &warnings, true, 0);
     }
@@ -400,6 +404,9 @@ pub fn run(args: &[String]) -> ExitCode {
             2,
         );
     };
+    if options.progress {
+        progress::ask();
+    }
     if let (Some(kind), Some(output)) = (options.entry, options.output) {
         return build_entry(&options, kind, output);
     }

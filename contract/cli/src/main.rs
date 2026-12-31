@@ -74,15 +74,6 @@ fn usage() -> String {
 }
 
 fn main() -> ExitCode {
-    // Every pass of the compiler reads the environment. No other thread runs yet.
-    let mut args = std::env::args_os().skip(1);
-    if args
-        .next()
-        .is_some_and(|verb| verb == "build" || verb == "check")
-        && args.any(|arg| arg == "--progress")
-    {
-        std::env::set_var(contract_syntax::progress::VARIABLE, "progress");
-    }
     contract::stack::with_compiler_stack(run)
 }
 
@@ -884,7 +875,7 @@ fn check_cmd(args: &[String]) -> ExitCode {
             }
             "--json" => json_mode = true,
             "--fix" => fix_mode = true,
-            "--progress" => {}
+            "--progress" => contract_syntax::progress::ask(),
             "--stdin" => stdin_mode = true,
             "--stdin-as" => match it.next() {
                 Some(p) => stdin_as = Some(p.clone()),

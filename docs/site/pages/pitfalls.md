@@ -529,7 +529,7 @@ EXACT_FRAMING_PROGRESS {"provisional":true,"ended":"check","ms":94,"nodes":100,"
 ```
 
 - `phase` is written when a phase begins and `ended` when it ends. A `phase` without its `ended` was still running.
-- `ms` is how long the phase took, and `rss_mib` is the memory of the whole process at that line, in MiB. Windows leaves out `rss_mib`.
+- `ms` is how long the phase took, and `rss_mib` is the memory of the whole process at that line, in MiB. Windows leaves out `rss_mib`. macOS starts `ps` to read it for each line, so a phase that writes several lines takes a little longer there.
 - `routes` counts the rows of `routes`, and `screens` counts those that open a component. `arms` is how many copies of screens the `outlet` holds. Routes that open one screen in the same way share an arm.
 - `nodes`, `instances` and `resources` are the size of the view after a phase, with every copy counted.
 
@@ -554,4 +554,4 @@ The phases come in this order. `inputs` and `select` run inside `admit`. A phase
 
 If `check` ends with far more `nodes` than your source has, look at the last line that has `components` and `fills`. It names the components with the most copies and the lines that were copied most. A line with `site_product`, before `check`, names the nested calls that multiply. When two branches differ only in style, draw `children` once and put the condition on the attribute, as in `column padding=(wide ? 24 : 12):`.
 
-A build for one platform compiles the app twice at the same time if the app has conditions on `exactPage().platform`, so it needs up to twice the memory. The lines of the second compile have `"program":"selected"`.
+A build for one platform compiles the app twice at the same time if the app has conditions on `exactPage().platform`, so it needs up to twice the memory. While both run, the lines of the second have `"program":"selected"`.
