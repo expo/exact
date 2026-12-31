@@ -26,7 +26,7 @@ async function $sourceResult(i, seq, value, settle){
   if (hidden || resources[i]?.seq!==seq) return value.cancel().catch(()=>{});
   let reader;
   try {
-    reader=/*client{*/iterator?value.getReader(i,seq):/*}else{*//*}client*/value.getReader();
+    reader=/*client{*/iterator?value.getReader(i):/*}else{*//*}client*/value.getReader();
     $readers.set(i,{seq,reader});/*client{*/
     if(iterator&&reader.signal.aborted)return reader.abort();/*}else{*//*}client*/
     for (;;) {

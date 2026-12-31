@@ -200,8 +200,8 @@ fn a_box_holds_the_lines_of_a_text_whose_content_limits_its_width() {
     }
 }
 
-/// A resize takes the fast paths, which ask the solver of lines for each text. The boxes are
-/// those of a new page, also after an edit, an undone turn or another font size around it.
+/// The fast paths ask the solver of lines for each text. After a resize, an edit, an undone turn or
+/// another font size the boxes are those of a new page.
 #[test]
 fn a_page_with_lines_keeps_the_boxes_of_a_new_page() {
     const PAD: (StylePropId, StyleValue) = (StylePropId::PADDING, StyleValue::Length(3 * 64));
@@ -325,8 +325,8 @@ fn a_page_with_lines_keeps_the_boxes_of_a_new_page() {
     assert!(resizes < 10_800, "{resizes}");
 }
 
-/// A growing block is measured, then laid out. In a resize the fast paths do both, and leave the row
-/// in it, which holds texts, to the general solver. An edit of the text in the row still ends there.
+/// A growing block is measured, then laid out. The fast paths do both, and leave the row in it,
+/// which holds texts, to the general solver. An edit of the text in the row still ends there.
 #[test]
 fn an_edit_after_a_resize_costs_what_one_before_it_does() {
     const GROW: Style = &[(StylePropId::FLEX_GROW, StyleValue::Factor(0x3f80_0000))];
@@ -573,6 +573,71 @@ fn a_page_keeps_its_boxes_when_a_hidden_text_was_edited_before_a_resize() {
             shown(&mut s);
             let (fresh, same) = new(width, &texts, shows);
             assert_eq!(boxes(&s, &ids), boxes(&fresh, &same), "{hides} {n}");
+        }
+    }
+}
+
+/// A row measures its item and then stretches it, and the general solvers answer for a box in it
+/// both times. An edit makes the text there longer, and the next one makes it as short as before.
+#[test]
+fn an_item_that_a_row_stretched_follows_the_next_edit_too() {
+    const LONG: &str = "ab ab ab ab ab ab ab ab ab ab";
+    const WHOLE: StyleValue = StyleValue::Percent(10_000);
+    let px = |property, n: i32| (property, StyleValue::Length(n * 64));
+    let narrow = [FLEX, COLUMN, px(StylePropId::WIDTH, 160)];
+    let low = [
+        px(StylePropId::HEIGHT, 16),
+        (StylePropId::FLEX_BASIS, WHOLE),
+    ];
+    let limited = [FLEX, px(StylePropId::MAX_WIDTH, 40)];
+    let wide = [px(StylePropId::MIN_WIDTH, 80)];
+    // Each box in the page, with the one around it.
+    type Tree<'a> = &'a [(usize, &'a [(StylePropId, StyleValue)])];
+    let column: Tree<'_> = &[(0, &[FLEX]), (1, &narrow), (2, &low), (3, &[]), (4, &[])];
+    let row: Tree<'_> = &[
+        (0, &[FLEX]),
+        (1, &[]),
+        (2, &limited),
+        (3, &[]),
+        (3, &[]),
+        (5, &wide),
+    ];
+    for (tree, text, first, width) in [(column, 5, 320, 280), (row, 4, 90, 160)] {
+        let new = |width, words: &str| {
+            let mut s = session_with_lines();
+            let mut ids = vec![];
+            s.turn(|t| {
+                ids.push(t.layout_node("", None, LayoutKind::Container, room(width), site(&[]))?);
+                for (at, &(above, style)) in tree.iter().enumerate() {
+                    let (words, kind) = if at + 1 == text {
+                        (words, LayoutKind::Text)
+                    } else {
+                        ("", LayoutKind::Container)
+                    };
+                    let above = Some(ids[above]);
+                    ids.push(t.layout_node(words, above, kind, room(width), site(style))?);
+                }
+                Ok(())
+            })
+            .unwrap();
+            shown(&mut s);
+            (s, ids)
+        };
+        let boxes = |s: &CoreSession, ids: &[exact_core::SlotId]| {
+            let place = |&id| s.reader().get(id).unwrap().layout.unwrap();
+            ids.iter().map(place).collect::<Vec<_>>()
+        };
+        let (mut s, ids) = new(first, "ab ab");
+        for words in ["ab ab", LONG, "ab ab"] {
+            s.turn(|t| {
+                t.constrain_root(ids[0], room(width))?;
+                t.set_text(ids[text], words)?;
+                t.into_view(|_| Ok(()))
+            })
+            .unwrap();
+            shown(&mut s);
+            let (fresh, same) = new(width, words);
+            assert_eq!(boxes(&s, &ids), boxes(&fresh, &same), "{width} {words}");
         }
     }
 }
