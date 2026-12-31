@@ -178,7 +178,7 @@ pub const FORMAT_HOURS: bool = cfg!(exact_format_hours);
 /// Whether the host tells the first day of the week that a person chose.
 pub const FIRST_DAY: bool = cfg!(exact_first_day);
 #[cfg(not(any(exact_core_product, exact_core_no_std)))]
-pub use queries::file_picker_targets;
+pub use queries::picker_targets;
 #[cfg(not(exact_core_no_std))]
 pub use queries::{
     any_command, app_source_names, app_sources, back_guards_required, binds_dialog, calls_command,
@@ -1322,8 +1322,8 @@ use rows::Sources;
 pub use tags::{fixed_boundary, fixed_transition};
 pub use tags::{needs_conditional_descriptions, FIXED_EFFECTS};
 pub use translate::{
-    fixed_position, href, mount_order, out_of_flow_binding, uses_fixed, uses_safe_alignment,
-    valid_href_scheme,
+    divides_words, fixed_position, href, mount_order, out_of_flow_binding, uses_fixed,
+    uses_safe_alignment, valid_href_scheme,
 };
 
 use exact_plan::{BindingKind, Opcode, Plan, SlotsId, Stdlib, Value};

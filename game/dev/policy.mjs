@@ -86,7 +86,7 @@ const APP_CODE_LIBRARY_RULES = [
 ];
 
 /** Opens the system's libsoup for the requests of an app's compiled code, while the file holds `HTTP_LIBRARY_RULES`. */
-export const HTTP_LIBRARY = 'host/linux/src/library_http/soup.rs';
+export const HTTP_LIBRARY = 'host/linux/src/library_http/soup_ffi.rs';
 const HTTP_LIBRARY_RULES = [
   ['second-library-load', 'loads a library in more than one place', code =>
     (code.match(LOADERS) ?? []).length === 2 && /\bfn dlopen\(/.test(code) &&

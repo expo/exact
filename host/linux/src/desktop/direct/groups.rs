@@ -99,7 +99,4 @@ impl Model {
     }
 }
 
-/// What survives a change of page.
-pub(super) fn node(t: Target) -> (u32, u32) {
-    (t.node, t.generation)
-}
+pub(super) use crate::desktop::groups::{node, Node};

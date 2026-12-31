@@ -130,6 +130,7 @@ internal fun ExactActivity.sendHttp(
         maxBytes = if (picture) IMAGE_BODY_CEILING_BYTES else API_BODY_CEILING_BYTES,
         priority = priority,
         limitMs = r.limitMs,
+        writes = r.writes,
         scheduleOwner = scheduleOnOwner,
         preload = preloaded ?: if (ROOT_SETTINGS && priority == HTTP_PRIORITY_HIGH) settingsSaved() else null,
         onAfterReply = { drainOwner() },

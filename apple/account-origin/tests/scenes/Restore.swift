@@ -1,18 +1,5 @@
 import UIKit
 
-// UIKit constructs these objects. Supply the getters the launch code reads.
-@objcMembers final class Connection: NSObject {
-  let stateRestorationActivity = NSUserActivity(activityType: "saved")
-  let userActivities = Set<NSUserActivity>()
-  @objc(URLContexts) var urls = Set<UIOpenURLContext>()
-  var shortcutItem: UIApplicationShortcutItem?
-}
-
-final class Context: NSObject {
-  @objc(URL) let url: URL
-  init(_ address: String) { url = URL(string: address)! }
-}
-
 typealias Raw = UnsafeMutableRawPointer
 func exact_session_free(_: Raw) {}
 @_cdecl("exact_account_origin_login") func login(_: Raw) -> UInt32 { 1 }

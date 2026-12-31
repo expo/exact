@@ -453,11 +453,13 @@ fn a_refused_exit_names_the_exit_and_its_remedy() {
         .unwrap();
     invalid.strings.set(at, "missing 1s");
     let good = page(&format!("row {exit}"));
-    assert_eq!(admit(&good, &App::default()).unwrap(), Runner::Standard);
-    let uniform = App {
-        uniform: true,
-        ..App::default()
-    };
+    for uniform in [false, true] {
+        let app = App {
+            uniform,
+            ..App::default()
+        };
+        assert_eq!(admit(&good, &app).unwrap(), Runner::Standard);
+    }
     let checks = [
         (
             refused(&page(&format!("input aria-label=\"a\" {exit}"))),
@@ -474,10 +476,6 @@ fn a_refused_exit_names_the_exit_and_its_remedy() {
             "paragraph",
         ),
         (refused(&invalid), "missing 1s"),
-        (
-            admit(&good, &uniform).unwrap_err()[0].message.clone(),
-            "uniform",
-        ),
     ];
     assert!(
         checks.iter().all(|(why, fix)| why.contains(fix)
@@ -521,4 +519,18 @@ component App:
         why.contains("popover") && why.contains("`-exact-exit-animation`"),
         "{why:?}"
     );
+}
+
+#[test]
+fn visibility_fade_plays_on_desktop() {
+    let source = r#"keyframes fadeAway:
+  from opacity=1 visibility="visible"
+  to opacity=0 visibility="hidden"
+
+component App:
+  view:
+    column:
+      text "x" animation="fadeAway 600ms both"
+"#;
+    admit(&plan(source), &App::default()).unwrap();
 }

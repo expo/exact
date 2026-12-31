@@ -2067,7 +2067,7 @@ A row can follow a value from its parent. In `task follow key=selected:` with th
 
 A `change` task does not run in the same step as the action that changed its key. The app runs it right after. In a test, write `clock settle` after the `tap`, because [`clock data`](testing.md) lands replies and runs no timers.
 
-`every(ms, action)` calls the action again and again, and `after(ms, action)` calls it once. A `mount` task starts at launch or when its arm appears. `when cond` runs the task only while the condition is true, so you start and stop it with a state.
+`every(ms, action)` calls the action again and again, and `after(ms, action)` calls it once. `change(action)` calls it when the task starts and again after the value of `key=` changes. To do nothing the first time, let the action compare the key with a state that holds the last one it handled. A `mount` task starts at launch or when its arm appears. `when cond` runs the task only while the condition is true, so you start and stop it with a state. A task holds one timer: for two `after` lines, write two tasks.
 
 ```contract
 component App:

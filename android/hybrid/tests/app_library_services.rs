@@ -323,7 +323,9 @@ fn android_host_services_timers_life_secrets_files_and_workmanager_headless_wake
     let out = run_android_background_task(
         lib(),
         |replies| compose_android_services(NoNetwork(replies.clone()), replies, None),
+        None,
         "bg_wake",
+        &[],
         Duration::from_secs(3),
         Some(BackgroundCancel::new()),
     )

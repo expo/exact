@@ -31,7 +31,7 @@ const SLOTS: [Property; 6] = [
 ];
 
 #[cfg(feature = "motion-ends")]
-pub(crate) mod exits;
+pub mod exits;
 
 /// What a box shows in place of what the scene says while it, or an element around it, is in a state
 /// such as `:hover`.

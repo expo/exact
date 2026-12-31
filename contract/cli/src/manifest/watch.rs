@@ -136,11 +136,14 @@ impl Manifest {
         }))
     }
 
-    /// The manifest for a widget, an activity or the watch page. The system draws those, whatever draws the app.
-    pub(crate) fn without_renderer(&self) -> Self {
+    /// The manifest for a widget, an activity or the watch page. The system draws those, and only
+    /// the app's own window has the routes that a share or a push opens.
+    pub(crate) fn outside_window(&self) -> Self {
         let mut manifest = self.clone();
         if let Some(keys) = manifest.json.as_object_mut() {
-            keys.remove("renderer");
+            for key in ["renderer", "share_target", "quiet_push_when_shown"] {
+                keys.remove(key);
+            }
         }
         manifest
     }

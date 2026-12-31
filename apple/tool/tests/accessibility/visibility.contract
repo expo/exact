@@ -1,3 +1,7 @@
+keyframes fadeAway:
+  from opacity=1 visibility="visible"
+  to opacity=0 visibility="hidden"
+
 component App:
   state open = true
   state count = 0
@@ -18,3 +22,4 @@ component App:
             text "Settings"
           button "Stays" testId="stays" visibility="visible" width="12rem" height=56 press=toggle
       text `Count ${count}` testId="count"
+      text "Tooltip" testId="tip" animation="fadeAway 600ms 5s both"

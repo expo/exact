@@ -585,6 +585,7 @@ pub(super) struct SwiftHooks {
     pub keyboard_context: bool,
     pub slider_marks: bool,
     pub suggestions: bool,
+    pub field_suggestions: bool,
     pub date_suggestions: bool,
     pub switch_control: bool,
     pub checkbox: bool,
