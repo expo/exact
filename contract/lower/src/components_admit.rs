@@ -14,9 +14,9 @@ use crate::components_frames::{
     action_prop_params, is_scroller, plain_scroller, Signatures, SVG_INNER_TAGS,
 };
 use crate::components_inputs::{expanded_input_refusals, shared_inputs, text_menu_needs_caller};
-use crate::components_slots::{one_place, one_scroller, Scrolled};
+use crate::components_slots::{holds_page, one_place, one_scroller, Scrolled};
 use crate::labelled_by::untyped;
-use contract_syntax::{inline::calls, is_scroll_document, Attr, Component, Expr, File, Node, Span};
+use contract_syntax::{inline::calls, Attr, Component, Expr, File, Node, Span};
 use contract_types::Checked;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -165,26 +165,6 @@ fn derive_depth(c: &Component) -> usize {
     depth.into_iter().max().unwrap_or(0).max(1)
 }
 
-/// Whether a call's children hold the page's own scroll. The boxes around that scroller decide
-/// whether the window can scroll it, so the call stays inline and the plan has them all.
-fn holds_page(children: &[Node]) -> bool {
-    Node::walk(children).any(|n| {
-        let Node::Element {
-            tag,
-            positional,
-            attrs,
-            ..
-        } = n
-        else {
-            return false;
-        };
-        positional.iter().any(|word| is_scroll_document(tag, word))
-            || attrs
-                .iter()
-                .any(|a| a.name == "document" && !matches!(a.value, Expr::Bool(false, _)))
-    })
-}
-
 /// Each retained use site's context in an expanded view: `Some(ContextKey)` when its
 /// nearest element is a [`PLAIN`] container or a paragraph with no tainting ancestor and the
 /// caller supplies suitable SVG tints and action bindings.
@@ -294,6 +274,7 @@ fn use_contexts<'a>(
                     })
                 });
                 let reads_place = at.dialog && around.reads_dialog(file, name, args, children)
+                    || at.header && around.readouts.contains(name.as_str())
                     || at.scroller && scrollers.contains(name.as_str())
                     || at.windowed && around.scrolled.has_window(name);
                 let sized_scroll = strict
@@ -323,6 +304,7 @@ fn use_contexts<'a>(
                             a11y_merged: at.merged,
                             style: 0,
                             in_text: at.in_text,
+                            sectioned: around.scrolled.sectioned(name, children),
                         }),
                         None,
                     )
@@ -369,8 +351,10 @@ fn use_contexts<'a>(
                 at.cell |= virtual_cell;
                 at.windowed |= windowed;
                 at.boxed |= crate::buttons::boxes_buttons(n);
+                at.header |= tag == "header";
                 at.dialog |= dialog;
-                at.scroller |= !around.scrollers.is_empty() && places_scroller(n, styles);
+                at.scroller |=
+                    !around.scrollers.is_empty() && places_scroller(n, styles, &around.grouped);
             }
             _ => {}
         }
@@ -408,6 +392,7 @@ struct Place {
     /// Where a button is a box.
     boxed: bool,
     dialog: bool,
+    header: bool,
     /// Where an element around it changes how a scroller lowers.
     scroller: bool,
 }
@@ -431,6 +416,9 @@ struct Around<'a> {
     /// Those with a `scroll` (directly or through a callee), for `sized-children` call checks.
     scroll_holders: BTreeSet<&'a str>,
     scrolled: Scrolled<'a>,
+    grouped: BTreeSet<&'a str>,
+    /// The native header counts a status readout as a bar item.
+    readouts: BTreeSet<&'a str>,
 }
 
 /// Supply the same bare callback signatures to preview stubs and compiled components.
@@ -470,6 +458,8 @@ impl<'a> Around<'a> {
             }),
             scrollers: holding(components, |c| Node::walk(&c.view).any(scrolls)),
             scrolled: Scrolled::new(file, web.is_none()),
+            grouped: holding(components, crate::components_frames::grouped_sections),
+            readouts: holding(components, crate::components_frames::has_status),
             ids: holding(components, ids),
             runs,
             scroll_holders: holding(components, |c| Node::walk(&c.view).any(has_scroll)),
@@ -832,9 +822,10 @@ pub(crate) fn prepare_with_expanded_tier(
                     draws(c),
                     one_scroller(c, &file.components, &style_map),
                     options.web_target || one_place(c, &file.components, &style_map),
+                    around.scrolled.has_popover(&c.name),
                 ),
                 &around.tied,
-                &options.declared_views,
+                options,
             )
         } else if !typed {
             Err("incomplete-or-action-prop-types")
@@ -1271,9 +1262,23 @@ pub(crate) fn prepare_with_expanded_tier(
                 let nested = body_called.contains(name.as_str());
                 c.map_or(2, |c| crate::components_frames::min_uses(c, nested))
             };
+            // A single readout in a shared body is already shared. When it owns no
+            // state or actions, its caller can supply the only frame it needs.
+            let embedded = all.len() == 1
+                && body_called.contains(name.as_str())
+                && !single_use(name)
+                && copied.contains(name.as_str())
+                && c.is_some_and(|c| {
+                    c.states.is_empty()
+                        && c.actions.is_empty()
+                        && c.tasks.is_empty()
+                        && crate::components_frames::has_status(c)
+                });
             let mut groups: Vec<(ContextKey, Vec<(Span, u32)>)> = by_ctx
                 .into_iter()
-                .filter(|(_, spans)| site_weight(name.as_str(), spans, min_uses) >= min_uses)
+                .filter(|(_, spans)| {
+                    !embedded && site_weight(name.as_str(), spans, min_uses) >= min_uses
+                })
                 .collect();
             groups.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
             groups.truncate(2);
@@ -1297,21 +1302,28 @@ pub(crate) fn prepare_with_expanded_tier(
             }
             // Key per-occurrence disambiguation by `(span, exact_interned_chain_id)` so a tainted
             // caller of an inlined helper only forces that caller's occurrence inline. Retained
-            // occurrences sharing `(span, popover_child)` still must agree on `(a11y_merged, in_text)`
+            // occurrences sharing `(span, popover_child)` must agree on the rest of their context
             // because lowering looks up `site_contexts` by `(name, span, popover_child)`.
-            let mut occ_ctx: BTreeMap<(Span, u32), Option<(bool, bool)>> = BTreeMap::new();
+            let variant = |c: ContextKey| ContextKey {
+                popover_child: false,
+                ..c
+            };
+            let agree = |key| {
+                move |prev: &mut Option<ContextKey>| {
+                    if *prev != key {
+                        *prev = None;
+                    }
+                }
+            };
+            let mut occ_ctx: BTreeMap<(Span, u32), Option<ContextKey>> = BTreeMap::new();
             for &(span, chain, ctx, _) in all {
-                let key = ctx.map(|c| (c.a11y_merged, c.in_text));
+                let key = ctx.map(variant);
                 occ_ctx
                     .entry((span, chain))
-                    .and_modify(|prev| {
-                        if *prev != key {
-                            *prev = None;
-                        }
-                    })
+                    .and_modify(agree(key))
                     .or_insert(key);
             }
-            let mut span_pop_ctx: BTreeMap<(Span, bool), Option<(bool, bool)>> = BTreeMap::new();
+            let mut span_pop_ctx: BTreeMap<(Span, bool), Option<ContextKey>> = BTreeMap::new();
             let retained_ctxs: BTreeSet<ContextKey> = groups.iter().map(|&(ctx, _)| ctx).collect();
             for &(span, chain, ctx, _) in all {
                 let Some(c) = ctx else {
@@ -1320,19 +1332,13 @@ pub(crate) fn prepare_with_expanded_tier(
                 if !retained_ctxs.contains(&c) {
                     continue;
                 }
-                if occ_ctx.get(&(span, chain)).copied().flatten()
-                    != Some((c.a11y_merged, c.in_text))
-                {
+                if occ_ctx.get(&(span, chain)).copied().flatten() != Some(variant(c)) {
                     continue;
                 }
-                let key = Some((c.a11y_merged, c.in_text));
+                let key = Some(variant(c));
                 span_pop_ctx
                     .entry((span, c.popover_child))
-                    .and_modify(|prev| {
-                        if *prev != key {
-                            *prev = None;
-                        }
-                    })
+                    .and_modify(agree(key))
                     .or_insert(key);
             }
             let mut kept_any = false;
@@ -1341,13 +1347,12 @@ pub(crate) fn prepare_with_expanded_tier(
                 let clean: Vec<(Span, u32)> = spans
                     .into_iter()
                     .filter(|&(sp, ch)| {
-                        occ_ctx.get(&(sp, ch)).copied().flatten()
-                            == Some((ctx.a11y_merged, ctx.in_text))
+                        occ_ctx.get(&(sp, ch)).copied().flatten() == Some(variant(ctx))
                             && span_pop_ctx
                                 .get(&(sp, ctx.popover_child))
                                 .copied()
                                 .flatten()
-                                == Some((ctx.a11y_merged, ctx.in_text))
+                                == Some(variant(ctx))
                     })
                     .collect();
                 if site_weight(name.as_str(), &clean, min_uses) < min_uses {

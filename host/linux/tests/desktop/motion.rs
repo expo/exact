@@ -87,7 +87,7 @@ impl Stage {
 
     #[allow(deprecated)]
     fn ground(&self) -> Option<gsk::RenderNode> {
-        let w = self.widget();
+        let w = native::front(&self.widget()).clone();
         let snapshot = gtk4::Snapshot::new();
         let (wide, high) = (w.width().into(), w.height().into());
         snapshot.render_background(&w.style_context(), 0., 0., wide, high);
@@ -166,7 +166,20 @@ impl Drop for Stage {
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn seeded_transition_moves_a_box_and_its_press_together() {
-    let mut stage = Stage::open(CARD, "card", 2, true);
+    moves_together(CARD);
+}
+
+/// The button inside the element's widget draws the fill.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn a_transition_moves_and_paints_a_button_with_actions() {
+    let source = CARD.replace("press=toggle,", "press=toggle, aria-actions=\"share\",");
+    let share = "      button \"Share\" id=\"share\" press=toggle\n";
+    moves_together(&(source + share));
+}
+
+fn moves_together(source: &str) {
+    let mut stage = Stage::open(source, "card", 2, true);
     let start = (0., [50., 20.], 100., 0xff0000ff);
     stage.expect(start);
     assert!(stage.hits(5., 5.) && !stage.hits(150., 110.));

@@ -21,7 +21,7 @@ class KeepTableApp {
 
     fun readKept(tick: Double): String {
         val table = held ?: return "empty"
-        if (table.isEmpty) return "empty"
+        if (table.isEmpty()) return "empty"
         var sum = 0.0
         for (row in table) sum += row.id
         val first = table[0].label

@@ -115,6 +115,7 @@ private final class Careless: App {
   private var trackDeinit = false
   private let closing = AtomicFlag()
   private let bgEntered = AtomicFlag()
+  private let rules = Rules()
 
   init(afterFailure: Bool) {}
 
@@ -477,8 +478,158 @@ private final class Careless: App {
         .number(Double(entryTid & 0xFFFF_FFFF)),
       ])
 
+    case "svc begin task":
+      let task = try await Life.beginBackgroundTask(name: "save")
+      task.end()
+      return .number(Double(task.remaining?.components.seconds ?? 0))
+
+    case "svc open picked":
+      let handle = try await Files.openPicked("tok-1")
+      handle.close()
+      return .unit
+
+    case "svc watch first":
+      let watcher = try await Files.watch("/tmp/watch-dir")
+      defer { watcher.stop() }
+      for await ev in watcher {
+        return .text("\(ev.kind):\(ev.path)")
+      }
+      return .text("closed")
+
+    case "svc with timeout fast":
+      let v: Int = try await withTimeout(milliseconds: 60_000) {
+        _ = try await HTTP.get("https://notes.test/").send()
+        return 7
+      }
+      return .number(Double(v))
+
+    case "svc secrets get":
+      _ = try await Secrets.read("k")
+      return .unit
+
+    case "5bc ws roundtrip":
+      let sock = try await Socket.connect("wss://chat.test/live")
+        .header("X-Client", "swift")
+        .protocol("chat.v1")
+        .open()
+      let (tx, rx) = sock.split()
+      try await tx.sendText("hi-ws")
+      try await tx.sendBinary([1, 2, 3])
+      try await tx.flush()
+      guard case .text(let first) = try await rx.recv() else {
+        throw ExactError.code("E_MSG", "expected text")
+      }
+      var collected: [String] = [first]
+      for try await msg in rx {
+        if case .text(let s) = msg {
+          collected.append(s)
+          break
+        }
+      }
+      let info = try await tx.close(code: 4001, reason: "bye")
+      return .text(
+        "\(sock.protocol):\(sock.header("x-server") ?? ""):\(collected.joined(separator: ",")):\(info.code):\(info.reason)"
+      )
+
+    case "5bc http stream upload":
+      let (tx, body) = HTTP.bodyChannel()
+      try ExactApp.spawn {
+        try? await tx.send("part1-")
+        try? await tx.send("part2")
+        tx.close()
+      }
+      var progressSeen: [UInt64] = []
+      let reply = try await HTTP.post("https://api.test/up")
+        .bodyStream(body)
+        .onProgress { p in progressSeen.append(p.bytesDone) }
+        .open()
+      var parts: [String] = []
+      for try await chunk in reply {
+        parts.append(String(decoding: chunk, as: UTF8.self))
+      }
+      return .text(
+        "\(reply.status):\(reply.header("x-mode") ?? ""):\(parts.joined()):\(progressSeen.count)")
+
+    case "5bc http save file":
+      let saved = try await HTTP.get("https://api.test/dl")
+        .saveToFile("out.bin")
+      return .text("\(saved.status):\(saved.bytesWritten)")
+
+    case "5bc transfer":
+      let events = try HTTP.transferEvents()
+      let info = try await HTTP.backgroundDownload("https://api.test/f", to: "f.bin")
+        .id("t-1")
+        .start()
+      var doneStatus: UInt16 = 0
+      for await ev in events {
+        if case .completed(let id, let st, _, _, _) = ev, id == "t-1" {
+          doneStatus = st
+          break
+        }
+      }
+      events.cancel()
+      return .text("\(info.id):\(doneStatus)")
+
+    case "5bc packages":
+      let (val, views) = try await Packages.call(
+        package: "@exact/device", operation: "getInfo", args: .list([]))
+      let sub = try Packages.subscribe(
+        package: "@exact/device", event: "network", args: .list([])
+      ) { v, _ in v.text }
+      var evText = ""
+      for try await item in sub {
+        evText = item
+        break
+      }
+      sub.cancel()
+      return .text("\(val.text ?? ""):\(views.count):\(evText)")
+
+    case "5bc platform cancel":
+      _ = try await Platform.mainThread { _ in
+        probe.setReadAtClose(true)
+        return 1
+      }
+      return .unit
+
+    case "5bc stream every":
+      let out = try EveryStream<Double>._openForCurrentCall(capacity: 2)
+      var deadlockCode = ""
+      do {
+        try out.sendBlocking(0.0)
+      } catch let err as ExactError {
+        deadlockCode = err.code
+      }
+      guard deadlockCode == "E_WOULD_DEADLOCK" else {
+        throw ExactError.code("E_TEST", "expected E_WOULD_DEADLOCK, got \(deadlockCode)")
+      }
+      try await out.send(1.0)
+      try await out.send(2.0)
+      // Third send from background OS thread blocks until host grants demand!
+      try await thread {
+        try out.sendBlocking(3.0)
+      }
+      out.close()
+      return .streamDone
+
+    case "5bc stream bytes":
+      let out = try Stream<Bytes>._openForCurrentCall()
+      try out.push(Bytes("zero-copy-bytes"))
+      // Let ARC deinit close the stream without calling `out.close()`!
+      return .streamDone
+
+    case "5bc ping":
+      return .text("pong")
+
+    case "5bc refresh":
+      let r = try refresher()
+      try await thread {
+        r.refresh("notes")
+        r.refreshMany(["a", "b"])
+      }
+      return .text("refreshed")
+
     default:
-      throw ExactError.code("E_ARGUMENTS", source)
+      return try await rules.call(source: source)
     }
   }
 
@@ -513,7 +664,11 @@ private final class Waiting: App {
 
 private enum CarelessLibrary {
   static let table: LibraryTable = makeLibrary(
-    exports: Export.encode([]),
+    exports: Export.encode([
+      .source("notes", digest: ""),
+      .source("a", digest: ""),
+      .source("b", digest: ""),
+    ]),
     functions: [],
     open: { host in ExactApp.open(Careless.self, host: host) }
   )
