@@ -156,3 +156,55 @@ fn updates_bring_no_decorations_to_a_game_or_server_regions() {
     app.regions = Some(api::regions::Profile::Assistant);
     assert!(!app.draws_ranges(&plan));
 }
+
+#[test]
+fn publishing_checks_saved_records_in_linux_packages() {
+    use api::{
+        delivery::{self, package},
+        Provider,
+    };
+    let dir = project();
+    let plan = |fields: &str| {
+        contract::compile(&format!(
+        "type Item = {{ id: number{fields} }}\ncomponent App:\n  state cart: Item[5] = [] persist\n  view:\n    text cart.length.toString()\n"
+    )).unwrap()
+    };
+    let old = plan("");
+    let app = delivery::updated_product(dir.path(), &old, Some(RELEASE)).unwrap();
+    let boot: exact_delivery::DeliveryBootstrap = serde_json::from_value(serde_json::json!({
+        "domain":"test.app", "channel":"stable", "origin":"https://updates.example/app.json",
+        "root_version":1, "root_text":"", "target":Provider::Plain.protocol(),
+        "runtime_abi":1, "plan_format":exact_plan::FORMAT_VERSION, "schema_version":1,
+        "grants":[], "linked_capabilities":[], "embedded_bundle_id":"00".repeat(32)
+    }))
+    .unwrap();
+    let package = |p: &exact_plan::Plan| {
+        let bytes = api::encode_update(&app, p).unwrap();
+        let manifest = exact_delivery::BundleManifest {
+            target: boot.target.clone(),
+            runtime_abi: 1,
+            plan_format: exact_plan::FORMAT_VERSION,
+            grants: Default::default(),
+            linked_capabilities: Default::default(),
+            schema: package::SCHEMA,
+            assets: [("app.exact".into(), package::blob(&bytes))].into(),
+            plan_requirements: None,
+        };
+        (manifest, bytes)
+    };
+    let a = package(&old);
+    for (fields, allowed) in [
+        ("", true),
+        (", rating: number = 4", true),
+        (", rating: number", false),
+    ] {
+        let b = package(&plan(fields));
+        for (a, b) in [(&a, &b), (&b, &a)] {
+            let result = package::compare(&boot, (&a.0, &a.1), (&b.0, &b.1));
+            assert_eq!(result.is_ok(), allowed, "{fields}: {result:?}");
+            if !allowed {
+                assert!(result.unwrap_err().contains("cart.rating"));
+            }
+        }
+    }
+}

@@ -641,7 +641,7 @@ const SLOTS: usize = 16;
 
 impl ObservedNode {
     /// Whether the box answered with another layout than the accepted one too.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn several_layouts(&self) -> bool {
         self.layouts().any(|id| Some(id) != self.accepted())
     }
@@ -1216,6 +1216,7 @@ impl LayoutJob {
     /// One level of the walk: the box above `node`, its record and whether it gave several
     /// layouts, where `node` last ran when the accepted run of that box asked it. `Err`
     /// is the walk's answer where it ends.
+    #[inline(always)]
     fn asked_above<'a>(
         &'a self,
         (node, obs, several): (NodeKey, &'a ObservedNode, bool),

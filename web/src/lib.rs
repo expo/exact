@@ -607,8 +607,13 @@ fn prepare_inner(
         collected.head_sources.connect(&app_module.fetch_origins);
     }
     plan.facts.data_symbols = projection::props::artwork::data_symbols(&plan);
-    let fonts = projection::styles::font_faces(&plan, &collected.fingerprints)
+    let mut fonts = projection::styles::font_faces(&plan, &collected.fingerprints)
         .map_err(input_error("Use a local font file in the assets directory"))?;
+    if census.embed.is_some() && !fonts.is_empty() {
+        embed_build::own_faces(&mut plan, &collected.fingerprints, &fonts)
+            .map_err(input_error("Use a local font file in the assets directory"))?;
+        fonts.clear();
+    }
     let mut assets = collected.files;
     let mut external_inputs = BTreeMap::new();
     for (name, value) in map.api_bases() {

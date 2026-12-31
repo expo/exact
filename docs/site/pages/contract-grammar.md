@@ -151,7 +151,7 @@ With `by platform` at the end of the line, a build for iOS reads `parts.ios.cont
 
 ```text
 type          = "type" NAME "=" "{" member-field { ( "," | ";" | NL ) member-field } [ "," ] "}" ;
-member-field  = NAME ":" type-expr [ where ] [ "=" field-default ] ;
+member-field  = NAME ":" type-expr [ where ] [ "skip" "invalid" ] [ "=" field-default ] ;
 field-default = [ "-" ] NUMBER | STRING | "true" | "false" | "none" | "[" "]" ;
 variant-field = NAME ":" type-expr ;
 enum          = "enum" NAME "=" ( cases | strings ) ;
@@ -238,10 +238,11 @@ A declaration in a component hides file-level `data` of the same name only in th
 ```text
 source      = "source" NAME "(" [ params ] ")"
               ( "->" type-expr | "as" ( "shape" type-expr | "remote" "X3RS" ) )
+              [ "skip" "invalid" ]
               block(source-line) ;
 api         = "api" NAME block( source-line | endpoint ) ;
 endpoint    = "source" NAME "(" [ params ] ")" ( "->" type-expr | "as" "shape" type-expr )
-              [ block( verb-line | source-line ) ] ;
+              [ "skip" "invalid" ] [ block( verb-line | source-line ) ] ;
 verb-line   = ( "get" | "post" | "patch" | "put" | "delete" ) STRING NL ;
 source-line = ( "url" STRING
               | "socket" NAME
@@ -1810,7 +1811,7 @@ Linux refuses the `::slider-track` in this example. Android draws the track 6 px
 
 | Part | Element | Rows | Hosts |
 | --- | --- | --- | --- |
-| `::placeholder` | `input`, `textarea` | `color`, `font-size` | Colour on all six, size on the web |
+| `::placeholder` | `input`, `textarea` | `color`, `font-size` | Colour on all six, size on the web and fixed sizes on Android text inputs |
 | `::selection` | A field, `text`, or a container | `color`, `background-color` | Web, iOS, macOS, Android (Android draws the selection of a `text` in the platform's color) |
 | `::backdrop` | `dialog` | `background-color`, `backdrop-filter` | Web, iOS painted panels, macOS panel previews, Android, Windows and Linux (colour only on Linux) |
 | `::slider-track` | A range `input` | `height`, `background-color` | Web, iOS, macOS, Android |

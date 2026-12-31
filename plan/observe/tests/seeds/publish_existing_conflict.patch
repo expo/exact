@@ -1,0 +1,11 @@
+--- a/plan/observe/src/persist.rs
++++ b/plan/observe/src/persist.rs
+@@ -301,7 +301,7 @@
+             .filter(|s| s.persist && s.owner.is_none())
+         {
+             let name = reader.str(slot.name);
+-            if newest.is_some_and(|latest| {
++            if false && newest.is_some_and(|latest| {
+                 let current = candidate
+                     .slots
+                     .iter()

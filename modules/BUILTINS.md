@@ -1478,9 +1478,10 @@ if the start is negative or the resulting part is empty.
   part is set by then, the video first pauses on the last frame. It goes
   on when you set a new part.
 
-In a standalone iOS or macOS app, use `-exact-video-cuts` when you know
-the cuts before playback starts. The player prepares picture and sound
-together, so it can skip a section without stopping to seek. This preview
+In a standalone iOS or macOS app and in a Linux app, use
+`-exact-video-cuts` when you know the cuts before playback starts. The
+player prepares picture and sound together, so it can skip a section
+without stopping to seek. This preview
 plays seconds 1–5 and 7–10 of a local file.
 
 ```contract
@@ -1491,7 +1492,8 @@ component App:
 
 Each pair gives a start and an exclusive end in seconds. Use increasing,
 non-overlapping parts within the file. You can bind the list to a string.
-Changing it starts a new preview. Leave out `startTime`, `endTime`, `loop`,
+Changing it starts a new preview at `currentTime`, or at the first cut
+without one. Leave out `startTime`, `endTime`, `loop`,
 `controls`, `metadata` and `-exact-video-start`.
 
 Each cut sends `ended`. A join needs no new `playing` or `seeked`.

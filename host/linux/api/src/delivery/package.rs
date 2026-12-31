@@ -209,6 +209,7 @@ pub fn compare(
     let (Some((old, a)), Some((new, b))) = (check(recovery)?, check(candidate)?) else {
         return Ok(());
     };
+    exact_plan_observe::check_persisted_pair(&a, &b)?;
     if installed(&old).map(Identity::facts) != installed(&new).map(Identity::facts) {
         return Err("Keep the installed Linux version and build number.".into());
     }

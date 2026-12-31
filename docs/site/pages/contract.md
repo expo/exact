@@ -906,20 +906,36 @@ component Panel(title: string):
 
 A build for any platform holds the body of `Panel` once for both uses. A use gets a copy of its own when its content has a row with `delete=`, a `section`, a `list virtualized=true`, or a component that has state and is copied itself. A component directly in a `list` is copied unless the list has `listStyle="none"`. A native build also copies a component that has `children` in two places, if they are rows with the platform's look in only one of them, or if they are in different elements of the same `list`. If one of the places scrolls, it copies a use whose content has an element with a `position`, unless both places are directly in a `list` or a `scroll` and both or neither have a fixed height.
 
-For a long feed, put the keyed loop in the component and pass the messages as a prop. Set a positive height in points directly on the list, as in `height=88`, so the two feeds can share the list body. Each keeps its own scroll position, even when both show a message with the same key.
+For a long feed, put the keyed loop in the component. The feeds share one body, and each keeps its own scroll position, even when both show a message with the same key. The list needs a height that ends it:
+
+- `flex=1 min-height=0` or `height="100%"` fills what the parent leaves, such as the space between a header and a composer.
+- `height=88` is the same for every feed.
+- `height=height` reads a prop. A string such as `"40vh"` can come from the call as a literal, or as a choice between literals. A string that is itself held in a state gives every feed a copy of its own.
+
+An `if` at the root can choose between them, and then the body is shared from the fourth use on. Every use gets a copy of its own when the list has `max-height="none"` and no `height`, which lets it scroll with the page on the web, or when a prop sets the `height` of a list that scrolls sideways.
 
 ```contract
 component App:
+  state draft = ""
   view:
-    column:
+    column height="100dvh":
+      text "Inbox"
       Feed(messages=["Hello", "Lunch?", "See you at two"])
-      Feed(messages=["Hello", "On my way", "Running late"])
+      input aria-label="Message" bind=draft
+      Feed(messages=["Hello", "On my way"], height="132px")
+      Feed(messages=["Draft one", "Draft two"], height="132px")
+      Feed(messages=["Welcome"], height="25%")
 
-component Feed(messages: string[]):
+component Feed(messages: string[], height: string = ""):
   view:
-    list(virtualized=true, height=88, estimated-item-height=44):
-      for message in messages key=message:
-        text(message, height=44)
+    if height == "":
+      list(virtualized=true, flex=1, min-height=0, estimated-item-height=44):
+        for message in messages key=message:
+          text(message, height=44)
+    else:
+      list(virtualized=true, height=height, estimated-item-height=44):
+        for message in messages key=message:
+          text(message, height=44)
 ```
 
 ### Let a disclosure decide when to show its body
@@ -1200,6 +1216,47 @@ A write can get no answer, for example without a connection. `failed(added)` is 
 To switch servers without editing Contract, add `"env": ["API_BASE_URL"]` to `app.json` and replace the store’s `url` line with `url "{env:API_BASE_URL}"`. Set `API_BASE_URL=https://staging.example/v1` in `.env.local`. Then `get "/items"` requests `https://staging.example/v1/items` and grants access to `https://staging.example`. If you declare `app App uses [...]`, include `http("https://staging.example")` and any other origin you intend to build for.
 
 `exact check` and every build look first in the process environment, then in the [variant](../../@main/contract/reference/APP-JSON.md#install-a-development-build-beside-the-app) being built, then in `.env.local` and `.env` beside `app.json`. Supply the whole HTTP(S) base, including any path prefix, in the setting. Keep arguments in the endpoint path. The value ships with the app and stays fixed until you rebuild. Keep secrets out of it and leave `launch` off.
+
+#### Keep a list when one item is wrong
+
+An answer that does not match its type fails as a whole, so one unexpected item leaves the page without its list. Write `skip invalid` after a list type to leave out the items that do not match and keep the others. It goes after the type of a record field, before any default, or after the answer type of a source.
+
+```contract
+type Post = {
+  id: string,
+  text: string,
+}
+
+type Page = {
+  cursor: string?,
+  feed: Post[] skip invalid,
+}
+
+source timeline() -> Page:
+  url "https://api.example.com/timeline"
+
+component App:
+  resource page = timeline()
+  view:
+    column(gap=8):
+      if current(page):
+        for post in page.feed key=post.id:
+          text(post.text)
+        if page.feed.length == 0:
+          text("No posts yet")
+      if failed(page):
+        text("Could not load the posts.")
+```
+
+An item does not match when a value has the wrong type, a field is missing or a string is not a member of its enum. Exact logs one warning for each such list in an answer, in release builds too. It gives the number of items left out and the reason for the first, but no value from the answer:
+
+```text
+Page.feed left out 1 of 30 items. The first was item 4: field `text`: expected a string, got null.
+```
+
+If every item is wrong, the list is empty and the warning says that the declared type is probably wrong. A list over its maximum, such as `Post[50]`, still fails the answer. Read `cursor`, not the length of the list, to know whether there are more rows.
+
+The mark applies to an answer from HTTP or from `app.ts`. Data files, tool inputs, native modules and stored rows still have to match. A source that a synced collection reads cannot leave out rows, because the collection deletes the stored rows that an answer lacks.
 
 ### Read a resource
 

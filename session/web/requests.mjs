@@ -328,7 +328,7 @@ export function holdRequests(){
           this.#emit('open',new Event('open'));
           return {
             value:data=>this.#emit('message',new MessageEvent('message',{data})),
-            close:(code=1000)=>end(true,code,''),
+            close:code=>end(true,code||1000),
             error:()=>end(false,1006,''),
           };
         },

@@ -390,6 +390,17 @@ final class List: UIScrollView {
       page.view.tag = 20
       let primary = UINavigationController(rootViewController: home)
       let detail = UINavigationController(rootViewController: page)
+      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1200, height: 800))
+      let split = UISplitViewController(style: .doubleColumn)
+      split.preferredDisplayMode = .oneBesideSecondary
+      split.traitOverrides.horizontalSizeClass = .regular
+      split.setViewController(primary, for: .primary)
+      split.setViewController(detail, for: .secondary)
+      let tabs = UITabBarController()
+      tabs.viewControllers = [split, UIViewController()]
+      window.rootViewController = tabs
+      window.isHidden = false
+      window.layoutIfNeeded()
       host.entryByNode[20] = ExactSceneEntry(visit: scene.visit)
       painter.apply(host, scene, [2, 3], [])
       precondition(fill.sublayers?.count == 1)
@@ -403,9 +414,146 @@ final class List: UIScrollView {
       precondition(host.views[5]!.isHidden && !host.views[6]!.isHidden)
       let first = host.views[2]!
       let second = host.views[3]!
-      let plate = first.subviews.first
+      var plate = first.subviews.first
       precondition(plate != nil && first.accessibilityTraits.contains(.selected))
       precondition(count.isHighlighted && count.highlightedTextColor != nil)
+      first.accessibilityLabel = "Birds"
+      second.accessibilityLabel = "Trees"
+      first.isAccessibilityElement = true
+      second.isAccessibilityElement = true
+      home.view.addSubview(first)
+      home.view.addSubview(second)
+      home.view.accessibilityElements = [first, second]
+      let heading = UILabel()
+      heading.text = "Deck"
+      let cards = UIButton()
+      cards.isAccessibilityElement = true
+      cards.accessibilityLabel = "Cards"
+      let notes = UITextField()
+      notes.isAccessibilityElement = true
+      for view in [heading, cards, notes] { page.view.addSubview(view) }
+      page.view.accessibilityElements = [heading, cards, notes]
+      func rotor(_ nav: UINavigationController) -> UIAccessibilityCustomRotor? {
+        nav.view.accessibilityCustomRotors?.first { $0.name == "Sidebar and detail" }
+      }
+      func jump(_ rotor: UIAccessibilityCustomRotor?, _ start: UIView, back: Bool = false)
+        -> AnyObject?
+      {
+        let query = UIAccessibilityCustomRotorSearchPredicate()
+        query.currentItem = UIAccessibilityCustomRotorItemResult(
+          targetElement: start, targetRange: nil)
+        query.searchDirection = back ? .previous : .next
+        return rotor?.itemSearchBlock(query)?.targetElement
+      }
+      let retained = rotor(primary)
+      precondition(jump(retained, first) === cards, "selected row to detail")
+      precondition(jump(rotor(detail), cards, back: true) === first)
+      cards.isEnabled = false
+      precondition(jump(retained, first) === notes)
+      cards.isEnabled = true
+      scene.path = "/two"
+      refreshSidebar(host, primary, detail, force: true)
+      precondition(jump(retained, first) == nil)
+      precondition(jump(rotor(primary), second) === cards)
+      precondition(jump(rotor(detail), cards, back: true) === second)
+      precondition(first.accessibilityLabel == "Birds" && cards.accessibilityLabel == "Cards")
+      precondition(home.view.accessibilityElements as? [UIView] == [first, second])
+      precondition(page.view.accessibilityElements as? [UIView] == [heading, cards, notes])
+      precondition(
+        jump(retained, heading, back: true) == nil && jump(retained, second, back: true) == nil)
+      let empty = UIAccessibilityCustomRotorSearchPredicate()
+      empty.searchDirection = .next
+      precondition(retained?.itemSearchBlock(empty) == nil)
+      precondition(jump(retained, notes, back: true) == nil)
+      notes.isUserInteractionEnabled = false
+      page.view.accessibilityElements = [notes, cards]
+      precondition(jump(retained, second) === cards, "read-only field")
+      notes.isUserInteractionEnabled = true
+      let wrapper = UIScrollView()
+      page.view.addSubview(wrapper)
+      wrapper.addSubview(cards)
+      page.view.accessibilityElements = [wrapper]
+      precondition(jump(retained, second) === cards, "native scroll container")
+      wrapper.accessibilityViewIsModal = true
+      wrapper.accessibilityElements = [cards]
+      precondition(rotor(primary) == nil && jump(retained, second) == nil, "inline modal")
+      page.view.addSubview(cards)
+      wrapper.removeFromSuperview()
+      page.view.accessibilityElements = [cards]
+      split.preferredSplitBehavior = .overlay
+      split.preferredDisplayMode = .oneOverSecondary
+      window.layoutIfNeeded()
+      precondition(split.displayMode == .oneOverSecondary && jump(retained, second) == nil)
+      split.preferredSplitBehavior = .tile
+      split.preferredDisplayMode = .oneBesideSecondary
+      window.layoutIfNeeded()
+      let area = UITextView()
+      area.isAccessibilityElement = true
+      page.view.addSubview(area)
+      page.view.accessibilityElements = [area, cards]
+      precondition(jump(retained, second) === area)
+      area.isEditable = false
+      precondition(jump(retained, second) === cards, "read-only area")
+      area.isEditable = true
+      area.isUserInteractionEnabled = false
+      precondition(jump(retained, second) === cards, "disabled area")
+      page.view.accessibilityElements = [cards]
+      page.view.isHidden = true
+      precondition(jump(retained, second) == nil, "hidden page")
+      page.view.isHidden = false
+      tabs.selectedIndex = 1
+      window.layoutIfNeeded()
+      precondition(rotor(primary) == nil && jump(retained, second) == nil, "inactive tab")
+      tabs.selectedIndex = 0
+      window.layoutIfNeeded()
+      precondition(jump(retained, second) === cards)
+      split.hide(.primary)
+      window.layoutIfNeeded()
+      precondition(!split.isShowing(.primary) && jump(retained, second) == nil)
+      split.show(.primary)
+      window.layoutIfNeeded()
+      precondition(jump(rotor(detail), cards, back: true) === second)
+      page.view.accessibilityElements = []
+      precondition(rotor(primary) == nil && rotor(detail) == nil)
+      page.view.accessibilityElements = [cards]
+      refreshSidebar(host, primary, nil, force: false)
+      precondition(rotor(primary) == nil && rotor(detail) == nil && jump(retained, second) == nil)
+      scene.path = "/one"
+      refreshSidebar(host, primary, detail, force: false)
+      precondition(jump(rotor(primary), first) === cards)
+      let replacement = UINavigationController(rootViewController: UIViewController())
+      refreshSidebar(host, primary, replacement, force: false)
+      refreshSidebar(host, primary, detail, force: false)
+      precondition(rotor(replacement) == nil && jump(rotor(primary), first) === cards)
+      final class Picker: UITableViewController {
+        override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int
+        { 2 }
+        override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath)
+          -> UITableViewCell
+        {
+          let cell = UITableViewCell()
+          cell.accessibilityLabel = "Option"
+          cell.isAccessibilityElement = true
+          cell.accessibilityTraits = indexPath.row == 0 ? [.button, .notEnabled] : .button
+          return cell
+        }
+      }
+      let picker = Picker()
+      detail.pushViewController(picker, animated: false)
+      detail.view.layoutIfNeeded()
+      picker.tableView.frame = detail.view.bounds
+      picker.tableView.reloadData()
+      picker.tableView.layoutIfNeeded()
+      let option = picker.tableView.cellForRow(at: IndexPath(row: 1, section: 0))!
+      precondition(jump(rotor(primary), first) === option, "picker")
+      let active = rotor(primary)
+      precondition(jump(active, first) === option)
+      tabs.present(UIViewController(), animated: false)
+      precondition(tabs.presentedViewController != nil)
+      precondition(rotor(primary) == nil && rotor(detail) == nil && jump(active, first) == nil)
+      tabs.dismiss(animated: false)
+      detail.popViewController(animated: false)
+      plate = first.subviews.first
       let reads = scene.reads
       painter.apply(host, scene, [9], [10])
       precondition(reads > 0 && scene.reads == reads)
