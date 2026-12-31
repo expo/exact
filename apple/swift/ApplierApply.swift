@@ -717,7 +717,7 @@ extension SessionView {
         #endif
         #if NAVIGATION && NATIVE_HINTS
           if !whole && (orderSet.contains(id) || tailSet.contains(id)),
-            let outlet = navigation[id]?.view, let parent = outlet.superview
+            let outlet = navigation[id]?.view, let parent = outlet.superview, parent !== views[id]
           {
             worked("ordered", id)
             parent.bringSubviewToFront(outlet)
