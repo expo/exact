@@ -8,7 +8,7 @@ use exact_schema::{NodeType, PropId};
 const KNOWN: bool = cfg!(any(feature = "context-menus", feature = "queries"));
 
 pub(super) const REPAIR: &str = match KNOWN {
-    true => "On Linux, give a popover an `id` and a literal `popover=\"auto\"` or `popover=\"manual\"`, and name it in the `popovertarget` of a button. A menu needs `role=\"menu\"` and `popover=\"auto\"`. To close either, use `popovertargetaction=\"hide\"`.",
+    true => "On Linux, give a popover an `id` and a literal `popover=\"auto\"` or `popover=\"manual\"`, and name it in the `popovertarget` of a button. A menu needs `role=\"menu\"` and `popover=\"auto\"`. A hint opens from an element whose `interestfor` names it. To close either, use `popovertargetaction=\"hide\"`.",
     false => "Linux needs automatic menus with a button target and toggle or hide action",
 };
 

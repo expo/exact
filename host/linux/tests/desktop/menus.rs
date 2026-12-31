@@ -585,7 +585,7 @@ fn a_panel_opens_at_its_box_and_closes_by_its_kind() {
             host.frame().unwrap();
             host.stage().controls.iter().any(|c| c.node == monday)
         };
-        let mut press = |host: &mut Host, node| {
+        let press = |host: &mut Host, node| {
             host.press(node).unwrap();
             shown(host)
         };
@@ -638,6 +638,7 @@ fn a_panel_is_admitted_where_a_window_shows_one() {
     }
     for (from, to) in [
         ("popover=\"auto\"", "popover=\"hint\""),
+        ("popover=\"auto\"", "popover=\"auto\" role=\"tooltip\""),
         ("popover=\"auto\"", "popover=\"manual\" role=\"menu\""),
         (
             "popover=\"auto\"",
@@ -662,5 +663,6 @@ fn a_panel_is_admitted_where_a_window_shows_one() {
             error.contains("popover=\"auto\"") && error.contains("popovertarget"),
             "{to}: {error}"
         );
+        assert!(error.contains("`interestfor`"), "{to}: {error}");
     }
 }

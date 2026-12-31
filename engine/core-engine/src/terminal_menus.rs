@@ -606,8 +606,10 @@ impl Menus {
                 }
             }
             if !manual(binding.root.node) {
-                for i in (depth..self.stack.len()).rev() {
-                    if !manual(self.stack[i].root.node) {
+                let parent = binding.parent;
+                for i in (0..self.stack.len()).rev() {
+                    let leads = parent.is_some_and(|parent| self.in_branch(i, parent));
+                    if !leads && !manual(self.stack[i].root.node) {
                         self.dismiss_branch(i);
                     }
                 }

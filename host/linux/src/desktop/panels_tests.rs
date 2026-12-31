@@ -300,7 +300,7 @@ const MOVING: &str = r#"component App:
       box height=150
       button "Low" popovertarget="low" width=100 height=40
       box height=900
-      text "The end"
+      button "Last" popovertarget="low" width=100 height=40
       column id="filter" popover="auto" width=200 padding=8 gap=8:
         text "Filters"
         select bind=kind aria-label="Kind":
@@ -385,6 +385,14 @@ async fn follow_the_page() {
     hand.paints().await;
     assert_eq!(page.value(), 300.);
     assert_eq!(hand.focus(), Some(hand.button("Filter")));
+
+    // The page opened far above this button.
+    page.set_value(page.upper());
+    hand.paints().await;
+    hand.click("1", "Last").await;
+    hand.shows("Lower").await;
+    let last = place("Last");
+    hand.stands("Lower", |[_, y, ..]| y == last[1] - 120).await;
     hand.0.close();
 }
 
@@ -555,4 +563,214 @@ async fn open_in_a_dialog() {
 #[ignore = "requires an isolated X11 display with xdotool"]
 fn a_panel_opens_in_a_dialog() {
     run("a_panel_opens_in_a_dialog", IN_DIALOG, open_in_a_dialog());
+}
+
+/// Two layers can be open that do not lead to each other, when a manual panel is under one.
+const APART: &str = r#"component App:
+  state text = ""
+  state note = ""
+  state asked = 0
+  state named = true
+  action ask:
+    asked = asked + 1
+  action rename:
+    named = false
+  view:
+    column width=500 height=440 gap=8 align-items="flex-start":
+      row gap=8:
+        button "Keep" popovertarget="kept" width=90
+        button "Auto" popovertarget="auto" width=90
+        button `Lost ${asked}` press=ask popovertarget="lost" width=90
+        button "Unname" press=rename width=90
+      box height=130
+      text "Plain"
+      input bind=text aria-label="Page" width=200 height=36
+      text `Page ${text}.`
+      scroll width=200 height=40:
+        if named:
+          box anchor-name="--box" width=80 height=30
+      column id="kept" popover="manual" width=120 height=120:
+        text "Kept"
+        scroll height=50:
+          column:
+            button "Inner" popovertarget="inner" width=100 height=30 flex-shrink=0
+            button "Next" width=100 height=30 flex-shrink=0
+      column id="inner" popover="auto" position-area="right span-bottom" width=120 height=60:
+        button "Deep" width=100
+      column id="auto" popover="auto" width=140 height=100:
+        text "Third"
+        input bind=note autofocus=true aria-label="Note" height=36
+      column id="lost" popover="auto" position-anchor="--box" width=140 height=60:
+        text "Nowhere"
+        input autofocus=true aria-label="Lost" height=36
+"#;
+
+async fn press_outside() {
+    let hand = Hand::opened("Auto").await;
+    let types = |hand: &Hand| hand.focus().filter(|w| w.is::<gtk4::Text>());
+    let open = async || {
+        hand.click("1", "Auto").await;
+        hand.shows("Third").await;
+        hand.eventually(|_| types(&hand).is_some()).await;
+        types(&hand).unwrap()
+    };
+    // The panel closes while the button of the pointer is still down.
+    let note = open().await;
+    let page = first::<gtk4::Text>(&hand.says("Plain").unwrap().parent().unwrap());
+    let page = page.filter(|w| *w != note).unwrap();
+    hand.over(page.upcast_ref(), 0.5, &["mousedown", "1"]).await;
+    hand.gone("Third").await;
+    hand.run(&["mouseup", "1"]).await;
+    hand.key("a").await;
+    hand.shows("Page a.").await;
+    open().await;
+    let keep = hand.button("Keep");
+    hand.over(&keep, 0.5, &["mousedown", "1"]).await;
+    hand.gone("Third").await;
+    hand.run(&["mouseup", "1"]).await;
+    hand.shows("Kept").await;
+    hand.focused("Keep").await;
+    hand.click("1", "Keep").await;
+    hand.gone("Kept").await;
+    // Nothing takes this press, so the focus does not get lost with the field.
+    open().await;
+    hand.click("1", "Plain").await;
+    hand.gone("Third").await;
+    hand.focused("Auto").await;
+
+    // Escape first ends the text that an input method has not finished.
+    let note = open().await;
+    note.emit_by_name::<()>("preedit-changed", &[&"n"]);
+    hand.key("Escape").await;
+    hand.paints().await;
+    assert!(hand.says("Third").is_some());
+    note.emit_by_name::<()>("preedit-changed", &[&""]);
+    hand.eventually(|_| types(&hand).is_some()).await;
+    glib::timeout_future(Duration::from_millis(100)).await;
+    hand.key("Escape").await;
+    hand.gone("Third").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_press_outside_leaves_the_focus_where_it_lands() {
+    let name = "a_press_outside_leaves_the_focus_where_it_lands";
+    run(name, APART, press_outside());
+}
+
+async fn open_apart() {
+    let hand = Hand::opened("Keep").await;
+    // Tab goes from the button in a scroller into its panel, and on in the scroller.
+    hand.click("1", "Keep").await;
+    hand.shows("Kept").await;
+    // A button that is not directly in a popover is a custom one, which draws its own words.
+    let inner = || first::<Button>(&hand.says("Kept")?.parent()?);
+    let button = inner().unwrap();
+    hand.click_in("1", button.upcast_ref(), 0.5).await;
+    hand.shows("Deep").await;
+    let [_, y, ..] = bounds(button.upcast_ref(), &hand.0).unwrap();
+    hand.stands("Deep", |[x, top, ..]| x >= 100 && top == y)
+        .await;
+    hand.key("Tab").await;
+    hand.focused("Deep").await;
+    hand.key("Tab").await;
+    let next = button.next_sibling();
+    hand.eventually(|_| hand.focus() == next).await;
+    hand.key("Escape").await;
+    hand.gone("Deep").await;
+    hand.click("1", "Keep").await;
+    hand.gone("Kept").await;
+
+    // A panel that opens from a manual one closes the automatic one that does not lead to it.
+    hand.click("1", "Auto").await;
+    hand.shows("Third").await;
+    hand.button("Keep").grab_focus();
+    hand.key("space").await;
+    hand.shows("Kept").await;
+    assert!(hand.says("Third").is_some());
+    inner().unwrap().grab_focus();
+    hand.key("space").await;
+    hand.shows("Deep").await;
+    hand.gone("Third").await;
+    hand.click("1", "Plain").await;
+    hand.gone("Deep").await;
+    assert!(hand.says("Kept").is_some());
+    hand.click("1", "Keep").await;
+    hand.gone("Kept").await;
+
+    // The box that a panel names can be in a scroller too.
+    hand.click("1", "Lost 0").await;
+    hand.shows("Nowhere").await;
+    hand.key("Escape").await;
+    hand.gone("Nowhere").await;
+    // Without that box, a panel closes as it opens, and the others stay in their places.
+    hand.click("1", "Keep").await;
+    hand.shows("Kept").await;
+    let kept = hand.at("Kept");
+    hand.click("1", "Unname").await;
+    hand.click("1", "Lost 1").await;
+    hand.shows("Lost 2").await;
+    hand.gone("Nowhere").await;
+    hand.focused("Lost 2").await;
+    hand.paints().await;
+    assert_eq!(hand.at("Kept"), kept);
+    assert!(!expands(&hand.button("Lost 2")) && expands(&hand.button("Keep")));
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn panels_that_do_not_lead_to_each_other_close_alone() {
+    let name = "panels_that_do_not_lead_to_each_other_close_alone";
+    run(name, APART, open_apart());
+}
+
+const TOGETHER: &str = r#"component App:
+  view:
+    column width=500:
+      button "A" popovertarget="a" width=100 height=40
+      button "B" popovertarget="b" width=100 height=40
+      box height=150
+      button "C" popovertarget="c" width=100 height=40
+      box height=900
+      text "The end"
+      for name in ["a", "b", "c"] key=name:
+        column id=name popover="manual" width=100 height=50 position-area="right":
+          text `Panel ${name}`
+"#;
+
+async fn leave_together() {
+    let hand = Hand::opened("A").await;
+    for (button, text) in [("A", "Panel a"), ("B", "Panel b"), ("C", "Panel c")] {
+        hand.click("1", button).await;
+        hand.shows(text).await;
+    }
+    let apart = |hand: &Hand| Some(hand.at("Panel c")?[1] - hand.at("C")?[1]);
+    let gap = apart(&hand);
+    let clock = hand.0.frame_clock().unwrap();
+    let wrong = Rc::new(Cell::new(0));
+    let (window, count) = (Hand(hand.0.clone()), wrong.clone());
+    let watch = clock.connect_paint(move |_| {
+        count.set(count.get() + i32::from(apart(&window) != gap));
+    });
+    let page = hand
+        .button("A")
+        .ancestor(gtk4::ScrolledWindow::static_type());
+    let page = page.and_downcast::<gtk4::ScrolledWindow>().unwrap();
+    page.vadjustment().set_value(120.);
+    hand.gone("Panel a").await;
+    hand.gone("Panel b").await;
+    hand.paints().await;
+    clock.disconnect(watch);
+    assert_eq!(wrong.get(), 0);
+    assert!(hand.says("Panel c").is_some());
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn panels_leave_together_and_the_others_stay_in_place() {
+    let name = "panels_leave_together_and_the_others_stay_in_place";
+    run(name, TOGETHER, leave_together());
 }

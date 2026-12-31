@@ -620,10 +620,11 @@ impl Display {
                     continue;
                 }
                 let at = shown.place(i, &root);
-                if at.is_none() && shown.panel(i).is_some() {
-                    return shown.dismiss(&tx, i);
-                }
                 moved |= at != layer.at.get();
+                // The worker takes one of these, and the frame that follows sends the next.
+                if at.is_none() && shown.panel(i).is_some() {
+                    shown.dismiss(&tx, i);
+                }
             }
             if moved {
                 root.queue_allocate();
