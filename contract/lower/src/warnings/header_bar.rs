@@ -614,14 +614,16 @@ pub(super) fn group(node: &Node, styles: &[StyleDecl]) -> bool {
 pub(super) fn customizable(nodes: &[Node], styles: &[StyleDecl]) -> bool {
     let mut ids = std::collections::BTreeSet::new();
     for node in nodes {
+        match part(node, styles) {
+            Part::Hidden | Part::Heading | Part::Search | Part::Text => continue,
+            Part::Pressable => {}
+            _ => return false,
+        }
         let Node::Element { tag, attrs, .. } = node else {
             return false;
         };
-        match part(node, styles) {
-            Part::Heading | Part::Search | Part::Text => continue,
-            Part::Pressable
-                if tag == "button" && has(attrs, "press") && !holds_heading(node, styles) => {}
-            _ => return false,
+        if tag != "button" || !has(attrs, "press") || holds_heading(node, styles) {
+            return false;
         }
         if matches!(
             literal(attrs, "toolbarPlacement"),

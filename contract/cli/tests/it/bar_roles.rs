@@ -650,7 +650,10 @@ component App:
       for e in stack(nav) key=e.id:
         column navigationKey=`${e.id}`:
           header id="editor" toolbarPlacement="customizable":
+            head title="Editor"
             h2 "Document"
+            dialog id="options" aria-label="Options"
+            column id="tools" popover="auto"
             button "Share" id="share" press=toggle
             button "Annotate" id="mark" disabled=locked press=toggle
             button "Print" id="print" press=toggle
