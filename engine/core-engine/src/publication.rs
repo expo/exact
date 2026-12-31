@@ -20,7 +20,7 @@ mod structure;
 mod typeset;
 mod update;
 pub(crate) mod visibility;
-pub(super) use sites::Sites;
+pub(super) use sites::{binds_href, Sites};
 
 impl<const SELECT: u32> Sites<SELECT> {
     fn row_with_site(
@@ -723,6 +723,15 @@ impl<const SELECT: u32> Sites<SELECT> {
             }
             _ => crate::carried::separator_role(kind, row, core),
         };
+        #[cfg(exact_native)]
+        let unset_href = row.properties.string(StringProperty::Href).is_none()
+            && (kind == Kind::Pressable
+                || row.properties.role() == Some(exact_scene::Role::Link as u32))
+            && binds_href(&self.plan, site.declaration);
+        #[cfg(exact_native)]
+        if unset_href && !site.press {
+            flags &= !(exact_scene::flag::PRESSABLE | exact_scene::flag::FOCUSABLE);
+        }
         #[cfg(exact_canvas_images)]
         let loading = if kind == Kind::Image {
             crate::carried::ImageLoading::read(carried_ref)
@@ -1156,6 +1165,9 @@ impl<const SELECT: u32> Sites<SELECT> {
                     fields.text = Some(text.try_string().map_err(fault)?);
                 }
             }
+            if unset_href && fields.role == Some(exact_scene::Role::Link as u32) {
+                fields.role = (!site.press).then_some(exact_scene::Role::None as u32);
+            }
             fields.role = fields.role.or(implicit_role);
             #[cfg(exact_access_sets)]
             if fields.role.is_none() {
@@ -1186,6 +1198,9 @@ impl<const SELECT: u32> Sites<SELECT> {
             exact_scene::Role::None as u32,
         );
         let role = authored.unwrap_or(default_role as u32);
+        #[cfg(exact_mac_combobox)]
+        carried::publish_combo_reference(sides, node, kind, role, &row.properties)
+            .map_err(fault)?;
         #[cfg(exact_mac_meter)]
         let mut fields = fields;
         #[cfg(exact_mac_meter)]

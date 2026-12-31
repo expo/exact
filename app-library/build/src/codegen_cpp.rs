@@ -1270,6 +1270,9 @@ fn emit_direct_wrapper(out: &mut String, f: &DirectFnIr) {
                     "exact::Table<{rty}> rv_ = ({val_expr}); exact_view view_{{}}; if (!rv_.into_direct_view(&view_)) return EXACT_ERR_TABLE; memcpy(out, &view_, sizeof(exact_view));"
                 )
             }
+            DirectReturnIr::Unit | DirectReturnIr::String => {
+                unreachable!("direct unit/string return not yet enabled for C++")
+            }
         }
     };
     let invoke = if f.fallible {

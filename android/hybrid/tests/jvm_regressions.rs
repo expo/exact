@@ -233,6 +233,7 @@ fn android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions() {
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageLoadTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageRedirectTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/ImageRoomTest.kt"));
+    full_kt.push(root.join("android/hybrid/tests/jvm/ImageStartTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/SourcePicturesTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FontWeightAxisTest.kt"));
     full_kt.push(root.join("android/hybrid/tests/jvm/FrameDocumentTest.kt"));

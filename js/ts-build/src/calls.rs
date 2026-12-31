@@ -120,6 +120,8 @@ pub fn compile_hostless_with_direct(
     direct: Option<&direct::DirectSurface>,
 ) -> Result<Vec<u8>, String> {
     let publication = publication(sources, actor)?;
+    #[cfg(target_os = "macos")]
+    let env = &env.clone().with_system_locale();
     app_bytecode_with_env(
         dir,
         declarations,

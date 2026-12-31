@@ -586,7 +586,8 @@ impl Scripts {
                         self.queue.push_back(job);
                         continue;
                     }
-                    let input = if let Some((id, event)) = self.actor.sockets.next(now, faults) {
+                    let event = self.actor.sockets.next(now, faults, &mut budget);
+                    let input = if let Some((id, event)) = event {
                         Input::Socket(id, event)
                     } else if self.actor.timer.is_some_and(|due| due <= now) {
                         Input::Timer
@@ -618,6 +619,9 @@ impl Scripts {
         self.actor.fetches.clear();
         self.actor.timer = None;
         self.actor.sockets = Sockets::default();
+        if let Some(faults) = faults {
+            faults.lock().servers.reset();
+        }
         let jobs = std::mem::take(&mut self.queue);
         for job in jobs {
             match job {

@@ -183,11 +183,7 @@ impl Frame {
     seeded_fn!();
 
     fn fallback(&self) -> Camera {
-        let lens = match self.lens {
-            Lens::Orthographic { .. } => Lens::orthographic(self.limits.0),
-            l => l,
-        };
-        Camera::new(pose(Vec3::ZERO, self.rot), lens)
+        self.camera(Vec3::ZERO, Some(self.limits.0), self.lens.shift())
     }
 
     fn fit_ortho(
@@ -294,10 +290,11 @@ impl Frame {
     }
 
     fn camera(&self, focus: Vec3, height: Option<f32>, shift: Vec2) -> Camera {
-        let lens = height
-            .map_or(self.lens, Lens::orthographic)
-            .with_shift(shift);
-        Camera::new(pose(focus, self.rot), lens)
+        let mut lens = self.lens;
+        if let (Lens::Orthographic { height: h, .. }, Some(height)) = (&mut lens, height) {
+            *h = height;
+        }
+        Camera::new(pose(focus, self.rot), lens.with_shift(shift))
     }
 
     fn sample_points(&self, w: &Read, points: &mut Points) {

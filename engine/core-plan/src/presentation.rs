@@ -523,15 +523,6 @@ pub fn carries(plan: &Plan, binding: &BindingsRow) -> bool {
                     .is_some()))
 }
 
-/// A reduced-motion rule with no base transition selects an absent value
-/// on the other branch (LLP 1223.001 D2).
-pub fn transition_text(value: &Value) -> Option<&str> {
-    match value {
-        Value::Option(None) => Some("none"),
-        _ => value.as_str().map(str::trim),
-    }
-}
-
 /// The duration in seconds that a mount's layout timing text selects.
 pub fn layout_duration(text: &str) -> Option<f32> {
     let mut policy = Presentation::default();
@@ -1104,6 +1095,12 @@ pub fn fits_document(plan: &Plan, node: &NodesRow) -> bool {
 #[cfg(not(exact_core_no_std))]
 pub fn only_fits_document(plan: &Plan, node: &NodesRow) -> bool {
     fits_document(plan, node) && crate::page_motion::only_keys(plan, node, [FRAME_SIZING])
+}
+
+/// Whether the dataset of `node` can say where its `pan` starts.
+#[cfg(not(exact_core_no_std))]
+pub fn starts_pan_at_side(plan: &Plan, node: &NodesRow) -> bool {
+    may_have_dataset_key(plan, node, "exact-pan-start")
 }
 
 /// A data value may spell the reserved key. Only fall back to the string pool

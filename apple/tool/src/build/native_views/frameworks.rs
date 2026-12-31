@@ -228,7 +228,7 @@ impl<'a> Framework<'a> {
     }
 }
 
-pub(super) fn embed(
+pub(in crate::build) fn embed(
     paths: &BTreeMap<String, PathBuf>,
     resources: &Path,
     triple: &str,

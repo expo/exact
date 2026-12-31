@@ -13,13 +13,83 @@ public protocol App: AnyObject {
   /// `afterFailure` says that an earlier library of this session failed, so its state is gone.
   init(afterFailure: Bool)
   func call(source: String, args: [Value], tables: [RawTable]) async throws -> Value
+  /// Optional synchronous fast path for non-`async` sources; returns `nil` to run as an async Task.
+  func callSync(source: String, args: [Value], tables: [RawTable]) throws -> Value?
   /// Called on the library's thread when Exact closes this opening, after the last turn's tables
   /// have expired and before Exact joins threads and waits for kept tables to release.
   func close()
 }
 
 extension App {
+  public func callSync(source: String, args: [Value], tables: [RawTable]) throws -> Value? { nil }
   public func close() {}
+}
+
+// Overload-resolved sync-vs-async dispatch helpers used by generated `ExactEntry.swift`.
+// Swift prefers `(A...) throws -> R` over `(A...) async throws -> R` for synchronous methods,
+// avoiding Swift Concurrency `Task` allocation when a source does not suspend.
+@inlinable @inline(__always)
+public func _exactTrySync<R>(_ fn: () throws -> R, encode: (R) -> Value) throws -> Value? {
+  encode(try fn())
+}
+@inlinable @inline(__always)
+public func _exactTrySync<R>(_ fn: () async throws -> R, encode: (R) -> Value) throws -> Value? {
+  nil
+}
+@inlinable @inline(__always)
+public func _exactTrySync<A0, R>(
+  _ fn: (A0) throws -> R, _ a0: () throws -> A0, encode: (R) -> Value
+)
+  throws -> Value?
+{
+  encode(try fn(try a0()))
+}
+@inlinable @inline(__always)
+public func _exactTrySync<A0, R>(
+  _ fn: (A0) async throws -> R, _ a0: () throws -> A0, encode: (R) -> Value
+) throws -> Value? {
+  nil
+}
+@inlinable @inline(__always)
+public func _exactTrySync<A0, A1, R>(
+  _ fn: (A0, A1) throws -> R, _ a0: () throws -> A0, _ a1: () throws -> A1, encode: (R) -> Value
+) throws -> Value? {
+  encode(try fn(try a0(), try a1()))
+}
+@inlinable @inline(__always)
+public func _exactTrySync<A0, A1, R>(
+  _ fn: (A0, A1) async throws -> R, _ a0: () throws -> A0, _ a1: () throws -> A1,
+  encode: (R) -> Value
+) throws -> Value? {
+  nil
+}
+@inlinable @inline(__always)
+public func _exactTrySync<A0, A1, A2, R>(
+  _ fn: (A0, A1, A2) throws -> R, _ a0: () throws -> A0, _ a1: () throws -> A1,
+  _ a2: () throws -> A2, encode: (R) -> Value
+) throws -> Value? {
+  encode(try fn(try a0(), try a1(), try a2()))
+}
+@inlinable @inline(__always)
+public func _exactTrySync<A0, A1, A2, R>(
+  _ fn: (A0, A1, A2) async throws -> R, _ a0: () throws -> A0, _ a1: () throws -> A1,
+  _ a2: () throws -> A2, encode: (R) -> Value
+) throws -> Value? {
+  nil
+}
+@inlinable @inline(__always)
+public func _exactTrySync<A0, A1, A2, A3, R>(
+  _ fn: (A0, A1, A2, A3) throws -> R, _ a0: () throws -> A0, _ a1: () throws -> A1,
+  _ a2: () throws -> A2, _ a3: () throws -> A3, encode: (R) -> Value
+) throws -> Value? {
+  encode(try fn(try a0(), try a1(), try a2(), try a3()))
+}
+@inlinable @inline(__always)
+public func _exactTrySync<A0, A1, A2, A3, R>(
+  _ fn: (A0, A1, A2, A3) async throws -> R, _ a0: () throws -> A0, _ a1: () throws -> A1,
+  _ a2: () throws -> A2, _ a3: () throws -> A3, encode: (R) -> Value
+) throws -> Value? {
+  nil
 }
 
 /// Optional protocol for typed `app.swift` classes that want a cleanup hook when Exact closes the

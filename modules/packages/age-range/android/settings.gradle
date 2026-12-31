@@ -1,0 +1,2 @@
+rootProject.name = 'age-signals'
+dependencyResolutionManagement { repositories { google(); mavenCentral() } }

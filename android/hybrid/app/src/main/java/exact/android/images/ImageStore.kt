@@ -26,6 +26,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
+/** How many pictures a start decodes before a scene names them. */
+private const val MOST_EXPECTED = 16
+
 /** An image is decoded for at most this many pixels of its box on a side. */
 
 data class ImageCacheKey(
@@ -113,6 +116,11 @@ class ImageStore(
     private val seqGen = AtomicLong(0L)
     private val shutdown = AtomicBoolean(false)
     private val poolLock = Any()
+    /** What [expect] asked for, until a scene says what it needs. */
+    @Volatile private var expected: ArrayList<ImageCacheKey>? = null
+    private val expecting = Any()
+    /** The pictures of the first scene that are on the screen, until they are kept for the next start. */
+    private var first: List<ImageCacheKey>? = null
 
     internal class Flight(
         val url: String,
@@ -120,6 +128,7 @@ class ImageStore(
         @Volatile var handle: HttpCallHandle? = null,
         @Volatile var cancelled: Boolean = false,
         var completed: Boolean = false,
+        private var isExpected: Boolean = false,
     ) : FlightTargets() {
         private val headers = HashSet<ImageCacheKey>()
         private var handleHop = 0
@@ -129,9 +138,21 @@ class ImageStore(
             headers.toList().also { headers.clear() }
         }
 
+        /** Ends this flight if only [expect] asked for it, which downloads nothing. Returns whether it did. */
+        fun endExpected(): Boolean = synchronized(this) {
+            if (isExpected) cancelled = true
+            isExpected
+        }
+
         /** Attach a demand if this flight is still open; returns false once cancelled or completed. */
-        fun addDemand(key: ImageCacheKey, priority: Int, spec: ImageDemandSpec? = null): Boolean = synchronized(this) {
+        fun addDemand(
+            key: ImageCacheKey,
+            priority: Int,
+            spec: ImageDemandSpec? = null,
+            expects: Boolean = false,
+        ): Boolean = synchronized(this) {
             if (cancelled || completed) return false
+            if (!expects) isExpected = false
             if (IMAGE_EVENTS) listen(spec)
             if (spec?.decodes == false) {
                 headers.add(key)
@@ -233,6 +254,52 @@ class ImageStore(
         "image/webp,image/png,image/jpeg,*/*;q=0.8"
     }
 
+    /**
+     * Decodes the pictures that the last start had on the screen first, while the engine makes the page of this one, which
+     * most often shows them too. It takes only what is stored and needs no question to the server.
+     */
+    fun expect() {
+        expected = ArrayList()
+        enqueueLookup(HTTP_PRIORITY_HIGH) {
+            for (key in diskCache.first()) synchronized(expecting) {
+                (expected ?: return@enqueueLookup).add(key)
+                requestIfNeeded(key, HTTP_PRIORITY_HIGH, null, expects = true)
+            }
+        }
+    }
+
+    /** Lets go of what was expected and is not in the first scene, and notes what the next start can expect. */
+    private fun begin(specs: List<ImageDemandSpec>) {
+        if (expected == null) return
+        val before = synchronized(expecting) { expected.also { expected = null } }.orEmpty()
+        // The scene finds those that are here.
+        pendingUrls.clear()
+        val wanted = if (before.isEmpty()) emptySet() else specs.mapTo(HashSet(), ::keyOf)
+        for (key in before) if (key !in wanted) {
+            flights.remove(key.url)?.cancel()?.cancel()
+            cache.remove(key)
+            // No scene has shown it, so its age still counts.
+            deliveredInSession.remove(key.url)
+        }
+        // By their boxes one as large as the screen has room, and two have not.
+        var left = maxRamBytes / 2
+        first = specs.filter { it.away == 0f && it.widthPx > 0 && it.heightPx > 0 && it.fit and FIT_MASK != FIT_NONE }
+            .filter { it.url.startsWith("http") || bundledAssetPath(it.url) != null }
+            .distinctBy(::keyOf)
+            .take(MOST_EXPECTED)
+            .takeWhile {
+                left -= room(it)
+                left >= 0
+            }
+            .map(::keyOf)
+    }
+
+    /** Keeps the pictures of the first scene for the next start. By now they are most likely stored. */
+    private fun keepFirst() {
+        first?.let(diskCache::keepFirst)
+        first = null
+    }
+
     fun drainReadyUrls(out: MutableList<String>) {
         notifyScheduled.set(false)
         while (true) {
@@ -244,10 +311,13 @@ class ImageStore(
     }
 
     private fun scheduleBatch() {
+        // There is no scene yet to show it.
+        if (expected != null) return
         if (notifyScheduled.compareAndSet(false, true)) onBatchReady()
     }
 
     fun onTrimMemory(level: Int) = synchronized(cache) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) keepFirst()
         when {
             level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
                 level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ->
@@ -270,6 +340,7 @@ class ImageStore(
      */
     fun syncSceneNodes(liveSpecs: List<ImageDemandSpec>, revision: Long, scrolled: Float = 0f): Boolean {
         if (shutdown.get()) return false
+        begin(liveSpecs)
         complete = revision
         val specs = farthestFirst(liveSpecs)
         chosenAt = if (choose(specs)) null else scrolled
@@ -342,12 +413,6 @@ class ImageStore(
      * decoded again, without end.
      */
     private fun choose(specs: List<ImageDemandSpec>): Boolean {
-        fun room(spec: ImageDemandSpec): Int = when {
-            // The scene holds these itself.
-            spec.url.startsWith("app:/") || spec.url.startsWith("exact-vec:") -> 0
-            spec.widthPx <= 0 || spec.heightPx <= 0 -> 0
-            else -> loaded[spec.url]?.takeIf { it > 0 } ?: (bucket(spec.widthPx) * bucket(spec.heightPx) * 4 * if (UNIFORM) 2 else 1)
-        }
         // What is on the screen needs its pixels at the same time.
         val shown = specs.sumOf { if (it.away == 0f) room(it).toLong() else 0L }.coerceIn(maxRamBytes.toLong(), Int.MAX_VALUE.toLong())
         if (shown > maxRamBytes || cache.maxSize() > maxRamBytes) cache.resize(shown.toInt())
@@ -358,6 +423,14 @@ class ImageStore(
             if (spec.decodes) left -= room
         }
         return specs.all { it.decodes }
+    }
+
+    /** How many bytes the pixels of a picture take, as far as that is known. */
+    private fun room(spec: ImageDemandSpec): Int = when {
+        // The scene holds these itself.
+        spec.url.startsWith("app:/") || spec.url.startsWith("exact-vec:") -> 0
+        spec.widthPx <= 0 || spec.heightPx <= 0 -> 0
+        else -> loaded[spec.url]?.takeIf { it > 0 } ?: (bucket(spec.widthPx) * bucket(spec.heightPx) * 4 * if (UNIFORM) 2 else 1)
     }
 
     /** Names each picture that the cache had no room for, and drops its pixels if [free] says that nothing reads them. */
@@ -437,7 +510,12 @@ class ImageStore(
     }
 
     /** Returns whether the picture is here. */
-    private fun requestIfNeeded(key: ImageCacheKey, priority: Int, spec: ImageDemandSpec?): Boolean {
+    private fun requestIfNeeded(
+        key: ImageCacheKey,
+        priority: Int,
+        spec: ImageDemandSpec?,
+        expects: Boolean = false,
+    ): Boolean {
         val url = key.url
         val isHttp = url.startsWith("http://") || url.startsWith("https://")
         val appFile = url.startsWith("app:/")
@@ -447,7 +525,7 @@ class ImageStore(
         val flight: Flight
         while (true) {
             if (shutdown.get()) return false
-            // Only the UI starts flights. Observe the flight before reading its results
+            // Only the UI starts flights, and [expect] before it. Observe the flight before reading its results
             // so a worker finishing during this lookup forces a fresh check below.
             val existing = flights[url]
             if (spec?.decodes == false && loaded.containsKey(url)) {
@@ -476,12 +554,12 @@ class ImageStore(
                 return hit != null
             }
             if (existing != null) {
-                if (existing.addDemand(key, priority, spec)) return false
+                if (existing.addDemand(key, priority, spec, expects)) return false
                 flights.remove(url, existing)
                 continue
             }
-            val candidate = Flight(url)
-            candidate.addDemand(key, priority, spec)
+            val candidate = Flight(url, isExpected = expects)
+            candidate.addDemand(key, priority, spec, expects)
             if (flights.putIfAbsent(url, candidate) == null) {
                 assetPath = path
                 answered = file
@@ -528,6 +606,10 @@ class ImageStore(
                             return@enqueueLookup
                         }
                         ImageDiskCache.Freshness.STALE_WHILE_REVALIDATE -> {
+                            if (flight.endExpected()) {
+                                flights.remove(url, flight)
+                                return@enqueueLookup
+                            }
                             decodeStored(flight, priority, diskEntry)
                             revalidateBackground(url, diskEntry)
                             return@enqueueLookup
@@ -601,7 +683,7 @@ class ImageStore(
         next: String? = null,
         hop: Int = 0,
     ) {
-        if (flight.cancelled || shutdown.get()) {
+        if (flight.endExpected() || flight.cancelled || shutdown.get()) {
             flight.cancel()
             flights.remove(flight.url, flight)
             return
@@ -809,7 +891,8 @@ class ImageStore(
             if (fetch == Fetch.REDIRECTED) {
                 deliveredInSession.remove(flight.url)
             } else if (!noStore && deliveredInSession.size < 1024) {
-                deliveredInSession.add(flight.url)
+                // Not after [begin] has let go of it.
+                synchronized(flight) { if (!flight.cancelled) deliveredInSession.add(flight.url) }
             }
             val changes = if (headers == null) encoded.changes else fetch != Fetch.DIRECT || ImageDiskCache.asksAgain(headers)
             if (changes) changing.add(flight.url) else changing.remove(flight.url)
@@ -1023,6 +1106,8 @@ class ImageStore(
             } catch (_: Throwable) {
             }
         }
+        // An activity that is finished is not told that it is hidden.
+        keepFirst()
         diskCache.shutdown()
         synchronized(cache) { cache.evictAll() }
         failures.clear()

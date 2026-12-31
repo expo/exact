@@ -123,6 +123,14 @@ pub(crate) fn check(
         launcher.extend(["E: category", TV]);
     }
     let invalid = |what: &str| format!("Android launcher icons: {what}. Rebuild the APK.");
+    if dex.contains("exact.android.IconBackStubKt") {
+        return Err(invalid("the DEX contains the compile-only icon stub"));
+    }
+    if dex.contains("exact.android.IconActivity") != dex.contains(LAUNCHER) {
+        return Err(invalid(
+            "the DEX must include IconActivity and LauncherActivity together",
+        ));
+    }
     let mut rest: Vec<String> = Vec::new();
     let mut main = None;
     let mut trampolines = 0;
