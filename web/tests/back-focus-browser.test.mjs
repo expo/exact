@@ -922,3 +922,52 @@ ${secret ? '      input type="password" autocomplete="new-password" aria-label="
     } finally { await browser.close(); }
   }, 60000);
 });
+
+test('a search field outside the panes keeps the next key while the arriving page is not mounted', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'exact-split-search-'));
+  let browser;
+  try {
+    const site = publishLiteral(dir, 'search', `routes nav:
+  home "/" split Home width=200 minWidth=350 render=client:
+    detail "/detail" Detail render=client
+component App:
+  state filter = ""
+  state saved = 0
+  action edit(value: string):
+    filter = value
+  action save:
+    saved = saved + 1
+  action submit:
+    nav = push(nav, "/detail")
+  view:
+    column:
+      input autofocus=true value=filter input=edit submit=submit blur=save aria-label="Search"
+      text \`\${saved}\` testId="saved"
+      if top(nav).name == "home":
+        main position="relative" height=400:
+          outlet
+component Home:
+  view:
+    text "Home"
+component Detail:
+  view:
+    text "Detail"
+`, webPublisher(process.env.EXACT_WEB_PUBLISHER), false, {client_shell: true});
+    browser = await suiteBrowser('chromium');
+    await inBrowser(browser, site, 'precommit', async ({page, open, errors}) => {
+      await open('/');
+      const search = page.getByLabel('Search');
+      await search.fill('a');
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => location.pathname === '/detail');
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      await page.keyboard.type('b');
+      expect(await search.inputValue()).toBe('ab');
+      expect(await page.getByTestId('saved').textContent()).toBe('1');
+      expect(errors).toEqual([]);
+    });
+  } finally {
+    await browser?.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+}, 120000);

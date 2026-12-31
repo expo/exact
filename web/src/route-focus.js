@@ -20,7 +20,7 @@ function routeArrive(visit/*split-editor{*/,field/*}else{*//*}split-editor*/){
     const pane=/*arrival.pane*/;
     /*late-field{*/if(retry&&retry.pane!==pane)return;
     /*}else{*//*}late-field*//*arrival-autofocus{*//*editor-only{*/if(transfer)/*}else{*//*}editor-only*/for(const el of [.../*late-field{*/retry?.fields??/*}else{*//*}late-field*/pane?.querySelectorAll('[autofocus]:not(:disabled)')??[]/*split-editor{*/,...editor?[field]:[]/*}else{*//*}split-editor*/]){
-      if(/*late-field{*/retry&&(!pane.contains(el)||!el.autofocus)||/*}else{*//*}late-field*//*split-editor{*/!el.autofocus||el===field&&(el.readOnly||!source.contains(el)||!r.contains(el))||/*}else{*//*}split-editor*/!routeVisible(el))continue;
+      if(/*late-field{*/retry&&(!pane.contains(el)||!el.autofocus)||/*}else{*//*}late-field*//*split-editor{*/!el.autofocus||source&&el===field&&(el.readOnly||!source.contains(el)||!r.contains(el))||/*}else{*//*}split-editor*/!routeVisible(el))continue;
       el.focus({preventScroll:true});
       if(el.matches(':focus')||claimed())return;
     }
