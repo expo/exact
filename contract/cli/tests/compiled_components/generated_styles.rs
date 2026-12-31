@@ -64,6 +64,8 @@ fn authored(property: &str) -> String {
         "zoom" => "iframe \"https://fixture.example/\" testId=id zoom=value".into(),
         "-exact-glass-tint" => format!(r#"box backgroundMaterial="glass" testId=id {property}=value"#),
         "-exact-safe-area-padding" => "column testId=id -exact-safe-area-padding=value\n      column height=10".into(),
+        "-exact-view-that-fits" =>
+            format!("view testId=id {property}=value\n      text \"Label\"\n      text \"L\""),
         "-exact-safe-area" => "view role=\"tabpanel\" testId=id -exact-safe-area=value".into(),
         "-exact-mode" => "text \"Label\" testId=id color=\"ink\" -exact-mode=value".into(),
         "vertical-align" => "text\n      image \"app:/picture.png\" testId=id vertical-align=value".into(),

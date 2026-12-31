@@ -144,6 +144,7 @@ fn style(tag: &str, row: StyleId, value: &Expr, android: bool) -> Option<&'stati
         }
         "accent_color" => Some("the iPhone widget draws `progress` in the system's colour; a `view` with a width and a `background-color` takes your own"),
         "symbol_rendering" | "symbol_palette" => Some("the iPhone widget draws a symbol in one colour; remove it"),
+        "view_that_fits" => Some("the widget does not choose among versions; keep the one that fits its size"),
         "symbol_scale" => Some("the iPhone widget draws a symbol at the scale of its font; remove it"),
         "font_family" => (!values::words(value, &FONTS)).then_some(
             "the iPhone widget has only the system's fonts: write system-ui, ui-serif, ui-rounded or ui-monospace",

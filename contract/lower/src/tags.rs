@@ -1135,6 +1135,7 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "symbol-palette" => "-exact-symbol-palette",
         "symbol-scale" | "imageScale" => "-exact-symbol-scale",
         "symbol-variant" => "-exact-symbol-variant",
+        "view-that-fits" | "viewThatFits" | "ViewThatFits" => "-exact-view-that-fits",
         "symbol-value" => "-exact-symbol-value",
         "symbol-effect" => "-exact-symbol-effect",
         "press-haptic" => "-exact-press-haptic",

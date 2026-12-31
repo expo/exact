@@ -354,6 +354,9 @@ impl Site<'_> {
                     return Ok(());
                 }
             }
+            if matches!(disposition(style), Disposition::Attribute) {
+                return Ok(());
+            }
             if matches!(disposition(style), Disposition::RemovalOrLayout) {
                 let motion = &plan.facts.motion;
                 let (name, number) = if style == StyleId::ExitAnimation {

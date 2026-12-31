@@ -50,6 +50,8 @@ mod text_edit;
 mod text_root;
 mod undo;
 mod unmount;
+#[cfg(exact_view_that_fits)]
+mod versions;
 pub use drivers::*;
 pub use inline::{
     attach_shaper, attach_shaper_with_label_breaks, driver_all_with_inline,

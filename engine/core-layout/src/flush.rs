@@ -360,7 +360,12 @@ impl CoreLayoutDriver {
         let mut stats = DriverStats::default();
         const MAX_PASSES: usize = 8;
         let mut released = BTreeMap::new();
-        for pass in 1..=MAX_PASSES {
+        #[cfg(exact_view_that_fits)]
+        let mut chosen = BTreeMap::new();
+        #[cfg(exact_view_that_fits)]
+        self.measure_versions(true)?;
+        let (mut pass, mut first) = (1, true);
+        loop {
             let res = self
                 .job
                 .txn_revalidate_roots(&root_specs, slices)
@@ -439,7 +444,7 @@ impl CoreLayoutDriver {
             }
             // The first pass's removals and geometry edits already saved each box.
             // Absolute boxes and observations can queue other slots after this point.
-            if pass == 1 {
+            if core::mem::take(&mut first) {
                 saved.end = dirty_emit.len();
             }
             if any_moved {
@@ -460,6 +465,12 @@ impl CoreLayoutDriver {
             {
                 stats.measured_leaf_questions += u64::from(res.measured_leaf_questions);
             }
+            // What reads the layout below waits for the versions that stay.
+            #[cfg(exact_view_that_fits)]
+            if self.choose_versions(&mut chosen)? {
+                self.measure_versions(false)?;
+                continue;
+            }
             #[cfg(exact_native_slots)]
             let resized =
                 fit_slots && self.fit_slots(&mut root_specs, &mut dirty_emit, &mut dirty_seen);
@@ -476,7 +487,10 @@ impl CoreLayoutDriver {
             if pass == MAX_PASSES {
                 return Err(LayoutRefusalKey::UNSTABLE_INSETS);
             }
+            pass += 1;
         }
+        #[cfg(exact_view_that_fits)]
+        self.settle_versions();
         let mut i = 0;
         while let Some(&slot) = dirty_emit.get(i) {
             if i % 32 == 0 {

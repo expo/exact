@@ -113,6 +113,7 @@ pub(super) const ANY: &[StyleId] = {
         AccentColor,
         PointerEvents,
         Cursor,
+        ViewThatFits,
         // A window has no insets to keep clear of.
         SafeArea,
     ]

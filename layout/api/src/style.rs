@@ -481,12 +481,15 @@ pub struct SizeContainment {
     pub block: Option<LayoutUnit>,
 }
 
-/// Columns, breaks and size containment share one optional allocation.
+/// Columns, breaks and containment share one optional allocation.
 /// Any of them disqualifies a box from the simple layout paths.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BlockStyle {
     pub columns: ColumnStyle,
     pub size_containment: Option<SizeContainment>,
+    /// `contain: inline-size` with this `contain-intrinsic-inline-size`. The height still
+    /// follows the content.
+    pub contained_width: Option<LayoutUnit>,
 }
 
 /// What a box is to the parent that lays it out by rules of its own.
@@ -688,6 +691,13 @@ impl BoxStyle {
         self.block_style_mut()
             .size_containment
             .get_or_insert_default()
+    }
+    /// The inner width that the box asks for in place of its content's.
+    pub fn contained_width(&self) -> Option<LayoutUnit> {
+        self.block.as_deref()?.contained_width
+    }
+    pub fn contain_width(&mut self, width: LayoutUnit) {
+        self.block_style_mut().contained_width = Some(width);
     }
     /// The box's column and break properties, initial where it declares none.
     pub fn column_style(&self) -> &ColumnStyle {

@@ -554,6 +554,8 @@ pub(crate) enum Disposition {
     Behaviour(&'static str),
     /// Checked by motion admission. The row patcher plays eligible exits.
     RemovalOrLayout,
+    /// An attribute of the element that a script of the page reads.
+    Attribute,
     /// Part of the declaration printed by another row.
     MergedInto(StyleId),
     /// Not printed yet; the reason says what printing it waits on.
@@ -601,6 +603,7 @@ pub(crate) const fn disposition(id: StyleId) -> Disposition {
         S::Transition | S::Animation => Print(Text),
         S::ExitAnimation | S::LayoutTransition => RemovalOrLayout,
         S::DragTimeline => Print(Text),
+        S::ViewThatFits => Attribute,
         S::TranslateVelocity => Behaviour(MOTION),
         S::PressScale | S::PressOpacity | S::PressOpacityTo | S::PressBackgroundColor | S::PressColor | S::PressCursor => Behaviour(PRESS),
         S::PressHaptic => Print(Keyword),
@@ -775,8 +778,11 @@ pub(crate) fn own_declaration(
     id: StyleId,
     plan: &crate::plan::Plan,
 ) -> Result<String, String> {
-    use Disposition::{MergedInto, RemovalOrLayout};
-    if matches!(disposition(id), MergedInto(_) | RemovalOrLayout) {
+    use Disposition::{Attribute, MergedInto, RemovalOrLayout};
+    if matches!(
+        disposition(id),
+        Attribute | MergedInto(_) | RemovalOrLayout
+    ) {
         return Ok(String::new());
     }
     let Disposition::Print(printer) = disposition(id) else {
