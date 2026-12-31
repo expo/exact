@@ -7885,6 +7885,10 @@ Ask for access from the foreground request. For example, call
 `try await self.context.request(.camera, for: call)` in Swift or
 `context.requestPermission("android.permission.CAMERA")` in Kotlin.
 
+`exact check android` refuses a call that names a permission which the module
+does not declare. If the name is in a variable, the call fails, and
+`adb logcat -s Exact:W` says which permission to declare and where.
+
 In Kotlin, `requestPermission` returns `false` when access is denied. It
 throws `SecurityException` if Android interrupts the request without an
 answer, and the call fails unless you catch it. To report that case, catch

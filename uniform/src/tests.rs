@@ -286,6 +286,20 @@ fn borders_wider_than_the_box_leave_no_hole() {
     assert_eq!(hole.edges[3] - hole.edges[1], 0.);
 }
 
+/// It has none on the page while a navigation bar shows it.
+#[test]
+fn a_text_without_lines_is_refused_only_where_it_has_a_place() {
+    let refused = |size| {
+        let mut title = boxed(Paint::default());
+        title.text = Some("Title".into());
+        (title.rectangle.2, title.rectangle.3) = size;
+        let (pictures, vectors) = (Pictures::default(), Vectors::default());
+        lower(&[title], &[], &pictures, &vectors, Scheme::Light, 1.).is_err()
+    };
+    assert!(refused((40., 20.)));
+    assert!(!refused((0., 0.)));
+}
+
 #[test]
 fn seeded_undrawn_parts_are_refused_by_name() {
     let refused = |change: &dyn Fn(&mut Drawing), part: &str| {
