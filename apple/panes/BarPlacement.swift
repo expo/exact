@@ -1,6 +1,6 @@
 import UIKit
 
-let barPlacementMask: UInt32 = 3 << 23
+let barPlacementMask: UInt32 = (3 << 23) | (1 << 28)
 
 // Attach ownership to the provider so a module can replace it independently.
 private var placementKey: UnsafeRawPointer {

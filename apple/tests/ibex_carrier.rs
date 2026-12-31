@@ -133,7 +133,7 @@ fn apple_session_ibex_carrier_executes_precompiled_ibc_and_recovers_from_timeout
 #[test]
 fn ibex_carrier_pumps_session_app_calls_end_to_end() {
     use exact_apple_session::{core_engine, Session, DEFAULT_VIEWPORT};
-    use exact_engine_api::Platform;
+    use exact_engine_api::{Engine, Platform};
     use exact_scene::Metrics;
 
     struct Fixed;
@@ -162,6 +162,8 @@ fn ibex_carrier_pumps_session_app_calls_end_to_end() {
             (&mut carrier as *mut AppleIbexCarrier).cast(),
         )
     };
+    let engine = &mut session.engine().unwrap().engine;
+    assert_eq!(engine.turns(0).len(), 1, "retain only the latest turn");
     assert!(delivered, "expected initial app-source call to be pumped");
     assert!(
         !unsafe {

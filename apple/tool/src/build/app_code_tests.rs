@@ -822,6 +822,9 @@ EXACT_EXPORT(CppApp, notes, addNote);
 #[cfg(target_os = "macos")]
 #[test]
 fn app_zig_links_and_bundles_on_macos_and_ios() {
+    if !exact_library_build::test_compiler(exact_library_build::Language::Zig) {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("app.contract"), APP_CONTRACT).unwrap();
     fs::write(
@@ -875,6 +878,9 @@ pub const App = struct {
 #[cfg(target_os = "macos")]
 #[test]
 fn app_laser_links_and_bundles_on_macos_and_ios() {
+    if !exact_library_build::test_compiler(exact_library_build::Language::Laser) {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("app.contract"), APP_CONTRACT).unwrap();
     fs::write(
@@ -922,6 +928,9 @@ fn app_laser_links_and_bundles_on_macos_and_ios() {
 #[cfg(target_os = "macos")]
 #[test]
 fn app_blood_links_and_bundles_on_macos_and_ios() {
+    if !exact_library_build::test_compiler(exact_library_build::Language::Blood) {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("app.contract"), APP_CONTRACT).unwrap();
     fs::write(

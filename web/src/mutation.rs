@@ -855,12 +855,12 @@ pub(crate) fn script(
         && (!delivery || plan.resource_pages.is_empty())
     {
         if flat && f.binding_graph.get() {
-            // Surface replies decode fresh arrays. Share each comparison across
+            // Surface records and replies decode fresh arrays. Share each comparison across
             // retained rows without keeping either immutable input alive.
             js.push_script(&crate::control_emission::select_template(
                 include_str!("cache-lists.js"),
                 "lists",
-                f.worlds.reads_records() && crate::bindings::compares_surface_lists(plan),
+                crate::bindings::compares_lists(plan),
             ));
         } else {
             js.push_str(crate::bindings::EQUALITY);
