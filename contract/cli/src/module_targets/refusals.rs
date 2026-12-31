@@ -453,8 +453,10 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
     }
     let paste = match target {
         "windows" => "let a person paste into a text field",
-        "android" | "web" => "always show the button that pastes, and call `readText` from it",
-        "linux" => "follow `clipboardKinds`, which tells whether there is text to paste",
+        "web" => "always show the button that pastes, and call `readText` from it",
+        "android" | "linux" => {
+            "follow `clipboardKinds`, which tells whether there is text to paste"
+        }
         // iOS and macOS answer every call.
         _ => return None,
     };
@@ -463,13 +465,13 @@ pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Opti
         _ => "copy the text with `writeText`",
     };
     let (hosts, instead) = match (operation, target) {
-        (WRITE_HTML, "android" | "linux" | "web") => return None,
-        (WRITE_URL, "linux" | "web") | (CHANGES, "linux") => return None,
+        (WRITE_HTML | WRITE_URL, "android" | "linux" | "web") | (CHANGES, "android" | "linux") => {
+            return None
+        }
         (HAS_WEB_URL, _) => ("iOS and macOS", paste),
         (READ_TEXT, "windows") => ("iOS, macOS, Android, Linux and the web", paste),
-        (WRITE_HTML, _) => ("iOS, macOS, Android, Linux and the web", copy),
-        (WRITE_URL, _) => ("iOS, macOS, Linux and the web", copy),
-        (CHANGES, _) => ("iOS, macOS and Linux", paste),
+        (WRITE_HTML | WRITE_URL, _) => ("iOS, macOS, Android, Linux and the web", copy),
+        (CHANGES, _) => ("iOS, macOS, Android and Linux", paste),
         _ => return None,
     };
     let yet = match target {

@@ -111,7 +111,7 @@ Other words, such as `state` and `view`, are keywords only where the grammar exp
 | List | `[1, 2, 3]` | A trailing comma is allowed. |
 | Colour | `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` | A string literal, valid anywhere a string is accepted. |
 
-A string and the text of a template take these escapes: `\n`, `\t`, `\"`, `\\`, `` \` ``, `\$`, `\u2011` (four hex digits) and `\u{1F600}` (one to six). Any other escape is refused (`syntax-bad-escape`).
+A string and the text of a template take these escapes: `\n`, `\t`, `\"`, `\\`, `` \` ``, `\$`, `\u2011` (four hex digits) and `\u{1F600}` (one to six). Any other escape is refused (`syntax-bad-escape`). Write a carriage return as `\u000d`.
 
 `%` after a number is a unit when it touches the number and no operand follows. Otherwise it is the remainder operator, as in `n % 2`.
 
@@ -1309,7 +1309,7 @@ A program can follow the grammar and still be refused. These rules cover names, 
 
 ### State and actions
 
-- Every read in an action sees the state from before the action. To use a new value, keep it in a `let`. Reading the state after writing it is refused (`analyze-read-after-assign`).
+- Every read in an action sees the state from before the action. To use a new value, keep it in a `let`. Reading the state after writing it is refused (`analyze-read-after-assign`), so write the assignments last.
 - In one block without branches, successive `draft = draft with { … }` updates can change different fields of the same record. To change one field twice, compute its final value and write it once.
 - An action's writes take effect together when it ends.
 - One path through an action sends a mutation at most once (`analyze-send-twice`), unless the mutation is `queue` or `parallel`.

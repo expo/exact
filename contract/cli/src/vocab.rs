@@ -16,6 +16,7 @@
 mod card;
 mod concepts;
 mod frames;
+mod hosts;
 mod json;
 mod near;
 mod recipes;
@@ -416,6 +417,9 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
         if let Some(only) = only_on(name) {
             println!("  only on {only}");
         }
+        if let Some(line) = hosts::line(name, &hosts::of_attribute(name, &a)) {
+            println!("  {line}");
+        }
         if name == "src" {
             println!("  an `image`'s source is its argument: `image url` (HTML's `img src`)");
         }
@@ -526,9 +530,15 @@ fn one_text(name: &str, shown: &mut Shown) -> bool {
     }
     if let Some(command) = command {
         println!("{name}: {command}");
+        if let Some(line) = hosts::line(name, &hosts::of_command(name)) {
+            println!("  {line}");
+        }
     }
     if let Some(f) = &function {
         print!("{}", function_text(f));
+        if let Some(line) = hosts::line(name, &hosts::of_function(name)) {
+            println!("  {line}");
+        }
     }
     if let Some(c) = concept {
         if only {

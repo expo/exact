@@ -7076,6 +7076,7 @@ Move `-exact-confirm-leave` to the content root of a component named by a route.
 
 ```text
 Put `Count` directly in a `link` that is a row of a `list` with a grouped `listStyle`, after the title. Only `image "symbol:forward-chevron"` can follow it. Elsewhere write a `text`.
+Write Count prominence as a literal, `"increased"` or `"decreased"`, or omit it. To change it, choose between calls with `if`.
 ```
 
 ### `lower-count-plural`
@@ -11890,8 +11891,8 @@ component App:
 ### `forma-name-reserved`
 
 ```text
+`…` is a CSS word, and a style that names it gets the CSS value; name the token otherwise, such as `app-…`
 `…` is a CSS word; name the dial otherwise
-`…` is a CSS word; name the token otherwise
 ```
 
 ### `forma-package-block`
