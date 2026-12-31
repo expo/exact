@@ -19,7 +19,7 @@ use objc2::rc::Retained;
 use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::{CGColorSpace, CGImage};
 use objc2_quartz_core::CALayer;
-use std::{ffi::c_void, slice};
+use std::{ffi::c_void, ptr::null, slice};
 use view::{Again, View};
 
 /// Gives an array of a revision, and writes its count.
@@ -111,6 +111,14 @@ pub unsafe extern "C" fn exact_uniform_drawings(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn exact_uniform_fonts(view: *mut c_void, context: *mut c_void, lend: Lend) {
     unsafe { held(view) }.fonts(Fonts { context, lend });
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn exact_uniform_own_font(face: u32, size: u32) -> *const c_void {
+    let font = fonts::own(face, f32::from_bits(size));
+    font.map_or(null(), |font| {
+        CFRetained::into_raw(font).as_ptr().cast_const().cast()
+    })
 }
 
 #[unsafe(no_mangle)]

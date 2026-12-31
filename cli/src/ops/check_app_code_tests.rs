@@ -383,36 +383,30 @@ EXACT_EXPORT_DIRECT(best);
     }
     std::fs::remove_file(root.join("app.c")).unwrap();
 
-    // Non-direct compiled files (Swift, Kotlin) beside app.ts importing exact:app or exact:table are refused naming the file.
+    // Direct-only app.swift and app.kt are accepted by their hosts too.
     write(
         "app.json",
-        r#"{"app":{"id":"dev.exact.directcheck","name":"DirectCheck"},"host":{"macos":{"minimumOS":"15.0"},"ios":{"minimumOS":"18.0"}}}"#,
+        r#"{"app":{"id":"dev.exact.directcheck","name":"DirectCheck"}}"#,
     );
-    let non_direct: &[(&str, &str, &[&str])] = &[
+    let direct_langs: &[(&str, &str, &[&str])] = &[
         (
             "app.swift",
-            "let exactApp = exactExport(Orders.self, \"desktopOnly\")\n",
+            "import ExactApp\nimport ExactTypes\nfunc best(_ orders: Rows<Order>, _ minPrice: Double) -> Double { 0.0 }\nlet exactApp = exactExport(direct: \"best\")\n",
             &["macos", "ios"],
         ),
         (
             "app.kt",
-            "val exactApp = exactExport(::Orders, \"desktopOnly\")\n",
+            "import exact.app.*\nimport exact.types.*\nfun best(orders: Rows<Order>, minPrice: Double): Double = 0.0\nval exactApp = exactExport(direct = listOf(\"best\"))\n",
             &["android", "web"],
         ),
     ];
-    for &(file, body, targets) in non_direct {
+    for &(file, body, targets) in direct_langs {
         write(file, body);
         for &target in targets {
             let out = crate::run(&["check".into(), target.into()], root);
-            assert_ne!(
+            assert_eq!(
                 out.exit_code, 0,
-                "exact check {target} with {file} + exact:app must fail"
-            );
-            assert!(
-                out.findings
-                    .iter()
-                    .any(|f| f.message.contains(file) && f.message.contains("exact:app")),
-                "{target} {file}: {:?}",
+                "exact check {target} with {file} direct failed: {:?}",
                 out.findings
             );
         }

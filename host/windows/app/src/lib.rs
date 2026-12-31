@@ -200,7 +200,7 @@ impl Calls for Standard {
         }
     }
 
-    #[cfg(feature = "reminders")]
+    #[cfg(any(feature = "reminders", feature = "taskbar-badge"))]
     fn flush_reminders(&mut self) {
         if let Some(modules) = &mut self.modules {
             modules.flush_reminders();

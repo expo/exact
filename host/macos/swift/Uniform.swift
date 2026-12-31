@@ -29,6 +29,11 @@ let uniformFont: UniformFont = { session, face, size in
   session.flatMap { macTier2FontRef($0, face, size) }
 }
 
+/// The font of a face in the lines of a text that the renderer draws, for the text's own view.
+@MainActor func drawnMacFont(_ host: SessionView?, _ face: UInt32, _ size: UInt32)
+  -> UnsafeRawPointer?
+{ host.flatMap(UniformPages.of)?.font(face, size) }
+
 @MainActor func uniformLink(_ host: SessionView, _ target: Any, _ step: Selector)
   -> CADisplayLink
 {

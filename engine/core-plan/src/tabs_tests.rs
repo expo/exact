@@ -98,7 +98,25 @@ fn a_panel_no_tab_names_opens_beside_the_one_its_root_chooses() {
         "        if true\n",
         "        if true\n          button height=24 aria-controls=\"panel-b\" aria-selected=true aria-label=\"Go\"\n",
     );
-    for source in [source, &shortcut] {
+    let nested = shortcut.replace(
+        "          button height=24 aria-controls",
+        "          column role=\"note\"\n            text \"Choices\"\n            button height=24 aria-controls",
+    );
+    #[cfg(debug_assertions)]
+    {
+        let visits = |width| {
+            let extra =
+                "          column\n".to_owned() + &"            text \"Extra\"\n".repeat(width);
+            let wide = nested.replace("          column role", &(extra + "          column role"));
+            let s = panel_windows(&contract::compile(&wide).unwrap());
+            let tabbed = s.region_program().downcast_ref::<super::Tabbed>().unwrap();
+            tabbed.visits.get()
+        };
+        let narrow = visits(1);
+        assert!(narrow > 0);
+        assert_eq!(narrow, visits(64));
+    }
+    for source in [source, &shortcut, &nested] {
         let s = panel_windows(&contract::compile(source).unwrap());
         let open = ["first", "a", "b", "last"].map(|n| s.target(&format!("body-{n}")).is_some());
         assert_eq!(open, [true, false, true, true], "{source}");
@@ -1082,4 +1100,42 @@ fn scroll_then_pick_rekeyed(seed: bool) -> [bool; 2] {
     cold.report_window(port, 1_200.).unwrap();
     assert_eq!(bodies(&cold), [true, true]);
     bodies(&s)
+}
+
+/// After the first edit, changing a label keeps the addresses of all the
+/// panel rows. The other panels still wait until the tab selection changes.
+#[test]
+fn editing_one_label_keeps_the_other_tab_rows() {
+    let edits = |n| {
+        let source = r#"component App:
+  state selected = 0
+  state label = "a"
+  action pick:
+    selected = 1
+  action edit:
+    label = label == "a" ? "b" : "a"
+  view:
+    main navigationKey=`${selected}` navigationBack="back":
+      column role="tablist":
+        for i in range(N) key=i:
+          button role="tab" aria-controls=`p${i}` aria-selected=(selected == i) aria-label="Choose" height=24
+          column role="tabpanel" id=`p${i}` position="static":
+            view navigationKey=`${i}` testId=`body-${i}` height=24
+          text (i == 3 ? label : "other") testId=`row-${i}`
+"#
+        .replace("range(N)", &format!("range({n})"));
+        let plan = contract::compile(&source).unwrap();
+        let mut s = panel_windows(&plan);
+        let row = s.target("row-3").unwrap();
+        let edit = exact_plan::ActionsId(1);
+        s.action(edit, &[]).unwrap();
+        assert_eq!(s.reader().get(row).unwrap().text.try_string().unwrap(), "b");
+        let count = state::work_tests::allocations(|| s.action(edit, &[]).unwrap());
+        assert_eq!(s.reader().get(row).unwrap().text.try_string().unwrap(), "a");
+        assert!(s.target("body-1").is_none());
+        s.action(exact_plan::ActionsId(0), &[]).unwrap();
+        assert!(s.target("body-1").is_some());
+        count
+    };
+    assert_eq!(edits(128), edits(512));
 }

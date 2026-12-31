@@ -838,3 +838,156 @@ fn adjacent_bindings_charge_the_same_list_without_a_second_visit_table() {
     let large = Value::list(vec![page; 65]);
     assert_eq!(read(large).0, Err(Trap::ValueTooLarge { pc: 5 }));
 }
+
+fn callback_paths(code: &[u8]) -> [Vec<Step>; 2] {
+    [
+        lower(code).unwrap(),
+        exact_core_eval::lower_linked(code, |op, _| exact_core_eval::handler(op)).unwrap(),
+    ]
+}
+
+#[test]
+fn a_measured_callback_preserves_retained_numbers_and_depth() {
+    let (plan, slot, _) = test_plan();
+    for op in [Opcode::Filter, Opcode::Map] {
+        let mut wire = Asm::new();
+        let end = wire.label();
+        wire.load_slot(slot)
+            .each_item(op, end)
+            .load_local(0)
+            .field(u16::from(op == Opcode::Filter))
+            .place(end);
+        let pc = wire.position() as usize;
+        wire.list(1);
+        let code = wire.finish();
+        for steps in callback_paths(&code) {
+            let check = |value| {
+                let row = Value::record(vec![value, Value::Bool(true)]);
+                TestScope::new(vec![Value::list(vec![row; 64])])
+            };
+            let mut scope = check(Value::Number(f64::from_bits(0xfff8_0000_0000_0001)));
+            let raw = Scratch::default().run(&steps, &plan, &mut scope).unwrap();
+            let retained = Scratch::default()
+                .run_retained(&steps, &plan, &mut scope)
+                .unwrap();
+            assert!(!equivalent(&raw, &retained));
+            assert!(equivalent(&exact_core_eval::one_nan(raw), &retained));
+
+            let mut child = Value::Unit;
+            for _ in 0..(63 - usize::from(op == Opcode::Filter)) {
+                child = Value::some(child);
+            }
+            assert_eq!(
+                Scratch::default().run(&steps, &plan, &mut check(child)),
+                Err(Trap::ValueTooDeep { pc })
+            );
+        }
+    }
+}
+
+#[test]
+fn a_whole_unicode_slice_keeps_its_storage() {
+    let (plan, _, slot) = test_plan();
+    let mut wire = Asm::new();
+    wire.load_slot(slot)
+        .number(0.)
+        .number(f64::MAX)
+        .call(Stdlib::Slice);
+    let text = Value::str("The whole text includes 漢 and 😀.");
+    let mut scope = TestScope::new(vec![Value::Unit, text.clone()]);
+    let result = run(&lower(&wire.finish()).unwrap(), &plan, &mut scope).unwrap();
+    assert!(exact_core_eval::same(&result, &text));
+}
+
+#[test]
+fn chained_callbacks_reuse_the_final_size_while_the_result_is_shared() {
+    let (plan, slot, _) = test_plan();
+    let mut wrap = Asm::new();
+    wrap.load_slot(slot).list(1);
+    let wrap = lower(&wrap.finish()).unwrap();
+    let row = |keep| {
+        let flag = Value::Bool(keep);
+        let item = Value::record(vec![Value::Number(1.), flag.clone()]);
+        Value::record(vec![item, flag])
+    };
+    let mut rows = vec![row(true); 64];
+    rows.push(row(false));
+    for ops in [[Opcode::Filter, Opcode::Map], [Opcode::Map, Opcode::Filter]] {
+        let mut wire = Asm::new();
+        wire.load_slot(slot);
+        for op in ops {
+            let end = wire.label();
+            wire.each_item(op, end)
+                .load_local(0)
+                .field(u16::from(op == Opcode::Filter))
+                .place(end);
+        }
+        let code = wire.finish();
+        for steps in callback_paths(&code) {
+            let mut scope = TestScope::new(vec![Value::list(rows.clone())]);
+            let mut scratch = Scratch::default();
+            let first = scratch.run(&steps, &plan, &mut scope).unwrap();
+            let second = scratch.run(&steps, &plan, &mut scope).unwrap();
+            // The first result still has a reader. Only the second needs a visit table.
+            let mut charge = |value| {
+                scope.slots[0] = value;
+                allocations::measure(|| scratch.run(&wrap, &plan, &mut scope).unwrap()).1
+            };
+            let warm = charge(first);
+            let cold = charge(second);
+            assert!(warm < cold, "{ops:?}: {warm} vs {cold}");
+        }
+    }
+}
+
+#[test]
+fn retention_replaces_nested_numbers_and_shares_the_clean_prefix_and_suffix() {
+    use exact_core_eval::{one_nan, same, ONE_NAN};
+    let dirty = Value::Number(f64::from_bits(0xfff8_0000_0000_0001));
+    let clean = Value::list(vec![
+        Value::Number(-0.),
+        Value::Number(f64::from_bits(ONE_NAN)),
+    ]);
+    let nested = Value::some(Value::some(Value::record(vec![
+        clean.clone(),
+        dirty.clone(),
+    ])));
+    let original = Value::list(vec![
+        clean.clone(),
+        nested,
+        clean.clone(),
+        dirty,
+        clean.clone(),
+    ]);
+    let normalized = one_nan(original);
+    let expected = Value::Number(f64::from_bits(ONE_NAN));
+    let Value::List(items) = &normalized else {
+        panic!()
+    };
+    for i in [0, 2, 4] {
+        assert!(same(&items[i], &clean));
+    }
+    let child = Value::some(Value::some(Value::record(vec![clean, expected.clone()])));
+    assert!(equivalent(&items[1], &child));
+    assert!(same(&items[3], &expected));
+    assert!(same(&normalized, &one_nan(normalized.clone())));
+}
+
+#[test]
+fn scratch_releases_a_new_list_after_each_binding() {
+    let (plan, slot, _) = test_plan();
+    let mut wire = Asm::new();
+    for _ in 0..64 {
+        wire.load_slot(slot);
+    }
+    wire.list(64);
+    let steps = lower(&wire.finish()).unwrap();
+    let mut scratch = Scratch::default();
+    let mut scope = TestScope::new(vec![Value::Number(-0.)]);
+    for run in [Scratch::run, Scratch::run_retained] {
+        let Value::List(items) = run(&mut scratch, &steps, &plan, &mut scope).unwrap() else {
+            panic!()
+        };
+        assert_eq!(exact_plan::Items::strong_count(&items), 1);
+    }
+}

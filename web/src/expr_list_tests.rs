@@ -132,15 +132,7 @@ if ($range(3, (v, i) => v + i).join() !== '0,2,4') throw Error('lost map');
 
 #[test]
 fn find_stops_at_the_first_match_only_for_an_unmetered_comparison() {
-    let lower = |expr: &str, development| {
-        let source = format!(
-            "component Lookup:\n  state rows = [4, 2, 2]\n  derive hit = {expr}\n  view:\n    text (hit ?? -1).toString()\n"
-        );
-        let raw = contract::compile(&source).unwrap();
-        let mut plan = crate::plan::Plan::new(&raw);
-        plan.facts.development = development;
-        crate::expr::expr(&plan, plan.derives[0].body).unwrap()
-    };
+    let lower = |expr, dev| lookup(expr, "(hit ?? -1).toString()", dev);
     assert!(lower("rows.find(x => x == 2)", false).contains(".find("));
     let find = "rows.find(x => x > 1 && (x == 2 || x == 3))";
     let js = lower(find, false);
@@ -290,4 +282,68 @@ component App:
     ] {
         assert!(lower(list, false, false).contains(".map("));
     }
+}
+
+fn lookup(expr: &str, text: &str, development: bool) -> String {
+    let source = format!("component Lookup:\n  state rows = [4, 2, 2]\n  derive hit = {expr}\n  view:\n    text {text}\n");
+    let raw = contract::compile(&source).unwrap();
+    let mut plan = crate::plan::Plan::new(&raw);
+    plan.facts.development = development;
+    crate::expr::expr(&plan, plan.derives[0].body).unwrap()
+}
+
+#[test]
+fn filtered_count_stops_after_crossing_a_positive_limit() {
+    let lower = |expr, dev| lookup(expr, r#"(hit ? "Yes" : "No")"#, dev);
+    let test = "rows.filter(x => x == 2).length > 1";
+    let js = lower(test, false);
+    let repeated = lower(
+        "rows.filter(x => rows.filter(y => y == x).length > 1).length > 1",
+        false,
+    );
+    crate::tests::run_js(&format!(
+        r#"{}
+        function many(s0) {{ return {js}; }}
+        function repeated(s0) {{ return {repeated}; }}
+        if (!repeated([2,3,2]) || repeated([1,2,3])) throw Error("nested count");
+        const rows = [2, 3, 2, 4];
+        Object.defineProperty(rows, 3, {{ get() {{ throw Error("late read") }} }});
+        if (!many(rows) || many([2, 4]) || many([]) || !many([2, 2]))
+            throw Error("filtered count");"#,
+        crate::expr::Helper::Equal.source()
+    ));
+    assert!(lower(test, true).contains("$each("));
+    for other in [
+        "rows.filter(x => 10 / x > 1).length > 1",
+        "(rows.length == 2 ? rows : rows.filter(x => x == 2)).length > 1",
+        "(rows.length == 2 ? 0 : rows.filter(x => x == 2).length) > 1",
+        "rows.filter(x => x == 2).length > rows.length",
+        "rows.filter(x => x == 2).length == 1",
+    ] {
+        assert!(lower(other, false).contains(".filter("));
+    }
+}
+
+#[test]
+fn a_filtered_count_in_an_action_declares_the_values_it_keeps() {
+    // The build refuses a script that reads an undeclared name.
+    let html = crate::expr_tests::build(
+        r#"component App:
+  state rows = [4, 2, 2]
+  state base = 2
+  state many = false
+  state marks = [0]
+  derive target = base == 3 ? 4 : base
+  action check:
+    many = rows.filter(x => x == target).length > 1
+    marks = rows.map(x => x == target ? 1 : 0)
+  view:
+    column:
+      button "Check" press=check
+      text `${many} ${marks.length} ${target}`
+"#,
+    )
+    .unwrap();
+    assert!(html.contains("(($hits,$d0)=>"), "{html}");
+    assert!(html.contains("(($d0)=>"), "{html}");
 }
