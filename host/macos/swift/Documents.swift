@@ -79,10 +79,10 @@ final class ExactTextDocument: NSDocument {
   }
 }
 
-extension SessionView: NSMenuItemValidation {
+extension SessionView {
   fileprivate var workspace: MacWorkspace? { workspaceStorage as? MacWorkspace }
 
-  func validateMenuItem(_ item: NSMenuItem) -> Bool {
+  func validateWorkspaceItem(_ item: NSMenuItem) -> Bool {
     guard let workspace, appOpenDialogsCount(self) == 0 else { return false }
     switch item.action {
     case #selector(toggleWorkspaceTable(_:)):

@@ -791,17 +791,22 @@ fn android_windowless_background_handler_has_services_budget_cancel_and_seeded_f
     // 3. Windowless handler sends granted HTTP and refuses ungranted origin when HTTP is linked.
     #[cfg(all(exact_app_library, exact_app_http))]
     {
-        use exact_service_http::{AsyncHttpClient, HopReply, HopRequest, OnHopDone};
+        use exact_service_http::{AsyncHttpClient, HopEvent, HopRequest, OnHopEvent};
 
         struct StubHttp;
         impl AsyncHttpClient for StubHttp {
-            fn start(&self, _: u64, _: HopRequest, done: OnHopDone) {
-                done(Ok(HopReply {
+            fn start(&self, _: u64, _: HopRequest, on_event: OnHopEvent) {
+                on_event(HopEvent::Head {
                     status: 200,
                     headers: Vec::new(),
-                    body: b"android-http-ok".to_vec(),
-                }));
+                });
+                on_event(HopEvent::Chunk {
+                    bytes: b"android-http-ok".to_vec(),
+                    done: true,
+                });
             }
+            fn read_next(&self, _: u64) {}
+            fn push_body(&self, _: u64, _: Vec<u8>, _: bool) {}
             fn cancel(&self, _: u64) {}
         }
 

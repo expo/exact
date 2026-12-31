@@ -47,6 +47,12 @@ final class SceneImageView: UIImageView {
       else { return nil }
       return (source, pixels)
     }
+    func lendPicture(to host: SessionView, standsIn: Bool = false) {
+      guard let picture = uniformPicture else { return }
+      UniformPages.of(host)?.give(picture.source, picture.image, standsIn: standsIn)
+    }
+  #else
+    func lendPicture(to _: SessionView, standsIn _: Bool = false) {}
   #endif
   private func refreshBitmap() {
     lastBlurBounds = bounds.size

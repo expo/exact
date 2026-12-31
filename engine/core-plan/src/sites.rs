@@ -775,6 +775,14 @@ pub fn scales_font(p: &Plan) -> impl Fn(BindingsRow) -> bool + '_ {
     move |b| b.is_style(StyleId::FontSize) && scaled(&b)
 }
 
+/// Does this line height ask for the font's own adjustment?
+pub fn requests_leading(p: &Plan) -> impl Fn(BindingsRow) -> bool + '_ {
+    let leading = word_test(p, |word| {
+        exact_schema::metrics::font_leading(word).is_some()
+    });
+    move |b| b.is_style(StyleId::LineHeight) && leading(&b)
+}
+
 /// Whether this binding can put room between lines that keep their height.
 pub fn gaps_lines(p: &Plan) -> impl Fn(BindingsRow) -> bool + '_ {
     let gap = word_test(p, |word| {

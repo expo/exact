@@ -279,7 +279,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             if Self::mounted_item(scene, t).is_none() {
                 return false;
             }
-            if finish.is_some() || ends_press {
+            if finish.is_some()
+                || ends_press
+                || cfg!(exact_mac_before_unload) && kind == E::Beforeunload
+            {
                 return true;
             }
             // A page loads on behind other content.
@@ -994,6 +997,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         NativeDecision::new(request, target.node, target.generation, 0);
                 }
                 verdict
+            }
+            #[cfg(exact_mac_before_unload)]
+            NativeEvent::Beforeunload => {
+                self.dispatch_native_dialog(target, event_kind, request, value, writes)
             }
             NativeEvent::Activate
             | NativeEvent::Close

@@ -2,6 +2,7 @@
 use super::*;
 use crate::active::events;
 use crate::control_emission::RowHooks;
+use crate::projection::props;
 use crate::regions::Edit;
 use exact_plan::EventKind as E;
 
@@ -71,12 +72,8 @@ pub(super) fn hooks(
         || std::mem::replace(&mut row_hooks.retire, "viewportRetire(node);".into()),
     );
     if offsets {
-        row_hooks
-            .attrs
-            .insert_str(0, "if(name==='scrollLeft'||name==='scrollTop')continue;");
-        row_hooks
-            .record
-            .push_str("if(row.offsets)scrollOffsets(node,row.attrs);");
+        row_hooks.attrs.insert_str(0, props::SKIP_OFFSETS);
+        row_hooks.record.push_str(props::PLACE_OFFSETS);
     }
     row_hooks.window_rows = census.list_windows.enabled();
     row_hooks.window_items = census.list_windows.patch_items;

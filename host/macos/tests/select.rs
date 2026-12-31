@@ -965,11 +965,17 @@ fn only_a_plan_that_cuts_a_line_in_its_middle_says_so() {
 #[test]
 fn only_a_plan_with_room_between_lines_links_it() {
     let config = MacosAppConfig::defaults_for("Room");
-    for (height, room) in [("1.5", false), ("\"-exact-gap(4px)\"", true)] {
+    for (height, room, leading) in [
+        ("1.5", false, false),
+        ("\"-exact-gap(4px)\"", true, false),
+        ("\"-exact-tight\"", false, true),
+        ("\"-exact-loose\"", false, true),
+    ] {
         let source = format!("component App:\n  view:\n    text \"One\" line-height={height}\n");
         let plan = contract::compile(&source).unwrap();
         let (_, links) = emit_links(&select_for_plan(&plan, &config, true));
-        assert_eq!(links.contains("func lineRoom("), room, "{height}");
+        assert_eq!(links.contains("func lineBits("), room, "{height}");
+        assert_eq!(links.contains("func fontLine("), leading, "{height}");
     }
 }
 
