@@ -4,6 +4,8 @@ use exact_windows_api::{admit, decode, describe, encode, keeps, App, Art, Runner
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
+#[path = "admit/effects.rs"]
+mod effects;
 #[path = "admit/events.rs"]
 mod events;
 #[path = "admit/fields.rs"]

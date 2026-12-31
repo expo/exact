@@ -88,6 +88,50 @@ fn a_drawing_knows_the_translucent_boxes_around_it() {
     assert_eq!(opacities("Three"), [0.; 0]);
 }
 
+/// The page of a host whose windows the uniform renderer draws.
+#[cfg(any(exact_native, exact_box_paint))]
+fn start_uniform(text: &str) -> support::Harness {
+    use exact_core_plan::{native_tables::NativeTables, Links, StyleColumn};
+    let links = exact_core_link::dynamic(StyleColumn::Web);
+    let native = links.native.copied().unwrap_or(NativeTables::DYNAMIC);
+    let native = native.with_uniform_renderer(true);
+    let links = Links {
+        native: Some(Box::leak(Box::new(native))),
+        ..links
+    };
+    support::start_linked(contract::compile(text).unwrap(), links)
+}
+
+/// A build without the other rows of `exact_native` asks for these with `exact_box_paint`.
+#[cfg(any(exact_native, exact_box_paint))]
+#[test]
+fn a_drawing_holds_the_gradient_and_the_shadows_of_its_box() {
+    let page = start_uniform(
+        "component Page:\n  view:\n    column width=100 height=50 background-image=\"linear-gradient(90deg, #ff0000, #0000ff)\" box-shadow=\"0 2px 4px #00000080, inset 1px 0 3px 5px #00ff00\"\n",
+    );
+    let read = read(page.snapshot()).unwrap();
+    let decor = read.display.iter().find_map(|d| d.decor.as_deref());
+    let decor = decor.unwrap();
+    let [gradient] = &decor.gradients[..] else {
+        panic!("{:?}", decor.gradients);
+    };
+    let line = gradient.line.map(|at| (at * 1000.).round() / 1000.);
+    assert_eq!(line, [0., 0.5, 1., 0.5]);
+    let stops = vec![(0., 0xff00_00ff), (1., 0x0000_ffff)];
+    assert_eq!(gradient.stops, [stops.clone(), stops]);
+    let shadows = decor.shadows.iter();
+    let shadows: Vec<_> = shadows
+        .map(|s| (s.inset, s.offset, s.blur, s.spread, s.colours))
+        .collect();
+    assert_eq!(
+        shadows,
+        [
+            (false, [0., 2.], 4., 0., [0x0000_0080; 2]),
+            (true, [1., 0.], 3., 5., [0x00ff_00ff; 2]),
+        ]
+    );
+}
+
 /// The shadow of a text is beside its box's own, and that of a box's content is with all that is in it.
 #[cfg(exact_native)]
 #[test]

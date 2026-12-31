@@ -692,18 +692,24 @@ fn hidden(s: &Snapshot, node: u32) -> bool {
     s.display_none(node) && whole_vector(s, node).is_none()
 }
 
+/// What the node shows that is not drawn.
+fn effect(s: &Snapshot, part: Part, node: u32) -> Option<&'static str> {
+    #[cfg(any(exact_native, exact_box_paint))]
+    if s.row::<exact_scene::ForegroundBlur>(node).is_some()
+        && s.item(node).is_some_and(|item| !item.children.is_empty())
+    {
+        return Some("a blur of what is in a box");
+    }
+    native_effect(s, part, node)
+}
+
 /// Only a scene for a native host carries these.
 #[cfg(exact_native)]
-fn effect(s: &Snapshot, part: Part, node: u32) -> Option<&'static str> {
+fn native_effect(s: &Snapshot, part: Part, node: u32) -> Option<&'static str> {
     use exact_scene::*;
     // The view that shows a part moves it.
     let own = part.top == Some(node);
     [
-        (
-            s.row::<ForegroundBlur>(node).is_some()
-                && s.item(node).is_some_and(|item| !item.children.is_empty()),
-            "a blur of what is in a box",
-        ),
         (
             !own && s.row::<KeyframeAnim>(node).is_some(),
             "an animation",
@@ -728,7 +734,7 @@ fn moved(row: &exact_scene::Transform) -> bool {
     moved
 }
 
-#[cfg(exact_native)]
+#[cfg(any(exact_native, exact_box_paint))]
 fn gradients(s: &Snapshot, node: u32) -> Vec<Gradient> {
     let Some((row, _)) = s.row::<exact_scene::LinearGradient>(node) else {
         return vec![];
@@ -768,7 +774,7 @@ fn gradients(s: &Snapshot, node: u32) -> Vec<Gradient> {
 }
 
 /// What a node has beside its colours, and the shadows of all that it shows.
-#[cfg(exact_native)]
+#[cfg(any(exact_native, exact_box_paint))]
 fn decor(s: &Snapshot, node: u32) -> (Option<Decor>, Vec<Cast>) {
     let mut decor = Decor {
         gradients: gradients(s, node),
@@ -803,7 +809,7 @@ fn decor(s: &Snapshot, node: u32) -> (Option<Decor>, Vec<Cast>) {
     ((decor != Decor::default()).then_some(decor), casts)
 }
 
-#[cfg(not(exact_native))]
+#[cfg(not(any(exact_native, exact_box_paint)))]
 fn decor(_: &Snapshot, _: u32) -> (Option<Decor>, Vec<Cast>) {
     (None, vec![])
 }
@@ -830,7 +836,7 @@ fn opacity(_: &Snapshot, _: u32) -> Option<f32> {
 }
 
 #[cfg(not(exact_native))]
-fn effect(_: &Snapshot, _: Part, _: u32) -> Option<&'static str> {
+fn native_effect(_: &Snapshot, _: Part, _: u32) -> Option<&'static str> {
     None
 }
 
