@@ -47,14 +47,14 @@ pub fn two_states(plan: &Plan) -> bool {
         })
 }
 
-/// Whether an element can be a toolbar or a grid, whose keys a desktop host supplies.
+/// Whether an element can be a group whose keys a desktop host supplies.
 pub fn key_groups(plan: &Plan) -> bool {
     plan.bindings.iter().any(|b| {
         let mut found = false;
         b.is_prop(crate::vocab::PropId::AccessibilityRole)
             && (!closed_words(plan, &b, |words| {
                 found |= words.split_ascii_whitespace().any(|word| {
-                    ["toolbar", "grid"]
+                    ["toolbar", "grid", "radiogroup"]
                         .iter()
                         .any(|role| word.eq_ignore_ascii_case(role))
                 });

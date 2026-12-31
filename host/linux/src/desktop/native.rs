@@ -829,7 +829,7 @@ impl Native {
                     button.set_child(Some(&child));
                     content = Some(child);
                 }
-                if c.parent.is_some() && matches!(c.role, Role::Radio | Role::Tab) {
+                if c.parent.is_some() && c.role == Role::Tab {
                     selection_keys(&button);
                 }
                 let release = aim::button_release(&button, c)?;

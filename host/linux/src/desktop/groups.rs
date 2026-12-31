@@ -1,7 +1,7 @@
-//! One Tab stop and arrow keys in each toolbar and grid of a GTK window (LLP 1172.011 E6).
+//! One Tab stop and arrow keys in each keyboard group of a GTK window (LLP 1172.011 E6).
 use super::recovery::{mounted, read, Group};
 use super::*;
-use exact_core_engine::recovery::{key_order, recovery_order, GroupKeys};
+use exact_core_engine::recovery::{recovery_order, GroupKeys};
 use glib::Propagation::{Proceed, Stop};
 use gtk4::prelude::GtkWindowExt;
 use gtk4::DirectionType;
@@ -30,7 +30,7 @@ impl Facts {
         let owners: Vec<_> = owners
             .filter_map(|c| Some((c.target, c.keys?, c.rtl)))
             .collect();
-        let selected = |c: &&Control| c.state & exact_scene::state::SELECTED != 0;
+        let selected = |c: &&Control| recovery::selected(c);
         let selected = match owners.is_empty() {
             true => HashSet::new(),
             false => controls.iter().filter(selected).map(|c| c.target).collect(),
@@ -73,7 +73,7 @@ impl Shown {
     fn stop(&self, focus: Option<&Widget>) -> usize {
         let focused = focus.and_then(|f| self.stops.iter().position(|w| w == f));
         let last = || self.last.and_then(|at| self.position(at));
-        focused.or(self.group.selected).or_else(last).unwrap_or(0)
+        focused.or(self.group.entry()).or_else(last).unwrap_or(0)
     }
 }
 
@@ -175,13 +175,23 @@ impl Groups {
             return false;
         };
         // A move of the focus reads the groups again.
-        let next: Option<Vec<_>> = self.shown.borrow().iter().find_map(|group| {
+        let next: Option<(Vec<_>, bool)> = self.shown.borrow().iter().find_map(|group| {
             let at = group.stops.iter().position(|w| *w == focus)?;
-            let order = key_order(&group.group.cells, at, group.keys, step, control, group.rtl)?;
-            Some(order.into_iter().map(|i| group.stops[i].clone()).collect())
+            let order = group
+                .group
+                .order(at, group.keys, step, control, group.rtl)?;
+            Some((
+                order.into_iter().map(|i| group.stops[i].clone()).collect(),
+                group.group.radio(),
+            ))
         });
-        let Some(next) = next else { return false };
-        next.iter().any(|w| w.grab_focus());
+        let Some((next, radio)) = next else {
+            return false;
+        };
+        let moved = next.iter().find(|w| w.grab_focus());
+        if let Some(widget) = moved.filter(|_| radio) {
+            widget.downcast_ref::<Button>().unwrap().emit_clicked();
+        }
         window.set_focus_visible(true);
         true
     }
@@ -363,6 +373,9 @@ pub(super) const KEYS: &[(&str, &str)] = &[
     ("Home", "Left page"),
     ("shift+Tab", "Day 4"),
     ("Tab", "Left page"),
+    ("Tab", "Medium"),
+    ("Left", "Thick"),
+    ("Down", "Thin"),
     ("Tab", "Start"),
     ("Right", "Finish"),
     ("Right", "Start"),
