@@ -171,29 +171,39 @@ fn a_jump_during_a_scroll_reports_only_the_measured_landing() {
 }
 
 #[test]
-fn a_scroll_handler_can_shorten_the_list_at_the_landing() {
+fn a_scroll_handler_can_change_the_rows_at_the_landing() {
     use exact_scene::Phase::{Changed, Completed};
-    let source = listening("    if rows.length == 80\n      rows = range(60)\n");
-    let (mut engine, mut list) = boot_report(&source);
-    assert_eq!(
-        report(&mut engine, list, "2990", Changed),
-        Verdict::Accepted
-    );
-    let h = engine.take_revision().unwrap().unwrap().header;
-    assert_eq!(
-        engine.acknowledge(Acknowledgement::new(h.session, h.revision, h.generation)),
-        Verdict::Accepted
-    );
-    list.revision = h.revision;
-    assert_eq!(engine.list_rows(list.node).unwrap().count, 60);
-    // The host clamps the clip when it applies the shorter list.
-    for phase in [Changed, Completed] {
+    for (count, jump, landing, applied, movement) in [
+        (60, "2990", " 2980/3180", "2200/2200", " 2200/2400"),
+        (60, "2990/3000", " 2980/3180", "2200/2200", " 2200/2400"),
+        (60, "3074/3084", " 3064/3264", "2284/2284", " 2284/2484"),
+        (90, "2990/3000", " 2980/3180", "2980/3380", ""),
+    ] {
+        let source = listening(&format!(
+            "    if rows.length == 80\n      rows = range({count})\n"
+        ));
+        let (mut engine, mut list) = boot_report(&source);
+        assert_eq!(report(&mut engine, list, jump, Changed), Verdict::Accepted);
+        let h = engine.take_revision().unwrap().unwrap().header;
+        if jump.contains('/') {
+            // The host can repeat the old clip until it applies the edit.
+            assert_eq!(report(&mut engine, list, jump, Changed), Verdict::Accepted);
+        }
+        assert_eq!(text_of(&mut engine, "log"), landing);
         assert_eq!(
-            report(&mut engine, list, "2200/2200", phase),
+            engine.acknowledge(Acknowledgement::new(h.session, h.revision, h.generation)),
             Verdict::Accepted
         );
+        list.revision = h.revision;
+        assert_eq!(engine.list_rows(list.node).unwrap().count, count);
+        for phase in [Changed, Completed] {
+            assert_eq!(report(&mut engine, list, applied, phase), Verdict::Accepted);
+        }
+        assert_eq!(
+            text_of(&mut engine, "log"),
+            format!("{landing}{movement} end")
+        );
     }
-    assert_eq!(text_of(&mut engine, "log"), " 2980/3180 2200/2400 end");
 }
 
 #[cfg(all(exact_native, exact_host_appkit))]

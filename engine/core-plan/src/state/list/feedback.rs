@@ -841,41 +841,23 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         Some((offset, physical_max(&index, &self.list_port(id)?)))
     }
 
-    /// Keep the host's extra travel separate from the estimates replaced
-    /// by a jump. Reports from the same scene can still use the old range
-    /// until the host acknowledges the measured rows.
-    pub fn list_report_maximum(
-        &mut self,
-        id: SlotId,
-        revision: u64,
-        limit: f64,
-        measured: f64,
-        jump_from: Option<f64>,
-    ) -> f64 {
-        let Some((list, _)) = self.window_mut(id) else {
-            return limit;
-        };
-        if let Some(range) = list.jump_range.as_deref() {
-            if range.revision == revision && range.limit == limit {
-                return (measured + range.extra).min(limit);
-            }
-            list.jump_range = None;
+    /// The host can repeat its clip while a scroll handler's edits await
+    /// acknowledgement. Those edits belong to a different revision.
+    pub fn list_report_maximum(&self, id: SlotId, revision: u64, limit: f64) -> f64 {
+        self.list(id)
+            .and_then(|list| list.jump_range.as_deref())
+            .filter(|range| range.revision == revision && range.limit == limit)
+            .map_or(limit, |range| range.end)
+    }
+
+    pub fn remember_list_jump(&mut self, id: SlotId, revision: u64, limit: f64, end: f64) {
+        if let Some((list, _)) = self.window_mut(id) {
+            list.jump_range = Some(Rc::new(JumpRange {
+                revision,
+                limit,
+                end,
+            }));
         }
-        let Some(previous) = jump_from else {
-            return limit;
-        };
-        // The host can already have measured some of the shorter rows.
-        let extra = (limit - previous).max(0.);
-        let end = measured + extra;
-        if end >= limit {
-            return limit;
-        }
-        list.jump_range = Some(Rc::new(JumpRange {
-            revision,
-            limit,
-            extra,
-        }));
-        end
     }
 
     /// A native inset can move the clip past the last full window of rows.

@@ -728,16 +728,23 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 #[cfg(exact_native)]
                 let reported = at;
                 // A window that nobody reads may be reporting a prefetch hint.
-                let native = native_maximum
+                let native = native_range
                     .filter(|_| {
                         (const { SELECT & exact_core_plan::SCROLL_ACTIONS != 0 })
                             && (session.handler(id, Scroll).is_some()
                                 || session.handler(id, Scrollend).is_some())
                             || self.reads_offsets()
                     })
-                    .map(|maximum| ScrollPosition {
-                        offset: at.clamp(0., maximum),
-                        maximum,
+                    .map(|(limit, _, revision)| {
+                        let maximum = if across {
+                            limit
+                        } else {
+                            session.list_report_maximum(id, revision, limit)
+                        };
+                        ScrollPosition {
+                            offset: at.clamp(0., maximum),
+                            maximum,
+                        }
                     });
                 // A report of the previous clip can reach the worker after a keyed
                 // reveal mounted its row. The listener still sees the movement, but
@@ -831,15 +838,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     shown.maximum = (shown.maximum + position.maximum - maximum).max(0.);
                     shown.offset = (shown.offset + by).clamp(0., shown.maximum);
                 } else if let (Some(_), Some((limit, _, revision))) = (native, native_range) {
-                    if !across && limit > position.maximum {
-                        shown.maximum = session.list_report_maximum(
-                            id,
-                            revision,
-                            limit,
-                            position.maximum,
-                            jump.then_some(maximum),
-                        );
+                    if jump && position.maximum < maximum.min(shown.maximum) {
+                        // Only the part beyond the old estimate belongs to the host.
+                        let extra = (shown.maximum - maximum).max(0.);
+                        shown.maximum = position.maximum + extra;
                         shown.offset = shown.offset.min(shown.maximum);
+                        session.remember_list_jump(id, revision, limit, shown.maximum);
                     }
                 }
                 if shown.offset != position.offset {
