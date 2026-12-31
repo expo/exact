@@ -1023,7 +1023,7 @@ pub(crate) fn project_parallel(
     }
     let routes = &routes[first..];
     let facts = plan.facts.worker();
-    let inspector = &census.inspector;
+    let (inspector, sites) = (&census.inspector, &census.sites);
     let worker_census = census.worker();
     let raw: &exact_plan::Plan = plan;
     let (expansions, moved) = (plan.expansions, plan.moved);
@@ -1061,6 +1061,8 @@ pub(crate) fn project_parallel(
                     plan.locations = Some(&locations);
                     let mut census = worker_census();
                     census.inspector.clone_from(inspector);
+                    // Each script includes only the host code that the sites need.
+                    census.sites.clone_from(sites);
                     // The route workers already use the available jobs.
                     census.jobs.limit = Some(std::num::NonZeroUsize::MIN);
                     #[cfg(test)]

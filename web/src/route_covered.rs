@@ -130,3 +130,42 @@ if(routeSplitUnder(stack[0]))throw Error('fullscreen above sheet');
 "#
     ));
 }
+
+#[test]
+fn a_stack_of_plain_pages_covers_all_but_the_top() {
+    let html = crate::expr_tests::build(
+        r#"routes nav
+  reader "/" Reader
+    note "/note" Note
+component App
+  view
+    column
+      outlet
+component Reader
+  state seconds = 0
+  action count
+    seconds = seconds + 1
+  task clock when visitVisible()
+    every(1000, count)
+  view
+    column
+      text `${seconds}`
+      link "Note" href="/note"
+component Note
+  view
+    text "Note"
+"#,
+    )
+    .unwrap();
+    let code = &html[html.find("function coveredVisits(").unwrap()..];
+    let code = &code[..code.find("const coveredEqual=").unwrap()];
+    assert!(!code.contains("kinds") && !html.contains("coverCheck"));
+    crate::tests::run_js(&format!(
+        "{code}
+let nav;
+for(const [ids,covered] of [[[],''],[[4],''],[[4,7,9],'4,7']]){{
+  nav={{stack:ids.map(id=>[id,'note']),tabs:[]}};
+  if(String(coveredVisits())!==covered)throw Error(ids+': '+coveredVisits());
+}}"
+    ));
+}

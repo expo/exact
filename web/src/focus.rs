@@ -102,6 +102,22 @@ fn focus_counts_fixed_rows_and_keeps_unknown_guards_reachable() {
     assert!(validate(&plan, None, "repeated", "focus").is_err());
 }
 
+#[test]
+fn focus_scans_prove_each_row_subject_once() {
+    let entry = "        if flag:\n          input id=\"entry\" aria-label=\"Entry\"\n";
+    let raw = contract::compile(&format!(
+        "component App:\n  view:\n    column:\n      for flag in [true] key=1:\n{}",
+        entry.repeat(3)
+    ))
+    .unwrap();
+    let plan = Plan::new(&raw);
+    let proofs = &plan.facts.publication_work.row_subject_proofs;
+    assert!(validate(&plan, None, "entry", "focus").is_err());
+    let validated = proofs.replace(0);
+    shown_arms(&plan);
+    assert_eq!((validated, proofs.get()), (1, 1));
+}
+
 fn row_sites(plan: &Plan, site: usize) -> Vec<RegionsId> {
     enclosing(plan, site)
         .map(|(region, _)| region)

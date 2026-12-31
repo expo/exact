@@ -416,6 +416,9 @@ component App
                   text "A"
                 button role="tab" press=pick("b") padding=8
                   text "B"
+              button "Pick" appearance="none" disabled=(tab == "a")
+                :disabled
+                  opacity=0.5
               text (tab == "a" ? it.title : it.body)
           case none
             text "Missing"
