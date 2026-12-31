@@ -362,9 +362,11 @@ final class MacControlServer {
       let key = keys.first ?? "offset"
       guard let value = cmd[key] == nil ? 0 : number(key)
       else { return Self.failure("\(key) must be a number") }
+      guard cmd["settle"] == nil || cmd["settle"] is Bool
+      else { return Self.failure("settle must be true or false") }
       let commits = trace?.commits
       let ok = scriptAppScroll(host, id, value, relative: key == "deltaY")
-      if ok { _ = scriptAppScrollSettle(host, id) }
+      if ok, cmd["settle"] as? Bool != false { _ = scriptAppScrollSettle(host, id) }
       // A scroll that mounts no rows commits nothing, but the window shows another picture.
       if ok, trace?.commits == commits { trace?.record(host) }
       return show(ok)

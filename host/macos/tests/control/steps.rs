@@ -60,3 +60,34 @@ fn a_character_types_into_the_field_that_has_the_focus() {
     assert_eq!(ran["focused_test_id"], "next", "{ran}");
     assert_eq!(ran["script"]["missed"], json!(["key:\u{1b}:53"]), "{ran}");
 }
+
+#[test]
+#[ignore = "drives a hidden development window through its control socket"]
+fn a_series_of_scrolls_ends_once() {
+    let app = tempfile::tempdir().unwrap();
+    let window = Control::start(&build(app.path()), &[]);
+    let moves = |request: Value| {
+        let reply = window.send(&request.to_string());
+        assert_eq!(reply["ok"], true, "{request} {reply}");
+        reply["texts"][2].as_str().unwrap().to_owned()
+    };
+    let mut seen = String::from("moves=");
+    for (name, step, end) in [("rail", "x", "X"), ("page", "y", "Y")] {
+        let scroll = |by: u32| json!({"op": "scroll", "testId": name, "deltaY": by});
+        for _ in 0..3 {
+            let mut part = scroll(20);
+            part["settle"] = json!(false);
+            seen += step;
+            assert_eq!(moves(part), seen);
+        }
+        seen += end;
+        assert_eq!(moves(scroll(0)), seen);
+        // Without `settle`, each command is a movement of its own.
+        seen = seen + step + end;
+        assert_eq!(moves(scroll(20)), seen);
+    }
+    let refused = json!({"op": "scroll", "testId": "rail", "settle": 0.5});
+    let reason = json!({"ok": false, "error": "settle must be true or false"});
+    assert_eq!(window.send(&refused.to_string()), reason);
+    window.close();
+}
