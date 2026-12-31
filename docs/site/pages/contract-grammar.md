@@ -2834,7 +2834,7 @@ component App:
       button "Add eggs" press=merge(0, 0, "Eggs\n")
 ```
 
-The field keeps the caret and what the person typed, and `input` then brings the new text, so do not assign it as well. `setRangeText` gives the field the focus, so assign the value while the field does not have it. Windows refuses the `focus` and `blur` events, so this example does not build for Windows. `start` and `end` count UTF-16 units in the text that the field holds when the command runs. If another edit is still on its way to the app, compare the next `input` with the text you expected before you send it on.
+The field keeps the caret and what the person typed, and `input` then brings the new text, so do not assign it as well. `setRangeText` gives the field the focus, so assign the value while the field does not have it. `start` and `end` count UTF-16 units in the text that the field holds when the command runs. If another edit is still on its way to the app, compare the next `input` with the text you expected before you send it on.
 
 #### Learn what a field selected
 

@@ -2,8 +2,9 @@
 use super::*;
 use crate::bars::{bars, Axis};
 use crate::paint::{Corner, Target};
-use crate::snap::{stops, Stops};
+use crate::snap::{stops, Stops, QUIET};
 use exact_engine_api::Crossing;
+use std::time::Instant;
 
 /// One notch of a wheel, which a snapping scroller takes as one step.
 const NOTCH: f32 = 48.;
@@ -17,6 +18,17 @@ pub(super) struct Pointing {
     over: Vec<Hover>,
     /// Travel that has not yet reached a notch, for a snapping scroller.
     turned: Option<(u32, Axis, f32)>,
+    held: Option<Swipe>,
+}
+
+/// A swipe that a `scroll-snap-stop="always"` stopped. The rest of its turns move nothing.
+#[derive(Clone, Copy)]
+struct Swipe {
+    node: u32,
+    axis: Axis,
+    forward: bool,
+    /// When its last turn came.
+    at: Instant,
 }
 
 struct Hover {
@@ -369,6 +381,14 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         })
     }
 
+    /// Whether an element with `scroll-snap-stop="always"` rests where the pane is now.
+    fn stopped(&self, node: u32, axis: Axis) -> bool {
+        let stops = &stops(&self.snapshot, &self.companion, node)[axis as usize];
+        self.extent(node, axis).is_some_and(|(at, most, page)| {
+            stops.stops_at(at.into(), page.into(), (most + page).into())
+        })
+    }
+
     /// Where `by` takes a scroller on one axis, if it moves that way.
     pub(super) fn destination(&self, node: u32, axis: Axis, by: f32) -> Option<f32> {
         self.rests(node, axis, by, Stops::step)
@@ -440,11 +460,34 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
 
     /// Turn the wheel over a point, or swipe a touchpad, in either axis.
     pub fn wheel_turn(&mut self, x: f32, y: f32, axis: Axis, by: f32) -> Result<(), String> {
+        self.wheel_turn_at(x, y, axis, by, Instant::now())
+    }
+
+    /// As [`Self::wheel_turn`], at a time.
+    pub fn wheel_turn_at(
+        &mut self,
+        x: f32,
+        y: f32,
+        axis: Axis,
+        by: f32,
+        at: Instant,
+    ) -> Result<(), String> {
         let (px, py) = (x.floor() as i32, y.floor() as i32);
+        let last = self.pointing.held.take();
         let mut hits = self.ports_at(px, py).rev().map(|s| s.node);
         let Some(top) = hits.next() else {
             return Ok(());
         };
+        // At its last stop a pane has no room, and still keeps the swipe from the one around it.
+        if let Some(swipe) = last.filter(|swipe| {
+            (swipe.axis, swipe.forward) == (axis, by > 0.)
+                && at.saturating_duration_since(swipe.at) < QUIET
+                && (swipe.node == top || self.inside(top, swipe.node))
+        }) {
+            drop(hits);
+            self.pointing.held = Some(Swipe { at, ..swipe });
+            return Ok(());
+        }
         let room = |n: u32| {
             let around = n == top || self.inside(top, n);
             Some((n, around.then(|| self.destination(n, axis, by))??))
@@ -460,10 +503,17 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
                 self.pointing.turned = Some((node, axis, sum));
                 return Ok(());
             }
-            if kept.is_some() {
-                self.travel(node, axis, sum);
-                return self.settle();
+            match kept {
+                Some(_) => self.travel(node, axis, sum),
+                None => self.place(node, axis, wanted),
             }
+            self.pointing.held = self.stopped(node, axis).then_some(Swipe {
+                node,
+                axis,
+                forward: by > 0.,
+                at,
+            });
+            return self.settle();
         }
         self.place(node, axis, wanted);
         self.settle()

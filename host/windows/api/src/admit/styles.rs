@@ -64,6 +64,7 @@ pub(super) const ANY: &[StyleId] = {
         ScrollMarginBottom,
         ScrollMarginLeft,
         ScrollSnapAlign,
+        ScrollSnapStop,
         BackgroundColor,
         Opacity,
         Scale,

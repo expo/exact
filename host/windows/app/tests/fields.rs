@@ -344,6 +344,78 @@ fn seeded_an_action_can_leave_the_field() {
 }
 
 #[test]
+fn a_field_reports_its_focus_once_as_the_window_leaves_and_returns() {
+    let mut window = Window::open(
+        r#"component App:
+  state log = ""
+  state draft = ""
+  action note(what: string):
+    log = `${log}${what} `
+  action type(value: string):
+    draft = value
+  view:
+    column width=300:
+      input value=draft input=type focus=note("in") blur=note("out") testId="a" aria-label="A" width=200 height=32
+      textarea focus=note("IN") blur=note("OUT") testId="b" aria-label="B" width=200 height=60
+      button "Leave" press=note("press") testId="leave"
+      text log testId="log"
+"#,
+    );
+    let mut heard = |window: &mut Window, new: &str| {
+        window.send(Input::Expose);
+        window.send(Input::Expose);
+        let log = window.display.host.text("log").unwrap_or_default();
+        window.display.host.press(window.node("leave")).unwrap();
+        window.send(Input::Expose);
+        let rest = log.rsplit("press ").next().unwrap().trim().to_owned();
+        assert_eq!(rest, new, "{log}");
+    };
+    heard(&mut window, "");
+    window.click("a");
+    heard(&mut window, "in");
+    let sent = window.append("x");
+    window.give(sent);
+    window.display.follow_keyboard(false);
+    heard(&mut window, "out");
+    // The page keeps its focus and the text while another window has the keyboard.
+    assert_eq!(window.display.host.focus(), Some(window.node("a")));
+    assert_eq!(window.active().published.text, "x");
+    window.display.follow_keyboard(true);
+    heard(&mut window, "in");
+    window.click("b");
+    heard(&mut window, "out IN");
+    // A focus that moves while the window is away is heard on its return.
+    window.display.follow_keyboard(false);
+    heard(&mut window, "OUT");
+    let a = window.node("a");
+    window.display.host.set_focus(Some(a));
+    heard(&mut window, "");
+    window.display.follow_keyboard(true);
+    heard(&mut window, "in");
+    window.display.host.set_focus(None);
+    heard(&mut window, "out");
+}
+
+#[test]
+fn a_decimal_bind_takes_its_number_when_the_field_is_left() {
+    let mut window = Window::open(
+        r#"component App:
+  state speed = 1.25
+  view:
+    column width=300:
+      input bind=speed inputmode="decimal" testId="speed" aria-label="Speed" width=200 height=32
+      text `${speed * 2}` testId="twice"
+"#,
+    );
+    window.click("speed");
+    let sent = window.append("5");
+    window.give(sent);
+    window.display.host.set_focus(None);
+    window.send(Input::Expose);
+    assert_eq!(window.display.host.text("twice").as_deref(), Some("2.51"));
+}
+
+#[test]
 fn blur_cancels_a_pending_replacement_and_its_focus() {
     let mut window = Window::open(
         r#"component App:

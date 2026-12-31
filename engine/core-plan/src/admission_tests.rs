@@ -129,7 +129,7 @@ fn android_open_url_share_and_show_file_need_the_command_drain() {
 fn hosts_that_scroll_a_box_and_read_scrollers_and_ranges() {
     let missing = |host, line: &str| {
         let plan = contract::compile(&format!(
-            "component App:\n  state read = false\n  action go:\n    {line}\n  view:\n    scroll id=\"feed\" height=200:\n      button \"Go\" press=go\n      input id=\"docs\" type=\"file\" display=\"none\" aria-label=\"Documents\"\n"
+            "component App:\n  state read = false\n  action go:\n    {line}\n  view:\n    scroll id=\"feed\" height=200 scroll-snap-type=\"y\":\n      button \"Stop\" scroll-snap-align=\"start\" scroll-snap-stop=\"always\"\n      button \"Go\" press=go\n      input id=\"docs\" type=\"file\" display=\"none\" aria-label=\"Documents\"\n"
         ))
         .unwrap();
         let mut links = DYNAMIC;

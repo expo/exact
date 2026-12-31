@@ -113,6 +113,86 @@ fn seeded_sideways_travel_rests_on_snap_positions() {
     assert_eq!(offsets(&display).0, 150.);
 }
 
+/// Pages of 390 by 200 along one axis. "By" moves 1200 pixels.
+fn pager(axis: &str, stop: &str) -> Display<()> {
+    let row = if axis == "x" { "row" } else { "column" };
+    let by = if axis == "x" { "1200, 0" } else { "0, 1200" };
+    let source = format!(
+        r#"component App
+  action by
+    scrollBy("pages", {by})
+  view
+    column
+      scroll id="pages" testId="pages" display="flex" flex-direction="{row}" width=390 height=200 overflow="scroll" scroll-snap-type="{axis} mandatory"
+        for i in range(12) key=i
+          view width=390 height=200 flex-shrink=0 scroll-snap-align="start" scroll-snap-stop="{stop}"
+      button "By" press=by testId="by"
+"#
+    );
+    let mut display = Display::boot(contract::compile(&source).unwrap(), (400, 300), 96).unwrap();
+    send(&mut display, Expose);
+    display
+}
+
+/// The pages come from Chromium 159: a touch fling and `scrollBy` for `always`, and turns of the
+/// wheel and `scrollBy` for `normal`.
+#[test]
+fn a_swipe_ends_at_the_first_card_that_stops_it() {
+    use exact_linux::bars::Axis;
+    use std::time::{Duration, Instant};
+    for (name, axis, page) in [("x", Axis::Across, 390.), ("y", Axis::Down, 200.)] {
+        for (stop, fused, burst) in [("normal", 1200., 6.), ("always", page, 1.)] {
+            let at = |display: &Display<()>| {
+                let node = display.host.find("pages").unwrap();
+                display.host.extent(node, axis).unwrap().0
+            };
+            let mut now = Instant::now();
+            let mut turns = |display: &mut Display<()>, count: usize, by: f32, gap: u64| {
+                for _ in 0..count {
+                    now += Duration::from_millis(gap);
+                    display
+                        .host
+                        .wheel_turn_at(100., 100., axis, by, now)
+                        .unwrap();
+                }
+                send(display, Expose);
+                at(display) / page
+            };
+            let mut display = pager(name, stop);
+            // One long turn, and one that goes back to the start.
+            let far = (fused / page).round();
+            assert_eq!(turns(&mut display, 1, 1200., 500), far, "{name} {stop}");
+            assert_eq!(turns(&mut display, 1, -1200., 10), 0., "{name} {stop} back");
+            // Six notches in a row, and 40 small steps of a touchpad.
+            assert_eq!(
+                turns(&mut display, 6, 48., 30),
+                burst,
+                "{name} {stop} notches"
+            );
+            assert_eq!(
+                turns(&mut display, 1, -5000., 500),
+                (burst - 1.).min(0.),
+                "{name} {stop}"
+            );
+            assert_eq!(
+                turns(&mut display, 40, 9., 16),
+                burst,
+                "{name} {stop} touchpad"
+            );
+            // After a rest the next swipe goes on.
+            assert_eq!(
+                turns(&mut display, 1, 48., 200),
+                burst + 1.,
+                "{name} {stop} next"
+            );
+
+            let mut display = pager(name, stop);
+            press(&mut display, "by");
+            assert_eq!(at(&display) / page, far, "{name} {stop} scrollBy");
+        }
+    }
+}
+
 #[test]
 fn seeded_sideways_travel_starts_at_the_visible_position_after_a_resize() {
     let strip = STRIP.replace(r#" scroll-snap-type="x mandatory""#, "");

@@ -583,18 +583,42 @@ fn seeded_hover_press_and_links_work_inside_a_paragraph() {
 }
 
 #[test]
-fn decimal_binding_names_the_missing_blur_and_a_working_draft() {
-    let source = r#"component App:
-  state speed = 1.25
-  view:
-    input bind=speed inputmode="decimal" aria-label="Speed"
-"#;
-    let why = refused(&plan(source));
-    for word in ["`blur`", "`bind`", "decimal", "string", "`parseNumber`"] {
-        assert!(why.contains(word), "{why}");
+fn text_fields_report_their_focus_and_nothing_else_does() {
+    let page = |control: &str| {
+        plan(&format!(
+            "component App:\n  state on = false\n  action enter:\n    on = true\n  view:\n    column:\n      {control} aria-label=\"A\"\n"
+        ))
+    };
+    for field in ["input", "input type=\"password\"", "textarea"] {
+        admit(
+            &page(&format!("{field} focus=enter blur=enter")),
+            &App::default(),
+        )
+        .unwrap();
     }
-    let draft = plan(&source.replace("1.25", r#""1.25""#));
-    admit(&draft, &App::default()).unwrap();
+    for other in [
+        "button width=40 height=40",
+        "input type=\"color\"",
+        "input type=\"checkbox\"",
+    ] {
+        for event in ["focus", "blur"] {
+            let why = refused(&page(&format!("{other} {event}=enter")));
+            assert!(why.contains("only from a text `input`"), "{other}: {why}");
+        }
+    }
+    // The number is read as the field loses the focus.
+    let source = "component App:\n  state speed = 1.25\n  view:\n    input bind=speed inputmode=\"decimal\" aria-label=\"Speed\"\n";
+    admit(&plan(source), &App::default()).unwrap();
+}
+
+#[test]
+fn a_card_can_stop_a_swipe() {
+    for stop in [r#""always""#, r#"(on ? "always" : "normal")"#] {
+        let page = plan(&format!(
+            "component App:\n  state on = false\n  view:\n    scroll height=100 scroll-snap-type=\"y mandatory\":\n      view height=100 scroll-snap-align=\"start\" scroll-snap-stop={stop}\n"
+        ));
+        admit(&page, &App::default()).unwrap();
+    }
 }
 
 #[test]

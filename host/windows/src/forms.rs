@@ -190,6 +190,10 @@ pub(crate) struct Forms {
     asked: Vec<Field>,
     revision: Option<(u64, u64)>,
     focus: Option<Editor>,
+    /// Whether the app has heard that this editor has the focus.
+    heard: bool,
+    /// Another window has the keyboard. The page keeps its focus and hears that the field lost it.
+    pub away: bool,
     serial: u64,
 }
 
@@ -209,10 +213,12 @@ impl Forms {
                 let generation = host.snapshot().item(node)?.node.generation;
                 Some((node, generation))
             });
-            if next == self.focus.map(|f| (f.node, f.generation)) {
+            let same = next == self.focus.map(|f| (f.node, f.generation));
+            if same && (next.is_none() || self.heard != self.away) {
                 break;
             }
-            if let Some(old) = self.focus.take() {
+            let old = self.focus.take();
+            if let Some(old) = old.filter(|_| std::mem::take(&mut self.heard)) {
                 host.editor_focus(old, false, None)?;
             }
             if let Some((node, generation)) = next {
@@ -223,7 +229,10 @@ impl Forms {
                     serial: self.serial,
                 };
                 self.focus = Some(editor);
-                host.editor_focus(editor, true, None)?;
+                if !self.away {
+                    self.heard = true;
+                    host.editor_focus(editor, true, None)?;
+                }
             }
         }
         Ok(())
