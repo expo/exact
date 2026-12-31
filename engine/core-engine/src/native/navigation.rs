@@ -592,7 +592,21 @@ impl Navigation {
             let large = shape.as_ref().is_some_and(|s| s.level == 1);
             let heading = shape.as_ref().and_then(|s| s.heading);
             let subtitle = shape.as_ref().and_then(|s| s.subtitle).unwrap_or(0);
-            let title_mode = if large {
+            let style = if cfg!(any(not(exact_core_product), exact_bar_placement)) && header != 0 {
+                numbers.resolve(reader, header).and_then(|slot| {
+                    let props = reader.get(slot)?.properties.carried()?;
+                    match props.get(PropId::ToolbarPlacement as u16) {
+                        Some(Value::Str(s)) if *s == "editor" => Some(3),
+                        Some(Value::Str(s)) if *s == "browser" => Some(4),
+                        _ => None,
+                    }
+                })
+            } else {
+                None
+            };
+            let title_mode = if let Some(mode) = style {
+                mode
+            } else if large {
                 1
             } else if LEADING_TITLES
                 // The segments take the title's place.

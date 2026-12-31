@@ -8,8 +8,8 @@ use exact_gpu_device::{Capabilities, Size};
 use exact_gpu_metal::MetalDevice;
 use exact_painted::{Part, Read};
 use exact_scene::{
-    Effect, KeyframeAnim, ParagraphLinks, PressFeedback, Revision, Site, Snapshot, Transform, exgl,
-    motion::press_flag,
+    Effect, KeyframeAnim, Material, ParagraphLinks, PressFeedback, Revision, Site, Snapshot,
+    Transform, exgl, motion::press_flag,
 };
 use exact_uniform::{
     Colours, Face, Letter, LetterKey, Look, Manner, Other, Page, Pictures, RasterKey, RowLine,
@@ -19,10 +19,11 @@ use exact_uniform::{
 use exact_vector::shapes;
 use objc2::rc::Retained;
 use objc2_core_graphics::CGColorSpace;
-use objc2_quartz_core::CALayer;
+use objc2_quartz_core::{CACurrentMediaTime, CALayer};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
+    ffi::c_void,
     sync::{Arc, Mutex},
     thread::JoinHandle,
 };
@@ -35,6 +36,19 @@ unsafe extern "C" {
     safe fn pthread_set_qos_class_self_np(class: u32, relative_priority: i32) -> i32;
 }
 
+#[cfg(not(target_os = "macos"))]
+unsafe extern "C" {
+    /// Whether a person has asked for less motion (UIKit).
+    #[link_name = "UIAccessibilityIsReduceMotionEnabled"]
+    safe fn reduces_motion() -> bool;
+}
+
+/// AppKit's build has no drawing with a transition.
+#[cfg(target_os = "macos")]
+fn reduces_motion() -> bool {
+    false
+}
+
 /// Without it a thread is slower and nothing else changes.
 fn wanted_soon() {
     let _ = pthread_set_qos_class_self_np(USER_INITIATED, 0);
@@ -45,6 +59,9 @@ fn wanted_soon() {
 /// can have two refreshes.
 const GIVEN: usize = 1 << 20;
 
+/// How many of the views that the platform moves or animates have a drawing of their own.
+const MOVING: usize = 32;
+
 /// The number of the part that is the whole page, but for the parts beside it.
 pub const PAGE: u32 = 0;
 
@@ -54,13 +71,19 @@ struct Surface {
     read: Option<(Read, Scheme)>,
     tiles: Tiles,
     layers: Layers,
+    /// The layer of the view that has the node.
+    whole: Retained<CALayer>,
     /// Where the corner of the part's top is in its layer, in points. None is where the scene has it.
     corner: Option<[f32; 2]>,
     /// Whether the scene changed since `read`, and how the page of it was lowered. None when that
     /// has changed since.
     changed: bool,
     lowered: Option<(Scheme, f32)>,
-    /// The parts that views of their own show, in paint order.
+    /// The scheme of the last page, and whether a drawing in it was on its way to another look.
+    shown: Option<Scheme>,
+    moves: bool,
+    /// What views of their own show and what is in this part is over, in paint order: other parts, and
+    /// nodes that the host shows itself.
     apart: Vec<u32>,
     /// The pictures that it waits for.
     asked: HashSet<RasterKey>,
@@ -75,8 +98,8 @@ struct Scroller {
     by: [f32; 2],
     /// How much farther its view goes than the scene says, to the left, top, right and bottom.
     wider: [f32; 4],
-    /// The layer that the view moves its content with.
-    layer: Option<Retained<CALayer>>,
+    /// The layer that the view moves its content with, and that of the whole view.
+    layers: Option<[Retained<CALayer>; 2]>,
 }
 
 impl Scroller {
@@ -86,11 +109,26 @@ impl Scroller {
     }
 }
 
+/// The host's views. `layer` gives the layer of the view that shows a node, or null.
+pub struct Views {
+    pub context: *mut c_void,
+    pub layer: unsafe extern "C" fn(*mut c_void, u32) -> *mut c_void,
+}
+
+impl Views {
+    fn layer(&self, node: u32) -> Option<Retained<CALayer>> {
+        // SAFETY: The host gives a layer that it holds.
+        unsafe { Retained::retain((self.layer)(self.context, node).cast()) }
+    }
+}
+
 /// When to refresh a part that nothing changes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Again {
     No,
     Next,
+    /// At the next frame, because a drawing moves.
+    Moves,
     /// Only [`View::tidy`], a little later.
     Later,
 }
@@ -103,6 +141,7 @@ pub struct View {
     pictures: Pictures,
     texts: Texts,
     fonts: Option<Fonts>,
+    views: Option<Views>,
     workers: Workers<Encoded, Raster>,
     surfaces: HashMap<u32, Surface>,
     /// What parts that ended drew with, for the next parts.
@@ -122,14 +161,17 @@ pub struct View {
 }
 
 impl Surface {
-    fn open(tiles: Tiles, root: Retained<CALayer>) -> Self {
+    fn open(tiles: Tiles, root: Retained<CALayer>, whole: Retained<CALayer>) -> Self {
         Self {
             read: None,
             tiles,
             layers: Layers::new(root),
+            whole,
             corner: None,
             changed: true,
             lowered: None,
+            shown: None,
+            moves: false,
             apart: vec![],
             asked: HashSet::new(),
             placed: false,
@@ -194,7 +236,7 @@ fn lines(scene: &Snapshot, system: &System) -> Vec<RowLine> {
 /// What states change in a scene, in the order of the nodes. The host says of each node with a press of
 /// its own whether that shows, also where another control is pressed.
 fn looks(scene: &Snapshot, system: &System) -> Vec<Look> {
-    let (of, all) = in_scene(scene, |role| system.colour(role));
+    let (of, all) = in_scene(scene, |_, role| system.colour(role));
     let colours = Colours { of: &of, all };
     let ground = |node, own| colours.pair(node, Use::Ground, 0, own).unwrap_or(own);
     let mut looks = hovered(scene, colours);
@@ -295,8 +337,9 @@ impl View {
             pictures: Pictures::default(),
             texts: Texts::default(),
             fonts: None,
+            views: None,
             workers: Workers::start(wanted_soon),
-            surfaces: HashMap::from([(PAGE, Surface::open(tiles, root))]),
+            surfaces: HashMap::from([(PAGE, Surface::open(tiles, root.clone(), root))]),
             spare: vec![],
             closing: vec![],
             scrollers: HashMap::new(),
@@ -309,17 +352,17 @@ impl View {
     }
 
     /// Shows the node `top` and what is in it in a layer of its own from now on, and leaves it out
-    /// of the part around it. `moves` says whether the platform turns or scales that layer. Without a
-    /// layer, ends that.
-    pub fn part(&mut self, top: u32, root: Option<Retained<CALayer>>, moves: bool) {
+    /// of the part around it. `moves` says whether the platform turns or scales that layer. The second
+    /// layer is that of the view that has the node. Without layers, ends that.
+    pub fn part(&mut self, top: u32, layers: Option<[Retained<CALayer>; 2]>, moves: bool) {
         if let Some(mut closed) = self.surfaces.remove(&top) {
             closed.layers.clear();
             self.closing.push((closed.layers, closed.tiles));
             self.end_closed();
         }
-        if let Some(root) = root {
+        if let Some([root, whole]) = layers {
             let tiles = self.spare.pop().unwrap_or_else(|| self.gpu.tiles());
-            let mut surface = Surface::open(tiles, root);
+            let mut surface = Surface::open(tiles, root, whole);
             surface.layers.moves = moves;
             self.surfaces.insert(top, surface);
         }
@@ -328,12 +371,29 @@ impl View {
         }
     }
 
-    /// The nodes that the platform moves or animates.
-    pub fn moving(&self) -> Vec<u32> {
+    /// The nodes to be drawn in their own views: those that the platform moves, animates or continues into
+    /// the safe area, up to [`MOVING`], and those with a `backgroundMaterial`, which their view has.
+    pub fn apart(&self) -> Vec<u32> {
         let moved = self.scene.rows::<Transform>().values();
         let animated = self.scene.rows::<KeyframeAnim>().values();
         let animated = animated.map(|(row, _)| row.node);
         let mut nodes: Vec<u32> = moved.map(|(row, _)| row.node).chain(animated).collect();
+        #[cfg(exact_canvas_images)]
+        {
+            let styles = self.scene.rows::<exact_scene::ImageStyle>().values();
+            let continued = styles.filter(|(row, _)| row.extend != 0);
+            nodes.extend(continued.map(|(row, _)| row.node));
+        }
+        #[cfg(exact_box_edges)]
+        {
+            let continued = self.scene.rows::<exact_scene::BoxEdges>().values();
+            nodes.extend(continued.map(|(row, _)| row.node));
+        }
+        nodes.sort_unstable();
+        nodes.dedup();
+        nodes.truncate(MOVING);
+        let materials = self.scene.rows::<Material>().values();
+        nodes.extend(materials.map(|(row, _)| row.node));
         nodes.sort_unstable();
         nodes.dedup();
         nodes
@@ -358,6 +418,12 @@ impl View {
         }
         self.letters(revision);
         let elements: Vec<_> = self.states.iter().map(|it| self.element(it.1)).collect();
+        let course = self.vectors.course.borrow();
+        let drawn: HashMap<_, _> = course
+            .nodes()
+            .map(|node| (node, self.element(node)))
+            .collect();
+        drop(course);
         self.scene.apply(revision).inspect_err(|why| {
             self.scene = Snapshot::default();
             // The host answers any other failure with a whole scene.
@@ -371,6 +437,9 @@ impl View {
         let (mut states, mut elements) = (std::mem::take(&mut self.states), elements.into_iter());
         states.retain(|it| elements.next() == Some(self.element(it.1)));
         self.states = states;
+        let mut course = self.vectors.course.borrow_mut();
+        course.retain(|node| drawn[&node] == self.element(node));
+        drop(course);
         Ok(())
     }
 
@@ -397,6 +466,10 @@ impl View {
 
     pub fn fonts(&mut self, fonts: Fonts) {
         self.fonts = Some(fonts);
+    }
+
+    pub fn views(&mut self, views: Views) {
+        self.views = Some(views);
     }
 
     /// Takes what the revision's new lines have in the platform's fonts.
@@ -489,7 +562,7 @@ impl View {
         self.moved = true;
         let scroller = self.scrollers.entry(node).or_default();
         scroller.by = to;
-        if scroller.layer.is_none() {
+        if scroller.layers.is_none() {
             return true;
         }
         let mut surfaces = self.surfaces.values();
@@ -504,9 +577,9 @@ impl View {
 
     /// Shows what a scroller holds in the layer that its view moves, which goes `wider` than the
     /// scene says. Without a layer, moves it itself.
-    pub fn carry(&mut self, node: u32, layer: Option<Retained<CALayer>>, wider: [f32; 4]) {
+    pub fn carry(&mut self, node: u32, layers: Option<[Retained<CALayer>; 2]>, wider: [f32; 4]) {
         let scroller = self.scrollers.entry(node).or_default();
-        scroller.layer = layer;
+        scroller.layers = layers;
         self.surfaces.values_mut().for_each(|it| it.placed = true);
         if scroller.wider != wider {
             scroller.wider = wider;
@@ -607,14 +680,25 @@ impl View {
             let apart: Vec<u32> = self.surfaces.keys().copied().collect();
             let mut varied: Vec<_> = self.looks.iter().filter_map(Look::fades).collect();
             varied.dedup();
+            let inner = self.surfaces.iter().filter(|(_, it)| it.layers.moves);
+            let inner = inner.map(|(top, _)| *top);
+            let inner = inner.chain(surface.layers.moves.then_some(top));
+            let stays = |node: &u32| {
+                self.scene.row::<Material>(*node).is_some()
+                    && self.scene.row::<Transform>(*node).is_none()
+                    && self.scene.row::<KeyframeAnim>(*node).is_none()
+            };
+            let materials: Vec<u32> = inner.filter(stays).collect();
             let part = Part {
                 top: (top != PAGE).then_some(top),
                 apart: &apart,
                 varied: &varied,
+                materials: Some(&materials),
                 ..Part::default()
             };
             match self.texts.read(&self.scene, part) {
                 Ok(mut read) => {
+                    read.raise();
                     if links {
                         self.mark(&mut read, scheme);
                     }
@@ -629,9 +713,14 @@ impl View {
             Some(scroller) => scroller.offset(scale),
             None => [0, 0],
         };
-        if surface.lowered != Some((scheme, scale))
+        if surface.moves
+            || surface.lowered != Some((scheme, scale))
             || surface.tiles.lacks(size, [0; 2], &self.pictures, scrolled)
         {
+            // The colours of the other scheme are there at once.
+            let is_still = surface.shown != Some(scheme) || reduces_motion();
+            let course = self.vectors.course.get_mut();
+            course.seek(CACurrentMediaTime(), is_still);
             let read = surface.read.as_ref();
             let page = read.map(|(read, _)| self.page(read, shift, scheme, scale));
             if let Some((page, refused)) = page {
@@ -643,7 +732,10 @@ impl View {
                 }
             }
             surface.lowered = Some((scheme, scale));
+            surface.shown = Some(scheme);
+            surface.moves = self.vectors.course.get_mut().moves();
         }
+        let moves = surface.moves;
         self.surfaces.insert(top, surface);
         let (surfaces, gpu) = (&mut self.surfaces, &mut self.gpu);
         self.workers.give(GIVEN, |key, pixels| {
@@ -668,6 +760,7 @@ impl View {
             None => [0, 0],
         };
         let later = |gpu: &Gpu| match gpu.waits() {
+            _ if moves => Again::Moves,
             true => Again::Later,
             false => Again::No,
         };
@@ -677,12 +770,16 @@ impl View {
             return later(&self.gpu);
         }
         let carrier = |node: u32| {
-            let layer = scrollers.get(&node)?.layer.clone()?;
+            let [layer, whole] = scrollers.get(&node)?.layers.clone()?;
             let (x, y, ..) = scene.window_frame(node)?;
-            Some((layer, [x + shift[0], y + shift[1]].map(f64::from)))
+            Some((layer, whole, [x + shift[0], y + shift[1]].map(f64::from)))
         };
-        let root = |node| surfaces.get(node).map(|part| part.layers.root());
-        let parts: Vec<_> = surfaces[&top].apart.iter().map(root).collect();
+        let views = &self.views;
+        let whole = |node: &u32| match surfaces.get(node) {
+            Some(part) => Some(part.whole.clone()),
+            None => views.as_ref()?.layer(*node),
+        };
+        let parts: Vec<_> = surfaces[&top].apart.iter().map(whole).collect();
         let surface = surfaces.get_mut(&top).expect("a part that is shown");
         surface.placed = false;
         surface.layers.fit(size, scale.into());
@@ -696,7 +793,7 @@ impl View {
         self.workers.ask(plan.wanted);
         match busy {
             true => Again::Next,
-            false if !self.closing.is_empty() => Again::Later,
+            false if !moves && !self.closing.is_empty() => Again::Later,
             false => later(&self.gpu),
         }
     }
@@ -707,7 +804,7 @@ impl View {
             let links = self.scene.row::<ParagraphLinks>(drawing.node);
             if let (Some((_, links)), Some(text)) = (links, &mut drawing.glyphs) {
                 let bytes = link_bytes(&text.source_text, links);
-                mark_links(Arc::make_mut(text), &bytes, scheme == Scheme::Dark);
+                mark_links(Arc::make_mut(text), &bytes, scheme == Scheme::Dark, None);
             }
         }
     }
@@ -727,7 +824,7 @@ impl View {
                 height + top + bottom,
             );
         }
-        let (of, all) = in_scene(&self.scene, |role| self.system.colour(role));
+        let (of, all) = in_scene(&self.scene, |_, role| self.system.colour(role));
         lower_rest(
             &read.display,
             &clippers,

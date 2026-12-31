@@ -549,6 +549,7 @@ selection_flags! {
             .any(|row| exact_core_plan::host_facts::reads_window(plan, row, None)),
         window_name: true from selection::reads_resource(plan, exact_plan::page::SOURCE, &["name"]),
         keep_running: true from config.window.keep_running,
+        ideal_window_size: true from config.has_ideal_size(Some(plan)),
         hidden_title: true => "macosHasHiddenTitle" from config.window.hidden_title,
         hide_buttons: true => "macosCanHideButtons" from !config.window.traffic_lights,
         window_background: true => "macosHasWindowBackground" from config.window.background.is_some(),
@@ -771,6 +772,7 @@ selection_flags! {
         run_symbol: true from exact_core_plan::symbol_runs(plan),
         transform: true [hint],
         fades: true [hint] from exact_core_link::plan_uses_animations(plan),
+        animation_start: true from selection::animation_start(plan),
         timelines: false,
         view_timelines: false => "macViewTimelines",
         scroll_timelines: false,
@@ -1187,6 +1189,7 @@ pub(crate) fn select_with_modules(
     let panes = !matches!(session, Session::Origin | Session::Account);
     let mut s = SelectedPlan::from_plan(plan, config, release, local_views, app_modules, panes);
     s.app_group = config.app_group.clone();
+    s.clock |= s.animation_start;
     if s.fades {
         let (named, view) = exact_apple_tool::build::timelines(plan);
         s.timelines = named || view;

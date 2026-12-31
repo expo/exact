@@ -237,6 +237,7 @@ component App:
   state label = "Ready"
   derive available = count > 0
   derive total = count + 2
+  derive title = label.toUpperCase()
   view:
     column width=(available ? 96 : "100%") color=(available ? none : "#123456"):
       text (available ? "Open" : "Closed")
@@ -244,10 +245,14 @@ component App:
       text (available ? label : "Closed")
       text available.toString()
       text total.toString()
+      text title
+      text (title + "!")
       for product in products key=product.name:
         text (available ? product.name : "Sold")
         text (available ? "" : product.price)
         text (available ? product.price : label)
+        let status = badge(product.name == label)
+        text status
 "##,
     )
     .unwrap();
@@ -261,14 +266,20 @@ component App:
             .map(|b| elide_value_binding(&plan, b.expr, scope, development).unwrap())
             .collect::<Vec<_>>()
     };
-    assert_eq!(elides(&scope, false), [false; 10]);
+    assert_eq!(elides(&scope, false), [false; 13]);
     plan.facts.derive_cache.set(true);
-    assert_eq!(elides(&Scope::default(), false), [false; 10]);
-    assert_eq!(elides(&scope, true), [false; 10]);
+    assert_eq!(elides(&Scope::default(), false), [false; 13]);
+    assert_eq!(elides(&scope, true), [false; 13]);
     assert_eq!(
         elides(&scope, false),
-        [true, true, true, true, false, true, true, true, true, false]
+        [true, true, true, true, false, true, true, true, false, true, true, false, false]
     );
+    let mut row = Scope::at_arm(&plan, plan.derives.last().unwrap().owner);
+    row.flat = true;
+    row.enclosing_kept = Some("[s0,s1,items]".into());
+    let code = plan.bindings.iter().last().unwrap().expr;
+    assert!(elide_value_binding(&plan, code, &row, false).unwrap());
+    assert!(!elide_value_binding(&plan, code, &row, true).unwrap());
 }
 
 #[test]

@@ -201,7 +201,9 @@ than the beta still needs that reason answered.
   On every host, two capture patterns may overlap in a table of plain
   literals and untyped captures. The earlier row must hold
   the literal at the first literal versus capture position. It owns the
-  shared URLs. Redirects and static pages remain excluded.
+  shared URLs. The owner waiver of 2026-12-23 also admits static pages
+  alongside these routes when each listed URL opens its declared route.
+  Redirects cannot share a URL with an active page.
 
 - **Web session admission** (LLP 1172.025 A2a). Granted on 2026-12-19
   under the owner's delegation, pending ratification. The CLI and session
@@ -703,6 +705,7 @@ than the beta still needs that reason answered.
   in hardware-measured vertical slices (`1a` -> `1b` -> `1c` -> `2` -> `3`), keeping `apple/swift/`
   ratchets and iOS `apps/hello` bytes at `+0 B` (`P9`). The owner waiver of
   2026-12-23 releases `exact push macos` for signed updates of direct Mac releases.
+  Under the same waiver the owner released an ideal content size for Window → Zoom.
 - **App-owned native views and modules (`LLP 1024`) and Web `<video>` / `<audio>` playback (`LLP 1042`)**
   (owner waiver 2026-12-11): enables app-owned custom hyphenated elements declared in `app.json`
   `"modules"` backed by `modules/web/index.js` on Web and `modules/apple/*.swift` on iOS/Apple

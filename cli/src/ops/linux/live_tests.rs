@@ -297,3 +297,252 @@ fn requests_beside_live_queries_select_the_presenter_the_handoff_and_the_certifi
         );
     }
 }
+
+#[test]
+fn linux_live_queries_keep_local_pictures_and_the_clock_with_or_without_clipboard() {
+    let dir = tempfile::tempdir().unwrap();
+    app(dir.path());
+    let root = dir.path().join("app");
+    for paste in [false, true] {
+        let (import, action, button) = if paste {
+            file(
+                &root,
+                "app.json",
+                r#"{"app":{"id":"org.example.live","name":"Live"},"rust":{"module":{"package":"app-logic"}},"packages":["@exact/clipboard"],"grants":["clipboard.read"]}"#,
+            );
+            (
+                "use readImage, ClipboardImage from \"@exact/clipboard\"\n",
+                "  mutation pasted as shape ClipboardImage\n  action paste:\n    send pasted = readImage()\n",
+                "      button \"Paste\" press=paste\n",
+            )
+        } else {
+            ("", "", "")
+        };
+        let source = format!(
+            "{import}type Clock = {{ epochAtZero: number }}
+type Item = {{ id: string, iconUrl: string }}
+component App:
+  resource wall = exactTime() as shape Clock
+  resource items = listItems() as shape Item[]
+{action}  view:
+    column:
+      text wall.epochAtZero.toString()
+{button}      for item in items key=item.id:
+        image item.iconUrl width=24 height=24 alt=\"Icon\"
+"
+        );
+        file(&root, "app.contract", &source);
+        let (product, plan, _) = super::super::compile(&root, false, None).unwrap();
+        assert!(!product.images.remote());
+        assert!(!product.images.permits("https://example.org/icon.png"));
+        assert_eq!(api::clock(&product, &plan), paste);
+        if paste {
+            let (features, _) = super::super::providers::services(&product, &plan, false);
+            assert!(features.contains("wall-clock"), "{features}");
+        }
+        reopen(&root, product, &plan);
+        file(
+            &root,
+            "data/src/lib.rs",
+            r#"fn grants(&self) -> &str {
+    "fs.read\tapp:/data/icons\nfs.write app:/data/output"
+}
+"#,
+        );
+        let source = source
+            .replace(
+                "  view:",
+                "  action receive(e: DragEvent):\n    refresh items\n  view:",
+            )
+            .replace(
+                "    column:",
+                "    column dropAccept=\"files\" drop=receive:",
+            );
+        file(&root, "app.contract", &source);
+        let (mut saved, plan, _) = super::super::compile(&root, false, None).unwrap();
+        if paste {
+            let (features, lock) = super::super::providers::services(&saved, &plan, false);
+            assert!(features.contains("transfers"), "{features}");
+            assert!(lock.starts_with("clock-transfers-files-queries-"), "{lock}");
+        }
+        reopen(&root, saved.clone(), &plan);
+        api::live::open_pictures(&mut saved, &plan, Some(root.clone()));
+        let folder = saved.images.folder.unwrap();
+        assert_eq!(folder.reads.as_deref(), Some("fs.read\tapp:/data/icons"));
+        file(&root, "data/src/lib.rs", "");
+    }
+}
+
+#[test]
+fn linux_live_queries_keep_their_secrets_beside_reminders() {
+    let dir = tempfile::tempdir().unwrap();
+    app(dir.path());
+    let root = dir.path().join("app");
+    file(
+        &root,
+        "app.json",
+        r#"{"app":{"id":"org.example.live","name":"Live"},"rust":{"module":{"package":"app-logic"}},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#,
+    );
+    file(
+        &root,
+        "app.contract",
+        r#"use scheduleLocal, cancelLocal, setAppBadge from "@exact/notifications"
+component App:
+  resource total = twice(1) as shape number
+  action notify:
+    scheduleLocal(id="done", title="Done")
+    setAppBadge(count=1)
+  action clear:
+    cancelLocal(id="done")
+  view:
+    column:
+      text total.toString()
+      button "Notify" press=notify
+      button "Clear" press=clear
+"#,
+    );
+    file(
+        &root,
+        "data/src/lib.rs",
+        "fn grants(&self) -> &str {\n    \"secret.keep token\"\n}\n",
+    );
+    let (product, plan, _) = super::super::compile(&root, false, None).unwrap();
+    assert!(api::live::keeps_secrets(&product));
+    let (features, lock) = super::super::providers::services(&product, &plan, false);
+    assert_eq!(
+        features,
+        r#"desktop", "notifications", "queries", "query-secrets"#
+    );
+    assert_eq!(lock, "secrets-queries-Provider.lock");
+    reopen(&root, product, &plan);
+}
+
+#[test]
+fn linux_live_queries_receive_file_drops_in_the_command_window() {
+    let dir = tempfile::tempdir().unwrap();
+    app(dir.path());
+    let root = dir.path().join("app");
+    file(
+        &root,
+        "app.contract",
+        r#"component App:
+  resource total = twice(1) as shape number
+  state got: Picked[] = []
+  action receive(e: DragEvent):
+    got = e.files
+  view:
+    column dropAccept="files" drop=receive height=200:
+      text total.toString()
+"#,
+    );
+    let (product, plan, _) = super::super::compile(&root, false, None).unwrap();
+    assert_eq!(product.provider(&plan), api::Provider::QueryCommands);
+    assert!(super::super::parts(&product, &plan)
+        .iter()
+        .any(|part| part.0 == "+transfers"));
+    reopen(&root, product, &plan);
+    let source = fs::read_to_string(root.join("app.contract")).unwrap();
+    for (attr, reason) in [
+        (r#"transition="opacity 1s""#, "cannot drag"),
+        (
+            r#"draggable=true dataTransfer=DataTransfer(text="Tea")"#,
+            "Remove drag sources",
+        ),
+    ] {
+        let link = format!("      link href=\"/\" {attr}:\n        text \"Tea\"\n");
+        file(&root, "app.contract", &(source.clone() + &link));
+        let refusal = super::super::compile(&root, false, None).err().unwrap();
+        assert!(refusal.contains(reason), "{refusal}");
+    }
+}
+
+fn reopen(root: &Path, mut product: api::App, plan: &exact_plan::Plan) {
+    let worker = root.join(api::live::FILE);
+    fs::write(&worker, "queries").unwrap();
+    api::live::seal(&mut product, plan, &worker).unwrap();
+    super::super::tests::open(&product, plan, &worker).unwrap();
+}
+
+#[test]
+fn linux_provider_pictures_keep_worker_reads_scoped_beside_a_module() {
+    let dir = tempfile::tempdir().unwrap();
+    app(dir.path());
+    let root = dir.path().join("app");
+    file(&root, "modules/still/linux/lib.rs", "// boundary double");
+    file(
+        &root,
+        "modules/still/module.contract",
+        "module:\n  read take() -> string\n",
+    );
+    file(
+        &root,
+        "app.json",
+        r#"{"app":{"id":"org.example.live","name":"Live"},"rust":{"module":{"package":"app-logic"}},"packages":["local/still"]}"#,
+    );
+    file(
+        &root,
+        "app.contract",
+        r#"use take from "local/still"
+type Clock = { epochAtZero: number }
+component App:
+  resource wall = exactTime() as shape Clock
+  resource shot = take() as shape string
+  resource icon = currentIcon() as shape string
+  view:
+    column:
+      text wall.epochAtZero.toString()
+      image shot alt="Photo"
+      image icon alt="Icon"
+"#,
+    );
+    for grant in ["fs.read app:/data/icons", "fs.write app:/data/icons", ""] {
+        file(
+            &root,
+            "data/src/lib.rs",
+            &format!("fn grants(&self) -> &str {{ \"{grant}\" }}"),
+        );
+        let (mut product, plan, _) = super::super::compile(&root, false, None).unwrap();
+        api::live::open_pictures(&mut product, &plan, Some(root.clone()));
+        let folder = product.images.folder.unwrap();
+        let grants = exact_grants::GrantSet::parse(folder.reads.as_deref().unwrap()).unwrap();
+        let allows = |name: &str| {
+            grants.permits(&exact_grants::Operation::FsRead {
+                path: format!("app:/data/{name}.png"),
+            })
+        };
+        assert!(allows("modules/still/shot"));
+        assert!(!allows("private"), "{grant}");
+        assert!(!allows("modules/other/shot"));
+        assert_eq!(allows("icons/build"), grant.starts_with("fs.read"));
+    }
+}
+
+#[test]
+fn linux_provider_translations_alone_do_not_link_a_clock() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    file(
+        root,
+        "app.json",
+        r#"{"app":{"id":"org.example.live","name":"Live"},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#,
+    );
+    file(root, "strings/en.json", r#"{"title":"Done"}"#);
+    file(root, "strings/de.json", r#"{"title":"Fertig"}"#);
+    file(
+        root,
+        "app.contract",
+        r#"use scheduleLocal from "@exact/notifications"
+component App:
+  action notify:
+    scheduleLocal(id="done", title="Done")
+  view:
+    button t("title") press=notify
+"#,
+    );
+    let (product, plan, _) = super::super::compile(root, false, None).unwrap();
+    assert!(plan.locale.is_some());
+    let (features, lock) = super::super::providers::services(&product, &plan, false);
+    assert!(!features.contains("wall-clock"), "{features}");
+    assert_eq!(lock, "Provider.lock");
+    super::super::tests::open(&product, &plan, root).unwrap();
+}

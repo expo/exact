@@ -1,4 +1,5 @@
 import {expect, test} from 'bun:test';
+import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {press, publishedPages, text} from './support/published-pages.mjs';
 
@@ -604,3 +605,89 @@ component App:
   expect(result.path).toBe('/about');
   expect(await text(page, 'title')).toBe('first');
 });
+
+const shelf = readFileSync(new URL('./routes/split-widths.contract', import.meta.url), 'utf8');
+const positions = (page, ...values) => page.locator('[data-testid$="-scroll"]:visible').evaluateAll((nodes, offsets) =>
+  nodes.map((node, i) => {
+    if (offsets.length) node.scrollTop = offsets[i];
+    return node.scrollTop;
+  }), values);
+
+async function openBook(page, home, shelf) {
+  await page.setViewportSize({width: 1024, height: 760});
+  await frames(page);
+  expect(await positions(page, home, shelf)).toEqual([home, shelf]);
+  await press(page, 'Open');
+  await frames(page);
+}
+
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  published(`opening a third column keeps both lists in place in ${engine}`, 'split-push', shelf, '/shelf', async page => {
+    await openBook(page, 80, 160);
+    expect(await positions(page)).toEqual([80, 160, 0]);
+  }, [], {}, engine);
+}
+
+test('hash history keeps both live columns when the browser traverses', async () => {
+  const {site} = publish('split-hash', shelf, '--embed', '--history', 'hash');
+  const page = await newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    const url = 'https://site.example/';
+    await page.route(url + '**', route => route.request().url().endsWith('index.js')
+      ? route.fulfill({path: join(site, 'index.js')})
+      : route.fulfill({contentType: 'text/html', body: '<!doctype html><div id="host"></div>'}));
+    await page.goto(url + '#/shelf');
+    await page.evaluate(async () => { (await import('/index.js')).mount(document.querySelector('#host')); });
+    await openBook(page, 50, 100);
+    expect(await positions(page, 120, 220, 320)).toEqual([120, 220, 320]);
+    await page.goBack();
+    await frames(page);
+    expect(await positions(page)).toEqual([120, 220]);
+    await positions(page, 140, 240);
+    await page.goForward();
+    await frames(page);
+    expect(await positions(page)).toEqual([140, 240, expect.any(Number)]);
+    expect(errors).toEqual([]);
+  } finally { await page.close(); }
+});
+
+for (const action of ['history', 'waiting', 'replaced', 'hidden', 'fallback', 'fallback-hidden']) {
+  const engines = action === 'history' ? ['chromium', 'firefox', 'webkit'] : ['chromium'];
+  for (const engine of engines) published(`Back keeps live columns in ${engine} (${action})`, 'split-back', shelf, '/shelf', async page => {
+    if (action.startsWith('fallback')) {
+      await page.addInitScript(() => Object.defineProperty(window, 'navigation', {value: undefined}));
+      await page.reload();
+      expect(await page.evaluate(() => !!window.navigation)).toBe(false);
+    }
+    await openBook(page, 50, 100);
+    expect(await positions(page, 120, 220, 320)).toEqual([120, 220, 320]);
+    const list = page.getByTestId('shelf-scroll');
+    const hidden = action.endsWith('hidden');
+    if (hidden) await list.evaluate(node => { node.parentElement.style.visibility = 'hidden'; });
+    if (action === 'replaced') await list.evaluate(node => {
+      navigation.addEventListener('currententrychange', () => node.replaceWith(node.cloneNode(true)), {once: true});
+    });
+    await page.goBack();
+    await frames(page);
+    if (hidden) {
+      await list.evaluate(node => { node.parentElement.style.visibility = ''; });
+      await frames(page);
+    }
+    const restored = hidden || action === 'replaced';
+    expect(await positions(page)).toEqual([120, restored ? 100 : 220]);
+    if (restored || action === 'fallback') return;
+    await positions(page, 140, 240);
+    if (action === 'waiting') await page.addStyleTag({content: '[data-testid=book-scroll] > * { display: none !important }'});
+    await page.goForward();
+    await frames(page);
+    expect(await positions(page)).toEqual([140, 240, action === 'waiting' ? 0 : 320]);
+    if (action === 'waiting') {
+      expect(await positions(page, 160, 260, 0)).toEqual([160, 260, 0]);
+      await page.goBack();
+      await frames(page);
+      expect(await positions(page)).toEqual([160, 260]);
+    }
+  }, [], {}, engine);
+}

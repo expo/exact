@@ -17,6 +17,12 @@ fn rename_inline_title_is_an_ios_header_field() {
             "{host}: {errors:?}"
         );
     }
+    let conditional = source.replace(
+        "              input",
+        "              if saving != \"\":\n                h2 alpine\n              else:\n                input",
+    );
+    std::fs::write(&path, conditional).unwrap();
+    check("ios").unwrap();
     let tabs = source.replace(
         "              input",
         "              row role=\"tablist\":\n                button \"All\" role=\"tab\"\n              input",
@@ -31,7 +37,7 @@ fn rename_inline_title_is_an_ios_header_field() {
             "input type=\"text\"",
             "h2 \"Other\"\n              input type=\"text\"",
         ),
-        source.replace("header:", "column:"),
+        source.replace(r#"header toolbarPlacement="editor":"#, "column:"),
     ] {
         let tablist = invalid.contains(r#"role="tablist""#);
         std::fs::write(&path, invalid).unwrap();
@@ -79,7 +85,39 @@ component App:
             "{host}: {errors:?}"
         );
     }
+    std::fs::write(&path, source.replace("h2", "h1")).unwrap();
+    let errors = check("ios").err().expect("expanded titles have no menu");
+    assert!(errors
+        .iter()
+        .any(|e| e.message.contains("title-menu") && e.message.contains("h2")));
+    let choice =
+        "if count == 0:\n              h2 \"Deck\"\n            else:\n              h2 \"Copy\"";
+    for title in [
+        choice,
+        "let name = \"Deck\"\n            h2 name",
+        "with style(color=\"#6E6A63\"):\n              h2 \"Deck\"",
+        "match stack(nav).at(count):\n              case some(entry):\n                h2 entry.name\n              case none:\n                h2 \"Deck\"",
+    ] {
+        std::fs::write(&path, source.replace("h2 \"Deck\"", title)).unwrap();
+        check("ios").unwrap();
+    }
+    for style in ["editor", "browser"] {
+        let styled = source
+            .replace("header:", &format!(r#"header toolbarPlacement="{style}":"#))
+            .replace("h2", "h1")
+            .replace(
+                "button",
+                "button \"Bold\" toolbarPlacement=\"center\" press=duplicate\n            button",
+            );
+        std::fs::write(&path, styled).unwrap();
+        check("ios").unwrap();
+    }
     for invalid in [
+        source.replace("h2 \"Deck\"", &choice.replace("h2 \"Copy\"", "h1 \"Copy\"")),
+        source.replace(
+            "h2 \"Deck\"",
+            "text \"Deck\" role=\"heading\" aria-level=(count + 1)",
+        ),
         source.replace("header:", "column:"),
         source.replace("header:", "text \"Before\"\n          header:"),
         source.replace("h2 \"Deck\"", ""),
@@ -207,6 +245,26 @@ component App:
             assert!(check(host).is_err(), "{host}");
         }
     }
+    let centered = view.replace(
+        r#"-exact-visibility-priority="high""#,
+        r#"toolbarPlacement="center""#,
+    );
+    for role in ["editor", "browser"] {
+        let source = centered.replace("header:", &format!(r#"header toolbarPlacement="{role}":"#));
+        std::fs::write(&path, &source).unwrap();
+        check("ios").unwrap();
+        for &host in contract::MODULE_TARGETS.iter().filter(|&&h| h != "ios") {
+            let errors = check(host).err().expect("unsupported header style");
+            assert!(
+                errors.iter().any(|e| e.message.contains(role)),
+                "{host}: {errors:?}"
+            );
+        }
+        std::fs::write(&path, source.replace("header ", "column ")).unwrap();
+        assert!(check("ios").is_err());
+    }
+    std::fs::write(&path, centered).unwrap();
+    assert!(check("ios").is_err());
     for placement in ["pinned-trailing", "overflow"] {
         let source = view.replace(
             r#"-exact-visibility-priority="high""#,

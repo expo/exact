@@ -27,7 +27,18 @@ pub(crate) fn elide_value_binding(
     if development {
         return Ok(false);
     }
+    let cached =
+        scope.flat && plan.facts.derive_cache.get() && !scope.alternatives && scope.visit.is_none();
     if let Some(enclosing) = scope.enclosing_kept.as_deref() {
+        // The row owns the element and the local derive supplies its string.
+        if let Some(op) =
+            crate::plan::direct(plan, code).filter(|op| cached && op.op == Opcode::LoadDerive)
+        {
+            let derive = &plan.derives[op.args[0] as usize];
+            if derive.owner.is_some() && plan.type_(derive.ty).kind == TypeKind::String {
+                return Ok(true);
+            }
+        }
         // A row can compare the entire viewport while this binding reads only its width.
         let norm = if crate::resource::sources::platforms(plan)
             && crate::derive::effects(plan, code).resource
@@ -41,8 +52,6 @@ pub(crate) fn elide_value_binding(
             return Ok(true);
         }
     }
-    let cached =
-        scope.flat && plan.facts.derive_cache.get() && !scope.alternatives && scope.visit.is_none();
     Ok(scalar_leaf(plan, code, cached).is_some())
 }
 
@@ -103,6 +112,20 @@ fn scalar_leaf(plan: &Plan, code: Code, mut allow_derive: bool) -> Option<()> {
     if allow_derive && ops[0].op == Opcode::LoadDerive {
         use Opcode as Op;
         let (end, body) = ops[1..].split_last()?;
+        // A potentially refusing read leaves its transitive inputs in the
+        // binding key. The derive already checks them at this same read.
+        if body.is_empty() && end.op == Op::Return && !plan.facts.test_hooks {
+            let id = ops[0].args[0] as u32;
+            let derive = &plan.derives[id as usize];
+            if matches!(
+                plan.type_(derive.ty).kind,
+                TypeKind::String | TypeKind::Bool
+            ) && !crate::expr::capture_thunk(plan, derive)
+                && crate::derive::read_may_refuse(plan, id)
+            {
+                return Some(());
+            }
+        }
         // A label can read a scalar field from the row's cached item.
         // A computed record may do work of its own, so keep its label cache.
         if body.first().is_some_and(|field| field.op == Op::Field) {

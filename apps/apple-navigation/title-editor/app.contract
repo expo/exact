@@ -37,8 +37,9 @@ component App:
               text "Second deck"
         if e.name == "deck":
           column navigationKey=`${e.id}` position="absolute" inset=0:
-            header:
+            header toolbarPlacement="editor":
               input type="text" toolbarPlacement="title" value=(e.params.id == "a" ? alpine : coastal) change=rename(e.params.id) aria-label="Deck name" readonly=(saving != "")
+              button "Details" toolbarPlacement="center" press=choose("Details")
               button "Duplicate" toolbarPlacement="title-menu" press=choose("Copy " + e.params.id)
               button "Export" toolbarPlacement="title-menu" press=choose("Export " + e.params.id)
             text command

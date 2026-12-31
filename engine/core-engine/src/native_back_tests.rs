@@ -578,6 +578,27 @@ fn a_swiped_picker_returns_nothing_and_opens_again_as_a_new_visit() {
 }
 
 #[test]
+fn browser_header_takes_precedence_over_a_large_title() {
+    let host = presented(
+        r#"routes nav:
+  home "/"
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          header toolbarPlacement="browser":
+            h1 "Library"
+"#,
+    );
+    let (entry, _) = host.scene.entries().into_iter().next().unwrap();
+    assert_eq!(
+        host.scene.row::<Chrome>(entry.node).unwrap().0.title_mode,
+        4
+    );
+}
+
+#[test]
 fn bar_axis_changes_without_replacing_the_action() {
     let mut host = presented(
         r#"routes nav:
@@ -590,8 +611,9 @@ component App:
     main navigationKey=`${top(nav).id}`:
       for e in stack(nav) key=e.id:
         column navigationKey=`${e.id}`:
-          header:
+          header toolbarPlacement="editor":
             h2 "Review"
+            button "Bold" testId="bold" toolbarPlacement="center" press=play
             button "12 of 40" testId="count" press=play toolbarPlacement="pinned-trailing" -exact-bar-axis="horizontal-only" -exact-visibility-priority=(reset ? "standard" : "high")
             button "Archive" testId="archive" disabled=true toolbarPlacement="overflow" press=play
             button "Share" testId="share" disabled=reset toolbarPlacement="title-menu" press=play
@@ -599,19 +621,29 @@ component App:
             button "Play" testId="play" press=play -exact-bar-axis=(reset ? "automatic" : "vertical-preferred") -exact-visibility-priority="low"
 "#,
     );
+    let bold = host.node("bold");
+    let item = host.scene.row::<ChromeItem>(bold).unwrap().0;
+    let placement = (3 << 23) | (1 << 29);
+    assert_eq!(item.flags & placement, 3 << 23);
+    assert_eq!(
+        host.scene.row::<Chrome>(item.route).unwrap().0.title_mode,
+        3
+    );
     let archive = host.node("archive");
     let flags = host.scene.row::<ChromeItem>(archive).unwrap().0.flags;
-    assert_eq!((flags >> 23 & 3, flags & 2), (2, 2));
+    assert_eq!((flags & placement, flags & 2), (2 << 23, 2));
     let count = host.node("count");
     assert_eq!(
-        host.scene.row::<ChromeItem>(count).unwrap().0.flags >> 23 & 3,
-        1
+        host.scene.row::<ChromeItem>(count).unwrap().0.flags & placement,
+        1 << 23
     );
     let play = host.node("play");
     let share = host.node("share");
+    let centered = item.flags & placement;
     for (expected, disabled) in [(2, 0), (0, 2), (2, 0)] {
         let flags = host.scene.row::<ChromeItem>(share).unwrap().0.flags;
-        assert_eq!((flags >> 23 & 3, flags & 2), (3, disabled));
+        assert_ne!(centered, flags & placement);
+        assert_eq!((flags & placement, flags & 2), (1 << 29, disabled));
         let axis = |id| (host.scene.row::<ChromeItem>(id).unwrap().0.flags >> 18) & 3;
         assert_eq!((axis(count), axis(play)), (1, expected));
         let priority = |id| (host.scene.row::<ChromeItem>(id).unwrap().0.flags >> 21) & 3;

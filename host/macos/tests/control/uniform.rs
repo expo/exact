@@ -38,8 +38,11 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
         // The middle of the card, a corner that its clip cuts, the rows, beside them all, a
         // gradient, a picture and a tinted one, the second item of a loop in a drawing, in a colour of
         // the system's, two letters of the platform's fonts, where a box moves to and from, and a part that
-        // is always dark: its ground, a text and a border in it, and a light part in that. The last is over
-        // the scroller.
+        // is always dark: its ground, a text and a border in it, and a light part in that. The last ones are
+        // over the scroller: a box, and a panel with a scroller, a text field and a box over both. A symbol
+        // is between them. After them, what is in a box with a material, and over it.
+        // Then a box over a symbol, a scroller over that box, a box over a symbol in the scroller, a box over
+        // both, and a symbol in it.
         let (red, green, blue) = ([0, 0, 255], [0, 255, 0], [255, 0, 0]);
         let page = |card, row| {
             let points = [
@@ -60,6 +63,17 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
                 (114, 60),
                 (130, 100),
                 (80, 100),
+                (175, 25),
+                (175, 90),
+                (220, 90),
+                (175, 115),
+                (175, 150),
+                (212, 150),
+                (170, 195),
+                (190, 190),
+                (200, 210),
+                (208, 215),
+                (220, 195),
             ];
             let colours = [
                 card,
@@ -78,6 +92,17 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
                 [255; 3],
                 [0, 255, 255],
                 [0; 3],
+                green,
+                green,
+                green,
+                paper,
+                blue,
+                green,
+                blue,
+                red,
+                blue,
+                red,
+                blue,
                 green,
             ];
             points.into_iter().zip(colours).collect::<Vec<_>>()
@@ -101,6 +126,49 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
         // A field is the platform's own.
         let typed = window.send(r#"{"op":"type","testId":"name","text":"Ada"}"#);
         assert_eq!(typed["ok"], true, "{typed}");
+    }
+}
+
+#[test]
+#[ignore = "drives a hidden development window through its control socket"]
+fn a_spinner_in_a_drawn_button_can_be_seen_on_it() {
+    let page = r#"component Page:
+  view:
+    column width="100%" height="100%":
+      button buttonStyle="filled" aria-label="Save" width=60 height=60:
+        progress
+"#;
+    let app = tempfile::tempdir().unwrap();
+    let id = json!({"id": "com.example.busy", "name": "Busy"});
+    let manifest = json!({"name": "Busy", "app": id, "renderer": "uniform"});
+    std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    std::fs::write(app.path().join("app.contract"), page).unwrap();
+    let cache = workspace_root().join("target/macos-drawn-busy");
+    let host = exact_macos::build::build_or_stamp_dev_host(app.path(), &cache).unwrap();
+    for scheme in ["light", "dark"] {
+        let window = Control::start(&host.executable, &["--exact-appearance", scheme]);
+        window.send(r#"{"op":"resize","width":320,"height":240}"#);
+        let png = app.path().join("page.png");
+        let request = json!({"op": "snapshot", "path": png}).to_string();
+        // The button's own colour, and the one in the spinner that differs most from it.
+        let shown = || {
+            assert_eq!(window.send(&request)["ok"], true);
+            let picture = Picture::read(&png);
+            let scale = picture.width / 320;
+            let [ground, ..] = picture.pixel(10 * scale, 30 * scale);
+            let inside = (20 * scale..40 * scale)
+                .flat_map(|x| (20 * scale..40 * scale).map(move |y| (x, y)));
+            let differs = inside.map(|(x, y)| picture.pixel(x, y)[0].abs_diff(ground));
+            (ground, differs.max().unwrap())
+        };
+        let asked = Instant::now();
+        let mut seen = shown();
+        while seen.1 < 40 && asked.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+            seen = shown();
+        }
+        assert_eq!(seen.0 < 128, scheme == "light", "{scheme}: {seen:?}");
+        assert!(seen.1 >= 40, "{scheme}: {seen:?}");
     }
 }
 

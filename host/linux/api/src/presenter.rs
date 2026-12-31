@@ -122,6 +122,12 @@ pub fn context_part(app: &App, plan: &Plan) -> bool {
 /// Whether the clock is a part of the app's presenter. Without requests and sample rows, the
 /// clock has a presenter of its own.
 pub fn clock(app: &App, plan: &Plan) -> bool {
+    #[cfg(feature = "providers")]
+    if let Some(Payload::Providers(data)) = &app.payload {
+        return data.collection.is_none()
+            && data.module.is_none()
+            && super::origin::reads_time(plan);
+    }
     app.payload.is_none()
         && app.regions.is_none()
         && (app.binding.is_some() || !plan.fetches.is_empty())
@@ -279,6 +285,7 @@ pub(super) fn window_commands(plan: &Plan) -> bool {
     let mut sources = plan.sources.iter().map(|s| plan.str(s.name));
     !commands(plan).open_window
         && (interactions(plan, false).collection_commands
+            || exact_core_plan::native_tables::plan_uses_transfers(plan)
             || opens_browser(plan)
             || sources.any(|name| matches!(name, "exactPage" | "exactViewport" | "exactGeometry")))
 }
@@ -458,8 +465,13 @@ impl DataWindow {
 
 impl Provider {
     #[cfg(feature = "transfers")]
-    pub(super) fn transfers(self) -> bool {
-        matches!(self, Self::Transfer | Self::DataTransfer(_))
+    pub(super) fn query_drops(self, app: &App) -> bool {
+        #[cfg(feature = "providers")]
+        if let Some(Payload::Providers(data)) = &app.payload {
+            return data.has_queries();
+        }
+        let _ = app;
+        self.query_window()
     }
 
     /// Whether this presenter links the motion runtime.

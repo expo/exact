@@ -959,7 +959,7 @@ fn a_host_that_cannot_skip_transitions_names_the_command_and_what_works_there() 
 }
 
 #[test]
-fn a_host_that_cannot_report_the_end_of_a_motion_names_what_works_there() {
+fn every_host_and_renderer_reports_the_end_of_a_motion() {
     let source = r#"component App:
   state away = false
   action next:
@@ -983,15 +983,12 @@ fn a_host_that_cannot_report_the_end_of_a_motion_names_what_works_there() {
         ];
         run(&format!("exact check {host} app.contract"), &files).0
     };
-    for host in ["web", "ios", "macos", "android", "linux", "windows"] {
-        let out = check(host, "platform");
-        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    let platform = ["web", "ios", "macos", "android", "linux", "windows"].map(|h| (h, "platform"));
+    let uniform = ["linux", "windows"].map(|h| (h, "uniform"));
+    for (host, renderer) in platform.into_iter().chain(uniform) {
+        let out = check(host, renderer);
+        assert_eq!(out.exit_code, 0, "{host} {renderer}: {:?}", out.findings);
     }
-    let findings = format!("{:?}", check("windows", "uniform").findings);
-    assert!(
-        findings.contains("do what `next` does in this action"),
-        "{findings}"
-    );
 }
 
 #[test]

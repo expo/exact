@@ -693,7 +693,10 @@ fn compile_file_as_shared<'a>(
                         ret.refused_fresh();
                     }
                 }
-                with_lint(symbols::authored_action_hints(file, all))
+                let mut all = with_lint(symbols::authored_action_hints(file, all));
+                // An app below the root is refused the state and routes that only a root has.
+                all.extend(contract_lower::unshown_app(file).map(CompileError::from));
+                all
             })?;
             if let Some((types, expanded)) = &reused {
                 if let Some(ret) = cx.retention.as_mut() {
@@ -765,7 +768,7 @@ fn compile_file_as_shared<'a>(
             lower_options.reserved_routes = routes::listed_table(listed).filter(|table| {
                 routes::shares_pages(table, |route, capture, value| {
                     routes::capture_admits(listed, route, capture, value)
-                }) || routes::shared_urls(listed, false).is_some()
+                }) || routes::shared_urls(listed)
             });
             if let Some(table) = &lower_options.reserved_routes {
                 routes::check_reserved_paths(file, table, &checked.expanded.root)

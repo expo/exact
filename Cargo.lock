@@ -3862,6 +3862,7 @@ version = "0.1.0"
 dependencies = [
  "contract",
  "exact-core-engine",
+ "exact-core-link",
  "exact-core-plan",
  "exact-core-route",
  "exact-engine-api",
@@ -3870,6 +3871,7 @@ dependencies = [
  "exact-op",
  "exact-plan",
  "exact-scene",
+ "exact-schema",
  "exact-static-web",
  "png",
  "serde_json",
@@ -4625,10 +4627,10 @@ dependencies = [
  "exact-style",
  "exact-style-api",
  "exact-toolchain",
+ "exact-web-readers",
  "exact-web-sdui",
  "icu_casemap",
  "icu_normalizer",
- "jobserver",
  "oxc_allocator",
  "oxc_ast",
  "oxc_parser",
@@ -5125,6 +5127,13 @@ name = "exact-web-motion"
 version = "0.1.0"
 dependencies = [
  "exact-motion",
+]
+
+[[package]]
+name = "exact-web-readers"
+version = "0.1.0"
+dependencies = [
+ "jobserver",
 ]
 
 [[package]]

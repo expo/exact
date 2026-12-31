@@ -71,6 +71,20 @@ final class UniformTests: XCTestCase {
     XCTAssertEqual(try colour(at: edge, of: XCUIScreen.main.screenshot().image), "a52a2a")
   }
 
+  /// A spinner has the colour of the words beside it, and would else be grey.
+  func spins() throws {
+    let label = app.staticTexts["Busy"].frame
+    let screen = XCUIScreen.main.screenshot().image
+    var brightest = 0
+    for x in stride(from: label.minX - 26, to: label.minX - 6, by: 1) {
+      for y in stride(from: label.midY - 10, to: label.midY + 10, by: 1) {
+        let red = try colour(at: CGPoint(x: x, y: y), of: screen).prefix(2)
+        brightest = max(brightest, Int(red, radix: 16) ?? 0)
+      }
+    }
+    XCTAssertGreaterThan(brightest, 200)
+  }
+
   /// A link has CSS's colour for one, a menu when it is held, and opens the browser.
   func follows() throws {
     let link = app.links["the lake"]
@@ -90,10 +104,32 @@ final class UniformTests: XCTestCase {
     try expect("Purple", "800080", "after the browser")
   }
 
+  /// The system continues a box or a picture into the safe area with a reflection of this renderer's drawing.
+  func continues() throws {
+    let sea = app.images["Sea"].frame
+    let below = [CGPoint(x: 40, y: sea.maxY + 20), CGPoint(x: sea.midX, y: sea.maxY + 20)]
+    XCTAssertGreaterThan(app.frame.maxY, below[0].y)
+    let screen = XCUIScreen.main.screenshot().image
+    XCTAssertEqual(try below.map { try colour(at: $0, of: screen) }, ["800080", "0000ff"])
+  }
+
+  /// The colour of a shape goes through those between.
+  func turns() throws {
+    try expect("Turning", "ff0000", "at first")
+    app.buttons["turn"].tap()
+    let end = Date(timeIntervalSinceNow: 10)
+    var seen: [String] = []
+    while seen.last != "0000ff", Date() < end { seen.append(try colour(beside: "Turning")) }
+    let between = seen.filter { $0 != "ff0000" && $0 != "0000ff" }
+    XCTAssertFalse(between.isEmpty, "\(seen)")
+    XCTAssertEqual(seen.last, "0000ff", "\(seen)")
+  }
+
   func testDrawing() throws {
     app.launch()
     try expect("Red", "ff0000", "at first")
     try expect("Yellow", "ffff00", "over the list")
+    try expect("Inner", "00ffff", "in a list over the list")
     try expect("Purple", "800080", "over the pages")
     let list = app.staticTexts["Red"]
     let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0)).withOffset(
@@ -114,9 +150,21 @@ final class UniformTests: XCTestCase {
     try expect("Tinted", "008000", "in a picture")
     try expect("Cast", "ff8000", "in the shadow of a picture")
     try expect("Soft", "ff00ff", "in a blurred picture")
+    try expect("Frosted", "004080", "over a material")
+    try expect("Glass", "408000", "over glass")
+    try expect("Grouped", "800040", "over glass in a group")
+    try expect("Painted", "804000", "in a clipped gradient")
     try expect("Purple", "800080", "over a pushed page")
+    try continues()
+    try turns()
     app.buttons["back"].tap()
     try expect("Green", "00ff00", "after going back")
+    app.buttons["titled"].tap()
+    XCTAssertTrue(app.navigationBars.staticTexts["Title"].waitForExistence(timeout: 10))
+    try expect("Under", "ff0000", "under a navigation bar")
+    try spins()
+    app.buttons["untitle"].tap()
+    try expect("Green", "00ff00", "after a page with a bar")
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
     // The memory is given back after a second.

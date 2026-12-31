@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 mod inset;
 mod line_inks;
+mod over;
 
 use exact_scene::{
     exgl::ExglDocument, BorderPattern, ClipRect, Font, Heading, Kind, Paint, Role, ScrollExtent,
@@ -43,6 +44,9 @@ pub struct RoleDrawing {
     pub flags: u32,
 }
 
+/// `ImageSource`'s kind for a symbol.
+pub const SYMBOL: u32 = 2;
+
 /// What an image shows, as its node says it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Picture {
@@ -51,11 +55,9 @@ pub struct Picture {
     pub source: String,
     /// `ImageStyle`'s fit: 0 when unsaid, else CSS `object-fit` in the kernel's order from 1.
     pub fit: u32,
-    /// The light and dark colour of `-exact-tint-color`, if the image has one. It is drawn wherever the
-    /// picture is, as opaque as the picture is there.
+    /// The light and dark colour of `-exact-tint-color`, or of the `color` of a symbol, if the image has
+    /// one. It is drawn wherever the picture is, as opaque as the picture is there.
     pub tint: Option<[u32; 2]>,
-    /// The edges that the picture is painted beyond.
-    pub extend: u32,
 }
 
 /// What an `svg` element shows. Its shapes are in the drawing that the app's build made of the
@@ -70,7 +72,7 @@ pub struct Vector {
 
 /// The values of an `svg` element or of a part of one. A colour is whether it is set (1) or is
 /// a platform colour (2), then its light and dark forms.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct VectorPart {
     pub node: u32,
     pub parent: Option<u32>,
@@ -190,6 +192,8 @@ pub struct Decor {
     pub blur: f32,
     /// The looks that the lines of its text have of their own, in the order of the words.
     pub lines: Vec<LineInk>,
+    /// The colours of the elements in its text in order, where one has another than the text.
+    pub inks: Vec<Ink>,
 }
 
 /// One node in paint order, including structural nodes with no drawing facts.
@@ -205,14 +209,13 @@ pub struct Drawing {
     pub text: Option<String>,
     /// The lines of a text that the engine laid out itself, from the box's top left corner.
     pub glyphs: Option<Arc<ExglDocument>>,
-    /// None leaves the font metric or colour to the platform, as the scene specifies.
-    pub font: Option<Font>,
+    /// The size of its font. None leaves this and the colour to the platform, as the scene specifies.
+    pub font: Option<f32>,
     /// Resolved heading style and semantic level; authored text style has already won.
     pub heading: Option<Box<Heading>>,
-    pub colour: Option<TextColour>,
+    /// In the scene's light and dark column.
+    pub colour: Option<[u32; 2]>,
     pub roles: Roles,
-    /// The colours of the elements in a text in order, where one has another than the text.
-    pub inks: Vec<Ink>,
     pub figure: Option<Box<Figure>>,
     pub drawn_by_role: Option<RoleDrawing>,
     /// Something the node shows that no field here holds, such as a transform. A painter that
@@ -269,6 +272,10 @@ pub struct Part<'a> {
     /// The tops, in order, of other parts that this one shows in their places itself, turned, scaled or
     /// moved. The list has [`POSED`] in the place of each, with its own opacity.
     pub posed: &'a [u32],
+    /// Where the view of each part shows the `backgroundMaterial` of its top: the parts that have one and
+    /// stay in their place on the page. The page around such a part has its shadow, because UIKit's view
+    /// cuts off what is outside of the box. None where no view shows a material.
+    pub materials: Option<&'a [u32]>,
     /// Nodes in order, each with its opacity. Only the scene of a native host says this itself.
     pub faded: &'a [(u32, f32)],
     /// Nodes in order whose opacity can change while the page is shown. They count as translucent where
@@ -341,7 +348,6 @@ struct Accum<'a> {
     faded: HashMap<u32, Arc<Faded>>,
     /// The nodes so far that cast a shadow of all that they show.
     casts: HashMap<u32, Vec<Cast>>,
-    empty_text: Option<u32>,
     #[cfg(exact_tier2_text)]
     bad_glyphs: Option<(u32, &'static str)>,
 }
@@ -408,9 +414,51 @@ impl Accum<'_> {
         })
     }
 
+    /// The shadow of a box that is one of [`Part::materials`].
+    fn shadow_of_view(&mut self, s: &Snapshot, node: u32, mut within: Inside) {
+        let (Some(item), (Some(mut decor), _)) = (s.item(node), decor(s, node)) else {
+            return;
+        };
+        decor.shadows.retain(|shadow| !shadow.inset);
+        if decor.shadows.is_empty() {
+            return;
+        }
+        let (paint, faded) = (s.row::<Paint>(node), self.faded(s, node));
+        let (x, y) = (within.place.0 + item.node.x, within.place.1 + item.node.y);
+        let rectangle = (x, y, item.node.width, item.node.height);
+        if let Some(rest) = inset(s, node, rectangle) {
+            within.cut(node, rest);
+        }
+        self.display.push(Drawing {
+            rectangle,
+            paint: paint.map(|(paint, _)| Paint {
+                node,
+                top_left_x: paint.top_left_x,
+                top_left_y: paint.top_left_y,
+                top_right_x: paint.top_right_x,
+                top_right_y: paint.top_right_y,
+                bottom_right_x: paint.bottom_right_x,
+                bottom_right_y: paint.bottom_right_y,
+                bottom_left_x: paint.bottom_left_x,
+                bottom_left_y: paint.bottom_left_y,
+                ..Paint::default()
+            }),
+            decor: Some(Box::new(Decor {
+                shadows: decor.shadows,
+                ..Decor::default()
+            })),
+            unread: None,
+            clip: within.clip.map_or(Clip::Unclipped, Clip::Rectangle),
+            ..Drawing::apart(node, within.clipper, faded, APART)
+        });
+    }
+
     /// Whether the page draws nothing for the node and what is in it.
-    fn omits(&mut self, s: &Snapshot, node: u32) -> bool {
+    fn omits(&mut self, s: &Snapshot, node: u32, within: Inside) -> bool {
         if self.part.apart.contains(&node) {
+            if self.part.materials.is_some_and(|all| all.contains(&node)) {
+                self.shadow_of_view(s, node, within);
+            }
             // The view of that part fades it by its own opacity.
             let around = self.part.around(s, node).next();
             let faded = around.and_then(|around| self.faded(s, around));
@@ -438,7 +486,7 @@ impl Accum<'_> {
 
     /// Reads the node and what is in it, in the order of painting.
     fn read(&mut self, s: &Snapshot, node: u32, mut within: Inside) -> Result<(), String> {
-        if self.omits(s, node) {
+        if self.omits(s, node, within) {
             return Ok(());
         }
         let item = s.item(node).ok_or("missing node; publish the node")?;
@@ -497,24 +545,33 @@ impl Accum<'_> {
         let (x, y) = (within.place.0 + item.node.x, within.place.1 + item.node.y);
         let rectangle = (x, y, item.node.width, item.node.height);
         let heading = s.row::<Heading>(node).map(|(r, _)| *r);
-        if !kind.drawn_by_role()
-            && text.as_ref().is_some_and(|t| !t.is_empty())
-            && (rectangle.2 <= 0. || rectangle.3 <= 0.)
-        {
-            self.empty_text.get_or_insert(node);
-        }
         let glyphs = self.glyphs(s, node);
-        let inks = (glyphs.as_ref()).map_or_else(Vec::new, |lines| inks(s, node, lines));
-        let picture = picture(s, node).map(Figure::Picture);
+        let mut roles = roles(s, node);
+        let mut picture = picture(s, node);
+        if let Some(symbol) = picture.as_mut().filter(|picture| picture.kind == SYMBOL) {
+            roles.tint = ink_of(s, node, symbol);
+        }
+        let picture = picture.map(Figure::Picture);
         let figure = picture.or_else(|| vector(s, node, kind).map(Figure::Vector));
         let unread = unread(s, self.part, node, kind, figure.is_some());
         let (mut decor, casts) = decor(s, node);
-        let lines = glyphs
-            .as_ref()
-            .map(|lines| line_inks(s, node, &lines.source_text));
-        if let Some(lines) = lines.filter(|lines| !lines.is_empty()) {
-            decor.get_or_insert_default().lines = lines;
+        if let Some(text) = &glyphs {
+            let (lines, inks) = (line_inks(s, node, &text.source_text), inks(s, node, text));
+            if !lines.is_empty() || !inks.is_empty() {
+                let decor = decor.get_or_insert_default();
+                (decor.lines, decor.inks) = (lines, inks);
+            }
         }
+        let paint = s.row::<Paint>(node).map(|(r, _)| *r);
+        let paint = match self.part.materials.filter(|_| self.part.top == Some(node)) {
+            None => material(s, node, paint),
+            Some(all) => {
+                if let Some(decor) = decor.as_mut().filter(|_| all.contains(&node)) {
+                    decor.shadows.retain(|shadow| shadow.inset);
+                }
+                paint
+            }
+        };
         if !casts.is_empty() {
             self.casts.insert(node, casts);
         }
@@ -522,7 +579,7 @@ impl Accum<'_> {
         self.display.push(Drawing {
             node,
             rectangle,
-            paint: s.row::<Paint>(node).map(|(r, _)| *r),
+            paint,
             patterns: s.row::<BorderPattern>(node).map_or(0, |(r, _)| {
                 // The bits above the four sides mark the accent colour.
                 r.styles & ((1 << BorderPattern::ACCENT_SHIFT) - 1)
@@ -532,12 +589,11 @@ impl Accum<'_> {
             glyphs,
             font: s
                 .row::<Font>(node)
-                .map(|(r, _)| *r)
-                .or_else(|| heading.map(|h| Font::new(node, h.size))),
+                .map(|(r, _)| r.size)
+                .or_else(|| heading.map(|h| h.size)),
             heading: heading.map(Box::new),
-            colour: s.row::<TextColour>(node).map(|(r, _)| *r),
-            roles: roles(s, node),
-            inks,
+            colour: s.row::<TextColour>(node).map(|(r, _)| [r.light, r.dark]),
+            roles,
             figure: figure.map(Box::new),
             drawn_by_role: kind.drawn_by_role().then_some(RoleDrawing {
                 role: kind.role(),
@@ -572,7 +628,6 @@ impl Drawing {
             heading: None,
             colour: None,
             roles: Roles::default(),
-            inks: vec![],
             figure: None,
             drawn_by_role: None,
             unread: Some(what),
@@ -691,23 +746,28 @@ fn hidden(s: &Snapshot, node: u32) -> bool {
     s.display_none(node) && whole_vector(s, node).is_none()
 }
 
+/// What the node shows that is not drawn.
+fn effect(s: &Snapshot, part: Part, node: u32) -> Option<&'static str> {
+    #[cfg(any(exact_native, exact_box_paint))]
+    if s.row::<exact_scene::ForegroundBlur>(node).is_some()
+        && s.item(node).is_some_and(|item| !item.children.is_empty())
+    {
+        return Some("a blur of what is in a box");
+    }
+    native_effect(s, part, node)
+}
+
 /// Only a scene for a native host carries these.
 #[cfg(exact_native)]
-fn effect(s: &Snapshot, part: Part, node: u32) -> Option<&'static str> {
+fn native_effect(s: &Snapshot, part: Part, node: u32) -> Option<&'static str> {
     use exact_scene::*;
     // The view that shows a part moves it.
     let own = part.top == Some(node);
     [
         (
-            s.row::<ForegroundBlur>(node).is_some()
-                && s.item(node).is_some_and(|item| !item.children.is_empty()),
-            "a blur of what is in a box",
-        ),
-        (
             !own && s.row::<KeyframeAnim>(node).is_some(),
             "an animation",
         ),
-        (s.row::<Material>(node).is_some(), "a material"),
         (
             !own && s.row::<Transform>(node).is_some_and(|(row, _)| moved(row)),
             "a transform",
@@ -727,7 +787,56 @@ fn moved(row: &exact_scene::Transform) -> bool {
     moved
 }
 
+/// What a box shows of its `backgroundMaterial` where no view has it: a colour that lets what is behind it
+/// through, and a thin line around it. A background or a border of its own is drawn instead.
 #[cfg(exact_native)]
+fn material(s: &Snapshot, node: u32, paint: Option<Paint>) -> Option<Paint> {
+    let Some((row, _)) = s.row::<exact_scene::Material>(node) else {
+        return paint;
+    };
+    if roles(s, node).background != 0 {
+        return paint;
+    }
+    let name = (row.material as usize).checked_sub(1);
+    let name = name.and_then(|nth| exact_schema::MATERIALS.get(nth));
+    let Some(known) = name.and_then(|name| exact_schema::material(name)) else {
+        return paint;
+    };
+    let mut paint = paint.unwrap_or(Paint {
+        node,
+        ..Paint::default()
+    });
+    let mut lines = [0x0000_001f, 0xffff_ff2e];
+    let backgrounds = [&mut paint.background_light, &mut paint.background_dark];
+    let tints = [(row.tint_light, known.light), (row.tint_dark, known.dark)];
+    for ((background, (tint, own)), line) in backgrounds.into_iter().zip(tints).zip(&mut lines) {
+        let is_tinted = row.tinted != 0 && tint & 255 != 0;
+        let fill = if is_tinted {
+            tint
+        } else {
+            u32::from_be_bytes(own)
+        };
+        match *background & 255 == 0 && fill & 255 != 0 {
+            true => *background = fill,
+            false => *line = 0,
+        }
+    }
+    if lines != [0; 2] && [paint.top, paint.right, paint.bottom, paint.left] == [0.; 4] {
+        let [light, dark] = lines;
+        (paint.top, paint.top_light, paint.top_dark) = (0.5, light, dark);
+        (paint.right, paint.right_light, paint.right_dark) = (0.5, light, dark);
+        (paint.bottom, paint.bottom_light, paint.bottom_dark) = (0.5, light, dark);
+        (paint.left, paint.left_light, paint.left_dark) = (0.5, light, dark);
+    }
+    Some(paint)
+}
+
+#[cfg(not(exact_native))]
+fn material(_: &Snapshot, _: u32, paint: Option<Paint>) -> Option<Paint> {
+    paint
+}
+
+#[cfg(any(exact_native, exact_box_paint))]
 fn gradients(s: &Snapshot, node: u32) -> Vec<Gradient> {
     let Some((row, _)) = s.row::<exact_scene::LinearGradient>(node) else {
         return vec![];
@@ -767,7 +876,7 @@ fn gradients(s: &Snapshot, node: u32) -> Vec<Gradient> {
 }
 
 /// What a node has beside its colours, and the shadows of all that it shows.
-#[cfg(exact_native)]
+#[cfg(any(exact_native, exact_box_paint))]
 fn decor(s: &Snapshot, node: u32) -> (Option<Decor>, Vec<Cast>) {
     let mut decor = Decor {
         gradients: gradients(s, node),
@@ -802,7 +911,7 @@ fn decor(s: &Snapshot, node: u32) -> (Option<Decor>, Vec<Cast>) {
     ((decor != Decor::default()).then_some(decor), casts)
 }
 
-#[cfg(not(exact_native))]
+#[cfg(not(any(exact_native, exact_box_paint)))]
 fn decor(_: &Snapshot, _: u32) -> (Option<Decor>, Vec<Cast>) {
     (None, vec![])
 }
@@ -829,7 +938,7 @@ fn opacity(_: &Snapshot, _: u32) -> Option<f32> {
 }
 
 #[cfg(not(exact_native))]
-fn effect(_: &Snapshot, _: Part, _: u32) -> Option<&'static str> {
+fn native_effect(_: &Snapshot, _: Part, _: u32) -> Option<&'static str> {
     None
 }
 
@@ -843,7 +952,6 @@ fn picture(s: &Snapshot, node: u32) -> Option<Picture> {
         source: source.clone(),
         fit: style.fit,
         tint: (style.tint != 0).then_some([style.light, style.dark]),
-        extend: style.extend,
     })
 }
 
@@ -852,9 +960,48 @@ fn picture(_: &Snapshot, _: u32) -> Option<Picture> {
     None
 }
 
+/// Gives a symbol without a colour of its own that of a text in its place. Returns the colour's number if it
+/// is one of the platform's.
+#[cfg(exact_canvas_images)]
+fn ink_of(s: &Snapshot, node: u32, symbol: &mut Picture) -> u8 {
+    let role = symbol_role(s, node, symbol.tint.is_some());
+    let own = s.row::<TextColour>(node);
+    let own = own.map(|(colour, _)| [colour.light, colour.dark]);
+    symbol.tint = symbol
+        .tint
+        .or(own)
+        .or((role != 0).then_some(Default::default()));
+    role
+}
+
+#[cfg(not(exact_canvas_images))]
+fn ink_of(_: &Snapshot, _: u32, _: &mut Picture) -> u8 {
+    0
+}
+
+#[cfg(all(
+    exact_canvas_images,
+    not(any(target_os = "ios", exact_no_scene_colours))
+))]
+fn symbol_role(s: &Snapshot, node: u32, tinted: bool) -> u8 {
+    let style = s.row::<exact_scene::ImageStyle>(node);
+    let own = style.map_or(0, |(style, _)| style.symbol_ink as u8);
+    if own != 0 || tinted {
+        return own;
+    }
+    let roles = s.row::<exact_scene::ColourRoles>(node);
+    roles.map_or(0, |(roles, _)| roles.symbol_tint as u8)
+}
+
+// These hosts draw the symbols themselves.
+#[cfg(all(exact_canvas_images, any(target_os = "ios", exact_no_scene_colours)))]
+fn symbol_role(_: &Snapshot, _: u32, _: bool) -> u8 {
+    0
+}
+
 /// Whether the node is an icon of a set, by its name.
 pub fn is_symbol(s: &Snapshot, node: u32) -> bool {
-    picture(s, node).is_some_and(|picture| picture.kind == 2)
+    picture(s, node).is_some_and(|picture| picture.kind == SYMBOL)
 }
 
 /// Only the scene of a build whose app has vectors carries these.
@@ -1040,6 +1187,16 @@ fn face_text(s: &Snapshot, node: u32, out: &mut Option<String>) {
 pub fn read(s: &Snapshot) -> Result<Read, String> {
     let accessibility = read_accessibility(s)?;
     let read = read_part(s, Part::default())?;
+    let unplaced = |it: &&Drawing| {
+        it.drawn_by_role.is_none()
+            && it.text.as_ref().is_some_and(|text| !text.is_empty())
+            && (it.rectangle.2 <= 0. || it.rectangle.3 <= 0.)
+    };
+    if let Some(Drawing { node, .. }) = read.display.iter().find(unplaced) {
+        return Err(format!(
+            "text node {node} has an empty frame; publish text placement before drawing it"
+        ));
+    }
     Ok(Read {
         accessibility,
         ..read
@@ -1048,7 +1205,7 @@ pub fn read(s: &Snapshot) -> Result<Read, String> {
 
 /// Reads what one part of the scene draws, without the accessibility tree. Places are those in the
 /// whole scene. A top that another entry of the navigation covers is read too, because its view can
-/// show it.
+/// show it. A text may be without a place, as the title is that a navigation bar shows.
 pub fn read_part(s: &Snapshot, part: Part) -> Result<Read, String> {
     applied(s)?;
     let mut acc = Accum {
@@ -1077,11 +1234,6 @@ pub fn read_part(s: &Snapshot, part: Part) -> Result<Read, String> {
     if let Some((node, why)) = acc.bad_glyphs {
         return Err(format!(
             "text node {node} has unreadable glyph lines: {why}"
-        ));
-    }
-    if let Some(node) = acc.empty_text {
-        return Err(format!(
-            "text node {node} has an empty frame; publish text placement before drawing it"
         ));
     }
     Ok(Read {
@@ -1212,8 +1364,9 @@ impl Read {
             if d.roles != Roles::default() {
                 write!(out, " roles={:?}", d.roles).unwrap();
             }
-            if !d.inks.is_empty() {
-                write!(out, " inks={:?}", d.inks).unwrap();
+            let inks = d.decor.as_deref().map_or(&[][..], |decor| &decor.inks);
+            if !inks.is_empty() {
+                write!(out, " inks={inks:?}").unwrap();
             }
             if let Some(figure) = &d.figure {
                 write!(out, " figure={figure:?}").unwrap();

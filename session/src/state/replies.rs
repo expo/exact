@@ -387,6 +387,21 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         work.chain(calls).chain(asking).collect()
     }
 
+    /// Whether the person's input released this call. A reply, a timer and the launch do not.
+    pub fn pressed(&self, ticket: Ticket) -> bool {
+        let turns = self.engine.read_engine().turns(0);
+        let released = turns.iter().rfind(|turn| turn.released.contains(&ticket));
+        released.is_some_and(|turn| {
+            matches!(&turn.cause, exact_engine_api::Cause::Event(event) if !matches!(
+                event,
+                Event::Clock { .. }
+                    | Event::Scroll { .. }
+                    | Event::Observed { .. }
+                    | Event::KeyboardHeight { .. }
+            ))
+        })
+    }
+
     /// Why the session cannot answer `source`, if a package answers it.
     pub fn lacks_host(&self, source: &str) -> Option<String> {
         let plan = self.engine.read_engine().plan();

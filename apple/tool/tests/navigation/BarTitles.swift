@@ -1022,63 +1022,6 @@ extension ChromeBarItemsMain {
     session.pressed.removeAll()
   }
 
-  static func checkTitleMenu(_ session: SessionView, _ snap: Snapshot, _ item: UINavigationItem) {
-    let kids = snap.kids[21]!
-    let titles = item.rightBarButtonItems?.map(\.title)
-    let placement: UInt32 = 3 << 23
-    let table = UInt64(SceneTable.chromeitem.rawValue) << 32
-    snap.store.texts[table | 68] = "9:Duplicate0:0:"
-    snap.store.texts[table | 69] = "6:Export0:0:"
-    snap.kids[21] = kids + [68, 69]
-    for id: UInt32 in 68...69 {
-      snap.chromeItems[id] = ExactSceneChromeItem(
-        node: id, route: 20, header: 21, ordinal: id, flags: placement | 1)
-    }
-    snap.chromeItems[69]?.flags |= 2
-    func refresh() {
-      session.applyNavigationChrome(changed: false, coverage: [], itemRoutes: [20])
-    }
-    refresh()
-    let rename = UIAction(title: "Rename") { _ in }
-    func actions() -> [UIAction] {
-      item.titleMenuProvider?([rename])?.children.compactMap { $0 as? UIAction } ?? []
-    }
-    let plain = actions()
-    check(plain.map(\.title) == ["Duplicate", "Export"], "missing title commands")
-    check(item.rightBarButtonItems?.map(\.title) == titles, "title menu changed the bar buttons")
-    check(plain[1].attributes.contains(.disabled), "menu enabled a disabled command")
-    session.pressed.removeAll()
-    for action in plain { action.performWithSender(nil, target: nil) }
-    snap.generations[68] = 9
-    refresh()
-    plain[0].performWithSender(nil, target: nil)
-    check(session.pressed.map(\.0) == [68], "stale or disabled title command fired")
-    session.pressed.removeAll()
-    snap.kinds[67] = .field
-    snap.kids[21] = kids + [67, 68, 69]
-    snap.chromeItems[67] = ExactSceneChromeItem(
-      node: 67, route: 20, header: 21, ordinal: 0, flags: 1 << 25)
-    refresh()
-    check(actions().map(\.title) == ["Rename", "Duplicate", "Export"], "missing Rename")
-    snap.chromeItems[67]?.flags |= 2
-    refresh()
-    check(actions().map(\.title) == ["Duplicate", "Export"], "read-only menu changed")
-    snap.chromeItems[67]?.flags = 1 << 25
-    snap.kids[21] = kids + [67]
-    for id: UInt32 in 68...69 {
-      snap.chromeItems[id] = nil
-      snap.store.texts[table | UInt64(id)] = nil
-    }
-    snap.generations[68] = nil
-    refresh()
-    check(actions().map(\.title) == ["Rename"], "last command removed Rename")
-    snap.chromeItems[67] = nil
-    snap.kinds[67] = nil
-    snap.kids[21] = kids
-    refresh()
-    check(item.titleMenuProvider == nil, "empty title menu remained")
-  }
-
   static func checkRename(_ session: SessionView, _ snap: Snapshot, _ item: UINavigationItem) {
     let kids = snap.kids[21]
     snap.kids[21] = (kids ?? []) + [67]
@@ -1438,5 +1381,102 @@ extension ChromeBarItemsMain {
     snap.kids[23] = nil
     snap.subtitles = [:]
     session.applyNavigationChrome(changed: true, coverage: [])
+  }
+}
+
+extension ChromeBarItemsMain {
+  static func checkBottomTitle(_ session: SessionView, _ snap: Snapshot, _ page: UIViewController) {
+    let table = UInt64(SceneTable.chromeitem.rawValue) << 32
+    snap.kids[40] = [42, 41]
+    snap.chromeItems[41] = ExactSceneChromeItem(
+      node: 41, route: 20, header: 40, ordinal: 1, flags: 1 << 6)
+    snap.store.texts[table | 41] = "0:5:trash6:Delete"
+    let count = session.pressed.count
+    let menu = UIBarButtonItem(
+      image: UIImage(systemName: "archivebox"),
+      primaryAction: UIAction { _ in }, menu: UIMenu(children: []))
+    showBottomAction(menu, title: "Archive")
+    check(menu.customView == nil, "a menu lost its native button")
+    var saved: UIButton?
+    for (verb, enabled) in [("Archive", true), ("Unarchive", false)] {
+      snap.chromeItems[42] = ExactSceneChromeItem(
+        node: 42, route: 20, header: 40, ordinal: 0, flags: (1 << 6) | (enabled ? 0 : 2))
+      snap.colours[42] = ExactSceneTextColour(light: 0xff00_00ff, dark: 0x0000_ffff)
+      snap.faces[42] = ButtonFaceOverride(style: borderedProminentStyle)
+      let name = verb + " card"
+      snap.store.texts[table | 42] =
+        "\(verb.utf8.count):\(verb)10:archivebox\(name.utf8.count):\(name)"
+      session.applyNavigationChrome(changed: true, coverage: [40])
+      guard let item = page.toolbarItems?.first, let button = item.customView as? UIButton else {
+        check(false, "missing bottom action with a visible verb")
+        return
+      }
+      guard let entry = item.menuRepresentation as? UIAction else {
+        check(false, "the bottom action lost its overflow entry")
+        return
+      }
+      check(
+        entry.title == name && entry.image != nil
+          && entry.attributes.contains(.disabled) != enabled,
+        "stale bottom action in overflow")
+      let light = UITraitCollection(userInterfaceStyle: .light)
+      check(button.tintColor.resolvedColor(with: light) == UIColor.red, "missing bottom tint")
+      if #available(iOS 26, *) {
+        check(
+          button.configuration?.cornerStyle == UIButton.Configuration.prominentGlass().cornerStyle,
+          "missing bottom prominence")
+      }
+      snap.colours[42] = ExactSceneTextColour(light: 0x0000_ffff, dark: 0xff00_00ff)
+      snap.faces[42] = nil
+      session.applyNavigationChrome(changed: false, coverage: [], touched: [42])
+      check(
+        button.tintColor.resolvedColor(with: light) == UIColor.blue,
+        "stale bottom tint")
+      check(
+        button.configuration?.cornerStyle == UIButton.Configuration.plain().cornerStyle,
+        "stale bottom prominence")
+      button.sizeToFit()
+      button.layoutIfNeeded()
+      check(
+        button.titleLabel?.text == verb && button.imageView?.image != nil
+          && button.titleLabel?.bounds.width ?? 0 > 0 && button.imageView?.bounds.width ?? 0 > 0,
+        "bottom action lost its verb or symbol")
+      check(
+        button.isAccessibilityElement && button.accessibilityLabel == name
+          && item.title == name && item.image != nil && item.isEnabled == enabled
+          && button.isEnabled == enabled, "bottom action disagrees with overflow")
+      check(
+        page.toolbarItems?.last?.customView == nil && page.toolbarItems?.last?.title == "Delete",
+        "an accessible name became a visible verb")
+      session.updateChromeBarItemTestIdentifier(42, "archive")
+      check(button.accessibilityIdentifier == "archive", "bottom action lost its identifier")
+      button.bounds.size.width = 52
+      button.layoutIfNeeded()
+      check(
+        button.imageView?.bounds.width ?? 0 > 0 && button.accessibilityLabel == name,
+        "a compact action lost its symbol or name")
+      session.applyNavigationChrome(changed: true, coverage: [40])
+      check(page.toolbarItems?.first === item, "an unchanged bottom action was replaced")
+      saved?.sendActions(for: .primaryActionTriggered)
+      button.sendActions(for: .primaryActionTriggered)
+      entry.performWithSender(nil, target: nil)
+      saved = button
+    }
+    snap.store.texts[table | 42] = "9:Unarchive10:archivebox7:Restore"
+    session.applyNavigationChrome(changed: true, coverage: [40])
+    let outgoing = page.toolbarItems?.first
+    saved = outgoing?.customView as? UIButton
+    check(saved?.accessibilityLabel == "Restore", "stale bottom label")
+    session.controllers[2] = UIViewController()
+    session.applyNavigationChrome(changed: true, coverage: [], nodesRemoved: true)
+    check(outgoing?.customView === saved, "readout cleanup stripped the outgoing action")
+    session.controllers[2] = page
+    session.applyNavigationChrome(changed: true, coverage: [], nodesRemoved: true)
+    check(
+      session.pressed.count == count + 2 && session.pressed.last?.0 == 42,
+      "disabled or retired action fired, or the enabled press was lost")
+    let cache = ChromeBarCache.ensure(on: session)
+    cache.prune(liveControllers: [:], in: snap, on: session)
+    check(!cache.releasedReadouts.contains(42), "bottom action released as a readout")
   }
 }

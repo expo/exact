@@ -5,6 +5,12 @@ import UIKit
 @MainActor private final class TitleCommands {
   var base: (([UIMenuElement]) -> UIMenu?)?
   var buttons: [UIBarButtonItem] = []
+  weak var installed: AnyObject?
+
+  // Swift bridges the block to a new closure on each read. Compare the block itself.
+  static func provider(_ item: UINavigationItem) -> AnyObject? {
+    item.value(forKey: #keyPath(UINavigationItem.titleMenuProvider)) as AnyObject?
+  }
 
   static let key = unsafeBitCast(TitleCommands.self, to: UnsafeRawPointer.self)
 
@@ -30,12 +36,14 @@ import UIKit
 @MainActor func installTitleCommands(
   _ page: UIViewController, _ placed: (UInt32) -> [UIBarButtonItem]
 ) {
-  let buttons = placed(3)
+  let buttons = placed(1 << 29)
   let item = page.navigationItem
   if let menu = TitleCommands.current(item) {
     menu.buttons = buttons
     if buttons.isEmpty {
-      item.titleMenuProvider = menu.base
+      if let installed = menu.installed, TitleCommands.provider(item) === installed {
+        item.titleMenuProvider = menu.base
+      }
       objc_setAssociatedObject(item, TitleCommands.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
     return
@@ -52,4 +60,5 @@ import UIKit
     let actions = menu.base?(suggested)?.children ?? []
     return UIMenu(children: actions + overflowCommands(menu.buttons))
   }
+  menu.installed = TitleCommands.provider(item)
 }

@@ -400,23 +400,6 @@ pub(super) fn compile_loaded_once(
                 })?;
             }
             let shared = exact_core_route::check_open_patterns(plan);
-            if shared == Ok(true) {
-                if let Some(why) = crate::shared_urls_refusal(plan) {
-                    let (span, message) = [true, false]
-                        .into_iter()
-                        .find_map(|captures| contract_types::routes::shared_urls(&file, captures))
-                        .map_or_else(
-                            || (routes.span, why.into()),
-                            |(span, pair)| (span, format!("{pair}. {why}.")),
-                        );
-                    let err = contract_lower::LowerError {
-                        id: "route-pattern",
-                        message,
-                        span,
-                    };
-                    return Err(vec![sources.resolve(err.into())]);
-                }
-            }
             let web = sources.allow_web_options;
             let plain = plan.route_params.is_empty() && plan.redirects.is_empty();
             let reserved = options["reserved_literals"] == true && plain;

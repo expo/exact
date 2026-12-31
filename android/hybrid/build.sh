@@ -372,6 +372,7 @@ for row in \
     has_quiet_push:quiet-push \
     has_share_pictures:SharedPngs.kt \
     has_show_file:ShownFiles.kt \
+    has_share_files:share-files \
     has_canvas_capture:capture/CaptureGrants.kt \
     has_reminder_clicks:reminder-clicks \
     has_local_calls:calls.kt \
@@ -596,6 +597,7 @@ for option in \
     "$has_video_picture:--cfg exact_video_picture" \
     "$has_canvas_capture:--cfg exact_canvas_capture" \
     "$has_show_file:--cfg exact_show_file" \
+    "$has_share_files:--cfg exact_share_files" \
     "$has_file_folders:--cfg exact_file_folders" \
     "$has_file_drops:--cfg exact_file_error --cfg exact_android_file_drops" \
     "$has_file_input:--cfg exact_file_input --cfg exact_file_cancel --cfg exact_file_error" \
@@ -870,6 +872,8 @@ for option in \
     "$has_page:page:Java_exact_android_PageNative_set;" \
     "$has_live_updates:activities:Java_exact_android_LiveUpdateNative_*;" \
     "$has_uniform:uniform:Java_exact_android_UniformScenes_*; exact_uniform_font;" \
+    "$((has_uniform * has_colour_roles)):uniform-colours:exact_uniform_colour;" \
+    "$((has_uniform * has_images)):uniform-symbols:exact_uniform_symbol;" \
     "$has_collection:collection:Java_exact_android_CollectionNative_bind;" \
     "$has_frame_counts:frame-counts:Java_exact_android_FrameCountNative_*;" \
     "$has_player_events:player:Java_exact_android_PlayerNative_report;" \
