@@ -285,6 +285,47 @@ impl Lowerer<'_> {
         Ok(())
     }
 
+    pub(super) fn language_documents(&self) -> Result<bool, LowerError> {
+        let Some(routes) = &self.file.routes else {
+            return Ok(false);
+        };
+        let plan = self.b.plan();
+        let mut fixed = false;
+        for (index, row) in routes.rows.iter().enumerate() {
+            let mut fields = row.fields.iter().filter(|f| f.name == "lang");
+            let Some(field) = fields.next() else { continue };
+            let built = plan.routes.get(index).is_some_and(|r| {
+                plan.str(r.name) == row.name
+                    && r.render == exact_plan::RenderPolicy::Build
+                    && plan.str(r.pages) == exact_plan::STATIC_PAGES
+            });
+            let why = if !built || fields.next().is_some() {
+                "Use one `lang=` on a route with `render=build` and a list of paths in `pages=`"
+            } else if self.types.shapes.strings.is_none() {
+                "Add a strings table for `lang=` or remove the field"
+            } else if !plan.handlers.is_empty()
+                || !plan.timers.is_empty()
+                || !plan.resources.is_empty()
+                || !fixed
+                    && plan
+                        .routes
+                        .iter()
+                        .any(|r| !r.notfound && r.render != exact_plan::RenderPolicy::Build)
+            {
+                "Use `lang=` in a static site with built pages and no actions, timers or resources. Remove it for a live site"
+            } else {
+                fixed = true;
+                continue;
+            };
+            return Err(LowerError {
+                id: "lower-route-field",
+                message: format!("{why} (route `{}`)", row.name),
+                span: field.span,
+            });
+        }
+        Ok(fixed)
+    }
+
     pub(super) fn declare_routes(&mut self, file: &File) {
         let Some(routes) = &file.routes else { return };
         let mut names: std::collections::BTreeSet<String> =

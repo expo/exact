@@ -348,18 +348,19 @@ pub(crate) fn project(
                     census.route_targets.observe(plan, &runner);
                 }
                 let route_draws = drawing::route_draws(plan, &runner);
+                let documents = map.language_documents();
                 let proof = (!shared.client_shell
-                    && (shared.routed || language.is_some())
+                    && (shared.routed || documents)
                     && options.fragment.is_none()
                     && census.embed.is_none()
-                    && (!options.development || language.is_some())
+                    && (!options.development || documents)
                     && snapshot.is_none()
                     && !window_mode::repaints(plan)
                     && !crate::page_scroll::offset(plan)
                     && !route_draws)
                     .then(|| native_route::prove(plan, map, app, url, Some(&runner)));
                 census.native = proof.as_ref().is_some_and(native_route::Proof::is_static);
-                if language.is_some() && !census.native {
+                if documents && !census.native {
                     return Err(diagnostic::unsupported(
                         format!("The page at {url} needs a live session and cannot use `lang=`"),
                         "Remove `lang=` or make the page static",
@@ -687,7 +688,7 @@ pub(crate) fn project(
             None => texts::document(plan, census.lang.as_deref().filter(|_| !picker)),
         };
         // Group the finished scripts. Control hooks and launch code can differ by route.
-        if census.defer_activation() {
+        if !page.activation.is_empty() && census.defer_activation() {
             out.development_scripts
                 .entry(std::mem::take(&mut page.activation))
                 .or_default()

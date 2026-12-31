@@ -521,8 +521,8 @@ pub(crate) fn prove(
         boot,
         persist_refusal,
     } = invariants(plan);
-    // A path selects a fixed table for the life of this document.
-    let fixed = map.language_route(plan.str(plan.routes[selected_route].name));
+    // Ordinary siblings use the base table and open translated links as documents.
+    let fixed = map.language_documents();
     let mut document;
     let boot = if fixed {
         document = boot.clone();

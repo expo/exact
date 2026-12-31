@@ -195,7 +195,7 @@ fn table<'a>(plan: &'a Plan, row: &LocalesRow) -> BTreeMap<&'a str, Value> {
 }
 
 pub(crate) fn assets(plan: &Plan, assets: &mut BTreeMap<String, Vec<u8>>) {
-    if !files(plan) {
+    if !files(plan) || plan.places.is_some_and(|(map, _)| map.language_documents()) {
         return;
     }
     let formats = (!crate::formats::used(plan).is_empty()).then(|| crate::formats::key(plan));

@@ -520,6 +520,11 @@ impl SourceMap {
         self.wrote_notfound
     }
 
+    /// All links on a site with path languages open separate documents.
+    pub fn language_documents(&self) -> bool {
+        !self.language_routes.is_empty()
+    }
+
     /// Whether the single parameter listed by `pages=` selects the document language.
     pub fn language_route(&self, name: &str) -> bool {
         self.language_routes.contains(name)
