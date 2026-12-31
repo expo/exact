@@ -3,8 +3,7 @@ use crate::control_emission::{optional, select};
 use crate::visit_writes::finite_writes;
 use crate::{expr::Scope, plan::Plan, resource::slots};
 use exact_plan::bytecode::{
-    instructions, page_derive, page_projection, stdlib_checks_string_extent, Instruction,
-    PageProjection,
+    instructions, page_derive, page_projection, Instruction, PageProjection,
 };
 use exact_plan::{Code, Opcode, Stdlib, TypeKind};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -434,39 +433,19 @@ pub(crate) fn read_may_refuse(plan: &Plan, id: u32) -> bool {
 fn check_read(plan: &Plan, id: u32) -> bool {
     let derive = &plan.derives[id as usize];
     let body = derive.body;
-    let ops = crate::active::walk(plan, vec![body]);
-    // Publication has already settled literal root values. They have no input
-    // that could change their evaluation on the page.
-    if derive.owner.is_none()
-        && !derive.unsettled
-        && ops
-            .iter()
-            .all(|i| i.op == Opcode::LoadDerive || literal_op(i.op))
-    {
+    let e = effects(plan, body);
+    // Publication has already settled literal roots, including aliases of literals.
+    if derive.owner.is_none() && !derive.unsettled && !e.computed {
         return false;
     }
-    let scalar = std::cell::OnceCell::new();
-    let lower_scalar = || {
-        scalar
-            .get_or_init(|| crate::lowering::lower(plan, body))
-            .as_ref()
-    };
-    string_checks(plan, body)
-        || ops.iter().any(|i| match i.op {
-            Opcode::Call => exact_plan::Stdlib::from_wire(i.args[0] as u8).is_some_and(|f| {
-                match crate::expr::call_check(f) {
-                    crate::expr::CallCheck::Total => false,
-                    crate::expr::CallCheck::ListWork => lower_scalar().is_err(),
-                    _ => true,
-                }
-            }),
-            Opcode::Unwrap => true,
-            Opcode::List => i.args[0] > 1,
-            _ => false,
+    if e.refuses || string_checks(plan, body) {
+        return true;
+    }
+    let numeric = e.arithmetic && crate::active::numeric(plan, derive.ty);
+    (numeric || e.list_work)
+        && crate::lowering::lower(plan, body).map_or(true, |lowered| {
+            numeric && !lowered.value.finite_by_construction()
         })
-        || crate::active::numeric(plan, derive.ty)
-            && crate::resource::guarded(plan, Some(body))
-            && lower_scalar().map_or(true, |lowered| !lowered.value.finite_by_construction())
 }
 
 // A direct length comparison with zero observes only whether the list is empty.
@@ -1271,11 +1250,15 @@ fn candidate(plan: &Plan, id: u32) -> bool {
 }
 
 /// Reachable reads and refusal triggers. Route decisions stay with the caller.
-#[derive(Default, Copy, Clone)]
+#[derive(Default, Copy, Clone, PartialEq)]
 pub(crate) struct Effects {
     frames: bool,
     instance: bool,
     pub nonliteral: bool,
+    // A reference disqualifies a literal body, but can still name a settled literal.
+    computed: bool,
+    refuses: bool,
+    list_work: bool,
     pub arithmetic: bool,
     pub resource: bool,
     pub concat: bool,
@@ -1285,20 +1268,79 @@ pub(crate) struct Effects {
     pub to_fixed: bool,
 }
 
-pub(crate) fn effects(plan: &Plan, code: Code) -> Effects {
-    let mut cache = plan.facts.effects.borrow_mut();
-    *cache.entry(code).or_insert_with(|| summarize(plan, code))
+impl Effects {
+    fn include(&mut self, other: Self) -> bool {
+        let before = *self;
+        *self = Self {
+            frames: before.frames || other.frames,
+            instance: before.instance || other.instance,
+            nonliteral: before.nonliteral || other.nonliteral,
+            computed: before.computed || other.computed,
+            refuses: before.refuses || other.refuses,
+            list_work: before.list_work || other.list_work,
+            arithmetic: before.arithmetic || other.arithmetic,
+            resource: before.resource || other.resource,
+            concat: before.concat || other.concat,
+            lengthens: before.lengthens || other.lengthens,
+            range: before.range || other.range,
+            to_fixed: before.to_fixed || other.to_fixed,
+        };
+        *self != before
+    }
 }
 
-fn summarize(plan: &Plan, code: Code) -> Effects {
+pub(crate) fn effects(plan: &Plan, code: Code) -> Effects {
+    let mut cache = plan.facts.effects.borrow_mut();
+    if let Some(&known) = cache.get(&code) {
+        return known;
+    }
+    // A body's effects are the union of its own instructions and its inputs.
+    // Track readers until no new flag can cross an edge, including on cycles.
+    let mut readers = std::collections::HashMap::<Code, Vec<Code>>::new();
+    let mut changed = Vec::new();
+    crate::active::visit_bodies(plan, vec![code], |body, ops, inputs, pending| {
+        let mut e = direct(plan, ops);
+        for &input in inputs {
+            if let Some(&known) = cache.get(&input) {
+                e.include(known);
+                // At the root every known input predates this walk. Further
+                // down it may still change through a cycle.
+                if body == code {
+                    continue;
+                }
+            } else {
+                pending.push(input);
+            }
+            readers.entry(input).or_default().push(body);
+        }
+        cache.insert(body, e);
+        if !readers.is_empty() {
+            changed.push(body);
+        }
+    });
+    while let Some(body) = changed.pop() {
+        let input = cache[&body];
+        for &reader in readers.get(&body).into_iter().flatten() {
+            if cache.get_mut(&reader).unwrap().include(input) {
+                changed.push(reader);
+            }
+        }
+    }
+    cache[&code]
+}
+
+fn direct(plan: &Plan, ops: &[Instruction]) -> Effects {
     let mut e = Effects::default();
-    for i in crate::active::walk(plan, vec![code]) {
+    for i in ops {
         if literal_op(i.op) {
+            e.refuses |= i.op == Opcode::List && i.args[0] > 1;
             continue;
         }
         e.nonliteral = true;
+        e.computed |= i.op != Opcode::LoadDerive;
+        e.arithmetic |= arithmetic(i);
         match i.op {
-            _ if arithmetic(&i) => e.arithmetic = true,
+            Opcode::Unwrap => e.refuses = true,
             // LoadParam in a request reads the request item, never the view row.
             Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound => e.frames = true,
             Opcode::NativeProps => {
@@ -1307,16 +1349,27 @@ fn summarize(plan: &Plan, code: Code) -> Effects {
             }
             Opcode::LoadSlot => e.instance |= plan.slots[i.args[0] as usize].owner.is_some(),
             Opcode::Concat => e.concat = true,
-            Opcode::Call => match Stdlib::from_wire(i.args[0] as u8) {
-                Some(Stdlib::PerformanceNow) => {
-                    e.frames = true;
-                    e.instance = true;
+            Opcode::Call => {
+                use crate::expr::CallCheck;
+                let Some(f) = Stdlib::from_wire(i.args[0] as u8) else {
+                    continue;
+                };
+                match crate::expr::call_check(f) {
+                    CallCheck::Total => (),
+                    CallCheck::Refuses => e.refuses = true,
+                    CallCheck::ListWork => e.list_work = true,
+                    CallCheck::StringExtent => e.lengthens = true,
                 }
-                Some(Stdlib::Range) => e.range = true,
-                Some(Stdlib::ToFixed) => e.to_fixed = true,
-                Some(f) => e.lengthens |= stdlib_checks_string_extent(f),
-                None => (),
-            },
+                match f {
+                    Stdlib::PerformanceNow => {
+                        e.frames = true;
+                        e.instance = true;
+                    }
+                    Stdlib::Range => e.range = true,
+                    Stdlib::ToFixed => e.to_fixed = true,
+                    _ => (),
+                }
+            }
             op => e.resource |= crate::active::uses_resource(op),
         }
     }
