@@ -39,6 +39,7 @@ pub(super) struct Configuration {
     pub(super) pointer_titles: bool,
     pub(super) access_options: bool,
     pub(super) list_rotors: bool,
+    pub(super) glass_unions: bool,
     pub(super) window_rotors: bool,
     pub(super) route_motion: bool,
     pub(super) accessibility_actions: bool,
@@ -49,6 +50,7 @@ pub(super) struct Configuration {
     pub(super) layout_pan: bool,
     pub(super) pinch: bool,
     pub(super) apple_backdrop: bool,
+    pub(super) backdrop_colour: bool,
     pub(super) modal_panels: bool,
     pub(super) popover_side: bool,
     pub(super) popover_anchor: bool,
@@ -160,6 +162,7 @@ impl Configuration {
             pinch: resident || exact_core_plan::pinches(plan),
             layout_pan: resident || exact_core_plan::presentation::conditional_pan(plan),
             apple_backdrop: scene_headers::holds_backdrops(plan, resident),
+            backdrop_colour: resident || exact_core_plan::backdrops::names_colour(plan, "ios"),
             modal_panels: resident || crate::selection::modal_panels(plan),
             popover_side: resident || crate::selection::popover_side(plan),
             popover_anchor: resident || crate::selection::popover_anchor(plan),
@@ -220,6 +223,7 @@ impl Configuration {
             pointer_titles: crate::selection::pointer_titles(plan),
             access_options: exact_core_plan::access_options(plan),
             list_rotors: exact_core_plan::list_rotors(plan),
+            glass_unions: exact_core_plan::glass_unions(plan),
             window_rotors: exact_core_plan::window_rotors(plan),
             route_motion: exact_core_plan::page_motion::has_page_motion(plan),
             accessibility_actions: exact_core_plan::accessibility_actions(plan),
@@ -262,6 +266,7 @@ impl Configuration {
             self.pointer_titles = true;
             self.access_options = true;
             self.list_rotors = true;
+            self.glass_unions = true;
             self.window_rotors = true;
             self.route_motion = true;
             self.accessibility_actions = true;

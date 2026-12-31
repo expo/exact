@@ -1158,8 +1158,15 @@ fn the_first_example_of_a_failure_says_why() {
         message: String::new(),
     };
     for (outcome, says) in [
-        (failed(FailureKind::Network), "No connection to the server."),
-        (failed(FailureKind::Timeout), "The server took too long"),
+        (
+            failed(FailureKind::Network),
+            "The write may have reached the server.",
+        ),
+        (failed(FailureKind::Unsent), "The request was not applied."),
+        (
+            failed(FailureKind::Timeout),
+            "The server took too long to answer. Check before trying again.",
+        ),
         (
             reply(409, r#"{"error":"not_available"}"#),
             "This is not available right now.",
@@ -1170,6 +1177,11 @@ fn the_first_example_of_a_failure_says_why() {
         ),
         (reply(200, "[]"), "This did not work (shape)."),
         (reply(500, ""), "This did not work (error)."),
+        (reply(504, ""), "The write may have reached the server."),
+        (
+            reply(409, r#"{"reason":"offline"}"#),
+            "The server refused this (offline).",
+        ),
     ] {
         let mut app = boot_guide(&guide_app(
             "contract.md",
@@ -1182,5 +1194,55 @@ fn the_first_example_of_a_failure_says_why() {
         app.fulfill(saving, outcome).unwrap();
         let tree = crate::exact_runner::agent::tree(&app);
         assert!(tree.contains(says), "{says}: {tree}");
+        if says.starts_with("The write may") || says.starts_with("The server took") {
+            assert!(!tree.contains("Try again"), "{tree}");
+            let reload = request(&mut app).ticket;
+            app.fulfill(
+                reload,
+                reply(200, r#"{"data":[{"id":"one","name":"Saved item"}]}"#),
+            )
+            .unwrap();
+            assert!(crate::exact_runner::agent::tree(&app).contains("Saved item"));
+        }
     }
+}
+
+#[test]
+fn failure_vocabulary_copies_name_every_code_and_fetch_kind() {
+    let reference = Path::new(env!("CARGO_MANIFEST_DIR")).join("../reference/docs");
+    let grammar = std::fs::read_to_string(reference.join("contract-grammar.md")).unwrap();
+    let table = grammar
+        .split_once("| Code | When |\n")
+        .unwrap()
+        .1
+        .split("\n\n")
+        .next()
+        .unwrap();
+    let documented: std::collections::BTreeSet<_> = table
+        .lines()
+        .filter_map(|line| {
+            line.strip_prefix("| `")
+                .and_then(|line| line.split_once('`').map(|(name, _)| name))
+        })
+        .collect();
+    let codes: std::collections::BTreeSet<_> = crate::exact_runner::FailureCode::ALL
+        .into_iter()
+        .map(|code| code.name())
+        .collect();
+    assert_eq!(documented, codes);
+    assert!(crate::exact_runner::FailureCode::from_name("unknown").is_some());
+    for code in crate::exact_runner::FailureCode::ALL {
+        let name = code.name();
+        assert!(grammar.contains(&format!("| `{name}` |")), "missing {name}");
+    }
+    let row = grammar
+        .lines()
+        .find(|line| line.starts_with("| `fail fetch "))
+        .unwrap();
+    for word in contract_syntax::FetchFailure::WORDS.split(", ") {
+        assert!(row.contains(&format!("`{word}`")), "missing {word}");
+    }
+    let guide = std::fs::read_to_string(site_page("contract.md")).unwrap();
+    assert!(guide.contains("seven codes of its own"));
+    assert!(grammar.contains("one of the seven"));
 }

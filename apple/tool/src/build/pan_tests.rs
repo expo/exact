@@ -172,6 +172,14 @@ fn only_a_layout_pan_with_an_axis_links_early_scroll_arbitration() {
     for (view, axis) in [
         (r#"view translate="8px 0px""#, false),
         ("view pan=shift", false),
+        (
+            "view pan=shift:\n      box -exact-pan-start=\"none\"",
+            false,
+        ),
+        (
+            "view pan=shift:\n      box -exact-pan-start=\"none\" disabled=true",
+            false,
+        ),
         (r#"view touch-action="pan-y""#, false),
         (r#"view pan=shift touch-action="auto""#, false),
         (r#"view pan=shift touch-action="none""#, false),
@@ -294,6 +302,11 @@ fn check_pan_links(view: &str, axis: bool, selection: bool) {
     let linked = |file: &str| sources.iter().any(|path| path.ends_with(file));
     assert_eq!(linked("AxisLayoutPan.swift"), axis, "{view}");
     assert_eq!(
+        linked("DisabledPan.swift"),
+        view.contains("disabled=true"),
+        "{view}"
+    );
+    assert_eq!(
         links.contains("func scrollDirection("),
         pan && !axis,
         "{view}"
@@ -327,6 +340,10 @@ fn layout_pan_selects_the_condition_reader() {
     for pan in [
         "",
         "pan=shift",
+        "pan=shift:\n      text \"exact-pan-start\"\n      box",
+        "width=100:\n      box pan=shift\n      box -exact-pan-start=\"none\"",
+        r#"-exact-pan-start="none""#,
+        "pan=shift:\n      box -exact-pan-start=\"none\"",
         "pan=(x > 0 ? none : shift)",
         r#"pan=shift -exact-pan-start="left 20px""#,
         r#"pan=shift -exact-pan-start=(x > 0 ? "auto" : "left 20px")"#,
@@ -334,7 +351,9 @@ fn layout_pan_selects_the_condition_reader() {
         let plan = contract::compile(&format!(
             "component App:\n  state x = 0\n  action shift(dx: number, dy: number):\n    x = x + dx\n  view:\n    column {pan}:\n      text x.toString()\n"
         )).unwrap();
-        let expected = pan.contains('?') || pan.contains("-exact-pan-start");
+        // Without a pan in the plan, `none` stops nothing.
+        let expected =
+            pan.contains("pan=") && (pan.contains('?') || pan.contains("-exact-pan-start="));
         let bindings = native_session::Host::default()
             .layout_pan()
             .transform()

@@ -1,0 +1,529 @@
+//! `showPopover`, `togglePopover` and `hidePopover` from an action, without a window
+//! (LLP 1271.005 D13).
+#![cfg(feature = "standard")]
+mod support;
+use exact_windows::{popover::Edge, Display, Held, Input};
+use exact_windows_app::Standard;
+use support::*;
+
+const PAGE: &str = r#"component App:
+  state said = ""
+  state wide = false
+  state present = true
+  action show:
+    showPopover("info", source="far")
+  action near:
+    showPopover("info", source="near")
+  action alone:
+    showPopover("info")
+  action toggle:
+    togglePopover("info", source="near")
+  action hide:
+    hidePopover("info")
+  action grow:
+    wide = !wide
+  action drop:
+    present = false
+  action told(e: ToggleEvent):
+    said = said + e.oldState + ">" + e.newState + " "
+  view:
+    column align-items="start":
+      scroll height=300 width=380 testId="page":
+        if wide:
+          box height=30
+        button "Show" press=show testId="show" height=30
+        row gap=20 align-items="start":
+          if present:
+            text "Near" id="near" height=20 width=60
+          button "Far" id="far" testId="far" height=40 width=60
+        box height=600
+      row:
+        button "Move" press=near testId="move"
+        button "Alone" press=alone testId="alone"
+        button "Toggle" press=toggle testId="toggle"
+        button "Hide" press=hide testId="hide"
+        button "Grow" press=grow testId="grow"
+        button "Drop" press=drop testId="drop"
+      column id="info" popover="manual" toggle=told width=120 height=50 testId="info":
+        input aria-label="Name" testId="name"
+      text said testId="said"
+"#;
+
+fn rect(d: &Display<Standard>, name: &str) -> Option<[i32; 4]> {
+    let node = d.host.find(name)?;
+    let controls = &d.host.presented()?.controls;
+    let r = controls.iter().find(|c| c.node == node)?.rect;
+    Some([r.x, r.y, r.w, r.h])
+}
+
+/// The left and the top edge of the open panel.
+fn corner(d: &Display<Standard>, name: &str) -> Option<(i32, i32)> {
+    rect(d, name).map(|[x, y, ..]| (x, y))
+}
+
+fn said(d: &Display<Standard>) -> String {
+    d.host.text("said").unwrap()
+}
+
+fn escape(d: &mut Display<Standard>) {
+    send(d, Input::Stroke("Escape", Held::default(), false));
+}
+
+#[test]
+fn an_action_opens_a_panel_beside_its_source_and_moves_it() {
+    let mut d = open(PAGE);
+    assert_eq!(rect(&d, "info"), None);
+    click(&mut d, "show");
+    let far = rect(&d, "far").unwrap();
+    assert_eq!(corner(&d, "info"), Some((far[0], far[1] + far[3])));
+    assert_eq!(said(&d), "closed>open ");
+
+    // It opens once, and a call without a source leaves it where it is.
+    click(&mut d, "show");
+    click(&mut d, "alone");
+    assert_eq!(corner(&d, "info"), Some((far[0], far[1] + far[3])));
+
+    // Text that nobody can press can be a source too.
+    click(&mut d, "move");
+    assert_eq!(corner(&d, "info"), Some((0, 50)));
+    assert_eq!(said(&d), "closed>open ");
+
+    click(&mut d, "grow");
+    assert_eq!(corner(&d, "info"), Some((0, 80)));
+    send(&mut d, Input::Wheel(10, 10, 20.));
+    show(&mut d);
+    assert_eq!(corner(&d, "info"), Some((0, 60)));
+
+    click(&mut d, "hide");
+    assert_eq!(rect(&d, "info"), None);
+    assert_eq!(said(&d), "closed>open open>closed ");
+    click(&mut d, "hide");
+    assert_eq!(said(&d), "closed>open open>closed ");
+}
+
+#[test]
+fn a_toggle_opens_and_closes_a_panel() {
+    let mut d = open(PAGE);
+    click(&mut d, "toggle");
+    assert_eq!(corner(&d, "info"), Some((0, 50)));
+    click(&mut d, "toggle");
+    assert_eq!(rect(&d, "info"), None);
+    assert_eq!(said(&d), "closed>open open>closed ");
+}
+
+#[test]
+fn a_press_on_the_button_that_opened_a_panel_leaves_it_to_the_action() {
+    let source = PAGE.replace("popover=\"manual\"", "popover=\"auto\"");
+    for (button, open_after) in [("toggle", false), ("move", true)] {
+        let mut d = open(&source);
+        click(&mut d, button);
+        click(&mut d, button);
+        assert_eq!(rect(&d, "info").is_some(), open_after, "{button}");
+        let events = if open_after { "" } else { "open>closed " };
+        assert_eq!(said(&d), format!("closed>open {events}"), "{button}");
+    }
+}
+
+#[test]
+fn a_press_elsewhere_closes_a_panel_of_an_action() {
+    let source = PAGE
+        .replace("popover=\"manual\"", "popover=\"auto\"")
+        .replace(
+            "testId=\"toggle\"",
+            "testId=\"toggle\" retainFocus=true aria-keyshortcuts=\"Control+I\"",
+        );
+    // The source is a button that does nothing with the panel.
+    let mut d = open(&source);
+    click(&mut d, "show");
+    click(&mut d, "far");
+    assert_eq!(rect(&d, "info"), None);
+
+    // The button that ran the action keeps the focus where it is.
+    click(&mut d, "hide");
+    let focus = d.host.focus();
+    click(&mut d, "toggle");
+    assert_eq!(d.host.focus(), focus);
+    assert!(rect(&d, "info").is_some());
+    click(&mut d, "toggle");
+    assert_eq!(rect(&d, "info"), None);
+
+    // The key of a button opens the panel while another button has the focus.
+    let key = || {
+        let held = Held {
+            control: true,
+            ..Held::default()
+        };
+        Input::Stroke("i", held, false)
+    };
+    send(&mut d, key());
+    assert!(rect(&d, "info").is_some());
+    click(&mut d, "hide");
+    send(&mut d, key());
+    click(&mut d, "toggle");
+    assert_eq!(rect(&d, "info"), None);
+    send(&mut d, key());
+    assert!(rect(&d, "info").is_some());
+    let (x, y) = middle(&d, "hide");
+    send(&mut d, Input::Down(x, y));
+    assert_eq!(rect(&d, "info"), None);
+}
+
+/// The panel opens again out of view each time that it closes. The window still has to hear
+/// its next input.
+#[test]
+fn a_panel_that_opens_again_when_it_closes_does_not_hold_the_window() {
+    let source = PAGE.replace(
+        "e.newState + \" \"\n",
+        "e.newState + \" \"\n    if e.newState == \"closed\":\n      showPopover(\"info\", source=\"near\")\n",
+    );
+    let mut d = open(&source);
+    click(&mut d, "move");
+    send(&mut d, Input::Wheel(10, 10, 200.));
+    assert_eq!(rect(&d, "info"), None);
+    send(&mut d, Input::Wheel(10, 10, -200.));
+    click(&mut d, "move");
+    assert_eq!(corner(&d, "info"), Some((0, 50)));
+}
+
+#[test]
+fn a_panel_without_a_source_stands_in_the_middle_of_the_window() {
+    let mut d = open(PAGE);
+    click(&mut d, "alone");
+    let middle = |w: u32, h: u32| Some(((w as i32 - 120) / 2, (h as i32 - 50) / 2));
+    assert_eq!(corner(&d, "info"), middle(SIZE.0, SIZE.1));
+    send(&mut d, Input::Resize((500, 460), 96));
+    show(&mut d);
+    assert_eq!(corner(&d, "info"), middle(500, 460));
+    // A later call gives it a place.
+    click(&mut d, "move");
+    assert_eq!(corner(&d, "info"), Some((0, 50)));
+}
+
+#[test]
+fn a_panel_closes_when_its_source_leaves() {
+    for leave in ["drop", "wheel"] {
+        let mut d = open(PAGE);
+        click(&mut d, "move");
+        assert!(rect(&d, "info").is_some());
+        if leave == "drop" {
+            click(&mut d, "drop");
+        } else {
+            // Without another input.
+            send(&mut d, Input::Wheel(10, 10, 200.));
+        }
+        assert_eq!(rect(&d, "info"), None, "{leave}");
+        assert_eq!(said(&d), "closed>open open>closed ", "{leave}");
+    }
+}
+
+#[test]
+fn a_dismissed_panel_returns_the_focus_and_tells_the_app() {
+    let source = PAGE.replace("popover=\"manual\"", "popover=\"auto\"");
+    for how in ["escape", "outside"] {
+        let mut d = open(&source);
+        click(&mut d, "show");
+        click(&mut d, "name");
+        assert_eq!(d.host.focus(), d.host.find("name"));
+        match how {
+            "escape" => {
+                let field = d.forms().active.unwrap().face.field;
+                let key = d
+                    .targets()
+                    .field_key(field, "Escape", Held::default(), false);
+                d.deliver(key, |f, _| Ok(f)).unwrap();
+            }
+            _ => press(&mut d, 390, 390),
+        }
+        assert_eq!(rect(&d, "info"), None, "{how}");
+        // The button that ran the action, not the source of the panel.
+        assert_eq!(d.host.focus(), d.host.find("show"), "{how}");
+        assert_eq!(said(&d), "closed>open open>closed ", "{how}");
+    }
+}
+
+#[test]
+fn hiding_a_panel_that_moved_returns_the_focus_to_where_it_was() {
+    let inside = "        button \"Close\" press=hide testId=\"close\"\n        button \"Here\" press=near testId=\"here\"\n";
+    let source = PAGE
+        .replace("height=50 testId=\"info\"", "testId=\"info\"")
+        .replace("      text said", &format!("{inside}      text said"));
+    let mut d = open(&source);
+    click(&mut d, "show");
+    click(&mut d, "here");
+    assert_eq!(corner(&d, "info"), Some((0, 50)));
+    assert_eq!(d.host.focus(), d.host.find("here"));
+    click(&mut d, "close");
+    assert_eq!(rect(&d, "info"), None);
+    assert_eq!(d.host.focus(), d.host.find("show"));
+}
+
+#[test]
+fn a_panel_in_a_dialog_stays_above_it() {
+    let source = r##"component App:
+  action both:
+    showModal("sheet")
+    showPopover("info", source="field")
+  action info:
+    showPopover("info", source="field")
+  action outer:
+    showPopover("page", source="open")
+  view:
+    column:
+      button "Open" id="open" press=both testId="open"
+      dialog id="sheet" aria-label="Sheet" testId="sheet" width=300 height=200 background-color="#ffffff":
+        text "Name" id="field" height=20
+        button "Info" press=info testId="again"
+        button "Page" press=outer testId="outer"
+        column id="info" popover="auto" width=100 height=60 background-color="#a10000" testId="info":
+          button "Done" testId="done"
+      column id="page" popover="auto" testId="page":
+        text "Page"
+"##;
+    let mut d = open(source);
+    click(&mut d, "open");
+    let [x, y, w, h] = rect(&d, "info").unwrap();
+    assert_eq!(pixel(&d, x + w - 5, y + h - 5), 0xa10000);
+    // Escape closes the panel first, and then the dialog. The focus stays in the dialog.
+    click(&mut d, "done");
+    escape(&mut d);
+    assert_eq!(rect(&d, "info"), None);
+    assert_eq!(d.host.focus(), d.host.find("again"));
+    assert!(rect(&d, "again").is_some());
+    click(&mut d, "again");
+    assert_eq!(rect(&d, "info"), Some([x, y, w, h]));
+    escape(&mut d);
+    // A panel of the page cannot open over the dialog.
+    click(&mut d, "outer");
+    assert_eq!(rect(&d, "page"), None);
+    escape(&mut d);
+    assert_eq!(rect(&d, "again"), None);
+}
+
+#[test]
+fn an_action_in_a_panel_can_open_another_beside_it() {
+    let source = r#"component App:
+  action first:
+    showPopover("one", source="open")
+  action second:
+    showPopover("two", source="inside")
+  action third:
+    showPopover("three", source="open")
+  action deep:
+    showPopover("one", source="leaf")
+  view:
+    column align-items="start":
+      button "Open" id="open" press=first testId="open"
+      column id="one" popover="auto" width=120 testId="one":
+        button "Two" id="inside" press=second testId="second"
+        button "Three" press=third testId="third"
+      column id="two" popover="auto" width=120 testId="two":
+        button "Leaf" id="leaf" press=deep testId="leaf"
+      column id="three" popover="auto" width=120 testId="three":
+        text "Three"
+"#;
+    let mut d = open(source);
+    let shown = |d: &Display<Standard>| ["one", "two", "three"].map(|id| rect(d, id).is_some());
+    click(&mut d, "open");
+    click(&mut d, "second");
+    assert_eq!(shown(&d), [true, true, false]);
+    // A panel cannot stand beside a part of itself or of a panel that it opened.
+    click(&mut d, "leaf");
+    assert_eq!(shown(&d), [true, true, false]);
+    escape(&mut d);
+    assert_eq!(shown(&d), [true, false, false]);
+    // An automatic panel beside the page closes the one that it does not belong to.
+    click(&mut d, "third");
+    assert_eq!(shown(&d), [false, false, true]);
+    assert_eq!(d.host.focus(), d.host.find("open"));
+}
+
+#[test]
+fn an_action_opens_a_menu_of_the_system() {
+    let source = r#"component App:
+  state said = ""
+  action show:
+    showPopover("menu", source="label")
+  action alone:
+    showPopover("menu")
+  action told(e: ToggleEvent):
+    said = said + e.newState + " "
+  action save:
+    said = said + "saved "
+  view:
+    column align-items="start":
+      button "Show" press=show testId="show" height=30
+      text "Report" id="label" height=20 width=60
+      button "Alone" press=alone testId="alone"
+      column id="menu" popover="auto" role="menu" toggle=told:
+        button "Save" press=save
+      text said testId="said"
+"#;
+    let mut d = open(source);
+    click(&mut d, "show");
+    let menu = d.popover().unwrap();
+    assert_eq!(
+        (menu.across, menu.down),
+        ((0, Edge::Near), (50, Edge::Near))
+    );
+    let row = menu.menu.rows[0].as_ref().unwrap();
+    let picked = Some((row.node, row.generation));
+    d.host.close_menu(menu.menu.serial, picked).unwrap();
+    show(&mut d);
+    assert_eq!(said(&d), "open saved closed ");
+    assert_eq!(d.popover(), None);
+
+    click(&mut d, "alone");
+    let menu = d.popover().unwrap();
+    let middle = ((200, Edge::Middle), (200, Edge::Middle));
+    assert_eq!((menu.across, menu.down), middle);
+    assert_eq!(menu.beside, None);
+
+    // A minimized window shows no menu.
+    assert_eq!(d.settle_popover(true).unwrap(), None);
+    assert_eq!(said(&d), "open saved closed open closed ");
+
+    // Without a source it stands at the box that it names itself.
+    let source = source
+        .replace("id=\"label\"", "id=\"label\" anchor-name=\"--label\"")
+        .replace("role=\"menu\"", "role=\"menu\" position-anchor=\"--label\"");
+    let mut d = open(&source);
+    click(&mut d, "alone");
+    let menu = d.popover().unwrap();
+    assert_eq!(
+        (menu.across, menu.down),
+        ((0, Edge::Near), (50, Edge::Near))
+    );
+}
+
+#[test]
+fn a_command_names_an_element_by_its_id_alone() {
+    let source = PAGE
+        .replace("testId=\"show\"", "testId=\"info\"")
+        .replace(
+            "id=\"info\" popover=\"manual\"",
+            "id=\"info\" popover=\"auto\"",
+        )
+        .replace(
+            "width=120 height=50 testId=\"info\"",
+            "width=120 height=50 testId=\"panel\"",
+        )
+        .replace("testId=\"page\"", "testId=\"near\"");
+    let mut d = open(&source);
+    click(&mut d, "move");
+    assert_eq!(corner(&d, "panel"), Some((0, 50)));
+    click(&mut d, "hide");
+    assert_eq!(rect(&d, "panel"), None);
+}
+
+/// A page under the open one and a page under a dialog stay mounted with popovers of the same id.
+#[test]
+fn a_command_opens_the_popover_of_the_screen_in_front() {
+    let dialog = r##"component App:
+  action sheet:
+    showModal("sheet")
+  action show:
+    showPopover("info", source="here")
+  view:
+    column:
+      button "Open" id="here" press=sheet testId="open"
+      column id="info" popover="auto" testId="behind":
+        text "Behind"
+      dialog id="sheet" aria-label="Sheet" width=300 height=200:
+        button "Info" id="here" press=show testId="show"
+        column id="info" popover="auto" testId="front":
+          text "Front"
+"##;
+    let route = r##"routes nav:
+  home "/" Home:
+    edit "/edit" Edit
+component App:
+  view:
+    column width="100%" height="100%":
+      outlet
+component Home:
+  action edit:
+    nav = push(nav, "/edit")
+  view:
+    column width="100%" height="100%":
+      button "Edit" id="here" press=edit testId="open"
+      column id="info" popover="auto" testId="behind":
+        text "Behind"
+component Edit:
+  action show:
+    showPopover("info", source="here")
+  view:
+    column width="100%" height="100%":
+      button "Info" id="here" press=show testId="show"
+      column id="info" popover="auto" testId="front":
+        text "Front"
+"##;
+    // The order in which the display finds its elements differs from run to run.
+    for source in [dialog, route].repeat(6) {
+        let mut d = open(source);
+        click(&mut d, "open");
+        click(&mut d, "show");
+        assert!(rect(&d, "front").is_some(), "{source}");
+        assert!(rect(&d, "behind").is_none());
+    }
+}
+
+#[test]
+fn escape_closes_a_panel_and_tells_the_app_in_one_frame() {
+    let mut d = open(&PAGE.replace("popover=\"manual\"", "popover=\"auto\""));
+    click(&mut d, "show");
+    let key = d
+        .targets()
+        .capture(Input::Stroke("Escape", Held::default(), false));
+    let mut frames = 0;
+    let shown = d.deliver(key, |frame, _| {
+        frames += 1;
+        Ok(frame)
+    });
+    assert!(shown.unwrap());
+    assert_eq!(said(&d), "closed>open open>closed ");
+    assert_eq!(frames, 1);
+}
+
+#[test]
+fn a_menu_whose_own_box_is_gone_does_not_open() {
+    let source = r#"component App:
+  state present = true
+  action show:
+    showPopover("menu")
+  action drop:
+    present = false
+  view:
+    column align-items="start":
+      button "Show" press=show testId="show"
+      button "Drop" press=drop testId="drop"
+      if present:
+        text "Report" anchor-name="--label" height=20 width=60
+      column id="menu" popover="auto" role="menu" position-anchor="--label":
+        button "Save" press=drop
+"#;
+    let mut d = open(source);
+    click(&mut d, "show");
+    assert!(d.popover().is_some());
+    click(&mut d, "drop");
+    assert_eq!(d.settle_popover(false).unwrap(), None);
+    click(&mut d, "show");
+    assert_eq!(d.settle_popover(false).unwrap(), None);
+}
+
+/// The panel closes after a frame that kept no place of the text.
+#[test]
+fn a_menu_opens_beside_a_text_after_the_page_scrolled() {
+    let source = PAGE
+        .replace(
+            "e.newState + \" \"\n",
+            "e.newState + \" \"\n    if e.newState == \"closed\":\n      showPopover(\"menu\", source=\"label\")\n",
+        )
+        .replace(
+            "      text said",
+            "      column id=\"menu\" popover=\"auto\" role=\"menu\":\n        button \"Save\" press=hide\n      text \"Label\" id=\"label\"\n      text said",
+        );
+    let mut d = open(&source);
+    click(&mut d, "move");
+    send(&mut d, Input::Wheel(10, 10, 200.));
+    assert!(d.settle_popover(false).unwrap().is_some());
+}

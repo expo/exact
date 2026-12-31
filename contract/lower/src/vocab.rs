@@ -86,6 +86,9 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         "-exact-accessibility-action" => Some(
             "Designate one visible button with a press action. Use `page-next` or `magic-tap` on iOS, or `escape` on iOS and macOS.",
         ),
+        "-exact-glass-union" => Some(
+            "On iOS and macOS, sibling buttons that give the same name share one glass shape: `button \"Next\" buttonStyle=\"glass\" -exact-glass-union=\"pages\"`. The shape stays one when a button is disabled, and takes its new size when one comes or goes. `\"none\"` joins nothing. The name counts among the children of one element, so each row can use it again.",
+        ),
         "-exact-rotor" => Some(
             "On iOS and macOS, offer a named subset of a list in row order. The list can use `virtualized=true`. Write `-exact-rotor=Rotor(name=\"Missed answers\", keys=missedIds)` with a list of stable string keys.",
         ),
@@ -230,9 +233,9 @@ pub const COMPILE_ATTRS: &[CompileAttr] = &[
     },
     CompileAttr {
         name: crate::dataset::PAN_START,
-        accepts: r#""auto", or a side (left, right, top, bottom, inline-start, inline-end) and a positive length in px such as "inline-start 20px"; a literal or a choice between literals"#,
-        only: "an element with `pan` and no `gesture` on web, iOS, macOS or Android",
-        note: "The pan starts only if the finger or mouse lands inside the element's box, within that distance of that side. A drag that starts elsewhere calls none of its handlers and is left to a `pan` around the element. A pan that has started continues anywhere. With auto, the default, it can start at any point.",
+        accepts: r#""auto", "none", or a side (left, right, top, bottom, inline-start, inline-end) and a positive length in px such as "inline-start 20px"; a literal or a choice between literals"#,
+        only: "an element with `pan` and no `gesture` on web, iOS, macOS or Android. Use `none` on a layout box (such as a `row` or `column`), button or link inside it",
+        note: "The pan starts only if the finger or mouse lands inside the element's box, within that distance of that side. A drag that starts elsewhere calls none of its handlers and is left to a `pan` around the element. A pan that has started continues anywhere. With auto, the default, it can start at any point. A drag that starts on an element with none starts no `pan` around that element.",
     },
     CompileAttr {
         name: crate::dataset::FRAME_SIZING,

@@ -137,6 +137,7 @@ final class NavigationPicker: UITableViewController {
     }
     cell.contentConfiguration = content
     cell.accessoryType = row == chosen ? .checkmark : .none
+    cell.isAccessibilityElement = true
     cell.accessibilityLabel = [option.name ?? option.label, option.line].compactMap { $0 }
       .joined(separator: ", ")
     var traits: UIAccessibilityTraits = row == chosen ? [.button, .selected] : .button

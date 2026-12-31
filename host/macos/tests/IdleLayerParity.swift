@@ -93,6 +93,7 @@ struct MacGroupedLines {
 }
 
 struct MacPointerTarget {
+  var stopsPan: Bool { false }
   var takesDrag = false
   var hits = false
 }

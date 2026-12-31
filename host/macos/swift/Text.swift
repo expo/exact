@@ -78,6 +78,12 @@ func measurePlainTextMac(
   }
 }
 
+@inline(__always) private func editorMetrics<T>(
+  _: T, _: @autoclosure () -> CTFont, _: Float, _: CGFloat
+)
+  -> ExactSceneMetrics?
+{ nil }
+
 @inline(__always) private func verticalMetrics<T>(
   _: T, _: NSAttributedString, _: @autoclosure () -> CTFont, _: CGFloat?, _: Float
 ) -> ExactSceneMetrics? { nil }
@@ -148,6 +154,11 @@ func measureStyledTextMac(
         return
       }
       let width = fittingWidth(offer, label, p.wrap, &breaks)
+      if p.field >= 2, fixedLine(lineHeight) == nil,
+        let metrics = editorMetrics(label, font as CTFont, width, lineRoom(lineHeight))
+      {
+        return answer(withFieldBorder(metrics, p, font), width)
+      }
       let measured = measureMacLabel(
         text, label, font: font, spacing: run.style.spacing,
         width: CGFloat(width), clamp: clamp, lineHeight: lineHeight,

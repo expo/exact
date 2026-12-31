@@ -561,6 +561,7 @@ impl<
         }
         let back = name == "BrowserBack" || (name == "ArrowLeft" && held.alt && !held.control);
         if (back || name == "Escape") && self.menu_back(repeat) {
+            self.settle()?;
             return Ok(self.after());
         }
         let field = |host: &Self| host.live_focus().filter(|&focus| host.editable(focus));

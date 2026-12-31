@@ -36,6 +36,11 @@ fn properties(confirm_leave: bool) -> impl Iterator<Item = PropId> {
                 || opens_any_plan()
                 || env::var_os("CARGO_CFG_EXACT_LIST_ROTORS").is_some()
         })
+        .filter(|&id| {
+            id != PropId::GlassUnion
+                || opens_any_plan()
+                || env::var_os("CARGO_CFG_EXACT_GLASS_UNIONS").is_some()
+        })
         .filter(|&id| id != PropId::AccessibilityAction || accessibility_actions())
         .filter(move |&id| interest || id != PropId::Interestfor)
         .filter(move |&id| {

@@ -271,6 +271,8 @@ pub struct VNextSyntax {
     /// The most UTF-8 bytes that the server takes for a field, keyed like `field_defaults`:
     /// a generated client writes it after the field, as `// 1 to 120 bytes.`
     pub byte_bounds: BTreeMap<(String, String), u32>,
+    /// The list fields marked `skip invalid`, keyed like `field_defaults`.
+    pub skipped_fields: BTreeMap<(String, String), Span>,
     /// Shorthand string-vocabulary enums (`enum Sort = *"featured" | "price-asc"`).
     pub enum_vocabs: BTreeMap<String, EnumVocab>,
     /// Inline bounded scalar refinements (`number where lo..hi`, `string where !isEmpty`).
@@ -358,6 +360,7 @@ impl VNextSyntax {
         self.prop_defaults.extend(other.prop_defaults);
         self.field_defaults.extend(other.field_defaults);
         self.byte_bounds.extend(other.byte_bounds);
+        self.skipped_fields.extend(other.skipped_fields);
         self.enum_vocabs.extend(other.enum_vocabs);
         self.refinements.extend(other.refinements);
         self.fragments.extend(other.fragments);

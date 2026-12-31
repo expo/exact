@@ -1675,8 +1675,9 @@ without rendering their rows
 also changes the record of the tab. Under the same name only its stack can
 differ, so the tab renders again and keeps its children. Each site under it
 that reads the tab beyond `name` renders again, also where only a handler
-reads it. A component call whose arguments or content read the stack renders
-its whole body. Every other page stands with the record it captured
+reads it. A shared component that reads only the name of a `Tab` prop can
+receive the name alone. A call whose arguments or content read the stack
+renders its whole body. Every other page stands with the record it captured
 (`a_stack_in_a_tab_changes_without_rendering_the_pages_that_stay`).
 
 A virtualized list that uses the router as its source keeps its window

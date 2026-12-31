@@ -372,6 +372,8 @@ pub mod net_error_kind {
     pub const INVALID_INPUT: u8 = 8;
     /// malformed HTTP/WebSocket framing, invalid UTF-8 from peer, or redirect/size limit
     pub const PROTOCOL: u8 = 9;
+    /// proof that no server has the request, or that the only one refused it with 401
+    pub const UNSENT: u8 = 10;
 }
 
 pub mod transfer_event {

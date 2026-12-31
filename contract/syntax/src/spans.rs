@@ -131,6 +131,9 @@ impl VisitSpans for VNextSyntax {
         for value in self.field_defaults.values_mut() {
             visit(&mut value.span);
         }
+        for span in self.skipped_fields.values_mut() {
+            visit(span);
+        }
         for v in self.enum_vocabs.values_mut() {
             v.span.visit_spans(visit);
         }
@@ -249,7 +252,7 @@ structs! {
     PropertyDecl { span, kind, name, lines }
     PropertyLine { span, form }
     FnDecl { name, params, ret, body, span }
-    SourceDecl { name, params, profile, shape, lines, streamed, span }
+    SourceDecl { name, params, profile, shape, lines, streamed, skips, span }
     SourceLine { key, words, span }
     ModuleDecl { name, declared, package, extension, kind, options, words, answers, args, raised, hold, budget, handler, live, local_read, request, sync, data_only, imported, view_only, command_view, substitute, span }
     PlatformWords { platform, package, words }
@@ -341,7 +344,7 @@ record_variants! {
         Pick { target, paths, failed, span }, Authorize { cancel, span }, Clipboard { target, edit, text, span },
         Clock { arg, span }, Reload { span }, Close { span }, Back { span }, Resize { width, height, span }, Screenshot { path, span }, ExpectRefusal { target, span }, ExpectTree { target, present, span }, ExpectDisabled { target, disabled, span }, ExpectFocused { target, span },
         Fold { degrees, span }, Rotate { orientation, span }, KeyboardHeight { points, span }, AwaitKeyboard { overlap, span },
-        ScreenshotRegion { target, rect, name, within, span },
+        ScreenshotRegion { target, rect, name, within, except, span },
         RememberLayout { target, name, span },
         ExpectLayout { target, dimension, comparison, value, tolerance, span },
         ExpectDrag { target, kind, present, value, name, span },
