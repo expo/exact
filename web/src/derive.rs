@@ -784,25 +784,24 @@ fn row_scalar(plan: &Plan, body: Code, remaining: &mut usize) -> bool {
     })
 }
 
-// The record already checks its inputs. Read it once, in the body,
-// so a field or its comparison to a short literal needs no second cache.
+// A single source checks its own inputs. A projection or comparison
+// with a bounded literal can read that source without a second cache.
 fn row_field(plan: &Plan, body: Code) -> bool {
-    use Opcode::{Eq, Field, LoadDerive, Ne, Return, Str};
+    use Opcode::{Eq, Field, Ge, Gt, Le, LoadDerive, Lt, Ne, Number, Return, Str};
     let mut ops = instructions(plan.code(body)).map(Result::unwrap);
-    if !plan.facts.derive_cache.get()
-        || !ops.next().is_some_and(|i| i.op == LoadDerive)
-        || !ops.next().is_some_and(|i| i.op == Field)
-    {
+    if !plan.facts.derive_cache.get() || !ops.next().is_some_and(|i| i.op == LoadDerive) {
         return false;
     }
-    let Some(tail) = ops.find(|i| i.op != Field) else {
+    let Some((fields, tail)) = ops.by_ref().enumerate().find(|(_, i)| i.op != Field) else {
         return false;
     };
     let direct = match tail.op {
-        Return => true,
-        Str if plan.str(exact_plan::StrId(tail.args[0] as u32)).len() <= 32 => {
-            ops.next().is_some_and(|i| matches!(i.op, Eq | Ne))
-                && ops.next().is_some_and(|i| i.op == Return)
+        Return => fields > 0,
+        Str if fields == 0 || plan.str(exact_plan::StrId(tail.args[0] as u32)).len() > 32 => false,
+        Str | Opcode::None | Number => {
+            ops.next().is_some_and(|i| {
+                matches!(i.op, Eq | Ne) || tail.op == Number && matches!(i.op, Lt | Le | Gt | Ge)
+            }) && ops.next().is_some_and(|i| i.op == Return)
         }
         _ => false,
     };

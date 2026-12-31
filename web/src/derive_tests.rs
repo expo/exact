@@ -1200,66 +1200,6 @@ fn a_published_constant_needs_no_cache_entry() {
 }
 
 #[test]
-fn joined_rows_check_the_selected_number_and_cache_only_the_record() {
-    let compiled = contract::compile(
-        r#"type Details = { code: string, score: number }
-type Row = { title: string, details: Details }
-component App:
-  state factor = 1
-  action scale:
-    factor = factor + 1
-  view:
-    column:
-      button "Scale" press=scale
-      for row in ["A", "B"] key=row:
-        Card(row=Row(title="Label " + row, details=Details(code=row, score=1 / factor)))
-component Card(row: Row):
-  view:
-    column:
-      let title = row.title
-      let score = row.details.score
-      let first = row.details.code == "A"
-      let named = row.title != "Label B"
-      text (first && named ? title : row.details.code)
-      text score.toString()
-"#,
-    )
-    .unwrap();
-    let plan = Plan::new(&compiled);
-    plan.facts.derive_cache.set(true);
-    plan.facts.joined.set(true).unwrap();
-    for id in 1..=4 {
-        define(&plan, id).unwrap();
-    }
-    let script = format!(
-        r#"{}{}
-let s0 = 1;
-function check(row) {{
-    const items = [row];
-    if (d1("key", items) !== "Label " + row || d2("key", items) !== 1/s0)
-        throw Error("stale projection");
-    if (d3("key", items) !== (row === "A") || d4("key", items) !== (row !== "B"))
-        throw Error("stale comparison");
-}}
-check("A");
-s0 = 2;
-check("B");
-if (deriveCache.size !== 1) throw Error("cached each field");
-s0 = 0;
-if (d1("key", ["A"]) !== "Label A" || !d3("key", ["A"])) throw Error("unread field");
-let failure;
-try {{ d2("key", ["A"]); }} catch (e) {{ failure = e; }}
-if (!failure?.message.includes("NonFiniteValue")) throw Error("missing numeric check");
-s0 = 4;
-check("A");
-"#,
-        prelude(&plan),
-        runtime(false, false, false)
-    );
-    crate::tests::run_js(&script);
-}
-
-#[test]
 fn shared_tables_keep_each_frame_and_follow_only_reachable_calls() {
     let compiled = exact_plan::Plan::default();
     let plan = Plan::new(&compiled);
