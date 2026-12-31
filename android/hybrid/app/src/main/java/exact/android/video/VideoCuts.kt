@@ -6,12 +6,14 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.media.MediaPlayer
+import android.media.PlaybackParams
 import android.os.Handler
 import android.os.Looper
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
+import kotlin.math.ceil
 import kotlin.math.roundToLong
 
 internal const val VIDEO_CUTS = true
@@ -25,6 +27,7 @@ internal fun cuts(list: String): List<Cut> {
     var offset = 0L
     var last = 0L
     fun time(s: String): Long {
+        require(s.all { it in "0123456789.+-eE" })
         val t = s.toDouble()
         require(t >= 0 && t <= Int.MAX_VALUE / 1000.0)
         return (t * 1_000_000).roundToLong()
@@ -133,6 +136,10 @@ internal fun MediaPlayer.prepareCuts(
 
 internal fun MediaPlayer.cutEnd(length: Int) = (this as? Preview)?.end ?: length
 
+internal fun MediaPlayer.cutPosition() = (this as Preview).positionForReport()
+
+internal fun MediaPlayer.finishCuts() = (this as Preview).finish()
+
 private class Preview : MediaPlayer(), Runnable {
     private val main = Handler(Looper.getMainLooper())
     private var worker: Thread? = null
@@ -157,7 +164,7 @@ private class Preview : MediaPlayer(), Runnable {
                         reader.release()
                     }
                     val input = FileInputStream(file)
-                    main.post {
+                    val posted = main.post {
                         input.use {
                             if (worker === thread) try {
                                 clock = CutClock(plan, report)
@@ -169,6 +176,7 @@ private class Preview : MediaPlayer(), Runnable {
                             }
                         }
                     }
+                    if (!posted) input.close()
                 } finally {
                     file.delete()
                 }
@@ -184,6 +192,13 @@ private class Preview : MediaPlayer(), Runnable {
     override fun getCurrentPosition(): Int {
         val ms = super.getCurrentPosition()
         return if (::clock.isInitialized) clock.source(ms) else ms
+    }
+
+    // A time update can reach the next cut before the boundary timer runs.
+    fun positionForReport(): Int {
+        val ms = super.getCurrentPosition()
+        clock.advance(ms)
+        return clock.source(ms)
     }
 
     override fun seekTo(ms: Long, mode: Int) {
@@ -208,17 +223,19 @@ private class Preview : MediaPlayer(), Runnable {
         schedule()
     }
 
-    override fun run() {
-        val left = clock.advance(super.getCurrentPosition()) ?: return
-        main.postDelayed(this, left.coerceIn(8, 100))
+    override fun setPlaybackParams(params: PlaybackParams) {
+        super.setPlaybackParams(params)
+        schedule()
     }
 
-    override fun setOnCompletionListener(listener: OnCompletionListener?) {
-        super.setOnCompletionListener { player ->
-            main.removeCallbacks(this)
-            clock.advance(Int.MAX_VALUE)
-            listener?.onCompletion(player)
-        }
+    override fun run() {
+        val left = clock.advance(super.getCurrentPosition()) ?: return
+        main.postDelayed(this, ceil(left / playbackParams.speed).toLong().coerceIn(8, 100))
+    }
+
+    fun finish() {
+        main.removeCallbacks(this)
+        clock.advance(Int.MAX_VALUE)
     }
 
     override fun pause() {

@@ -1028,6 +1028,7 @@ internal class ExactVideoHost(
     private fun playhead(id: Int): Int? {
         val binding = bindings[id] ?: return savedPositions.at(id)?.positionMs
         val mp = binding.player?.takeIf { binding.prepared } ?: return null
+        if (VIDEO_CUTS && binding.spec.flags and FLAG_CUTS != 0) return mp.cutPosition()
         if (!VIDEO_PART) return mp.currentPosition
         val part = partOf(binding) ?: return mp.currentPosition
         val end = part.end(mp.duration)
@@ -1264,6 +1265,7 @@ internal class ExactVideoHost(
                 if (VIDEO_PART && part != null) {
                     if (binding.started) endPart(binding, player, part, stopped = true)
                 } else if (!binding.spec.loop) {
+                    if (VIDEO_CUTS && preview) player.finishCuts()
                     finish(binding, player, endOf(binding, player.duration))
                 }
             }
@@ -1294,13 +1296,17 @@ internal class ExactVideoHost(
                         turned = part.changed && part.turns(plays = saved?.ended == false && !effectivePaused(binding))
                     }
                     val part = partOf(binding)
+                    val paused = held(binding) || effectivePaused(binding)
+                    val length = if (VIDEO_CUTS && preview) endOf(binding, durationMs) else durationMs
+                    if (VIDEO_CUTS && preview) saved?.preparePreview(length, paused)
                     val from = saved?.positionMs?.takeIf { !turned }
+                    val past = VIDEO_CUTS && preview && saved?.completed == true
                     val plan = planPreparedPlayback(
-                        paused = held(binding) || effectivePaused(binding),
+                        paused = paused,
                         loop = cur.loop,
                         savedPositionMs = if (!VIDEO_PART || part == null) from else from?.let { part.within(it, durationMs) } ?: part.start,
-                        savedCompleted = saved?.ended == true && !turned,
-                        durationMs = durationMs,
+                        savedCompleted = past || saved?.ended == true && !turned,
+                        durationMs = length,
                     )
                     player.isLooping = cur.loop && partOf(binding) == null
                     applyVolume(binding, player)
@@ -1317,9 +1323,8 @@ internal class ExactVideoHost(
                         go(binding, player, plan.seekToMs, back = !turned, wait = preview || VIDEO_PART && part != null)
                         if (plan.seekToMs > 0) leavePoster(binding)
                     }
-                    if (plan.shouldStart) {
-                        start(binding, player)
-                    }
+                    if (plan.shouldStart) start(binding, player)
+                    else if (VIDEO_CUTS && past && !paused && saved?.ended != true) finish(binding, player, length)
                     binding.controls?.syncState()
                 } catch (_: Throwable) {
                 }
@@ -1337,6 +1342,7 @@ internal class ExactVideoHost(
                 mp.prepareCuts(context, spec.src, spec.bundled, spec.payload.substringAfter('\u0000'), { end ->
                     if (PLAYER_REPORTS && binding.player === mp) reports?.ends(binding.nodeId, end, goesOn = true)
                 }) {
+                    if (binding.player !== mp || destroyed) return@prepareCuts
                     releasePlayer(binding)
                     if (PLAYER_REPORTS) reports?.fails(binding.nodeId)
                 }
@@ -1449,7 +1455,7 @@ internal class ExactVideoHost(
     internal companion object {
         const val VIDEO_TAIL_MAGIC: Int = 0x45585644
         const val FLAG_CONTROLS: Int = 1 shl 5
-        private const val FLAG_CUTS = 1 shl 14
+        const val FLAG_CUTS = 1 shl 14
         /** The payload ends with the times of a part. */
         private const val FLAG_PART: Int = 1 shl 10
 
@@ -1486,8 +1492,6 @@ internal class ExactVideoHost(
             savedPositionMs: Int?,
             savedCompleted: Boolean,
             durationMs: Int,
-        ): PreparedPlaybackPlan {
-            return preparedPosition(paused, loop, savedPositionMs, savedCompleted, durationMs)
-        }
+        ) = preparedPosition(paused, loop, savedPositionMs, savedCompleted, durationMs)
     }
 }

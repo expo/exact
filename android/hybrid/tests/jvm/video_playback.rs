@@ -46,7 +46,12 @@ pub fn check(
             .arg(&out)
             .arg(app.join("video/ExactVideoHost.kt"))
             .arg(app.join("video/VideoGeometry.kt"))
-            .arg(app.join("VideoCutsStub.kt"))
+            .arg(app.join(if controls {
+                "video/VideoCuts.kt"
+            } else {
+                "VideoCutsStub.kt"
+            }))
+            .args(controls.then(|| root.join("tests/jvm/VideoCutPlaybackTest.kt")))
             .arg(app.join("video/VideoPositions.kt"))
             .args(controls.then(|| app.join("video/VideoAlpha.kt")))
             .arg(app.join(if controls {
@@ -97,8 +102,9 @@ pub fn check(
             "PlaybackLevelTest",
             "VideoPictureTest",
             "VideoStartTest",
+            "VideoCutPlaybackTest",
         ];
-        for suite in &suites[..if controls { 5 } else { 2 }] {
+        for suite in &suites[..if controls { 6 } else { 2 }] {
             let run = jdk
                 .command("java")
                 .arg("-cp")

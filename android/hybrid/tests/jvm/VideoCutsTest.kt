@@ -17,8 +17,8 @@ internal object VideoCutsTest {
         check(edit.seek(clock.source(2500).toLong()) == 1500L)
         check(edit.source(1500) == 5500)
         check(edit.advance(1500) == null)
-        for (bad in listOf("", "1", "1:1", "1:2,1:3", "1:Infinity", "-1:0")) {
-            check(runCatching { cuts(bad) }.isFailure)
+        for (bad in listOf("", "1", "1:1", "1:2,1:3", "1:Infinity", "-1:0", " 0 : 2 , 5 : 6 ", "1f:2")) {
+            check(runCatching { cuts(bad) }.isFailure) { "accepted <$bad>" }
         }
     }
 }
