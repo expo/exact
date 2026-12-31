@@ -790,8 +790,9 @@ pub(crate) fn lower_some(
         if deviation > 0. && drawn.is_ok() {
             // Its colours are those at rest.
             changes.truncate(before.2);
+            let is_image = matches!(drawing.figure.as_deref(), Some(Figure::Picture(_)));
             drawn = match fades.len() == before.3 {
-                true => crate::shade::soften(&mut out, before.0[0], deviation.into()),
+                true => crate::shade::soften(&mut out, before.0[0], deviation.into(), is_image),
                 false => Err("a blur of an svg".into()),
             };
         }

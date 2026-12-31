@@ -288,12 +288,13 @@ fn with_scene<R>(plan: exact_plan::Plan, read: impl FnOnce(&Snapshot) -> R) -> R
 }
 
 /// The deviation of the blur of each element, by its `testId`, which is put into the scene as [`CASTS`] are.
-const BLURS: [(&str, f32); 6] = [
+const BLURS: [(&str, f32); 7] = [
     ("cover", 2.),
     ("large", 9.),
     ("faint", 3.),
     ("words", 1.5),
     ("spot", 8.),
+    ("framed", 9.),
     ("list", 4.),
 ];
 

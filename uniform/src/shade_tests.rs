@@ -566,6 +566,57 @@ fn a_blurred_picture_is_its_box_blurred_by_a_gaussian() {
     assert!(most < 0.03 * 255., "{most}");
 }
 
+/// Its edges are repeated beyond it, so that it is whole up to the border, which stays sharp.
+#[test]
+fn a_blurred_picture_with_a_border_ends_at_it() {
+    const SIDE: i32 = 200;
+    let photo = Picture {
+        size: [50, 50],
+        pixels: (0..2500u32)
+            .flat_map(|at| [(at % 50 * 3) as u8, (at / 50 * 3) as u8, 10, 255])
+            .collect(),
+    };
+    let known = having(&photo);
+    let mut card = image((80., 80., 41., 41.), 1);
+    card.paint = Some(Paint {
+        background_light: 0x0000_ffff,
+        top_left_x: 10.,
+        top_left_y: 10.,
+        ..bordered(3.)
+    });
+    let sharp = lowered(std::slice::from_ref(&card), &known, 1.);
+    let shape = sharp.images[0].shape;
+    let own = shown(&sharp.images[0], &photo, SIDE);
+    let [left, top, right, bottom] = shape.edges.map(|edge| edge as i32);
+    for deviation in [2.5, 17., 25.] {
+        let page = lowered(&[soft(deviation, card.clone())], &known, 1.);
+        assert_eq!((&page.items, &page.quads), (&sharp.items, &sharp.quads));
+        assert_eq!(page.images[0].shape, shape);
+        assert_eq!(page.images[0].enlarged.is_some(), deviation >= 16.);
+        let seen = shown(&page.images[0], &photo, SIDE);
+        for (seen, own) in seen.iter().zip(&own).step_by(3) {
+            let near = |at: i32| {
+                let (x, y) = (at % SIDE, at / SIDE);
+                own[(y.clamp(top, bottom - 1) * SIDE + x.clamp(left, right - 1)) as usize]
+            };
+            let wider: Vec<f64> = (0..SIDE * SIDE).map(near).collect();
+            let mut whole = blurred(&wider, SIDE, 0, deviation.into());
+            for (at, whole) in (0..).zip(&mut whole) {
+                let (x, y) = (at % SIDE, at / SIDE);
+                if !(left..right).contains(&x) || !(top..bottom).contains(&y) {
+                    *whole = 0.;
+                }
+            }
+            let most = furthest(seen, &whole);
+            let bound = if deviation < 20. { 3. } else { 5. };
+            assert!(most < bound, "{deviation}: {most}");
+        }
+    }
+    // Its border is there before the picture is.
+    let page = lowered(&[soft(8., card)], &Pictures::default(), 1.);
+    assert!(matches!(page.items[..], [Item::Quad(_), ..]));
+}
+
 #[test]
 fn what_a_blur_does_not_hold_is_named() {
     let photo = Picture {
