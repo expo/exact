@@ -556,6 +556,18 @@ A screen under another one stays mounted and its values stay up to date. Nobody 
 
 `navigationBack="back"` on the root names a control by its `id`. While that control is on screen, Back presses it instead, so Back and Cancel do the same thing in the example's compose screen. The value is an `id`, not the name of an action: `lower-navigation-back-id` warns when nothing has it.
 
+The control's action can do something else before it leaves, such as end a selection:
+
+```text
+action leave:
+  if selecting:
+    selecting = false
+  else:
+    nav = back(nav)
+```
+
+The first Back then ends the selection and the second leaves the screen, with the Back button of the bar on iOS and with the system's Back on Android. The web is different: the browser's Back button goes back in the browser's history at once and runs no action of yours. An app cannot hold it, so show a Cancel button beside the selection too.
+
 In a standalone iOS app with a native navigation bar, set `navigationBack` on the root and put one [hosted web view](../../@main/modules/AUTHORING.md#show-a-hosted-page-on-ios) directly under the pushed route. While the view has a previous page, Back returns to that page before leaving the route. If two visible, interactive views offer history, Back goes to the route instead.
 
 The screen need not have the named control. If it does, the web view takes Back first only when both conditions hold.
