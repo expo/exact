@@ -588,6 +588,12 @@ fn needs_frames(plan: &Plan, body: Code) -> bool {
         || effects(plan, body).frames
 }
 
+#[derive(PartialEq, Eq, Hash)]
+pub(crate) enum Reader {
+    Body(Code, exact_plan::TypesId, bool),
+    Field(usize, u64),
+}
+
 pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, String> {
     // A settled root already answers for its own refusal. Stop at an
     // ownership boundary or an operation with a check of its own.
@@ -679,26 +685,37 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
     } else {
         owner.values(plan).join(",")
     };
-    // A direct field reader takes the current row from its caller and has
-    // no cache entry. Other shared readers must be independent of the row.
     let kind = plan.type_(d.ty).kind;
     let label = matches!(kind, TypeKind::Bool | TypeKind::String);
-    let shared =
-        !local && (label || d.unsettled && matches!(kind, TypeKind::List | TypeKind::Record));
-    if d.owner.is_some()
-        && (shared
-            || label
-                && !plan.facts.development
-                && !plan.facts.test_hooks
-                && crate::routes::joined(plan)
-                && matches!(crate::plan::pair(plan, d.body), Some([item, field])
-                    if item.op == Opcode::LoadItem && item.args[0] == 0 && field.op == Opcode::Field))
+    let reader = if d.owner.is_some()
+        && !local
+        && (label || d.unsettled && matches!(kind, TypeKind::List | TypeKind::Record))
     {
+        Some(Reader::Body(d.body, d.ty, d.unsettled))
+    } else if frames
+        && label
+        && !plan.facts.development
+        && !plan.facts.test_hooks
+        && crate::routes::joined(plan)
+    {
+        // A branch adds depth but may leave the caller's item array unchanged.
+        match crate::plan::pair(plan, d.body) {
+            Some([item, field]) if item.op == Opcode::LoadItem && field.op == Opcode::Field => {
+                let at = owner.frame_offset(plan, item.args[0]) - owner.frame_offset(plan, 0);
+                owner.record_outer_item_read(plan, item.args[0], Some(field.args[0]));
+                Some(Reader::Field(at, field.args[0]))
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
+    if let Some(reader) = reader {
         id = *plan
             .facts
             .shared_derives
             .borrow_mut()
-            .entry((d.body, d.ty, d.unsettled))
+            .entry(reader)
             .or_insert(id);
     }
     if !functions.borrow().contains_key(&id) {

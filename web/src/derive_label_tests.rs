@@ -226,3 +226,58 @@ if (deriveCache.size) throw Error("cached a direct flag");
         runtime(false, false, false)
     ));
 }
+
+#[test]
+fn row_fields_share_by_position_even_across_branches() {
+    let compiled = contract::compile(
+        r#"type Card = { label: string, active: bool }
+component App:
+  state cards = [Card(label="A",active=true)]
+  view:
+    column:
+      for card in cards key=card.label:
+        let name = card.label
+        text name
+        if card.active:
+          let same = card.label
+          text same
+        for nested in cards key=nested.label:
+          let outer = card.label
+          let inner = nested.label
+          text (outer + inner)
+          if nested.active:
+            let outerAgain = card.label
+            text outerAgain
+"#,
+    )
+    .unwrap();
+    for (indexed, dev, hooks) in [
+        (true, false, false),
+        (false, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        let mut plan = Plan::new(&compiled);
+        plan.facts.development = dev;
+        plan.facts.test_hooks = hooks;
+        plan.facts.joined.set(true).unwrap();
+        plan.facts.indexed.set(indexed).unwrap();
+        plan.facts.flat_view.set(true);
+        let [name, same, outer, inner, again] = [0, 1, 2, 3, 4].map(|id| {
+            let scope = Scope::at_arm(&plan, plan.derives[id].owner);
+            call(&plan, id as u32, &scope).unwrap()
+        });
+        let share = !dev && !hooks;
+        assert_eq!(name == same, share);
+        assert_eq!(name == inner, share);
+        assert_eq!(outer == again, share);
+        assert_ne!(same, outer);
+        let scope = Scope::at_arm(&plan, plan.derives[4].owner);
+        let parent = scope.frame_region(2).unwrap();
+        let branch = scope.frame_region(0).unwrap();
+        assert_eq!(
+            plan.facts.outer_item_reads.borrow()[&(parent, branch)],
+            BTreeSet::from([Some(0)])
+        );
+    }
+}
