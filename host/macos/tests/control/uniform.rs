@@ -290,7 +290,8 @@ fn the_uniform_renderer_draws_what_an_engine_on_its_own_thread_says() {
     let options = crate::release_in(workspace_root().join("target/macos-drawn-rows"));
     let app = exact_macos::build_app(dir.path(), &options).unwrap();
     for (script, colours) in [
-        (None, [[0, 0, 255], [255, 0, 0]]),
+        // Without a script, the picture does not wait for the rows that the engine's thread still makes.
+        (Some(""), [[0, 0, 255], [255, 0, 0]]),
         (Some("press:flip"), [[0, 255, 0], [0, 255, 0]]),
     ] {
         let png = file("rows.png");

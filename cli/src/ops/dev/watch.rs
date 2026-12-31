@@ -164,26 +164,7 @@ impl Snapshot {
         data_dir: Option<&Path>,
     ) {
         self.files.clear();
-        walk(root, &mut self.files, data_dir);
-        // The walk follows no links, but `modules/<slug>` can be one to a shared module.
-        for entry in fs::read_dir(root.join("modules"))
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            let (path, name) = (entry.path(), entry.file_name());
-            let linked = || linked::module(root, name.to_str()?, None).ok();
-            if path.is_symlink() && linked().is_some_and(|dir| dir.is_dir()) {
-                walk(&path, &mut self.files, data_dir);
-            }
-        }
-        // Every build writes to stderr. To watch a file that receives it would build without end.
-        #[cfg(unix)]
-        if let Ok(fd) = std::os::fd::AsFd::as_fd(&std::io::stderr()).try_clone_to_owned() {
-            let meta = fs::File::from(fd).metadata().ok();
-            let own = meta.map(|meta| stamp(root, meta, false).2);
-            self.files.retain(|(_, (_, _, id))| Some(*id) != own);
-        }
+        walk_app(root, &mut self.files, data_dir);
         self.files.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
         self.imports.clear();
         self.imports.extend(imports.map(|p| (p.clone(), probe(p))));
@@ -485,7 +466,7 @@ fn undeclared_variant(root: &Path) -> Option<String> {
     selected(&json["variants"], &name).err()
 }
 
-fn stamp(_path: &Path, meta: fs::Metadata, _follow: bool) -> Stamp {
+pub(super) fn stamp(_path: &Path, meta: fs::Metadata, _follow: bool) -> Stamp {
     #[cfg(unix)]
     let id = {
         use std::os::unix::fs::MetadataExt;
@@ -569,7 +550,7 @@ fn unchanged(path: &Path, root: &Path, time: SystemTime) -> bool {
 }
 
 /// Unix change time covers renames and copies that preserve the write time.
-fn changed(_meta: &fs::Metadata) -> Option<SystemTime> {
+pub(super) fn changed(_meta: &fs::Metadata) -> Option<SystemTime> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -581,6 +562,36 @@ fn changed(_meta: &fs::Metadata) -> Option<SystemTime> {
     }
     #[cfg(not(unix))]
     None
+}
+
+/// The files that a change to the app's directory can touch.
+pub(super) fn files(app: &Path) -> BTreeSet<PathBuf> {
+    let mut entries = Vec::new();
+    walk_app(app, &mut entries, None);
+    entries.into_iter().map(|(path, _)| path).collect()
+}
+
+fn walk_app(root: &Path, entries: &mut Vec<(PathBuf, Stamp)>, data_dir: Option<&Path>) {
+    walk(root, entries, data_dir);
+    // The walk follows no links, but `modules/<slug>` can be one to a shared module.
+    for entry in fs::read_dir(root.join("modules"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let (path, name) = (entry.path(), entry.file_name());
+        let linked = || linked::module(root, name.to_str()?, None).ok();
+        if path.is_symlink() && linked().is_some_and(|dir| dir.is_dir()) {
+            walk(&path, entries, data_dir);
+        }
+    }
+    // Every build writes to stderr. To watch a file that receives it would build without end.
+    #[cfg(unix)]
+    if let Ok(fd) = std::os::fd::AsFd::as_fd(&std::io::stderr()).try_clone_to_owned() {
+        let meta = fs::File::from(fd).metadata().ok();
+        let own = meta.map(|meta| stamp(root, meta, false).2);
+        entries.retain(|(_, (_, _, id))| Some(*id) != own);
+    }
 }
 
 fn walk(dir: &Path, entries: &mut Vec<(PathBuf, Stamp)>, data_dir: Option<&Path>) {

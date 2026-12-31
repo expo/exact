@@ -688,7 +688,8 @@ export async function session() {
             assert!(
                 message.contains(&format!(
                     "{who} needs valid `net.fetch` grants for `exact:http`"
-                )),
+                )) && message.contains("`net.fetch https://*.example.test`")
+                    && message.contains("`net.fetch https:` for every public HTTPS server"),
                 "{message}"
             );
         }

@@ -67,6 +67,7 @@ struct DevCache {
     assets: std::sync::Arc<crate::assets::Cache>,
     app_bundle: exact_js_ts_build::AppBundleCache,
     app_code: crate::app_data::code::Cache,
+    site: crate::module_edit::Cache,
     surfaces: Option<crate::world::Compile>,
 }
 
@@ -81,6 +82,11 @@ impl DevSession {
     #[cfg(test)]
     pub(crate) fn bundle_builds(&self) -> usize {
         self.cache.app_bundle.builds()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sites_reused(&self) -> usize {
+        self.cache.site.reused
     }
 
     #[cfg(test)]
@@ -151,6 +157,8 @@ fn build_cached_in(
         census.asset_cache = Some(std::mem::take(&mut cache.assets));
         census.app_bundle = Some(std::mem::take(&mut cache.app_bundle));
         census.app_code = Some(std::mem::take(&mut cache.app_code));
+        // Only a development build may keep its documents (LLP 1243.001 D5).
+        census.dev_site = (options.development).then(|| std::mem::take(&mut cache.site));
         census.surfaces = crate::world::Compiler::new(cache.surfaces);
     }
     let start = Instant::now();
@@ -167,6 +175,7 @@ fn build_cached_in(
     let result = publish(options, census, measure, start, prepared);
     if let Some(cache) = cache {
         cache.app_code = census.app_code.take().unwrap_or_default();
+        cache.site = census.dev_site.take().unwrap_or_default();
         if result.exit_code == 0 {
             cache.assets = census.asset_cache.take().unwrap_or_default();
             cache.app_bundle = census.app_bundle.take().unwrap_or_default();

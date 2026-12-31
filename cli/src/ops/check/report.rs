@@ -360,6 +360,10 @@ pub(super) fn check_report(
             }
         }
         findings.extend(settings.and_then(|m| widgets_elsewhere(host, m)));
+        let unused = settings.and_then(|m| contract::native::unused_share_target(m, host));
+        findings.extend(
+            unused.map(|why| Diagnostic::new(ids::CHECK_WARNING, why).actual("share_target")),
+        );
         if let Some(message) =
             exact_macos::admit::unsaved(&plan).filter(|_| host == "macos" && !is_origin)
         {
@@ -911,6 +915,7 @@ pub(super) fn check_report(
                 refuse(message, Some("command.copyText".into()), None, [].into());
             }
         }
+        admit::name_bar_buttons(&ctx, &mut ios_refusals);
         for r in ios_refusals {
             let sites = r.sites().collect();
             refuse(r.message, r.key, r.guidance, sites);

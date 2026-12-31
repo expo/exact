@@ -555,3 +555,80 @@ fn a_canvas_capture_stages_the_granted_folders_or_says_what_to_change() {
         "{staged}"
     );
 }
+
+const SHELF: &str = r#"routes nav:
+  home "/"
+  inbox "/inbox"
+component App:
+  view:
+    main:
+      text searchParam(top(nav), "link")
+      text searchParam(top(nav), "title")
+"#;
+
+#[test]
+#[ignore = "requires the Android SDK and aapt2"]
+fn a_share_target_adds_one_entry_to_the_share_sheet() {
+    if crate::link_fixture::ran_apart(
+        "native_views_tests::manifest_tests::a_share_target_adds_one_entry_to_the_share_sheet",
+        "dev.exact.shelf",
+    ) {
+        return;
+    }
+    let app = r#"{"app":{"id":"dev.exact.shelf","name":"Shelf"}"#;
+    let share = r#""share_target":{"action":"/inbox","params":{"url":"link","title":"title"}}"#;
+    let (dir, plan, _) = compile_app(&format!("{app},{share}}}"), SHELF);
+    let out = dir.path().join("out");
+    stage_android_native_views(&plan, &dir.path().join("app"), &out).unwrap();
+    assert!(out.join("ShareTarget.kt").is_file());
+    let xml = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    let manifest = roxmltree::Document::parse(&xml).unwrap();
+    let words = |node: roxmltree::Node| -> Vec<String> {
+        let elements = node.descendants().filter(|n| n.is_element());
+        let attributes = elements.flat_map(|n| n.attributes());
+        attributes
+            .map(|a| format!("{}={}", a.name(), a.value()))
+            .collect()
+    };
+    let activities = manifest.descendants();
+    let activities: Vec<_> = activities.filter(|n| n.has_tag_name("activity")).collect();
+    let [launcher, target] = &activities[..] else {
+        panic!("{xml}");
+    };
+    assert!(words(*launcher).iter().all(|word| !word.contains("SEND")));
+    assert_eq!(
+        words(*target),
+        [
+            "name=exact.modules.exact_share.ShareTarget",
+            "excludeFromRecents=true",
+            "exported=true",
+            "taskAffinity=",
+            "theme=@android:style/Theme.NoDisplay",
+            "name=exact.share",
+            "value=/inbox?link=url;title=title",
+            "name=android.intent.action.SEND",
+            "name=android.intent.category.DEFAULT",
+            "mimeType=text/plain",
+        ]
+    );
+}
+
+#[test]
+fn an_app_without_a_share_target_stages_nothing_and_a_wrong_one_is_refused() {
+    let app = r#"{"app":{"id":"dev.exact.shelf","name":"Shelf"}"#;
+    let (dir, plan, _) = compile_app(&format!("{app}}}"), SHELF);
+    let (root, out) = (dir.path().join("app"), dir.path().join("out"));
+    stage_android_native_views(&plan, &root, &out).unwrap();
+    assert!(!out.exists());
+    let share = r#""share_target":{"action":"/inbox","params":{"text":"note"}}"#;
+    std::fs::write(root.join("app.json"), format!("{app},{share}}}")).unwrap();
+    for error in [
+        stage_android_native_views(&plan, &root, &out).unwrap_err(),
+        crate::check_manifests(&plan, &root, 29).unwrap_err(),
+    ] {
+        assert!(
+            error.contains(r#"searchParam(top(nav), "note")"#),
+            "{error}"
+        );
+    }
+}
