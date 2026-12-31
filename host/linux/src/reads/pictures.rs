@@ -1,6 +1,6 @@
 //! The pictures that declared sources answer (LLP 1162.003). Each stays in memory while a
 //! resource holds it.
-use super::{allow, failure, refused, response, Response};
+use super::{allow, failure, refused, response, room, Response};
 use crate::HttpAnswer;
 use exact_core_engine::{Capability, Picture};
 use exact_engine_api::{FailureKind, Reply, Work};
@@ -289,13 +289,13 @@ impl Store {
 /// The body, or `None` above the limit. It stops once nobody wants the picture.
 fn body(mut reply: Response, answer: &HttpAnswer) -> Result<Option<Vec<u8>>, ureq::Error> {
     let most = MOST as u64 + 1;
+    let mut bytes = room(&reply, most);
     let mut reader = reply
         .body_mut()
         .with_config()
         .limit(most + 1)
         .reader()
         .take(most);
-    let mut bytes = Vec::new();
     while !answer.closed() {
         if (&mut reader).take(64 << 10).read_to_end(&mut bytes)? == 0 {
             break;

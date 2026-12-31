@@ -53,8 +53,8 @@ than the beta still needs that reason answered.
   work and its focused checks. The first target is Ubuntu x86-64 with `apps/notes`
   ([LLP 1231 §5](../llp/1231-linux-host-on-the-flipper-one-panel.rfc.md)).
   The owner waiver of 2026-12-23 for requested improvements covers GTK
-  `keydown` actions, explicit view stops with `tabindex=0`, and one Tab stop,
-  arrow keys and focus recovery in toolbars and grids.
+  `keydown`, `keyup` and `keycapture` actions, explicit view stops with
+  `tabindex=0`, and one Tab stop, arrow keys and focus recovery in toolbars and grids.
   LLP 1231.000 requires authoring and installation away from the build tree. The beta release criteria
   stay unchanged. Full desktop qualification still follows LLP 1209.010 D3.
 - **Direct3D 12.** Games reach Metal, Vulkan and the web's command ring first (D9). Last commit
@@ -713,11 +713,13 @@ than the beta still needs that reason answered.
   can float above other apps (picture in picture). The owner waiver of 2026-12-23 also covers playing
   a part of a video with `startTime` and `endTime` on the web and in standalone iOS, macOS,
   Android and Windows apps, and in Linux apps, whose windows play a `video` from the app's own files or an https address. The same waiver covers these times on standalone iOS `audio`.
+  The owner released `play`, `playing`, `pause` and `seeked` on Windows video under the same waiver.
   It also covers `currentTime` on Android `audio` and `playing` with its position on each player.
   On standalone iOS `audio` it covers `waiting` and Now Playing seeks for background audio with
   `currentTime`. The same waiver covers `seeked` and a resolution limit
   based on the displayed picture for HLS video in standalone iOS and macOS apps.
   The owner waiver of 2026-12-23 covers `-exact-video-start="best"` for HLS recordings in those apps, on Android and on Linux.
+  It also covers `poster`, `playbackRate` and addresses from data for a `video` in Linux apps.
   The owner released automatic picture in picture for inline video in standalone iOS apps and on Android under the same waiver.
 - **Cross-platform background tasks (`@exact/background`, `background_tasks` manifest, and host adapters)**
   ([LLP 1266.003](../llp/1266.003-background-launch-and-ownership.rfc.md) D1–D5; owner waiver

@@ -342,6 +342,7 @@ pub(crate) struct Facts {
     pub(crate) inline_finite_conditions_seed: Cell<bool>,
     pub(crate) shapes: OnceCell<crate::shapes::Shapes>,
     pub(crate) live_rows: RefCell<crate::projection::nodes::LiveRows>,
+    pub(crate) shares_list_budget: OnceCell<bool>,
     pub(crate) expr_helpers: Cell<crate::expr::Helpers>,
     pub(crate) expr_finite: Cell<bool>,
     pub(crate) list_maximum: Cell<bool>,
@@ -351,6 +352,7 @@ pub(crate) struct Facts {
     /// Lists whose lowered keys or rows read a position.
     pub(crate) index_reads: RefCell<BTreeSet<RegionsId>>,
     pub(crate) parent_keys: RefCell<BTreeSet<RegionsId>>,
+    pub(crate) kept_site: Cell<bool>,
     /// Fields read from each enclosing row. A whole-row read records None.
     pub(crate) outer_item_reads: RefCell<BTreeMap<(RegionsId, RegionsId), BTreeSet<Option<u64>>>>,
     pub(crate) route_inputs: BTreeSet<usize>,
@@ -710,7 +712,7 @@ view_worker_delta! {
         visit_resource_inputs, route_href, fragment_href, route_encode, dynamic_setter,
         transition_css, container_units, emitted_press_haptic, scoped_dialog, unscoped_dialog,
         range_selection, fixed_text_range, range_prior, filtered_text, filtered_rows, route_blur,
-        cache_journal, command_key, scalar_decoder, array_decoder;
+        cache_journal, command_key, scalar_decoder, array_decoder, kept_site;
     maps:
         compared_rows: BTreeMap<usize, Vec<usize>>,
         display_rows: BTreeSet<usize>,
@@ -780,6 +782,28 @@ impl<'p> Plan<'p> {
     pub(crate) fn field_type(&self, ty: TypesId, position: usize) -> Option<TypesId> {
         let row = self.types.get(ty.0 as usize)?;
         row.fields.iter().nth(position).map(|id| self.field(id).ty)
+    }
+
+    /// The type of a loop's items, if its subject starts with a typed list and passes the items on.
+    pub(crate) fn item_type(&self, id: RegionsId) -> Option<TypesId> {
+        let region = self.region(id);
+        let mut ops = decode(self, region.subject).ok()?.into_iter().peekable();
+        let load = ops.next()?;
+        let at = load.args[0] as usize;
+        let mut ty = match load.op {
+            Opcode::LoadDerive => self.derives[at].ty,
+            Opcode::LoadSlot => self.slots[at].ty,
+            Opcode::LoadResource => self.resources[at].ty,
+            Opcode::LoadItem => self.item_type(self.arm_path(region.arm).nth(at)?.1)?,
+            _ => return None,
+        };
+        while let Some(field) = ops.next_if(|op| op.op == Opcode::Field) {
+            ty = self.field_type(ty, field.args[0] as usize)?;
+        }
+        if ops.any(|op| op.op == Opcode::Map) {
+            return None;
+        }
+        self.type_(ty).elem
     }
 
     pub(crate) fn stack_effect(

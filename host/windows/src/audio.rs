@@ -188,6 +188,12 @@ pub struct State {
     pub track: Option<AudioTrack>,
     pub load: u64,
     event: Option<AudioEvent>,
+    transitions: VecDeque<AudioEvent>,
+    running: bool,
+    first_frame: Option<i64>,
+    pub seekable: bool,
+    pub awaiting_frame: bool,
+    pub timed: bool,
     latest: Clock,
     sent: Clock,
     seeks: Seeks,
@@ -284,6 +290,10 @@ impl State {
             self.settled = false;
             self.finished = false;
             self.event = None;
+            self.transitions.clear();
+            self.first_frame = None;
+            self.running = false;
+            self.awaiting_frame = false;
             self.latest = Clock::default();
             self.sent = Clock::default();
             self.seeks = Seeks::default();
@@ -369,6 +379,91 @@ impl State {
             && self.seeks.started.is_none()
     }
 
+    /// Report the accepted transport state. A clock replacement for a loop
+    /// or a jump between parts leaves the transport running.
+    pub fn running(&mut self, load: u64, running: bool) -> bool {
+        if !self.timed
+            || !self.video
+            || self.load != load
+            || self.finished
+            || self.running == running
+        {
+            return false;
+        }
+        self.running = running;
+        self.awaiting_frame = running;
+        if self.minimized {
+            self.transitions
+                .retain(|event| matches!(event, AudioEvent::Seeked));
+        }
+        self.transitions.push_back(if running {
+            AudioEvent::Play
+        } else {
+            AudioEvent::Pause
+        });
+        true
+    }
+
+    /// A decoder can deliver its first frame inside Play or Resume.
+    /// Publish the frame only if the call succeeds. None skips a stale
+    /// or unvalidated load. Otherwise the result says whether to wake.
+    pub fn start<E>(
+        shared: &std::sync::Mutex<Self>,
+        load: u64,
+        resume: impl FnOnce() -> Result<(), E>,
+    ) -> Result<Option<bool>, E> {
+        let armed = {
+            let mut state = shared.lock().unwrap();
+            if state.load != load || state.finished || state.video && !state.validated {
+                return Ok(None);
+            }
+            let armed = state.timed && state.video && !state.running;
+            if armed {
+                state.awaiting_frame = true;
+            }
+            armed
+        };
+        let result = resume();
+        let mut state = shared.lock().unwrap();
+        if state.load != load || state.finished {
+            return result.map(|_| None);
+        }
+        if armed {
+            state.awaiting_frame = false;
+            let frame = state.first_frame.take();
+            result?;
+            state.running(load, true);
+            if let Some(ticks) = frame {
+                state.playing(load, ticks);
+            }
+            return Ok(Some(!state.minimized));
+        }
+        result.map(|_| Some(false))
+    }
+
+    pub fn seeked(&mut self) {
+        if self.timed && self.video && self.seekable {
+            if self.minimized {
+                self.transitions
+                    .retain(|event| !matches!(event, AudioEvent::Seeked));
+            }
+            self.transitions.push_back(AudioEvent::Seeked);
+        }
+    }
+
+    pub fn playing(&mut self, load: u64, ticks: i64) -> bool {
+        if self.load != load || !std::mem::take(&mut self.awaiting_frame) {
+            return false;
+        }
+        if !self.running {
+            self.first_frame = Some(ticks);
+            return false;
+        }
+        self.transitions
+            .push_back(AudioEvent::Playing(ticks.max(0) as f64 / SECOND as f64));
+        !self.minimized
+    }
+
     /// The decoder has another frame. Returns whether the worker needs a paused copy.
     pub fn arrived(&mut self, load: u64) -> bool {
         if self.load != load {
@@ -450,8 +545,14 @@ impl State {
         }
     }
 
-    pub fn part_seek(&mut self) -> Option<i64> {
-        self.seeks.targets.pop_front()
+    /// The initial currentTime places the first frame. A queued fastSeek
+    /// is an explicit request even when it names that same frame.
+    pub fn part_seek(&mut self, first: bool, changed: Option<i64>) -> (Option<i64>, bool) {
+        let queued = self.seeks.targets.pop_front();
+        (
+            queued.or(changed),
+            queued.is_some() || !first && changed.is_some(),
+        )
     }
 
     pub fn attached(&mut self, load: u64, start: i64) {
@@ -463,7 +564,10 @@ impl State {
         }
     }
 
-    pub fn jump(&mut self, ticks: i64, stop: bool) {
+    pub fn part_jump(&mut self, ticks: i64, stop: bool, seek: bool) {
+        if seek {
+            self.seeked();
+        }
         self.seeks.epoch += 1;
         self.frames = 0;
         self.picture = None;
@@ -505,6 +609,7 @@ impl State {
         }
         self.latest.position = ticks.max(0) / SECOND;
         self.seeks.landed = true;
+        self.seeked();
         true
     }
 
@@ -529,7 +634,8 @@ impl State {
         if self.finished || self.minimized {
             return self.finished && self.event.is_some();
         }
-        self.event.is_some()
+        !self.transitions.is_empty()
+            || self.event.is_some()
             || self.boundaries != 0
             || self.sent.duration != self.latest.duration
             || !self.resting
@@ -540,10 +646,16 @@ impl State {
 
     pub fn take_event(&mut self, idle: bool) -> Option<AudioEvent> {
         if self.finished {
-            return self.event.take();
+            if !idle && !self.transitions.is_empty() {
+                return None;
+            }
+            return self.transitions.pop_front().or_else(|| self.event.take());
         }
         if !idle || !self.due() {
             return None;
+        }
+        if let Some(event) = self.transitions.pop_front() {
+            return Some(event);
         }
         if self.event.is_some() {
             return self.event.take();
@@ -602,6 +714,13 @@ impl State {
             return false;
         }
         self.readers = None;
+        if matches!(event, AudioEvent::Ended) {
+            self.running(load, false);
+        } else if matches!(event, AudioEvent::Error) {
+            self.transitions.clear();
+            self.first_frame = None;
+        }
+        self.awaiting_frame = false;
         self.finished = true;
         self.seeks = Seeks::default();
         self.event = Some(event);

@@ -104,7 +104,7 @@ fn tier2_block_frame(kind: &QuestionKind, slot: &LateShaperSlot) -> Box<dyn Solv
 pub(super) fn finish_tier2(reg: SolverRegistry) -> Box<dyn LayoutDriver> {
     let slot = LateShaperSlot::default();
     let shaper = slot.clone();
-    let reg = reg.with_configured_factory(move |q| {
+    let reg = reg.with_resizing_configured_factory(move |q| {
         (q.solver == Solver::Block).then(|| Ok(tier2_block_frame(&q.kind, &shaper)))
     });
     let mut driver = CoreLayoutDriver::new(reg);
