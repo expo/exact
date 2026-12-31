@@ -509,7 +509,7 @@ A link with a declared scheme is a pill even without a face, so `atomFaces=[]` i
 
 The declaration takes `color`, `background-color`, `border`, `border-radius` in px, `text-decoration-line`, `padding-inline`, `gap` and `-exact-icon-size`. All three hosts refuse `outline` and do not use `:hover` or `:checked`.
 
-A line can break before or after a pill but not inside it. A pill wider than its line shortens its label. Copying from a text with `user-select="text"` gives the Markdown source of each pill on iOS, macOS and Android, and its label on the web. On those three hosts a selection takes a pill whole.
+A line can break before or after a pill but not inside it. A pill wider than its line shortens its label. On iOS, macOS and Android a selection takes a pill whole.
 
 In a `textarea` on iOS, macOS and Android the value stays the source. An arrow key passes a pill in one step. Backspace selects a pill, and a second Backspace deletes it. The pill stays while you edit the paragraph around it.
 
@@ -525,6 +525,10 @@ component Recipients:
   view:
     textarea value=to input=edit atoms="mention" atomFaces=[AtomFace(source="@ada", label="Ada", icon="", title="", color="", backgroundColor="", direction="", ariaLabel="")] aria-label="To"
 ```
+
+Copy the pill in this field on iOS, macOS or the web. Pasting into a plain text editor gives `Ada`. Pasting into another field with `atoms` gives `@ada` when the clipboard keeps the source. The receiving field uses its own faces, so it needs a face for `@ada` and a space after the token to show the pill. Cut and drag carry the same two forms. When the selection includes a pill, a web field also supplies HTML with the visible labels.
+
+Copying a link pill such as `[Sam](who:1)` from a Markdown `textarea` or a `text` with `user-select="text"` gives `Sam` as plain text. A web `text` copies only the displayed words. On Android, both a `text` and a `textarea` copy the source as plain text.
 
 With `markup="markdown"`, the same mention in `**hi @ada there**` takes the bold style. Inside a code span or a link label, `@ada` stays text. A link can itself be a pill when its address matches a declared `link` kind.
 

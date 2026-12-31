@@ -204,3 +204,56 @@ fn seeded_text_in_a_collection_window_can_open_its_own_menu() {
         "a dialog covers it"
     );
 }
+
+#[cfg(feature = "context-menus")]
+const ADDER: &str = r#"collection notes: Note key id origin:
+  order (id)
+type Note = {
+  id: string,
+  title: string,
+}
+component Notebook:
+  state added = 0
+  action add:
+    write notes.add(Note(title=`Note ${added}`))
+    added = added + 1
+  view:
+    column:
+      button "More" popovertarget="more"
+      button "Close" popovertarget="more" popovertargetaction="hide"
+      list virtualized=true height=96 estimated-item-height=48:
+        for note in notes:
+          button note.title height=48 press=add
+      column id="more" popover="manual" width=200:
+        text `Added ${added}`
+        button "Add" press=add
+"#;
+
+#[cfg(feature = "context-menus")]
+#[test]
+fn a_panel_beside_a_collection_stays_until_a_button_closes_it() {
+    let root = tempfile::tempdir().unwrap();
+    device(root.path(), ADDER, LaunchUrl::default(), |input, pages| {
+        let open = |f: &Frame| target(f, "Add").is_some();
+        let command = |f: &Frame, name: &str| {
+            let button = f.controls.iter().find(|c| c.name == name).unwrap();
+            Action::Menu(button.target, button.menu.clone().unwrap(), None)
+        };
+        let mut frame = after(input, pages, Action::Wake, |f| target(f, "More").is_some());
+        assert!(!open(&frame));
+        for closer in ["More", "Close"] {
+            frame = after(input, pages, command(&frame, "More"), open);
+            let press = target(&frame, "Add").unwrap();
+            let count = if closer == "More" {
+                "Added 1"
+            } else {
+                "Added 2"
+            };
+            frame = after(input, pages, Action::Press(press), |f| {
+                target(f, count).is_some()
+            });
+            assert!(open(&frame));
+            frame = after(input, pages, command(&frame, closer), |f| !open(f));
+        }
+    });
+}

@@ -806,13 +806,15 @@ extension MotionHost: AppleKeyframeTracks {
 
   /// The pair in the scene, which tells an authored change from a change of contrast.
   func authoredBackgroundPair(for id: UInt32, on session: SessionView) -> (UInt32, UInt32)? {
-    guard let p: ExactScenePaint = session.snapshot?.row(id, .paint) else { return nil }
+    guard var p: ExactScenePaint = session.snapshot?.row(id, .paint) else { return nil }
+    applyPlatformFill(session, session.snapshot, id, &p)
     return (p.background_light, p.background_dark)
   }
 
   func restingBackgroundPair(for id: UInt32, on session: SessionView) -> (UInt32, UInt32)? {
     guard var p: ExactScenePaint = session.snapshot?.row(id, .paint) else { return nil }
     resolveSystemBackground(session, &p)
+    applyPlatformFill(session, session.snapshot, id, &p)
     return (p.background_light, p.background_dark)
   }
 

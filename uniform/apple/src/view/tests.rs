@@ -19,12 +19,22 @@ fn keyboard_paint_is_separate_from_the_pointer_on_the_same_box() {
         use exact_scene::HoverFeedback;
         let hover = HoverFeedback {
             node: 1,
-            flags: hover_flag::HAS_OPACITY,
+            flags: hover_flag::HAS_OPACITY | hover_flag::HAS_INK,
+            ink_light: 0x112233ff,
+            ink_dark: 0x445566ff,
             opacity: 0.25,
             ..Default::default()
         };
         HoverFeedback::of_mut(&mut page.sides).insert(1, (hover, String::new()));
     }
+    let press = PressFeedback {
+        node: 1,
+        flags: press_flag::HAS_BG,
+        bg_light: 0x339966ff,
+        bg_dark: 0x664433ff,
+        ..Default::default()
+    };
+    PressFeedback::of_mut(&mut page.sides).insert(1, (press, String::new()));
     let focus = FocusFeedback {
         node: 1,
         flags: hover_flag::HAS_OPACITY | hover_flag::HAS_BG,
@@ -44,16 +54,36 @@ fn keyboard_paint_is_separate_from_the_pointer_on_the_same_box() {
         state,
         other,
     };
+    let system = System {
+        #[cfg(exact_platform_paint)]
+        named: Some(Box::new(HashMap::from([
+            ((1, true), [0xabcdefff; 2]),
+            ((1, false), [0xfedcbaff; 2]),
+        ]))),
+        ..Default::default()
+    };
+    #[cfg(exact_platform_paint)]
+    {
+        let (of, _) = system.of(&scene, PaintPass::Resting { idle: false });
+        assert_eq!(of(1, Use::Ground, 0, [0; 2]), Some([0xfedcbaff; 2]));
+        assert_eq!(of(1, Use::Ink, 0, [0; 2]), Some([0xabcdefff; 2]));
+    }
     assert_eq!(
-        looks(&scene, &System::default()),
+        looks(&scene, &system),
         [
             #[cfg(exact_hover_look)]
             expected(State::Over, Other::Opacity(0.25)),
+            #[cfg(exact_hover_look)]
+            expected(State::Over, Other::Ink([0x112233ff, 0x445566ff])),
             expected(
                 State::Keyed,
                 Other::Background([focus.bg_light, focus.bg_dark])
             ),
             expected(State::Keyed, Other::Opacity(0.75)),
+            expected(
+                State::Held,
+                Other::Background([press.bg_light, press.bg_dark])
+            ),
         ]
     );
 }
@@ -158,7 +188,7 @@ fn a_raised_contrast_changes_colours_but_not_those_of_a_shadow() {
         ..Default::default()
     };
     let scene = Snapshot::default();
-    let (of, all) = system.of(&scene, false);
+    let (of, all) = system.of(&scene, PaintPass::Resting { idle: false });
     assert!(all);
     assert_eq!(of(1, Use::Ground, 0, [1, 2]), Some([3, 4]));
     assert_eq!(of(1, Use::Ink, 0, [5, 6]), Some([5, 6]));

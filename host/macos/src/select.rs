@@ -359,6 +359,7 @@ selection_flags! {
         image_fade: true from exact_core_plan::image_fade(plan),
         box_edges: true from selection::box_edges(plan),
         apple_backdrop: true from exact_core_plan::backdrops::has_backdrops(plan),
+        platform_paint: true from exact_core_plan::uses_platform_paint(plan, "macos"),
         backdrop_colour: true from exact_core_plan::backdrops::names_colour(plan, "macos"),
         popover_side: true from selection::mac_popover_side(plan),
         text_popover: true from selection::text_popover(plan),
