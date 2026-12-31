@@ -26,6 +26,8 @@ struct Sources {
     paste: bool,
     /// The app reads or requests permission for its reminders.
     permission: bool,
+    /// Some reminders of the app have a time.
+    timed: bool,
     /// The app's id and name.
     app: (String, String),
     stage: Stage,
@@ -35,6 +37,7 @@ impl Sources {
     fn collect(root: &Path, plan: &Plan) -> Result<Self, String> {
         let mut out = Self {
             clipboard: exact_core_link::app_clipboard_writer(plan, &root.join("app.json"))?,
+            timed: local::timed_reminders(plan),
             ..Self::default()
         };
         // Planning works without the SDK. Link binds the installed source.
@@ -132,7 +135,8 @@ impl Sources {
                 let paste = (self.paste && file == READER).then_some(PASTE);
                 let portal = (file == LOGIN).then_some(PORTAL);
                 let asks = (self.permission && file == REMINDERS).then_some(PERMISSION);
-                let sources = [Some(source), rich, image, paste, portal, asks];
+                let timed = (self.timed && file == REMINDERS).then_some(SCHEDULE);
+                let sources = [Some(source), rich, image, paste, portal, asks, timed];
                 let sources = sources.into_iter().flatten();
                 self.bind(id, sources.map(|source| host.join(source)))?;
             }
@@ -190,10 +194,14 @@ impl Sources {
             ));
         }
         if reminders {
-            packages.push_str(match self.permission {
-                true => "reminders.with_permission(exact_linux::providers::allowed),",
-                false => "reminders,",
-            });
+            packages.push_str("reminders");
+            if self.timed {
+                packages.push_str(".with_times((), exact_linux::providers::schedule::LocalTime)");
+            }
+            if self.permission {
+                packages.push_str(".with_permission(exact_linux::providers::allowed)");
+            }
+            packages.push(',');
         }
         for name in &self.stage.packages {
             main.push_str(&format!("mod {name};\n"));
@@ -233,6 +241,7 @@ const NEARBY: &str = "src/nearby.json";
 const LOGIN: &str = "src/login.json";
 const PORTAL: &str = "src/portal.rs";
 const PERMISSION: &str = "src/providers/reminders.rs";
+const SCHEDULE: &str = "src/providers/schedule.rs";
 const RICH: &str = "src/desktop/clipboard_read/rich.rs";
 const IMAGE: &str = "src/desktop/clipboard_read/image.rs";
 const PASTE: &str = "src/desktop/clipboard_read/paste.rs";

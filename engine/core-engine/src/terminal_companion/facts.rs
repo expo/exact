@@ -844,7 +844,11 @@ pub(super) fn widget(columns: Columns<'_>) -> Option<Box<carried::WidgetFacts>> 
     if set.get(PropId::ListItemKey as u16).is_some() {
         return None;
     }
-    carried::WidgetFacts::read(set).map(Box::new)
+    let mut facts = carried::WidgetFacts::read(set).map(Box::new);
+    if let Some(spin) = carried::SpinFacts::read(set) {
+        facts.get_or_insert_default().spin = Some(Box::new(spin));
+    }
+    facts
 }
 
 // List identity and accessibility ordinals belong to the scene. They do

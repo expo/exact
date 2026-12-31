@@ -737,7 +737,7 @@ final class SessionView: SessionViewBase {
   @discardableResult func focusMacNodeById(_ nodeId: UInt32, notifyEngine: Bool) -> Bool {
     if let focused = focusAppSearchField(self, nodeId, notifyEngine) { return focused }
     guard let snapshot, let node = snapshot.node(nodeId),
-      acceptsMacEditor(node, snapshot), let v = views[nodeId]
+      acceptsMacEditor(node, snapshot), let v = mountedMacView(self, nodeId)
     else { return false }
     let responderView =
       macTabKeyView(v.superview) ?? macNativeKeyView(v) ?? macFocusTargetView(v)
