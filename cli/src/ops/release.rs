@@ -10,6 +10,7 @@ mod installed;
 mod mac_push;
 mod macos;
 mod push;
+pub(crate) mod service_probes;
 #[path = "sets.rs"]
 mod sets;
 mod setup;

@@ -307,10 +307,10 @@ pub(super) fn describe(
             root,
             plan,
             dev,
-            Some(api::app_code::AppCode::new(
-                code.sends_http,
-                code.owned.clone(),
-            )),
+            Some(
+                api::app_code::AppCode::new(code.sends_http, code.owned.clone())
+                    .with_services(code.service_names()),
+            ),
         ),
         None => linked.describe(root, plan, dev),
     }
@@ -376,10 +376,10 @@ pub(super) fn window(
             root,
             plan,
             dev,
-            Some(api::app_code::AppCode::new(
-                code.sends_http,
-                code.owned.clone(),
-            )),
+            Some(
+                api::app_code::AppCode::new(code.sends_http, code.owned.clone())
+                    .with_services(code.service_names()),
+            ),
         ),
         None => linked.describe(root, plan, dev),
     }
@@ -1127,7 +1127,7 @@ fn linked(sources: &Sources, app: &api::App, plan: &Plan) -> (String, String) {
         features.push_str(r#"", "login-item"#);
     }
     let menus = collection && api::menus(plan);
-    if api::context_menus(plan) || menus {
+    if api::context_presenter(plan) || menus {
         features.push_str(r#"", "context-menus"#);
     }
     if api::status_item(plan) {
@@ -1219,6 +1219,16 @@ pub(super) fn link(
             (false, true) => r#"", "app-code-http"#,
             (false, false) => r#"", "app-code"#,
         });
+        for svc in &code.services {
+            match svc.as_str() {
+                "timers" => features.push_str(r#"", "app-code-timers"#),
+                "life" => features.push_str(r#"", "app-code-life"#),
+                "secrets" => features.push_str(r#"", "app-code-secrets"#),
+                "files" => features.push_str(r#"", "app-code-files"#),
+                "background" => features.push_str(r#"", "app-code-background"#),
+                _ => {}
+            }
+        }
     }
     let manifest = MANIFEST
         .replace("TRANSPORT", &features)

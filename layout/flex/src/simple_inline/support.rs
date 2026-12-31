@@ -869,8 +869,11 @@ pub(super) fn stands_at_its_size(
             return stays_indefinite(it, m) && id.is_some_and(|id| only_stretches_ratios(ctx, id));
         }
         debug_assert!(
-            m.a == 0 || it.cross_known.is_some() || it.child_display != Display::Grid,
-            "a column lays out a grid at the width it gives it"
+            m.a == 0
+                || m.col_max_content
+                || it.cross_known.is_some()
+                || it.child_display != Display::Grid,
+            "a column that knows its width lays out a grid at the width it gives it"
         );
         if !cold.answers_generally() {
             // A block passes no height on that is not definite, and a column asks each of its items

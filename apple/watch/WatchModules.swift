@@ -63,6 +63,9 @@ final class WatchModules {
                 if !accepted { self?.tasks[id]?.cancel() }
                 return accepted
               })
+            guard !data.isEmpty else {
+              throw ModuleCallError.declaredRefusal(reason: "empty stream")
+            }
             guard !Task.isCancelled else { return }
             _ = await post(.finish(id, true, data))
           } catch {

@@ -776,7 +776,7 @@ pub(in super::super) fn place(
     let bounds = widget.compute_bounds(widget)?;
     let border = [local[0] - bounds.x(), local[1] - bounds.y()];
     let mut release = held(event.modifier_state()).release(client, Some(border), detail);
-    release.modifiers |= pointer(event) << 4 | locks(event.seat());
+    release.modifiers |= (pointer(event) as u8) << 4 | locks(event.seat());
     Some(release)
 }
 
@@ -800,7 +800,6 @@ pub(in super::super) fn crossing(
     corner: [f32; 2],
     event: Option<&gdk::Event>,
 ) -> Option<Box<exact_engine_api::Crossing>> {
-    use gdk::ModifierType as M;
     let window = widget.native().and_downcast::<Window>()?;
     let seat = WidgetExt::display(widget).default_seat()?;
     let mouse = seat.pointer()?;
@@ -822,14 +821,20 @@ pub(in super::super) fn crossing(
     let border = [client[0] - corner[0], client[1] - corner[1]];
     let mut at = held(mask).release(client, Some(border), 1);
     at.modifiers |= locks(Some(seat));
+    let buttons = buttons(mask);
+    Some(Box::new(exact_engine_api::Crossing { at, buttons }))
+}
+
+/// The buttons that are down, as DOM's `buttons` has them.
+pub(in super::super) fn buttons(mask: gdk::ModifierType) -> u8 {
+    use gdk::ModifierType as M;
     let buttons = [
         (M::BUTTON1_MASK, 1),
         (M::BUTTON3_MASK, 2),
         (M::BUTTON2_MASK, 4),
     ];
     let down = buttons.iter().filter(|(button, _)| mask.contains(*button));
-    let buttons = down.map(|(_, bit)| bit).sum();
-    Some(Box::new(exact_engine_api::Crossing { at, buttons }))
+    down.map(|(_, bit)| bit).sum()
 }
 
 pub(in super::super) fn held(mask: gdk::ModifierType) -> crate::Held {
@@ -843,15 +848,15 @@ pub(in super::super) fn held(mask: gdk::ModifierType) -> crate::Held {
     }
 }
 
-fn pointer(event: &gdk::Event) -> u8 {
+pub(in super::super) fn pointer(event: &gdk::Event) -> exact_engine_api::PointerType {
     use exact_engine_api::PointerType::{Mouse, Pen, Touch};
     use gdk::EventType::{TouchBegin, TouchEnd};
     let tool = event.device_tool().map(|tool| tool.tool_type());
-    (match (event.event_type(), tool) {
+    match (event.event_type(), tool) {
         (TouchBegin | TouchEnd, _) => Touch,
         (_, None | Some(gdk::DeviceToolType::Mouse)) => Mouse,
         _ => Pen,
-    }) as u8
+    }
 }
 
 /// The lock keys that are on, as an event record has them.

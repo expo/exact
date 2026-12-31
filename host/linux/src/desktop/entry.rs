@@ -234,6 +234,7 @@ pub(super) fn linked(protocol: String, provider: Option<api::Provider>) -> Strin
     let files = Some(api::live::FILES);
     #[cfg(not(feature = "query-files"))]
     let files = None::<&str>;
+    let kept = cfg!(feature = "picture-cache").then_some(api::PICTURES);
     let sidebar = cfg!(feature = "custom-sidebar").then_some(api::SIDEBAR);
     let parts = tray.into_iter().chain(reader).chain(surface).chain(context);
     let linked: String = parts
@@ -246,6 +247,7 @@ pub(super) fn linked(protocol: String, provider: Option<api::Provider>) -> Strin
         .chain(clock)
         .chain(secrets)
         .chain(files)
+        .chain(kept)
         .chain(ranges)
         .chain(provider.into_iter().flat_map(beside_queries))
         .collect();
@@ -369,6 +371,84 @@ fn package_at<const MOTION: bool>(
         return Err("unexpected Linux host arguments".into());
     }
     Ok(Some((Package(bytes), dev, entry)))
+}
+
+#[cfg(feature = "app-code-background")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeadlessBackground {
+    NotBackground,
+    Done,
+    RetryNetwork,
+}
+
+/// Handles `--clean-background` and `--background <source> [--require-network]` headlessly for
+/// every Linux presenter format before GTK initializes or any window opens (LLP 1279 step 5d).
+#[cfg(feature = "app-code-background")]
+pub fn run_headless_background_at(
+    args: &[OsString],
+    package_path: &std::path::Path,
+    lib_path: &std::path::Path,
+) -> Result<HeadlessBackground, String> {
+    if args.len() == 1 && args[0] == "--clean-background" {
+        let bytes =
+            std::fs::read(package_path).map_err(|e| format!("{}: {e}", package_path.display()))?;
+        let (app_id, dev) = api::app_code::decode_background_identity(&bytes)?;
+        let _ = crate::app_code_services::clean_background_schedules(&app_id, dev)?;
+        return Ok(HeadlessBackground::Done);
+    }
+    let require_network = match args {
+        [flag, _] if flag == "--background" => false,
+        [flag, _, net] if flag == "--background" && net == "--require-network" => true,
+        _ => return Ok(HeadlessBackground::NotBackground),
+    };
+    if require_network && !crate::app_code_services::linux_background::linux_has_network_route() {
+        return Ok(HeadlessBackground::RetryNetwork);
+    }
+    let source = args[1]
+        .to_str()
+        .ok_or("invalid UTF-8 background source name")?;
+    let bytes =
+        std::fs::read(package_path).map_err(|e| format!("{}: {e}", package_path.display()))?;
+    let (app, plan) = api::app_code::decode_background(&bytes)?;
+    let code = app
+        .app_code
+        .as_ref()
+        .ok_or("This app has no compiled app code for --background")?;
+    code.check(lib_path)?;
+    let digest = code.digest_bytes()?;
+    let code_http = cfg!(feature = "app-code-http") && code.http;
+    let mut app_code = crate::app_code::AppCode::open_file(
+        lib_path,
+        Some(digest),
+        &plan,
+        code_http,
+        crate::app_code::AppIdentity::new(&app.id, app.dev),
+    )?;
+    app_code.run_headless(source)?;
+    Ok(HeadlessBackground::Done)
+}
+
+#[cfg(feature = "app-code-background")]
+pub(super) fn try_headless_background() -> Result<bool, String> {
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let is_bg = matches!(args.as_slice(), [a] if a == "--clean-background")
+        || matches!(args.as_slice(), [a, _] if a == "--background")
+        || matches!(args.as_slice(), [a, _, b] if a == "--background" && b == "--require-network");
+    if !is_bg {
+        return Ok(false);
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    match run_headless_background_at(
+        &args,
+        &exe.with_file_name("app.exact"),
+        &exe.with_file_name(api::app_code::FILE),
+    )? {
+        HeadlessBackground::NotBackground => Ok(false),
+        HeadlessBackground::Done => Ok(true),
+        HeadlessBackground::RetryNetwork => {
+            std::process::exit(crate::app_code_services::linux_background::EX_TEMPFAIL);
+        }
+    }
 }
 
 #[cfg(test)]

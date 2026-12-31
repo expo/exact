@@ -710,7 +710,7 @@ fn seeded_extension_selection_uses_the_filtered_page_and_skips_folders() {
     let edit = draft.replace(0..0, "Trip").unwrap().unwrap();
     app.deliver(app.targets().edit(edit), show).unwrap();
     key(&mut app, "Home", Held::default());
-    app.dispatch(Input::Context(None), show).unwrap();
+    app.dispatch(asked(None), show).unwrap();
     let menu = app.host.shortcut().unwrap();
     let action = menu
         .actions
@@ -734,8 +734,7 @@ fn seeded_extension_command_requires_a_second_file_with_a_suffix() {
     let (_root, mut app, _receive, _wait) = listing(&names);
     for i in 0..names.len() {
         press(&mut app, &format!("open-{i}"));
-        app.dispatch(Input::Context(None), |frame, _| Ok(frame))
-            .unwrap();
+        app.dispatch(asked(None), |frame, _| Ok(frame)).unwrap();
         let menu = app.host.shortcut().unwrap();
         assert!(menu
             .actions

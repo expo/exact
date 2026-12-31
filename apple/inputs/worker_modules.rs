@@ -46,21 +46,15 @@ impl Projection {
     }
 
     fn push(&mut self, notice: Notice) {
-        match &notice {
-            Notice::Start {
-                id, stamp, stream, ..
-            } => {
-                self.live.insert(*id, (stamp.clone(), *stream));
-            }
-            Notice::Cancel(id) => {
-                self.live.remove(id);
-                // An unclaimed request never escapes after its owner has retired.
-                if let Some(index) = self.notices.iter().position(
-                    |entry| matches!(entry, Notice::Start { id: queued, .. } if queued == id),
-                ) {
-                    self.notices.remove(index);
-                    return;
-                }
+        if let Notice::Start {
+            id, stamp, stream, ..
+        } = &notice
+        {
+            self.live.insert(*id, (stamp.clone(), *stream));
+        } else if let Notice::Cancel(id) = &notice {
+            self.live.remove(id);
+            if Notice::cancel_queued(&mut self.notices, *id) {
+                return;
             }
         }
         self.notices.push(notice);
@@ -258,6 +252,30 @@ worker_ffi! {
         length: usize,
     ) -> bool {
         let body = if bytes.is_null() { &[] } else { slice::from_raw_parts(bytes, length) };
-        session.answer_module(Answer::Finish(id), provider_reply(success && !bytes.is_null(), body))
+        // A loop can finish successfully without a first sample.
+        let ok = success && (length == 0 || !bytes.is_null());
+        session.answer_module(Answer::Finish(id), provider_reply(ok, body))
     }
+}
+
+#[test]
+fn a_successful_empty_stream_needs_no_buffer() {
+    let mut session = WorkerSession::default();
+    let info = CapabilityInfo {
+        ticket: 1,
+        session: 1,
+        generation: 1,
+        owner: 1,
+        kind: Kind::Subscription,
+    };
+    {
+        let mut meta = session.meta.0.lock().unwrap();
+        meta.appkit.modules.live.insert(1, (info, true));
+    }
+    let raw = (&raw mut session).cast();
+    assert!(unsafe { exact_worker_app_modules_reply(raw, 1, true, ptr::null(), 0) });
+    assert_eq!(
+        session.pending_replies.pop_front().unwrap().1,
+        Reply::Called(Ok(vec![]))
+    );
 }

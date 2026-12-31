@@ -253,6 +253,26 @@ fn seeded_a_field_of_a_press_requires_a_presenter_that_sends_it() {
 }
 
 #[test]
+fn seeded_the_pointer_of_a_context_menu_requires_a_presenter_that_sends_it() {
+    use exact_linux_api::describe;
+    let root = tempfile::tempdir().unwrap();
+    let protocol = |params: &str| {
+        let source = format!(
+            "component App\n  state seen = false\n  action ask{params}\n    seen = true\n  view\n    box contextmenu=ask\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let bytes =
+            exact_linux_api::encode(&describe(root.path(), &plan, false).unwrap(), &plan).unwrap();
+        exact_linux_api::decode(&bytes).unwrap();
+        let header = bytes[32..].split(|b| *b == b'\n').next().unwrap();
+        let header: serde_json::Value = serde_json::from_slice(header).unwrap();
+        header["protocol"].as_str().unwrap().to_owned()
+    };
+    // An older presenter runs the action without a place, so the package must not name its protocol.
+    assert_ne!(protocol("(e: PointerEvent)"), protocol(""));
+}
+
+#[test]
 fn seeded_field_groups_require_a_capable_presenter() {
     use exact_linux_api::{decode, describe, encode};
     use sha2::{Digest, Sha256};

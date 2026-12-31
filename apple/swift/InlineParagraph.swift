@@ -55,17 +55,12 @@ func inlineParagraph(
     #endif
   }
   func ink(_ child: UInt32, _ linked: Bool) -> UIColor {
-    #if HREFS
-      if linked {
-        let run: ExactSceneTextColour? = snapshot.row(child, .textcolour)
-        return run.map { host.packedControlColour($0.light, $0.dark) } ?? .link
+    #if APPEARANCE
+      if let run: ExactSceneTextColour = snapshot.row(child, .textcolour) {
+        return host.labelInk(run)
       }
     #endif
-    #if APPEARANCE
-      return host.labelInk(snapshot.row(child, .textcolour))
-    #else
-      return .label
-    #endif
+    return linked ? .link : .label
   }
   let content = NSMutableAttributedString(string: "")
   var spoken: String?

@@ -440,12 +440,20 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 event.apply(&mut self.engine)?;
                 self.settle()
             }
-            #[cfg(feature = "commands")]
+            #[cfg(any(feature = "commands", feature = "app-code-life"))]
             Action::Active(focused) => {
-                if self.engine.set_window_focus(focused) != exact_engine_api::Verdict::Accepted {
-                    return Err("Unable to update the window focus".into());
+                #[cfg(feature = "app-code-life")]
+                self.calls.window_active(focused);
+                #[cfg(feature = "commands")]
+                {
+                    if self.engine.set_window_focus(focused) != exact_engine_api::Verdict::Accepted
+                    {
+                        return Err("Unable to update the window focus".into());
+                    }
+                    self.settle()
                 }
-                self.settle()
+                #[cfg(not(feature = "commands"))]
+                Ok(())
             }
             #[cfg(feature = "tray")]
             Action::Status(_, node, generation) => self.press_placed(node, generation),
@@ -539,8 +547,8 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
                 Ok(())
             }
             #[cfg(feature = "context-menus")]
-            Action::Context(t, anchor, text) => {
-                let free = self.ask_context(t.node, anchor)?;
+            Action::Context(t, ask, text) => {
+                let free = self.ask_context(t.node, &ask)?;
                 if let Some(text) = text {
                     let _ = text.send(free);
                 }

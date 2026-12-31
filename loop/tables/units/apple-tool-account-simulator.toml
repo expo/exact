@@ -40,6 +40,7 @@ paths = [
   "fonts/exeter/Exeter-Italic.ttf",
   "fonts/exeter/Exeter-Regular.ttf",
   "host/macos/swift/BoxList.swift",
+  "host/macos/swift/PlatformPaint.swift",
   "host/macos/swift/ScaleFactors.swift",
   "host/macos/tests/guides/files.rs",
   "host/macos/tests/mail/clip.mp4",
