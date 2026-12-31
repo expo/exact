@@ -1,7 +1,7 @@
 //! A video in a window that a signed release replaces (LLP 1042).
 use super::*;
 use crate::desktop::{
-    origin::tests::{channels, target, wait_for},
+    origin::tests::{channels, target, wait_for, Pages},
     updates::tests::{
         common::{Fixture, NOW},
         metadata,
@@ -11,7 +11,6 @@ use crate::desktop::{
     LaunchUrl,
 };
 use exact_plan::EventKind::Ended;
-use std::sync::atomic::AtomicBool;
 
 const CLIP: &str = "assets/numbers.mp4";
 /// The second release shows this one too.
@@ -86,8 +85,64 @@ impl Drop for End {
     }
 }
 
-#[test]
-fn seeded_a_video_of_the_last_release_cannot_reach_the_next_one() {
+fn clip(frame: &Frame) -> Target {
+    let mut videos = frame.controls.iter().filter(|c| c.video.is_some());
+    videos.next().unwrap().target
+}
+
+/// The window of an app whose clip has ended once.
+struct Page {
+    input: mpsc::Sender<Action>,
+    frames: Pages,
+}
+
+impl Page {
+    fn send(&self, action: Action) {
+        self.input.send(action).unwrap();
+    }
+
+    fn ended(&self, target: Target) {
+        self.send(Action::Played(Box::new(Played {
+            target,
+            source: CLIP.into(),
+            kind: Ended,
+            time: None,
+        })));
+    }
+
+    fn show(&self, f: &Frame) {
+        let painted = Event::Painted(f.step, f.receipt.id, Instant::now());
+        self.send(Action::Live(painted));
+        self.send(Action::Presented(f.receipt.id));
+    }
+
+    fn wait(&mut self, ready: impl Fn(&Frame) -> bool) -> Frame {
+        wait_for(&self.input, &mut self.frames, ready)
+    }
+
+    fn press(&self, frame: &Frame, name: &str) {
+        self.send(Action::Press(target(frame, name).unwrap()));
+    }
+
+    /// The next frame, which shows that the page heard none of what it was sent.
+    fn counts_one(&mut self) -> Frame {
+        self.send(Action::Size(520, 450));
+        let still = self.wait(|f| f.size == (520, 450));
+        assert!(
+            target(&still, "Count 1").is_some(),
+            "an old video was heard"
+        );
+        self.show(&still);
+        still
+    }
+}
+
+/// Runs `check` with the frame that froze the installed release, where its clip ended once more, and
+/// with the frame that followed it, which the window has not shown.
+fn updates(
+    presses: Option<&'static str>,
+    check: impl FnOnce(&mut Page, Frame, Frame) + Send + 'static,
+) {
     let (f, install) = installed();
     let session = install.launch().unwrap();
     let content = install.load(&session).unwrap();
@@ -99,76 +154,41 @@ fn seeded_a_video_of_the_last_release_cannot_reach_the_next_one() {
     owner.painted(1, start).unwrap();
     owner.healthy(1, start + Duration::from_secs(30)).unwrap();
 
-    let (channels, mut frames) = channels(
+    let (channels, frames) = channels(
         LaunchUrl::default(),
         #[cfg(feature = "commands")]
         false,
     );
     let input = channels.input.clone();
-    let ready = Arc::new(AtomicBool::new(false));
-    let update = ready.clone();
     let window = std::thread::spawn(move || {
         // The worker waits for this window, also after a failure here.
         let _end = End(input.clone());
-        let send = |action| input.send(action).unwrap();
-        let clip = |f: &Frame| {
-            f.controls
-                .iter()
-                .find(|c| c.video.is_some())
-                .unwrap()
-                .target
-        };
-        let ended = |target| {
-            send(Action::Played(Box::new(Played {
-                target,
-                source: CLIP.into(),
-                kind: Ended,
-                time: None,
-            })))
-        };
-        let node = |t: Target| (t.node, t.generation);
-        let first = wait_for(&input, &mut frames, |f| target(f, "Count 0").is_some());
-        send(Action::Presented(first.receipt.id));
-        ended(clip(&first));
-        let heard = wait_for(&input, &mut frames, |f| target(f, "Count 1").is_some());
-        update.store(true, Ordering::Release);
-        send(Action::Presented(heard.receipt.id));
-        let next = wait_for(&input, &mut frames, |f| target(f, "Evening").is_some());
-        let videos = next.controls.iter().filter_map(|c| c.video.as_ref());
-        let videos = videos.map(|v| (v.facts.source.as_str(), v.permitted));
-        assert_eq!(videos.collect::<Vec<_>>(), [(CLIP, true), (SECOND, true)]);
+        let mut page = Page { input, frames };
+        let first = page.wait(|f| target(f, "Count 0").is_some());
+        page.show(&first);
+        page.ended(clip(&first));
+        let heard = page.wait(|f| target(f, "Count 1").is_some());
+        page.show(&heard);
+        page.press(&heard, "Check");
+        let offer = page.wait(|f| target(f, "Update now").is_some());
+        page.show(&offer);
+        page.press(&offer, "Update now");
+        let frozen = page.wait(|f| f.step == Step::Freeze);
+        page.ended(clip(&frozen));
+        if let Some(name) = presses {
+            page.press(&frozen, name);
+        }
+        page.show(&frozen);
+        let next = page.wait(|f| matches!(f.step, Step::Replace | Step::Resume));
+        let replaced = target(&next, "Evening").is_some();
+        assert_eq!(replaced, presses.is_none(), "only a press ends the update");
         // Only the visit tells the two videos apart.
-        assert_eq!(node(clip(&first)), node(clip(&next)));
-        send(Action::Presented(next.receipt.id));
-        ended(clip(&first));
-        send(Action::Size(520, 450));
-        let still = wait_for(&input, &mut frames, |f| f.size == (520, 450));
-        assert!(
-            target(&still, "Count 1").is_some(),
-            "the last release was heard"
-        );
-        send(Action::Presented(still.receipt.id));
-        ended(clip(&next));
-        let heard = wait_for(&input, &mut frames, |f| target(f, "Count 2").is_some());
-        send(Action::Presented(heard.receipt.id));
-        send(Action::Press(target(&heard, "Back").unwrap()));
-        let moved = wait_for(&input, &mut frames, |f| !f.seeks.is_empty());
-        assert_eq!(moved.seeks, [(clip(&next).node, 1.)]);
+        let node = |t: Target| (t.node, t.generation);
+        assert_eq!(node(clip(&frozen)), node(clip(&next)));
+        check(&mut page, frozen, next);
     });
-    let mut control = |host: &mut Host, event: Event| {
-        let idle = matches!(event, Event::Idle) && host.ready_for_update();
-        if idle && ready.swap(false, Ordering::Acquire) {
-            owner.check(host)?;
-            assert!(owner.offer.is_some());
-            return Ok(Step::None);
-        }
-        // The page says that an update waits before it is replaced.
-        if !idle || owner.offer.is_none() {
-            return Ok(Step::None);
-        }
-        assert!(owner.adopt(host)?);
-        Ok(Step::Replace)
-    };
+    let mut boundary = Boundary::default();
+    let mut control = |host: &mut Host, event: Event| boundary.turn(&mut owner, host, event);
     worker::drive::<false, _>(
         host,
         Default::default(),
@@ -181,4 +201,44 @@ fn seeded_a_video_of_the_last_release_cannot_reach_the_next_one() {
     )
     .unwrap();
     window.join().unwrap();
+}
+
+#[test]
+fn seeded_a_video_of_the_last_release_cannot_reach_the_next_one() {
+    updates(None, |page, last, next| {
+        let videos = next.controls.iter().filter_map(|c| c.video.as_ref());
+        let videos = videos.map(|v| (v.facts.source.as_str(), v.permitted));
+        assert_eq!(videos.collect::<Vec<_>>(), [(CLIP, true), (SECOND, true)]);
+        page.show(&next);
+        page.ended(clip(&last));
+        page.counts_one();
+        page.ended(clip(&next));
+        let heard = page.wait(|f| target(f, "Count 2").is_some());
+        page.show(&heard);
+        page.press(&heard, "Back");
+        let moved = page.wait(|f| !f.seeks.is_empty());
+        assert_eq!(moved.seeks, [(clip(&next).node, 1.)]);
+    });
+}
+
+#[test]
+fn seeded_a_video_of_a_release_that_failed_cannot_reach_the_restored_one() {
+    updates(None, |page, last, next| {
+        page.send(Action::Live(Event::Failed(next.receipt.id)));
+        page.ended(clip(&last));
+        page.ended(clip(&next));
+        let back = page.wait(|f| target(f, "Morning").is_some());
+        page.show(&back);
+        let still = page.counts_one();
+        page.ended(clip(&still));
+        page.wait(|f| target(f, "Count 2").is_some());
+    });
+}
+
+#[test]
+fn seeded_a_page_that_goes_on_without_its_update_hears_its_video() {
+    updates(Some("Increment"), |page, _, next| {
+        page.show(&next);
+        page.wait(|f| target(f, "Count 3").is_some());
+    });
 }

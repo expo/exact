@@ -86,6 +86,54 @@ impl Event {
     }
 }
 
+/// Keeps what the videos of a replaced page say from the next page, which can give its video the
+/// same node and generation.
+#[derive(Default)]
+pub(super) struct Fence {
+    /// The last visit of a screen that expired or of a release that an update replaced.
+    retired: u64,
+    /// What the videos said since the page froze for an update. A change of the page would end the
+    /// update.
+    #[cfg(feature = "signed-live")]
+    held: Option<Vec<Box<Event>>>,
+}
+
+impl Fence {
+    #[cfg(any(feature = "account", feature = "signed-live"))]
+    pub fn retire(&mut self, visit: u64) {
+        self.retired = visit;
+        #[cfg(feature = "signed-live")]
+        {
+            self.held = None;
+        }
+    }
+
+    #[cfg(feature = "signed-live")]
+    pub fn freeze(&mut self) {
+        self.held = Some(Vec::new());
+    }
+
+    /// The page goes on without the update and hears what its videos said.
+    #[cfg(feature = "signed-live")]
+    pub fn resume(&mut self) -> impl Iterator<Item = Action> {
+        let held = self.held.take();
+        held.into_iter().flatten().map(Action::Played)
+    }
+
+    /// Returns the event if the page hears it now.
+    pub fn pass(&mut self, event: Box<Event>) -> Option<Action> {
+        if event.target.visit <= self.retired {
+            return None;
+        }
+        #[cfg(feature = "signed-live")]
+        if let Some(held) = &mut self.held {
+            held.push(event);
+            return None;
+        }
+        Some(Action::Played(event))
+    }
+}
+
 /// Hands the newest item to another thread. It replaces one that nobody has taken, so a window that
 /// takes none holds one picture and not all of them.
 fn newest<T>() -> (impl Fn(T), impl Stream<Item = T> + Unpin) {
