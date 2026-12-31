@@ -604,13 +604,15 @@ impl ComputedStyle {
         })
     }
 
-    /// Caption direction and scroll spacing can change without moving any box.
-    #[cfg(exact_native)]
-    pub(crate) fn respaced(&self, old: &Self, kind: crate::layout_seam::LayoutKind) -> bool {
+    /// Changes that need a new host row even when the fallback and frame are unchanged.
+    #[cfg(any(exact_native, exact_platform_paint))]
+    pub(crate) fn repaint(&self, old: &Self, kind: crate::layout_seam::LayoutKind) -> bool {
         use crate::layout_seam::LayoutKind;
-        // The view must repaint even when only the name changes.
         if self.platform_ink_changed(old) {
             return true;
+        }
+        if !cfg!(exact_native) {
+            return false;
         }
         if matches!(kind, LayoutKind::Button | LayoutKind::ButtonBox)
             && (self.flex_direction != old.flex_direction

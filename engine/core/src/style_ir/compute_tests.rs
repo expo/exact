@@ -557,7 +557,7 @@ fn inherited_platform_ink_resolves_in_the_childs_mode() {
     session.set_layout_driver(Some(alloc::boxed::Box::new(
         crate::layout_seam::tests::MockDriver::default(),
     )));
-    let (label, pinned) = session
+    let (root, label, pinned) = session
         .turn(|turn| {
             turn.set_modes(Modes::new(0, 1, alloc::vec![named, fixed]))?;
             let root = turn.layout_node(
@@ -587,7 +587,7 @@ fn inherited_platform_ink_resolves_in_the_childs_mode() {
                 StylePropId::MODE,
                 Some(StyleOperand::Value(Modes::pin(1, 1))),
             )?;
-            Ok((label, pinned))
+            Ok((root, label, pinned))
         })
         .unwrap();
     let ink = |id| {
@@ -598,4 +598,21 @@ fn inherited_platform_ink_resolves_in_the_childs_mode() {
     };
     assert_eq!(ink(label), Some(named));
     assert_eq!(ink(pinned), None);
+    let changed = StyleValue::PlatformColor(2, pair);
+    #[cfg(any(exact_native, exact_platform_paint))]
+    let before = session.reader_extended(label);
+    session
+        .turn(|turn| {
+            turn.set_style_value(root, StylePropId::COLOR, Some(StyleOperand::Value(changed)))
+        })
+        .unwrap();
+    assert_eq!(
+        session
+            .computed_style(label)
+            .unwrap()
+            .extension(StylePropId::COLOR),
+        Some(changed)
+    );
+    #[cfg(any(exact_native, exact_platform_paint))]
+    assert_ne!(before, session.reader_extended(label));
 }
