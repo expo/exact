@@ -50,6 +50,8 @@ pub enum Other {
     /// The colour of some sides of the border: a bit for each, from the top one round to the left.
     Border(u8, [u32; 2]),
     Ink([u32; 2]),
+    /// The tint of a picture.
+    Tint([u32; 2]),
     Opacity(f32),
 }
 
@@ -89,6 +91,8 @@ pub struct Change {
 pub enum To {
     /// The colour of these items.
     Colour(Range<usize>, [u8; 4]),
+    /// The colour of some sides of this one of [`Page::borders`], as in [`Other::Border`].
+    Sides(usize, u8, [u8; 4]),
     /// The opacity of this one of [`Page::fades`].
     Opacity(usize, u8),
 }
@@ -153,9 +157,20 @@ impl Page {
                             Item::Quad(index) => self.quads[*index as usize].colour = to,
                             Item::Glyph(glyph) => glyph.colour = to,
                             Item::Outlined(outlined) => outlined.colour = to,
-                            Item::Shadow(_) | Item::Image(_) | Item::Gradient(_) => {}
+                            Item::Image(index) => {
+                                if let Some(tint) = &mut self.images[*index as usize].tint {
+                                    *tint = to;
+                                }
+                            }
+                            Item::Shadow(_) | Item::Gradient(_) | Item::Border(_) => {}
                         }
                     }
+                }
+                To::Sides(border, sides, to) => {
+                    let colours = self.borders[border].colours.iter_mut().enumerate();
+                    colours
+                        .filter(|(side, _)| sides >> side & 1 != 0)
+                        .for_each(|(_, colour)| *colour = to);
                 }
                 To::Opacity(fade, to) => self.fades[fade].opacity = to,
             }

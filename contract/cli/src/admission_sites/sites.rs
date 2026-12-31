@@ -97,6 +97,12 @@ impl SourceMap {
             errors.push(error);
         }
         if let Some(error) = sites
+            .inspector_width
+            .and_then(|span| crate::module_targets::inspector_width_refusal(target, span))
+        {
+            errors.push(error);
+        }
+        if let Some(error) = sites
             .form_width
             .and_then(|span| crate::module_targets::form_width_refusal(target, span))
         {
@@ -138,12 +144,6 @@ impl SourceMap {
             .filter(|_| !crate::module_targets::can_bind_dialog(target))
         {
             errors.push(crate::module_targets::dialog_bind_refusal(target, span));
-        }
-        if let Some(error) = sites
-            .access_actions
-            .and_then(|span| crate::module_targets::access_actions_refusal(target, span))
-        {
-            errors.push(error);
         }
         use exact_core_plan::SuggestionKind;
         for (site, kind) in [

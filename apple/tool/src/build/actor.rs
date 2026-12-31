@@ -114,6 +114,7 @@ pub(super) fn entitlements(
     // Kept secrets live in the app's private Keychain group, as account records do.
     let account = origin.is_some_and(|origin| origin.account.is_some())
         || own.config.app_secrets
+        || own.config.app_services.secrets
         || own
             .config
             .queries

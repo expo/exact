@@ -684,16 +684,20 @@ fn macos_publication_explains_the_last_build_without_running_it() {
 }
 
 #[test]
-fn only_inexpensive_mac_scans_use_the_terminal_tick() {
-    assert_eq!(
-        poll_interval(true, Duration::from_micros(500)).as_millis(),
-        100
-    );
-    assert_eq!(
-        poll_interval(true, Duration::from_millis(2)).as_millis(),
-        300
-    );
-    assert_eq!(poll_interval(false, Duration::ZERO).as_millis(), 300);
+fn inexpensive_web_and_native_scans_use_the_terminal_tick() {
+    for (web, native, expected) in [
+        (true, false, 100),
+        (false, true, 100),
+        (true, true, 100),
+        (false, false, 300),
+    ] {
+        let tick = poll_interval(web, native, Duration::from_millis(1));
+        assert_eq!(tick.as_millis(), expected);
+        assert_eq!(
+            poll_interval(web, native, Duration::from_millis(2)).as_millis(),
+            300
+        );
+    }
 }
 
 #[test]
@@ -811,11 +815,10 @@ fn ios_app_code_check_and_build_plans_admit_valid_apps_and_refuse_unsupported_on
     }
     write("app.contract", contract);
 
-    // Refused: rust.module.package, dataActor, background_tasks.
+    // Refused: rust.module.package, dataActor.
     write("app.ts", "export function greeting() { return 'ts'; }\n");
     let no_queries = exact_apple_tool::build::app_code::no_queries("app.rs");
     let no_data_actor = exact_apple_tool::build::app_code::no_data_actor("app.rs");
-    let no_background_tasks = exact_apple_tool::build::app_code::no_background_tasks("app.rs");
     for (manifest, expected) in [
         (
             r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"rust":{"module":{"package":"data"}}}"#,
@@ -824,10 +827,6 @@ fn ios_app_code_check_and_build_plans_admit_valid_apps_and_refuse_unsupported_on
         (
             r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"dataActor":{"scope":"session-reset","sources":["greeting"]}}"#,
             no_data_actor.as_str(),
-        ),
-        (
-            r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"background_tasks":[{"id":"sync","kind":"refresh","handler":"greeting"}]}"#,
-            no_background_tasks.as_str(),
         ),
     ] {
         write("app.json", manifest);
