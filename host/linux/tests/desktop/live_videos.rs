@@ -105,6 +105,7 @@ impl Page {
         self.send(Action::Played(Box::new(Played {
             target,
             source: CLIP.into(),
+            cuts: None,
             kind: Ended,
             time: None,
         })));

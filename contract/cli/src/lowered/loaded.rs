@@ -145,8 +145,9 @@ pub(super) fn compile_loaded_once(
     let tests = host.is_none() && (cx.authored_test || capture == CaptureSites::Verification);
     let checking = holes_out.is_some();
     // An untargeted check validates the common plan before checking each named host.
-    let account_actor =
-        matches!(requested_host, Some("ios" | "macos")) || (requested_host.is_none() && checking);
+    let common = requested_host.is_none() && checking;
+    let account_actor = common || matches!(requested_host, Some("ios" | "macos"));
+    let device_actor = common || requested_host == Some("linux");
     let streams = manifest.json.get("event_streams").is_some();
     let native = matches!(
         requested_host,
@@ -472,7 +473,7 @@ pub(super) fn compile_loaded_once(
             plan,
             manifest,
             &sources,
-            account && account_actor,
+            if account { account_actor } else { device_actor },
         )
     };
     let mut finalization_errors = None;

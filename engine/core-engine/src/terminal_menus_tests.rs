@@ -19,6 +19,7 @@ fn a_menu_that_only_turns_is_the_menu_already_shown() {
         site: 1,
         parent: None,
         label: Default::default(),
+        command: None,
     };
     let mut shown = [menu(2, false)];
     assert!(turn(&mut shown, &[menu(2, true)]));

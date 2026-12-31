@@ -527,31 +527,44 @@ component App:
       button "Rename" press=rename testId="rename"
       for tab in nav.tabs key=tab.name:
         text (tab.name == "home" ? title : tab.name) testId=\`title-\${tab.name}\`
+        Label(tab=tab)
         text \`\${tab.stack.length} deep\` testId=\`depth-\${tab.name}\`
         for visit in tab.stack key=visit.id:
           column navigationKey=\`\${visit.id}\` testId="page":
-            Page(tab=tab.name, visit=(visit.name == "detail" ? visit.params.id : "root"))
-component Page(tab: string, visit: string):
+            Page(tab=tab, visit=(visit.name == "detail" ? visit.params.id : "root"))
+component Page(tab: Tab, visit: string):
   state note = ""
   action edit(value: string):
     note = value
   view:
-    column testId=\`content-\${tab}\`:
-      text \`\${tab} \${visit}\`
-      input input=edit value=note testId=\`note-\${tab}-\${visit}\` aria-label="Note"
-      scroll height=100 testId=\`port-\${tab}-\${visit}\`:
+    column testId=\`content-\${tab.name}\`:
+      Label(tab=tab)
+      text visit
+      input input=edit value=note testId=\`note-\${tab.name}-\${visit}\` aria-label="Note"
+      scroll height=100 testId=\`port-\${tab.name}-\${visit}\`:
         for item in range(40) key=item:
           text \`Item \${item}\`
+component Label(tab: Tab):
+  view:
+    text tab.name
 `);
     for (const mode of ['release', 'development']) {
-      await opened(publish('tab-history', app, mode), async (page, server, errors) => {
+      const doc = publish('tab-history', app, mode);
+      if (mode === 'development') {
+        // Only node cache misses render a node. A region also captures a scope.
+        doc.home = once(doc.home, /function scopeCapture\([^)]*\)\{/,
+          match => match + "if(identity.startsWith('n'))globalThis.rendered++;");
+      }
+      await opened(doc, async (page, server, errors) => {
         const frames = () => page.evaluate(() =>
           new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+        const counts = [];
         const turn = async (action, path) => {
-          await page.evaluate(() => { globalThis.changes = []; });
+          await page.evaluate(() => { globalThis.changes = []; globalThis.rendered = 0; });
           await action();
           await page.waitForURL(new URL(path, server).href);
           await frames();
+          if (mode === 'development') counts.push(await page.evaluate(() => globalThis.rendered));
           return page.evaluate(() => globalThis.changes);
         };
         const click = name => () => page.getByTestId(name).click();
@@ -578,6 +591,7 @@ component Page(tab: string, visit: string):
         const kept = [];
         for (const [visit, top] of [['root', 40], ['1', 80], ['2', 120], ['3', 160]]) {
           if (visit !== 'root') expect(await turn(click(`open-${visit}`), `/detail/${visit}`)).toEqual(['+page']);
+          expect(await page.getByTestId('content-home').last().getByText('home', {exact: true}).count()).toBe(1);
           await page.getByTestId(`note-home-${visit}`).fill(`Typed in ${visit}`);
           await fill(visit, top);
           kept.push([visit, `Typed in ${visit}`, top, true]);
@@ -588,6 +602,10 @@ component Page(tab: string, visit: string):
           kept.pop();
           expect(await places()).toEqual(kept);
           expect(await page.getByTestId('depth-home').innerText()).toBe(`${kept.length} deep`);
+        }
+        if (mode === 'development') {
+          console.info('TAB_RENDERED=' + JSON.stringify(counts));
+          expect(counts).toEqual([50, 50, 50, 6, 6]);
         }
         // The first visit to a tab makes its page.
         for (const made of [['+content-other'], []]) {

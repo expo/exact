@@ -70,7 +70,7 @@ protocol MacAccessibilityLeaf: AnyObject {
 extension SessionView {
   var rowRecycleAllowed: Bool {
     batchRecycleAllowed
-      ?? (!NSWorkspace.shared.isVoiceOverEnabled && !NSWorkspace.shared.isSwitchControlEnabled)
+      ?? (!assistance.voiceOver && !assistance.switchControl)
   }
 
   // Only inherited input and accessibility changed. Leave the content and frame alone.
@@ -485,7 +485,7 @@ extension SessionView {
         ? .nothing
         : routeRoots.contains(id) || boxEdges(snapshot, id) != 0 || zoomChild(snapshot, id)
           || macTemplateScale(snapshot, id) != nil
-          ? .view : macDrawsBoxAlone(self, snapshot, node) ? .nothing : snapshot.tier(node)
+          ? .view : macTier(snapshot, node)
       // A layout-only box needs a view while hidden to contain its mounted descendants.
       if tier == .nothing,
         !(node.kind == SceneKind.box.rawValue && snapshot.firstChild(id) != nil

@@ -327,3 +327,62 @@ fn seeded_a_frame_in_a_page_takes_no_step_for_it() {
         tab.window.destroy();
     });
 }
+
+#[gtk4::test]
+#[ignore = "requires an isolated X11 display with xdotool and WebKitGTK 6"]
+fn a_document_can_report_automatic_navigation_and_stay() {
+    const APP: &str = r#"component App
+  state meta = ""
+  state count = 0
+  state last = ""
+  action refresh(e: FrameNavigation)
+    preventDefault()
+    meta = meta + e.navigationType + " " + e.destination
+  action went(e: FrameNavigation)
+    preventDefault()
+    count = count + 1
+    last = e.navigationType + " " + e.destination
+  view
+    column
+      text `Refresh ${meta}`
+      text `Attempt ${count} ${last}`
+      iframe "data:text/html,<meta http-equiv='refresh' content='0;url=HOME/refresh'>Mail" sandbox="" navigate=refresh -exact-navigation="all" width=400 height=50
+      iframe "/mail.html" sandbox="allow-scripts" navigate=went -exact-navigation="all" width=400 height=120
+"#;
+    let (home, asked) = super::server();
+    let mail = r#"<style>body{margin:0}a,button,form{display:block;margin:0;height:40px}</style>
+<form action="HOME/send"><button name="q" value="secret">Send</button></form>
+<a href="HOME/link">Link</a>
+<script>onload=()=>setTimeout(()=>location='HOME/script')</script>"#;
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("mail.html"), mail.replace("HOME", &home)).unwrap();
+    let plan = contract::compile(&APP.replace("HOME", &home)).unwrap();
+    let app = api::describe(root.path(), &plan, false).unwrap();
+    let bytes = api::encode(&app, &plan).unwrap();
+    let (app, plan) = api::decode(&bytes).unwrap();
+    let passed = Rc::new(Cell::new(false));
+    let done = passed.clone();
+    glib::spawn_future_local(async move {
+        says(&format!("Refresh automatic {home}/refresh")).await;
+        says(&format!("Attempt 1 automatic {home}/script")).await;
+        let window = window().unwrap();
+        let [_, mail] = readers(&window).try_into().unwrap();
+        until("the interactive document", || mail.height() == 120).await;
+        input(&window, Some((&mail, 15., 15.)), &["click", "1"]).await;
+        says(&format!("Attempt 2 form {home}/send")).await;
+        input(&window, Some((&mail, 15., 48.)), &["click", "1"]).await;
+        says(&format!("Attempt 3 push {home}/link")).await;
+        done.set(true);
+        window.close();
+    });
+    super::super::super::super::start::show::<false, ()>(
+        app,
+        plan,
+        Default::default(),
+        false,
+        |_| Ok(()),
+    )
+    .unwrap();
+    assert!(passed.get());
+    assert!(asked.lock().unwrap().is_empty());
+}

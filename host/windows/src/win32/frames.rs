@@ -1024,8 +1024,8 @@ impl Open {
             }
             let mut pressed = Default::default();
             args.IsUserInitiated(&mut pressed)?;
-            if !stays && pressed.as_bool() {
-                open.presses(uri, forms);
+            if !stays {
+                open.attempted(uri, forms, pressed.as_bool());
             }
             Ok(())
         }));
@@ -1065,7 +1065,7 @@ impl Open {
             if let Some(open) = open.upgrade().filter(|_| pressed.as_bool()) {
                 match web && open.asks() {
                     true => open.decides("push", &uri),
-                    false => open.presses(uri, forms),
+                    false => open.attempted(uri, forms, true),
                 }
             }
             Ok(())
