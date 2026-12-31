@@ -208,7 +208,16 @@ impl<
             dark: self.scheme.unwrap_or(self.dark),
             window: self.windowed,
             #[cfg(feature = "contrast")]
-            contrast: self.contrast,
+            contrast: match self.desktop {
+                crate::paint::Desktop::Contrast(theme) => Some(theme),
+                _ => None,
+            },
+            #[cfg(feature = "contrast")]
+            default_accent: match self.desktop {
+                crate::paint::Desktop::Accent(rgba) => rgba.map(|c| [c; 2]),
+                crate::paint::Desktop::Design(pair) => Some(pair),
+                crate::paint::Desktop::Contrast(_) => None,
+            },
             #[cfg(feature = "clear-ground")]
             clear: self.clear,
             ..Default::default()
@@ -227,8 +236,29 @@ impl<
     /// Show the system's colours in place of the app's, or stop.
     #[cfg(feature = "contrast")]
     pub fn set_contrast(&mut self, contrast: Option<crate::paint::Contrast>) {
-        if self.contrast != contrast {
-            self.contrast = contrast;
+        self.set_desktop(
+            contrast
+                .map(crate::paint::Desktop::Contrast)
+                .unwrap_or_default(),
+        );
+    }
+
+    #[cfg(feature = "contrast")]
+    pub fn set_desktop(&mut self, mut desktop: crate::paint::Desktop) {
+        use crate::paint::Desktop;
+        if matches!(desktop, Desktop::Accent(_)) {
+            match self.desktop {
+                Desktop::Design(_) => return,
+                Desktop::Contrast(_) => {
+                    if let Some(pair) = exact_core_link::app_accent(self.engine.plan()) {
+                        desktop = Desktop::Design(pair);
+                    }
+                }
+                Desktop::Accent(_) => {}
+            }
+        }
+        if self.desktop != desktop {
+            self.desktop = desktop;
             self.recolour();
         }
     }

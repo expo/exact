@@ -415,11 +415,20 @@ once with the new values and the surface draws once. It stays mounted.
 
 A colour outside sRGB is clipped to it. `AccentColor` is the nearest `accent-color`, else the
 design's colour for it, else the system's. On macOS a surface reads the system accent from `NSColor.controlAccentColor`. A box can show the fallback
-blue instead. Give both an explicit token to match them. On Linux a surface and a box take the
-desktop's accent, and change with it. On Windows both show the fallback blue. On Android,
+blue instead. Give both an explicit token to match them. On Linux and Windows a surface and a box take the
+desktop's accent and change with it. On Android,
 Linux and Windows, a box whose design sets `AccentColor` keeps that colour inside an `accent-color`.
 The surface takes the nearest `accent-color`. An inner `accent-color="auto"` restores the design’s
 colour for the surface.
+
+For a board in the desktop accent with contrasting dots, pass both roles. On Linux and Windows,
+when the design sets only `AccentColor`, the painter picks black or white for `AccentColorText`,
+whichever has more contrast. In a Windows contrast theme, visible surface colours both take
+the window colour.
+
+```text
+canvas surface=board(background=color("AccentColor"), dot=color("AccentColorText")) width=320 height=180
+```
 
 A chart then needs no colour of its own for dark mode or for another look. The design has them all:
 

@@ -32,7 +32,7 @@ mod inline;
 mod native;
 mod palette;
 pub use inline::{fill_inline, Run};
-pub use palette::{Contrast, Palette, Tone};
+pub use palette::{Contrast, Desktop, Palette, Tone};
 mod offsets;
 #[cfg(feature = "pages")]
 mod pages;

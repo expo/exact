@@ -33,7 +33,11 @@ pub fn app_dark_mode(settings: &UISettings) -> Option<bool> {
 }
 
 fn update(settings: &UISettings, targets: &Targets) -> bool {
-    app_dark_mode(settings).is_some_and(|dark| targets.dark.swap(dark, Ordering::AcqRel) != dark)
+    let changed = app_dark_mode(settings)
+        .is_some_and(|dark| targets.dark.swap(dark, Ordering::AcqRel) != dark);
+    #[cfg(feature = "appearance")]
+    let changed = changed | targets.look.read_colours(Some(settings));
+    changed
 }
 
 pub(super) unsafe fn watch(targets: Targets, tx: Weak<Sender<Message>>) -> Option<Watch> {
@@ -49,7 +53,9 @@ pub(super) unsafe fn watch(targets: Targets, tx: Weak<Sender<Message>>) -> Optio
         Ok(())
     });
     let cookie = settings.ColorValuesChanged(&changed).ok();
-    update(&settings, &targets);
+    if let Some(dark) = app_dark_mode(&settings) {
+        targets.dark.store(dark, Ordering::Release);
+    }
     Some(Watch(settings, cookie?))
 }
 

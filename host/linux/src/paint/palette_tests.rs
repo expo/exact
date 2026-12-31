@@ -63,3 +63,55 @@ fn high_contrast_replaces_the_platforms_colours_as_it_does_the_apps() {
     assert_eq!(words("quiet", Own, [0x102030ff; 2]), 0x000004ff);
     assert_eq!(words("plain", Own, [0; 2]), 0);
 }
+
+#[test]
+fn controls_and_links_follow_the_desktop_accent() {
+    use super::*;
+    use exact_scene::ColourRole::LinkText;
+    for (accent, mark) in [(0x0055ccff, 0xffffffff), (0xffcc00ff, 0x000000ff)] {
+        let palette = Palette {
+            default_accent: Some([accent; 2]),
+            ..Default::default()
+        };
+        assert_eq!(palette.tone(Tone::Accent, [0; 2]), accent);
+        assert_eq!(palette.tone(Tone::Mark, [0; 2]), mark);
+        assert_eq!(palette.role(LinkText), Some(accent));
+    }
+}
+
+#[cfg(feature = "toggles")]
+#[test]
+fn checked_controls_and_progress_paint_each_accent() {
+    use super::*;
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column align-items="start":
+      input type="checkbox" checked=true aria-label="Done" width=20 height=20
+      input type="checkbox" switch checked=true aria-label="Sound" width=40 height=20
+      progress value=0.5 aria-label="Load" width=100 height=20
+"#,
+    )
+    .unwrap();
+    let host: Host = Host::boot(plan, "/", (), (), (100, 60)).unwrap();
+    let view = host.view();
+    for accent in [0x0055ccff, 0xffcc00ff] {
+        let palette = Palette {
+            default_accent: Some([accent; 2]),
+            ..Default::default()
+        };
+        let frame = paint_static::<false>(
+            &view,
+            Default::default(),
+            &Navigation::read(view.snapshot, view.companion, palette),
+            palette,
+            Vec::new(),
+            None,
+            None,
+        )
+        .frame;
+        for y in [10, 30, 50] {
+            assert_eq!(frame.pixel(2, y), Some(accent.rotate_right(8)), "row {y}");
+        }
+    }
+}

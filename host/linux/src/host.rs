@@ -271,7 +271,7 @@ pub struct Host<
     pub(crate) delivery: Option<mount::Request>,
     windowed: bool,
     #[cfg(feature = "contrast")]
-    contrast: Option<crate::paint::Contrast>,
+    desktop: crate::paint::Desktop,
     #[cfg(feature = "clear-ground")]
     clear: bool,
     /// A select whose list should open.
