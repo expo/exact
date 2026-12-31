@@ -505,7 +505,7 @@ pub(crate) struct LiveRows {
     pub exits: bool,
     pub symbols: bool,
     pub artwork: bool,
-    pub file_mask: bool,
+    pub file_mask: Option<super::props::artwork::Retry>,
     pub kept: bool,
     pub lines: bool,
 }
@@ -537,7 +537,7 @@ impl LiveRows {
             exits: self.exits && other.exits,
             symbols: self.symbols && other.symbols,
             artwork: self.has_artwork() && other.has_artwork(),
-            file_mask: self.file_mask && other.file_mask,
+            file_mask: self.file_mask.min(other.file_mask),
             kept: false,
             lines: self.lines && other.lines,
         }
@@ -553,7 +553,7 @@ impl LiveRows {
         self.exits |= other.exits;
         self.symbols |= other.symbols;
         self.artwork |= other.artwork;
-        self.file_mask |= other.file_mask;
+        self.file_mask = self.file_mask.max(other.file_mask);
         self.kept |= other.kept;
         self.lines |= other.lines;
     }
@@ -628,7 +628,9 @@ pub(crate) fn insert_helpers(html: &mut String, helpers: &str) -> Result<(), Str
     Ok(())
 }
 
-const ART: &str = "else if(row.attrs['data-symbol'])$paintSymbol(node,row.attrs['data-symbol']);";
+// A missing live symbol owns an empty drawing. Its paths are outside the list's row map.
+const ART: &str =
+    "else if(row.attrs['data-symbol']!=null)$paintSymbol(node,row.attrs['data-symbol']);";
 const CREATE_NS: &str = "row.ns?document.createElementNS(row.ns,row.tag):";
 
 // Reserve the branch before focus guards and ranges rewrite child traversal.

@@ -129,8 +129,10 @@ measured, inserted or resized. A wider window can move the end in front of that
 offset. The offset then stays at its card, and the strip returns there when the
 window shrinks. The new cards are mounted before the frame is painted, so no card
 is held in place meanwhile. The arrow keys, Tab, Shift with the wheel, a
-horizontal wheel or touchpad and the scroll bar move the strip. As on Linux, snap
-targets come from the mounted items, and a strip with `reorderdrop` reports
+horizontal wheel or touchpad and the scroll bar move the strip. A keyed reveal
+reads the axis from `RowAim::across`, as on Linux. Every packaged program except
+the plain one links keyed reveals, and an app that uses one gets such a program.
+Snap targets come from the mounted items, and a strip with `reorderdrop` reports
 `list.window-axis`.
 
 ## H7. Snapping strips and pagers on the web

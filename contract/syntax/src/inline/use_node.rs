@@ -580,10 +580,11 @@ fn prepare_use<'a>(
     // at its exact node site, so intervening `if`/`match`
     // frames and arbitrarily nested rows cannot change what the
     // lifted action reads.
-    let captures: Vec<(Param, Expr, String)> = c
-        .props
+    let action_inputs = action_data
         .iter()
-        .chain(&c.injects)
+        .flat_map(|_| c.props.iter().chain(&c.injects));
+    let mut captures: Vec<_> = action_inputs
+        .clone()
         .filter(|prop| !prop.ty.as_ref().is_some_and(is_action))
         .enumerate()
         .map(|(i, prop)| {
@@ -603,9 +604,8 @@ fn prepare_use<'a>(
     // 1089 D7): the action it names and the arguments it was
     // curried with, captured as the props above are (they are
     // the parent's), and where it was bound.
-    let mut captures = captures;
     let mut called: BTreeMap<String, (String, Vec<Expr>, crate::Span)> = BTreeMap::new();
-    for (pi, prop) in c.props.iter().chain(&c.injects).enumerate() {
+    for (pi, prop) in action_inputs.enumerate() {
         let is_action = prop
             .ty
             .as_ref()
