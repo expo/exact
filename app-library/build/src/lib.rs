@@ -801,6 +801,7 @@ pub fn write_entry(
          static const uint8_t sources[] = {{{source_bytes}0}};\n\
          static const struct {{ const library *entries; size_t count; const uint8_t *grants; size_t length; const uint8_t *sources; size_t sources_length; }}\n\
          libraries = {{entries, {}, grants, {}, sources, {}}};\n\
+         #ifdef _WIN32\n__declspec(dllexport)\n#endif\n\
          const void *exact_app_libraries(void) {{ return &libraries; }}\n",
         entry_symbols.len(),
         grants.len(),

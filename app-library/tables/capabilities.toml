@@ -399,7 +399,7 @@ watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.r
 android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_laser_shared_library_for_android_exporting_only_exact_app_libraries"] }
 web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.lsr works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
-windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
 [capability.cells.blood]
 hostless = { status = "works" }
@@ -500,7 +500,7 @@ watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.r
 android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_laser_shared_library_for_android_exporting_only_exact_app_libraries"] }
 web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.lsr works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
-windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
 [capability.cells.blood]
 hostless = { status = "works" }
@@ -601,7 +601,7 @@ watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.r
 android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_laser_shared_library_for_android_exporting_only_exact_app_libraries"] }
 web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.lsr works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
-windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
 [capability.cells.blood]
 hostless = { status = "works" }
@@ -714,7 +714,7 @@ watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.r
 android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_laser_shared_library_for_android_exporting_only_exact_app_libraries"] }
 web = { status = "works", tests = ["web/tests/app-code-browser.test.mjs::app.lsr works on the web in dev, release, coexistence with app.ts, and live edit/error recovery"] }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
-windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
 [capability.cells.blood]
 hostless = { status = "works" }
@@ -819,7 +819,7 @@ watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; d
 android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_laser_shared_library_for_android_exporting_only_exact_app_libraries"] }
 web = { status = "works", tests = ["cli/tests/app_code_langs.rs::laser_guide_example_and_mixed_rust_laser_ts_pass_hostless_and_web"] }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
-windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
 [capability.cells.blood]
 hostless = { status = "works", tests = ["app-library/build/src/typed_blood_tests.rs::blood_table_builder_matches_golden_bytes_json_paths_direct_and_trap_barrier", "app-library/build/src/typed_blood_tests.rs::blood_code_config_sibling_check_all_and_android_refusal"] }
@@ -928,7 +928,7 @@ watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.r
 android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_laser_shared_library_for_android_exporting_only_exact_app_libraries"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
-windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
 [capability.cells.blood]
 hostless = { status = "works" }
@@ -1029,7 +1029,7 @@ watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.r
 android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_laser_shared_library_for_android_exporting_only_exact_app_libraries"] }
 web = { status = "works" }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
-windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
 [capability.cells.blood]
 hostless = { status = "works" }
@@ -1134,7 +1134,7 @@ watchos = { status = "works", tests = ["apple/tool/src/build/watch_langs_tests.r
 android = { status = "works", tests = ["android/tool/src/app_code.rs::builds_app_laser_shared_library_for_android_exporting_only_exact_app_libraries"] }
 web = { status = "refused", sentence = "WebAssembly caps each turn batch at 16 MiB; tables larger than 16 MiB work on native hosts and in TypeScript." }
 linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_session_runs_app_rs_and_app_c_end_to_end"] }
-windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
 [capability.cells.blood]
 hostless = { status = "works" }

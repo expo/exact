@@ -1263,26 +1263,52 @@ pub fn run_desktop_session(
         "app.cpp",
         LANG_CPP_SRC,
     );
-    for (lang, file, src, found) in [
+    for (lang_enum, lang, file, src, found) in [
         (
+            exact_library_build::Language::Zig,
             "zig",
             "app.zig",
             LANG_ZIG_SRC,
             exact_library_build::find_zig(&[]),
         ),
         (
+            exact_library_build::Language::Blood,
             "blood",
             "app.blood",
             LANG_BLOOD_SRC,
             exact_library_build::find_blood(&[]),
         ),
         (
+            exact_library_build::Language::Laser,
             "laser",
             "app.lsr",
             LANG_LASER_SRC,
             exact_library_build::find_laser(&[]),
         ),
     ] {
+        if let Err(expected_refusal) = lang_enum.check_host(build_host) {
+            let ref_dir = tempfile::tempdir().unwrap();
+            let ref_manifest = serde_json::json!({
+                "app": { "id": format!("dev.exact.refuse.{lang}"), "name": format!("Refuse-{lang}") }
+            });
+            std::fs::write(ref_dir.path().join("app.json"), ref_manifest.to_string()).unwrap();
+            std::fs::write(ref_dir.path().join("app.contract"), LANG_CONTRACT).unwrap();
+            std::fs::write(ref_dir.path().join(file), src).unwrap();
+            let got = exact_library_build::check_desktop(
+                ref_dir.path(),
+                build_host,
+                &ref_manifest,
+                &["makeItems".to_owned()],
+                false,
+            )
+            .expect_err(&format!("{lang} should be refused on {}", build_host.id()));
+            assert_eq!(got, expected_refusal);
+            eprintln!(
+                "desktop suite OK: {lang} refused on {} with: {got}",
+                build_host.id()
+            );
+            continue;
+        }
         match found {
             Ok(_) => run_lang_desktop_check(
                 build_host,

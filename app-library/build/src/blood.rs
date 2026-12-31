@@ -114,6 +114,60 @@ fn find_wasm_ld(env: &[(&str, &str)]) -> Result<PathBuf, String> {
     )
 }
 
+fn find_windows_blood_clang(target: &str, env: &[(&str, &str)]) -> Result<PathBuf, String> {
+    let mut candidates = Vec::new();
+    for key in ["BLOOD_CC"] {
+        if let Some(p) = env_value(env, key)
+            .map(str::to_owned)
+            .or_else(|| std::env::var(key).ok())
+            .filter(|s| !s.is_empty())
+        {
+            candidates.push(PathBuf::from(p));
+        }
+    }
+    let lower = target.replace('-', "_");
+    for key in [
+        format!("CC_{lower}"),
+        format!("CC_{}", lower.to_uppercase()),
+    ] {
+        if let Some(cc) = env_value(env, &key)
+            .map(str::to_owned)
+            .or_else(|| std::env::var(&key).ok())
+            .filter(|s| !s.is_empty())
+        {
+            let p = PathBuf::from(&cc);
+            if let Some(dir) = p.parent() {
+                candidates.push(dir.join("clang.exe"));
+            }
+            if p.file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case("clang.exe"))
+            {
+                candidates.push(p);
+            }
+        }
+    }
+    candidates.push(PathBuf::from(r"C:\Program Files\LLVM\bin\clang.exe"));
+    candidates.push(PathBuf::from("clang.exe"));
+
+    for cand in candidates {
+        if cand.components().count() > 1 && !cand.is_file() {
+            continue;
+        }
+        if Command::new(&cand)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+        {
+            return Ok(cand);
+        }
+    }
+    Err(
+        "Compiling app.blood on Windows requires LLVM clang.exe; install LLVM or set BLOOD_CC to clang.exe."
+            .into(),
+    )
+}
+
 fn blood_target(target: &str) -> Result<Option<&'static str>, String> {
     match target {
         "aarch64-apple-darwin"
@@ -166,6 +220,7 @@ impl Package<'_> {
         pkg_dir: &Path,
         cfg: &code_config::CodeConfig,
         is_wasm: bool,
+        windows_dll_extra: Option<(&Path, &[PathBuf], &[String])>,
     ) -> Result<(Vec<PathBuf>, Vec<String>), String> {
         let plans = self.plans.ok_or_else(|| {
             "app.blood requires compiled Contract plans for exact_types.blood.".to_owned()
@@ -314,25 +369,64 @@ impl Package<'_> {
         if self.crate_type == CrateType::StaticLib && !is_wasm && !is_msvc {
             c_flags.push("-fvisibility=hidden".into());
         }
+        if is_msvc && self.crate_type == CrateType::Cdylib && windows_dll_extra.is_none() {
+            c_flags.push("-DEXACT_WIN_DLLEXPORT_".into());
+        }
         for fl in &cfg.flags {
             c_flags.push(fl.clone());
         }
 
-        let mut manifest = String::new();
-        let _ = writeln!(
-            manifest,
-            "Package {{\n\
-             \x20 name: \"exact_app_blood\"\n\
-             \x20 ffi: Ffi {{\n\
-             \x20   symbols: [\"exact_bld_*\", \"exact_blood_entry_*\", \"exact_library_blood\"]\n\
-             \x20   common: Link {{"
-        );
+        let mut symbols = vec![
+            "exact_bld_*".to_owned(),
+            "exact_blood_entry_*".to_owned(),
+            "exact_library_blood".to_owned(),
+        ];
+        let mut ld_flags: Vec<String> = Vec::new();
+        if is_wasm {
+            ld_flags.push("--allow-undefined".into());
+        }
+        if let Some((entry_c, extra_archives, extra_link_flags)) = windows_dll_extra {
+            let entry_body = fs::read_to_string(entry_c)
+                .map_err(|e| format!("read {}: {e}", entry_c.display()))?;
+            write_changed(&pkg_dir.join("src/exact_desktop_entry.c"), &entry_body)?;
+            c_sources.push("src/exact_desktop_entry.c".into());
+            symbols.push("exact_app_libraries".into());
+            for arc in extra_archives {
+                ld_flags.push(crate::c::msvc_path(arc).to_string_lossy().into_owned());
+            }
+            for fl in extra_link_flags {
+                ld_flags.push(fl.clone());
+            }
+            for syslib in [
+                "kernel32.lib",
+                "advapi32.lib",
+                "bcrypt.lib",
+                "dbghelp.lib",
+                "ntdll.lib",
+                "synchronization.lib",
+                "userenv.lib",
+                "ws2_32.lib",
+            ] {
+                ld_flags.push(syslib.into());
+            }
+        }
+
         let fmt_list = |xs: &[String]| -> String {
             xs.iter()
                 .map(|s| quote_blood_str(s))
                 .collect::<Vec<_>>()
                 .join(", ")
         };
+        let mut manifest = String::new();
+        let _ = writeln!(
+            manifest,
+            "Package {{\n\
+             \x20 name: \"exact_app_blood\"\n\
+             \x20 ffi: Ffi {{\n\
+             \x20   symbols: [{}]\n\
+             \x20   common: Link {{",
+            fmt_list(&symbols)
+        );
         let _ = writeln!(manifest, "      c_sources: [{}]", fmt_list(&c_sources));
         let _ = writeln!(manifest, "      include_dirs: [\"include\"]");
         let _ = writeln!(manifest, "      c_flags: [{}]", fmt_list(&c_flags));
@@ -342,8 +436,8 @@ impl Package<'_> {
         if !frameworks.is_empty() {
             let _ = writeln!(manifest, "      frameworks: [{}]", fmt_list(&frameworks));
         }
-        if is_wasm {
-            let _ = writeln!(manifest, "      ld_flags: [\"--allow-undefined\"]");
+        if !ld_flags.is_empty() {
+            let _ = writeln!(manifest, "      ld_flags: [{}]", fmt_list(&ld_flags));
         }
         manifest.push_str("    }\n  }\n}\n");
         write_changed(&pkg_dir.join("package.blood"), &manifest)?;
@@ -354,25 +448,91 @@ impl Package<'_> {
     pub(crate) fn check_blood(&self, _source: &Path) -> Result<(), String> {
         let blood = find_blood(self.env)?;
         let _ = blood_target(self.target)?;
+        if self.target.contains("windows-msvc") {
+            let _ = find_windows_blood_clang(self.target, self.env)?;
+        }
         let pkg_dir = self.work.join("blood").join(self.target).join("check/pkg");
         let cfg = code_config::load(self.app, "blood", self.target)?;
-        let _ = self.prepare_blood_package(&pkg_dir, &cfg, self.target.starts_with("wasm32"))?;
+        let _ =
+            self.prepare_blood_package(&pkg_dir, &cfg, self.target.starts_with("wasm32"), None)?;
         let mut cmd = Command::new(&blood);
-        cmd.current_dir(&pkg_dir).arg("check");
+        cmd.current_dir(crate::c::msvc_path(&pkg_dir)).arg("check");
         run(cmd, "check app.blood")
     }
 
-    pub(crate) fn build_blood(&self, _source: &Path, release: bool) -> Result<Built, String> {
+    /// Builds `app.blood` (together with `entry` and any sibling language archives) directly into
+    /// a Windows desktop DLL via `blood build --emit cdylib`, because Blood 0.0.28 does not
+    /// support `--emit staticlib` on `x86_64-pc-windows-msvc`.
+    pub(crate) fn build_blood_windows_dll(
+        &self,
+        release: bool,
+        entry: &Path,
+        extra_archives: &[PathBuf],
+        extra_link_flags: &[String],
+        out_dll: &Path,
+    ) -> Result<Vec<PathBuf>, String> {
         let blood = find_blood(self.env)?;
-        let btarget = blood_target(self.target)?;
-        let is_wasm = self.target.starts_with("wasm32");
+        let clang = find_windows_blood_clang(self.target, self.env)?;
         let profile = if release { "release" } else { "debug" };
         let out_dir = self.work.join("blood").join(self.target).join(profile);
         let pkg_dir = out_dir.join("pkg");
         fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
 
         let cfg = code_config::load(self.app, "blood", self.target)?;
-        let (watched_list, link_flags) = self.prepare_blood_package(&pkg_dir, &cfg, is_wasm)?;
+        let (watched_list, _) = self.prepare_blood_package(
+            &pkg_dir,
+            &cfg,
+            false,
+            Some((entry, extra_archives, extra_link_flags)),
+        )?;
+
+        let mut cmd = Command::new(&blood);
+        cmd.current_dir(crate::c::msvc_path(&pkg_dir))
+            .args([
+                "build",
+                "exact_app_blood",
+                "--emit",
+                "cdylib",
+                "--rt-prefix",
+                "exact_blood",
+            ])
+            .arg(if release { "--release" } else { "--dev" })
+            .arg("-o")
+            .arg(crate::c::msvc_path(out_dll))
+            .env("BLOOD_OFFLINE", "1")
+            .env("BLOOD_CC", &clang);
+        run(cmd, "compile app.blood")?;
+
+        let mut watched = BTreeSet::new();
+        for p in watched_list {
+            watched.insert(p);
+        }
+        for w in &cfg.watch {
+            watched.insert(w.clone());
+        }
+        if let Some(plans) = self.plans {
+            for cf in &plans.contract_files {
+                watched.insert(cf.clone());
+            }
+        }
+        let files: Vec<PathBuf> = watched.into_iter().collect();
+        write_depfile(out_dll, files.iter().map(PathBuf::as_path))?;
+        Ok(files)
+    }
+
+    pub(crate) fn build_blood(&self, _source: &Path, release: bool) -> Result<Built, String> {
+        let blood = find_blood(self.env)?;
+        let btarget = blood_target(self.target)?;
+        let is_wasm = self.target.starts_with("wasm32");
+        let is_msvc = self.target.contains("windows-msvc");
+        let profile = if release { "release" } else { "debug" };
+        let out_dir = self.work.join("blood").join(self.target).join(profile);
+        let pkg_dir = out_dir.join("pkg");
+        fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
+
+        let cfg = code_config::load(self.app, "blood", self.target)?;
+        let (watched_list, link_flags) =
+            self.prepare_blood_package(&pkg_dir, &cfg, is_wasm, None)?;
 
         let library = out_dir.join(self.crate_type.artifact(self.target));
         let emit_kind = match self.crate_type {
@@ -387,6 +547,10 @@ impl Package<'_> {
             .arg("-o")
             .arg(crate::c::msvc_path(&library))
             .env("BLOOD_OFFLINE", "1");
+        if is_msvc {
+            let clang = find_windows_blood_clang(self.target, self.env)?;
+            cmd.env("BLOOD_CC", &clang);
+        }
 
         if is_wasm {
             let wasm_ld = find_wasm_ld(self.env)?;

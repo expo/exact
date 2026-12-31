@@ -1363,6 +1363,11 @@ static inline void exact_rt_close_(void *raw) {
     void exact_wasm_close(void *app) { (CLOSE_FN)(app); }                                         \
     extern int exact_app_export_end_(void)
 #elif defined(_WIN32)
+#ifdef EXACT_WIN_DLLEXPORT_
+#define EXACT_WIN_EXPORT_ __declspec(dllexport)
+#else
+#define EXACT_WIN_EXPORT_
+#endif
 #define EXACT_EMIT_LIBRARY_NAMED_(SYM, OPEN_FN, TURN_FN, RELEASE_FN, CLOSE_FN, SRCS, NSRCS, FNNAMES, FNDIGESTS, FNPTRS, NFNS) \
     static void exact_app_drop_view_(uint64_t h) { exact_drop_view_impl_(h); }                    \
     static exact_library exact_app_library_ = {                                                   \
@@ -1374,7 +1379,7 @@ static inline void exact_rt_close_(void *raw) {
             &exact_app_library_, (SRCS), (NSRCS), (FNNAMES), (FNDIGESTS), (FNPTRS), (NFNS));      \
         return TRUE;                                                                              \
     }                                                                                             \
-    EXACT_EXTERN_C_ const exact_library *SYM(const exact_platform *platform) {                    \
+    EXACT_EXTERN_C_ EXACT_WIN_EXPORT_ const exact_library *SYM(const exact_platform *platform) {  \
         (void)platform;                                                                           \
         static INIT_ONCE once = INIT_ONCE_STATIC_INIT;                                            \
         InitOnceExecuteOnce(&once, exact_app_init_once_, NULL, NULL);                             \

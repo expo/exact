@@ -211,7 +211,7 @@ pub fn build_shared(
     } else {
         &[]
     };
-    let built_all = Package {
+    let pkg = Package {
         app,
         root,
         work,
@@ -219,8 +219,28 @@ pub fn build_shared(
         crate_type: CrateType::StaticLib,
         env,
         plans,
+    };
+
+    if target.contains("windows-msvc") && langs.contains(&Language::Blood) {
+        let mut files = Vec::new();
+        let mut other_archives = Vec::new();
+        let mut link_flags = Vec::new();
+        for &lang in &langs {
+            if lang == Language::Blood {
+                continue;
+            }
+            let built = pkg.build_lang_with_lock(lang, release, &lock)?;
+            files.extend(built.files);
+            link_flags.extend(built.link_flags);
+            other_archives.push(built.library);
+        }
+        let blood_files =
+            pkg.build_blood_windows_dll(release, &entry, &other_archives, &link_flags, out_lib)?;
+        files.extend(blood_files);
+        return Ok(files);
     }
-    .build_all_with_lock(release, &lock)?;
+
+    let built_all = pkg.build_all_with_lock(release, &lock)?;
     let mut files = Vec::new();
     let mut archives = Vec::with_capacity(built_all.len());
     let mut link_flags = Vec::new();
