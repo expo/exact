@@ -8709,8 +8709,9 @@ Swift module directly from a Contract action. It must work without a window or
 a user gesture. The app’s TypeScript, Rust queries and Contract HTTP requests
 need a scene. A
 [local call history](https://exact.expo.dev/docs/packages#keep-a-local-call-history)
-can record the event before the first window opens. Account collections cannot
-use `callEvents` on iOS. Canvas apps need a scene. Request microphone access
+can record the event before the first window opens. For an account collection,
+use one window, register `event.token` and `event.registration` together and
+include the registration in each push. Canvas apps need a scene. Request microphone access
 beforehand.
 
 To follow CallKit audio activation, import `ExactCalls` and `AVFAudio` in

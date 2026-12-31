@@ -917,8 +917,9 @@ fn seeded_only_direct_public_setting_reads_are_replaceable() {
     let refusal = |source: &str| {
         fs::write(root.join("app.ts"), source).unwrap();
         let snapshot = snapshot::stage(root, "app.ts", None, None, None).unwrap();
-        let declared = env.declarations(root, &snapshot.work.env_reads, "");
-        declared.expect_err(source).message
+        env.check(root, "app.ts", &snapshot.work.env_reads)
+            .expect_err(source)
+            .message
     };
     for expr in [
         "import.meta.env",
@@ -946,16 +947,36 @@ fn seeded_only_direct_public_setting_reads_are_replaceable() {
         unused.contains("Remove unused TEST_BASE from app.json env"),
         "{unused}"
     );
-    fs::write(
-        root.join("watchos.ts"),
-        "export const base = import.meta.env.TEST_BASE;",
-    )
-    .unwrap();
     let snapshot = snapshot::stage(root, "app.ts", None, None, None).unwrap();
-    assert!(
-        env.declarations(root, &snapshot.work.env_reads, "").is_ok(),
-        "a setting that only the watch entry reads is used"
-    );
+    for entry in ["share.ts", "watchos.ts"] {
+        let path = root.join(entry);
+        fs::write(&path, "export const base = import.meta.env.TEST_BASE;").unwrap();
+        assert!(
+            env.check(root, "app.ts", &snapshot.work.env_reads).is_ok(),
+            "a setting that only {entry} reads is used"
+        );
+        fs::write(&path, "export const = ;\n//# sourceMappingURL=x").unwrap();
+        let broken = env
+            .check(root, "app.ts", &snapshot.work.env_reads)
+            .unwrap_err();
+        assert!(broken.message.starts_with(entry), "{broken}");
+        fs::remove_file(path).unwrap();
+    }
+}
+
+#[test]
+fn only_the_staged_share_source_can_read_a_setting_for_its_build() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let path = root.join("share.ts");
+    fs::write(&path, "export {}").unwrap();
+    let snapshot = snapshot::stage(root, "share.ts", None, None, None).unwrap();
+    fs::write(path, "export const base = import.meta.env.LATE").unwrap();
+    let env = PublicEnv::for_app(BTreeMap::from([("LATE".into(), None)]), []);
+    let error = env
+        .check(root, "share.ts", &snapshot.work.env_reads)
+        .unwrap_err();
+    assert!(error.message.contains("Remove unused LATE"), "{error}");
 }
 
 #[test]

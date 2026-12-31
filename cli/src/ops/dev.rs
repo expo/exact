@@ -68,6 +68,13 @@ pub fn run(request: &Request) -> Outcome {
             None,
         )]);
     }
+    let release = request.flag("release");
+    if release && !matches!(host, None | Some("web")) {
+        return Outcome::refused(vec![refused(
+            "Use --release with exact dev web. It serves the web pages of a release build.",
+            None,
+        )]);
+    }
     let data_dir = match request.string("data-dir") {
         None => None,
         Some(_) if host != Some("macos") || request.flag("once") => {
@@ -130,6 +137,7 @@ pub fn run(request: &Request) -> Outcome {
 
     let start_web = |inputs: &mut InputWatch| -> Result<DevServer, String> {
         let mut server = DevServer::bind(app.clone(), port, lan)?;
+        server.release = release;
         let first = server.rebuild();
         eprintln!("exact dev: serving {}", server.url());
         if lan {
@@ -491,7 +499,7 @@ fn run_once(request: &Request) -> Outcome {
     let request = exact_static_web::Build {
         app: app.to_path_buf(),
         out: out_dir.clone(),
-        development: true,
+        development: !request.flag("release"),
         fragment: None,
     };
     let mut session = exact_static_web::DevSession::with_surfaces(crate::web_surfaces::compile);

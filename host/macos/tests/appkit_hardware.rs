@@ -471,7 +471,17 @@ fn exercise_window(
         WindowMode::Offscreen
     };
     let home = build_window_fixture(app, out, name, exercise, mode);
-    run_window(&home, name, (!visible).then_some("--exact-background"));
+    if name == "ListStrip" {
+        for style in ["Always", "WhenScrolling"] {
+            run_window(
+                &home,
+                name,
+                ["--exact-background", "-AppleShowScrollBars", style],
+            );
+        }
+    } else {
+        run_window(&home, name, (!visible).then_some("--exact-background"));
+    }
     home
 }
 
