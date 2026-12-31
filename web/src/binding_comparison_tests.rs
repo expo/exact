@@ -22,6 +22,9 @@ component App:
   derive names = [label, "large"].includes(mode)
   derive phrase = "detail".includes(mode)
   derive many = ["a","b","c","d","e"].includes(mode)
+  derive prefix = mode.startsWith("detail")
+  derive suffix = settings.mode.endsWith("tail")
+  derive ending = mode.endsWith("detail")
   action show:
     mode = "detail"
     settings = Settings(mode="detail", stamp=1)
@@ -61,6 +64,13 @@ component App:
     for direct in [12, 13, 14] {
         assert_eq!(read(&[direct]), ["s0"]);
     }
+    assert_eq!(read(&[15, 15]), [r#"s0.startsWith("detail")"#]);
+    assert_eq!(read(&[16]), [r#"s1?.[0].endsWith("tail")"#]);
+    assert_eq!(read(&[15, 17]), ["s0"]);
+    assert_eq!(read(&[0, 15]), ["s0"]);
+    assert_eq!(read(&[15, 3]), ["s0"]);
+    assert_eq!(read(&[16, 5]), ["s1?.[0]"]);
+    assert_eq!(read(&[16, 6]), ["s1"]);
 }
 
 #[test]
