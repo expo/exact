@@ -1494,8 +1494,5 @@ private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }
 
 @inline(__always) private func withImageArrivals<T>(_ nodes: [UInt32], _: T) -> [UInt32] { nodes }
 @inline(__always) private func withLineInks<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
-@inline(__always) private func withPlatformPaint<T>(_ nodes: T, _: some SceneRevision) -> T {
-  nodes
-}
 
 @inline(__always) private func moveMacGlass<T>(_: T, from: NSView, to: NSView) {}

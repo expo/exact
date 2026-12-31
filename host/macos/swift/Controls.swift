@@ -1076,6 +1076,7 @@ final class SceneProgressView: SceneBoxView {
 
 @MainActor private func listHit<T: NSView>(_ v: T, _ p: CGPoint) -> CGPoint? { p }
 
+@inline(__always) func withPlatformPaint<T>(_ nodes: [UInt32], _: T) -> [UInt32] { nodes }
 @inline(__always) func platformFill<T>(_: T, _: Snapshot, _: UInt32, _ paint: ExactScenePaint?)
   -> ExactScenePaint?
 { paint }
