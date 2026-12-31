@@ -132,6 +132,19 @@ impl Replies {
         if self.upgrades() {
             dom.before(create, &format!("{}?styledEditor():", self.upgrade_row()))?;
         }
+        let adopt = "if(row.text===undefined";
+        if self.editor {
+            // An editor needs the reader before its first key.
+            let start = "if(row.tag==='textarea'&&'data-exact-editor' in row.attrs)ensureReader();";
+            dom.before(anchor, start)?;
+            if cold_patch {
+                dom.before(adopt, start)?;
+            }
+        }
+        if cold_patch && !self.sites.is_empty() {
+            // Adoption by position does not format the opening text.
+            dom.before(adopt, "if(row.reader&&row.text)ensureReader();")?;
+        }
         for (used, project) in [
             (self.atoms, "if(row.atoms)syncAtoms(node,row);else "),
             (self.handles(), "if(row.handles)node._styled?.sync();else "),
@@ -141,7 +154,7 @@ impl Replies {
                 dom.before(anchor, project)?;
                 if cold_patch {
                     // The editor owns its spans even during adoption by position.
-                    dom.before("if(row.text===undefined", project)?;
+                    dom.before(adopt, project)?;
                 }
             }
         }
@@ -569,14 +582,36 @@ fn theme_colors(plan: &Plan) -> String {
     out
 }
 
-/// Asks for the shared reader in the head of a document whose script loads it, because a page
-/// can start that script as late as its first input.
-pub(crate) fn preload(plan: &Plan, script: &str) -> Option<String> {
+/// Whether a node of the opening view needs the reader at once: a field that it edits, or a text
+/// that it formats and that is not empty.
+pub(crate) fn opens(
+    plan: &Plan,
+    site: usize,
+    tag: &str,
+    props: &exact_kernel_style::PropList,
+) -> bool {
+    let replies = &plan.facts.replies;
+    if tag == "textarea" {
+        return replies.editor
+            && [PropId::Atoms, PropId::Markup]
+                .into_iter()
+                .any(|prop| props::has_prop(plan, site, prop));
+    }
+    replies.sites.contains(&site) && props.str(PropId::Text).is_some_and(|text| !text.is_empty())
+}
+
+/// Asks for the shared reader in the head of a document whose markup needs it, because its
+/// script can start as late as the first input. A client shell also opens at the addresses
+/// of other views, so its script asks.
+pub(crate) fn preload(plan: &Plan, page: &crate::projection::Page) -> Option<String> {
+    if !page.shows_live_markdown || plan.facts.route_options.client_shell {
+        return None;
+    }
     let files = plan.facts.replies.files.as_ref()?.lock().unwrap();
     // The script can also contain text of the app, so only a published path counts.
     let path = files
         .keys()
-        .find(|path| script.contains(&format!("fetch('/{path}'")))?;
+        .find(|path| page.activation.contains(&format!("fetch('/{path}'")))?;
     Some(format!(
         r#"<link rel="preload" as="fetch" href="/{path}" crossorigin>"#
     ))

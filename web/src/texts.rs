@@ -430,6 +430,55 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
     }
     js.push('}');
     js.push_if(plan.facts.development, "if(!globalThis.exactSessionCold){");
+    if plan.facts.development
+        && files(plan)
+        && loads(plan)
+        && !crate::viewport_list::enabled(plan)
+        && !crate::leaf_updates::enabled(plan)
+        && !plan.facts.covered_regions.get()
+        && !plan.facts.route_blur.get()
+    {
+        // A closed clock can publish the ready table before its replacement arrives.
+        let mut active = slots(plan).map(|i| format!("s{i}===l")).collect::<Vec<_>>();
+        if clock {
+            active.push("$textsReady===l".into());
+        }
+        let active = active.join("||");
+        js.push_str(&format!(r#"
+const refreshing=new Map();
+async function refreshTexts(event){{
+  event.preventDefault();
+  const l=event.detail;
+  if(!Object.hasOwn($texts,l))return;
+  refreshing.delete(l);
+  if(!({active})){{
+    delete $texts[l];
+    if(l===$wanted)await $textsSelect();
+    return;
+  }}
+  const request=fetch('/exact-texts/'+l+'.json',{{cache:'no-store'}});
+  refreshing.set(l,request);
+  try{{
+    const response=await request;
+    if(!response.ok)throw Error(response.status);
+    const table=await response.json();
+    if(refreshing.get(l)!==request||hidden||!r.isConnected)return;
+    $texts[l]=table;
+    if({active}){{
+      if(typeof cacheRefuse!=='undefined')cacheRefuse();
+      turn(()=>{{}});
+    }}
+  }}catch(error){{
+    if(refreshing.get(l)!==request||hidden||!r.isConnected)return;
+    console.error('Exact texts did not load',l,error);
+    location.reload();
+  }}
+  finally{{if(refreshing.get(l)===request)refreshing.delete(l)}}
+}}
+addEventListener('exact-texts',refreshTexts);
+r.addEventListener('exact-retire',()=>removeEventListener('exact-texts',refreshTexts),{{once:true}});
+"#));
+    }
     js.push_str(FIRST_SELECT);
     js.push_str(concat!(
         "addEventListener('languagechange',$textsSelect);",

@@ -102,10 +102,16 @@ struct MotionRestTransform: Equatable {
   }
 
   /// Takes the scale and turn on screen. A box flipped along one axis has two readings,
-  /// half a turn apart. Take the one nearer the placed angle.
-  mutating func adoptShown(_ t: CATransform3D) {
+  /// half a turn apart. Take the one nearer the placed angle. A box turned in space keeps
+  /// its own values, and a box without a size on screen keeps its angle.
+  @discardableResult mutating func adoptShown(_ t: CATransform3D) -> Bool {
+    // A uniform scale track also scales the depth, which a flat box does not show.
+    var plane = t
+    (plane.m33, plane.m43) = (1, 0)
+    guard CATransform3DIsAffine(plane) else { return false }
     let placed = zDegrees
     scale = CGPoint(x: hypot(t.m11, t.m12), y: hypot(t.m21, t.m22))
+    if scale == .zero { return true }
     angle = (scale.x > 0 ? atan2(t.m12, t.m11) : atan2(-t.m21, t.m22)) * 180 / .pi
     if t.m11 * t.m22 < t.m12 * t.m21 {
       if abs((angle - placed).remainder(dividingBy: 360)) > 90 {
@@ -116,6 +122,7 @@ struct MotionRestTransform: Equatable {
       }
     }
     (axisX, axisY, axisZ) = (0, 0, 1)
+    return true
   }
 }
 

@@ -743,6 +743,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
   private var lightInk: UInt32 = 0, darkInk: UInt32 = 0
   private var hasAuthoredInk = false, paintedBox = false
   var axHidden = false
+  var painted = MacPaintedSelection()
 
   // Only a painted label retains a scene paint row. A color or edge
   // change can reuse the glyphs while the label stays a painted box.
@@ -758,6 +759,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     clearMacCollection()
     let reader = MacParagraph.reader(self)
     reader?.removeFromSuperview()
+    withdrawSelection()
     bindMacNumber(self, 0)
     backgroundTransition.reset()
     axHidden = false
@@ -863,6 +865,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
     if let pill = atomHit(self, point) { return pill }
     if acceptsWheel { return super.hitTest(point) }
     guard MacParagraph.reader(self)?.isSelectable == true else {
+      if takesSelection(point) { return self }
       return appContextTextHit(self, point) || hoverHit(self, point) ? self : padHit(point)
     }
     let hit = super.hitTest(point)
@@ -910,7 +913,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       let ink =
         macSelectionColour(self, lightInk, darkInk)
         ?? (hasAuthoredInk ? packedCGColor(dark ? darkInk : lightInk) : macLabelInk(drawing))
-      if trimInk != nil || reader != nil || waitsForAtoms(label.runs) {
+      if trimInk != nil || reader != nil || paintsSelection || waitsForAtoms(label.runs) {
         return self.drawText(label, ink, scale, space)
       }
       return appRowImage(
@@ -967,6 +970,16 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
           > Double(label.contentRect(bounds).width))
   }
 
+  private func isPlain(_ label: MacLabel) -> Bool {
+    boxPaint == nil && label.decoration == 0 && label.runs.joined == nil
+      && label.text.utf8.allSatisfy { (32...126).contains($0) }
+  }
+
+  /// The only line of a text that is drawn without a frame, and its baseline.
+  func singleLine(_ label: MacLabel, _ ink: CGColor, ascii: Bool? = nil) -> (CTLine, CGPoint)? {
+    trimInk == nil ? singleLineFit(label, ink, ascii: ascii ?? isPlain(label)) : nil
+  }
+
   // Avoid shaping a long clamped paragraph just to discover that it wraps.
   private func singleLineFit(_ label: MacLabel, _ ink: CGColor, ascii: Bool) -> (
     CTLine, CGPoint
@@ -1014,7 +1027,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
       let rect = label.contentRect(bounds)
       guard !rect.isEmpty else { return nil }
       func bitmap(_ right: CGFloat) -> CGContext? {
-        let ctx = textBitmap(right, scale, colorSpace)
+        let ctx = textBitmap(paintsSelection ? bounds.width : right, scale, colorSpace)
         label.smoothing.apply(to: ctx)
         if label.insetSize != .zero {
           // Core Text gives us the entire unwrapped line. The bitmap counts up from the bottom.
@@ -1032,15 +1045,14 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
         drawColumns(label, makeAttributed(label, ink), area, ctx)
         return ctx.makeImage()
       }
-      let ascii =
-        boxPaint == nil && label.decoration == 0 && label.runs.joined == nil
-        && label.text.utf8.allSatisfy { (32...126).contains($0) }
-      if trimInk == nil, let (line, origin) = singleLineFit(label, ink, ascii: ascii) {
+      let ascii = isPlain(label)
+      if let (line, origin) = singleLine(label, ink, ascii: ascii) {
         let right = ascii && origin.x == 0 ? CTLineGetImageBounds(line, nil).maxX : bounds.width
         guard let ctx = bitmap(right) else { return nil }
         (ctx.textMatrix, ctx.textPosition) = (
           .identity, CGPoint(x: origin.x, y: bounds.height - origin.y)
         )
+        fillSelection(in: ctx)
         CTLineDraw(line, ctx)
         return ctx.makeImage()
       }
@@ -1063,6 +1075,7 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
           in: ctx)
         if MacParagraph.reader(self) != nil { return ctx.makeImage() }
       }
+      fillSelection(in: ctx)
       ctx.textMatrix = .identity
       for i in 0..<limit {
         let (line, baseline) = (lines[i], bitmapHeight - origins[i].y)

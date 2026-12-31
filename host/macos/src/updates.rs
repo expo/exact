@@ -175,17 +175,11 @@ pub(super) fn emit_workspace_check(
         return;
     }
     header.push_str("size_t exact_apple_check_update(const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n");
+    swift.push_str(include_str!(
+        "../../../apple/delivery/swift/StageCheck.swift"
+    ));
     swift.push_str(
-        r#"func deliveryAdmitsStage(_ host: UnsafeMutableRawPointer, _ sequence: UInt64,
-  _ digest: UnsafeBufferPointer<UInt8>) -> Bool {
-  exact_delivery_check_mac_plan(host, sequence, digest.baseAddress, digest.count) { bytes, count in
-    guard let bytes else { return false }
-    let data = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: bytes), count: count, deallocator: .none)
-    guard let reason = deliverySessionRefusal(data) else { return true }
-    NSLog("ExactDelivery: session refused the update: %@", reason)
-    return false
-  }
-}
+        r#"func deliveryStageRefusal(_ plan: Data) -> String? { deliverySessionRefusal(plan) }
 func deliverySessionRefusal(_ plan: Data) -> String? {
   var message = [UInt8](repeating: 0, count: 1024)
   guard let count = withDecodedPlanBytes(plan, { bytes in

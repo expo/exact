@@ -123,6 +123,20 @@ function uniquePanel(all,stop){
 /*}else{*//*}replace*/
 const state=new WeakMap();
 let focused=doc.activeElement;
+/*returns{*/
+const openers=new WeakMap();
+root.addEventListener('beforetoggle',({target:d,newState})=>{
+    if(!d.matches('dialog'))return;
+    if(newState==='closed'){
+        const opener=openers.get(d);
+        if(opener)opener.modal=d.matches(':modal');
+        return;
+    }
+    const n=doc.activeElement,p=group(n);
+    if(p&&/*choices{*/!choice(p)&&/*}else{*//*}choices*/supplied(p)&&state.get(p)?.stop===n)openers.set(d,{p,n});
+    else openers.delete(d);
+},true);
+/*}else{*//*}returns*/
 function update(p){
     /*popups{*/if(choice(p)&&state.has(p)&&!supplied(p)){
         for(const n of [p,...state.get(p).all])n.removeAttribute('tabindex');
@@ -213,6 +227,7 @@ function scan(node,add){
 const visibility=['role','disabled','aria-disabled','inert','open','hidden','style','class'];
 new MutationObserver(records=>{
     const dirty=new Set(),add=p=>dirty.add(p);
+    /*returns{*/let restore;/*}else{*//*}returns*/
     /*panels{*/
     const panel='[role=tabpanel]';
     if(records.some(({target,attributeName:a,addedNodes,removedNodes})=>a?
@@ -228,6 +243,14 @@ new MutationObserver(records=>{
     /*}else{*//*}popups*/
     for(const /*grid{*/record of records){
         const {target,addedNodes,attributeName}=record;/*}else{*/{target,addedNodes,attributeName} of records){/*}grid*/
+        /*returns{*/
+        if(attributeName==='open'&&!target.open&&openers.has(target)){
+            const {p,n,modal}=openers.get(target);
+            openers.delete(target);
+            if(modal&&(target.contains(doc.activeElement)||document.activeElement===document.body)&&!eligible(n))
+                restore=p;
+        }
+        /*}else{*//*}returns*/
         const p=group(target);
         /*grid{*/if(p?.role==='grid'&&settled(p,record))continue;/*}else{*//*}grid*/
         if(p)add(p);
@@ -235,6 +258,9 @@ new MutationObserver(records=>{
         if(target.childElementCount&&visibility.includes(attributeName))scan(target,add);
     }
     dirty.forEach(update);
+    /*returns{*/
+    if(restore)state.get(restore)?.stop?.focus();
+    /*}else{*//*}returns*/
 }).observe(root,{subtree:true,childList:true,attributeFilter:[
     /*replace{*/'aria-controls','data-exact-ref-aria-controls',/*}else{*//*}replace*/
     /*popups{*/'id','aria-controls','data-exact-ref-aria-controls',/*}else{*//*}popups*/

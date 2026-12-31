@@ -226,6 +226,47 @@ fn only_groups_without_authored_keys_or_a_controlling_field_get_arrow_keys() {
 }
 
 #[test]
+fn dialog_recovery_and_modal_group_boundaries_are_selected_separately() {
+    let dialog = r#"dialog id="confirm" aria-label="Confirm""#;
+    let toolbar = r#"row role="toolbar":
+        button "One"
+        button "Two" commandfor="confirm" command="show-modal""#;
+    let emits = |view: &str, arms| {
+        let compiled = group_beside_a_radio(view);
+        let script = select_arms(&Plan::new(&compiled), arms).script.unwrap();
+        let js = install(script, false);
+        (js.contains("openers"), js.contains("dialog:modal"))
+    };
+    let check = |view: &str| emits(view, BTreeMap::new());
+    let guarded = format!("{toolbar}\n      if false:\n        {dialog}");
+    let sibling = format!("{toolbar}\n      {dialog}");
+    let nested = format!("{toolbar}\n        {dialog}");
+    let plain = r#"row role="toolbar":
+        button "One"
+        button "Two""#;
+    assert_eq!(check(plain), (false, false));
+    assert_eq!(check(dialog), (false, false));
+    assert_eq!(check(&guarded), (false, false));
+    assert_eq!(emits(&guarded, BTreeMap::from([(0, 0)])), (true, false));
+    assert_eq!(check(&sibling), (true, false));
+    let mixed = group_beside_a_radio(&format!(
+        r#"{sibling}
+      column role="listbox":
+        text "Bold" role="option""#
+    ));
+    let script = select(&Plan::new(&mixed)).script.unwrap();
+    assert!(script.listbox && script.returns);
+    assert!(install(script, false).contains("!choice(p)&&supplied(p)"));
+    assert_eq!(check(&nested), (true, true));
+    assert_eq!(check(&format!("{plain}\n      {dialog}")), (false, false));
+    let outside = r#"button "Open" commandfor="confirm" command="show-modal""#;
+    assert_eq!(
+        check(&format!("{plain}\n      {outside}\n      {dialog}")),
+        (false, false)
+    );
+}
+
+#[test]
 fn a_page_looks_for_the_field_of_a_popup_only_where_the_names_are_computed() {
     for (id, controls, looks) in [
         ("", "aria-controls=`options-${count}`", false),
@@ -754,6 +795,7 @@ component Item:
         fieldset: false,
         inert: Default::default(),
         dialogs: false,
+        returns: false,
         replace: false,
         menu_ends: true,
         widgets: false,

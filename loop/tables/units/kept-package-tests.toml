@@ -1,0 +1,7 @@
+check = "cargo test -p exact-kept -- --include-ignored"
+
+gate = false
+platform = "linux"
+package = "exact-kept"
+paths = ["web/src/kept.js"]
+reason = "Random networks drive the machine, 28 seeded machines are compiled and caught, and the web machine takes the same steps."

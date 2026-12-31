@@ -583,7 +583,7 @@ fn selectable_paragraph_only_links_the_native_reader_when_needed() {
                 "{view}"
             );
             assert_eq!(
-                links.contains("class MacSelectionGroup"),
+                links.contains("class MacGroupReader"),
                 view.starts_with("row "),
                 "{view}"
             );
