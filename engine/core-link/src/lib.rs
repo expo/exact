@@ -427,6 +427,9 @@ fn link_product<const EMIT: bool>(
     if any || has("style.fit") {
         out.push_str(exact_plan::code_links::TEXT_FIT);
     }
+    if any || has("style.view_that_fits") {
+        out.push_str(exact_plan::code_links::VIEW_THAT_FITS);
+    }
     if any
         || has("style.font_variant_caps")
         || has("style.symbol_variant")

@@ -9,6 +9,30 @@ fn an_absolute_scroll_keeps_the_clip_when_new_rows_are_shorter() {
     assert_eq!((window.offset, window.maximum), (2980., 2980.));
 }
 
+/// A desktop host reports the reader's own scrolling. Rows above that turn out taller than their
+/// estimate leave the row under the reader where it is.
+#[test]
+fn a_reported_scroll_keeps_the_row_under_the_reader() {
+    let source = VIRTUAL_LIST
+        .replace("row width=", "row testId=`item-${i}` width=")
+        .replace("height=40\n", "height=(i == 38 ? 70 : 40)\n");
+    for (reported, moved) in [(true, 30.), (false, 0.)] {
+        let (mut engine, node) = boot(&source);
+        let position = ScrollPosition {
+            offset: 1610.,
+            maximum: 3000.,
+        };
+        engine.post(Event::Scroll {
+            node,
+            motion: ScrollMotion::Offset(position.offset),
+            position: reported.then_some(position),
+        });
+        assert_eq!(engine.run(), Verdict::Accepted);
+        let window = engine.probe_window_position(node).unwrap();
+        assert_eq!(window.offset, 1610. + moved, "reported: {reported}");
+    }
+}
+
 // The unmeasured prefix can move the apparent end. Check the row
 // against the viewport, where that prefix cancels out.
 #[test]

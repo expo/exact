@@ -27,6 +27,10 @@ void exact_uniform_drawings(void *view, const uint8_t *catalogue, size_t count);
 void exact_uniform_fonts(void *view, void *context,
                            const void *(*font)(void *, uint32_t, uint32_t));
 
+// One of the renderer's own fonts, a CTFont that the caller releases, for a face index and the bits of
+// a size in the engine's lines of glyphs. Null for a font of the platform.
+const void *exact_uniform_own_font(uint32_t face, uint32_t size);
+
 // Gives the picture that the scene names by `source`, a CGImage, which the view retains. Threads of the
 // view decode it for each size that it is shown in. Replaces the last one.
 void exact_uniform_picture(void *view, const uint8_t *source, size_t count, void *image);

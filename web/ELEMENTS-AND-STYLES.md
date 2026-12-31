@@ -18,7 +18,7 @@ Use `-exact-exit-animation="fade 200ms linear both"` with a `keyframes fade` rul
 
 A finite exit works in nested `if` branches, keyed rows, routed pages and embedded views. Exit keyframes take the same properties as entry keyframes, including border colors, `box-shadow` and `font-variation-settings`.
 
-The replacement takes input at once. An inert copy plays the outermost exit at the old position, inside the same parent. The parent's clip, opacity, filter, mask, material and transform apply to it, and in a `scroll` or `list` it scrolls with the content. It disappears if the row returns. Reduced motion and page transitions skip exits.
+The replacement takes input at once. An inert copy plays the outermost exit at the old position, inside the same parent. The parent's clip, opacity, filter, mask, material and transform apply to it, and in a `scroll` or `list` it scrolls with the content. If the same `if` or row key brings the element back during the exit, the copy disappears. The new element picks up the copy's opacity, transforms and any other properties the exit animates. Reduced motion and page transitions skip exits.
 
 An exit on a `dialog` or a `popover` plays when it closes. The dialog stays modal and takes no input until the exit ends. Then the browser sends `close` and returns focus. A popover closes at once and leaves only its picture.
 
@@ -257,6 +257,7 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `-exact-animation-trigger` | Refused by the CSS projector (starting an animation when a virtualized row first appears requires tracking its visibility) |
 | `zoom` | Refused by the CSS projector (zoom needs a web preview size and zoom projection) |
 | `-exact-press-haptic` | Requests vibration on primary pointer-down on an enabled control when the browser supports it |
+| `-exact-view-that-fits` | Shows the first child that fits the width of the box |
 | `-exact-animation-start-time` | Starts the element’s animations at a time of `performanceNow()` |
 | `line-clamp` | `-webkit-line-clamp` |
 | `animation-delay`, `animation-direction`, `animation-duration`, `animation-fill-mode`, `animation-iteration-count`, `animation-name`, `animation-play-state`, `animation-timing-function` | `animation` |

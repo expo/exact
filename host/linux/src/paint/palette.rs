@@ -42,6 +42,8 @@ pub struct Palette {
     pub(crate) accent: Option<[u32; 2]>,
     pub(crate) caret: Option<[u32; 2]>,
     pub(crate) system_accent: Option<u32>,
+    /// The design gives no `AccentColor`, so it is `system_accent` outside every `accent-color`.
+    pub(crate) follows_system: bool,
     #[cfg(feature = "contrast")]
     pub(crate) contrast: Option<Contrast>,
     #[cfg(feature = "clear-ground")]
@@ -200,10 +202,9 @@ impl Palette {
     pub(crate) fn tint(self, pair: Option<[u32; 2]>, role: Option<u8>) -> Option<u32> {
         let role = role.and_then(|id| exact_scene::ColourRole::of(id.into()));
         let light_or_dark = |pair| self.pick(pair);
-        let accent = self.accent.map(light_or_dark);
-        let own = pair
-            .map(light_or_dark)
-            .or_else(|| TerminalCompanion::neutral_role(role?, self.dark, accent))?;
+        let own = pair.map(light_or_dark).or_else(|| {
+            TerminalCompanion::neutral_role(role?, self.dark, self.accent_for(role?))
+        })?;
         Some(match self.contrast() {
             Some(c) if own & 255 != 0 => role.and_then(|r| c.text_role(r)).unwrap_or(c.text),
             _ => own,
@@ -231,7 +232,16 @@ impl Palette {
     }
 
     fn app_role(self, role: exact_scene::ColourRole) -> Option<u32> {
-        TerminalCompanion::neutral_role(role, self.dark, self.accent.map(|pair| self.pick(pair)))
+        TerminalCompanion::neutral_role(role, self.dark, self.accent_for(role))
+    }
+
+    /// The accent that `role` follows here: the nearest `accent-color`. `AccentColor` and the ink
+    /// on it follow the desktop's without one.
+    fn accent_for(self, role: exact_scene::ColourRole) -> Option<u32> {
+        use exact_scene::ColourRole::{AccentColor, AccentColorText};
+        let system = self.follows_system && matches!(role, AccentColor | AccentColorText);
+        let near = self.accent.map(|pair| self.pick(pair));
+        near.or_else(|| self.system_accent.filter(|_| system))
     }
 
     pub fn text_ink(self, scene: &Snapshot, id: u32) -> Option<u32> {

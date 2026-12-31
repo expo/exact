@@ -586,3 +586,37 @@ fn inline_lists_share_the_builder_and_keep_their_own_keys() {
         "#
     ));
 }
+
+#[test]
+fn a_standalone_row_can_leave_its_siblings_out_of_the_frame() {
+    let source = r#"type Screen = { width: number }
+type Shelf = { id: number, rows: number[] }
+component App:
+  resource screen = exactViewport() as shape Screen
+  state count = 3
+  action set(value: number):
+    count = value
+  view:
+    column:
+      text screen.width.toString()
+      for shelf in [Shelf(id=count, rows=range(count))] key=0:
+        for item in shelf.rows key=item:
+          button item.toString() press=set(item)
+"#;
+    let emit = |s: &str| crate::expr_tests::build(s).unwrap();
+    assert!(emit(source).contains("[k,undefined]"));
+    for read in ["shelf.rows.length", "shelf.id"] {
+        let js = emit(&source.replace("set(item)", &format!("set({read})")));
+        assert!(js.contains("[k,v]"), "{read}");
+    }
+    let alias = source
+        .replace("for item in", "let id = shelf.id\n        for item in")
+        .replace("set(item)", "set(id)");
+    assert!(emit(&alias).contains("[k,v]"));
+    let by_key = source.replace("key=item", "key=(item + shelf.id)");
+    assert!(emit(&by_key).contains("[k,v]"));
+    let indexed = source
+        .replace("for shelf in", "for shelf, bin in")
+        .replace("set(item)", "set(item + bin)");
+    assert!(emit(&indexed).contains("[k,[undefined,x]]"));
+}
