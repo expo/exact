@@ -342,7 +342,9 @@ impl Presentation {
                 return None;
             };
             match &first {
-                Some(base) => (base.compatible(&list) && (choices || base == &list)).then_some(()),
+                Some(base) => (base.compatible(&list)
+                    && (choices || base.layer().eq(list.layer())))
+                .then_some(()),
                 None => {
                     first = Some(list);
                     Some(())
@@ -592,9 +594,6 @@ pub(crate) fn transition_supported(
 ) -> bool {
     let mut policy = Presentation::default();
     let valid = if binding.id == StyleId::Transition as u16 {
-        if names(plan, binding, |p| p == Property::Visibility) {
-            return false;
-        }
         policy.css(plan, binding, parse, host != AdmissionHost::AppKit)
     } else {
         policy.style(plan, binding, None)

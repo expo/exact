@@ -69,27 +69,21 @@ impl<const SELECT: u32> Sites<SELECT> {
         if const { SELECT & exact_core_plan::HIDDEN_TEXT != 0 } && site.hidden {
             return finish(record(exact_scene::flag::AUTHOREDINERT), host.children);
         }
+        #[cfg(exact_native)]
+        let presentation = self
+            .presentation
+            .binary_search_by_key(&site.declaration, |(declaration, _)| *declaration)
+            .map(|index| self.presentation[index].1)
+            .unwrap_or_default();
         if self.projects_visibility() && visibility::hidden(&core.reader(), row.id) {
-            // An empty box keeps its frame. Inertness covers children too, so only
-            // a leaf or a control that owns its caption can take it unconditionally.
-            let inert = host.children.is_empty()
-                || site.node_type != NodeType::View as u8
-                || row.properties.flag(PropId::Inert as u16) == Some(true);
-            let flags = if inert {
-                exact_scene::flag::AUTHOREDINERT
-            } else {
-                0
-            };
-            let empty = Node::new(
-                node,
-                generation,
-                Kind::Box as u32,
-                flags,
-                x,
-                y,
-                width,
-                height,
-            );
+            #[cfg(exact_native)]
+            if presentation.transitions != 0
+                && exact_core_plan::visibility::keeps_transform(&self.plan, site.declaration)
+            {
+                let paint = core.paint(site.declaration, row, [width, height]);
+                crate::native::transform(sides, node, row, paint.as_ref(), presentation);
+            }
+            let empty = visibility::empty_box(&host, &site, generation, [x, y, width, height]);
             return finish(empty, host.children);
         }
         if cfg!(exact_text_root) {
@@ -382,12 +376,6 @@ impl<const SELECT: u32> Sites<SELECT> {
         if kind == Kind::Canvas {
             side(sides, exact_scene::Site::new(node, site.declaration));
         }
-        #[cfg(exact_native)]
-        let presentation = self
-            .presentation
-            .binary_search_by_key(&site.declaration, |(declaration, _)| *declaration)
-            .map(|index| self.presentation[index].1)
-            .unwrap_or_default();
         #[cfg(all(exact_native, any(target_os = "ios", test)))]
         if presentation.grouped_edges == 0
             && carried_ref.is_some_and(|set| {

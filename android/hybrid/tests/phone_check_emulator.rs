@@ -554,11 +554,15 @@ fn ensure_apk(root: &Path) -> PathBuf {
     let apk = root.join("target/phone-check/android/app.apk");
     let out_dir = apk.parent().unwrap();
     fs::create_dir_all(out_dir).expect("create target/phone-check/android");
-    let exact = cargo::tool(
-        root,
-        "exact",
-        &["--locked", "-p", "exact-cli", "--bin", "exact"],
-    );
+    let exact = std::env::var_os("EXACT_BIN")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            cargo::tool(
+                root,
+                "exact",
+                &["--locked", "-p", "exact-cli", "--bin", "exact"],
+            )
+        });
     let status = Command::new(&exact)
         .current_dir(root.join("app-library/phone-check"))
         .args(["build", "android", "--release", "--out"])

@@ -483,12 +483,20 @@ pub struct SizeContainment {
     pub block: Option<LayoutUnit>,
 }
 
-/// Columns, breaks and size containment share one optional allocation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Containment {
+    Size(SizeContainment),
+    /// `contain: inline-size` with this `contain-intrinsic-inline-size`. The height still
+    /// follows the content.
+    Width(LayoutUnit),
+}
+
+/// Columns, breaks and containment share one optional allocation.
 /// Any of them disqualifies a box from the simple layout paths.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BlockStyle {
     pub columns: ColumnStyle,
-    pub size_containment: Option<SizeContainment>,
+    pub containment: Option<Containment>,
 }
 
 /// What a box is to the parent that lays it out by rules of its own.
@@ -683,13 +691,31 @@ impl BoxStyle {
         self.block.get_or_insert_with(Default::default)
     }
     pub fn size_containment(&self) -> Option<&SizeContainment> {
-        self.block.as_deref()?.size_containment.as_ref()
+        match self.block.as_deref()?.containment.as_ref()? {
+            Containment::Size(size) => Some(size),
+            Containment::Width(_) => None,
+        }
     }
     /// Enable size containment, initially with both overrides absent.
     pub fn size_containment_mut(&mut self) -> &mut SizeContainment {
-        self.block_style_mut()
-            .size_containment
-            .get_or_insert_default()
+        let containment = &mut self.block_style_mut().containment;
+        if !matches!(containment, Some(Containment::Size(_))) {
+            *containment = Some(Containment::Size(SizeContainment::default()));
+        }
+        match containment {
+            Some(Containment::Size(size)) => size,
+            _ => unreachable!(),
+        }
+    }
+    /// The inner width that the box asks for in place of its content's.
+    pub fn contained_width(&self) -> Option<LayoutUnit> {
+        match self.block.as_deref()?.containment? {
+            Containment::Width(width) => Some(width),
+            Containment::Size(_) => None,
+        }
+    }
+    pub fn contain_width(&mut self, width: LayoutUnit) {
+        self.block_style_mut().containment = Some(Containment::Width(width));
     }
     /// The box's column and break properties, initial where it declares none.
     pub fn column_style(&self) -> &ColumnStyle {

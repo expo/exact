@@ -87,6 +87,7 @@ fn trim_strips_the_script_whitespace_and_no_other() {
     assert_eq!(trim(""), "");
     assert_eq!((length(""), length("aß"), length("😀")), (0, 2, 2));
     assert_eq!(length("aß水😀"), 5);
+    assert_eq!(length("aß水😀aß水😀"), 10);
 }
 
 #[test]
