@@ -34,7 +34,7 @@ fn line_height_reader(p: &Plan) -> &'static str {
     use exact_kernel_style::StyleId;
     if exact_core_plan::LineHeights::needs_theme(p) {
         "Some(exact_core_plan::LineHeights::THEMED)"
-    } else if p.bindings.iter().any(|b| {
+    } else if p.bindings.unique_iter().any(|b| {
         b.is_style(StyleId::LineHeight) && exact_core_plan::LineHeights::needs_writers(p, &b)
     }) {
         "Some(exact_core_plan::LineHeights::PLAIN)"

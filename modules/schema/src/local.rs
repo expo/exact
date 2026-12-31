@@ -730,6 +730,8 @@ impl ModuleSchema {
 /// The options of `scheduleLocal` that only some hosts take. A plan records whether a call
 /// passes them.
 pub const REMINDER_ACTIONS: &str = "actions";
+/// Recorded beside `actions` when a button takes text. No option has this name.
+pub const REMINDER_REPLIES: &str = "replies";
 pub const REMINDER_PATH: &str = "tapUrl";
 pub const REMINDER_TIMES: [&str; 2] = ["at", "daily"];
 
@@ -804,6 +806,11 @@ fn notification_event<'a>(
 
 pub fn routed_reminders(plan: &exact_plan::Plan) -> bool {
     reminds_with(plan, REMINDER_PATH)
+}
+
+/// Whether some of the app's reminders have a time.
+pub fn timed_reminders(plan: &exact_plan::Plan) -> bool {
+    REMINDER_TIMES.iter().any(|time| reminds_with(plan, time))
 }
 
 /// Whether a click on one of the app's reminders opens a page or runs an action.

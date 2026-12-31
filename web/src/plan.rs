@@ -10,7 +10,7 @@ use exact_location::url::web_path_key;
 use exact_plan::{
     bytecode::Instruction, ActionsId, ArmsId, BindingKind, BindingsRow, Code, ComponentDefsId,
     ComponentUsesId, HandlersId, HandlersRow, NodesId, NodesRow, Opcode, Plan as RawPlan,
-    RegionKind, RegionsId, StrId, TimersRow, TypeKind, TypesId, Value,
+    RegionKind, RegionsId, StrId, TypeKind, TypesId, Value,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -22,8 +22,10 @@ use std::{
 };
 
 mod routing;
+mod timers;
 mod tree;
 pub(crate) use routing::{RouteArms, RouterCache};
+pub(crate) use timers::Timers;
 pub(crate) use tree::Place;
 
 /// Hash a declared type independently of its plan table indices.
@@ -200,42 +202,6 @@ pub(crate) struct Plan<'p> {
     pub(crate) facts: Facts,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct Timers<'p> {
-    rows: &'p [TimersRow],
-    selected: Option<&'p [usize]>,
-}
-
-impl<'p> Timers<'p> {
-    fn original(&self, index: usize) -> usize {
-        self.selected.map_or(index, |ids| ids[index])
-    }
-
-    pub(crate) fn indices(&self) -> std::ops::Range<usize> {
-        0..self.selected.map_or(self.rows.len(), <[usize]>::len)
-    }
-
-    pub(crate) fn iter(&self) -> impl Iterator<Item = &'p TimersRow> + '_ {
-        self.indices().map(|i| &self.rows[self.original(i)])
-    }
-
-    pub(crate) fn is_whole(&self) -> bool {
-        self.selected.is_none()
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.indices().is_empty()
-    }
-}
-
-impl std::ops::Index<usize> for Timers<'_> {
-    type Output = TimersRow;
-
-    fn index(&self, index: usize) -> &TimersRow {
-        &self.rows[self.original(index)]
-    }
-}
-
 type Children = (Vec<usize>, Vec<usize>, Vec<usize>, Vec<usize>);
 type ChildrenIndex = BTreeMap<(Option<exact_plan::NodesId>, Option<ArmsId>), Children>;
 
@@ -350,6 +316,8 @@ pub(crate) struct Facts {
     pub(crate) scalar_decoder: Cell<bool>,
     pub(crate) array_decoder: Cell<bool>,
     pub(crate) flat_view: Cell<bool>,
+    /// A list of unknown length holds state in its rows.
+    pub(crate) open_row_edits: Cell<bool>,
     /// Lists whose lowered keys or rows read a position.
     pub(crate) index_reads: RefCell<BTreeSet<RegionsId>>,
     pub(crate) parent_keys: RefCell<BTreeSet<RegionsId>>,
@@ -934,6 +902,7 @@ impl<'p> Plan<'p> {
         let dead_length_arms = OnceCell::clone(&page.dead_length_arms);
         let ink_boundaries = page.ink_boundaries.clone();
         let (flat_view, each_prefix) = (page.flat_view.clone(), page.each_prefix.clone());
+        let open_row_edits = page.open_row_edits.clone();
         let (binding_graph, derive_cache) = (page.binding_graph.clone(), page.derive_cache.clone());
         let embed_non_doc = page.embed_non_doc.clone();
         let (local_actions, mounted_turn) = (page.local_actions, page.mounted_turn);
@@ -960,6 +929,7 @@ impl<'p> Plan<'p> {
                 dead_length_arms: Rc::new(dead_length_arms),
                 ink_boundaries,
                 flat_view,
+                open_row_edits,
                 each_prefix,
                 binding_graph,
                 derive_cache,

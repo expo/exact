@@ -190,7 +190,7 @@ pub fn changes_swipes(plan: &Plan) -> bool {
     if !plan.strings.iter().any(swipe) {
         return false;
     }
-    plan.bindings.iter().any(|b| {
+    plan.bindings.unique_iter().any(|b| {
         if !b.is_prop(PropId::Dataset)
             || crate::native_tables::literal_string(plan, b.expr).is_some()
             || whole_gesture(plan, &b).is_some()

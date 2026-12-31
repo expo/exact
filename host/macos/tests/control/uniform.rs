@@ -352,10 +352,22 @@ fn the_uniform_renderer_gives_a_text_a_view_when_one_is_asked_for() {
     column width="100%" height="100%" padding=20 background-color="canvas":
       text (on ? "New title" : "Title") testId="title" font-size=20
       text "A note to select" testId="note"
+      text testId="mixed":
+        text "Plain and "
+        text "bold" font-weight=700 testId="bold"
+        text " and " padding-left=3
+        if on:
+          text "a link" role="link" press=flip testId="link"
+      text testId="tabbed":
+        text "Reached by " testId="reached"
+        if on:
+          text "Tab" role="link" press=flip testId="tab"
       list virtualized=true testId="list" width="100%" height=60:
         for i in range(8) key=i:
           row height=20:
-            text `Row ${i}` testId=(i == 0 ? "row" : "")
+            row background-color="canvas" testId=(i == 0 ? "card" : ""):
+              text `Row ${i}` testId=(i == 0 ? "row" : "")
+            box width=4 height=4 background-color="canvas" opacity=0.5 testId=(i == 0 ? "faded" : "")
       button testId="flip" press=flip:
         text "Flip" testId="caption"
       if on:

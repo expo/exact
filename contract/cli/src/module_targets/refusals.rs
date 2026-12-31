@@ -418,8 +418,10 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
     let actions = local::reminds_with(plan, local::REMINDER_ACTIONS);
     let message = if local::push_messages(plan) && target != "ios" {
         local::PUSH_MESSAGE_REFUSAL.into()
-    } else if actions && !matches!(target, "ios" | "macos" | "windows") {
-        format!("Remove actions from scheduleLocal on {target}. iOS, macOS and Windows support local reminder buttons.")
+    } else if actions && !matches!(target, "ios" | "macos" | "linux" | "windows") {
+        format!("Remove actions from scheduleLocal on {target}. iOS, macOS, Linux and Windows support local reminder buttons.")
+    } else if target == "linux" && local::reminds_with(plan, local::REMINDER_REPLIES) {
+        "Set `placeholder=none` in each ReminderAction on linux, and open a page with a text field from the button. Only iOS, macOS and Windows put a text field in a reminder.".into()
     } else if actions && !clicks {
         "Bind notificationclick on the root to receive scheduleLocal actions.".into()
     } else if clicks
@@ -450,10 +452,9 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
         format!("Remove tapUrl from scheduleLocal on {target}. Use iOS, macOS, Android, Linux, Windows or the web to open reminder paths.")
     } else {
         // Another target has no `scheduleLocal`, which its own refusal names.
-        let shows_at_once = matches!(target, "linux" | "windows" | "web");
         let mut times = local::REMINDER_TIMES.iter();
-        let time = times.find(|option| shows_at_once && local::reminds_with(plan, option))?;
-        format!("Remove `{time}` from scheduleLocal on {target}, or make the call under `if page.platform == \"ios\":`, where `page` is the resource `exactPage()`. On {target} a reminder shows when the call runs.")
+        let time = times.find(|option| target == "web" && local::reminds_with(plan, option))?;
+        format!("Remove `{time}` from scheduleLocal on {target}, or make the call under `if page.platform != \"web\":`, where `page` is the resource `exactPage()`. On {target} a reminder shows when the call runs.")
     };
     Some(name_error(
         "contract-module-target-unsupported",

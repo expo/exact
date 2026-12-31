@@ -12,8 +12,9 @@ use std::{
     cell::RefCell,
     collections::BTreeMap,
     fs,
+    path::{Path, PathBuf},
     sync::{mpsc, Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use support::*;
 
@@ -79,6 +80,17 @@ fn open_with(
     source: &str,
     wrap: impl FnOnce(Package) -> Package,
 ) -> Page {
+    open_in(None, service, start, source, wrap)
+}
+
+/// `data` is the folder of the app's own files.
+fn open_in(
+    data: Option<PathBuf>,
+    service: Box<dyn Service>,
+    start: &str,
+    source: &str,
+    wrap: impl FnOnce(Package) -> Package,
+) -> Page {
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
     let package = exact_pkg_notifications::PACKAGE_ID;
@@ -110,7 +122,7 @@ fn open_with(
         let (schema, service) = NEXT.take().expect("one provider for each page");
         Ok(vec![wrap(Package::linked(&schema, || service)?)])
     };
-    let linked = check_linked(&bytes, runner, link("this build", packages, |_| None));
+    let linked = check_linked(&bytes, runner, link("this build", packages, |_| data));
     let (app, plan, page) = linked.unwrap();
     let program = Program::admit_with(plan, &app.start, &page).unwrap();
     Page::open(|wake| Display::start(&program, page, SIZE, 96, Targets::default(), wake).unwrap())
@@ -436,4 +448,365 @@ component App:
         package.with_permission(|_| Some(false))
     });
     page.says("Reminders denied");
+}
+
+const TIMED: &str = r#"use scheduleLocal, cancelLocal, notificationclick, NotificationEvent from "PACKAGE"
+component App:
+  state due = DUE
+  state heard = "Start page"
+  action receive(e: NotificationEvent):
+    heard = `Heard ${e.id}`
+  action once:
+    scheduleLocal(id="tea", title="Tea", at=due)
+  action each:
+    scheduleLocal(id="walk", title="Walk", body="Go", daily="09:00")
+  action clear:
+    cancelLocal(id="tea")
+    cancelLocal(id="walk")
+  view:
+    column notificationclick=receive:
+      text heard
+      button "Once" id="once" press=once
+      button "Each" id="each" press=each
+      button "Clear" id="clear" press=clear
+"#;
+
+const SECOND: i64 = 1000;
+const HOUR: i64 = 3600 * SECOND;
+const DAY: i64 = 24 * HOUR;
+/// 07:00 UTC on 28 March 2026. Clocks in this test are an hour ahead, and two from 29 March.
+const NOW: i64 = 1_774_681_200_000;
+const SUMMER: i64 = NOW - 7 * HOUR + DAY + HOUR;
+
+/// Windows with a clock of the test's own: the toasts on screen, and those that wait.
+#[derive(Clone)]
+struct Pc(Arc<Mutex<State>>);
+
+struct State {
+    now: i64,
+    signed_in: i64,
+    waiting: BTreeMap<(String, i64), String>,
+    shown: BTreeMap<String, String>,
+    clicks: BTreeMap<String, Click>,
+    /// Each toast that appeared, with the time.
+    log: Vec<(String, i64)>,
+    /// Whether Windows refuses to show, and to schedule.
+    refuses: (bool, bool),
+    refused: usize,
+}
+
+impl State {
+    fn answer(&mut self, refuses: bool) -> Result<(), String> {
+        if refuses {
+            self.refused += 1;
+            return Err("Unavailable: refused".into());
+        }
+        Ok(())
+    }
+}
+
+impl Pc {
+    fn new() -> Self {
+        Self(Arc::new(Mutex::new(State {
+            now: NOW,
+            signed_in: 0,
+            waiting: BTreeMap::new(),
+            shown: BTreeMap::new(),
+            clicks: BTreeMap::new(),
+            log: Vec::new(),
+            refuses: (false, false),
+            refused: 0,
+        })))
+    }
+
+    fn get<T>(&self, read: impl FnOnce(&mut State) -> T) -> T {
+        read(&mut self.0.lock().unwrap())
+    }
+
+    /// Time passes with nobody at the app. Windows shows what it holds.
+    fn wait_until(&self, now: i64) {
+        self.get(|pc| {
+            pc.now = now;
+            let later = pc.waiting.split_off(&(String::new(), i64::MIN));
+            for ((tag, at), xml) in later {
+                if at > now {
+                    pc.waiting.insert((tag, at), xml);
+                } else {
+                    pc.shown.insert(tag.clone(), xml);
+                    pc.log.push((tag, at));
+                }
+            }
+        });
+    }
+
+    /// The computer is off until `now`, and Windows drops what was due.
+    fn off_until(&self, now: i64) {
+        self.get(|pc| {
+            (pc.now, pc.signed_in) = (now, now);
+            pc.waiting.retain(|(_, at), _| *at > now);
+            pc.shown.clear();
+        });
+    }
+
+    /// The computer sleeps until `now` while the app is open. Windows then shows what it holds,
+    /// except what it drops, and the person removes that before the app looks.
+    fn sleep_until(&self, now: i64) {
+        self.get(|pc| {
+            pc.now = now;
+            for (tag, at) in std::mem::take(&mut pc.waiting).into_keys() {
+                if now - at <= 5 * 60 * SECOND {
+                    pc.log.push((tag, at));
+                }
+            }
+        });
+    }
+
+    #[track_caller]
+    fn until(&self, what: &str, done: impl Fn(&State) -> bool) {
+        let start = Instant::now();
+        while !self.get(|pc| done(pc)) {
+            assert!(start.elapsed() < Duration::from_secs(20), "no {what}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Time for the app to do something that it must not do.
+    fn rest(&self) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    fn open(&self, data: &Path) -> Page {
+        let pc = self.clone();
+        let source = TIMED.replace("DUE", &(NOW + HOUR).to_string());
+        let toasts = Box::new(Reminders(self.clone()));
+        let mut page = open_in(Some(data.into()), toasts, "/", &source, |package| {
+            package.with_times(Ahead(pc.clone()), pc)
+        });
+        page.says("Start page");
+        page
+    }
+}
+
+impl Notifier for Pc {
+    fn show(&mut self, _: &Context, tag: &str, xml: &str, click: Click) -> Result<(), String> {
+        self.get(|pc| {
+            pc.answer(pc.refuses.0)?;
+            pc.shown.insert(tag.into(), xml.into());
+            pc.clicks.insert(tag.into(), click);
+            pc.log.push((tag.into(), pc.now));
+            Ok(())
+        })
+    }
+
+    fn remove(&mut self, tag: &str) -> Result<(), String> {
+        self.get(|pc| pc.shown.remove(tag));
+        Ok(())
+    }
+}
+
+impl Scheduler for Pc {
+    fn add(&mut self, _: &Context, tag: &str, at: i64, xml: &str) -> Result<(), String> {
+        self.get(|pc| {
+            assert!(at > pc.now, "Windows refuses a time that has passed");
+            assert!(pc.waiting.len() < 4096);
+            pc.answer(pc.refuses.1)?;
+            pc.waiting.insert((tag.into(), at), xml.into());
+            Ok(())
+        })
+    }
+
+    fn clear(&mut self, tag: &str) -> Result<Vec<i64>, String> {
+        Ok(self.get(|pc| {
+            let times = pc.waiting.keys().filter(|key| key.0 == tag);
+            let times: Vec<_> = times.map(|key| key.1).collect();
+            pc.waiting.retain(|key, _| key.0 != tag);
+            times
+        }))
+    }
+
+    fn showing(&mut self, tag: &str) -> Option<String> {
+        self.get(|pc| pc.shown.get(tag).cloned())
+    }
+
+    fn signed_in(&self) -> i64 {
+        self.get(|pc| pc.signed_in)
+    }
+}
+
+impl exact_windows::modules::schedule::Clock for Pc {
+    fn now(&self) -> i64 {
+        self.get(|pc| pc.now)
+    }
+
+    fn offset(&self, at: i64) -> i64 {
+        HOUR * if at < SUMMER { 1 } else { 2 }
+    }
+
+    fn rest(&self) -> Duration {
+        Duration::from_millis(5)
+    }
+}
+
+fn named(tag: &str, at: i64) -> (String, i64) {
+    (tag.into(), at)
+}
+
+#[test]
+fn a_running_app_shows_each_reminder_once_at_its_time_and_hears_its_click() {
+    let data = tempfile::tempdir().unwrap();
+    let pc = Pc::new();
+    let mut page = pc.open(data.path());
+    click(&mut page.display, "once");
+    click(&mut page.display, "each");
+    pc.until("schedule", |pc| pc.waiting.len() == 31);
+    // 09:00 is an hour earlier in UTC from the second day.
+    let mornings = [NOW + HOUR, NOW + DAY, NOW + 2 * DAY];
+    for at in mornings {
+        // Windows would show its copy a little later.
+        let copy = named("walk", at + 5 * SECOND);
+        assert!(pc.get(|pc| pc.waiting.contains_key(&copy)), "{at}");
+    }
+    assert!(pc.get(|pc| pc.log.is_empty()));
+    pc.wait_until(mornings[0]);
+    pc.until("reminders", |pc| pc.log.len() == 2);
+    let expected = [named("tea", mornings[0]), named("walk", mornings[0])];
+    pc.until("the next month", |pc| pc.waiting.len() == 30);
+    pc.wait_until(mornings[0] + 10 * SECOND);
+    pc.rest();
+    assert_eq!(pc.get(|pc| pc.log.clone()), expected);
+    let clicked = pc.get(|pc| pc.clicks.remove("tea")).unwrap();
+    std::thread::spawn(move || clicked("", "")).join().unwrap();
+    page.says("Heard tea");
+    pc.wait_until(mornings[1]);
+    pc.until("the next day", |pc| pc.log.len() == 3);
+    assert_eq!(pc.get(|pc| pc.log[2].clone()), named("walk", mornings[1]));
+    click(&mut page.display, "clear");
+    pc.until("cancel", |pc| pc.waiting.is_empty() && pc.shown.is_empty());
+    pc.wait_until(mornings[2] + DAY);
+    pc.rest();
+    assert_eq!(pc.get(|pc| pc.log.len()), 3);
+}
+
+#[test]
+fn windows_shows_reminders_of_a_closed_app_and_the_next_start_repeats_none() {
+    let data = tempfile::tempdir().unwrap();
+    let pc = Pc::new();
+    let mut page = pc.open(data.path());
+    click(&mut page.display, "once");
+    click(&mut page.display, "each");
+    pc.until("schedule", |pc| pc.waiting.len() == 31);
+    drop(page);
+    pc.rest();
+    pc.wait_until(NOW + 2 * HOUR);
+    let copies = [
+        named("tea", NOW + HOUR + 5 * SECOND),
+        named("walk", NOW + HOUR + 5 * SECOND),
+    ];
+    assert_eq!(pc.get(|pc| pc.log.clone()), copies);
+    // One toast is still there, and the person has removed the other.
+    pc.get(|pc| pc.shown.remove("walk"));
+    let page = pc.open(data.path());
+    pc.until("the next month", |pc| pc.waiting.len() == 30);
+    pc.rest();
+    assert_eq!(pc.get(|pc| pc.log.len()), 2);
+    drop(page);
+    pc.rest();
+    // The computer is off for three mornings.
+    let evening = NOW + 4 * DAY + 10 * HOUR;
+    pc.off_until(evening);
+    let mut page = pc.open(data.path());
+    pc.until("overdue reminder", |pc| pc.log.len() == 3);
+    assert_eq!(pc.get(|pc| pc.log[2].clone()), named("walk", evening));
+    pc.until("the next month", |pc| pc.waiting.len() == 30);
+    // This run cancels what an earlier one set.
+    click(&mut page.display, "clear");
+    pc.until("cancel", |pc| pc.waiting.is_empty() && pc.shown.is_empty());
+    drop(page);
+    pc.rest();
+    let page = pc.open(data.path());
+    pc.rest();
+    assert_eq!(pc.get(|pc| (pc.log.len(), pc.waiting.len())), (3, 0));
+    drop(page);
+}
+
+#[test]
+fn an_app_that_slept_shows_only_what_windows_dropped() {
+    for (late, shows) in [(30 * SECOND, false), (HOUR, true)] {
+        let data = tempfile::tempdir().unwrap();
+        let pc = Pc::new();
+        let mut page = pc.open(data.path());
+        click(&mut page.display, "once");
+        pc.until("schedule", |pc| pc.waiting.len() == 1);
+        let due = NOW + HOUR;
+        pc.sleep_until(due + late);
+        let expected = if shows {
+            pc.until("dropped reminder", |pc| !pc.log.is_empty());
+            due + late
+        } else {
+            due + 5 * SECOND
+        };
+        pc.rest();
+        assert_eq!(pc.get(|pc| pc.log.clone()), [named("tea", expected)]);
+    }
+}
+
+#[test]
+fn windows_keeps_the_next_days_while_a_toast_cannot_show() {
+    let data = tempfile::tempdir().unwrap();
+    let pc = Pc::new();
+    let mut page = pc.open(data.path());
+    click(&mut page.display, "each");
+    pc.until("schedule", |pc| pc.waiting.len() == 30);
+    pc.get(|pc| pc.refuses.0 = true);
+    pc.wait_until(NOW + HOUR);
+    pc.until("three tries", |pc| pc.refused >= 3);
+    let next = named("walk", NOW + DAY + 5 * SECOND);
+    pc.until("the next days", |pc| pc.waiting.contains_key(&next));
+    pc.get(|pc| pc.refuses.0 = false);
+    pc.until("the late reminder", |pc| pc.log.len() == 1);
+    // The next one comes once too.
+    pc.wait_until(NOW + DAY);
+    pc.until("the next day", |pc| pc.log.len() == 2);
+    pc.wait_until(NOW + DAY + 10 * SECOND);
+    pc.rest();
+    let expected = [named("walk", NOW + HOUR), named("walk", NOW + DAY)];
+    assert_eq!(pc.get(|pc| pc.log.clone()), expected);
+    // The app closes while a toast cannot show, and Windows shows that of the day after.
+    pc.get(|pc| (pc.refuses.0, pc.refused) = (true, 0));
+    pc.wait_until(NOW + 2 * DAY);
+    pc.until("a try", |pc| pc.refused >= 2);
+    drop(page);
+    pc.rest();
+    pc.wait_until(NOW + 3 * DAY + HOUR);
+    pc.get(|pc| pc.refuses.0 = false);
+    let _page = pc.open(data.path());
+    pc.until("the next month", |pc| pc.waiting.len() == 30);
+    pc.rest();
+    let copy = named("walk", NOW + 3 * DAY + 5 * SECOND);
+    assert_eq!(pc.get(|pc| pc.log.split_off(2)), [copy]);
+}
+
+#[test]
+fn a_reminder_that_windows_or_the_disk_refuses_leaves_the_kept_one() {
+    let data = tempfile::tempdir().unwrap();
+    let pc = Pc::new();
+    let mut page = pc.open(data.path());
+    pc.get(|pc| pc.refuses.1 = true);
+    click(&mut page.display, "once");
+    pc.until("three tries", |pc| pc.refused >= 3);
+    pc.get(|pc| pc.refuses.1 = false);
+    let copy = named("tea", NOW + HOUR + 5 * SECOND);
+    pc.until("a later try", |pc| pc.waiting.contains_key(&copy));
+    // A folder in the place of the new file makes each save fail.
+    let new = data.path().join("modules/notifications/reminders.new");
+    // The app can still be saving.
+    pc.until("the last save", |_| fs::create_dir(&new).is_ok());
+    click(&mut page.display, "once");
+    pc.rest();
+    assert!(pc.get(|pc| pc.waiting.contains_key(&copy)));
+    pc.wait_until(NOW + HOUR);
+    pc.rest();
+    assert!(pc.get(|pc| pc.log.is_empty()));
+    fs::remove_dir(&new).unwrap();
+    pc.until("the reminder", |pc| pc.log.len() == 1);
 }

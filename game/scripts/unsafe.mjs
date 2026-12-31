@@ -24,6 +24,7 @@ export const rules = {
       '../android/shell/src/android/java_events.rs: #[allow(unsafe_code)] impl NdkEvents',
       '../android/shell/src/android.rs: #[allow(unsafe_code)] pub unsafe fn register<P: Product>(raw: *mut RawJavaVm) -> jint',
       '../android/shell/src/android.rs: #[allow(unsafe_code)] mod world_surface',
+      '../android/shell/src/android.rs: #[cfg(feature = "models")] #[allow(unsafe_code)] mod model_worker',
       '../android/shell/src/android.rs: #[cfg(feature = "surfaces")] #[allow(unsafe_code)] mod app_surface',
       '../android/shell/src/android/events.rs: #[cfg(target_os = "android")] #[allow(unsafe_code)] mod java',
       '../android/shell/src/lib.rs: #[cfg(any(target_os = "android", all(test, target_os = "linux")))] #[allow(unsafe_code)] #[path = "android/thermal.rs"] mod thermal',

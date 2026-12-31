@@ -295,7 +295,10 @@ query-clock = ["wall-clock", "queries", "exact-linux-api/query-clock"]
 # Transitions, animations, transforms and gestures in the window with commands of an app with live
 # queries. With `reads` or `sends`, that window also makes requests.
 query-motion = ["query-clock", "exact-linux-api/query-motion"]
-commands = ["context-menus", "exact-core-engine/field-decorations", "exact-core-link/field-decorations", "dep:exact-stdlib", "exact-linux-api/commands", "exact-linux-api/local-photos", "dep:tempfile", "dep:exact-markdown", "exact-core-engine/contact-input", "exact-core-engine/color-wells", "exact-core-engine/show-picker"]
+commands = ["context-menus", "field-decorations", "dep:exact-stdlib", "exact-linux-api/commands", "exact-linux-api/local-photos", "dep:tempfile", "dep:exact-markdown", "exact-core-engine/contact-input", "exact-core-engine/color-wells", "exact-core-engine/show-picker"]
+# Draw the `decorations` of a field. A window without `commands`, such as one with signed updates
+# or live activities, links it as a part of its own.
+field-decorations = ["desktop", "exact-core-engine/field-decorations", "exact-core-link/field-decorations", "exact-linux-api/field-decorations"]
 showcase = ["desktop", "dep:exact-core", "dep:exact-sdui-host", "dep:exact-sdui-server", "dep:exact-sdui-wire"]
 region-provider = ["showcase", "dep:sha2", "dep:serde_json"]
 drag-source = ["exact-core-engine/typed-drag"]

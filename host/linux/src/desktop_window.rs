@@ -195,21 +195,26 @@ fn window(
     glib::MainContext::default().block_on(session(name, options, launch))
 }
 
-fn window_font(window: &Window, options: &Options) -> text::Font {
-    let context = window.pango_context();
-    let [row, edges] = text::theme_row(options.skip_theme_row);
-    text::Font {
-        row,
-        edges,
+impl Options {
+    /// The font of the app's window, once there is one.
+    fn font(&self) -> impl FnOnce(&Window) -> text::Font + use<> {
+        let plain = self.skip_theme_row;
         #[cfg(feature = "commands")]
-        slider: options
-            .slider
-            .then(forms::slider_height)
-            .unwrap_or_default(),
-        #[cfg(not(feature = "commands"))]
-        slider: 0.,
-        round: context.is_round_glyph_positions(),
-        theme: Some(context.font_description().unwrap_or_default()),
+        let slider = self.slider;
+        move |window| {
+            let context = window.pango_context();
+            let [row, edges] = text::theme_row(plain);
+            text::Font {
+                row,
+                edges,
+                #[cfg(feature = "commands")]
+                slider: slider.then(forms::slider_height).unwrap_or_default(),
+                #[cfg(not(feature = "commands"))]
+                slider: 0.,
+                round: context.is_round_glyph_positions(),
+                theme: Some(context.font_description().unwrap_or_default()),
+            }
+        }
     }
 }
 

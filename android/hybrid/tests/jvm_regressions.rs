@@ -68,7 +68,9 @@ mod pan;
 mod quiet;
 #[path = "jvm/steps.rs"]
 mod steps;
-use steps::{TempDir, collect_files, native_event_tags, repo_root, run_checked};
+use steps::{
+    collect_files, names_no_settings_stub, native_event_tags, repo_root, run_checked, TempDir,
+};
 #[cfg(exact_window_requests)]
 #[path = "jvm/window_requests.rs"]
 mod window_requests;
