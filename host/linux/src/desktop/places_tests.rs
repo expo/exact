@@ -41,7 +41,8 @@ async fn unfocused(hand: &Hand) {
     assert!(GtkWindowExt::focus(&hand.0).is_none());
 }
 
-/// The columns have no widget of their own, so GTK sees their buttons side by side.
+/// The columns have no widget of their own, so GTK sees their buttons side by side. "Left 2" is
+/// hidden from screen readers only.
 const COLUMNS: &str = r#"component App:
   action ask:
     showModal("card")
@@ -50,7 +51,7 @@ const COLUMNS: &str = r#"component App:
       row gap=8:
         column width=140:
           button "Left 1"
-          button "Left 2"
+          button "Left 2" aria-hidden=true
           row role="toolbar" aria-label="Format":
             button "Bold"
             button "Italic"

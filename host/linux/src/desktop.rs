@@ -513,7 +513,8 @@ impl WindowState {
                 at: groups::node(target),
                 span: Default::default(),
                 widget: native.widget.clone(),
-                stops: c.enabled && !c.hidden && !c.meta.negative_tab_index(),
+                // `aria-hidden` hides a control from screen readers only.
+                stops: c.enabled && !c.meta.negative_tab_index(),
                 // The button of a grip and the rows that a list paints have no place of their own.
                 holds: !grip && native.holds() && !native.paints_rows(),
             };

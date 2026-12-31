@@ -620,7 +620,7 @@ mod tests {
       button "After"
 "#;
 
-    /// Each link is a stop. Tab passes over "Second" and "Middle", but a click gives them the focus.
+    /// Each link is a stop, and so is a button that only screen readers pass over.
     const PASSED: &str = r#"component App:
   state rows = ["One"]
   action move(item: string, before: option<string>):
@@ -809,15 +809,13 @@ mod tests {
                 hand.eventually(|window| link(window).as_deref() == Some(address))
                     .await;
             }
-            for (from, key, to) in [
-                ("Second", "Tab", "Third"),
-                ("Second", "shift+Tab", "First"),
-                ("Middle", "Tab", "Lower"),
-                ("Middle", "shift+Tab", "Top"),
-            ] {
-                hand.click("1", from).await;
-                hand.focused(from).await;
-                press(&hand, key, to).await;
+            for [first, hidden, last] in [["First", "Second", "Third"], ["Top", "Middle", "Lower"]]
+            {
+                hand.click("1", first).await;
+                hand.focused(first).await;
+                press(&hand, "Tab", hidden).await;
+                press(&hand, "Tab", last).await;
+                press(&hand, "shift+Tab", hidden).await;
             }
             hand.0.close();
         });
