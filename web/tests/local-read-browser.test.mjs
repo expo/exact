@@ -315,7 +315,7 @@ exports.own = async () => {
 `,
   'modules/viewer/web/self.tsx': `const React = {createElement: (tag: string) => tag};
 export const word = <b/> as unknown as string;
-export const byMarkup = async () => (await import("./self.tsx")).word;
+export const byMarkup = async () => (await import("./self.js")).word;
 `,
   'modules/viewer/web/again.mjs': 'export const again = async () => Object.keys(await import("./index.mjs")).join();\n',
   'modules/viewer/web/format.cjs': `/*! A license, which the bundler moves to the end. */

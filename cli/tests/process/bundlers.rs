@@ -134,28 +134,32 @@ import old from "old";
 import { files } from "old/files.mjs";
 import nested from "nested/lib/index.js";
 import text from "./text.js" with { type: "text" };
-export const ping = async () => [Buffer, old.size, files(), nested, text, process.env.NODE_ENV].join();
+import shader from "./one.wgsl" with { type: "text" };
+export const ping = async () => [Buffer, old.size, files(), nested, text, shader, process.env.NODE_ENV].join();
 "#,
             ),
             ("modules/one/web/text.js", "exports.a = 1;"),
+            ("modules/one/web/one.wgsl", "shader"),
             // A setting for Bun as a runtime, which a build must not follow.
             ("bunfig.toml", "preload = [\"./absent.ts\"]\n"),
             (
                 "node_modules/buffer/package.json",
-                r#"{"name":"buffer","main":"index.js"}"#,
+                r#"{"name":"buffer","exports":{".":{"node":"./none.js","browser":"./index.js"}}}"#,
             ),
             ("node_modules/buffer/index.js", "exports.Buffer = 'package';\n"),
             (
                 "node_modules/old/package.json",
-                r#"{"name":"old","main":"index.js","browser":{"fs":false,"./list.js":false}}"#,
+                r#"{"name":"old","main":"index.js","browser":{"fs":false,"./list.js":false,"./left":false}}"#,
             ),
+            ("node_modules/left/index.js", "module.exports = [];\n"),
+            // A library can do without a module of Node.
             (
                 "node_modules/old/index.js",
-                "// A comment\n'use strict';\nif (typeof window) exports.size = 4;\nexports.default = 'not this';\n",
+                "// A comment\n'use strict';\nif (typeof window) exports.size = 4;\nexports.default = 'not this';\ntry { require('crypto'); } catch {}\n",
             ),
             (
                 "node_modules/old/files.mjs",
-                "import fs from 'fs';\nimport list from './list';\nexport const files = () => `${fs.readFileSync} ${list.length}`;\n",
+                "import fs from 'fs';\nimport list from './list';\nimport left from 'left';\nexport const files = () => `${fs.readFileSync} ${list.length} ${left.length}`;\n",
             ),
             ("node_modules/old/list.js", "module.exports = [];\n"),
             // The inner package.json has no `browser`, so the outer one holds. `..` is its `main`.
@@ -191,7 +195,8 @@ export const ping = async () => [Buffer, old.size, files(), nested, text, proces
             let answer = String::from_utf8_lossy(&run.stdout);
             let why = String::from_utf8_lossy(&run.stderr);
             assert_eq!(
-                answer, "package,4,undefined undefined,[{},{}],exports.a = 1;,development",
+                answer,
+                "package,4,undefined undefined undefined,[{},{}],exports.a = 1;,shader,development",
                 "{bundler}: {why}"
             );
         };
@@ -202,6 +207,10 @@ export const ping = async () => [Buffer, old.size, files(), nested, text, proces
         for (line, reason) in [
             (
                 "import 'child_process';",
+                "Could not resolve \\\"child_process\\\"",
+            ),
+            (
+                "export const open = () => import('child_process');",
                 "Could not resolve \\\"child_process\\\"",
             ),
             (
