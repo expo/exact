@@ -1,6 +1,6 @@
 # Write app logic in C
 
-An app's `app.c` holds C11 functions that Contract calls by name, as it calls the functions of [`app.ts`](typescript.md) and [`app.rs`](rust.md). Exact compiles the file to machine code on a Mac, an iPhone and Android, and to freestanding WebAssembly on the web. An app with `app.c` and no `app.ts` contains no JavaScript engine.
+An app's `app.c` holds C11 functions that Contract calls by name, as it calls the functions of [`app.ts`](typescript.md) and [`app.rs`](rust.md). Exact compiles the file to machine code on a Mac, an iPhone, an Apple Watch, widgets, Android, Linux and Windows, and to freestanding WebAssembly on the web. An app with `app.c` and no `app.ts` contains no JavaScript engine.
 
 Use it when you want C11's speed, small binaries or existing C libraries. An app can combine `app.c` with `app.ts` or other compiled languages (`app.rs`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`), with each source and direct function owned by one file.
 
@@ -231,7 +231,7 @@ A single `app.c` can declare both `EXACT_EXPORT(App, ...)` and `EXACT_EXPORT_DIR
 
 ## Sibling files, headers, libraries, and flags
 
-Name extra C sources, include directories, static archives, frameworks, system libraries, or compiler flags under `"code.c"` in `app.json` (with optional `"macos"`, `"ios"`, `"android"`, and `"web"` overrides):
+Name extra C sources, include directories, static archives, frameworks, system libraries, or compiler flags under `"code.c"` in `app.json` (with optional `"macos"`, `"ios"`, `"watchos"`, `"android"`, `"linux"`, `"windows"`, and `"web"` overrides):
 
 ```json app.json
 {
@@ -252,6 +252,5 @@ Name extra C sources, include directories, static archives, frameworks, system l
 
 | Host | `app.c` |
 | --- | --- |
-| Mac, iPhone, Android, web | Yes |
-| Linux, Windows | Not yet |
+| Mac, iPhone, Apple Watch, widgets, Android, Linux, Windows, web | Yes |
 | `exact test`, `exact test web` | Yes |

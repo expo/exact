@@ -1,6 +1,6 @@
 # Write app logic in C++
 
-An app's `app.cpp` holds C++20 coroutines and direct functions that Contract calls by name, as it calls [`app.ts`](typescript.md) and [`app.rs`](rust.md). Exact compiles `app.cpp` to machine code on macOS, iOS, and Android, and to WebAssembly on the web. An app with `app.cpp` and no `app.ts` contains no JavaScript engine.
+An app's `app.cpp` holds C++20 coroutines and direct functions that Contract calls by name, as it calls [`app.ts`](typescript.md) and [`app.rs`](rust.md). Exact compiles `app.cpp` to machine code on macOS, iOS, watchOS, widgets, Android, Linux, and Windows, and to WebAssembly on the web. An app with `app.cpp` and no `app.ts` contains no JavaScript engine.
 
 Use it when you want C++20 coroutines (`co_await`), RAII resource lifetimes, or existing C++ libraries. An app can combine `app.cpp` with `app.ts` and other compiled languages; each source or direct function lives in one file.
 
@@ -212,7 +212,7 @@ Configure additional C++ sources, header directories, libraries, and compiler fl
 }
 ```
 
-Host keys (`macos`, `ios`, `android`, `web`) append to the top-level lists for that host.
+Host keys (`macos`, `ios`, `watchos`, `android`, `linux`, `windows`, `web`) append to the top-level lists for that host.
 
 ## Call C++ from TypeScript
 
@@ -241,6 +241,5 @@ Uncaught exceptions in a direct function are caught at the boundary and thrown a
 
 | Host | `app.cpp` |
 | --- | --- |
-| Mac, iPhone, Android, web | Yes |
-| Linux, Windows | Not yet |
+| Mac, iPhone, Apple Watch, widgets, Android, Linux, Windows, web | Yes |
 | `exact test`, `exact test web` | Yes |

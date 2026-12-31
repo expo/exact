@@ -1,6 +1,6 @@
 # Write app logic in Laser S
 
-An app's `app.lsr` holds Laser S functions that Contract calls by name, as it calls [`app.ts`](typescript.md) and [`app.rs`](rust.md). Exact compiles `app.lsr` to machine code on macOS, iOS, and Android, and to WebAssembly on the web. An app with `app.lsr` and no `app.ts` contains no JavaScript engine.
+An app's `app.lsr` holds Laser S functions that Contract calls by name, as it calls [`app.ts`](typescript.md) and [`app.rs`](rust.md). Exact compiles `app.lsr` to machine code on macOS, iOS, watchOS, widgets, Android, and Linux, and to WebAssembly on the web. An app with `app.lsr` and no `app.ts` contains no JavaScript engine.
 
 Use it when you want Laser S's checked arithmetic and slice bounds, single-owner lists (`T[+]`), and law-based verification (`laser.py ask`, `check`, `stops`) for your app logic. An app can combine `app.lsr` with `app.ts` and other compiled languages; each source or direct function lives in one file.
 
@@ -232,6 +232,6 @@ Returning an `ExactErr` or tripping a check in a direct function throws a JavaSc
 
 | Host | `app.lsr` |
 | --- | --- |
-| Mac, iPhone, Android, web | Yes |
-| Linux, Windows | Not yet |
+| Mac, iPhone, Apple Watch, widgets, Android, Linux, web | Yes |
+| Windows | Refused (Laser S `ccbb448` requires a POSIX Python environment) |
 | `exact test`, `exact test web` | Yes |

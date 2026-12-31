@@ -6,6 +6,7 @@
 #define EXACT_SCHEMA_JSON_H
 
 #include "exact_json.h"
+#include "exact_slab.h"
 
 typedef enum {
     EXACT_SCH_NUM = 0,

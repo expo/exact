@@ -1,6 +1,6 @@
 # Write app logic in Zig
 
-An app's `app.zig` holds Zig functions that Contract calls by name, as it calls [`app.ts`](typescript.md) and [`app.rs`](rust.md). Exact compiles `app.zig` to machine code on macOS, iOS, and Android, and to WebAssembly on the web. An app with `app.zig` and no `app.ts` contains no JavaScript engine.
+An app's `app.zig` holds Zig functions that Contract calls by name, as it calls [`app.ts`](typescript.md) and [`app.rs`](rust.md). Exact compiles `app.zig` to machine code on macOS, iOS, watchOS, widgets, Android, Linux, and Windows, and to WebAssembly on the web. An app with `app.zig` and no `app.ts` contains no JavaScript engine.
 
 Use it when you want Zig's explicit allocators, comptime generic tables and JSON codecs, small freestanding WebAssembly binaries, or existing Zig modules. An app can combine `app.zig` with `app.ts` and other compiled languages; each source or direct function lives in one file.
 
@@ -234,7 +234,7 @@ Sibling `.zig` files in the app directory can be imported directly with `@import
 }
 ```
 
-Host keys (`macos`, `ios`, `android`, `web`) append to the top-level lists for that host.
+Host keys (`macos`, `ios`, `watchos`, `android`, `linux`, `windows`, `web`) append to the top-level lists for that host.
 
 ## Call Zig from TypeScript
 
@@ -265,6 +265,5 @@ Returning an error from `!T` throws a JavaScript error in `app.ts`.
 
 | Host | `app.zig` |
 | --- | --- |
-| Mac, iPhone, Android, web | Yes |
-| Linux, Windows | Not yet |
+| Mac, iPhone, Apple Watch, widgets, Android, Linux, Windows, web | Yes |
 | `exact test`, `exact test web` | Yes |

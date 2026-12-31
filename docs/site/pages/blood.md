@@ -1,6 +1,6 @@
 # Write app logic in Blood
 
-An app's `app.blood` holds Blood 0.0.28 functions that Contract calls by name, as it calls [`app.ts`](typescript.md) and [`app.rs`](rust.md). Exact compiles `app.blood` to machine code on macOS and iOS, and to freestanding WebAssembly on the web. An app with `app.blood` and no `app.ts` contains no JavaScript engine.
+An app's `app.blood` holds Blood 0.0.28 functions that Contract calls by name, as it calls [`app.ts`](typescript.md) and [`app.rs`](rust.md). Exact compiles `app.blood` to machine code on macOS, iOS, watchOS, widgets, Linux, and Windows, and to freestanding WebAssembly on the web. An app with `app.blood` and no `app.ts` contains no JavaScript engine.
 
 Use it when you want Blood's algebraic effects (`needs { exact.Host }`), checked failure rows (`fails { exact.Error }`), ownership and bounds checking, and fast native or WebAssembly binaries for your app logic. An app can combine `app.blood` with `app.ts` and other compiled languages; each source or direct function lives in one file.
 
@@ -256,7 +256,6 @@ Failing with `exact.Error` or trapping in a direct function throws a JavaScript 
 
 | Host | `app.blood` |
 | --- | --- |
-| Mac, iPhone, web | Yes |
+| Mac, iPhone, Apple Watch, widgets, Linux, Windows, web | Yes (Windows requires LLVM `clang.exe` via `BLOOD_CC` or `PATH`) |
 | Android | Refused (Blood 0.0.28 does not support Android targets) |
-| Linux, Windows | Not yet |
 | `exact test`, `exact test web` | Yes |

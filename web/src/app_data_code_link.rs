@@ -1,7 +1,9 @@
 //! Links compiled WebAssembly app modules and direct-function modules (including multi-language
 //! apps) into one browser ES module (LLP 1279 D1, D2, D4).
 
-use super::{direct_runtime_js, hash12, verify_esm, Language, CARRIER_JS, CLOSE, WITH};
+use super::{
+    direct_pool_js, direct_runtime_js, hash12, verify_esm, Language, CARRIER_JS, CLOSE, WITH,
+};
 use crate::app_data::esm::AppModule;
 use crate::resource::quote;
 use std::collections::{BTreeMap, BTreeSet};
@@ -148,13 +150,18 @@ pub(crate) fn build_direct_module(
     }
 
     let mut js = String::new();
+    let mut pool_asset: Option<(String, Vec<u8>)> = None;
     if multi {
+        let pool_js = direct_pool_js(&runtime_file);
+        let pool_hash = hash12(pool_js.as_bytes());
+        let pool_file = format!("exact-direct-pool.{pool_hash}.mjs");
         writeln!(
             js,
             "import {{openDirectPool}} from {};",
-            quote(&format!("./{runtime_file}"))
+            quote(&format!("./{pool_file}"))
         )
         .unwrap();
+        pool_asset = Some((format!("assets/{pool_file}"), pool_js.into_bytes()));
         let fetches: Vec<String> = wasm_files
             .iter()
             .map(|f| {
@@ -216,6 +223,9 @@ pub(crate) fn build_direct_module(
 
     assets.insert(direct_path, js.into_bytes());
     assets.insert(runtime_path, runtime_js.into_bytes());
+    if let Some((pool_path, pool_bytes)) = pool_asset {
+        assets.insert(pool_path, pool_bytes);
+    }
     assets.insert(carrier_path, CARRIER_JS.to_vec());
     Ok((direct_file, assets, wasm_paths))
 }

@@ -154,7 +154,7 @@ static void exact_lsr_give_back_(void *p) {
     free(h);
 }
 
-static void *exact_lsr_again_(void *p, size_t bytes) {
+static inline void *exact_lsr_again_(void *p, size_t bytes) {
     if (bytes == 0u) {
         if (p) exact_lsr_give_back_(p);
         return NULL;
@@ -258,7 +258,7 @@ static exact_lsr_builder_slot_ *exact_lsr_scope_get_builder_(exact_lsr_scope_ *s
     return b;
 }
 
-static void exact_lsr_scope_destroy_(exact_lsr_scope_ *sc) {
+static inline void exact_lsr_scope_destroy_(exact_lsr_scope_ *sc) {
     if (!sc) return;
     for (size_t i = 0; i < sc->builders_cap; i++) {
         if (sc->builders[i].in_use) {
@@ -289,7 +289,7 @@ static void exact_lsr_scope_destroy_(exact_lsr_scope_ *sc) {
     }
 }
 
-static int32_t exact_lsr_table_take_direct_view_(
+static inline int32_t exact_lsr_table_take_direct_view_(
     exact_lsr_scope_ *sc, uint64_t h,
     uint64_t schema_id, uint32_t stride, bool has_null_mask, exact_view *out
 ) {

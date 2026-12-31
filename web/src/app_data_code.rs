@@ -25,6 +25,7 @@ pub(crate) use link::{build_direct_module, combine_all_modules};
 
 const CARRIER_JS: &[u8] = include_bytes!("../../app-library/web/carrier.mjs");
 const DIRECT_RUNTIME_JS: &str = include_str!("../../app-library/web/direct.mjs");
+const DIRECT_POOL_JS: &str = include_str!("../../app-library/web/direct_pool.mjs");
 const KOTLIN_ADAPTER_JS: &[u8] = include_bytes!("../../app-library/kotlin/web/adapter.mjs");
 const KOTLIN_HOST_STUB_JS: &[u8] =
     b"export function wake(){}\nexport function read(){return 1;}\nexport function grow(){return 0;}\n";
@@ -668,6 +669,10 @@ pub(super) fn hash12(bytes: &[u8]) -> String {
 
 pub(super) fn direct_runtime_js(carrier_file: &str) -> String {
     DIRECT_RUNTIME_JS.replace("'./carrier.mjs'", &quote(&format!("./{carrier_file}")))
+}
+
+pub(super) fn direct_pool_js(runtime_file: &str) -> String {
+    DIRECT_POOL_JS.replace("'./direct.mjs'", &quote(&format!("./{runtime_file}")))
 }
 
 /// Generates the ES module for compiled app code sources alongside content-addressed assets.
