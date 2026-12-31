@@ -123,7 +123,13 @@ fn services_need_detects_each_service_precisely_across_languages() {
     let swift = tempfile::tempdir().unwrap();
     fs::write(
         swift.path().join("app.swift"),
-        "let exactApp = exactExport(A.self, \"s\")\nfunc f() async throws { _ = try await Secrets.read(\"k\") }\n",
+        "let exactApp = exactExport(A.self, \"s\")\nfunc f() async throws { _ = try await helperSecret() }\n",
+    )
+    .unwrap();
+    // Sibling .swift file activates secrets and biometric unlock check.
+    fs::write(
+        swift.path().join("Helper.swift"),
+        "func helperSecret() async throws -> [UInt8]? {\n  let o = Secrets.Options(unlock: .userPresence, accessGroup: \"TEAM.shared\")\n  return try await Secrets.read(\"k\", options: o)\n}\n",
     )
     .unwrap();
     assert_eq!(
@@ -133,19 +139,61 @@ fn services_need_detects_each_service_precisely_across_languages() {
             ..Default::default()
         }
     );
+    let with_secret = serde_json::json!({ "grants": ["secret.keep k"] });
+    let err = check_service_grants(swift.path(), &with_secret, Some(Host::Ios)).unwrap_err();
+    assert!(
+        err.contains("apple.permissions.NSFaceIDUsageDescription"),
+        "{err}"
+    );
+    let with_face = serde_json::json!({
+        "grants": ["secret.keep k"],
+        "apple": { "permissions": { "NSFaceIDUsageDescription": "Unlock" } }
+    });
+    let err = check_service_grants(swift.path(), &with_face, Some(Host::Ios)).unwrap_err();
+    assert!(err.contains("host.ios.keychainGroups"), "{err}");
 
     let kt = tempfile::tempdir().unwrap();
     fs::write(
         kt.path().join("app.kt"),
-        "val exactApp = exactExport(::A, \"l\")\nsuspend fun f() { Life.state() }\n",
+        "val exactApp = exactExport(::A, \"l\")\nsuspend fun f() { helperLife() }\n",
+    )
+    .unwrap();
+    // Sibling .kt file activates life and timers.
+    fs::write(
+        kt.path().join("Helper.kt"),
+        "suspend fun helperLife() { Life.state(); withTimeoutMs(50L) { sleepMs(10L) } }\n",
     )
     .unwrap();
     assert_eq!(
         services_need(kt.path(), &manifest),
         ServicesNeed {
+            timers: true,
             life: true,
             ..Default::default()
         }
+    );
+
+    // Zero-service Swift and Kotlin apps link zero host services (P9).
+    let swift_pure = tempfile::tempdir().unwrap();
+    fs::write(
+        swift_pure.path().join("app.swift"),
+        "// Secrets.read(\"k\") Files.dirs() Time.sleep(milliseconds: 1)\nlet exactApp = exactExport(P.self, \"p\")\nfinal class P { func p() -> String { \"Secrets.read\" } }\n",
+    )
+    .unwrap();
+    assert_eq!(
+        services_need(swift_pure.path(), &manifest),
+        ServicesNeed::default()
+    );
+
+    let kt_pure = tempfile::tempdir().unwrap();
+    fs::write(
+        kt_pure.path().join("app.kt"),
+        "// Secrets.read(\"k\") Files.dirs() sleepMs(1)\nval exactApp = exactExport(::P, \"p\")\nclass P { fun p(): String = \"Secrets.read\" }\n",
+    )
+    .unwrap();
+    assert_eq!(
+        services_need(kt_pure.path(), &manifest),
+        ServicesNeed::default()
     );
 }
 

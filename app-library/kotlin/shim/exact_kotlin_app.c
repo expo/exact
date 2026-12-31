@@ -16,6 +16,11 @@
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 
 #define OUT_SHRINK_THRESHOLD 262144
 
@@ -121,6 +126,18 @@ static void JNICALL jni_native_wake(
     }
 }
 
+static void JNICALL jni_native_close_fd(JNIEnv *env, jclass cls, jint fd) {
+    (void)env;
+    (void)cls;
+    if (fd >= 0) {
+#ifdef _WIN32
+        _close((int)fd);
+#else
+        close((int)fd);
+#endif
+    }
+}
+
 /* Per-library platform state holding this library's own GlobalRef to its ClassLoader. */
 typedef struct {
     pthread_mutex_t lock;
@@ -221,12 +238,11 @@ static jclass find_app_class(
 }
 
 static bool register_bridge_natives(JNIEnv *env, jclass bridge_cls) {
-    static const JNINativeMethod method = {
-        "nativeWake",
-        "(JJJ)V",
-        (void *)jni_native_wake,
+    static const JNINativeMethod methods[2] = {
+        {"nativeWake", "(JJJ)V", (void *)jni_native_wake},
+        {"nativeCloseFd", "(I)V", (void *)jni_native_close_fd},
     };
-    if ((*env)->RegisterNatives(env, bridge_cls, &method, 1) != JNI_OK) {
+    if ((*env)->RegisterNatives(env, bridge_cls, methods, 2) != JNI_OK) {
         clear_if_exception(env);
         return false;
     }

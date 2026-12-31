@@ -5,6 +5,11 @@ import java.lang.ref.PhantomReference
 import java.lang.ref.ReferenceQueue
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 
 /** Direct read-only little-endian ByteBuffer viewing Exact's memory in place. */
@@ -222,6 +227,37 @@ suspend fun waker(): Waker {
     return Waker(shared.wakeFnPtr, shared.hostContextPtr, shared.opening)
 }
 
+internal fun platformCloseFd(fd: Int) {
+    if (fd >= 0) JniBridge.closeFd(fd)
+}
+
+internal fun platformWallTimeMs(): Long = System.currentTimeMillis()
+
+/**
+ * Runs [work] on a per-opening warm blocking pool off Exact's turn thread and returns its result
+ * on the turn thread. Concurrency grows on demand (no artificial thread cap); idle workers exit
+ * after 10 seconds, and [OpenSession.close] joins every active worker before returning (P12).
+ */
+suspend fun <T> blocking(work: () -> T): T {
+    val ctx = currentCallContext()
+    ctx.runtime.checkNotCancelled(ctx.callId)
+    val waiter = Waiter<T>()
+    ctx.runtime.shared.submitBlocking {
+        val outcome = try {
+            Result.success(work())
+        } catch (t: Throwable) {
+            Result.failure(
+                when (t) {
+                    is ExactError -> t
+                    else -> ExactError("E_PANIC", t.message ?: t.javaClass.simpleName)
+                }
+            )
+        }
+        waiter.resolve(outcome)
+    }
+    return ctx.runtime.awaitWaiter(ctx.callId, waiter)
+}
+
 /**
  * Runs [work] on a background thread tracked by this open library and returns its result on the
  * library's turn thread. [OpenSession.close] joins every thread started here.
@@ -271,6 +307,12 @@ internal class SharedState(
     private val held = HashMap<Long, Int>()
     private val free = ArrayList<Long>()
     private val threads = ArrayList<Thread>()
+    private var blockingExecutor: ThreadPoolExecutor? = null
+    private val cancelledTimers = ArrayList<Long>()
+    private val endedLifeTasks = ArrayList<Long>()
+    private val closedPickedLeases = ArrayList<Long>()
+    private val stoppedWatches = ArrayList<Long>()
+    private val unsubscribedLifeSubs = ArrayList<Long>()
 
     private class AutoHoldEntry(
         var count: Int,
@@ -345,10 +387,127 @@ internal class SharedState(
         }
     }
 
+    private fun hasDeferredServiceWorkLocked(): Boolean =
+        cancelledTimers.isNotEmpty() ||
+            endedLifeTasks.isNotEmpty() ||
+            closedPickedLeases.isNotEmpty() ||
+            stoppedWatches.isNotEmpty() ||
+            unsubscribedLifeSubs.isNotEmpty()
+
     fun endTurn(): Boolean = withLock {
         turning = false
         turnThread = null
-        queue.isNotEmpty() || free.isNotEmpty()
+        queue.isNotEmpty() || free.isNotEmpty() || hasDeferredServiceWorkLocked()
+    }
+
+    fun scheduleTimerClear(timerId: Long) {
+        if (timerId == 0L) return
+        val shouldWake = withLock {
+            if (closed) return
+            cancelledTimers.add(timerId)
+            !turning && !closing
+        }
+        if (shouldWake) wakeHost()
+    }
+
+    fun drainCancelledTimers(): List<Long> = withLock {
+        if (cancelledTimers.isEmpty()) return emptyList()
+        val out = ArrayList(cancelledTimers)
+        cancelledTimers.clear()
+        out
+    }
+
+    fun scheduleLifeEndTask(taskId: Long) {
+        if (taskId == 0L) return
+        val shouldWake = withLock {
+            if (closed) return
+            endedLifeTasks.add(taskId)
+            !turning && !closing
+        }
+        if (shouldWake) wakeHost()
+    }
+
+    fun drainEndedLifeTasks(): List<Long> = withLock {
+        if (endedLifeTasks.isEmpty()) return emptyList()
+        val out = ArrayList(endedLifeTasks)
+        endedLifeTasks.clear()
+        out
+    }
+
+    fun scheduleClosePicked(leaseId: Long) {
+        if (leaseId == 0L) return
+        val shouldWake = withLock {
+            if (closed) return
+            closedPickedLeases.add(leaseId)
+            !turning && !closing
+        }
+        if (shouldWake) wakeHost()
+    }
+
+    fun drainClosedPickedLeases(): List<Long> = withLock {
+        if (closedPickedLeases.isEmpty()) return emptyList()
+        val out = ArrayList(closedPickedLeases)
+        closedPickedLeases.clear()
+        out
+    }
+
+    fun scheduleStopWatch(watchId: Long) {
+        if (watchId == 0L) return
+        val shouldWake = withLock {
+            if (closed) return
+            stoppedWatches.add(watchId)
+            !turning && !closing
+        }
+        if (shouldWake) wakeHost()
+    }
+
+    fun drainStoppedWatches(): List<Long> = withLock {
+        if (stoppedWatches.isEmpty()) return emptyList()
+        val out = ArrayList(stoppedWatches)
+        stoppedWatches.clear()
+        out
+    }
+
+    fun scheduleUnsubscribeLife(subId: Long) {
+        if (subId == 0L) return
+        val shouldWake = withLock {
+            if (closed) return
+            unsubscribedLifeSubs.add(subId)
+            !turning && !closing
+        }
+        if (shouldWake) wakeHost()
+    }
+
+    fun drainUnsubscribedLifeSubs(): List<Long> = withLock {
+        if (unsubscribedLifeSubs.isEmpty()) return emptyList()
+        val out = ArrayList(unsubscribedLifeSubs)
+        unsubscribedLifeSubs.clear()
+        out
+    }
+
+    fun submitBlocking(task: () -> Unit) {
+        val exec = withLock {
+            if (closed || closing) {
+                throw ExactError("E_CANCELLED", "the library is closing")
+            }
+            blockingExecutor ?: ThreadPoolExecutor(
+                0,
+                Int.MAX_VALUE,
+                10L,
+                TimeUnit.SECONDS,
+                SynchronousQueue(),
+                ThreadFactory { r ->
+                    Thread(r, "exact-kotlin-blocking").apply { isDaemon = true }
+                },
+            ).also { blockingExecutor = it }
+        }
+        try {
+            exec.execute(task)
+        } catch (e: RejectedExecutionException) {
+            throw ExactError("E_THREAD", e.message ?: "blocking pool rejected task")
+        } catch (e: OutOfMemoryError) {
+            throw ExactError("E_THREAD", e.message ?: "could not start blocking thread")
+        }
     }
 
     fun beginClosing() {
@@ -533,6 +692,20 @@ internal class SharedState(
     }
 
     fun joinAllThreads() {
+        val exec = withLock {
+            val e = blockingExecutor
+            blockingExecutor = null
+            e
+        }
+        if (exec != null) {
+            exec.shutdown()
+            while (true) {
+                try {
+                    if (exec.awaitTermination(60L, TimeUnit.SECONDS)) break
+                } catch (_: InterruptedException) {
+                }
+            }
+        }
         val all = withLock {
             val copy = ArrayList(threads)
             threads.clear()
@@ -702,8 +875,15 @@ internal object JniBridge {
     @JvmStatic
     private external fun nativeWake(wakeFnPtr: Long, hostContextPtr: Long, opening: Long)
 
+    @JvmStatic
+    private external fun nativeCloseFd(fd: Int)
+
     internal fun wake(wakeFnPtr: Long, hostContextPtr: Long, opening: Long) {
         nativeWake(wakeFnPtr, hostContextPtr, opening)
+    }
+
+    internal fun closeFd(fd: Int) {
+        nativeCloseFd(fd)
     }
 
     /**

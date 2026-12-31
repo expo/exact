@@ -159,7 +159,8 @@ exact-service-http = { path = "../../services/http" }
 exact-service-timers = { path = "../../services/timers" }
 exact-service-secrets = { path = "../../services/secrets", features = ["memory-keys"] }
 exact-service-files = { path = "../../services/files" }
-exact-library-session = { path = "../../app-library/session", features = ["timers", "secrets", "files", "background"] }
+exact-library-build = { path = "../../app-library/build" }
+exact-library-session = { path = "../../app-library/session", features = ["timers", "secrets", "files", "background", "host-load"] }
 serde_json = "1"
 tempfile = "3"
 

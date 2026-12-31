@@ -162,7 +162,7 @@ exact-service-http = { path = "../services/http", features = ["reply-files"] }
 exact-service-secrets = { path = "../services/secrets", features = ["memory-keys"] }
 exact-service-timers = { path = "../services/timers" }
 exact-service-files = { path = "../services/files" }
-exact-library-session = { path = "../app-library/session", features = ["timers", "secrets", "files", "background"] }
+exact-library-session = { path = "../app-library/session", features = ["timers", "secrets", "files", "background", "host-load"] }
 exact-apple-keychain = { path = "keychain", features = ["native-services"] }
 tempfile = "3"
 socket2 = "0.6"

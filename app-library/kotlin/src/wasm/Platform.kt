@@ -49,6 +49,23 @@ internal fun popAfterFailureFlag(previous: Boolean) {
 
 internal fun discoverCoroutinesBridge(): CoroutinesBridge? = null
 
+internal fun platformCloseFd(fd: Int) {}
+
+internal fun platformWallTimeMs(): Long = 0L
+
+/** Runs [work] inline on single-threaded WebAssembly (matching `exact_app::blocking` on wasm32). */
+suspend fun <T> blocking(work: () -> T): T {
+    val ctx = currentCallContext()
+    ctx.runtime.checkNotCancelled(ctx.callId)
+    return try {
+        work()
+    } catch (e: ExactError) {
+        throw e
+    } catch (t: Throwable) {
+        throw ExactError("E_PANIC", t.message ?: "blocking work threw an exception")
+    }
+}
+
 /**
  * Unified little-endian IBSL v1 byte reader over either a Kotlin [ByteArray] or zero-copy Wasm
  * linear memory (`linearBase != 0`).
@@ -186,6 +203,11 @@ internal class SharedState(val opening: Long) {
     private var closed = false
     private val held = HashMap<Long, Int>()
     private val free = ArrayList<Long>()
+    private val cancelledTimers = ArrayList<Long>()
+    private val endedLifeTasks = ArrayList<Long>()
+    private val closedPickedLeases = ArrayList<Long>()
+    private val stoppedWatches = ArrayList<Long>()
+    private val unsubscribedLifeSubs = ArrayList<Long>()
 
     fun wakeHost() {
         hostWake(opening)
@@ -226,7 +248,78 @@ internal class SharedState(val opening: Long) {
 
     fun endTurn(): Boolean {
         turning = false
-        return queue.isNotEmpty() || free.isNotEmpty()
+        return queue.isNotEmpty() ||
+            free.isNotEmpty() ||
+            cancelledTimers.isNotEmpty() ||
+            endedLifeTasks.isNotEmpty() ||
+            closedPickedLeases.isNotEmpty() ||
+            stoppedWatches.isNotEmpty() ||
+            unsubscribedLifeSubs.isNotEmpty()
+    }
+
+    fun scheduleTimerClear(timerId: Long) {
+        if (timerId == 0L || closed) return
+        cancelledTimers.add(timerId)
+        if (!turning && !closing) wakeHost()
+    }
+
+    fun drainCancelledTimers(): List<Long> {
+        if (cancelledTimers.isEmpty()) return emptyList()
+        val out = ArrayList(cancelledTimers)
+        cancelledTimers.clear()
+        return out
+    }
+
+    fun scheduleLifeEndTask(taskId: Long) {
+        if (taskId == 0L || closed) return
+        endedLifeTasks.add(taskId)
+        if (!turning && !closing) wakeHost()
+    }
+
+    fun drainEndedLifeTasks(): List<Long> {
+        if (endedLifeTasks.isEmpty()) return emptyList()
+        val out = ArrayList(endedLifeTasks)
+        endedLifeTasks.clear()
+        return out
+    }
+
+    fun scheduleClosePicked(leaseId: Long) {
+        if (leaseId == 0L || closed) return
+        closedPickedLeases.add(leaseId)
+        if (!turning && !closing) wakeHost()
+    }
+
+    fun drainClosedPickedLeases(): List<Long> {
+        if (closedPickedLeases.isEmpty()) return emptyList()
+        val out = ArrayList(closedPickedLeases)
+        closedPickedLeases.clear()
+        return out
+    }
+
+    fun scheduleStopWatch(watchId: Long) {
+        if (watchId == 0L || closed) return
+        stoppedWatches.add(watchId)
+        if (!turning && !closing) wakeHost()
+    }
+
+    fun drainStoppedWatches(): List<Long> {
+        if (stoppedWatches.isEmpty()) return emptyList()
+        val out = ArrayList(stoppedWatches)
+        stoppedWatches.clear()
+        return out
+    }
+
+    fun scheduleUnsubscribeLife(subId: Long) {
+        if (subId == 0L || closed) return
+        unsubscribedLifeSubs.add(subId)
+        if (!turning && !closing) wakeHost()
+    }
+
+    fun drainUnsubscribedLifeSubs(): List<Long> {
+        if (unsubscribedLifeSubs.isEmpty()) return emptyList()
+        val out = ArrayList(unsubscribedLifeSubs)
+        unsubscribedLifeSubs.clear()
+        return out
     }
 
     fun beginClosing() {

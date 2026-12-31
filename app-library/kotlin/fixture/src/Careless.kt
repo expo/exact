@@ -5,8 +5,11 @@ package exact.notes
 import exact.app.App
 import exact.app.ExactError
 import exact.app.ExactTestingApi
+import exact.app.Files
 import exact.app.Http
+import exact.app.Life
 import exact.app.RawTable
+import exact.app.Secrets
 import exact.app.Task
 import exact.app.Value
 import exact.app.byteLength
@@ -14,6 +17,7 @@ import exact.app.fork
 import exact.app.getByte
 import exact.app.lastTurnJobCount
 import exact.app.reopen
+import exact.app.withTimeoutMs
 import exact.app.yieldTurn
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.resumeWithException
@@ -314,6 +318,41 @@ internal class Careless(afterFailure: Boolean) : App {
                     }
                 }
                 Value.Number(sum.toDouble())
+            }
+
+            "svc begin task" -> {
+                val task = Life.beginBackgroundTask("save")
+                task.end()
+                Value.Number((task.remainingMs ?: 0L).toDouble())
+            }
+
+            "svc open picked" -> {
+                val handle = Files.openPicked("tok-1")
+                handle.close()
+                Value.Unit
+            }
+
+            "svc watch first" -> {
+                val watcher = Files.watch("/tmp/watch-dir")
+                try {
+                    val ev = watcher.next()
+                    Value.Text(if (ev != null) "${ev.kind.name.lowercase()}:${ev.path}" else "closed")
+                } finally {
+                    watcher.close()
+                }
+            }
+
+            "svc with timeout fast" -> {
+                val v = withTimeoutMs(60_000L) {
+                    Http.get("https://notes.test/").send()
+                    7
+                }
+                Value.Number(v.toDouble())
+            }
+
+            "svc secrets get" -> {
+                Secrets.read("k")
+                Value.Unit
             }
 
             else -> carelessPlatformCall(platformState, source, args, tables)

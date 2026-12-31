@@ -292,6 +292,7 @@ fn run_kotlinc_jvm(
     let mut cmd = Command::new(&tools.java);
     cmd.args([
         "-XX:TieredStopAtLevel=1",
+        "-XX:ReservedCodeCacheSize=256m",
         "-XX:+UseSerialGC",
         "-Xmx1G",
         "-cp",
@@ -1111,6 +1112,7 @@ impl KotlinDevCompiler {
         let mut child = Command::new(&tools.java)
             .args([
                 "-XX:TieredStopAtLevel=1",
+                "-XX:ReservedCodeCacheSize=256m",
                 "-XX:+UseSerialGC",
                 "-Xmx512m",
                 "-cp",

@@ -2,23 +2,24 @@
 // fallback on macOS 14 / iOS 16–17) and background thread helper (LLP 1279.000 D5).
 
 import CExactLibrary
+
 #if canImport(Darwin)
-import Darwin
+  import Darwin
 #elseif canImport(Glibc)
-import Glibc
+  import Glibc
 #elseif canImport(Android)
-import Android
+  import Android
 #elseif canImport(Musl)
-import Musl
+  import Musl
 #endif
 
 internal func currentThreadID() -> UInt64 {
   #if canImport(Darwin)
-  var tid: UInt64 = 0
-  pthread_threadid_np(nil, &tid)
-  return tid
+    var tid: UInt64 = 0
+    pthread_threadid_np(nil, &tid)
+    return tid
   #else
-  return UInt64(UInt(bitPattern: pthread_self()))
+    return UInt64(UInt(bitPattern: pthread_self()))
   #endif
 }
 
@@ -46,6 +47,12 @@ internal final class SharedState: @unchecked Sendable {
   private var pendingAutoKeeps: Set<UInt64> = []
   /// Handles whose last hold dropped after `EXACT_KEEP`, waiting for `EXACT_RELEASE`.
   private var free: [UInt64] = []
+  /// Deferred service cleanup items enqueued safely from any thread (task cancellation or `deinit`).
+  private var cancelledTimers: [UInt64] = []
+  private var endedLifeTasks: [UInt64] = []
+  private var closedPickedLeases: [UInt64] = []
+  private var stoppedWatches: [UInt64] = []
+  private var unsubscribedLifeSubs: [UInt64] = []
 
   init(host: exact_host) {
     self.host = host
@@ -195,9 +202,89 @@ internal final class SharedState: @unchecked Sendable {
     pthread_mutex_lock(&mutex)
     turning = false
     activeTid = 0
-    let hasWork = !queue.isEmpty || !free.isEmpty
+    let hasWork =
+      !queue.isEmpty || !free.isEmpty || !cancelledTimers.isEmpty || !endedLifeTasks.isEmpty
+      || !closedPickedLeases.isEmpty || !stoppedWatches.isEmpty
     pthread_mutex_unlock(&mutex)
     return hasWork
+  }
+
+  func scheduleTimerClear(_ timerId: UInt64) {
+    pthread_mutex_lock(&mutex)
+    if closed {
+      pthread_mutex_unlock(&mutex)
+      return
+    }
+    cancelledTimers.append(timerId)
+    let shouldWake = !turning && !closing
+    pthread_mutex_unlock(&mutex)
+    if shouldWake { wakeHost() }
+  }
+
+  func scheduleLifeEndTask(_ taskId: UInt64) {
+    guard taskId != 0 else { return }
+    pthread_mutex_lock(&mutex)
+    if closed {
+      pthread_mutex_unlock(&mutex)
+      return
+    }
+    endedLifeTasks.append(taskId)
+    let shouldWake = !turning && !closing
+    pthread_mutex_unlock(&mutex)
+    if shouldWake { wakeHost() }
+  }
+
+  func scheduleClosePicked(_ leaseId: UInt64) {
+    guard leaseId != 0 else { return }
+    pthread_mutex_lock(&mutex)
+    if closed {
+      pthread_mutex_unlock(&mutex)
+      return
+    }
+    closedPickedLeases.append(leaseId)
+    let shouldWake = !turning && !closing
+    pthread_mutex_unlock(&mutex)
+    if shouldWake { wakeHost() }
+  }
+
+  func scheduleStopWatch(_ watchId: UInt64) {
+    guard watchId != 0 else { return }
+    pthread_mutex_lock(&mutex)
+    if closed {
+      pthread_mutex_unlock(&mutex)
+      return
+    }
+    stoppedWatches.append(watchId)
+    let shouldWake = !turning && !closing
+    pthread_mutex_unlock(&mutex)
+    if shouldWake { wakeHost() }
+  }
+
+  func scheduleUnsubscribeLife(_ subId: UInt64) {
+    pthread_mutex_lock(&mutex)
+    if !closed {
+      unsubscribedLifeSubs.append(subId)
+    }
+    pthread_mutex_unlock(&mutex)
+  }
+
+  func drainServiceCleanups() -> (
+    timers: [UInt64], lifeTasks: [UInt64], pickedLeases: [UInt64], watches: [UInt64],
+    lifeSubs: [UInt64]
+  ) {
+    pthread_mutex_lock(&mutex)
+    let t = cancelledTimers
+    let lt = endedLifeTasks
+    let pl = closedPickedLeases
+    let w = stoppedWatches
+    let ls = unsubscribedLifeSubs
+    if !t.isEmpty { cancelledTimers.removeAll(keepingCapacity: true) }
+    if !lt.isEmpty { endedLifeTasks.removeAll(keepingCapacity: true) }
+    if !pl.isEmpty { closedPickedLeases.removeAll(keepingCapacity: true) }
+    if !w.isEmpty { stoppedWatches.removeAll(keepingCapacity: true) }
+    if !ls.isEmpty { unsubscribedLifeSubs.removeAll(keepingCapacity: true) }
+    pthread_mutex_unlock(&mutex)
+    return (t, lt, pl, w, ls)
   }
 
   func beginClosing() {
@@ -413,6 +500,17 @@ internal actor TurnActor {
     }
   }
 
+  func startChildTask(callID: UInt64, box: SpawnBox) -> Task<Void, Never> {
+    let runtime = self.runtime
+    return CurrentContext.$runtime.withValue(runtime) {
+      CurrentContext.$callID.withValue(callID) {
+        Task {
+          await box.run()
+        }
+      }
+    }
+  }
+
   private func runCall(
     id: UInt64,
     app: AppBox,
@@ -507,6 +605,10 @@ internal final class Waiter<T: Sendable>: @unchecked Sendable {
   }
 
   func wait() async throws -> T {
+    try await wait(onCancel: nil)
+  }
+
+  func wait(onCancel extraCancel: (@Sendable () -> Void)?) async throws -> T {
     try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
         pthread_mutex_lock(&mutex)
@@ -519,7 +621,9 @@ internal final class Waiter<T: Sendable>: @unchecked Sendable {
         }
       }
     } onCancel: {
-      self.resolve(.failure(CancellationError()))
+      if self.resolve(.failure(CancellationError())) {
+        extraCancel?()
+      }
     }
   }
 
@@ -580,20 +684,20 @@ internal final class TrackedThread: @unchecked Sendable {
 }
 
 #if canImport(Darwin)
-private let threadEntry: @convention(c) (UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? = {
-  raw in
-  let tracked = Unmanaged<TrackedThread>.fromOpaque(raw).takeRetainedValue()
-  tracked.execute()
-  return nil
-}
+  private let threadEntry: @convention(c) (UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? = {
+    raw in
+    let tracked = Unmanaged<TrackedThread>.fromOpaque(raw).takeRetainedValue()
+    tracked.execute()
+    return nil
+  }
 #else
-private let threadEntry: @convention(c) (UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer? = {
-  raw in
-  guard let raw else { return nil }
-  let tracked = Unmanaged<TrackedThread>.fromOpaque(raw).takeRetainedValue()
-  tracked.execute()
-  return nil
-}
+  private let threadEntry: @convention(c) (UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer? = {
+    raw in
+    guard let raw else { return nil }
+    let tracked = Unmanaged<TrackedThread>.fromOpaque(raw).takeRetainedValue()
+    tracked.execute()
+    return nil
+  }
 #endif
 
 /// Runs `work` on a new OS thread and returns its result on the library's turn thread.
@@ -618,9 +722,9 @@ public func thread<T: Sendable>(
     return { waiter.resolve(outcome) }
   }
   #if canImport(Darwin)
-  var handle: pthread_t?
+    var handle: pthread_t?
   #else
-  var handle = pthread_t()
+    var handle = pthread_t()
   #endif
   let raw = Unmanaged.passRetained(tracked).toOpaque()
   let status = pthread_create(&handle, nil, threadEntry, raw)

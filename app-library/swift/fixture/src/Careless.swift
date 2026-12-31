@@ -456,6 +456,35 @@ private final class Careless: App {
         .number(Double(entryTid & 0xFFFF_FFFF)),
       ])
 
+    case "svc begin task":
+      let task = try await Life.beginBackgroundTask(name: "save")
+      task.end()
+      return .number(Double(task.remaining?.components.seconds ?? 0))
+
+    case "svc open picked":
+      let handle = try await Files.openPicked("tok-1")
+      handle.close()
+      return .unit
+
+    case "svc watch first":
+      let watcher = try await Files.watch("/tmp/watch-dir")
+      defer { watcher.stop() }
+      for await ev in watcher {
+        return .text("\(ev.kind):\(ev.path)")
+      }
+      return .text("closed")
+
+    case "svc with timeout fast":
+      let v: Int = try await withTimeout(milliseconds: 60_000) {
+        _ = try await HTTP.get("https://notes.test/").send()
+        return 7
+      }
+      return .number(Double(v))
+
+    case "svc secrets get":
+      _ = try await Secrets.read("k")
+      return .unit
+
     default:
       throw ExactError.code("E_ARGUMENTS", source)
     }
