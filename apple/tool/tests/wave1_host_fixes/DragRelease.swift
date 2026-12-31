@@ -280,6 +280,7 @@ extension SessionView {
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
     let scroll = Probe(frame: window.bounds)
     window.addSubview(scroll)
+    scroll.contentInsetAdjustmentBehavior = .never
     scroll.tag = 1
     host.views[1] = scroll
     scroll.contentSize = CGSize(width: 100, height: 500)
