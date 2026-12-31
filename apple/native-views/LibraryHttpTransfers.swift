@@ -874,9 +874,12 @@ private func currentTransfersHost() -> ExactLibraryTransfersHost? {
         NSApp?.delegate.map { ExactLibraryTransfersHost.attached(to: $0) }
       }
     }
+    // Only hop to `DispatchQueue.main` when an AppKit run loop is actually pumping it;
+    // headless test/CLI hosts leave `NSApp` nil or not running, where `main.sync` deadlocks.
+    guard let app = NSApp, app.isRunning else { return nil }
     var host: ExactLibraryTransfersHost?
     DispatchQueue.main.sync {
-      host = NSApp?.delegate.map { ExactLibraryTransfersHost.attached(to: $0) }
+      host = app.delegate.map { ExactLibraryTransfersHost.attached(to: $0) }
     }
     return host
   #else
