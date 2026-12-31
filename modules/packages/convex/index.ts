@@ -30,7 +30,12 @@ export interface Auth<Login extends unknown[]> {
 export interface Kept {
   read(): Promise<string | null>
   write(refreshToken: string): Promise<void>
-  remove(): Promise<void>
+  /** `revoked` is false if the server may still hold the session after a sign-out. */
+  remove(revoked?: boolean): Promise<void>
+  /** Runs `exchange` with the newest token, while no other tab does. Without a token, it does not. */
+  alone?<T>(refreshToken: string, exchange: (newest: string) => Promise<T>): Promise<T | undefined>
+  /** Calls `changed` when another tab has signed in or out. */
+  watch?(changed: () => void): void
 }
 
 const CLOSED: Connection = { open: false, code: 0, reason: "" }
@@ -217,11 +222,14 @@ export function convexAccount<Login extends unknown[]>(
   // What waits for a server, to end with the sign-in.
   const waiting = new Set<() => void>()
   let client: ConvexClient | undefined
-  // Whether the deployment accepted the token of `client`.
-  let accepted = Promise.resolve(false)
+  // Whether the sign-in that runs or ran last succeeded.
+  let accepted: Promise<boolean> | undefined
   let tokens: Tokens | undefined
   let renewal: Promise<void> | undefined
   let resuming: Promise<boolean> | undefined
+  // How many sign-ins have ended. An answer to an earlier one is dropped.
+  let ended = 0
+  let follows = false
 
   function until<T>(answer: Promise<T>): Promise<T | undefined> {
     return new Promise((resolve, reject) => {
@@ -232,9 +240,19 @@ export function convexAccount<Login extends unknown[]>(
   }
 
   /** A device that cannot keep the token asks for the sign-in after the next launch. */
-  function hold(next?: Tokens) {
-    tokens = next
+  function keep(next?: Tokens) {
     void (next ? kept?.write(next.refreshToken) : kept?.remove())?.catch(() => {})
+  }
+
+  /** The tabs of a browser share a sign-in. */
+  function follow() {
+    if (follows) return
+    follows = true
+    kept?.watch?.(() => {
+      end("")
+      // The page can be on its way out, and then nobody waits for the answer.
+      void api.resume().catch(() => {})
+    })
   }
 
   /** Runs on a connection of its own, because the client's waits for the token. */
@@ -253,9 +271,18 @@ export function convexAccount<Login extends unknown[]>(
 
   /** Resolves to undefined if the sign-in ends first. */
   async function exchange(refreshToken: string): Promise<Tokens | null | undefined> {
+    const started = ended
+    const once = async (newest: string) => {
+      if (ended !== started) return
+      const next = await apart(mutate => auth.refresh(mutate, newest))
+      if (ended !== started) return
+      // Before another tab can exchange it.
+      if (next) keep(next)
+      return next
+    }
     for (let wait = 1000; ; wait = Math.min(wait * 2, 30_000)) {
       try {
-        return await apart(mutate => auth.refresh(mutate, refreshToken))
+        return await until(kept?.alone ? kept.alone(refreshToken, once) : once(refreshToken))
       } catch {
         let timer: ReturnType<typeof setTimeout> | undefined
         const waited = new Promise<true>(resolve => {
@@ -276,15 +303,18 @@ export function convexAccount<Login extends unknown[]>(
   function renew(last: Tokens): Promise<void> {
     return renewal ??= exchange(last.refreshToken).then(next => {
       renewal = undefined
-      // A sign-out can happen during the wait.
-      if (tokens === last) hold(next ?? undefined)
+      // A sign-out can happen during the wait. If it was in another tab, `kept` will say so.
+      if (tokens !== last || next === undefined) return
+      tokens = next ?? undefined
+      if (!next) keep()
     })
   }
 
   function end(refused: string) {
+    ended++
     void client?.close()
-    client = undefined
-    hold()
+    client = tokens = accepted = resuming = undefined
+    keep()
     for (const quit of waiting) quit()
     waiting.clear()
     connection.set(CLOSED)
@@ -292,7 +322,8 @@ export function convexAccount<Login extends unknown[]>(
   }
 
   function connect(first: Tokens): Promise<boolean> {
-    hold(first)
+    tokens = first
+    follow()
     // With `expectAuth`, convex 1.51.0 can leave out the message that starts the session.
     const next = client = open(address, connection.set, { initialAuthTokenReuse: true })
     return accepted = until(new Promise<boolean>(resolve => {
@@ -308,54 +339,147 @@ export function convexAccount<Login extends unknown[]>(
     })).then(signedIn => signedIn ?? false)
   }
 
+  async function enter(login: Login): Promise<boolean> {
+    const answer = await apart(mutate => within(15_000, auth.signIn(mutate, ...login)))
+    if (!answer) return false
+    if ("refused" in answer) {
+      account.set({ signedIn: false, refused: answer.refused })
+      return false
+    }
+    keep(answer)
+    return connect(answer)
+  }
+
   async function restore(): Promise<boolean> {
-    if (client) return accepted
+    if (accepted) return accepted.catch(() => false)
     // If the device cannot read the token, ask for the sign-in.
     const refreshToken = kept && await until(kept.read().catch(() => null))
     if (!refreshToken) return false
+    const started = ended
     const next = await exchange(refreshToken)
+    if (ended !== started) return false
     if (next) return connect(next)
     if (next === null) end("SESSION_ENDED")
     return false
   }
 
-  return {
+  const api = {
     ...calls(() => {
       if (!client) throw Error("Sign in first")
       return client
     }, until),
     connection: connection.watch,
-    account: account.watch,
+    account() {
+      follow()
+      return account.watch()
+    },
 
     /** Signs in with the token of an earlier launch, once there is a network. */
     resume(): Promise<boolean> {
-      return resuming ??= restore().finally(() => { resuming = undefined })
+      if (resuming) return resuming
+      const run = restore().finally(() => { if (resuming === run) resuming = undefined })
+      return resuming = run
     },
 
     /** Resolves to whether someone is signed in. Rejects without an answer for 15 seconds. */
-    async signIn(...login: Login): Promise<boolean> {
+    signIn(...login: Login): Promise<boolean> {
       end("")
-      const answer = await apart(mutate => within(15_000, auth.signIn(mutate, ...login)))
-      if (!answer) return false
-      if ("refused" in answer) {
-        account.set({ signedIn: false, refused: answer.refused })
-        return false
-      }
-      return connect(answer)
+      return accepted = enter(login)
     },
 
-    /** Rejects if the device may still keep the token. */
+    /**
+     * Rejects if the device may still keep the token. Resolves to true if someone signs in while
+     * it waits for the server.
+     */
     async signOut(): Promise<boolean> {
+      // A sign-in that still resumes has no connection to end it with.
+      let revoked = !resuming
+      const started = ended
       if (client && tokens) {
         const mutate: Mutate = client.mutation.bind(client)
         // Without a connection, let the session end on the server by itself.
-        await within(3000, auth.signOut(mutate, tokens.refreshToken)).catch(() => {})
+        revoked = await within(3000, auth.signOut(mutate, tokens.refreshToken))
+          .then(() => true, () => false)
       }
+      if (ended !== started) return (accepted ?? resuming)?.catch(() => false) ?? false
       end("")
-      await kept?.remove()
+      await kept?.remove(revoked)
       return false
     },
   }
+  return api
+}
+
+/** The build wraps the actor of a page in a function with this argument. */
+declare const __exactLogin: { signal: AbortSignal }
+
+/** `own` marks the sign-in that this tab follows, in front of its token. */
+function inPage(name: string, cookie: boolean): Kept {
+  const item = "exact.convex " + name
+  let own = ""
+
+  function stored(): string[] {
+    // A browser can refuse the whole storage.
+    try { return (localStorage.getItem(item) ?? "").split(" ") }
+    catch { return [""] }
+  }
+
+  return {
+    async read() {
+      const [id, token] = stored()
+      own = id
+      return token ?? null
+    },
+    async write(refreshToken) {
+      // Another tab has signed in or out, and `changed` will say so.
+      if (own && stored()[0] !== own) return
+      const id = own || Math.random().toString(36).slice(2)
+      localStorage.setItem(item, `${id} ${cookie ? "cookie" : refreshToken}`)
+      own = id
+    },
+    async remove(revoked) {
+      if (own && stored()[0] === own) localStorage.removeItem(item)
+      own = ""
+      if (cookie && revoked === false) throw Error("The server did not end the session of the cookie")
+    },
+    async alone<T>(refreshToken: string, exchange: (newest: string) => Promise<T>) {
+      const run = async () => {
+        const [id, token] = stored()
+        if (!own) return exchange(refreshToken)
+        if (id === own) return exchange(token)
+      }
+      const { signal } = __exactLogin
+      // Only a secure context has locks.
+      if (!navigator.locks) return run()
+      // Nothing settles in an actor after its end, and the lock would stay.
+      const retired = new Promise<undefined>(resolve => {
+        signal.addEventListener("abort", () => resolve(undefined), { once: true })
+      })
+      return navigator.locks.request(item, { signal }, () => Promise.race([run(), retired]))
+    },
+    watch(changed) {
+      const look = () => { if (stored()[0] !== own) changed() }
+      const { signal } = __exactLogin
+      addEventListener("storage", look, { signal })
+      // A page that the browser kept for a return has missed the events.
+      addEventListener("pageshow", look, { signal })
+      // A navigation reset starts a new actor, which finds the sign-in here.
+      look()
+    },
+  }
+}
+
+/**
+ * Keeps a sign-in on the web whose server holds the session in an `HttpOnly` cookie. The page
+ * stores only that there is one, for its tabs. `name` is unique on the origin.
+ */
+export function keptInCookie(name: string): Kept {
+  return inPage(name, true)
+}
+
+/** Keeps the refresh token in the page's `localStorage`, where every script of the origin can read it. */
+export function keptInStorage(name: string): Kept {
+  return inPage(name, false)
 }
 
 type Exposed<Args extends Record<string, unknown>, Answer> =

@@ -32,6 +32,9 @@ pub const CONVEX_NEEDS_ACTOR: &str = "`@exact/convex` keeps a connection open, w
 pub const CONVEX_NEEDS_MODULE: &str =
     "`@exact/convex` runs in the page. In app.json, add \"modules\": [\"app-sources\"].";
 
+/// Why a native host cannot use the stores of a page that [`CONVEX`] has.
+pub const CONVEX_KEPT_IN_PAGE: &str = "`keptInCookie` and `keptInStorage` of `@exact/convex` need a web page. On iOS and macOS, pass `convexAccount` the `read`, `write` and `remove` of `exact:secrets` for a `secret.keep` name. Test a web app with `exact test web`.";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModuleOrigin {
     AppAuthored,

@@ -567,7 +567,8 @@ component App:
 - **`refused` is `SESSION_ENDED` when the server has ended the session.** The other words are those of Convex Auth, such as `INVALID_CREDENTIALS`. It is empty while someone is signed in.
 - **A sign-in fails after 15 seconds without an answer**, for example without a network, and `failed(entered)` shows it. A refresh waits until the network is back, so a long drop signs nobody out.
 - **`signIn`, `resume` and `signOut` return whether someone is signed in then.** Before that, `live`, `query`, `mutation` and `action` fail with `Sign in first`.
-- **Signing out closes the connection.** The `reset` in `then` also discards the last answers. Each window or tab has its own sign-in, unless you add [route guards](sign-in.md#show-screens-only-to-signed-in-people), whose reset ends it in all of them.
+- **Signing out closes the connection.** The `reset` in `then` also discards the last answers. A sign-in that starts while a sign-out waits for the server, for at most three seconds, stays.
+- **A reload or a restart ends the sign-in,** unless you keep it [on the web](#keep-the-convex-sign-in-on-the-web) or [on iOS and macOS](#keep-the-convex-sign-in-on-ios-and-macos). Until you do, each window or tab also has its own, and the reset of an app with [route guards](sign-in.md#show-screens-only-to-signed-in-people) ends it in all of them.
 
 ### Keep the Convex sign-in on iOS and macOS
 
@@ -600,7 +601,7 @@ export function messages(channel: string) {
 - **A sign-out removes the token.** So does a session that ended on the server.
 - **Open one window at a time.** Two windows would exchange the same token, and the server can end a session whose token is used twice.
 - **Try it on a Mac in a signed build.** An ad hoc build signs in but cannot reach the Keychain, so it keeps nothing and each sign-out fails. Build with `exact build macos --unsigned` and [sign the app with its profile](platforms/macos.md#keep-a-secret-on-the-mac). A release build refuses a session actor.
-- **The web build refuses `exact:secrets`,** because every script of a page can read what the page stores. Give a web app its own folder with the first `app.ts`, or let your server keep the login in an `HttpOnly` cookie.
+- **The web build refuses `exact:secrets`,** because every script of a page can read what the page stores. Give a web app its own folder and [keep the sign-in there](#keep-the-convex-sign-in-on-the-web) in another way.
 
 ### Sign in to Convex with another service
 
@@ -642,7 +643,71 @@ Pass `betterAuth` to `convexAccount`, and add `net.fetch https://happy-animal-12
 
 - **`refresh` returns `null` only when the session has ended.** If it throws, for example without a network, the package tries again after one second and then after longer pauses of up to 30 seconds. Nobody is signed out.
 - **The first argument calls a mutation of the deployment** before anyone is signed in, for a server whose sign-in is a Convex function.
-- **On the web, use the browser's `fetch`** in place of `exact:http`, and `await reply.json()` for its body. The server must allow your page's origin.
+- **On the web, use the browser's `fetch`** and [the cookie of the server](#keep-the-convex-sign-in-on-the-web).
+
+### Keep the Convex sign-in on the web
+
+A page forgets its tokens when it reloads. To stay signed in, pass `convexAccount` one of these as its third argument. The name is yours, and no other app on the origin may use it.
+
+- **`keptInCookie("messages")`, if the server keeps the session in an `HttpOnly` cookie,** as Better Auth does. No script can read the cookie. The page stores only a note that somebody is signed in. Prefer this one.
+- **`keptInStorage("messages")`, if the page itself must send the refresh token,** as with the functions of Convex Auth. The token is then in `localStorage`, where every script of the origin can read it and send it elsewhere. Use it only if you trust each script and package on the page.
+
+With Better Auth, start from [the app with a sign-in](#sign-in-to-convex) and add this `better-auth.ts`. Have the server of your page forward `/api/auth/` to the same path on `https://happy-animal-123.convex.site`, with the cookies in both directions. Browsers can block the cookie of another site.
+
+```ts better-auth.ts
+import type { Auth } from "@exact/convex"
+
+async function ask(path: string, method: string, body?: object) {
+  const reply = await fetch(`/api/auth/${path}`, {
+    method,
+    headers: { "content-type": "application/json" },
+    body: body && JSON.stringify(body),
+  })
+  if (reply.status === 401) return null
+  if (!reply.ok) throw Error(`Status ${reply.status}`)
+  return reply.json()
+}
+
+async function exchange() {
+  const answer = await ask("convex/token", "GET")
+  // The session stays in the cookie.
+  return answer && { accessToken: String(answer.token), refreshToken: "" }
+}
+
+export const betterAuth: Auth<[email: string, password: string]> = {
+  async signIn(_, email, password) {
+    const answer = await ask("sign-in/email", "POST", { email, password })
+    return (answer && await exchange()) ?? { refused: "INVALID_CREDENTIALS" }
+  },
+  refresh: exchange,
+  signOut: () => ask("sign-out", "POST", {}),
+}
+```
+
+In `app.ts`, create the client with it. The rest of the file and `app.contract` stay as they are.
+
+```ts
+import { convexAccount, keptInCookie } from "@exact/convex"
+import { betterAuth } from "./better-auth"
+
+const client = convexAccount(import.meta.env.CONVEX_URL, betterAuth, keptInCookie("messages"))
+```
+
+With Convex Auth, only the client changes:
+
+```ts
+import { convexAccount, convexAuth, keptInStorage } from "@exact/convex"
+
+const client = convexAccount(import.meta.env.CONVEX_URL, convexAuth(api.auth), keptInStorage("messages"))
+```
+
+- **`resume` signs in again after a reload.** `pending(resumed)` is true meanwhile, also without a network.
+- **The tabs of a browser share the sign-in.** A sign-out in one tab ends it in the others, and a sign-in in one signs in the others. Keep `resource account = account()` in the root component, because a tab follows the others from its first call. One tab at a time exchanges the token.
+- **A navigation reset without a sign-out keeps the person signed in.** The new client finds the sign-in.
+- **With a cookie, a sign-out fails if the server does not answer,** because only the server can delete the cookie. The page shows its sign-in form, and `failed(left)` says that this device may still keep the sign-in.
+- **Publish over HTTPS.** Without it, or `localhost`, the browser has no [Web Locks](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API), and two tabs can exchange the same token at once.
+- **Only the web has these two.** `exact check ios`, `exact check macos` and `exact test` refuse them. Test the app with `exact test web`.
+- **Safari can delete what a page stores** [after seven days of browsing without a visit](https://webkit.org/blog/10218/full-third-party-cookie-blocking-and-more/). The person then signs in again.
 
 ### Read a reply as it arrives
 
