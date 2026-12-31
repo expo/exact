@@ -763,6 +763,7 @@ pub(crate) fn combine_modules(
         .strip_prefix("assets/")
         .ok_or("unexpected app.rs asset path")?;
 
+    let has_client = ts.client.is_some();
     let mut js = String::new();
     if ts.local_imports {
         writeln!(
@@ -800,12 +801,19 @@ pub(crate) fn combine_modules(
             quote(&format!("./{rs_rel}"))
         )
         .unwrap();
-    } else if account {
+    } else if account || has_client {
         writeln!(js, "import * as $t from {};", quote(&format!("./{ts_rel}"))).unwrap();
         writeln!(js, "import * as $r from {};", quote(&format!("./{rs_rel}"))).unwrap();
         writeln!(
             js,
             "export async function create(c){{return Object.assign(await $t.create(c),$r.create());}}"
+        )
+        .unwrap();
+        writeln!(
+            js,
+            "export {{{0} as {0}}} from {1};",
+            quote(CLOSE),
+            quote(&format!("./{rs_rel}"))
         )
         .unwrap();
     } else {
@@ -839,6 +847,7 @@ pub(crate) fn combine_modules(
     let asset_path = format!("assets/app.{hash}.mjs");
 
     let ts_local_imports = ts.local_imports;
+    let ts_client = ts.client;
     let mut exports = ts.exports;
     exports.extend(rs.exports);
 
@@ -849,8 +858,13 @@ pub(crate) fn combine_modules(
             extra_modules.push(path.clone());
         }
     }
-    let wasm_path = rs.wasm_path;
-    let fetch_origins = rs.fetch_origins;
+    let wasm_path = rs.wasm_path.or(ts.wasm_path);
+    let mut fetch_origins = ts.fetch_origins;
+    for origin in rs.fetch_origins {
+        if !fetch_origins.contains(&origin) {
+            fetch_origins.push(origin);
+        }
+    }
     for (path, bytes) in rs.assets {
         if path.ends_with(".mjs") && !extra_modules.contains(&path) {
             extra_modules.push(path.clone());
@@ -864,6 +878,7 @@ pub(crate) fn combine_modules(
         exports,
         assets,
         local_imports: ts_local_imports,
+        client: ts_client,
         wasm_path,
         extra_modules,
         fetch_origins,
@@ -1052,7 +1067,7 @@ fn generate_esm(
         let sources: Vec<String> = sources.collect();
         writeln!(
             js,
-            "export function create(){{const g=$g,of=f=>async(...a)=>{{if(g!==$g)throw $gone();return f(...a);}};return {{{},{close}:$close,{with}:$with}};}}",
+            "export function create(){{const g=$g,of=f=>async(...a)=>{{if(g!==$g)throw $gone();return f(...a);}};return {{{},{close}:$close,{with}:$with}};}}\nexport {{$close as {close}}};",
             sources.join(",")
         )
         .unwrap();

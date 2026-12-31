@@ -117,7 +117,17 @@ fn only_the_tasks_of_an_app_with_http_get_a_transport() {
     for app_modules in [false, true] {
         let emit = |tasks: &[_], http| {
             let mut out = String::new();
-            emit_hooks(&mut out, tasks, &presses, app_modules, http);
+            emit_hooks(
+                &mut out,
+                tasks,
+                &presses,
+                &std::collections::BTreeSet::new(),
+                app_modules,
+                http,
+                false,
+                false,
+                true,
+            );
             out
         };
         let with = emit(&tasks, true);
@@ -154,7 +164,17 @@ fn a_wake_installs_its_transport_and_expiry_cancels_it() {
     .unwrap();
     let presses = [("fast".to_owned(), "refreshVehicle".to_owned())];
     let mut hook = String::from("import Foundation\n");
-    emit_hooks(&mut hook, &tasks, &presses, false, true);
+    emit_hooks(
+        &mut hook,
+        &tasks,
+        &presses,
+        &std::collections::BTreeSet::new(),
+        false,
+        true,
+        false,
+        false,
+        true,
+    );
 
     let system = SCHEDULER.replace(
         "public final class AppDelegate: NSObject {}\n",
@@ -312,4 +332,48 @@ func loadBundledPlan() throws -> Data { Data([1]) }
         let error = deaf.join().unwrap().unwrap_err();
         assert!(error.contains("FAIL: expiry cancels"), "{error}");
     });
+}
+
+#[test]
+fn adapter_preserves_missing_compiler_diagnostic() {
+    use std::process::Command;
+
+    const CHILD: &str = "EXACT_TEST_MISSING_COMPILER";
+    let temp = tempfile::tempdir().unwrap();
+    let out = temp.path();
+    if std::env::var_os(CHILD).is_none() {
+        let result = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "adapter_preserves_missing_compiler_diagnostic",
+                "--nocapture",
+            ])
+            .env("EXACT_APPLE_TOOLS", out)
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(String::from_utf8_lossy(&result.stdout).contains("1 passed"));
+        return;
+    }
+    let error = crate::build::clipboard::attach(
+        out,
+        "missing",
+        "arm64-apple-ios17.0",
+        out,
+        &mut Vec::new(),
+        None,
+    )
+    .unwrap_err();
+    let crate::Failure::Environment(message) = error else {
+        panic!("unexpected adapter failure: {error:?}");
+    };
+    let missing = Command::new(out.join("xcrun")).output().unwrap_err();
+    assert_eq!(
+        message,
+        format!("cannot start xcrun: {missing}; install the pinned toolchain and the Xcode SDK")
+    );
 }

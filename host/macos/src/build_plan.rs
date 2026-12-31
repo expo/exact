@@ -55,14 +55,6 @@ pub(super) fn app_store(options: &MacosBuildOptions) -> bool {
     options.profile == Some(exact_toolchain_api::DistributionProfile::AppStore)
 }
 
-pub(super) fn app_http(
-    config: &MacosAppConfig,
-    manifest: &contract::Manifest,
-    ibc: Option<&[u8]>,
-) -> bool {
-    exact_apple_tool::build::app_http(ibc) || (config.app_code && app_code::sends(&manifest.json))
-}
-
 /// Selected providers already contribute device permissions, including camera and microphone.
 pub(super) fn sandbox(
     packages: &mut local::Packages,

@@ -100,10 +100,10 @@ compile_tools() {
 host_tool() (
     name=$1
     shift
+    export EXACT_ROOT="$root"
     if [ "$installed" = 1 ]; then
         exec "$root/bin/android/$name" "$@"
     fi
-    export EXACT_ROOT="$root"
     # `exact` holds the code of these programs and runs it itself.
     [ -z "${EXACT_ANDROID_TOOLS:-}" ] || exec "$EXACT_ANDROID_TOOLS" --android-tool "$name" "$@"
     exec "${CARGO_TARGET_DIR:-$root/target}/host-dev/$name" "$@"
@@ -327,7 +327,11 @@ app_code_dev=0
 app_code_kotlin=0
 if [ -f "$app_dir/app.rs" ] || [ -f "$app_dir/app.c" ] || [ -f "$app_dir/app.swift" ] || [ -f "$app_dir/app.kt" ]; then
     app_code_pack=0
-    if [ "$installed" = 1 ] || [ -n "$export_kit" ]; then app_code_pack=1; fi
+    if [ -n "$export_kit" ] && [ "$profile" != host-dev ]; then
+        app_code_pack=1
+    elif [ "$installed" = 1 ] && [ ! -f "$root/app-library/sdk/Cargo.toml" ]; then
+        app_code_pack=1
+    fi
     host_tool exact-android-tool app-code-info \
         "$app_dir" "$stage/assets/app.plan" "$has_collection" "$app_code_pack" > "$stage/app-code.meta"
     has_app_code=$(awk -F= '$1=="has_app_code"{print $2}' "$stage/app-code.meta")
@@ -380,15 +384,16 @@ done
 if [ "$has_app_code" = 1 ]; then
     has_ibc=$app_code_ts
     # An app to give to someone opens only the library in its APK.
-    if [ "$development$profile$installed$export_kit" = 1host-dev0 ]; then app_code_dev=1; fi
+    if [ "$development$profile$export_kit" = 1host-dev ]; then app_code_dev=1; fi
 fi
 app_ibc=$has_ibc app_vectors=$has_vectors
 dev_host=0
 # An edit of a development build compiles no host for a feature that the last build lacked
 # (LLP 1172.008.002 D1). The engine that shapes all text cannot draw pills, so its apps keep a
 # host of their own.
-if [ "$all_features$profile$installed$has_tier2$drawn$export_kit" = 1host-dev00 ]; then
+if [ "$all_features$profile$has_tier2$drawn" = 1host-dev0 ]; then
     dev_host=1 child_order=1 gestures=1 viewport_scheme=1 has_inputs=1 has_keyboard=1
+    has_collection=1
     [ "$sound_session" != 0 ] || sound_session=ambient
     for feature in $plan_variables; do
         case $feature in
@@ -734,10 +739,12 @@ if [ "$has_local_calls" = 1 ] || { [ "$has_ibc" = 1 ] && [ "$has_app_http" = 1 ]
     rustflags="--cfg exact_local_calls $rustflags"
     [ "$has_local_calls" = 1 ] || rustflags="--cfg exact_no_module_calls $rustflags"
 fi
-if [ "$has_app_code" = 1 ]; then
+host_app_code=0
+if [ "$has_app_code" = 1 ] || [ "$dev_host" = 1 ]; then
+    host_app_code=1
     rustflags="--cfg exact_app_library $rustflags"
-    [ "$app_code_dev" = 0 ] || rustflags="--cfg exact_app_code_dev $rustflags"
-    [ "$has_ibc$has_app_direct" != 11 ] || rustflags="--cfg exact_app_direct $rustflags"
+    [ "$app_code_dev" = 0 ] && [ "$dev_host" = 0 ] || rustflags="--cfg exact_app_code_dev $rustflags"
+    { [ "$has_ibc$has_app_direct" != 11 ] && [ "$dev_host" = 0 ]; } || rustflags="--cfg exact_app_direct $rustflags"
 fi
 if [ "$has_app_http" = 1 ]; then
     rustflags="--cfg exact_app_http $rustflags"
@@ -810,7 +817,7 @@ fi
 has_ibex_http=0
 [ "${has_app_http:-0}${has_ibc:-0}" != 11 ] || has_ibex_http=1
 has_library_http=0
-[ "${has_app_http:-0}${has_app_code:-0}" != 11 ] || has_library_http=1
+[ "${has_app_http:-0}${host_app_code:-0}" != 11 ] || has_library_http=1
 jni_exports="Java_exact_android_Native_*; Java_exact_android_WindowScheme_*;"
 for option in \
     "$has_dialogs:dialogs:Java_exact_android_DialogNative_*;" \
@@ -823,7 +830,7 @@ for option in \
     "$((has_motion_results * gestures)):motion-results:Java_exact_android_MotionResultsNative_*;" \
     "$has_page_keyframes:page-keyframes:Java_exact_android_PageKeyframesNative_sample;" \
     "$rust_queries:queries:Java_exact_android_RustSources_*;" \
-    "$has_app_code:app-code:Java_exact_android_AppCodeNative_*;" \
+    "$host_app_code:app-code:Java_exact_android_AppCodeNative_*;" \
     "$has_ibc:ibc:Java_exact_android_IbexNative_*;" \
     "$has_colour_roles:colours:Java_exact_android_DynamicPaletteNative_*;" \
     "$has_hrefs:hrefs:Java_exact_android_HrefNative_*;" \

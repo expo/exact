@@ -186,7 +186,7 @@ mod tests {
             "exact_logic_abi::export!(keeps_data::Account, keeps_data::Account);",
         );
         file("data/Cargo.toml", "[package]\nname = \"keeps-data\"\n[dependencies]\nexact-data-seam = { path = \"../../sdk/data/seam\" }\n");
-        let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+        let _plan = contract::compile_path(&app.join("app.contract")).unwrap();
         let select = |grants: &str| {
             file(
                 "data/src/lib.rs",

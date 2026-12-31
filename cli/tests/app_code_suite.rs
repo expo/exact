@@ -266,16 +266,16 @@ fn unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails() {
     }
 
     assert_eq!(
-        works_ran, 34,
-        "expected 34 passing works cells across 7 rows x 3 langs x 2 hosts"
+        works_ran, 37,
+        "expected 37 passing works cells across 8 rows x 3 langs x 2 hosts"
     );
     assert_eq!(
         gaps_checked, 6,
         "expected 6 verified app.ts gap cells (concurrent, http, and keep_table x 2 hosts)"
     );
     assert_eq!(
-        refused_checked, 2,
-        "expected 2 verified refused cells (large_table rust & c on web)"
+        refused_checked, 5,
+        "expected 5 verified refused cells (large_table rust & c on web; collections ts, rust & c on web)"
     );
 }
 
@@ -330,6 +330,9 @@ fn seeded_mistakes_fail_each_suite_row() {
             "{id_sum}:0:ok",
         ),
         ("large_table", "c", "\":ok\"", "\":no\""),
+        ("collections", "rust", "note:{clean}", "bad:{clean}"),
+        ("collections", "rust", "E_REFUSED", "E_OTHER"),
+        ("collections", "c", "\"note:\"", "\"bad:\""),
         (
             "large_table",
             "ts",
@@ -927,4 +930,199 @@ test "spawned request timeout ends under the test clock":
         "unanswered spawned request must name method and URL: {:?}",
         out.findings
     );
+}
+
+#[test]
+fn hostless_collection_beside_app_rs_reads_and_writes_through_engine() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.test.collection.rs","name":"CollectionRs"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.contract"),
+        r#"type Note = { id: string, title: string }
+
+collection notes: Note key id origin:
+  order (id)
+
+component App:
+  state draft = "milk"
+  state chosen = ""
+  resource summary = summarize(chosen) as shape string
+  mutation prepared as shape string then commitNote
+  mutation tagged as shape Note then saveTagged
+  action edit(v: string):
+    draft = v
+  action prepare:
+    send prepared = formatTitle(draft)
+  action commitNote:
+    match prepared:
+      case some(title):
+        write added = notes.add(Note(title=title))
+      case none:
+        draft = draft
+  action tagRow(n: Note):
+    chosen = n.title
+    send tagged = tagNote(n)
+  action saveTagged:
+    match tagged:
+      case some(updated):
+        write saved = notes.put(Note(id=updated.id, title=updated.title))
+      case none:
+        draft = draft
+  view:
+    column:
+      text summary testId="summary"
+      input value=draft input=edit aria-label="Draft" testId="draft"
+      button "Add" press=prepare testId="add"
+      list virtualized=true height=200 estimated-item-height=40:
+        for n in notes:
+          row height=40:
+            button press=tagRow(n) appearance="none" testId=`note-${n.title}`:
+              text n.title
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.rs"),
+        r#"use exact_app::Error;
+use exact_types::Note;
+
+#[derive(Default)]
+struct CollectionApp;
+
+exact_app::export!(CollectionApp: summarize, formatTitle, tagNote);
+
+impl CollectionApp {
+    async fn summarize(&self, chosen: String) -> Result<String, Error> {
+        if chosen.is_empty() {
+            Ok("none".into())
+        } else {
+            Ok(format!("picked:{chosen}"))
+        }
+    }
+
+    async fn format_title(&self, raw: String) -> Result<String, Error> {
+        Ok(raw.trim().to_uppercase())
+    }
+
+    async fn tag_note(&self, note: Note) -> Result<Note, Error> {
+        Ok(Note {
+            id: note.id,
+            title: format!("{}-OK", note.title),
+        })
+    }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.test.contract"),
+        r#"test "app.rs reads collection rows and writes through engine":
+  expect text "summary" == "none"
+  tap "add"
+  expect text "note-MILK" == "MILK"
+  tap "note-MILK"
+  expect text "summary" == "picked:MILK"
+  expect text "note-MILK-OK" == "MILK-OK"
+  type "draft" "  bread  "
+  tap "add"
+  expect text "note-BREAD" == "BREAD"
+  expect no failures
+"#,
+    )
+    .unwrap();
+    let out = exact(&["test"], dir.path());
+    assert_all_tests_passed(&out, "hostless collection beside app.rs");
+}
+
+#[test]
+fn hostless_data_actor_in_app_ts_beside_app_rs_and_direct_functions() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"dev.exact.test.actor.rs","name":"ActorRs"},"dataActor":{"scope":"session-reset","sources":["nextScore"]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.contract"),
+        r#"routes nav:
+  tab home "/"
+  tab account "/account"
+    when signedIn else redirect signedOut
+  signedOut "/out"
+
+component App:
+  state signedIn = true
+  state step = 1
+  resource banner = banner(step) as shape string
+  resource score = nextScore(step) as shape number
+  action bump:
+    step = step + 1
+  action leave:
+    signedIn = false
+  view:
+    column:
+      text `${top(nav).name}:${banner}:${score}` testId="status"
+      button "Bump" press=bump testId="bump"
+      button "Leave" press=leave testId="leave"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.rs"),
+        r#"use exact_app::Error;
+use std::cell::Cell;
+
+#[derive(Default)]
+struct ActorRust {
+    calls: Cell<u32>,
+}
+
+exact_app::export!(ActorRust: banner; scale);
+
+impl ActorRust {
+    async fn banner(&self, step: f64) -> Result<String, Error> {
+        let next = self.calls.get() + 1;
+        self.calls.set(next);
+        Ok(format!("rs#{next}@{}", step as u32))
+    }
+}
+
+fn scale(value: f64) -> f64 {
+    value * 10.0
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.ts"),
+        r#"import { scale } from "exact:app";
+
+let total = 0;
+
+export function nextScore(step: number): number {
+  total += scale(step);
+  return total;
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("app.test.contract"),
+        r#"test "dataActor in app.ts and app.rs both run, call direct fns, and reset on navigation":
+  expect text "status" == "home:rs#1@1:10"
+  tap "bump"
+  expect text "status" == "home:rs#2@2:30"
+  tap "leave"
+  tap "bump"
+  expect text "status" == "signedOut:rs#1@3:30"
+  expect no failures
+"#,
+    )
+    .unwrap();
+    let out = exact(&["test"], dir.path());
+    assert_all_tests_passed(&out, "hostless dataActor beside app.rs");
 }

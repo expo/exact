@@ -16,6 +16,13 @@ What app code beside `app.contract` can do across languages and hosts. TypeScrip
 | Tables | Build, edit, share without a copy, return, and keep flat-record IBSL v1 tables across turns and threads. | `none` | **At most 64 columns per row:** IBSL v1 encodes column nullability in a 64-bit mask per row. **4 GiB per table:** IBSL v1 stores section and string offsets as 32-bit unsigned integers; native hosts add no limit of Exact's own beyond host memory. **16 MiB per table and 256 MiB kept on the web:** WebAssembly linear memory is 32-bit and browser tabs cap memory; web copies tables across linear memory once. |
 | Keep a table past a turn | Keep a received IBSL v1 table alive across later turns and release it cleanly on close. | `none` | **256 MiB kept on the web:** Native hosts keep whatever memory allows; WebAssembly caps total kept bytes per open library at 256 MiB. |
 | Tables larger than 16 MiB | Send and return IBSL v1 tables larger than 16 MiB without any Exact size limit on native hosts. | `none` | **4 GiB per table on native hosts:** IBSL v1 stores section and string offsets as 32-bit unsigned integers; native hosts add no cap of Exact's own beyond host memory. **16 MiB per WebAssembly batch:** WebAssembly linear memory is 32-bit and shared with the library; batches exceeding 16 MiB fail with a WebAssembly memory limit error. |
+| Collections beside app code | Declare Contract collections beside app code, reading rows and writing updates through the engine. | `none` | **Static web, Windows, and watchOS:** Static web, Windows, and Apple Watch entries do not offer Contract collections for any app language. |
+| Canvas and drawings | Combine app code with 2D/3D canvases, Rust worlds, surfaces, shaders, and host drawings. | `none` | **Host drawing models:** macOS uses worlds and surfaces rather than 2D export_draw!; Linux uses surfaces and host.linux.drawing rather than prebuilt game worlds; watchOS has no custom canvas surfaces. |
+| Signed updates | Ship signed over-the-air updates for Contract and app.ts while pinning installed compiled app code by digest. | `none` | **Compiled code stays pinned by digest:** Updates cannot replace native machine code (LLP 1172.014 E7); any update that changes compiled code, its exported types, or its network grants is refused by its digest until a new binary ships. **Windows, watchOS, and hostless:** Windows, Apple Watch entries, and hostless exact test do not use delivery.json signed updates. |
+| Background tasks and live activities | Run declared background_tasks and live activity press handlers in compiled app code without linking a JavaScript engine. | `none` | **iOS BGTaskScheduler:** Declared background_tasks and Live Activity press handlers use iOS BGTaskScheduler and ActivityKit; other hosts do not declare background_tasks. |
+| Modules and Rust query crates | Combine app code with native modules, rust.module.package query crates, host.macos.store, and web modules app-sources. | `none` | **Single owner per source:** Each Contract source is answered by exactly one owner (compiled app code, app.ts, a Rust query crate, or host.macos.store); overlapping source names are refused. |
+| Data actor beside app code | Run a TypeScript dataActor in app.ts beside compiled app code, including direct exact:app calls and session-reset cleanup. | `none` | **Host support for dataActor:** dataActor is supported on hostless exact test, macOS, iOS, and the web; Android, Linux, Windows, and watchOS do not offer dataActor for any language. |
+| Build-time web rendering | Evaluate pure compiled app code sources natively for render=build and web.url_states pages while keeping impure sources live on render=client routes. | `none` | **Purity on build-time routes:** Build-time HTML rendering requires deterministic pure sources with no HTTP, clock, or cross-call state; impure sources run on render=client routes. |
 
 ## WebAssembly memory limits
 
@@ -139,6 +146,123 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 | C (`app.c`) | Works | Works | Works | Works | Works | Refused | Works | Works |
 | Swift (`app.swift`) | Works | Works | Works | Works | Refused | Refused | Refused | Refused |
 | Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Refused | Refused | Refused |
+
+### Collections beside app code
+
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Works | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Works | Refused | Works | Refused |
+| Rust (`app.rs`) | Works | Works | Works | Refused | Works | Refused | Works | Refused |
+| C (`app.c`) | Works | Works | Works | Refused | Works | Refused | Works | Refused |
+| Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Gap (2026-12-30) | Refused | Refused | Refused |
+
+**Gaps**
+
+- `app.ts` on macOS (2026-12-30): Origin collections on macOS cannot run app.ts yet; use app.rs or app.c.
+- `app.ts` on iOS (2026-12-30): Origin collections on iOS cannot run app.ts yet; use app.rs or app.c.
+- `app.swift` on exact test (2026-12-30): Swift lane verifies app.swift beside Contract collections.
+- `app.swift` on macOS (2026-12-30): Swift lane verifies app.swift beside Contract collections on macOS.
+- `app.swift` on iOS (2026-12-30): Swift lane verifies app.swift beside Contract collections on iOS.
+- `app.kt` on Android (2026-12-30): Kotlin lane verifies app.kt beside Contract collections on Android.
+
+### Canvas and drawings
+
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Refused | Works | Works | Refused | Works | Works | Works | Works |
+| Rust (`app.rs`) | Refused | Works | Works | Refused | Works | Works | Works | Works |
+| C (`app.c`) | Refused | Works | Works | Refused | Works | Works | Works | Works |
+| Swift (`app.swift`) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused |
+
+**Gaps**
+
+- `app.swift` on macOS (2026-12-30): Swift lane verifies app.swift beside canvases and worlds on macOS.
+- `app.swift` on iOS (2026-12-30): Swift lane verifies app.swift beside canvases and worlds on iOS.
+- `app.kt` on Android (2026-12-30): Kotlin lane verifies app.kt beside canvases and surfaces on Android.
+- `app.kt` on Web (2026-12-30): Kotlin lane verifies app.kt beside canvases and shaders on the web.
+
+### Signed updates
+
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Refused | Works | Works | Refused | Works | Works | Works | Refused |
+| Rust (`app.rs`) | Refused | Works | Works | Refused | Works | Works | Works | Refused |
+| C (`app.c`) | Refused | Works | Works | Refused | Works | Works | Works | Refused |
+| Swift (`app.swift`) | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused |
+
+**Gaps**
+
+- `app.swift` on macOS (2026-12-30): Swift lane verifies app.swift with delivery.json signed updates on macOS.
+- `app.swift` on iOS (2026-12-30): Swift lane verifies app.swift with delivery.json signed updates on iOS.
+- `app.kt` on Android (2026-12-30): Kotlin lane verifies app.kt with delivery.json signed updates on Android.
+- `app.kt` on Web (2026-12-30): Kotlin lane verifies app.kt with delivery.json signed updates on the web.
+
+### Background tasks and live activities
+
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Refused | Refused | Works | Refused | Refused | Refused | Refused | Refused |
+| Rust (`app.rs`) | Refused | Refused | Works | Refused | Refused | Refused | Refused | Refused |
+| C (`app.c`) | Refused | Refused | Works | Refused | Refused | Refused | Refused | Refused |
+| Swift (`app.swift`) | Refused | Refused | Gap (2026-12-30) | Refused | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
+
+**Gaps**
+
+- `app.swift` on iOS (2026-12-30): Swift lane verifies app.swift with background_tasks and live activity press handlers on iOS.
+
+### Modules and Rust query crates
+
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| Rust (`app.rs`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| C (`app.c`) | Works | Works | Works | Works | Works | Works | Works | Works |
+| Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused |
+
+**Gaps**
+
+- `app.swift` on exact test (2026-12-30): Swift lane verifies app.swift beside modules and Rust query crates.
+- `app.swift` on macOS (2026-12-30): Swift lane verifies app.swift beside modules and host.macos.store on macOS.
+- `app.swift` on iOS (2026-12-30): Swift lane verifies app.swift beside modules and Rust query crates on iOS.
+- `app.swift` on watchOS (2026-12-30): Swift lane verifies app.swift beside modules on watchOS.
+- `app.kt` on Android (2026-12-30): Kotlin lane verifies app.kt beside native modules and Rust query crates on Android.
+- `app.kt` on Web (2026-12-30): Kotlin lane verifies app.kt beside web modules app-sources.
+
+### Data actor beside app code
+
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
+| Rust (`app.rs`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
+| C (`app.c`) | Works | Works | Works | Refused | Refused | Works | Refused | Refused |
+| Swift (`app.swift`) | Gap (2026-12-30) | Gap (2026-12-30) | Gap (2026-12-30) | Refused | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Refused | Gap (2026-12-30) | Refused | Refused |
+
+**Gaps**
+
+- `app.swift` on exact test (2026-12-30): Swift lane verifies app.swift beside dataActor in app.ts.
+- `app.swift` on macOS (2026-12-30): Swift lane verifies app.swift beside dataActor in app.ts on macOS.
+- `app.swift` on iOS (2026-12-30): Swift lane verifies app.swift beside dataActor in app.ts on iOS.
+- `app.kt` on Web (2026-12-30): Kotlin lane verifies app.kt beside dataActor in app.ts on the web.
+
+### Build-time web rendering
+
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Refused | Refused | Refused | Refused | Refused | Works | Refused | Refused |
+| Rust (`app.rs`) | Refused | Refused | Refused | Refused | Refused | Works | Refused | Refused |
+| C (`app.c`) | Refused | Refused | Refused | Refused | Refused | Works | Refused | Refused |
+| Swift (`app.swift`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Refused | Gap (2026-12-30) | Refused | Refused |
+
+**Gaps**
+
+- `app.kt` on Web (2026-12-30): Kotlin lane adds native build-time evaluation for app.kt on render=build web pages.
 
 ## Minimum OS requirements
 

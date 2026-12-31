@@ -2,6 +2,44 @@
 use oxc_ast::ast;
 use std::collections::BTreeSet;
 
+pub(super) const FORBIDDEN_GLOBALS: &[&str] = &[
+    "__exactNativeCall",
+    "__exactDirect",
+    "Date",
+    "localStorage",
+    "sessionStorage",
+    "indexedDB",
+    "fetch",
+    "XMLHttpRequest",
+    "WebSocket",
+    "EventSource",
+    "navigator",
+    "window",
+    "document",
+    "location",
+    "history",
+    "performance",
+    "crypto",
+    "eval",
+    "Function",
+    "setTimeout",
+    "setInterval",
+    "requestAnimationFrame",
+    "queueMicrotask",
+    "Worker",
+    "SharedWorker",
+    "BroadcastChannel",
+    "process",
+    "Bun",
+    "Deno",
+    "require",
+    "globalThis",
+    "self",
+    "top",
+    "parent",
+    "frames",
+];
+
 /// The names of the consts declared above, each checked already.
 pub(super) type Known = BTreeSet<String>;
 

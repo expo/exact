@@ -221,3 +221,42 @@ func exactRunBundledCarrier(
   let reply = (outPtr != nil && outLen > 0) ? Data(bytes: outPtr!, count: outLen) : Data()
   return exactDecodeBackgroundReply(reply)
 }
+
+/// Runs a compiled app-code background handler (`app.rs`, `app.c`, `app.swift`) and decodes its
+/// canonical `exact_plan::Value` reply fail-closed to `.retry`.
+func exactRunCompiledBackgroundHandler(
+  _ handlerName: String,
+  args: Data = Data([6, 0, 0, 0, 0]),
+  plan: Data,
+  stillAuthorized: () -> Bool = { true },
+  invoke: (
+    UnsafePointer<UInt8>?, Int, UnsafePointer<UInt8>?, Int, UnsafePointer<UInt8>?, Int,
+    UnsafeMutableRawPointer?,
+    @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int) -> Void
+  ) -> Bool
+) -> ExactBackgroundHandlerOutcome {
+  guard stillAuthorized() else { return .retry }
+  final class Box { var reply = Data() }
+  let box = Box()
+  let ctx = Unmanaged.passUnretained(box).toOpaque()
+  var nameCopy = handlerName
+  let ok = plan.withUnsafeBytes { p in
+    nameCopy.withUTF8 { src in
+      args.withUnsafeBytes { argBuf in
+        invoke(
+          p.bindMemory(to: UInt8.self).baseAddress, p.count,
+          src.baseAddress, src.count,
+          argBuf.bindMemory(to: UInt8.self).baseAddress, argBuf.count,
+          ctx,
+          { raw, ptr, len in
+            guard let raw, let ptr, len > 0 else { return }
+            Unmanaged<Box>.fromOpaque(raw).takeUnretainedValue().reply = Data(
+              bytes: ptr, count: len)
+          }
+        )
+      }
+    }
+  }
+  guard ok, stillAuthorized() else { return .retry }
+  return exactDecodeBackgroundReply(box.reply)
+}

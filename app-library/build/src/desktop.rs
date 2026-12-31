@@ -70,46 +70,12 @@ pub fn check_desktop(
     host: Host,
     manifest: &serde_json::Value,
     plan_sources: &[String],
-    collection: bool,
+    _collection: bool,
 ) -> Result<Option<DesktopAppCode>, String> {
     let Some((language, _)) = detect_for(app, host)? else {
         return Ok(None);
     };
     let file = language.file_name();
-    if collection {
-        return Err(format!(
-            "Use {file} in a standalone app without collections."
-        ));
-    }
-    if app.join("delivery.json").exists() {
-        return Err(format!(
-            "An app with {file} takes no signed updates yet. Remove delivery.json."
-        ));
-    }
-    if host == Host::Linux && manifest.pointer("/host/linux/updates").is_some() {
-        return Err(format!(
-            "An app with {file} takes no signed updates yet. Remove host.linux.updates from app.json."
-        ));
-    }
-    if manifest
-        .pointer("/rust/module/package")
-        .and_then(|v| v.as_str())
-        .is_some()
-        && !crate::drawing_only_module(app)
-    {
-        return Err(format!(
-            "Use either {file} or rust.module.package, not both."
-        ));
-    }
-    let data_actor = manifest["dataActor"].as_object().is_some_and(|obj| {
-        obj.get("sources")
-            .and_then(|v| v.as_array())
-            .is_some_and(|arr| !arr.is_empty())
-            || !obj.is_empty()
-    });
-    if data_actor {
-        return Err(format!("Remove dataActor from app.json when using {file}."));
-    }
 
     grants(manifest)?;
     let store_sources: Vec<String> = if host == Host::Linux {
@@ -148,7 +114,15 @@ pub fn check_desktop(
         .cloned()
         .collect();
     let has_ts = app.join("app.ts").is_file();
-    if let Some(missing) = script_sources.first().filter(|_| !has_ts) {
+    let has_rust_module = manifest
+        .pointer("/rust/module/package")
+        .and_then(|v| v.as_str())
+        .is_some()
+        && !crate::drawing_only_module(app);
+    if let Some(missing) = script_sources
+        .first()
+        .filter(|_| !has_ts && !has_rust_module)
+    {
         return Err(format!("Export `{missing}` from {file} or add app.ts."));
     }
     let direct = language == Language::Rust && uses_direct(app);

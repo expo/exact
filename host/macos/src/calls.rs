@@ -126,11 +126,29 @@ pub(crate) fn compile_mapped(
                 return Err(req.refusal.to_owned().into());
             }
         }
-        reject_if!(origin || config.store =>
-            format!("Use {file} in a standalone app without collections and without host.macos.store.").into());
-        reject_if!(dir.join("delivery.json").exists() =>
-            format!("An app with {file} takes no signed updates yet. Remove delivery.json.").into());
         let own = app_code::check_sources(dir, lang, &all_sources)?;
+        if config.store {
+            if let Some(overlap) = config
+                .store_sources
+                .iter()
+                .find(|name| own.iter().any(|s| s == *name))
+            {
+                return Err(format!(
+                    "{file} and store.rs both answer `{overlap}`. Remove it from one of them."
+                )
+                .into());
+            }
+        }
+        let actor = match map.and_then(|m| m.admitted_manifest()) {
+            Some((manifest, _)) => manifest.data_actor(),
+            None => contract::Manifest::read(dir)?.data_actor(),
+        };
+        if let Some(overlap) = actor.iter().find(|name| own.iter().any(|s| s == *name)) {
+            return Err(format!(
+                "dataActor names `{overlap}`, which is exported by {file}; remove `{overlap}` from dataActor.sources ({file} keeps its own state) or export `{overlap}` from app.ts."
+            )
+            .into());
+        }
         uses_app_code = sources.iter().any(|source| own.contains(source));
         sources.retain(|source| !own.contains(source));
         elsewhere.extend(own);
@@ -141,14 +159,28 @@ pub(crate) fn compile_mapped(
         if config.store_sources.is_empty() {
             reject_if!(has_ts =>
                 "List the calls handled by store.rs in host.macos.storeSources when app.ts is present.");
-            return Ok(Provider::default());
+            reject_if!(uses_app_code =>
+                "List the calls handled by store.rs in host.macos.storeSources when compiled app code is present.");
+            return Ok(Provider {
+                uses_app_code,
+                ..Default::default()
+            });
         }
-        // The store can own every app call when only the extension runs app.ts.
-        if widgets.is_some_and(|w| w.has_refresh())
-            && config.store_sources.len() == sources.len()
-            && store_owns_all(plan, config)
+        // The store can own every remaining source when compiled app code or only a widget
+        // extension runs the other sources.
+        let store_covers_remaining = config.store_sources.len() == sources.len()
+            && config
+                .store_sources
+                .iter()
+                .all(|s| sources.iter().any(|r| r == s));
+        if store_covers_remaining
+            && ((uses_app_code && !has_ts)
+                || (widgets.is_some_and(|w| w.has_refresh()) && store_owns_all(plan, config)))
         {
-            return Ok(Provider::default());
+            return Ok(Provider {
+                uses_app_code,
+                ..Default::default()
+            });
         }
         sources = calls::partition(sources, &config.store_sources)
             .map_err(|e| format!("host.macos.storeSources {e}"))?;
@@ -173,6 +205,7 @@ pub(crate) fn compile_mapped(
                     "rust.module.package `{package}` exports a Canvas drawer, and a Mac window cannot show its canvas. Build the app for iOS, Android or Linux, or remove the canvas and `export_draw!`.");
                 return Ok(Provider {
                     queries: Some(Box::new(selected)),
+                    uses_app_code,
                     ..Default::default()
                 });
             }
@@ -245,8 +278,10 @@ pub(crate) fn compile_mapped(
 
 pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
     let archive = &selected.archive_plan;
+    let account_calls = selected.account.is_some();
     let store = archive.mac_store.is_some();
-    let calls = archive.ibex_carrier || store || archive.app_code || archive.queries.is_some();
+    let calls = !account_calls
+        && (archive.ibex_carrier || store || archive.app_code || archive.queries.is_some());
     let presses = selected.worker_engine && selected.test_identifiers;
     writeln!(swift, "let macOpensStore = {store}").unwrap();
     swift_sources! { header;
@@ -384,6 +419,9 @@ void exact_mac_calls_close(void *);
         if archive.app_socket {
             header.push_str(exact_apple_tool::build::APP_SOCKET_HEADER);
         }
+        if account_calls && archive.app_code {
+            app_code::account_links(archive.development, archive.app_http, header, swift);
+        }
         swift.push_str("@inline(__always) func startMacCalls(_ host: SessionView, _ plan: Data) -> Bool { true }\n");
         swift_sources!(swift; archive.app_modules => ["@MainActor func pumpMacCalls(_ host: SessionView) { host.pumpAppModules() }\n"]
             else "@inline(__always) func pumpMacCalls(_ host: SessionView) {}\n");
@@ -438,8 +476,13 @@ void exact_mac_calls_close(void *);
         false => swift.push_str(exact_apple_tool::build::APP_SOCKET_STUB),
     }
     let worker = crate::links::optional(selected.worker_engine, "worker_");
+    let pump_name = if selected.origin {
+        "origin_app_calls_pump".to_owned()
+    } else {
+        format!("{worker}mac_calls_pump")
+    };
     bindings! { header, swift, "exact_";
-        true, "bool", format_args!("{worker}mac_calls_pump"), "void *, void *" => "let pumpMacSessionCalls";
+        true, "bool", pump_name, "void *, void *" => "let pumpMacSessionCalls";
     }
     swift_sources! { swift;
         true => [r#"func startMacCalls(_ host: SessionView, _ plan: Data) -> Bool {

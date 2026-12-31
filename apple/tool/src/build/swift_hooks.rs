@@ -1,6 +1,7 @@
 use super::SwiftFiles;
 use crate::selection;
 use exact_schema::PropId;
+use std::collections::BTreeSet;
 use std::fmt::Write;
 
 // A hook has one signature for both implementations. Omit the body when
@@ -706,6 +707,8 @@ pub(super) struct SwiftHooks {
     pub background_tasks: Vec<exact_apple_stamp::plist::BackgroundTaskSpec>,
     /// Each activity with buttons, and the app source that a press runs.
     pub activity_presses: Vec<(String, String)>,
+    /// Background task and Live Activity press handlers answered by compiled app code.
+    pub compiled_background_handlers: BTreeSet<String>,
     pub gestures: bool,
     pub gesture_commits: bool,
     pub tap_positions: bool,

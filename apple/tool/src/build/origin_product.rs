@@ -98,6 +98,8 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
         (plan.restoration_state, "exact_restoration_state"),
         (markdown, "exact_apple_markdown"),
         (plan.interest, "exact_invokers"),
+        (plan.app_code, "exact_app_library"),
+        (plan.app_code && plan.app_http, "exact_app_http"),
     ]));
     flags
 }
@@ -264,6 +266,8 @@ pub(super) fn account_archive<'a>(
     delivery::AccountArchive {
         opening_display: hooks.owner.insets.opening_display,
         app_socket: hooks.app_socket,
+        app_code: hooks.app_code,
+        app_http: hooks.app_http,
         restoration_state: hooks.state_only_scene,
         catalogue,
         archive,
@@ -482,6 +486,12 @@ pub(super) fn command(
             selected.list_selection,
             "-list-selection",
             "exact_list_selection",
+        ),
+        (hooks.app_code, "-app-code", "exact_app_library"),
+        (
+            hooks.app_code && hooks.app_http,
+            "-app-http",
+            "exact_app_http",
         ),
     ] {
         if needed {

@@ -155,8 +155,8 @@ fn functions(
     super::linux::compile_script_with_direct(compile, map, plan, native, direct, release)
 }
 
-pub(super) fn check_collection(root: &Path, plan: &Plan) -> Result<(), String> {
-    stage::check_app_code(root, exact_library_build::Host::Windows, plan, true)?;
+pub(super) fn check_collection(root: &Path, _plan: &Plan) -> Result<(), String> {
+    exact_library_build::detect_for(root, exact_library_build::Host::Windows)?;
     Err(COLLECTION.into())
 }
 
@@ -177,7 +177,7 @@ pub(super) fn check(
     let mut app = described.unwrap_or_default();
     if let Some(code) = app_code.as_ref().filter(|c| c.used) {
         app.app_code = Some(api::AppCode::new(code.sends_http, code.owned.clone()));
-        app.script = !code.script_sources.is_empty();
+        app.script = root.join("app.ts").is_file() && !code.script_sources.is_empty();
     }
     let streams = streams(root, plan, false).map(|rows| app.streams = rows);
     let modules = providers::collect(root, plan, &mut app);
@@ -344,7 +344,7 @@ pub(super) fn compile_with(
     let mut app = api::describe(root, dev)?;
     if let Some(code) = app_code.as_ref().filter(|c| c.used) {
         app.app_code = Some(api::AppCode::new(code.sends_http, code.owned.clone()));
-        app.script = !code.script_sources.is_empty();
+        app.script = root.join("app.ts").is_file() && !code.script_sources.is_empty();
     }
     if testing && !root.join("app.json").exists() {
         app.id = "local.exact.test".into();

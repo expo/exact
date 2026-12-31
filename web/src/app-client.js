@@ -133,7 +133,7 @@ function $clientOpen(){
   ready.catch(()=>{if($client===client)$clientEnd();});
   return client;
 }
-function $clientEnd(){$client?.end();$client=null;}
+function $clientEnd(){$client?.end();$client=null;/*trusted{*/$page=null;/*}else{*//*}trusted*/$appModP?.then(m=>m['exact:close']?.(),()=>{});}
 /*reset{*/// Before the committed turn sends, so that its own calls reach the next client. A field can take
 // back the reset of the turn around it, and then a visit from before it is still there.
 function $clientTurn(){

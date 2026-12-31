@@ -4,6 +4,7 @@ mod c;
 pub mod capabilities;
 mod cargo_toml;
 pub mod codegen;
+pub mod delivery;
 pub mod desktop;
 pub mod direct;
 mod host_test;
@@ -18,6 +19,7 @@ mod typed_tests;
 pub use c::c_headers;
 pub use capabilities::Host;
 pub use codegen::{ContractPlans, StringEnumDecl, TaggedEnumDecl, TaggedVariantDecl};
+pub use delivery::delivery_digest;
 pub use desktop::{
     build_shared, check_desktop, library_file, uses_any, DesktopAppCode, EXPORT as DESKTOP_EXPORT,
 };

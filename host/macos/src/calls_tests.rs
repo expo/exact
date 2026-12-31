@@ -51,15 +51,35 @@ fn a_source_that_both_files_answer_is_refused() {
 }
 
 #[test]
-fn app_rs_is_refused_where_it_cannot_run() {
+fn app_rs_combines_with_store_and_delivery_and_refuses_store_overlap() {
     let (app, plan, mut config) = app(&[]);
     let refusal =
         |config: &_, origin| compile(&plan, app.path(), config, origin, false).unwrap_err();
     config.store = true;
-    assert!(refusal(&config, false).contains("without host.macos.store"));
+    fs::write(app.path().join("store.rs"), "pub struct Store;\n").unwrap();
+    // Without storeSources, combining store.rs with app.rs/app.ts asks to list storeSources.
+    assert!(refusal(&config, false).contains("host.macos.storeSources"));
+    // Overlapping source between app.rs and storeSources is refused.
+    config.store_sources = vec!["quick".into()];
+    assert!(refusal(&config, false).contains("app.rs and store.rs both answer `quick`"));
+    // Disjoint storeSources beside app.rs (without app.ts) compiles and keeps uses_app_code = true.
+    fs::remove_file(app.path().join("app.ts")).unwrap();
+    config.store_sources = vec!["script".into()];
+    let prov = compile_mapped(&plan, app.path(), None, &config, false, false, None).unwrap();
+    assert!(prov.uses_app_code);
+    assert!(prov.ibc.is_none());
+    // Signed updates (delivery.json) combine cleanly with app.rs + app.ts.
     config.store = false;
+    config.store_sources.clear();
+    fs::write(
+        app.path().join("app.ts"),
+        "export function script(n: number): string { return `${n}`; }\n",
+    )
+    .unwrap();
     fs::write(app.path().join("delivery.json"), "{}").unwrap();
-    assert!(refusal(&config, false).contains("Remove delivery.json."));
+    let prov = compile_mapped(&plan, app.path(), None, &config, false, false, None).unwrap();
+    assert!(prov.uses_app_code);
+    assert!(prov.ibc.is_some());
 }
 
 #[test]

@@ -455,7 +455,18 @@ pub(super) fn specialize_build_time(
         ));
     }
 
-    match evaluate_and_fold(compiled, app, lang, &reads, fixable, false, resolve) {
+    let selected = if strict {
+        (0..compiled.resources.len())
+            .map(|i| {
+                fixable[i]
+                    && (build_route_ids.contains(&(i as u32)) || snapshot_ids.contains(&(i as u32)))
+            })
+            .collect()
+    } else {
+        fixable
+    };
+
+    match evaluate_and_fold(compiled, app, lang, &reads, selected, false, resolve) {
         EvalOutcome::Folded(folded) => {
             *compiled = folded;
             Ok(())
@@ -513,9 +524,19 @@ pub fn fold_app_code(app: &Path, plan: &Plan) -> Result<Option<Plan>, String> {
     {
         return Ok(None);
     }
+    if app.join("delivery.json").is_file() {
+        return Ok(None);
+    }
     if app.join("app.json").is_file() {
         let manifest = contract::Manifest::read(app)?;
-        if exact_library_build::sends(&manifest.json) {
+        if exact_library_build::sends(&manifest.json)
+            || manifest.json["background_tasks"]
+                .as_array()
+                .is_some_and(|tasks| !tasks.is_empty())
+            || manifest
+                .live_activities()
+                .is_ok_and(|activities| activities.iter().any(|a| a.press.is_some()))
+        {
             return Ok(None);
         }
     }

@@ -287,34 +287,6 @@ fn specialize_app_code(
         )
     })?;
     let file = lang.file_name();
-    if app.join("delivery.json").exists() {
-        return Err(refuse(
-            diagnostic::STATIC,
-            format!("An app with {file} takes no signed updates yet; remove delivery.json."),
-            "Remove delivery.json or move the app sources to app.ts",
-        ));
-    }
-    if !manifest["dataActor"].is_null() {
-        return Err(refuse(
-            diagnostic::STATIC,
-            format!("An app with {file} cannot use dataActor on the web; remove dataActor from app.json or move its sources to app.ts."),
-            "Remove dataActor from app.json or remove compiled app code",
-        ));
-    }
-    if !manifest["rust"]["module"].is_null() && !exact_library_build::drawing_only_module(app) {
-        return Err(refuse(
-            diagnostic::STATIC,
-            format!("An app with {file} cannot also use rust.module; remove rust.module from app.json or remove {file}."),
-            "Remove rust.module from app.json or remove compiled app code",
-        ));
-    }
-    if crate::modules::app_sources(manifest) {
-        return Err(refuse(
-            diagnostic::STATIC,
-            format!("An app with {file} cannot use modules \"app-sources\" on the web; remove \"app-sources\" from app.json or move its sources to app.ts."),
-            "Remove \"app-sources\" from modules in app.json or remove compiled app code",
-        ));
-    }
     let grants = code::parse_fetch_grants(manifest)
         .map_err(|why| refuse(diagnostic::INPUT, why, "Check grants in app.json"))?;
     let rust_offered = exact_library_build::check_sources(app, lang, names).map_err(|why| {
@@ -324,16 +296,67 @@ fn specialize_app_code(
             "Check exported sources in compiled app code and app.ts",
         )
     })?;
+    if let Some(overlap) = manifest["dataActor"]["sources"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .find(|name| rust_offered.iter().any(|s| s == name))
+    {
+        return Err(refuse(
+            diagnostic::STATIC,
+            format!(
+                "dataActor names `{overlap}`, which is exported by {file}; remove `{overlap}` from dataActor.sources ({file} keeps its own state) or export `{overlap}` from app.ts."
+            ),
+            "Keep dataActor.sources for app.ts sources only",
+        ));
+    }
+    let client = client::Client::read(manifest, app)?;
     if names.is_empty() {
         return Ok(None);
     }
 
+    let trusted_owned = crate::modules::app_sources(manifest);
     let has_ts = app.join(MODULE).is_file();
     let mut rust_sources = Vec::new();
     let mut ts_sources = Vec::new();
+    let mut owned_sources = Vec::new();
     let mut ts_entry = None;
 
-    if has_ts {
+    if trusted_owned {
+        for name in names {
+            if rust_offered.iter().any(|s| s == name) {
+                rust_sources.push(name.clone());
+            } else {
+                owned_sources.push(name.clone());
+            }
+        }
+        if !owned_sources.is_empty()
+            && !resolve(&app.join("modules/web/index.mjs"))
+                .is_ok_and(|p| p.starts_with(app) && p.is_file())
+        {
+            if app.join("modules/web").exists() {
+                return Err(refuse(
+                    diagnostic::STATIC,
+                    format!(
+                        "App source {} needs modules/web/index.mjs because modules/web takes precedence over app.ts.",
+                        owned_sources[0]
+                    ),
+                    "Export implementation() from modules/web/index.mjs with all non-compiled source methods, or move them to app.ts",
+                ));
+            }
+            if !has_ts {
+                return Err(refuse(
+                    diagnostic::STATIC,
+                    format!(
+                        "App source {} needs modules/web/index.mjs, app.ts, or {file}.",
+                        owned_sources[0]
+                    ),
+                    "Export the source from compiled app code, app.ts, or modules/web/index.mjs",
+                ));
+            }
+        }
+    } else if has_ts {
         let ts_path = resolve(&app.join(MODULE)).map_err(|_| {
             refuse(
                 diagnostic::INPUT,
@@ -388,7 +411,7 @@ fn specialize_app_code(
         }
     }
 
-    let ts_uses_direct = has_ts && exact_js_ts_build::calls::imports_direct(app);
+    let ts_uses_direct = !trusted_owned && has_ts && exact_js_ts_build::calls::imports_direct(app);
     let direct_surface = exact_library_build::direct::inspect(app)
         .map_err(|why| {
             refuse(
@@ -419,6 +442,7 @@ fn specialize_app_code(
     let rust_sources = code_bake::remaining_sources(compiled, &rust_sources);
     let mut remaining_names = rust_sources.clone();
     remaining_names.extend(ts_sources.iter().cloned());
+    remaining_names.extend(owned_sources.iter().cloned());
     if !remaining_names.is_empty() {
         esm::admit_resources(compiled, &remaining_names)
             .map_err(|why| refuse(diagnostic::STATIC, why, "Check resource declarations"))?;
@@ -426,6 +450,66 @@ fn specialize_app_code(
 
     let account = crate::admission::auth::declared(compiled);
     let release = !development && !check_only;
+
+    if trusted_owned {
+        if rust_sources.is_empty() {
+            let module = if owned_sources.is_empty() {
+                esm::AppModule::default()
+            } else {
+                esm::AppModule::owned(owned_sources, client)
+            };
+            return Ok(Some(Input::AppCode {
+                ts_inputs: esm::Inputs::new(),
+                ts_sources,
+                file_name: file,
+                app_rs: app_rs_bytes,
+                direct: None,
+                module,
+            }));
+        }
+        let compiled_code = code::compile_code(app, Some(compiled), release, code_cache, resolve)
+            .map_err(|why| {
+            refuse(
+                diagnostic::APP_CODE,
+                why,
+                "Fix the compiler error in compiled app code",
+            )
+        })?;
+        let use_factory = account || (!owned_sources.is_empty() && client.is_some());
+        let mut module = code::build_code_module(
+            compiled,
+            &rust_sources,
+            &rust_offered,
+            compiled_code,
+            &grants,
+            use_factory,
+            if owned_sources.is_empty() {
+                "app"
+            } else {
+                "app-rs"
+            },
+        )
+        .map_err(|why| {
+            refuse(
+                diagnostic::INPUT,
+                why,
+                "Check compiled app code and app.contract",
+            )
+        })?;
+        if !owned_sources.is_empty() {
+            module.owned_sources = true;
+            module.exports.extend(owned_sources);
+            module.client = client;
+        }
+        return Ok(Some(Input::AppCode {
+            ts_inputs: esm::Inputs::new(),
+            ts_sources,
+            file_name: file,
+            app_rs: app_rs_bytes,
+            direct: None,
+            module,
+        }));
+    }
 
     if rust_sources.is_empty() && ts_sources.is_empty() && (!has_direct || !ts_uses_direct) {
         return Ok(Some(Input::AppCode {
@@ -445,7 +529,7 @@ fn specialize_app_code(
             &ts_path,
             ts_bytes,
             &ts_sources,
-            None,
+            client,
             compiled,
             resolve,
             private,
@@ -517,7 +601,7 @@ fn specialize_app_code(
         &ts_path,
         ts_bytes,
         &ts_sources,
-        None,
+        client,
         compiled,
         resolve,
         private,
@@ -543,7 +627,7 @@ fn specialize_app_code(
         &rust_offered,
         compiled_code,
         &grants,
-        account && !ts_module.local_imports,
+        (account || ts_module.client.is_some()) && !ts_module.local_imports,
         "app-rs",
     )
     .map_err(|why| {

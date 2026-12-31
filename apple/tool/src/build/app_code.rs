@@ -7,8 +7,8 @@ use exact_library_build::{
     CrateType, Package, WorkLock,
 };
 pub use exact_library_build::{
-    capabilities, check_sources, detect, detect_for, direct, drawing_only_module, file, sends,
-    sources, Host, Language,
+    capabilities, check_sources, delivery_digest, detect, detect_for, direct, drawing_only_module,
+    file, sends, sources, Host, Language,
 };
 use std::{process::Command, result::Result};
 
@@ -27,34 +27,6 @@ pub fn ios_standalone(file: &str) -> String {
     format!(
         "An app with {file} needs a standalone iOS build with the direct profile. Build from source without a host pack. {} Add `--release` for an unsigned release.", exact_apple_stamp::classify::STANDALONE_BUILD
     )
-}
-
-pub fn no_collections(file: &str) -> String {
-    format!("Use {file} in a standalone app without collections.")
-}
-
-pub fn no_delivery(file: &str) -> String {
-    format!("An app with {file} takes no signed updates yet. Remove delivery.json.")
-}
-
-pub fn no_queries(file: &str) -> String {
-    format!("Use either {file} or rust.module.package, not both.")
-}
-
-pub fn no_data_actor(file: &str) -> String {
-    format!("Remove dataActor from app.json when using {file}.")
-}
-
-pub fn no_canvas(file: &str) -> String {
-    format!("Use {file} without a Canvas drawer or Rust world.")
-}
-
-pub fn no_press(file: &str) -> String {
-    format!("Export the source that `press` in live_activities names from app.ts. {file} cannot answer it yet.")
-}
-
-pub fn no_background_tasks(file: &str) -> String {
-    format!("Remove background_tasks from app.json when using {file}.")
 }
 
 pub fn uses_any(app: &Path, plan: &exact_plan::Plan) -> bool {
@@ -97,12 +69,71 @@ pub fn file_name_in(app: &Path) -> &'static str {
 pub const HEADER: &str =
     "bool exact_app_libraries_install(void *, const void *);\nconst void *exact_app_libraries(void);\n";
 
+pub const ACCOUNT_HEADER: &str =
+    "bool exact_account_origin_install_app_libraries(void *, const void *);\nconst void *exact_app_libraries(void);\n";
+
+pub const ACCOUNT_HTTP_HEADER: &str =
+    "bool exact_account_origin_install_library_http(void *, void *(*)(void *, void (*)(void *, uint64_t, bool, uint16_t, const uint8_t *, size_t, const uint8_t *, size_t), void (*)(void *)), void (*)(void *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t, uint8_t, uint64_t), void (*)(void *, uint64_t), void (*)(void *));\n";
+
+/// Emits the C declarations and concrete `installAccountAppCode` Swift overload for an Apple
+/// account-origin app that uses compiled app code.
+pub fn account_links(development: bool, http: bool, header: &mut String, swift: &mut String) {
+    header.push_str(ACCOUNT_HEADER);
+    if http {
+        header.push_str(http_links::LIBRARY_HTTP_HEADER);
+        header.push_str(ACCOUNT_HTTP_HEADER);
+    }
+    swift.push_str(&account_swift(development, http));
+}
+
+pub fn account_swift(development: bool, http: bool) -> String {
+    let http_install = if http {
+        "  _ = exact_account_origin_install_library_http(\n    origin, openLibraryHTTP, startLibraryHTTP, cancelLibraryHTTP, closeLibraryHTTP)\n"
+    } else {
+        ""
+    };
+    if development {
+        format!(
+            r#"private let accountAppCode = Bundle.main.privateFrameworksPath.map {{ $0 + "/AppCode.dylib" }}
+func installAccountAppCode(_ origin: UnsafeMutableRawPointer) {{
+{http_install}  guard let accountAppCode, FileManager.default.fileExists(atPath: accountAppCode) else {{ return }}
+  typealias Entry = @convention(c) () -> UnsafeRawPointer?
+  guard let library = dlopen(accountAppCode, RTLD_NOW), let entry = dlsym(library, "exact_app_libraries")
+  else {{
+    fputs("exact: \(dlerror().map {{ String(cString: $0) }} ?? "AppCode.dylib has no entry")\n", stderr)
+    return
+  }}
+  _ = exact_account_origin_install_app_libraries(origin, unsafeBitCast(entry, to: Entry.self)())
+}}
+"#
+        )
+    } else {
+        format!(
+            r#"func installAccountAppCode(_ origin: UnsafeMutableRawPointer) {{
+{http_install}  _ = exact_account_origin_install_app_libraries(origin, exact_app_libraries())
+}}
+"#
+        )
+    }
+}
+
 pub const WIDGET_LIBRARY_HEADER: &str =
     "const void *exact_app_libraries(void);\n\
 bool exact_widget_library_refresh(const uint8_t *, size_t, const void *, double, void *, void (*)(void *, const uint8_t *, size_t));\n";
 
 pub const WIDGET_LIBRARY_HTTP_HEADER: &str =
     "bool exact_widget_library_refresh_http(const uint8_t *, size_t, const void *, double, \
+void *(*)(void *, void (*)(void *, uint64_t, bool, uint16_t, const uint8_t *, size_t, const uint8_t *, size_t), void (*)(void *)), \
+void (*)(void *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t, uint8_t, uint64_t), \
+void (*)(void *, uint64_t), \
+void (*)(void *), \
+void *, void (*)(void *, const uint8_t *, size_t));\n";
+
+pub const BACKGROUND_LIBRARY_HEADER: &str =
+    "bool exact_library_background_call(const uint8_t *, size_t, const void *, const uint8_t *, size_t, const uint8_t *, size_t, void *, void (*)(void *, const uint8_t *, size_t));\n";
+
+pub const BACKGROUND_LIBRARY_HTTP_HEADER: &str =
+    "bool exact_library_background_call_http(const uint8_t *, size_t, const void *, const uint8_t *, size_t, const uint8_t *, size_t, \
 void *(*)(void *, void (*)(void *, uint64_t, bool, uint16_t, const uint8_t *, size_t, const uint8_t *, size_t), void (*)(void *)), \
 void (*)(void *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t, uint8_t, uint64_t), \
 void (*)(void *, uint64_t), \
@@ -134,14 +165,14 @@ func installAppCode(_ worker: UnsafeMutableRawPointer) -> Bool {
 
 pub const NONE: &str = "let hasAppCode = false\n@inline(__always) func installAppCode(_: UnsafeMutableRawPointer) -> Bool { true }\n";
 
-/// Refuses iOS combinations that compiled app code cannot run yet, and returns its exported source
-/// names.
+/// Checks compiled app code on iOS (host support, minimum OS, grants, source ownership, and
+/// `dataActor` disjointness) and returns its exported source names.
 pub fn check_ios(
     app: &Path,
     plan: &exact_plan::Plan,
     manifest: &contract::Manifest,
-    origin: bool,
-    canvas: bool,
+    _origin: bool,
+    _canvas: bool,
 ) -> Result<Vec<String>, String> {
     let Some((lang, _)) = detect_for(app, Host::Ios)? else {
         return Ok(Vec::new());
@@ -152,30 +183,18 @@ pub fn check_ios(
             || exact_apple_stamp::plist::minimum_os(manifest, Some(req.version)).is_err();
         reject_if!(below => req.refusal.into());
     }
-    reject_if!(origin => no_collections(file));
-    reject_if!(app.join("delivery.json").exists() => no_delivery(file));
-    let drawing_only = drawing_only_module(app);
-    reject_if!(
-        !drawing_only
-            && manifest
-                .json
-                .pointer("/rust/module/package")
-                .and_then(|v| v.as_str())
-                .is_some()
-            => no_queries(file)
-    );
-    reject_if!(!manifest.data_actor().is_empty() => no_data_actor(file));
-    reject_if!(manifest.draws_in_rust() || (canvas && !drawing_only) => no_canvas(file));
-    reject_if!(manifest.json["background_tasks"]
-        .as_array()
-        .is_some_and(|rows| !rows.is_empty()) =>
-        no_background_tasks(file));
-    let press = |row: &serde_json::Value| row["press"].is_string();
-    let activities = manifest.json["live_activities"].as_array();
-    reject_if!(!app.join("app.ts").is_file() && !app.join("app.ibc").is_file()
-        && activities.is_some_and(|rows| rows.iter().any(press)) => no_press(file));
     grants(&manifest.json)?;
-    check_sources(app, lang, &exact_core_plan::app_sources(plan))
+    let exported = check_sources(app, lang, &exact_core_plan::app_sources(plan))?;
+    if let Some(overlap) = manifest
+        .data_actor()
+        .iter()
+        .find(|name| exported.iter().any(|s| s == *name))
+    {
+        return Err(format!(
+            "dataActor names `{overlap}`, which is exported by {file}; remove `{overlap}` from dataActor.sources ({file} keeps its own state) or export `{overlap}` from app.ts."
+        ));
+    }
+    Ok(exported)
 }
 
 pub struct Build<'a> {

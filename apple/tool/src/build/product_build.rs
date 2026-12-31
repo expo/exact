@@ -536,6 +536,11 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
         let mut delivery_header = String::new();
         delivery_json =
             delivery::prepare(app_dir, &mut delivery_header, &mut sources, &own.packages)?;
+        let app_code_digest = if app_code {
+            app_code::delivery_digest(app_dir, &plan, &manifest.json).map_err(Failure::check)?
+        } else {
+            None
+        };
         delivery_json = delivery::record_ios_needs(
             &bundle,
             delivery_json,
@@ -543,6 +548,7 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             app_dir,
             &manifest,
             own.config.app_secrets || origin.as_ref().is_some_and(|app| app.account_secrets),
+            app_code_digest.as_deref(),
         )?;
         own.config.uikit.delivery_check = delivery_json.is_some();
         own.config.update_refusals = exact_core_plan::host_facts::reads_delivery_refusal(&plan);
@@ -1136,15 +1142,23 @@ pub(super) fn link(inputs: BuildInputs<'_>, action: BuildAction<'_>) -> Result<O
             .keys()
             .any(|key| key.starts_with("UIApplicationShortcutItems"));
         hooks.prepare_background(
+            app_dir,
             &identifier,
             &manifest,
             &plan,
             app_bytecode.as_deref(),
             own.packages.launches(),
         )?;
-        if app_http && !hooks.background_tasks.is_empty() {
+        let ibex_bg_http = app_http && (ibex_carrier || !app_code);
+        if ibex_bg_http && hooks.has_script_background_tasks() {
             header += http_links::WAKE_HTTP_HEADER;
             sources.swift(true, "background/WakeHTTP");
+        }
+        if !hooks.compiled_background_handlers.is_empty() {
+            header += app_code::BACKGROUND_LIBRARY_HEADER;
+            if app_http && hooks.has_compiled_background_tasks() {
+                header += app_code::BACKGROUND_LIBRARY_HTTP_HEADER;
+            }
         }
         hooks.select_image_readers(&plan, reloadable);
         hooks.link_images(

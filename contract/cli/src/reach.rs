@@ -77,10 +77,16 @@ pub(crate) fn from_manifest(
             if !exact_core_plan::app_source_names(plan).any(|s| s == name)
                 || !app_root.join("app.ts").is_file()
             {
-                if app_root.join("app.rs").is_file() && !app_root.join("app.ts").is_file() {
-                    return Err(error(
-                        "Remove dataActor from app.json, or move its sources to app.ts; a data actor cannot use app.rs.".into(),
-                    ));
+                if exact_library_build::file(app_root).is_some()
+                    && !app_root.join("app.ts").is_file()
+                {
+                    let file = exact_library_build::detect(app_root)
+                        .ok()
+                        .flatten()
+                        .map_or(exact_library_build::FILE, |(lang, _)| lang.file_name());
+                    return Err(error(format!(
+                        "Remove dataActor from app.json, or move its sources to app.ts; a data actor is for app.ts ({file} keeps its own state)."
+                    )));
                 }
                 return Err(error(format!(
                     "Declare `{name}` as an app source in Contract and export it from app.ts."

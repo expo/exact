@@ -1396,8 +1396,11 @@ mod http_cookies;
 pub mod ibex_carrier;
 #[cfg(exact_app_secrets)]
 pub mod kept_secrets;
+#[cfg(exact_app_library)]
+pub mod library_background;
 #[cfg(all(exact_app_library, exact_app_http))]
-mod library_http;
+#[doc(hidden)]
+pub mod library_http;
 #[cfg(any(
     exact_mac_store,
     exact_live_queries,

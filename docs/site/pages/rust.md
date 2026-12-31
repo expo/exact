@@ -171,7 +171,7 @@ The struct lives as long as the app runs, or until the person signs out of an ac
 
 Do not keep an app's data in a `static`. A `static` outlives a sign-out.
 
-To keep data between launches, use a [collection](data.md) in an app without `app.rs`, or send it to your server. An app with `app.rs` cannot declare a collection yet.
+To keep data between launches, declare a [collection](data.md) beside `app.rs` (your Rust sources receive collection rows and return values that Contract writes to the collection), or send data to your server.
 
 ## Send a request
 
@@ -404,13 +404,20 @@ WidgetKit enforces its own operating-system limits on every widget extension:
 
 For web pages rendered at build time (`render=build` or `web.url_states`) and for first-frame baking, Exact compiles `app.rs` for the build machine and calls its pure sources natively during the build. A source that sends an HTTP request, reads the system clock, or keeps state between calls is never fixed silently: build-time web rendering refuses it with the reason, and native hosts leave it live at runtime.
 
-### Current limits
+### Combining `app.rs` with other Exact features
 
-Some features do not work with `app.rs` yet, and `exact check` names the one that is in the way:
+`app.rs` works alongside Exact's other features wherever the host supports them:
 
-- collections, signed updates, `dataActor`, and a data-query crate in `rust.module.package` (a drawing-only `export_draw!` crate for a 2D canvas is allowed beside `app.rs`)
-- on an iPhone, also `background_tasks`, a Rust 3D world, and a prebuilt host pack
+- **Collections:** Declare `collection` beside `app.rs` on macOS, iOS, Android, Linux, and `exact test`. Rust sources read collection rows and answer mutations that Contract writes back through the engine, without requiring `app.ts`.
+- **Canvases and drawings:** Combine `app.rs` with 2D `export_draw!` crates, Rust 3D `worlds`, `surfaces`, `@exact/shader` on the web, and `host.linux.drawing` on Linux.
+- **Signed updates:** Use `delivery.json` (and `host.linux.updates` on Linux) beside `app.rs`. Updates replace Contract screens and `app.ts` over the air while keeping the installed compiled library; Exact pins the compiled library's source, exported types, grants, and dependencies by digest (LLP 1172.014 E7) and refuses any update that requires a different compiled library.
+- **Background tasks and live activities:** Declare `background_tasks` and live activity `press` handlers answered directly by `app.rs` on iOS without linking a JavaScript engine.
+- **Modules:** Combine `app.rs` with native `modules/`, `rust.module.package` query crates, web `modules: ["app-sources"]`, and `host.macos.store` (`store.rs`). Each source belongs to one owner.
+- **Data actors:** Use `dataActor` in `app.ts` beside `app.rs` (including direct `exact:app` and `exact:table` calls) on macOS, iOS, the web, and `exact test`.
+- **Build-time web pages:** Mix `render=build` routes backed by pure `app.rs` sources with `render=client` routes backed by impure `app.rs` sources in the same web app.
 
-On Linux and Windows, apps with `app.rs` (or `app.c`) work with native modules, `copyText`, the uniform renderer, `surfaces`, `iframe`, `event_streams` (SSE and WebSocket), and on Linux also local reminders, live activities, `host.linux.store` document stores, and `host.linux.drawing` canvases; on Windows, single-file portable `--release --out Foo.exe` builds embed the compiled library and need no `clang-cl` when standalone.
+### Platform and packaging limits
 
-`exact dev` cannot run an app on an iPhone. Use the Simulator, or build for the phone.
+- Prebuilt host packs (`--host-pack`) on Apple hosts and Windows cannot link compiled app code; omit `--host-pack` to build from source.
+- Features a host does not offer at all remain unavailable on that host (for example, collections on static web and Windows, `dataActor` on Android, Linux, and Windows, and 2D `export_draw!` canvases on macOS).
+- `exact dev` cannot run an app on a physical iPhone (use the Simulator, or build for the phone). `exact dev android` runs from an installed Exact toolchain without a source checkout.

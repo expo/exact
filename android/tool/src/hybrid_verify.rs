@@ -1139,7 +1139,13 @@ fn verify_folder(
         &dex_classes,
         &android_dynsym,
     )?;
-    collection::check(records.as_deref(), raw_plan, &dex_classes, &android_dynsym)?;
+    collection::check(
+        records.as_deref(),
+        raw_plan,
+        &dex_classes,
+        &android_dynsym,
+        options.all_features,
+    )?;
     // Native-view P9 isolation / presence check (LLP 1024).
     let uses_native_views = local_views || exact_core_link::plan_uses_native_views(&decoded_plan);
     if let Some(expected_nv) = options.expect_native_views {

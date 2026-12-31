@@ -235,7 +235,7 @@ pub(super) fn describe(
     }
     let sources = Sources::collect(root, plan)?;
     let script = match app_code {
-        Some(code) => !code.script_sources.is_empty(),
+        Some(code) => root.join("app.ts").is_file() && !code.script_sources.is_empty(),
         None => root.join("app.ts").exists(),
     };
     if script {
@@ -311,7 +311,7 @@ pub(super) fn window(
 ) -> Result<api::App, api::Refusals> {
     let root = map.compiled_app_root();
     let script = match app_code {
-        Some(code) => !code.script_sources.is_empty(),
+        Some(code) => root.join("app.ts").is_file() && !code.script_sources.is_empty(),
         None => root.join("app.ts").exists(),
     };
     let services = api::providers::WindowServices::select(
@@ -1065,7 +1065,7 @@ pub(super) fn sdk_root() -> Result<PathBuf, String> {
     ))
 }
 
-fn sdk_key(sdk: &Path) -> Result<[u8; 32], String> {
+pub(super) fn sdk_key(sdk: &Path) -> Result<[u8; 32], String> {
     if sdk == contract::root::checkout() {
         return Ok(Sha256::digest(sdk.as_os_str().as_encoded_bytes()).into());
     }
@@ -1159,8 +1159,11 @@ pub(super) fn link(
         features.push_str(r#"", "uniform"#);
         lock = format!("uniform-{lock}");
     }
-    let script =
-        matches!(&app.payload, Some(api::Payload::Providers(data)) if data.module.is_some());
+    let script = match &app.payload {
+        Some(api::Payload::Providers(data)) => data.module.is_some(),
+        Some(api::Payload::Account(account)) => account.module.is_some(),
+        _ => false,
+    };
     let mut read = std::collections::BTreeSet::new();
     let mut bound = app.clone();
     if let Some(code) = &mut bound.app_code {
@@ -1238,170 +1241,6 @@ pub(super) fn link(
             }
             Ok(())
         },
-    )?;
-    fs::write(output.join("app.exact"), data).map_err(|e| format!("app.exact: {e}"))?;
-    Ok(read)
-}
-
-/// Compiles a single-app Linux presenter linking compiled app code beside live activities or a
-/// document store (`host.linux.store`), avoiding prebuilt binary-matrix multiplication.
-pub(super) fn link_app_code_host(
-    root: &Path,
-    app: &api::App,
-    plan: &Plan,
-    release: bool,
-    output: &Path,
-) -> Result<std::collections::BTreeSet<PathBuf>, String> {
-    let sdk = sdk_root()?;
-    let host = sdk.join("host/linux");
-    let provider = app.provider(plan);
-    let mut bound = app.clone();
-    let lib_path = output.join(api::app_code::FILE);
-    let read = crate::ops::stage::build_app_code(
-        root,
-        &root.join("target/exact-linux/app-code"),
-        exact_library_build::Host::Linux,
-        plan,
-        release,
-        &lib_path,
-    )?;
-    let http = if let Some(code) = &mut bound.app_code {
-        code.seal(&lib_path)?;
-        code.http
-    } else {
-        false
-    };
-    let push_window_parts = |f: &mut Vec<&str>| {
-        if api::iframe(plan) {
-            f.push("reader");
-        }
-        if api::opens_browser(plan) {
-            f.push("web-links");
-        }
-        if api::status_item(plan) {
-            f.push("tray");
-        }
-        if bound.surfaces.is_some() {
-            f.push("surfaces");
-        }
-        if api::videos::used(plan) {
-            f.push("videos");
-        }
-        if api::clock(&bound, plan) {
-            f.push("wall-clock");
-        }
-        if !bound.streams.is_empty() {
-            f.push(if api::sockets(&bound.streams) {
-                "socket-streams"
-            } else {
-                "event-streams"
-            });
-        }
-    };
-    let (mut features, entry_call) = match provider.base() {
-        api::Provider::AppCode => {
-            let mut f = vec!["desktop-app-code"];
-            push_window_parts(&mut f);
-            (
-                f,
-                "exact_linux::desktop::app_code::run::<false>()".to_owned(),
-            )
-        }
-        api::Provider::AppCodeHttp => {
-            let mut f = vec!["desktop-app-code-http"];
-            push_window_parts(&mut f);
-            (
-                f,
-                "exact_linux::desktop::app_code::run::<true>()".to_owned(),
-            )
-        }
-        api::Provider::ScriptAppCode => {
-            let mut f = vec!["desktop-script-app-code"];
-            push_window_parts(&mut f);
-            (
-                f,
-                "exact_linux::desktop::app_code::run_script::<false, ()>()".to_owned(),
-            )
-        }
-        api::Provider::ScriptAppCodeHttp => {
-            let mut f = vec!["desktop-script-app-code-http"];
-            push_window_parts(&mut f);
-            (
-                f,
-                "exact_linux::desktop::app_code::run_script::<true, std::sync::Arc<exact_linux::app_files::AppFiles>>()"
-                    .to_owned(),
-            )
-        }
-        api::Provider::Activities => {
-            let f = match http {
-                true => vec!["activities", "app-code-http"],
-                false => vec!["activities", "app-code"],
-            };
-            (
-                f,
-                format!("exact_linux::desktop::activity::installed_app_code::<{http}>()"),
-            )
-        }
-        api::Provider::Documents => {
-            let motion = matches!(provider, api::Provider::MotionWindow(_));
-            let has_script = matches!(
-                &bound.payload,
-                Some(api::Payload::Documents(_, module)) if !module.is_empty()
-            );
-            let mut f = vec!["documents-host"];
-            match (has_script, http) {
-                (true, true) => f.extend(["script", "app-code-direct", "app-code-http"]),
-                (true, false) => f.extend(["script", "app-code-direct"]),
-                (false, true) => f.push("app-code-http"),
-                (false, false) => f.push("app-code"),
-            }
-            push_window_parts(&mut f);
-            (
-                f,
-                format!("exact_linux::desktop::documents::run_app_code::<{motion}, {http}>()"),
-            )
-        }
-        other => return Err(format!("unexpected app-code linked Linux host {other:?}")),
-    };
-    features.sort_unstable();
-    features.dedup();
-    let feature_list = features
-        .iter()
-        .map(|f| format!("{f:?}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let manifest = format!(
-        "[workspace]\nresolver = \"2\"\n\n\
-         [package]\nname = \"exact-linux-provider\"\nversion = \"0.1.0\"\nedition = \"2021\"\npublish = false\n\n\
-         [dependencies]\nexact-linux = {{ path = {}, features = [{feature_list}] }}\n\n\
-         [profile.dev]\ndebug = 0\npanic = \"unwind\"\nincremental = false\n\n\
-         [profile.release]\nopt-level = 2\npanic = \"unwind\"\nstrip = true\n",
-        quoted(&host)?
-    );
-    let mut stage = Stage::default();
-    stage.files.insert(
-        "src/main.rs".into(),
-        format!("exact_linux::desktop_main!({entry_call});\n").into_bytes(),
-    );
-    let lock_path = sdk.join("Cargo.lock");
-    let lock =
-        fs::read(&lock_path).map_err(|e| format!("Linux SDK {}: {e}", lock_path.display()))?;
-    let version = sdk_key(&sdk)?;
-    let data = api::encode(&bound, plan)?;
-    let sdk_build = Sdk {
-        host: "Linux",
-        root: &sdk,
-        lock: &lock,
-        manifest: &manifest,
-        builds: &root.join("target/exact-linux/modules/v1"),
-        key: version,
-    };
-    sdk_build.build(
-        &stage,
-        "cargo".as_ref(),
-        release,
-        ("exact-linux-provider", &output.join("app")),
-        |_, _, _| Ok(()),
     )?;
     fs::write(output.join("app.exact"), data).map_err(|e| format!("app.exact: {e}"))?;
     Ok(read)

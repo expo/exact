@@ -1100,3 +1100,91 @@ fn seeded_only_a_program_that_runs_typescript_needs_clang() {
     assert!(!super::needs_clang(Runner::Sockets, false));
     assert!(!super::needs_clang(Runner::Standard, false));
 }
+
+#[test]
+fn app_rs_combines_with_rust_queries_surfaces_and_modules_on_windows() {
+    let sdk = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("logic/src")).unwrap();
+    std::fs::create_dir_all(root.join("data/src")).unwrap();
+    std::fs::write(
+        root.join("data/Cargo.toml"),
+        format!(
+            "[package]\nname = \"combo-data\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nexact-data-seam = {{ path = {:?} }}\n",
+            sdk.join("data/seam")
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("data/src/lib.rs"),
+        "#[derive(Default)]\npub struct Reader;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("logic/Cargo.toml"),
+        format!(
+            "[package]\nname = \"combo-logic\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\ncrate-type = [\"cdylib\"]\n\n[dependencies]\ncombo-data = {{ path = \"../data\" }}\nexact-logic-abi = {{ path = {:?} }}\n",
+            sdk.join("logic/abi")
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("logic/src/lib.rs"),
+        "exact_logic_abi::export!(combo_data::Reader, combo_data::Reader::default());\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"dev.exact.win.combo","name":"WinCombo"},"rust":{"module":{"package":"combo-logic"}},"surfaces":{"meter":"meter::Meter"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("app.contract"),
+        r#"component App:
+  resource a = fromRs() as shape string
+  resource b = fromModule() as shape string
+  view:
+    column:
+      text a
+      text b
+      canvas surface=meter width=100 height=40
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("app.rs"),
+        r#"use exact_app::Error;
+#[derive(Default)]
+struct App;
+exact_app::export!(App: fromRs);
+impl App {
+    async fn from_rs(&self) -> Result<String, Error> { Ok("rs".into()) }
+}
+"#,
+    )
+    .unwrap();
+    let package = super::super::compile(root, false).unwrap();
+    assert!(package.app.app_code.is_some());
+    assert!(!package.app.script);
+    let (stage, _plan) = package.modules.as_ref().unwrap();
+    let (_, query_names) = stage.queries.as_ref().unwrap();
+    assert_eq!(query_names, &vec!["fromModule".to_owned()]);
+    let (generated, manifest) = super::program_for(
+        (stage, false, false, Some((false, false))),
+        sdk,
+        package.runner,
+        package.app.providers.as_deref().unwrap(),
+        &[],
+        Some(([0; 32], false)),
+    )
+    .unwrap();
+    assert!(manifest.contains("\"queries\""), "{manifest}");
+    assert!(manifest.contains("\"app-code\""), "{manifest}");
+    assert!(manifest.contains("\"surfaces\""), "{manifest}");
+    let main = String::from_utf8_lossy(&generated.files["src/main.rs"]);
+    assert!(main.contains("[\"fromModule\"]"), "{main}");
+    assert!(!main.contains("\"fromRs\""), "{main}");
+}

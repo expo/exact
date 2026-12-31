@@ -315,4 +315,37 @@ component App:
         .unwrap()
         .expect("closed pure app.rs should fold");
     assert!(exact_core_plan::app_sources(&folded).is_empty());
+
+    // 9. Pure app.rs stays live (not folded) when background_tasks, live_activities press,
+    //    or delivery.json is declared so the compiled library links at runtime.
+    let bg_app = temp.path().join("bg-live");
+    write_app(
+        &bg_app,
+        r#"{"app":{"id":"dev.exact.bg","name":"Bg"},"background_tasks":[{"id":"refresh","kind":"refresh","handler":"greeting"}]}"#,
+        closed_contract,
+        Some(SIMPLE_APP_RS),
+        None,
+    );
+    assert!(
+        crate::rust_snapshot::fold_app_code(&bg_app, &compiled)
+            .unwrap()
+            .is_none(),
+        "background_tasks must keep compiled app code live instead of folding it away"
+    );
+
+    let deliv_app = temp.path().join("delivery-live");
+    write_app(
+        &deliv_app,
+        SIMPLE_MANIFEST,
+        closed_contract,
+        Some(SIMPLE_APP_RS),
+        None,
+    );
+    fs::write(deliv_app.join("delivery.json"), "{}").unwrap();
+    assert!(
+        crate::rust_snapshot::fold_app_code(&deliv_app, &compiled)
+            .unwrap()
+            .is_none(),
+        "delivery.json must keep compiled app code live so its digest is linked"
+    );
 }

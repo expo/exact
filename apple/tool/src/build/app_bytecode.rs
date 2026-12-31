@@ -18,8 +18,12 @@ pub(super) fn admit_origin(plan: &Plan, map: &SourceMap) -> super::Result<()> {
         finding.range = range.or_else(|| super::origin::collection_declaration_range(map));
         finding
     };
+    let own = super::app_code::sources(map.compiled_app_root()).unwrap_or_default();
     let mut findings = Vec::new();
     for name in exact_core_plan::app_source_names(plan) {
+        if own.iter().any(|s| s == name) {
+            continue;
+        }
         let range = map.collection_call(name).map(|(file, text, range)| {
             Range::in_text(file.to_string_lossy(), text, range.start, range.end)
         });
@@ -47,11 +51,7 @@ pub(super) fn admit_origin(plan: &Plan, map: &SourceMap) -> super::Result<()> {
 /// select the store. A precompiled module can be older than the names that `app.json` and the
 /// plan reserve now, and `app.ts` can import a file that the check of the Contract does not read.
 /// `host` names the platform in a refusal of a presence policy.
-pub fn admit_kept(
-    host: &str,
-    bytes: &[u8],
-    reserved: &Reservations,
-) -> Result<(), String> {
+pub fn admit_kept(host: &str, bytes: &[u8], reserved: &Reservations) -> Result<(), String> {
     let kept = &exact_js_ibex::secret_grants(bytes).unwrap_or_default();
     return_if!(kept.is_empty() => Ok(()));
     let names = kept
