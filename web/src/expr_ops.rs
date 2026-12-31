@@ -672,7 +672,8 @@ pub(super) fn lower_ops(
                     let d = &plan.derives[id as usize];
                     let kind = plan.type_(d.ty).kind;
                     let option = kind == TypeKind::Option;
-                    let mut read = crate::derive::call(plan, id, scope)?;
+                    let field = ops.get(at + 1).is_some_and(|next| next.op == Opcode::Field);
+                    let mut read = crate::derive::read(plan, id, scope, field)?;
                     // A callback changes its arguments but keeps the enclosing
                     // row. Read lazily so an empty list or skipped branch cannot
                     // refuse. Development charges each read of a row's list steps.

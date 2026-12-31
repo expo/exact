@@ -61,6 +61,105 @@ final class BarEditor: UITextField {
 }
 
 extension ChromeBarItemsMain {
+  static func checkCenter(_ session: SessionView, _ snap: Snapshot, _ bar: UINavigationItem) {
+    snap.store.texts[(UInt64(SceneTable.chrome.rawValue) << 32) | 20] = "Draft"
+    snap.chromeItems[22]?.flags = 1 | 3 << 23
+    snap.chromeItems[23]?.flags = 3 | 3 << 23
+    snap.chromeItems[25]?.flags = 1 | 1 << 28
+    for mode: UInt32 in [3, 4] {
+      snap.chromes[20]?.title_mode = mode
+      session.applyNavigationChrome(changed: true, coverage: [21])
+      let view = session.navigation[1]!.view!
+      for width: CGFloat in [834, 375, 834] {
+        view.frame.size.width = width
+        view.layoutIfNeeded()
+        check(bar.centerItemGroups.count == 2, "resize dropped a center action")
+      }
+      let center = bar.centerItemGroups.flatMap(\.barButtonItems)
+      check(bar.style == (mode == 3 ? .editor : .browser), "lost navigation style")
+      check(
+        bar.title == "Draft" && center.map(\.title) == ["Undo", "Done"] && !center[1].isEnabled
+          && bar.anchor(for: center[0]) === center[0]
+          && bar.rightBarButtonItems?.compactMap(\.title) == ["Archive"],
+        "lost center actions")
+      let nav = session.navigation[1]!
+      let share = session.projectedBarItems[25]!
+      check(
+        bar.titleMenuProvider?([])?.children.map(\.title) == ["Share"], "missing title commands")
+      check(session.sharingBarItem(25, in: nav.view.window!)?.1 === share, "lost title menu owner")
+      check(barPopoverSource(share) === nav.navigationBar, "title menu must anchor on the bar")
+      center[0].primaryAction?.performWithSender(nil, target: nil)
+      check(session.pressed.map(\.0) == [22], "center action must fire once")
+      session.pressed.removeAll()
+    }
+    bar.titleMenuProvider = { _ in UIMenu(title: "Module", children: []) }
+    snap.chromeItems[25]?.flags = 1
+    snap.chromes[20]?.title_mode = 0
+    snap.chromeItems[22]?.flags = 1 | 2 << 21
+    snap.chromeItems[23]?.flags = 1
+    session.applyNavigationChrome(changed: true, coverage: [21])
+    check(bar.style == .navigator && bar.centerItemGroups.isEmpty, "stale center actions")
+    check(bar.titleMenuProvider?([])?.title == "Module", "lost module title menu")
+    bar.titleMenuProvider = nil
+  }
+
+  static func checkTitleMenu(_ session: SessionView, _ snap: Snapshot, _ item: UINavigationItem) {
+    let kids = snap.kids[21]!
+    let titles = item.rightBarButtonItems?.map(\.title)
+    let placement: UInt32 = 1 << 28
+    let table = UInt64(SceneTable.chromeitem.rawValue) << 32
+    snap.store.texts[table | 68] = "9:Duplicate0:0:"
+    snap.store.texts[table | 69] = "6:Export0:0:"
+    snap.kids[21] = kids + [68, 69]
+    for id: UInt32 in 68...69 {
+      snap.chromeItems[id] = ExactSceneChromeItem(
+        node: id, route: 20, header: 21, ordinal: id, flags: placement | 1)
+    }
+    snap.chromeItems[69]?.flags |= 2
+    func refresh() {
+      session.applyNavigationChrome(changed: false, coverage: [], itemRoutes: [20])
+    }
+    refresh()
+    let rename = UIAction(title: "Rename") { _ in }
+    func actions() -> [UIAction] {
+      item.titleMenuProvider?([rename])?.children.compactMap { $0 as? UIAction } ?? []
+    }
+    let plain = actions()
+    check(plain.map(\.title) == ["Duplicate", "Export"], "missing title commands")
+    check(item.rightBarButtonItems?.map(\.title) == titles, "title menu changed the bar buttons")
+    check(plain[1].attributes.contains(.disabled), "menu enabled a disabled command")
+    session.pressed.removeAll()
+    for action in plain { action.performWithSender(nil, target: nil) }
+    snap.generations[68] = 9
+    refresh()
+    plain[0].performWithSender(nil, target: nil)
+    check(session.pressed.map(\.0) == [68], "stale or disabled title command fired")
+    session.pressed.removeAll()
+    snap.kinds[67] = .field
+    snap.kids[21] = kids + [67, 68, 69]
+    snap.chromeItems[67] = ExactSceneChromeItem(
+      node: 67, route: 20, header: 21, ordinal: 0, flags: 1 << 25)
+    refresh()
+    check(actions().map(\.title) == ["Rename", "Duplicate", "Export"], "missing Rename")
+    snap.chromeItems[67]?.flags |= 2
+    refresh()
+    check(actions().map(\.title) == ["Duplicate", "Export"], "read-only menu changed")
+    snap.chromeItems[67]?.flags = 1 << 25
+    snap.kids[21] = kids + [67]
+    for id: UInt32 in 68...69 {
+      snap.chromeItems[id] = nil
+      snap.store.texts[table | UInt64(id)] = nil
+    }
+    snap.generations[68] = nil
+    refresh()
+    check(actions().map(\.title) == ["Rename"], "last command removed Rename")
+    snap.chromeItems[67] = nil
+    snap.kinds[67] = nil
+    snap.kids[21] = kids
+    refresh()
+    check(item.titleMenuProvider == nil, "empty title menu remained")
+  }
+
   static func checkPlacedShortcut(
     _ screen: ScreenController, _ host: SessionView, _ scene: Snapshot
   ) {

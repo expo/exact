@@ -726,12 +726,12 @@ pub fn schema() -> ModuleSchema {
                 limited(
                     Target::Linux,
                     "org.freedesktop.portal.Notification",
-                    vec!["local".into(), "dismiss".into(), "badge".into()],
+                    vec!["status".into(), "permission".into(), "local".into(), "dismiss".into(), "badge".into()],
                 ),
                 limited(
                     Target::Windows,
                     "ToastNotificationManager, ITaskbarList3",
-                    vec!["local".into(), "dismiss".into(), "badge".into()],
+                    vec!["status".into(), "permission".into(), "local".into(), "dismiss".into(), "badge".into()],
                 ),
                 refused(Target::Tvos, "tvOS does not show interactive notification banners."),
             ],

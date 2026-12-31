@@ -35,6 +35,7 @@ pub use margin_trim::BlockMarginTrim;
 mod overflow_seed;
 #[cfg(all(test, debug_assertions))]
 mod place_seed;
+mod plain_text;
 mod position;
 pub mod positioned;
 mod resume;
