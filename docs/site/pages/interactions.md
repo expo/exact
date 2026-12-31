@@ -1184,6 +1184,8 @@ component App:
 
 On iOS and macOS, put the bar and the list in the same relative column. The list fills the column, so rows can scroll behind the bar. On the bar, `-exact-scroll-content-inset="bottom #books 8px"` reserves the bar’s height for the list with `id="books"` and its vertical scroll indicator. The last row gets another 8 points of space. Omit `8px` for no extra gap.
 
+If a bar stays mounted as the pane changes, use the same condition for the list’s `id=(compact ? "books" : "detail-books")` and the bar’s `-exact-scroll-content-inset=(compact ? "bottom #books 8px" : "bottom #detail-books 8px")`. Both choices must be literal declarations. The previous list loses the bar’s inset as the new list gains it.
+
 ```contract
 component App:
   view:
@@ -1385,6 +1387,8 @@ component Days:
 `mandatory` always rests on an element. `scroll-snap-type="x"` does so only when the scroll ends near one. With `mandatory` on iOS, macOS and Android, a quick flick or trackpad swipe moves on to the next element even when it is short, and a strong one can pass several. A finger that stops before it lifts leaves the scroller at the nearest element. On the web, iOS, Android and macOS, a scroller that rests on an element stays on it when the window changes size or content arrives in front of it. For pages, give each child `width="100%"` and `scroll-snap-align="start"`. On iOS such pages run from edge to edge, also beside a camera. Keep their content clear of it with `padding-left="env(safe-area-inset-left)"` and `padding-right="env(safe-area-inset-right)"`. All hosts take these two attributes on a `scroll`.
 
 On the web, iOS, macOS and Android, set `scroll-snap-stop="always"` on each card to advance one card per flick. On macOS, the trackpad can carry the rail past a card during momentum. When momentum ends, the rail settles on the first marked card it crossed. Other hosts refuse the attribute at `exact check`.
+
+On iOS, VoiceOver can announce the month a calendar scrolls to in place of the page number. Put `role="status" aria-live="off"` on the snap target in a `scroll` or `list`. Give it an `aria-label` such as `"March 2027"`, or let a `text` target supply its own words. UIKit asks for the status at the new position, even when a flick skips several months. With `aria-live="off"`, updating the month sends no separate live announcement. Leave off the status to keep the system announcement.
 
 ### Know which card a scroll rests on
 
@@ -1674,7 +1678,9 @@ On macOS, build a standalone app without an origin. Linux and Windows refuse a v
 
 A strip can also [run from right to left](#run-a-strip-from-right-to-left).
 
-On iOS and macOS, bind a virtualized list to the keys you want to use in a batch action. Keep the keys in an optional list to switch between opening a row and selecting it. With `none`, tapping a card opens it. Assign `some([])` to start selecting and `none` to finish.
+On iOS and macOS, bind a virtualized list to the keys you want to use in a batch action. Keep the keys in an optional list. When its value is `none`, tapping a row runs the row’s own `press` action. Assign `some([])` to start selecting rows with no keys selected. Assign `none` to finish.
+
+In this example, tapping B outside selection mode calls `open("B")`, which stores `"B"` in `opened`. In selection mode, tapping B changes `selected` instead.
 
 ```contract
 component Cards:
@@ -2391,6 +2397,20 @@ component Meal:
 ```
 
 Write a nonnegative number literal. With `cardInset=8`, the card starts 24 points from the panel edge. Headers and footers add the platform’s row inset to the card inset on each side. Padding on a header or footer overrides that side’s default. The list still respects safe areas. The `"grouped"` style keeps its platform margins.
+
+To measure padding from the card edges, put `margin-inline="-exact-card"` directly on a section’s `header` or `footer` in an `inset-grouped` or `grouped` list. The label takes the card’s margins and starts with zero horizontal padding. Keep other horizontal margins off the label and its classes. For example, `margin-inline-start=8` replaces the card’s leading margin with 8 points.
+
+This title wraps 10 points inside the leading edge and 6 inside the trailing edge, even when the sheet resizes. The two distances swap sides in right-to-left text.
+
+```contract
+component Sample:
+  view:
+    list listStyle="inset-grouped" width="100%" height="100%":
+      section:
+        header margin-inline="-exact-card" padding-inline="10px 6px":
+          text "Section"
+        text "One serving"
+```
 
 ### Compact sections and prominent headings
 

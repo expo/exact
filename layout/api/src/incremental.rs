@@ -958,6 +958,14 @@ impl LayoutJob {
         if change != crate::style::StyleChangeKind::SelfOnly {
             self.child_changed(key);
         }
+        // Nothing asks a span again, but its parent or its old containing block can go on under the
+        // number of the run in its record.
+        if self.tree.parent(key).is_some_and(|parent| {
+            let solver = self.tree.style(parent).display.child_solver();
+            observe::has_no_record(solver, self.tree.style(key))
+        }) {
+            self.forget_parent_run(key, placed_by);
+        }
         if change != crate::style::StyleChangeKind::PlacementOnly {
             self.state.txn.mark_dirty(key);
         }

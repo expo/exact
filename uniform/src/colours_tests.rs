@@ -223,11 +223,12 @@ fn the_words_of_an_element_have_both_its_colours() {
         role,
         colour,
     };
-    text.inks = vec![
+    let inks = vec![
         ink(2, GREY, 0, [GREY, BLUE]),
         ink(3, GREY, 0, [GREY, LIME]),
         ink(4, 5, 5, [0; 2]),
     ];
+    text.decor.get_or_insert_default().inks = inks;
     let of = |node, of, role, _| {
         assert_eq!((node, of, role), (24, Use::Ink, 5));
         Some([0x111111ff, 0x222222ff])

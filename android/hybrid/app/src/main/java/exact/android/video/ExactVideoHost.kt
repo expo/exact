@@ -142,7 +142,7 @@ internal class ExactVideoHost(
 
     fun hasLiveVideoSpec(nodeId: Int): Boolean = specs.containsKey(nodeId)
 
-    fun isVideoVisible(nodeId: Int): Boolean = bindings.containsKey(nodeId)
+    fun isVideoVisible(nodeId: Int): Boolean = bindings[nodeId]?.covered == false
 
     fun punchVideoDescendants(
         canvas: Canvas,
@@ -525,21 +525,21 @@ internal class ExactVideoHost(
                 transformFor = canvasView::gestureTransform,
             ) ?: continue
 
-            if (scene.coveredByLaterSibling(
-                    id,
-                    projection.visLeft,
-                    projection.visTop,
-                    projection.visRight,
-                    projection.visBottom,
-                    canvasView::gestureTransform,
-                    viewHeightDp,
-                    strictOpaqueUnrounded = EXACT_NATIVE_VIEWS_ENABLED,
-                    hiddenReorderRowId = hiddenReorderRowId,
-                    density = density,
-                )
-            ) {
-                continue
-            }
+            val covered = scene.coveredByLaterSibling(
+                id,
+                projection.visLeft,
+                projection.visTop,
+                projection.visRight,
+                projection.visBottom,
+                canvasView::gestureTransform,
+                viewHeightDp,
+                strictOpaqueUnrounded = EXACT_NATIVE_VIEWS_ENABLED,
+                hiddenReorderRowId = hiddenReorderRowId,
+                density = density,
+            )
+            // A video plays on under a box, as in HTML: an app can keep the box until `playing`.
+            // A paused one leaves its decoder to the other videos of the page.
+            if (covered && staysPaused(node, spec)) continue
 
             live.add(id)
             if (!spec.stacked) ensureHardwareLayer()
@@ -564,6 +564,11 @@ internal class ExactVideoHost(
                 node = node,
                 density = density,
             )
+            if (binding.covered != covered) {
+                binding.covered = covered
+                visibilityChanged = true
+                if (EXACT_VIDEO_CONTROLS_ENABLED) syncControlsAttachment(binding, spec)
+            }
             watchPlayback(binding, spec, forceRebuild = isNew)
             if (EXACT_VIDEO_CONTROLS_ENABLED) binding.controls?.setInteractive(isControlsInteractive(node))
         }
@@ -607,7 +612,7 @@ internal class ExactVideoHost(
         if (PLAYER_REPORTS) for (id in specs.keys) reportState(id)
         syncStackOrder(live)
         if (EXACT_NATIVE_VIEWS_ENABLED) {
-            val nextVisibleAnc = computeVideoAncestors(scene, bindings.keys)
+            val nextVisibleAnc = computeVideoAncestors(scene, bindings.keys.filterTo(HashSet(), ::isVideoVisible))
             val prevVisibleAnc = visibleAncestors
             if (prevVisibleAnc == null || nextVisibleAnc != prevVisibleAnc) {
                 if (prevVisibleAnc != null) {
@@ -878,6 +883,14 @@ internal class ExactVideoHost(
     private fun effectivePaused(binding: VideoBinding): Boolean =
         binding.userPausedOverride?.paused ?: binding.spec.paused
 
+    /** [effectivePaused] for the next [spec] of a video, which can have no player now. */
+    private fun staysPaused(node: SceneNode, spec: VideoSpec): Boolean {
+        val binding = bindings[node.id]?.takeIf { it.generation == node.generation && it.shows(spec) }
+        val choice = if (binding != null) spec.keepPause(binding.userPausedOverride, binding.spec.paused)
+        else savedPositions.peek(node.id, node.generation, spec.src, spec.bundled)?.userPausedOverride
+        return choice?.paused ?: spec.paused
+    }
+
     private fun effectiveMuted(binding: VideoBinding): Boolean =
         binding.userMutedOverride ?: binding.spec.muted
 
@@ -1020,7 +1033,8 @@ internal class ExactVideoHost(
     }
 
     private fun syncControlsAttachment(binding: VideoBinding, spec: VideoSpec) {
-        if (spec.controls) {
+        // The bar lies above the canvas, so it would show over the box that covers the video.
+        if (spec.controls && !binding.covered) {
             if (binding.controls == null) {
                 binding.controls = ExactVideoControls(
                     context = context,
@@ -1038,10 +1052,12 @@ internal class ExactVideoHost(
                     readDurationMs = { withPreparedPlayer(binding, 0) { it.duration.coerceAtLeast(0) } },
                 )
             }
-        } else if (binding.controls != null) {
+        } else {
             binding.controls?.detach()
             binding.controls = null
-            if (binding.userMutedOverride != null) binding.hasAppliedPlayback = false
+        }
+        if (!spec.controls && binding.userMutedOverride != null) {
+            binding.hasAppliedPlayback = false
             binding.userMutedOverride = null
         }
     }

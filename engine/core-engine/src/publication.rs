@@ -387,11 +387,15 @@ impl<const SELECT: u32> Sites<SELECT> {
         }
         #[cfg(exact_geometry_observers)]
         input::observations::project(&self.plan, site.declaration, core, row, node, sides);
+        #[cfg(any(exact_native, exact_box_paint))]
+        if let Some(paint) = &paint {
+            let style = computed_style.as_deref();
+            crate::box_paint::publish(sides, node, [width, height], row, style, paint);
+        }
         #[cfg(exact_native)]
         crate::native::present::<SELECT>(
             core,
             sides,
-            [width, height],
             node,
             kind,
             row,
@@ -399,6 +403,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             paint.as_ref(),
             presentation,
         )?;
+        #[cfg(all(exact_native, feature = "uniform"))]
+        self.spinner_ink(core, sides, node, kind, row);
         #[cfg(exact_native)]
         if let Some(owner) = paint.as_ref().and_then(|p| p.press_owner) {
             self.place_press(sides, node, core, row.id, owner);
@@ -550,10 +556,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                 SELECT & exact_core_plan::PROPERTY_WORDS != 0,
             ) {
                 let rank = i64::from(positioned || policy);
-                side(
-                    sides,
-                    exact_scene::PaintOrder::new(node, rank, 0, policy.into()),
-                );
+                let order = exact_scene::PaintOrder::new(node, rank, 0, policy.into());
+                side(sides, order);
             }
         }
         // An authored direction sets the inline start of text, progress and a button's caption, and
@@ -823,10 +827,8 @@ impl<const SELECT: u32> Sites<SELECT> {
                     #[cfg(exact_slider_limits)]
                     if kind == Kind::Range {
                         if let Some((low, high)) = crate::carried::slider_limits(&row.properties) {
-                            side(
-                                sides,
-                                exact_scene::SliderLimits::new(node, low as f32, high as f32),
-                            );
+                            let [low, high] = [low, high].map(|limit| limit as f32);
+                            side(sides, exact_scene::SliderLimits::new(node, low, high));
                         }
                     }
                     side(sides, fc);

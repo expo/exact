@@ -1127,7 +1127,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "fallback", fallback);
     let has_id_queries = plan.route_params.iter().any(|p| p.is_query && p.identity);
     let source = select_template(&source, "id-queries", has_id_queries);
-    let source = select_template(&source, "answers", sources::drops_answers(plan));
+    let source = sources::mark_reset(plan, &source)?;
     let source = select_template(&source, "router-store", ops.store);
     let source = select_template(&source, "project-router", ops.capture_on_write);
     let source = select_template(&source, "guard-reset", refusable_tabs(plan));

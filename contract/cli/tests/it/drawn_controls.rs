@@ -282,3 +282,107 @@ fn a_menus_button_shows_that_it_opens_one() {
     let arrow = Some("symbol:sf/chevron.down");
     assert!(rows.any(|id| plan.binding(id).direct_text(&plan) == arrow));
 }
+
+/// The style of the node `at` with the uniform renderer.
+fn style(page: &str) -> StyleProps {
+    App::new("uniform", page).at().1
+}
+
+#[test]
+fn a_button_that_is_on_looks_so() {
+    let look = |attrs: &str| {
+        let style = style(&button(attrs));
+        (style.background_color, style.text_color)
+    };
+    let filled = look("buttonStyle=\"filled\"");
+    for state in ["aria-pressed", "role=\"radio\" aria-checked"] {
+        let [on, off] = ["true", "false"].map(|is| format!("{state}={is}"));
+        assert_eq!(look(&on), filled, "{on}");
+        assert_eq!(look(&off), look(""), "{off}");
+        assert_eq!(look(&format!("{on} disabled=true")), filled, "{on}");
+        let off = look(&format!("{off} buttonStyle=\"filled\""));
+        assert_ne!(off, filled, "{state}");
+    }
+    assert_ne!(look("destructive=true"), look(""));
+}
+
+#[test]
+fn a_row_of_tabs_or_radio_buttons_is_a_track_with_the_chosen_one_raised() {
+    let rows = |list: &str, item: &str, attrs: &str, at: [&str; 3]| {
+        let on = if item == "tab" {
+            "aria-selected"
+        } else {
+            "aria-checked"
+        };
+        let [row, first, second] = at;
+        let button = format!("        button \"A\" role=\"{item}\" {on}");
+        style(&format!(
+            "      row role=\"{list}\" aria-label=\"Range\" {attrs} {row}:\n{button}=true {first}\n{button}=false {second}\n"
+        ))
+    };
+    let at = "testId=\"at\"";
+    let places = [[at, "", ""], ["", at, ""], ["", "", at]];
+    for (list, item) in [("tablist", "tab"), ("radiogroup", "radio")] {
+        let part = |attrs| places.map(|at| rows(list, item, attrs, at));
+        let [track, chosen, other] = part("");
+        assert_eq!(track.padding_left, Dimension::Points(2.), "{list}");
+        assert_eq!(
+            other.background_color,
+            StyleProps::default().background_color
+        );
+        assert_ne!(chosen.background_color, track.background_color);
+        assert_eq!(chosen.text_color, other.text_color);
+        let [small, ..] = part("-exact-control-size=\"small\"");
+        assert_ne!(small.border_radius_top_left, track.border_radius_top_left);
+        // Buttons that stand apart are buttons.
+        let [apart, chosen, other] = part("gap=8");
+        assert_eq!(apart.padding_left, Dimension::Points(0.), "{list}");
+        assert_ne!(chosen.text_color, other.text_color);
+    }
+}
+
+#[test]
+fn a_look_is_that_of_its_group_or_of_the_apps_choice() {
+    let save = |attrs: &str| style(&button(attrs));
+    let mini = save("-exact-control-size=\"mini\"");
+    assert_ne!(mini.font_size, save("").font_size);
+    let around = "      row -exact-control-size=\"mini\":\n        button \"Save\" testId=\"at\"\n";
+    assert_eq!(style(around), mini);
+    for (name, word, other) in [
+        ("-exact-control-size", "mini", "medium"),
+        ("-exact-control-size", "extra-large", "medium"),
+        ("-exact-corner-style", "capsule", "dynamic"),
+        ("buttonStyle", "filled", "bordered"),
+        ("buttonStyle", "plain", "bordered"),
+    ] {
+        let choice = |on| save(&format!("{name}=({on} ? \"{word}\" : \"{other}\")"));
+        let said = save(&format!("{name}=\"{word}\""));
+        let paint = |s: StyleProps| {
+            (
+                s.background_color,
+                s.text_color,
+                s.padding_left.clone(),
+                s.font_size,
+                s.border_radius_top_left.clone(),
+            )
+        };
+        assert_ne!(paint(said.clone()), paint(save("")), "{word}");
+        assert_eq!(paint(choice("1 < 2")), paint(said), "{word}");
+        assert_eq!(paint(choice("2 < 1")), paint(save("")), "{word}");
+    }
+}
+
+#[test]
+fn the_second_text_of_a_column_is_a_smaller_line() {
+    let texts = |direction: &str, first: &str, second: &str| {
+        style(&format!(
+            "      button appearance=\"auto\" {direction}:\n        text \"Good\" {first}\n        text \"10 minutes\" {second}\n"
+        ))
+    };
+    let (at, column) = ("testId=\"at\"", "flex-direction=\"column\"");
+    let [title, line] = [texts(column, at, ""), texts(column, "", at)];
+    assert_ne!(line.font_size, title.font_size);
+    assert_eq!(texts("", "", at).font_size, title.font_size);
+    let own = texts(column, "", &format!("{at} font-size=\"20px\""));
+    assert_eq!(own.font_size, 20.);
+}

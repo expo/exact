@@ -57,6 +57,10 @@ unsafe fn given(layer: *mut c_void) -> Option<Retained<CALayer>> {
     unsafe { Retained::retain(layer.cast::<CALayer>()) }
 }
 
+unsafe fn both(layer: *mut c_void, whole: *mut c_void) -> Option<[Retained<CALayer>; 2]> {
+    unsafe { Some([given(layer)?, given(whole)?]) }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn exact_uniform_prepare() {
     View::prepare();
@@ -156,13 +160,14 @@ pub unsafe extern "C" fn exact_uniform_carry(
     view: *mut c_void,
     node: u32,
     layer: *mut c_void,
+    whole: *mut c_void,
     left: f32,
     top: f32,
     right: f32,
     bottom: f32,
 ) {
     let wider = [left, top, right, bottom];
-    unsafe { held(view).carry(node, given(layer), wider) };
+    unsafe { held(view).carry(node, both(layer, whole), wider) };
 }
 
 #[unsafe(no_mangle)]
@@ -170,21 +175,22 @@ pub unsafe extern "C" fn exact_uniform_part(
     view: *mut c_void,
     top: u32,
     layer: *mut c_void,
+    whole: *mut c_void,
     moves: bool,
 ) {
-    unsafe { held(view).part(top, given(layer), moves) };
+    unsafe { held(view).part(top, both(layer, whole), moves) };
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn exact_uniform_moving(
+pub unsafe extern "C" fn exact_uniform_apart(
     view: *mut c_void,
     nodes: *mut u32,
     most: usize,
 ) -> usize {
-    let moving = unsafe { held(view) }.moving();
-    let count = moving.len().min(most);
+    let apart = unsafe { held(view) }.apart();
+    let count = apart.len().min(most);
     // SAFETY: the header says that `most` numbers fit there.
-    unsafe { moving.as_ptr().copy_to(nodes, count) };
+    unsafe { apart.as_ptr().copy_to(nodes, count) };
     count
 }
 

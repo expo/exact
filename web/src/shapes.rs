@@ -64,6 +64,10 @@ pub(crate) fn shared_constants<'a>(
     (declarations, names)
 }
 
+const FLAG_FACTORY: &str = "(k,$slot)=>";
+/// With fewer uses, a page with the shared handler is larger once compressed.
+const FLAG_USES: usize = 16;
+
 impl ViewFunctions {
     // Quoted JS strings escape NUL, so only a marked argument can delimit a literal.
     pub fn literal(&mut self, value: &str) -> String {
@@ -76,22 +80,49 @@ impl ViewFunctions {
         if !std::mem::take(&mut self.literals) {
             return;
         }
-        let literals = self
-            .bodies
-            .iter()
-            .chain([&*view])
-            .flat_map(|body| body.split('\0').skip(1).step_by(2));
+        // A flag factory has a slot at each use. Count the factory alone so
+        // a handler with few uses stays inline with its original slot.
+        fn flag(part: &str) -> Option<(&str, &str)> {
+            part.strip_prefix('@')?.split_once(':')
+        }
+        let parts = || {
+            self.bodies
+                .iter()
+                .chain([&*view])
+                .flat_map(|body| body.split('\0').skip(1).step_by(2))
+        };
+        let mut uses = BTreeMap::new();
+        for (_, factory) in parts().filter_map(flag) {
+            *uses.entry(factory).or_insert(0) += 1;
+        }
+        let literals = parts().filter_map(|part| match flag(part) {
+            Some((_, factory)) => (uses[factory] >= FLAG_USES).then_some(factory),
+            None => Some(part),
+        });
         let (declarations, names) = shared_constants(literals, "j", self.bodies.len());
         for body in self.bodies.iter_mut().chain([view]) {
             if body.contains('\0') {
                 let mut text = String::with_capacity(body.len());
                 for (i, part) in body.split('\0').enumerate() {
-                    let name = names.get(part).filter(|_| i % 2 == 1);
+                    if i % 2 == 0 {
+                        text.push_str(part);
+                        continue;
+                    }
+                    if let Some((slot, factory)) = flag(part) {
+                        if let Some(name) = names.get(factory) {
+                            text.push_str(&format!("{name}(k,{slot})"));
+                        } else {
+                            let press = factory.strip_prefix(FLAG_FACTORY).unwrap();
+                            text.push_str(&press.replace("$slot", slot));
+                        }
+                        continue;
+                    }
+                    let name = names.get(part);
                     let fields = part.strip_prefix('{').and_then(|p| p.strip_suffix('}'));
                     match (name, fields) {
                         (Some(name), _) => text.push_str(name),
                         // An unshared record needs no object of its own to spread.
-                        (None, Some(fields)) if i % 2 == 1 && text.ends_with("...") => {
+                        (None, Some(fields)) if text.ends_with("...") => {
                             text.truncate(text.len() - "...".len());
                             text.push_str(fields);
                         }
@@ -190,7 +221,9 @@ impl ViewFunctions {
         }
         let names = action_names(plan, scope, action);
         let required: Vec<_> = names.iter().map(String::as_str).collect();
-        let (params, args, body) = crate::chunk_api::action_call(&body, &required, large)?;
+        let share = shares_literals(plan);
+        let (params, args, body) =
+            crate::chunk_api::action_call(&body, &required, large, share.then_some(self))?;
         Ok(format!("{}({args});", self.declare(&params, &body)))
     }
 
@@ -225,15 +258,15 @@ impl ViewFunctions {
     }
 
     pub fn read(&mut self, plan: &Plan, scope: &crate::expr::Scope, expr: &str) -> String {
-        self.read_with(plan, scope, "", expr)
+        self.read_body(plan, scope, "", &format!("return {expr}"))
     }
 
-    pub fn read_with(
+    pub fn read_body(
         &mut self,
         plan: &Plan,
         scope: &crate::expr::Scope,
         flag: &str,
-        expr: &str,
+        body: &str,
     ) -> String {
         let env = environment(plan, scope);
         let params = match env.as_slice() {
@@ -241,7 +274,7 @@ impl ViewFunctions {
             [one] => format!("{one},k"),
             _ => format!("[{}],k", env.join(",")),
         };
-        self.declare(&format!("{params}{flag}"), &format!("return {expr}"))
+        self.declare(&format!("{params}{flag}"), body)
     }
 
     pub fn retained(&mut self) -> &'static str {
@@ -252,9 +285,102 @@ impl ViewFunctions {
         "retainedRegion"
     }
 
+    /// Share large view readers even when the derives they call differ.
+    pub fn share_reads(&mut self) {
+        let mut groups = BTreeMap::<String, Vec<(usize, String)>>::new();
+        for (index, source) in self.bodies.iter().enumerate() {
+            // Small readers rarely repay a second call. Cached record builders
+            // carry unique site keys and do not share a body.
+            if source.len() < 384 || !source.starts_with("function j") || source.contains("kept(") {
+                continue;
+            }
+            let Some((head, _)) = source.split_once("){") else {
+                continue;
+            };
+            let Some((_, params)) = head.split_once('(') else {
+                continue;
+            };
+            if !matches!(params, "_,k" | "_,k,env" | "items,k") || source.contains("arguments") {
+                continue;
+            }
+            if let Some((args, values, body)) = crate::chunk_api::reader_call(source, params) {
+                let template = format!("({args}{}", &body[head.len()..]);
+                groups.entry(template).or_default().push((index, values));
+            }
+        }
+        for (template, sites) in groups {
+            if sites.len() < 2 {
+                continue;
+            }
+            let name = format!("j{}", self.bodies.len());
+            for (index, args) in sites {
+                let head = self.bodies[index].split_once("){").unwrap().0;
+                self.bodies[index] = format!("{head}){{return {name}({args})}}");
+            }
+            self.bodies.push(format!("function {name}{template}"));
+        }
+    }
+
+    pub fn event(&mut self, plan: &Plan, shares: bool, event: String) -> String {
+        if shares && shares_literals(plan) {
+            return self.literal(&event);
+        }
+        event
+    }
+
+    pub fn flag_handler(&mut self, slot: Option<u32>, press: String) -> String {
+        let Some(slot) = slot else { return press };
+        self.literal(&format!("@{slot}:{FLAG_FACTORY}{press}"))
+    }
+
     pub fn take(&mut self) -> String {
         std::mem::take(self).bodies.concat()
     }
+}
+
+/// A local flag follows the pointer or a fixed focus value. Only the instance key
+/// and the slot vary across copies of the same handler.
+pub(crate) fn local_setter(
+    plan: &Plan,
+    scope: &crate::expr::Scope,
+    handler: &exact_plan::HandlersRow,
+    shaped: bool,
+    body: &mut String,
+) -> Option<u32> {
+    if shaped
+        || !scope.flat
+        || scope.shared_press
+        || plan.facts.development
+        || plan.facts.tx_split
+        || plan.action(handler.action).params.len != 1
+    {
+        return None;
+    }
+    match handler.event {
+        EventKind::Hover if handler.args.len == 0 => {}
+        EventKind::Focus | EventKind::Blur if handler.args.len == 1 => {
+            let arg = plan.arg(handler.args.iter().next()?);
+            if !matches!(
+                crate::plan::scalar_literal(plan, arg.expr),
+                Some(exact_plan::Value::Bool(_))
+            ) {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    let slot = body
+        .strip_prefix("routeWrite(")?
+        .strip_suffix(",k,p0);")?
+        .parse()
+        .ok()?;
+    *body = "routeWrite($slot,k,p0);".into();
+    Some(slot)
+}
+
+/// Whether a release page can keep repeated literals beside its view functions.
+pub(crate) fn shares_literals(plan: &Plan) -> bool {
+    plan.facts.release_single_session && !plan.facts.tx_split
 }
 
 /// The lexical inputs an action would lose if moved out of the view.

@@ -343,6 +343,7 @@ fn writing_suggestions_link_only_where_a_field_sets_them() {
     for (attribute, linked) in [
         ("spellcheck=false", false),
         ("writingsuggestions=false", true),
+        ("-exact-writing-tools=false", true),
     ] {
         let source =
             format!("component App:\n  view:\n    textarea aria-label=\"Answer\" {attribute}\n");

@@ -245,6 +245,9 @@ impl Parser<'_> {
     /// word but the sixteen reserved ones.
     pub(super) fn ident(&mut self) -> R<(String, Span)> {
         match self.peek_kind() {
+            TokenKind::Ident(w) if w.starts_with('$') => {
+                self.err("syntax-expected-name", dollar_message(w))
+            }
             TokenKind::Ident(w) if !is_reserved(w) => Ok((w.to_string(), self.bump())),
             TokenKind::Ident(w) => self.err("syntax-expected-name", reserved_message(w)),
             other => self.err(
@@ -317,10 +320,24 @@ impl Parser<'_> {
 
     pub(super) fn field_name(&mut self) -> R<(String, Span)> {
         match self.peek_kind() {
+            TokenKind::Ident(w) if !w.starts_with('$') => Ok((w.to_string(), self.bump())),
+            _ => self.ident(),
+        }
+    }
+
+    /// A field of a record. It is also a key of the JSON, which can start with `$`.
+    pub(super) fn record_field(&mut self) -> R<(String, Span)> {
+        match self.peek_kind() {
             TokenKind::Ident(w) => Ok((w.to_string(), self.bump())),
             _ => self.ident(),
         }
     }
+}
+
+pub(super) fn dollar_message(word: &str) -> String {
+    format!(
+        "`{word}` can name only a field of a `type`, as in `type Item = {{ {word}: string }}`; read it as `item.{word}`"
+    )
 }
 
 /// A `timer` (or `interval`) section, which Contract writes as a `task`

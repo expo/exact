@@ -3,7 +3,7 @@ use crate::{
     Colours, Encoded, Face, Letter, LetterKey, Look, Manner, Page, Picture, Pictures, RowLine,
     Scheme, Texts, Vectors, lower_rest, mark_links,
 };
-use exact_painted::{APART, Drawing, Part};
+use exact_painted::{APART, Part};
 use exact_scene::{Snapshot, exgl::ExglDocument};
 use exact_vector::record::Seg;
 use std::{collections::HashSet, ops::Range, sync::Arc};
@@ -58,7 +58,7 @@ impl<P> Sheet<P> {
 }
 
 /// What a host knows of a scene that the scene does not say.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Known<'a> {
     /// The dialogs and popovers. The page has none of them, and an open one is a sheet of its own.
     pub layers: &'a [u32],
@@ -76,6 +76,10 @@ pub struct Known<'a> {
     pub colours: Colours<'a>,
     /// The boxes, in order, that transforms turn, scale or move. Each is a sheet of its own.
     pub posed: &'a [u32],
+    /// The nodes that another page has, over what the host draws of this one ([`Reader::read_raised`]).
+    pub raised: &'a [u32],
+    /// The colour of a link where the system's colours take the place of the app's.
+    pub forced: Option<u32>,
 }
 
 pub struct Reader<P> {
@@ -145,7 +149,19 @@ impl<P> Reader<P> {
         scheme: Scheme,
         scale: f32,
     ) -> Option<Sheet<P>> {
-        self.sheet(scene, top, known, scheme, scale, [0.; 2])
+        self.sheet(scene, top, known, scheme, (scale, [0.; 2]), false)
+    }
+
+    /// The page of what is raised in the page that [`Self::read`] gives for `top`.
+    pub fn read_raised(
+        &mut self,
+        scene: &Snapshot,
+        top: Option<u32>,
+        known: &Known,
+        scheme: Scheme,
+        scale: f32,
+    ) -> Option<Sheet<P>> {
+        self.sheet(scene, top, known, scheme, (scale, [0.; 2]), true)
     }
 
     /// The page of a box that a transform moves, moved right and down by so many CSS pixels.
@@ -158,7 +174,7 @@ impl<P> Reader<P> {
         scale: f32,
         by: [f32; 2],
     ) -> Option<Sheet<P>> {
-        self.sheet(scene, Some(top), known, scheme, scale, by)
+        self.sheet(scene, Some(top), known, scheme, (scale, by), false)
     }
 
     fn sheet(
@@ -167,8 +183,8 @@ impl<P> Reader<P> {
         top: Option<u32>,
         known: &Known,
         scheme: Scheme,
-        scale: f32,
-        by: [f32; 2],
+        (scale, by): (f32, [f32; 2]),
+        raised: bool,
     ) -> Option<Sheet<P>> {
         let others = known.layers.iter().chain(known.moving).copied();
         let apart = &others.filter(|node| Some(*node) != top).collect::<Vec<_>>();
@@ -184,14 +200,18 @@ impl<P> Reader<P> {
         };
         let read = self.texts.read(scene, part);
         let mut read = read.map_err(|why| self.say(why)).ok()?;
-        let is_shown = |drawing: &Drawing| {
-            drawing.unread != Some(APART) || known.moving.contains(&drawing.node)
-        };
-        read.display.retain(is_shown);
+        read.display.retain(|drawing| {
+            let is_shown = drawing.unread != Some(APART) || known.moving.contains(&drawing.node);
+            is_shown && known.raised.contains(&drawing.node) == raised
+        });
+        if known.forced.is_some() {
+            let all = read.display.iter_mut();
+            all.for_each(|drawing| crate::forced::forced(scene, drawing));
+        }
         for (node, links, dark) in known.links {
             let mut texts = read.display.iter_mut().filter(|text| text.node == *node);
             if let Some(text) = texts.next().and_then(|text| text.glyphs.as_mut()) {
-                mark_links(Arc::make_mut(text), links, *dark);
+                mark_links(Arc::make_mut(text), links, *dark, known.forced);
             }
         }
         for text in read.display.iter().filter_map(|text| text.glyphs.as_ref()) {
@@ -258,5 +278,54 @@ impl<P> Reader<P> {
             eprintln!("The uniform renderer leaves this out: {why}");
             self.said.insert(why);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exact_scene::{Item, Kind, Node, Paint, Producer, Sides, Tables};
+
+    #[test]
+    fn what_is_raised_is_on_a_page_of_its_own() {
+        let item = |id, children| Item {
+            node: Node::new(id, 1, Kind::Box as u32, 0, 0., 0., 100., 20.),
+            children,
+        };
+        let mut sides = Sides::default();
+        for (node, colour) in [(2, 0x1111_11ff), (3, 0x2222_22ff), (4, 0x3333_33ff)] {
+            let paint = Paint {
+                node,
+                background_light: colour,
+                ..Paint::default()
+            };
+            sides.paints.insert(node.into(), (paint, String::new()));
+        }
+        let tables = Tables {
+            roots: vec![1],
+            items: vec![
+                item(1, vec![2, 3, 4]),
+                item(2, vec![]),
+                item(3, vec![]),
+                item(4, vec![]),
+            ],
+            sides,
+        };
+        let revision = Producer::new(1, 1).unwrap().walked(tables);
+        let mut scene = Snapshot::default();
+        scene.apply(&revision.unwrap().unwrap()).unwrap();
+        let mut reader = Reader::<Picture>::new(Vectors::default(), |_| None);
+        let known = Known {
+            raised: &[3],
+            ..Known::default()
+        };
+        let greys = |sheet: Option<Sheet<Picture>>| {
+            let quads = sheet.unwrap().page.quads.into_iter();
+            quads.map(|quad| quad.colour[0]).collect::<Vec<_>>()
+        };
+        let page = reader.read(&scene, None, &known, Scheme::Light, 1.);
+        assert_eq!(greys(page), [0x11, 0x33]);
+        let raised = reader.read_raised(&scene, None, &known, Scheme::Light, 1.);
+        assert_eq!(greys(raised), [0x22]);
     }
 }
