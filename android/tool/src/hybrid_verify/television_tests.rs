@@ -1,5 +1,6 @@
 use crate::hybrid_verify::{
-    hybrid_manifest, hybrid_settings, package::with_television, stage_icon, television_tree,
+    hybrid_manifest, hybrid_settings, package::with_television, stage_icon, stage_play_icons,
+    television_tree,
 };
 use std::fs;
 
@@ -137,6 +138,12 @@ fn a_tv_banner_is_staged_for_direct_and_play_builds() {
     assert_eq!(staged, BANNER);
     assert!(hybrid_settings(app, false).is_ok());
     hybrid_settings(app, true).unwrap();
+    let play = app.join("play");
+    stage_play_icons(app, &play).unwrap();
+    assert_eq!(
+        fs::read(play.join("drawable-xhdpi/exact_tv_banner.png")).unwrap(),
+        BANNER
+    );
 
     let phone = hybrid_manifest(30, crate::TARGET_SDK);
     let tv = with_television(&phone);

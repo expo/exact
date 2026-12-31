@@ -4,7 +4,6 @@
 icon_res="$nv_stage/icon"
 if [ -n "$play_input" ]; then
     # A Play worker adds the app's icon. The names are part of the folder that its receipt covers.
-    host_tool exact-android-tool record-icons "$app_dir" play
     host_tool exact-android-tool stage-icon "$app_dir" "$icon_res" play
 else
     host_tool exact-android-tool stage-icon "$app_dir" "$icon_res"
