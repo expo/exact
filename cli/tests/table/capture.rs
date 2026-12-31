@@ -49,6 +49,7 @@ component App:
         r#"  answer call "writeImage" with null
   tap "save"
   clock settle
+  clock +5000
   expect state result == "pending"
   tap "crop"
   fail capture "ink" "app:/data/picture.png" clip 1 2 20 10 with "UnknownError" "disk full"
@@ -112,4 +113,89 @@ fn a_frame_answers_the_same_capture_step() {
         &[("app.contract", app), ("app.test.contract", test)],
     );
     assert_eq!(outcome.verdict, Verdict::Pass, "{:?}", outcome.findings);
+}
+
+#[test]
+fn a_capture_reply_needs_a_handler_and_starts_a_request_batch() {
+    let manifest = br#"{
+  "app": {"id":"dev.exact.export","name":"Export"},
+  "grants":["fs.write app:/data/picture.png"]
+}"#;
+    let app = br#"type Note = { title: string }
+source rename(title: string) -> Note:
+  url "https://notes.example/rename"
+  method "POST"
+  body json
+component App:
+  state zero = 0
+  state target = "ink"
+  mutation saved as shape Note
+  action save:
+    captureScreenshot(target, "app:/data/picture.png", clip=DOMRect(x=zero * -1, y=0, width=20, height=10))
+    send saved = rename("before")
+  action aim(id: string):
+    target = id
+  action captured(e: FrameCapture):
+    send saved = rename("after")
+  view:
+    column:
+      canvas id="ink" capture=captured width=64 height=32
+      canvas id="bare" width=64 height=32
+      column id="plain":
+        text "Notes"
+      button "Save" testId="save" press=save
+      button "Bare" testId="aim-bare" press=aim("bare")
+      button "Plain" testId="aim-plain" press=aim("plain")
+"#;
+    let export = |steps: &str| {
+        let test = format!("test \"export\":\n{steps}");
+        run(
+            "exact test",
+            &[
+                ("app.json", manifest),
+                ("app.contract", app),
+                ("app.test.contract", test.as_bytes()),
+            ],
+        )
+        .0
+    };
+    let outcome = export(
+        r#"  tap "save"
+  answer capture "ink" "app:/data/picture.png" clip 0 0 20 10 with 40x20
+  expect request POST "https://notes.example/rename" {"title":"after"}
+"#,
+    );
+    assert_eq!(outcome.verdict, Verdict::Pass, "{:?}", outcome.findings);
+    for id in ["bare", "plain"] {
+        let outcome = export(&format!(
+            "  tap \"aim-{id}\"\n  tap \"save\"\n  answer capture \"{id}\" \"app:/data/picture.png\" clip 0 0 20 10 with 40x20\n"
+        ));
+        let finding = &outcome.findings[0];
+        assert!(
+            finding
+                .message
+                .contains("Check the element id, its capture handler"),
+            "{finding:?}"
+        );
+    }
+}
+
+#[test]
+fn host_checks_refuse_an_answered_capture() {
+    let test = br#"test "export":
+  answer capture "ink" "app:/data/picture.png" with 64x32
+"#;
+    for host in ["web", "ios"] {
+        let (outcome, _) = run(
+            &format!("exact check {host} app.test.contract"),
+            &[("app.test.contract", test)],
+        );
+        assert!(
+            outcome.findings.iter().any(|f| {
+                f.message.contains("`answer capture`")
+                    && f.range.as_ref().is_some_and(|r| r.line == 2)
+            }),
+            "{outcome:?}"
+        );
+    }
 }

@@ -274,17 +274,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if !self.authored_test() {
             return Verdict::AppRefused;
         }
-        let clip = reply
-            .clip
-            .map(|rect| rect.map(|side| (side as f32).to_bits()));
+        let session = self.session.as_ref().unwrap();
+        // Compared as numbers, because an app's arithmetic can give -0.
+        let clip = reply.clip.map(|rect| rect.map(|side| side as f32));
         let captures = &self.inspect.dev.as_ref().unwrap().captures;
         let Some(index) = captures
             .iter()
             .position(|((slot, generation), id, capture)| {
                 *id == reply.id
                     && capture.path == reply.path
-                    && capture.clip == clip
+                    && capture.clip.map(|rect| rect.map(f32::from_bits)) == clip
                     && self.slot_generation(*slot) == Some(*generation)
+                    && session.handler(*slot, EventKind::Capture).is_some()
             })
         else {
             return Verdict::Dropped;
