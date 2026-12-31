@@ -227,6 +227,7 @@ pub fn check_ios_bundles(
         check(classify::unlinked_atom_faces(plan));
         check(classify::unlinked_orientationlock(plan));
         check(classify::unlinked_pane_choice(plan));
+        check(classify::unlinked_visible_visits(plan));
         check(classify::unlinked_inspector_width(plan));
         check(classify::unlinked_sidebar(plan));
         check(classify::unlinked_reader(plan));

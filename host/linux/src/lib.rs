@@ -108,6 +108,8 @@ pub mod place;
 ))]
 pub mod record;
 pub mod remote;
+#[cfg(all(target_os = "linux", feature = "region-provider"))]
+pub mod samples;
 #[cfg(any(feature = "web-writes", all(target_os = "linux", feature = "sends")))]
 pub mod sends;
 #[cfg(all(target_os = "linux", any(test, feature = "desktop")))]
