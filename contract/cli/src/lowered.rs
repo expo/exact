@@ -673,7 +673,8 @@ fn compile_file_as_shared<'a>(
             .as_mut()
             .and_then(|ret| ret.reuse(file, &held, mapped))
     };
-    let checked = match reused {
+    let mut listed_file;
+    let mut checked = match reused {
         Some((types, expanded)) if !retained::verifying() => contract_types::Checked {
             file,
             types,
@@ -762,23 +763,15 @@ fn compile_file_as_shared<'a>(
             vnext::eval_asserts(&checked)?;
             crate::assert_scenarios::eval_scenarios(&checked)?;
             let evaluated_pages = crate::route_pages::eval_route_pages(&checked)?;
-            let cloned_file;
-            let lower_checked;
-            let lower_ref = if let Some(map) = evaluated_pages {
-                let mut cloned = file.clone();
-                cloned.names.vnext_mut().route_static_pages = map;
-                cloned_file = cloned;
-                lower_checked = contract_types::Checked {
-                    file: &cloned_file,
-                    types: checked.types.clone(),
-                    expanded: checked.expanded.clone(),
-                };
-                &lower_checked
-            } else {
-                &checked
-            };
+            if let Some(map) = evaluated_pages {
+                // Only the source file needs the evaluated routes. Keep the checked
+                // types and the expanded view in place, including for retention.
+                listed_file = file.clone();
+                listed_file.names.vnext_mut().route_static_pages = map;
+                checked.file = &listed_file;
+            }
             use contract_types::routes;
-            let listed = lower_ref.file;
+            let listed = checked.file;
             lower_options.reserved_routes = routes::listed_table(listed).filter(|table| {
                 routes::shares_pages(table, |route, capture, value| {
                     routes::capture_admits(listed, route, capture, value)
@@ -789,7 +782,7 @@ fn compile_file_as_shared<'a>(
                     .map_err(CompileError::from)?;
             }
             contract_lower::lower_admitted_with_options(
-                lower_ref,
+                &checked,
                 (asset_root, manifest),
                 capture,
                 profile,
