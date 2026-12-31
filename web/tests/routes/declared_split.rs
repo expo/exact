@@ -69,6 +69,19 @@ fn declared_split_has_separate_top_markup() {
 }
 
 #[test]
+fn only_inert_ancestors_change_split_scroll_capture() {
+    for (site, saved) in [("button press=first", false), ("scroll height=170", true)] {
+        let source = CONTRACT.replacen(site, &format!(r#"{site} inert=(label=="updated")"#), 1);
+        assert_ne!(source, CONTRACT);
+        let app = tempfile::tempdir().unwrap();
+        app_at(app.path(), &source);
+        let out = publish(app.path(), false);
+        let page = fs::read_to_string(out.join("first/index.html")).unwrap();
+        assert_eq!(page.contains("routeScrollers(null,true)"), saved, "{site}");
+    }
+}
+
+#[test]
 fn declared_split_byte_record() {
     let temp = tempfile::tempdir().unwrap();
     let requested = std::env::var_os("EXACT_DECLARED_SPLIT_PRICES").map(std::path::PathBuf::from);
@@ -164,7 +177,7 @@ fn declared_split_regression_publication() {
     let source = match name.as_str() {
         "panel-scroll" => CONTRACT.replacen(
             "            scroll height=170 overflow=\"auto\" testId=\"detail-scroll\":\n              text \"Detail extent\" height=900 min-height=900",
-            "            column testId=\"disclosure\":\n              scroll height=170 overflow=\"auto\" testId=\"detail-scroll\":\n                text \"Detail extent\" height=900 min-height=900",
+            "            column inert=(label==\"updated\") testId=\"disclosure\":\n              scroll height=170 overflow=\"auto\" testId=\"detail-scroll\":\n                text \"Detail extent\" height=900 min-height=900",
             1,
         ),
         "virtual-root" => LIST_PRESS

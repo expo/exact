@@ -191,9 +191,10 @@ function routeScrollResize(publish){
     if(earlier.length)retryScroll();
   }
 }/*}else{*//*}split-top*/
-function routeScrollers(/*split-top{*/skip/*}else{*//*}split-top*/){
+function routeScrollers(/*split-top{*/skip/*capture-inert{*/,capture/*}else{*//*}capture-inert*//*}else{*//*}split-top*/){
   /*split-top{*/if(r.inert||r.hidden)return[];
-  const pane=n=>CSS.escape(n.dataset.k),blocked='[hidden],[inert]:not([data-route-top=false]),[data-route-top=false]'+
+  const pane=n=>CSS.escape(n.dataset.k),blocked='[hidden],[inert]:not([data-route-top=false]/*capture-inert{*/'+
+    (capture?',[data-route-top=true] *':'')+'/*}else{*//*}capture-inert*/),[data-route-top=false]'+
     /*split-decl{*/(routeSplitPanes.length?routeSplitPanes:routeSplitShown&&routeSplitPane?[routeSplitPane]:[]).map(n=>':not([data-k='+pane(n)+'])').join('')/*}else{*/(routeSplitShown?':not([data-k='+pane(routeSplitPane)+'])':'')/*}split-decl*/+
     (skip?.isConnected?', [data-k='+pane(skip)+']':'');
   /*}else{*/if(r.inert||r.hidden)return[];/*}split-top*/
@@ -364,21 +365,36 @@ pub(crate) const SCROLL_NODE: &str = "[routePath(n),n.scrollLeft,n.scrollTop,/*f
 pub(crate) fn capture_nodes(
     plan: &Plan,
     kinds: &[usize],
-    query: &str,
+    query: Option<&str>,
     node: &str,
     direct: bool,
-) -> String {
+) -> (String, bool) {
     let around = plan.places_of(kinds).0.into_iter();
     let around = around.flat_map(|(at, _)| crate::mode::ancestry(plan, at));
-    let mut boxes = kinds.iter().copied().chain(around.map(|id| id.0 as usize));
-    let overlay = boxes.any(|site| crate::routes::dialog_or_popover(plan, site));
-    if overlay {
-        format!("Array.from({query}).filter(n=>n.scrollLeft||n.scrollTop||!n.closest('dialog,[popover]')).map(n=>{node})")
+    let boxes = kinds.iter().copied().chain(around.map(|id| id.0 as usize));
+    let can_capture = query.is_none() && plan.facts.split_navigation;
+    let (mut inert, mut overlay) = (false, false);
+    for site in boxes {
+        inert |= can_capture && has_prop(plan, site, exact_kernel_style::PropId::Inert);
+        overlay |= crate::routes::dialog_or_popover(plan, site);
+    }
+    let query =
+        query.unwrap_or_else(|| choose(inert, "routeScrollers(null,true)", "routeScrollers()"));
+    let nodes = if overlay || inert {
+        let visible = "n.checkVisibility({visibilityProperty:true})";
+        let outside = "n.scrollLeft||n.scrollTop||!n.closest('dialog,[popover]')";
+        let filter = match (inert, overlay) {
+            (true, true) => format!("{visible}&&({outside})"),
+            (_, true) => outside.into(),
+            _ => visible.into(),
+        };
+        format!("Array.from({query}).filter(n=>{filter}).map(n=>{node})")
     } else if direct {
         format!("{query}.map(n=>{node})")
     } else {
         format!("Array.from({query},n=>{node})")
-    }
+    };
+    (nodes, inert)
 }
 
 fn shared_paths(plan: &Plan, (places, shown): (&[Place], usize)) -> bool {
@@ -495,7 +511,7 @@ pub(crate) fn scroll_session(
     } else {
         SCROLL_NODE.into()
     };
-    let nodes = capture_nodes(plan, kinds, "routeScrollers()", &node, direct);
+    let (nodes, inert) = capture_nodes(plan, kinds, None, &node, direct);
     let scroll = format!(
         "(fields??={{}}).scroll={{visit:routeTop()[0],window:[scrollX,scrollY],nodes:{nodes}}};"
     );
@@ -537,6 +553,7 @@ pub(crate) fn scroll_session(
         && (crate::projection::props::offsets(plan) || crate::scroll_start::SCRIPT.selected(plan));
     let runtime = select_template(&runtime, "bound-offsets", offsets);
     let runtime = select_template(&runtime, "no-parts", !names_parts(plan));
+    let runtime = select_template(&runtime, "capture-inert", inert);
     let runtime = crate::page_scroll::session(plan, &runtime);
     let holds = crate::list_window::holds_end(plan);
     let runtime = select_template(&runtime, "holds-end", holds);
