@@ -153,7 +153,8 @@ private final class ModelStream: @unchecked Sendable {
       exact_world_model_append(handle, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
     }
     if !accepted {
-      cancel("The model exceeds 96 MiB.")
+      let name = dataTask.originalRequest?.url?.lastPathComponent ?? ""
+      cancel("\(name.isEmpty ? "The model" : name) exceeds 96 MiB.")
     }
   }
 

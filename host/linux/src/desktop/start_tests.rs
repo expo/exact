@@ -158,7 +158,7 @@ component App:
         ),
         ..Default::default()
     };
-    let plan = linked.envelope().unwrap().unwrap().into_plan();
+    let plan = linked.envelope_for(false).unwrap().unwrap().into_plan();
     let (bundle, release) = describe(root.path(), &plan, linked);
     let release = serde_json::to_vec(&release).unwrap();
     let plain = fonts::width("Square");
