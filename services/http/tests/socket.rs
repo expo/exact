@@ -25,6 +25,18 @@ fn a_socket_dials_the_addresses_that_its_grants_admit() {
             &["1.1.1.1:443", "[2606:4700::1]:443"][..],
         ),
         (
+            &[FEED],
+            "wss://feed.test",
+            &["64:ff9b::101:101"],
+            &["[64:ff9b::101:101]:443"],
+        ),
+        (
+            &["net.websocket local-network development"],
+            "ws://localhost:3210",
+            &["1.1.1.1", "127.0.0.1", "PRIVATE", "::1"],
+            &["127.0.0.1:3210", "[::1]:3210"],
+        ),
+        (
             &[FEED, "net.websocket local-network"],
             "wss://feed.test",
             &["PRIVATE"],
@@ -61,6 +73,7 @@ fn a_socket_refuses_every_other_address() {
             &["1.1.1.1", "PRIVATE"],
             "Add `net.websocket local-network`",
         ),
+        (&[FEED], &["1.1.1.1", "64:ff9b::a00:1"], "outside `grants`"),
         (&[FEED], &["127.0.0.1"], "outside `grants`"),
         (&[FEED], &["::ffff:127.0.0.1"], "outside `grants`"),
         (&[FEED], &["100.64.0.1"], "outside `grants`"),

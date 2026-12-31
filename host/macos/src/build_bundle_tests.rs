@@ -18,10 +18,13 @@ fn bundle_plan_keeps_source_and_delivery_digests_distinct() {
     assert_eq!(digest, format!("{:x}", Sha256::digest(&raw)));
     assert!(raw.len() - frame.len() >= 32 * 1024);
     assert_eq!(&frame[..8], b"EXACTZ1\0");
-    assert_eq!(crate::bundle_plan::decode(&frame).unwrap().encode(), raw);
+    assert_eq!(
+        crate::build::decode_bundled_plan(&frame).unwrap().encode(),
+        raw
+    );
     let mut truncated = frame.clone();
     truncated[8..16].copy_from_slice(&(raw.len() as u64 - 1).to_le_bytes());
-    assert!(crate::bundle_plan::decode(&truncated).is_err());
+    assert!(crate::build::decode_bundled_plan(&truncated).is_err());
     assert_eq!(&frame[8..16], &(raw.len() as u64).to_le_bytes());
 
     let dir = tempfile::tempdir().unwrap();

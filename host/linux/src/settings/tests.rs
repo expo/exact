@@ -269,7 +269,7 @@ fn seeded_an_unusable_saved_value_opens_the_declared_one() {
 }
 
 #[test]
-fn seeded_a_kept_record_returns_only_under_the_same_fields() {
+fn seeded_a_kept_record_returns_by_field_name() {
     let source = "type Game = { title: string, by: string }
 component App:
   state games: Game[4] = [] persist
@@ -286,10 +286,9 @@ component App:
     press(&mut first, "add");
     drop(first);
     assert_eq!(shown(&mut launch(&plan, data.path())), "held t");
-    // The fields change places, so each would take the other's value.
     let moved = source.replace("title: string, by: string", "by: string, title: string");
     let moved = contract::compile(&moved).unwrap();
-    assert_eq!(shown(&mut launch(&moved, data.path())), "held ");
+    assert_eq!(shown(&mut launch(&moved, data.path())), "held t");
 }
 
 #[test]

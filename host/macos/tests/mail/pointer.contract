@@ -148,14 +148,19 @@ component App:
         column width=(40 + panX) height=40
         column rotate="450deg" -exact-pan-start=(panX > 0 ? "left 1px" : "auto") pan=shift panrelease=lift width=50 height=40 testId="thumb"
         button "Slide" rotate="0 0 -1 90deg" press=tapped pan=shift panrelease=lift pancancel=interrupted touch-action="pan-y" width=120 height=40 testId="slider"
-        row pan=outer width=220 height=40:
+        row pan=outer touch-action="pan-y" width=220 height=40:
           row scale=0.75 -exact-pan-start="right 36px" pan=(drawing ? none : grade) panrelease=finishGrade pancancel=cancelGrade touch-action="pan-y" width=220 height=40 testId="card":
-            button "Mode" press=mode width=80 height=40 testId="mode"
+            button "Mode" press=mode -exact-pan-start=(drawing ? "none" : "auto") width=80 height=40 testId="mode"
+            box testId="still" -exact-pan-start="none" position="absolute" top=30 left=0 width=20 height=10
             text log testId="log"
+        row pan=outer width=120 height=40 pointerdown=hear("A") pointerup=hear("Z"):
+          box pointerdown=record("D") pointermove=record("M") pointerup=record("U") width=60 height=30:
+            button "Edit" press=record("C") -exact-pan-start=(drawing ? "auto" : "none") testId="edit" width=60 height=30
+          box testId="disabled" disabled=true -exact-pan-start="none" width=60 height=30
       text ((panX.toString() + "/" + panY.toString()) + "/" + motionLog + "/" + velocity) testId="pan-state"
       row height=120:
         box width=120 height=60 testId="empty" pan=(drawing ? none : grade) pancancel=cancelGrade panrelease=finishGrade pointermove=record("M") pointerup=record("U")
-        column width=180 pointerdown=hear("X") pointerup=hear("Y"):
+        column width=180 pan=(drawing ? outer : none) pointerdown=hear("X") pointerup=hear("Y"):
           link "Guide" href="https://example.org/guide" testId="guide"
           text pointer width=180 testId="pointer"
         button "Chart" testId="chart" press=place width=200 height=100 box-sizing="border-box" border="6px solid red" scale=1.25 rotate="30deg"

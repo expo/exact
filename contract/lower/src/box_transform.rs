@@ -1,4 +1,4 @@
-//! `transform` on a box: an affine list or a Y turn (LLP 1077 D8).
+//! `transform` on a box: an affine list or a tilt (LLP 1077 D8).
 //!
 //! CSS applies the individual `translate`, `rotate` and `scale` properties in
 //! that order, before `transform` (CSS Transforms 2 §6.1). A `transform` that
@@ -81,7 +81,7 @@ pub(crate) fn lower(
         let Choices { tilt, mut affine } = lists;
         affine.retain(|list| !list.0.is_empty());
         if tilt && (animated || transition || moves || !affine.is_empty()) {
-            return err("lower-attr-value", "Choose between literal Y turns and `none`. Keep other functions, transitions and keyframes off this transform.", transform.span);
+            return err("lower-attr-value", "Choose between literal X or Y turns and `none`. Keep other functions, transitions and keyframes off this transform.", transform.span);
         }
         if moves && affine.iter().any(|l| !l.matches(&affine[0])) {
             return err(
@@ -203,7 +203,7 @@ fn list(value: &Expr, lists: &mut Choices, allow_tilt: bool) -> Result<Expr, Str
         Expr::Str(text, span) => {
             if let Some(tilt) = Transform::tilt(text) {
                 if !allow_tilt {
-                    return Err("put the Y turn on a `row`, `column` or `box`".into());
+                    return Err("put the tilt on a `row`, `column` or `box`".into());
                 }
                 let css = tilt.css();
                 lists.tilt = true;

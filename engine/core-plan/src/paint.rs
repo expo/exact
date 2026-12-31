@@ -79,7 +79,11 @@ pub struct BoxList {
 pub enum BoxMatrix {
     Affine([u32; 6]),
     /// Degrees and reciprocal camera distance, both stored as float bits.
-    Tilt(u32, u32),
+    Tilt {
+        about_x: bool,
+        degrees: u32,
+        inverse: u32,
+    },
 }
 
 pub use motion::{Rotation, IDENTITY_ROTATION};
@@ -176,7 +180,7 @@ impl PaintInputs<'_> {
     pub fn matrix(&self) -> Option<[f32; 6]> {
         self.transform_list.and_then(|list| match list.matrix {
             BoxMatrix::Affine(m) => Some(m.map(f32::from_bits)),
-            BoxMatrix::Tilt(..) => None,
+            BoxMatrix::Tilt { .. } => None,
         })
     }
 
