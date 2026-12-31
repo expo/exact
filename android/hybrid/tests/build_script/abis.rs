@@ -38,7 +38,13 @@ set | sed -n 's/^\(has_[a-z_0-9]*\)=.*1.*/\1/p'"#
     };
     let every = taken("1", "host-dev", "0");
     let has = |feature: &str| every.lines().any(|line| line == feature);
-    for feature in ["has_haptics", "has_ibc", "has_keyboard", "has_transforms"] {
+    for feature in [
+        "has_field_toolbar", // The Markdown field calls it.
+        "has_haptics",
+        "has_ibc",
+        "has_keyboard",
+        "has_transforms",
+    ] {
         assert!(has(feature), "{feature} is missing: {every}");
     }
     // These change the manifest, which the plan alone decides.
