@@ -795,6 +795,37 @@ component ContactRow(contact: Contact, toggle: action(string), compact: bool = f
 - A child can have its own `state`, `derive` and `action`. Under a `for`, each row has its own copy, which stays with the row's key when the list changes order and goes away with the row.
 - To show one card at a time, write `Card(id=selected, title=title) key=selected`. Editing the title keeps the child's state and the deadline of a `mount` task. Changing `selected` starts the whole subtree afresh, even when you return to a previous card. Use a string, finite number or Boolean for the key.
 
+You can supply arguments when you pass an action. In `Timeout(onDone=reset([], none))`, the parent supplies both arguments, so the child calls `onDone()`. Declare the types on `reset` so the compiler knows what the empty list and option can hold. This works whether a button or a task calls the child's action.
+
+After five seconds the timer clears the tags and the note. Pressing “Restart timer” before then changes the key, cancels the old timer and starts another five-second timer.
+
+```contract
+component App:
+  state revision = 0
+  state tags = ["work"]
+  state note = some("Call back")
+  action restart:
+    revision = revision + 1
+  action reset(items: string[], message: string?):
+    tags = items
+    note = message
+  view:
+    column:
+      text `Tags: ${tags.length}, ${note ?? "no note"}`
+      button "Restart timer" press=restart
+      Timeout(onDone=reset([], none)) key=revision
+
+component Timeout(onDone: action()):
+  state fired = false
+  task clear mount:
+    after(5000, finish)
+  action finish:
+    fired = true
+    onDone()
+  view:
+    text (fired ? "Cleared" : "Waiting")
+```
+
 An action can pass a prop to another action in the same component. Each pad reads its own `gain`. Press the first button and its label changes to 6. The second stays at 0 until you press it, then shows 15.
 
 ```contract
