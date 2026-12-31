@@ -7203,7 +7203,7 @@ The `…` of `decoration …` can change line breaks on `text`. Remove `…` or 
 ```text
 `decoration …`'s `…` takes a literal value
 `decoration …`'s line takes no colour of its own. Write `…` without the colour, and the line is drawn in the decoration's `color`
-`…` cannot draw the `…` of `decoration …` in a field. Remove `decorations` to keep the plain field, or target web, iOS, macOS, Android or Linux.
+`…` cannot draw the `…` of `decoration …` in a field. Remove `decorations` to keep the plain field, or target web, iOS, macOS, Android, Linux or Windows.
 `…` cannot style a decoration. Use `color`, `background-color`, `text-decoration`, `text-decoration-line`, `font-style` or `font-weight`
 ```
 

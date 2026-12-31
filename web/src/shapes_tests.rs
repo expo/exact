@@ -186,7 +186,8 @@ function check(read,first,last){
 for(const retained of [8,64]){
   bindingCache.clear();
   leafClear();
-  for(let i=0;i<retained;i++)kept('retained'+i,key,[i],compute,site);
+  for(let i=0;i<retained;i++)kept(i,key,[i],compute,site);
+  if(routeSeen.children?.has('0|fixed'))throw Error('value binding owns a scope');
   check(frame=>kept('row',key,[slot,frame],(items,k)=>({value:[items?.[0],k]})),['Before',key],['After',key]);
   slot=1;
   calls=comparisons=0;
@@ -242,6 +243,10 @@ for(const retained of [8,64]){
             assert!(!result.status.success() && error.contains(why), "{error}");
         };
         refused(seed, "shared environment did not repaint");
+        if scoped {
+            let seed = bindings.replace("typeof id==='number'", "false");
+            refused(run(&seed, &scopes, &leaf), "value binding owns a scope");
+        }
         let excess = crate::active::events::replace_once(
             &bindings,
             "measuredEqual(a[i],b[i])",
@@ -268,6 +273,22 @@ for(const retained of [8,64]){
             refused(run(&bindings, &scopes, &seed), why);
         }
     }
+}
+
+#[test]
+fn repeated_rows_share_only_the_same_list_comparison() {
+    let bindings = form(crate::bindings::RUNTIME, &["shaped"]);
+    let lists = form(include_str!("cache-lists.js"), &["lists"]);
+    let checks = r#"
+let reads=0;
+const list=end=>Array.from({length:512},(_,i)=>i===511?end:NaN);
+const a=new Proxy(list(0),{get(t,k){if(k==='0')reads++;return t[k]}});
+const b=list(0),c=list(-0);
+for(let i=0;i<16;i++)if(!cacheEqual(a,b))throw Error('equal lists');
+for(let i=0;i<16;i++)if(cacheEqual(a,c))throw Error('changed last element');
+if(reads!==2||!cacheEqual(b,a)||cacheEqual(c,b))throw Error('comparison partners');
+"#;
+    crate::tests::run_js(&format!("{lists}{bindings}{checks}"));
 }
 
 #[test]

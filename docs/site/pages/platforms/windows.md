@@ -32,9 +32,10 @@ The first test run uses your shared files. The [Windows target](../testing.md#ru
 
 ## Install the tools
 
-On Windows x64 or Arm, install [Git](https://git-scm.com), [rustup](https://rustup.rs/), [Bun](https://bun.com/) and the [Visual Studio C++ build tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/). On Arm, select the ARM64 build tools in the Visual Studio installer. Follow [Install Exact](../start.md#install-exact). The `exact` command looks beside itself for seven programs, one of which it copies into each app. Install them from the clone.
+On Windows x64 or Arm, install [Git](https://git-scm.com), [rustup](https://rustup.rs/), [Bun](https://bun.com/) and the [Visual Studio C++ build tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/). On Arm, select the ARM64 build tools in the Visual Studio installer. Follow [Install Exact](../start.md#install-exact). The `exact` command looks beside itself for seven programs, one of which it copies into each app. Install them from the clone in a new PowerShell window. Set the flag below so each program includes the Visual C++ runtime. Close that window after installation to keep the setting local to these builds.
 
-```sh
+```powershell
+$env:CARGO_ENCODED_RUSTFLAGS = "-Ctarget-feature=+crt-static"
 cargo install --locked --path host/windows/app --bin exact-windows-plain
 cargo install --locked --path host/windows/app --bin exact-windows-standard --features standard
 cargo install --locked --path host/windows/app --bin exact-windows-script --features script
@@ -71,7 +72,7 @@ exact build windows
 
 The build writes a folder, `target/exact-windows/build/<app.name>/`, with the app's program and an `app.exact` file that it needs beside it. Move the folder anywhere and open the program. It needs no installer. The first time it opens on a computer, Windows can scan it for up to a minute because it is unsigned. To replace a build that is running, close the app first.
 
-Add `--release` to also write a zip of the folder. The program is not signed, so Windows can warn people who download it. There is no installer or automatic update yet.
+Add `--release` to also write a zip of the folder. The build checks the program and its native libraries for Visual C++ runtime DLLs that the app would need on another computer. If it names an installed `exact-windows-*` program, [reinstall that program](#install-the-tools) with the static runtime flag. The program is not signed, so Windows can warn people who download it. There is no installer or automatic update yet.
 
 For an app with a Rust surface, live Rust queries, a native module or the uniform renderer, give `--out` an unused file name ending in `.exe` to share just the program. For example, from the meter app’s folder run
 
@@ -622,7 +623,8 @@ A `progress` bar reports its percentage to screen readers. Without a value, it s
 
 If a picture needs a token, [declare a source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header). The resource holds the picture in memory. To reuse a thumbnail across launches and token changes, set `host.windows.pictureCache` as in that example and install its program from the clone. `exact setup` does not ask for it.
 
-```sh
+```powershell
+$env:CARGO_ENCODED_RUSTFLAGS = "-Ctarget-feature=+crt-static"
 cargo install --locked --path host/windows/app --bin exact-windows-picture-cache --features picture-cache
 ```
 

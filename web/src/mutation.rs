@@ -799,7 +799,13 @@ pub(crate) fn script(
         && (!delivery || plan.resource_pages.is_empty())
     {
         if flat && f.binding_graph.get() {
-            js.push_str("const cacheEqual=(a,b)=>Object.is(a,b)||(Array.isArray(a)&&Array.isArray(b)&&shapeSameInputs(a,b));");
+            // Surface replies decode fresh arrays. Share each comparison across
+            // retained rows without keeping either immutable input alive.
+            js.push_script(&crate::control_emission::select_template(
+                include_str!("cache-lists.js"),
+                "lists",
+                f.worlds.reads_records() && crate::bindings::compares_surface_lists(plan),
+            ));
         } else {
             js.push_str(crate::bindings::EQUALITY);
         }
@@ -852,8 +858,7 @@ pub(crate) fn script(
             ),
         )?;
     }
-    let has_derives = !plan.facts.derive_functions.borrow().is_empty()
-        || (plan.facts.tx_split && !plan.derives.is_empty());
+    let has_derives = crate::derive::needed(plan);
     // A derive can run before the transaction body. Define its helpers beside it.
     // The first values and guards run before that body, so they need it with the first definitions.
     let equality = pick(
@@ -1102,13 +1107,7 @@ pub(crate) fn script(
     }
     let mut edit_tables = None;
     if development {
-        edit_tables = stages::host_session(
-            plan,
-            census,
-            &mut js,
-            &reached,
-            (routed, root_only, reply_cause),
-        )?;
+        edit_tables = stages::host_session(plan, census, &mut js, &reached, (routed, reply_cause))?;
     }
     crate::routes::covered::wire(plan, &mut js)?;
     crate::routes::split::watch_asks(plan, &mut js);

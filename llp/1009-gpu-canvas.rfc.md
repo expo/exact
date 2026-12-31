@@ -217,10 +217,18 @@ something with both has neither, on its press and its release. A browser gives t
 Option on a Mac counts as AltGr there.
 
 An input method hears the keys of a canvas only with `inputmode="text"`, so that a game keeps its
-keys. On every host except Windows it then sends `Input::Edit`. The drawer says where its cursor is
+keys. On every host it then sends `Input::Edit`. The drawer says where its cursor is
 with `Waker::set_text_cursor`, and the list of words opens there, except on Android. Linux and the web
 mark a draft as a whole.
 
+- On Windows the drawer owns the document and only shares a draft and a caret. The window uses
+  [IMM composition messages](https://learn.microsoft.com/en-us/windows/win32/intl/wm-ime-composition)
+  for that exchange. A field needs a TSF text store for its surrounding text. The window associates
+  the input context only while a text canvas has focus. It consumes `VK_PROCESSKEY`, queues a result
+  before any remaining draft and marks the target clause in UTF-16 units. A change of focus retires
+  the queue entry's destination. `ImmSetCandidateWindow` excludes the caret in client pixels.
+  `ImmSetCompositionWindow` gives the same point to input methods that follow the draft.
+  Check `canvas_composition` and `clause_and_caret_follow_the_focused_mount`.
 - On Linux a `GtkIMMulticontext` hears every key before the canvas. A character that one key
   commits by itself, with no draft, stays a key and keeps its place and modifiers. An input method can
   clear its draft just before it commits, so an empty draft counts as cancelled only when the main
