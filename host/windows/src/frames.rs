@@ -89,14 +89,19 @@ pub struct Start<'a> {
 }
 
 impl Start<'_> {
+    /// Whether it is the page that the app asked for. The page there can start a step before it.
+    pub fn ours(&self) -> bool {
+        let same = |app| page_address(app).is_some_and(|app| page_address(self.to) == Some(app));
+        !self.redirected && self.app.is_some_and(same)
+    }
+
     /// The `navigationType` of a step that waits for the app, or nothing for one that goes on.
     pub fn asks(&self) -> Option<&'static str> {
-        let same = |app| page_address(app) == page_address(self.to);
         match self {
             Self {
                 redirected: true, ..
             } => Some("redirect"),
-            _ if self.stays || self.app.is_some_and(same) => None,
+            _ if self.stays || self.ours() => None,
             Self { pressed: true, .. } => Some("push"),
             _ => Some("automatic"),
         }

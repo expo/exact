@@ -206,6 +206,9 @@ impl Open {
             redirected: redirected.as_bool(),
             pressed: pressed.as_bool(),
         };
+        if start.ours() {
+            self.tale.ours.set(false);
+        }
         Ok(start.asks())
     }
 
@@ -236,7 +239,8 @@ impl Open {
         let step = kind == COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD;
         self.tale.step.set(step);
         // WebView2 counts what the app asks for as a person's wish too.
-        if again.as_bool() || self.tale.ours.take() {
+        // An app that decides has heard of each step of the page before it starts.
+        if again.as_bool() || self.asks() || self.tale.ours.take() {
             return Ok(());
         }
         if pressed.as_bool() && goes && !place {

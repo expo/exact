@@ -548,7 +548,8 @@ fn seeded_an_app_decides_about_each_step_that_a_page_starts() {
         ("about:blank", "about:blank"),
     ] {
         let app = Some(app);
-        assert_eq!(Start { to, app, ..link }.asks(), None, "{to}");
+        let start = Start { to, app, ..link };
+        assert!(start.ours() && start.asks().is_none(), "{to}");
     }
     // The page can start one of its own before that of the app starts.
     let app = Some("https://pages.test/one");
@@ -565,6 +566,23 @@ fn seeded_an_app_decides_about_each_step_that_a_page_starts() {
         ..link
     };
     assert_eq!(stays.asks(), None);
+    // The page loads again before the page of the app starts, which still needs no answer.
+    let app = Some("https://pages.test/one");
+    let again = Start { app, ..stays };
+    assert!(again.asks().is_none() && !again.ours());
+    let to = "https://pages.test/one";
+    assert_eq!(Start { to, app, ..link }.asks(), None);
+    // An address that no server has is not that of the app.
+    let to = "https://person@pages.test/one";
+    assert_eq!(
+        Start {
+            to,
+            app: Some(to),
+            ..link
+        }
+        .asks(),
+        Some("push")
+    );
 }
 
 #[test]
