@@ -157,13 +157,18 @@ pub(super) fn moments<'a>(sources: impl IntoIterator<Item = &'a str>) -> String 
     out
 }
 
-/// Add the moments of an app to its Swift files.
-pub fn link(out: &Path, sources: &mut Vec<PathBuf>) -> io::Result<()> {
+/// Embedded hosts keep the generated declarations in memory until all presenters are selected.
+pub(super) fn for_sources(sources: &[PathBuf], generated: &str) -> io::Result<String> {
     let swift = |path: &&PathBuf| path.extension().is_some_and(|kind| kind == "swift");
     let read = sources.iter().filter(swift).map(fs::read_to_string);
     let texts = read.collect::<io::Result<Vec<_>>>()?;
+    Ok(moments(texts.iter().map(String::as_str).chain([generated])))
+}
+
+/// Add the moments of an app to its Swift files.
+pub fn link(out: &Path, sources: &mut Vec<PathBuf>) -> io::Result<()> {
     let file = out.join("Moments.swift");
-    fs::write(&file, moments(texts.iter().map(String::as_str)))?;
+    fs::write(&file, for_sources(sources, "")?)?;
     sources.push(file);
     Ok(())
 }

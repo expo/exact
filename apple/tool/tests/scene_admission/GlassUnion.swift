@@ -2,7 +2,6 @@ import UIKit
 
 /// Presses through the modes of `glass-union.contract`. Each step waits until the scene shows its
 /// state, then checks which glass surrounds which buttons.
-@available(iOS 26, *)
 final class GlassUnionProbe {
   private(set) var step = 0
   private(set) var failure: String?
@@ -10,7 +9,10 @@ final class GlassUnionProbe {
   private weak var row: UIVisualEffectView?
 
   private static func surfaces(_ view: UIView) -> [UIVisualEffectView] {
-    let own = (view as? UIVisualEffectView).flatMap { $0.effect is UIGlassEffect ? $0 : nil }
+    let own = (view as? UIVisualEffectView).flatMap { surface -> UIVisualEffectView? in
+      if #available(iOS 26, *) { return surface.effect is UIGlassEffect ? surface : nil }
+      return surface.effect is UIBlurEffect ? surface : nil
+    }
     return (own.map { [$0] } ?? []) + view.subviews.flatMap(surfaces)
   }
 
@@ -54,12 +56,31 @@ final class GlassUnionProbe {
       return waits < 120 ? false : fail("Previous has \(around(prev).count) shared glass views")
     }
     waits = 0
+    if !named {
+      guard let next, let middle = control("Middle"), let parent = more.superview else {
+        return fail("missing sibling")
+      }
+      let expected: [UIView] = [prev, middle, next, more]
+      guard parent.subviews.filter({ expected.contains($0) }) == expected else {
+        return fail("buttons left their union out of paint order")
+      }
+    }
     if let shared {
       guard members.allSatisfy({ around($0) == [shared] }),
         members.allSatisfy({ GlassUnionProbe.surfaces($0).isEmpty })
       else { return fail("the pair does not have exactly one glass") }
-      guard members.allSatisfy({ ($0 as? UIButton)?.configuration?.baseForegroundColor == .label })
-      else { return fail("a title is not in the ink of a glass button") }
+      if #available(iOS 26, *) {
+        guard
+          members.allSatisfy({ ($0 as? UIButton)?.configuration?.baseForegroundColor == .label })
+        else { return fail("a title is not in the ink of a glass button") }
+        let active = members.contains { $0.isEnabled }
+        guard (shared.effect as? UIGlassEffect)?.isInteractive == active
+        else { return fail("wrong interaction of the glass") }
+      } else if !shared.clipsToBounds
+        || abs(shared.layer.cornerRadius - min(shared.bounds.width, shared.bounds.height) / 2) > 0.5
+      {
+        return fail("the blur does not form a capsule")
+      }
       let union = members.map(frame).reduce(CGRect.null) { $0.union($1) }
       let shape = frame(shared)
       guard abs(shape.minX - union.minX) < 1, abs(shape.maxX - union.maxX) < 1,
@@ -77,8 +98,13 @@ final class GlassUnionProbe {
       first.map({ around($0) == [other] }) ?? true, row == nil || row === other
     else { return fail("a button outside the pair joined it") }
     row = other
-    let radius = other.effectiveRadius(corner: .topLeft)
-    guard abs(radius - (first == nil ? 22 : 12)) < 0.5 else {
+    let radius: CGFloat
+    if #available(iOS 26, *) {
+      radius = other.effectiveRadius(corner: .topLeft)
+    } else {
+      radius = other.layer.cornerRadius
+    }
+    guard abs(radius - (first == nil ? 22 : step == 4 ? 8 : 12)) < 0.5 else {
       return fail("the first button does not give the corners: \(radius)")
     }
     for button in members + [more] {

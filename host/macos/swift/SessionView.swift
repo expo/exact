@@ -228,6 +228,7 @@ final class SessionView: SessionViewBase {
     idleTrim?.invalidate()
     idleTrim = nil
     retiredViews = MacRetiredViews()
+    closeMacGlassUnions(self)
     glassBackdrops = MacGlassBackdrops()
     fieldMaterials = MacFieldMaterials()
     closeMacUniform(self)
@@ -1466,6 +1467,7 @@ final class SessionView: SessionViewBase {
   }
 }
 
+@inline(__always) private func closeMacGlassUnions<T>(_: T) {}
 @inline(__always) private func canvasCommand(_: some NSView, _: UInt32, _: UInt32) {}
 @inline(__always) private func motionCommand(_: some NSView, _: UInt32, _: UInt32) {}
 

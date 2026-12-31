@@ -7,6 +7,7 @@ import UIKit
 private final class GlassUnionView: UIVisualEffectView {
   struct Look: Equatable {
     var clear = false
+    var interactive: Bool
     /// `nil` is a capsule.
     var radius: CGFloat?
   }
@@ -28,7 +29,7 @@ private final class GlassUnionView: UIVisualEffectView {
     look = next
     if #available(iOS 26.0, *) {
       let glass = UIGlassEffect(style: next.clear ? .clear : .regular)
-      glass.isInteractive = true
+      glass.isInteractive = next.interactive
       effect = glass
       cornerConfiguration = next.radius.map { .corners(radius: .fixed($0)) } ?? .capsule()
     } else {
@@ -118,7 +119,8 @@ private final class GlassUnionMembers: UIView {}
   }
 
   static func close(on host: SessionView) {
-    on(host)?.views.values.forEach { $0.removeFromSuperview() }
+    guard let state = on(host) else { return }
+    for view in state.views.values { view.removeFromSuperview() }
     objc_setAssociatedObject(host, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
 
@@ -140,17 +142,16 @@ private final class GlassUnionMembers: UIView {}
       let parents = Set(changed.map { scene.parent($0) })
       dirty.formUnion(views.keys.filter { parents.contains($0.parent) })
     }
-    for key in dirty { place(key, host, scene, moving: animated && moved.contains(key)) }
+    // Restore departing buttons in scene order before placing the remaining shapes.
     for id in left {
       guard let button = host.views[id] else { continue }
-      if let union = button.superview?.superview?.superview as? GlassUnionView,
-        let container = union.superview
-      {
-        container.insertSubview(button, aboveSubview: union)
-        host.mount(id, ordering: false)
+      if button.superview is GlassUnionMembers {
+        host.mount(id)
+        order(button, siblings(scene.parent(id), host, scene), id, host)
       }
       refreshFace(host, id)
     }
+    for key in dirty { place(key, host, scene, moving: animated && moved.contains(key)) }
     for id in joined { refreshFace(host, id) }
     for key in dirty where !keys.values.contains(key) {
       views.removeValue(forKey: key)?.removeFromSuperview()
@@ -160,7 +161,7 @@ private final class GlassUnionMembers: UIView {}
   private func place(
     _ key: Key, _ host: SessionView, _ scene: Snapshot, moving: Bool
   ) {
-    let siblings = siblings(key, host, scene)
+    let siblings = siblings(key.parent, host, scene)
     let ids = siblings.filter { keys[$0] == key }
     guard let first = ids.first, let button = host.views[first] else { return }
     let union = views[key] ?? GlassUnionView()
@@ -182,6 +183,7 @@ private final class GlassUnionMembers: UIView {}
       union.draw(
         .init(
           clear: face.style == 11,
+          interactive: ids.contains { (host.views[$0] as? UIControl)?.isEnabled == true },
           radius: face.cornerStyle == 6 ? CGFloat(face.cornerRadius) : nil))
     }
     let shape = ids.reduce(CGRect.null) { shape, id in
@@ -199,26 +201,25 @@ private final class GlassUnionMembers: UIView {}
     order(union, siblings, first, host)
   }
 
-  private func siblings(_ key: Key, _ host: SessionView, _ scene: Snapshot) -> [UInt32] {
-    UInt32(exactly: key.parent).map { host.paintChildren($0, in: scene) }
-      ?? keys.filter { $0.value == key }.map(\.key).sorted()
+  private func siblings(_ parent: Int64, _ host: SessionView, _ scene: Snapshot) -> [UInt32] {
+    UInt32(exactly: parent).map { host.paintChildren($0, in: scene) }
+      ?? scene.all.filter { scene.parent($0) == parent }
   }
 
-  /// The shape lies where its first button would: above the siblings before it and below the rest.
+  /// A shape occupies its first button's place. A button that leaves takes its own place back.
   private func order(
-    _ union: GlassUnionView, _ siblings: [UInt32], _ first: UInt32, _ host: SessionView
+    _ view: UIView, _ siblings: [UInt32], _ id: UInt32, _ host: SessionView
   ) {
-    guard let container = union.superview, let at = siblings.firstIndex(of: first) else { return }
+    guard let container = view.superview, let at = siblings.firstIndex(of: id) else { return }
     let views = container.subviews
-    func position(_ view: UIView?) -> Int? { view.flatMap { v in views.firstIndex { $0 === v } } }
-    guard let own = position(union) else { return }
-    if let after = siblings[at...].lazy.compactMap({ position(host.views[$0]) }).min(), after < own
-    {
-      container.insertSubview(union, belowSubview: views[after])
-    } else if let before = siblings[..<at].lazy.compactMap({ position(host.views[$0]) }).max(),
-      before > own
-    {
-      container.insertSubview(union, aboveSubview: views[before])
+    func position(_ id: UInt32) -> Int? {
+      host.views[id].flatMap { views.firstIndex(of: $0) }
+    }
+    guard let own = views.firstIndex(of: view) else { return }
+    if let after = siblings[(at + 1)...].lazy.compactMap(position).min(), after < own {
+      container.insertSubview(view, belowSubview: views[after])
+    } else if let before = siblings[..<at].lazy.compactMap(position).max(), before > own {
+      container.insertSubview(view, aboveSubview: views[before])
     }
   }
 

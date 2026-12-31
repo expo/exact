@@ -307,7 +307,7 @@ export const sections: NavSection[] = [
         route: 'styles',
         path: '/docs/learn/styles',
         source: 'site/pages/styles.md',
-        description: 'Reuse styles, bundle fonts, draw small capitals, tighten text before truncation, choose symbol variants and lay out around safe areas and folds.',
+        description: 'Reuse styles, bundle fonts, draw small capitals, tighten text before truncation, choose symbol variants, share one glass shape between buttons and lay out around safe areas and folds.',
       },
       {
         route: 'motion',

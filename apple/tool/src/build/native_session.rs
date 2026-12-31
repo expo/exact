@@ -709,19 +709,6 @@ impl Host {
             super::scroll_zoom::emit(false, header, swift);
             files.swift(true, "scroll/ScrollZoom");
         }
-        if hooks.scroll_zoom || display_corner || hooks.glass_unions {
-            let sources = [
-                hooks
-                    .scroll_zoom
-                    .then_some(include_str!("../../../scroll/ScrollZoom.swift")),
-                display_corner
-                    .then_some(include_str!("../../../display-corner/DisplayCorner.swift")),
-                hooks
-                    .glass_unions
-                    .then_some(include_str!("../../../glass/GlassUnions.swift")),
-            ];
-            *swift += &super::moments::moments(sources.into_iter().flatten());
-        }
         if hooks.hover {
             super::hover_look::link_records(plan, false, files);
             if super::hover_look::pointer(plan) && plan.names_character() {
@@ -850,6 +837,10 @@ impl Host {
         hooks.select_menus(swift, files, false, false, false);
         haptics::Patterns::default().link(None, hooks.gestures, header, swift, files);
 
+        if hooks.scroll_zoom || display_corner || hooks.glass_unions {
+            let moments = super::moments::for_sources(files, swift)?;
+            *swift += &moments;
+        }
         // The file starts with UIKit. Presenters also import it when built alone.
         *swift = swift.replace("\nimport UIKit\n", "\n");
         Ok(bindings)

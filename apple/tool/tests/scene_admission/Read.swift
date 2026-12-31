@@ -173,7 +173,7 @@ final class SceneAdmissionObserver {
       return true
     }
     #if BUTTON
-      if #available(iOS 26, *), CommandLine.arguments.contains("--glass-union"),
+      if CommandLine.arguments.contains("--glass-union"),
         let session = controller.sessions.first
       {
         let probe = (glassUnion as? GlassUnionProbe) ?? GlassUnionProbe()
@@ -552,7 +552,7 @@ final class SceneAdmissionObserver {
       row["detached"] = (session.views[13] as? MaterialSibling)?.detached
     }
     #if BUTTON
-      if #available(iOS 26, *), let probe = glassUnion as? GlassUnionProbe {
+      if let probe = glassUnion as? GlassUnionProbe {
         row["unionSteps"] = probe.step
         row["unionFailure"] = probe.failure
       }

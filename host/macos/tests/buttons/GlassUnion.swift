@@ -1,13 +1,16 @@
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
-    guard #available(macOS 26, *) else { return }
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
     guard let window, let host = sessionView else { fatalError("missing window") }
     func control(_ name: String) -> SceneControlView? {
       host.testIds.first { $0.value == name }.flatMap { host.views[$0.key] as? SceneControlView }
     }
-    func surfaces(_ view: NSView) -> [NSGlassEffectView] {
-      if let glass = view as? NSGlassEffectView { return [glass] }
+    func surfaces(_ view: NSView) -> [NSView] {
+      if #available(macOS 26, *) {
+        if view is NSGlassEffectView { return [view] }
+      } else if view is NSVisualEffectView {
+        return [view]
+      }
       return view.subviews.flatMap(surfaces)
     }
     func frame(_ view: NSView) -> CGRect { view.convert(view.bounds, to: host) }
@@ -18,7 +21,9 @@ extension ExactMacAppDelegate {
     func wait(_ what: String, _ ready: () -> Bool) {
       let limit = Date(timeIntervalSinceNow: 20)
       while !ready() {
-        guard Date() < limit else { fatalError("no \(what)") }
+        guard Date() < limit else {
+          fatalError("no \(what), surfaces \(surfaces(host).map(frame))")
+        }
         RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05))
       }
     }
@@ -37,7 +42,7 @@ extension ExactMacAppDelegate {
       else { fatalError("wrong press for \(name)") }
       button.mouseUp(with: mouse(.leftMouseUp))
     }
-    var pages: NSGlassEffectView?
+    var pages: NSView?
     // The button that leads to each state, then whether Previous is enabled and which buttons share
     // one glass.
     let steps: [(String?, Bool, [String])] = [
@@ -54,7 +59,7 @@ extension ExactMacAppDelegate {
       var widths = Set<CGFloat>()
       func lone(_ name: String) -> Bool { control(name).map { surfaces($0).count == 1 } ?? false }
       func members(_ names: [String]) -> [NSView] { names.compactMap(control) }
-      func shared(_ names: [String]) -> NSGlassEffectView? {
+      func shared(_ names: [String]) -> NSView? {
         let union = members(names).map(frame).reduce(CGRect.null) { $0.union($1) }
         return surfaces(host).first { close(frame($0), union) }
       }
@@ -75,17 +80,33 @@ extension ExactMacAppDelegate {
       }
       wait("glass around \(row) in step \(at)") { shared(row) != nil }
       let last = shared(row)
-      guard lone("more"), last != nil, surfaces(host).count == (pair.isEmpty ? 4 : 3) else {
+      guard lone("more"),
+        surfaces(host).count == (pair.isEmpty ? 4 : 3) + (control("middle") == nil ? 0 : 1)
+      else {
         fatalError("step \(at) shows \(surfaces(host).map(frame))")
       }
       // The first button gives the look, and only an enabled button makes the glass interactive.
-      guard let last, last.style == (at == 6 ? .regular : .clear),
-        last.cornerRadius == (at == 6 ? 22 : 12)
-      else { fatalError("the first button does not give the look in step \(at)") }
+      guard let last else { fatalError("missing glass") }
+      let radius: CGFloat = at == 6 ? 22 : at == 4 ? 8 : 12
+      if #available(macOS 26, *) {
+        guard let glass = last as? NSGlassEffectView, glass.style == (at == 6 ? .regular : .clear),
+          glass.cornerRadius == radius
+        else { fatalError("the first button does not give the look in step \(at)") }
+      } else if last.layer?.cornerRadius != radius || last.layer?.masksToBounds != true {
+        fatalError("the blur has the wrong corners")
+      }
+      guard let front = control(row[0]), let siblings = front.superview?.subviews,
+        let index = siblings.firstIndex(of: front), index > 0,
+        last.isDescendant(of: siblings[index - 1])
+      else { fatalError("glass out of order at step \(at)") }
+      if (4...6).contains(at) {
+        guard let before = control("before"), let pos = siblings.firstIndex(of: before),
+          (pos > index) == (at == 5)
+        else { fatalError("wrong sibling order at step \(at)") }
+      }
+      guard ["prev", "next"].compactMap(control).allSatisfy({ $0.face?.cell.isBordered == false })
+      else { fatalError("a glass button has a bezel at step \(at)") }
       guard !pair.isEmpty else {
-        guard ["prev", "next"].allSatisfy({ control($0)?.face?.cell.isBordered == false }) else {
-          fatalError("a button that left its union has a bezel")
-        }
         pages = nil
         continue
       }
@@ -93,7 +114,7 @@ extension ExactMacAppDelegate {
         fatalError("the pair got a new glass in step \(at)")
       }
       if #available(macOS 27.0, *) {
-        guard glass.effectIsInteractive == ![3, 6].contains(at) else {
+        guard (glass as? NSGlassEffectView)?.effectIsInteractive == ![3, 6].contains(at) else {
           fatalError("wrong interaction of the glass in step \(at)")
         }
       }
@@ -103,6 +124,10 @@ extension ExactMacAppDelegate {
           $0.isAccessibilityElement() && $0.accessibilityRole() == .button
         })
       else { fatalError("VoiceOver lost a button in step \(at)") }
+    }
+    host.teardownForTermination()
+    guard pages?.isDescendant(of: host) == false else {
+      fatalError("closed session kept its glass")
     }
   }
 }

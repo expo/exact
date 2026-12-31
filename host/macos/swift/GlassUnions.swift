@@ -23,6 +23,11 @@ private final class MacGlassUnionView: NSView {
 
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+  override func layout() {
+    super.layout()
+    if let content = subviews.first, content.frame != bounds { content.frame = bounds }
+  }
+
   /// A button that comes or goes changes the shape in one move. Layout changes it at once, as it
   /// does the buttons.
   func cover(_ rect: CGRect, moving: Bool) {
@@ -67,6 +72,12 @@ private final class MacGlassUnionView: NSView {
     let unions = MacGlassUnions()
     objc_setAssociatedObject(host, key, unions, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     return unions
+  }
+
+  static func close(on host: SessionView) {
+    guard let state = on(host) else { return }
+    for union in state.unions.values { union.view.removeFromSuperview() }
+    objc_setAssociatedObject(host, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
 
   /// The union that the scene gives a button. Only `glass` and `clear-glass` can join.
@@ -139,6 +150,8 @@ private final class MacGlassUnionView: NSView {
   else { return }
   (unions ?? .make(on: host)).settle(host, scene, changed)
 }
+
+@MainActor func closeMacGlassUnions(_ host: SessionView) { MacGlassUnions.close(on: host) }
 
 /// Whether a button leaves its glass to a union.
 @MainActor func macSharesGlass(_ scene: Snapshot, _ id: UInt32) -> Bool {
