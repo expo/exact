@@ -107,6 +107,10 @@ impl Replies {
         self.atoms || self.handles() || self.fonts
     }
 
+    pub fn styled_markdown(&self) -> bool {
+        self.markdown_editor && (self.styled || self.upgrades())
+    }
+
     pub fn upgrade_row(&self) -> String {
         let rows = [
             (self.atoms, "row.atoms"),
@@ -548,6 +552,7 @@ fn styled_editor(plan: &Plan) -> String {
     let sections = [
         ("beforeinput", proposes),
         ("press", replies.field_press),
+        ("hosted", plan.facts.route_options.hosted),
         ("task", replies.markdown_editor),
         ("atoms", replies.atoms),
         ("fonts", replies.fonts),

@@ -412,6 +412,7 @@ function styledEditor(){
   n._styled={
 /*task{*/    // WebKit sees nothing to delete before the bars of a leading empty quote.
     backspace(e){
+      if(e.key!=='Backspace'||e.altKey||e.ctrlKey||e.metaKey||e.defaultPrevented||e.isComposing||e.keyCode===229)return;
       const [from,to,last]=n._indents?.[0]??[];
       if(from!==0||last===undefined||composing||closed()||document.activeElement!==n)return;
       read();
@@ -532,7 +533,7 @@ function styledEditor(){
   let drop=null;
   n.addEventListener('dragstart',()=>{drop=null});
 /*task{*/  n.addEventListener('drop',e=>{drop={x:e.clientX,y:e.clientY}});
-  n.addEventListener('dragend',()=>{
+  function finishDrop(){
     // A refused insertion can still move the browser's caret to the drop.
     const prior=drop?.prior;
     drop=null;
@@ -540,7 +541,8 @@ function styledEditor(){
       [,start,end,back]=prior;
       restore();notify();
     }
-  });
+  }
+  n.addEventListener('dragend',finishDrop);
 /*}else{*/  n.addEventListener('drop',()=>{drop={}});
 /*}task*/  n.addEventListener('beforeinput',e=>{
     if(e.defaultPrevented||composing||e.isComposing)return;
@@ -556,9 +558,15 @@ function styledEditor(){
       const text=e.dataTransfer?.getData('text/plain').replace(/\r\n?/g,'\n');
 /*task{*/      // WebKit can report the dragged selection as the insertion range.
       if(prior&&to&&!to.collapsed){
-        const {x,y}=drop,caret=document.caretPositionFromPoint?.(x,y);
+/*hosted{*/        const root=n.getRootNode();
+/*}else{*//*}hosted*/        const {x,y}=drop,caret=document.caretPositionFromPoint?.(x,y/*hosted{*/,{shadowRoots:root.host?[root]:[]}/*}else{*//*}hosted*/);
         to=caret?{startContainer:caret.offsetNode,startOffset:caret.offset}:document.caretRangeFromPoint?.(x,y);
-        if(!to||!n.contains(to.startContainer))return e.preventDefault();
+        if(!to||!n.contains(to.startContainer)){
+          // WebKit moves the caret after this event. The host may intercept dragend.
+          const missed=drop;
+          setTimeout(()=>{if(drop===missed)finishDrop()});
+          return e.preventDefault();
+        }
       }
 /*}else{*//*}task*/      drop=null;
       if(!prior&&!text)return;
@@ -661,9 +669,6 @@ function styledEditor(){
   },true);
   return n;
 }
-/*task{*/// Let the app cancel the key before proposing a deletion.
-r.addEventListener('keydown',e=>{
-  if(e.key!=='Backspace'||e.altKey||e.ctrlKey||e.metaKey||e.defaultPrevented||e.isComposing||e.keyCode===229)return;
-  e.target._styled?.backspace(e);
-});
+/*task{*/// The app gets the key first. A handler that stops propagation calls backspace itself.
+r.addEventListener('keydown',e=>e.target._styled?.backspace(e));
 /*}else{*//*}task*/document.addEventListener('selectionchange',()=>document.activeElement?._styled?.read());

@@ -13,21 +13,28 @@ const open={};
 afterAll(()=>Promise.all(Object.values(open).map(async browser=>(await browser).close())));
 
 /** Publishes `source` and runs `drive` on its page, which must raise no error. */
-async function withPage(engine,source,drive){
+async function withPage(engine,source,drive,embed=false){
   const app=mkdtempSync(join(tmpdir(),'exact-edits-')),out=join(app,'site');
   let server,context;
   try{
     writeFileSync(join(app,'app.json'),JSON.stringify({name:'Notes',app:{name:'Notes',id:'dev.exact.notes'},
       data:['markdown-tables','ui-focus-cycle'],web_live_markdown:true,web_styled_markdown:true}));
     writeFileSync(join(app,'app.contract'),source);
-    const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json']);
+    const built=Bun.spawnSync([cli,'--static-web','build',app,'--out',out,'--json',...(embed?['--embed']:[])]);
     expect(built.exitCode,built.stdout.toString().slice(0,1200)).toBe(0);
-    server=site(out);
     context=await (await (open[engine]??=suiteBrowser(engine))).newContext();
     const page=await context.newPage(),errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     page.setDefaultTimeout(5000);
-    await page.goto(server.url);
+    if(embed){
+      await page.route('https://app.test/**',route=>route.fulfill(route.request().url().endsWith('/index.js')?
+        {path:join(out,'index.js')}:
+        {contentType:'text/html',body:'<main id="host"></main><script type="module">import {mount} from "./index.js";mount(host)</script>'}));
+      await page.goto('https://app.test/');
+    }else{
+      server=site(out);
+      await page.goto(server.url);
+    }
     await drive(page);
     expect(errors).toEqual([]);
   }finally{
@@ -48,6 +55,8 @@ const notes=`component App:
   state picked = ""
   state proposals = ""
   state refuses = false
+  action track(key: string):
+    picked = key
   action keep(key: string):
     if key == "Backspace" && body == "> ":
       preventDefault()
@@ -80,6 +89,22 @@ async function editor(page){
   return field;
 }
 
+async function dragSelection(page,engine,field,start,to){
+  // The middle of the first box of the character at `i`, or its left edge.
+  const point=(i,edge)=>field.evaluate((n,[i,edge])=>{
+    const box=n.createValueRange(i,i+1).getClientRects()[0];
+    return [box.left+(edge?.5:box.width/2),box.top+box.height/2];
+  },[i,edge]);
+  const from=await point(start+1),target=typeof to==='number'?await point(to,true):to;
+  await page.mouse.move(...from);
+  await page.mouse.down();
+  // On macOS a quick move starts a new selection. Hold the press to drag the selected text.
+  if(process.platform==='darwin'&&engine!=='firefox')await Bun.sleep(250);
+  await page.mouse.move(from[0]+8,from[1]+2,{steps:3});
+  await page.mouse.move(...target,{steps:5});
+  await page.mouse.up();
+}
+
 test.each(engines)('%s: a drag moves the source of the selection in one edit, and a refused one keeps it',engine=>
   withPage(engine,notes,async page=>{
     const field=await editor(page);
@@ -89,22 +114,10 @@ test.each(engines)('%s: a drag moves the source of the selection in one edit, an
       n.addEventListener('input',e=>n.edits.push(e.inputType));
     });
     const edits=()=>field.evaluate(n=>n.edits.splice(0));
-    // The middle of the first box of the character at `i`, or its left edge.
-    const point=(i,edge)=>field.evaluate((n,[i,edge])=>{
-      const box=n.createValueRange(i,i+1).getClientRects()[0];
-      return [box.left+(edge?.5:box.width/2),box.top+box.height/2];
-    },[i,edge]);
     async function drag(value,start,end,to){
       await put(field,value,start,end);
       await edits();
-      const from=await point(start+1),target=typeof to==='number'?await point(to,true):to;
-      await page.mouse.move(...from);
-      await page.mouse.down();
-      // On macOS a quick move starts a new selection. Hold the press to drag the selected text.
-      if(process.platform==='darwin'&&engine!=='firefox')await Bun.sleep(250);
-      await page.mouse.move(from[0]+8,from[1]+2,{steps:3});
-      await page.mouse.move(...target,{steps:5});
-      await page.mouse.up();
+      await dragSelection(page,engine,field,start,to);
     }
     for(const [value,start,end,to,after] of [
       ['one two\nthree four\nfive',0,3,14,[' two\nthree onefour\nfive',11,14]],
@@ -141,6 +154,31 @@ test.each(engines)('%s: a drag moves the source of the selection in one edit, an
     await until(()=>field.evaluate(n=>n.reported?.[0]===0&&n.reported[1]===3),'original selection after a refused drop');
   }),30000);
 
+if(engines.includes('webkit'))test('webkit: a drag finds the caret inside an embedded Markdown field',()=>
+  withPage('webkit',notes,async page=>{
+    const field=await editor(page);
+    await put(field,'one two\nthree four',0,3);
+    await dragSelection(page,'webkit',field,0,14);
+    expect(await state(field)).toEqual([' two\nthree onefour',11,14]);
+    await page.keyboard.press('ControlOrMeta+z');
+    expect(await state(field)).toEqual(['one two\nthree four',0,3]);
+  },true),30000);
+
+if(engines.includes('webkit'))test('webkit: a missed drop keeps the selection even when dragend does not reach the field',()=>
+  withPage('webkit',notes,async page=>{
+    const field=await editor(page);
+    await put(field,'one two\nthree',0,3);
+    await page.evaluate(()=>{
+      document.caretPositionFromPoint=()=>null;
+      document.caretRangeFromPoint=()=>null;
+      document.addEventListener('dragend',e=>e.stopPropagation(),{capture:true,once:true});
+    });
+    await dragSelection(page,'webkit',field,0,10);
+    expect(await page.getByTestId('proposals').textContent()).toBe(' deleteByDrag insertFromDrop');
+    await page.keyboard.press('x');
+    expect(await state(field)).toEqual(['x two\nthree',1,1]);
+  }),30000);
+
 test.each(engines)('%s: a deletion without a direction takes its own range and joins no lines',engine=>
   withPage(engine,notes,async page=>{
     const field=await editor(page);
@@ -160,6 +198,18 @@ test.each(engines)('%s: a deletion without a direction takes its own range and j
     expect(await state(field)).toEqual(['\ntwo',0,0]);
     expect(await remove('deleteEntireSoftLine',[0,0])).toBe(true);
     expect((await state(field))[0]).toBe('\ntwo');
+  }),30000);
+
+test.each(engines)('%s: a key handler can observe Backspace without canceling a quote deletion',engine=>
+  withPage(engine,notes.replace('keydown=keep','keydown=track'),async page=>{
+    const field=await editor(page);
+    await put(field,'> > ',4);
+    await page.keyboard.press('Backspace');
+    expect(await page.getByTestId('picked').textContent()).toBe('Backspace');
+    expect(await state(field)).toEqual(['>',1,1]);
+    expect(await page.getByTestId('proposals').textContent()).toBe(' deleteContentBackward');
+    await page.keyboard.press('ControlOrMeta+z');
+    expect(await state(field)).toEqual(['> > ',4,4]);
   }),30000);
 
 test.each(engines)('%s: a quoted line without text shows its bars in place of its markers',engine=>
