@@ -416,15 +416,15 @@ component FastActivity
     view slot="compactTrailing"
       link `${left} h` href="/fast" font-size=10 line-height=12px
     view slot="minimal"
-      text "m"
+      progress value=left max=4 width=58 height=58 border-radius="50%" aria-label="Fast" accent-color="#9ccc65"
     view slot="expanded"
       view slot="leading"
         button name="stop" value=(note ?? "none") font-size=10 line-height=12px
           text "Stop"
       view slot="trailing"
-        text "t"
-      view slot="center"
-        text "c"
+        progress start=1700000000000 end=(1700000000000 + left * 120000) width=57.3 height=57.3 border-radius="50%" accent-color=(left == 1 ? "#9ccc65" : "#66d17a") aria-label="Fast"
+      view slot="center" accent-color="light-dark(#112233, #445566)"
+        progress start=1700000000000 end=1700000120000 format="countdown" width=90 height=4
       view slot="bottom" data-privacy="public" background-color="#405060"
         text "b" font-size=10 line-height=12px
 component App
@@ -589,6 +589,7 @@ fn the_extension_knows_the_shape_and_the_public_placements_of_an_activity() {
 #[cfg(target_os = "macos")]
 const PROBE: &str = r##"
 import UIKit
+import SwiftUI
 @main struct Probe {
   static func main() {
     let plan = try! Data(contentsOf: URL(fileURLWithPath: "\(plans)/fast.plan"))
@@ -602,6 +603,62 @@ import UIKit
       }
     }
     precondition(drawing.items(CGSize(width: 190, height: 200))![0].frame.width == 190)
+    let ring = try! widgetFrame(
+      plan: plan, props: #"{"note":"Eat","left":1}"#, size: CGSize(width: 58, height: 58),
+      body: 17, date: Date(), place: 3).last!
+    precondition(ring.name == "Fast" && ring.frame.size == CGSize(width: 58, height: 58))
+    let image = ImageRenderer(content: WidgetItemView(item: ring, date: Date())).cgImage!
+    let canvas = CGContext(data: nil, width: 58, height: 58, bitsPerComponent: 8, bytesPerRow: 58,
+      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue)!
+    canvas.draw(image, in: ring.frame)
+    let pixels = canvas.data!.assumingMemoryBound(to: UInt8.self)
+    let top = (0..<58 * 14).filter { pixels[$0] > 0 }.count
+    let bottom = (44 * 58..<58 * 58).filter { pixels[$0] > 0 }.count
+    precondition(top > 0 && bottom > 0 && pixels[29 * 58 + 29] == 0, "Expected a hollow ring")
+    let start = Date(timeIntervalSince1970: 1_700_000_000)
+    let times = start...start.addingTimeInterval(120)
+    func progress(_ place: Int, left: Int = 1) -> WidgetItem {
+      let state = #"{"note":"Eat","left":\#(left)}"#
+      return try! widgetFrame(plan: plan, props: state, size: CGSize(width: 140, height: 200),
+        body: 17, date: start.addingTimeInterval(45), place: place).last!
+    }
+    let circle = progress(5)
+    let bar = progress(6)
+    let elapsed = circle.progress!
+    let remaining = bar.progress!
+    precondition(elapsed.interval == times && !elapsed.countdown && elapsed.fraction == 0.375)
+    precondition(remaining.interval == times && remaining.countdown && remaining.fraction == 0.625)
+    precondition(elapsed.accent == WidgetColour(light: 0x9ccc65ff, dark: 0x9ccc65ff))
+    precondition(remaining.accent == WidgetColour(light: 0x112233ff, dark: 0x445566ff))
+    precondition(progress(5, left: 0).progress!.interval == nil && ring.progress!.interval == nil)
+    // ImageRenderer substitutes placeholders for these UIKit controls. Mount them to
+    // check the tint and distinguish the expired countdown from the entry's fraction.
+    func check(_ item: WidgetItem, circular: Bool, tint: UInt32) {
+      let view = WidgetItemView(item: item, date: start).environment(\.colorScheme, .light)
+      let host = UIHostingController(rootView: view)
+      host.safeAreaRegions = []
+      let window = UIWindow(frame: item.frame)
+      window.rootViewController = host
+      window.isHidden = false
+      defer { window.isHidden = true }
+      host.view.layoutIfNeeded()
+      func control(_ view: UIView) -> UIView? {
+        if view is UIProgressView || view is UIActivityIndicatorView { return view }
+        return view.subviews.lazy.compactMap(control).first
+      }
+      let shown = control(host.view)!
+      if circular {
+        precondition(shown is UIActivityIndicatorView)
+      } else {
+        precondition((shown as! UIProgressView).progress < 0.001)
+      }
+      var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0
+      precondition(shown.tintColor.getRed(&r, green: &g, blue: &b, alpha: nil))
+      let rgb = [r, g, b].reduce(UInt32(0)) { $0 << 8 | UInt32(($1 * 255).rounded()) }
+      precondition(rgb == tint, "Expected tint \(tint), saw \(rgb)")
+    }
+    check(circle, circular: true, tint: 0x9ccc65)
+    check(bar, circular: false, tint: 0x112233)
     draw("card", nil, nil)
     var intent = Choices_card()
     intent.choice_note = .v_c2_b0C
@@ -636,7 +693,7 @@ import UIKit
           line += " \(picture.symbol ? "symbol" : "picture") \(picture.source) \(light)"
           line += " fit \(picture.style?.fit ?? 0) '\(item.name)'"
         }
-        if let progress = item.progress { line += " done \(progress)" }
+        if let progress = item.progress { line += " done \(progress.fraction)" }
         print(line + (item.heading ? " heading" : "") + (item.hidden ? " hidden" : ""))
       }
     } catch {
@@ -691,6 +748,7 @@ fn the_extension_lays_out_what_the_check_admits() {
     crate::run_swift(&args, &work).unwrap();
     let simulator = crate::simulator::Simulator::named_for_automation("widgets").unwrap();
     let output = simulator.run_probe(&probe).unwrap();
+    assert!(output.status.success(), "{output:?}");
     let drawn = String::from_utf8_lossy(&output.stdout);
     let card = |note: &str| {
         format!(

@@ -28,6 +28,53 @@ pub unsafe extern "C" fn exact_widget_time(raw: *mut c_void, node: u32, unix_ms:
     }
 }
 
+/// Give WidgetKit the interval that produced the fraction in the settled frame.
+///
+/// # Safety
+/// The session is live and exclusive. The three outputs are writable.
+#[cfg_attr(not(feature = "captured-archive"), no_mangle)]
+pub unsafe extern "C" fn exact_widget_interval(
+    raw: *mut c_void,
+    node: u32,
+    start_ms: *mut f64,
+    end_ms: *mut f64,
+    countdown: *mut bool,
+) -> bool {
+    let session = &mut *raw.cast::<Session>();
+    let Some(interval) = session
+        .engine()
+        .ok()
+        .and_then(|loaded| loaded.engine.live_progress(node))
+    else {
+        return false;
+    };
+    (*start_ms, *end_ms, *countdown) = interval;
+    true
+}
+
+/// The nearest accent in both appearances. False leaves the choice to the system.
+///
+/// # Safety
+/// The session is live and exclusive. Both outputs are writable.
+#[cfg_attr(not(feature = "captured-archive"), no_mangle)]
+pub unsafe extern "C" fn exact_widget_accent(
+    raw: *mut c_void,
+    node: u32,
+    light: *mut u32,
+    dark: *mut u32,
+) -> bool {
+    let session = &mut *raw.cast::<Session>();
+    let Some(pair) = session
+        .engine()
+        .ok()
+        .and_then(|loaded| loaded.engine.node_accent(node))
+    else {
+        return false;
+    };
+    [*light, *dark] = pair;
+    true
+}
+
 /// The state in `text` for the plan of an activity, or none for the plan of a widget.
 #[cfg(any(exact_activities, test))]
 fn activity_state(

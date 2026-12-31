@@ -39,20 +39,32 @@ fn macos_trim_selects_styled_measurement_and_ink_overflow() {
 }
 
 #[test]
-fn bitmap_cache_links_only_for_scroll_or_shadow_plans() {
-    for (body, expected) in [
-        (r#"text "Plain""#, false),
-        ("scroll height=80", true),
-        (r#"column box-shadow="0 2px 6px black""#, true),
+fn bitmap_cache_and_glyph_shadows_link_independently() {
+    for (body, cache, glyph) in [
+        (r#"text "Plain""#, false, false),
+        ("scroll height=80", true, false),
+        (
+            r#"text "Caption" text-shadow="0 1px 3px black""#,
+            false,
+            true,
+        ),
+        (r#"column box-shadow="0 2px 6px black""#, true, false),
+        (
+            r#"text "Both" box-shadow="0 2px 6px black" text-shadow="0 1px 3px black""#,
+            true,
+            true,
+        ),
     ] {
         let plan = contract::compile(&format!("component App\n  view\n    {body}\n")).unwrap();
         let cfg = MacosAppConfig::defaults_for("bitmaps");
-        let (_, links) = emit_links(&select_for_plan(&plan, &cfg, true));
-        assert_eq!(
-            links.contains("class MacImageClockCache"),
-            expected,
-            "{body}"
-        );
+        let selected = select_for_plan(&plan, &cfg, true);
+        let (_, links) = emit_links(&selected);
+        let separate = selected.box_shadow && selected.native_hints;
+        assert_eq!(separate, body.contains("box-shadow"), "{body}");
+        let readers = links.matches("enum ShadowWire").count() + usize::from(separate);
+        assert_eq!(readers, usize::from(glyph || separate), "{body}");
+        assert_eq!(links.contains("class MacImageClockCache"), cache, "{body}");
+        assert_eq!(links.contains("class MacShadowInk"), glyph, "{body}");
     }
 }
 
