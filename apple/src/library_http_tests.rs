@@ -21,6 +21,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Stops a test that hangs; it is not part of what a test checks.
+pub(super) const HANG: Duration = Duration::from_secs(60);
+
 #[derive(Clone, Copy)]
 pub(super) struct SwiftHooks {
     pub(super) default: Hooks,
@@ -466,7 +469,7 @@ fn verify_pooled_200_concurrent_and_large_reply(hooks: &SwiftHooks) {
                     let s_held = held.clone();
                     std::thread::spawn(move || {
                         let _ = stream.set_nonblocking(false);
-                        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                        let _ = stream.set_read_timeout(Some(HANG));
                         let mut writer = stream.try_clone().unwrap();
                         let mut reader = BufReader::new(stream);
                         while let Some((_, path, _, _)) = read_http_request(&mut reader) {
@@ -534,7 +537,7 @@ fn verify_pooled_200_concurrent_and_large_reply(hooks: &SwiftHooks) {
                     report_progress: false,
                     tag: 0,
                 },
-                Duration::from_secs(15),
+                HANG,
             )
             .unwrap();
             assert_eq!(reply.status, 200);
@@ -566,7 +569,7 @@ fn verify_pooled_200_concurrent_and_large_reply(hooks: &SwiftHooks) {
                 report_progress: false,
                 tag: 0,
             },
-            Duration::from_secs(5),
+            HANG,
         )
         .unwrap();
         assert_eq!(reply.status, 200);
@@ -598,7 +601,7 @@ fn verify_pooled_200_concurrent_and_large_reply(hooks: &SwiftHooks) {
                     report_progress: false,
                     tag: 0,
                 },
-                Duration::from_secs(5),
+                HANG,
             )
             .unwrap();
             assert_eq!(r.status, 200);
@@ -624,7 +627,7 @@ fn verify_pooled_200_concurrent_and_large_reply(hooks: &SwiftHooks) {
             report_progress: false,
             tag: 0,
         },
-        Duration::from_secs(15),
+        HANG,
     )
     .unwrap();
     assert_eq!(big.status, 200);
@@ -646,7 +649,7 @@ fn verify_pooled_200_concurrent_and_large_reply(hooks: &SwiftHooks) {
             report_progress: false,
             tag: 0,
         },
-        Duration::from_secs(5),
+        HANG,
     )
     .unwrap();
     let cookies: Vec<_> = cookies_reply
@@ -715,7 +718,7 @@ fn verify_redirects_and_write_at_most_once(hooks: &SwiftHooks) {
                     let wh = write_hits_s.clone();
                     std::thread::spawn(move || {
                         let _ = stream.set_nonblocking(false);
-                        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                        let _ = stream.set_read_timeout(Some(HANG));
                         let mut writer = stream.try_clone().unwrap();
                         let mut reader = BufReader::new(stream);
                         while let Some((method, path, _, _)) = read_http_request(&mut reader) {
@@ -774,7 +777,7 @@ fn verify_redirects_and_write_at_most_once(hooks: &SwiftHooks) {
             report_progress: false,
             tag: 0,
         },
-        Duration::from_secs(5),
+        HANG,
     )
     .unwrap();
     assert_eq!(r.status, 302);
@@ -806,13 +809,7 @@ fn verify_redirects_and_write_at_most_once(hooks: &SwiftHooks) {
     let final_reply = loop {
         let mut admitted = exchange.next_hop().unwrap();
         next_id += 1;
-        let reply = collect_hop(
-            &client,
-            next_id,
-            admitted.request.clone(),
-            Duration::from_secs(5),
-        )
-        .unwrap();
+        let reply = collect_hop(&client, next_id, admitted.request.clone(), HANG).unwrap();
         match exchange
             .accept_head(&mut admitted, reply.status, reply.headers.clone())
             .unwrap()
@@ -853,7 +850,7 @@ fn verify_redirects_and_write_at_most_once(hooks: &SwiftHooks) {
                 report_progress: false,
                 tag: 0,
             },
-            Duration::from_secs(5),
+            HANG,
         )
         .unwrap();
         assert_eq!(warm.status, 200);
@@ -874,7 +871,7 @@ fn verify_redirects_and_write_at_most_once(hooks: &SwiftHooks) {
                 report_progress: false,
                 tag: 0,
             },
-            Duration::from_secs(5),
+            HANG,
         );
         assert!(outcome.is_err(), "expected error for dropped {path}");
         assert_eq!(
@@ -902,7 +899,7 @@ fn verify_timeouts_idle_vs_trickle_vs_limit_vs_none(hooks: &SwiftHooks) {
                 Ok((stream, _)) => {
                     std::thread::spawn(move || {
                         let _ = stream.set_nonblocking(false);
-                        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                        let _ = stream.set_read_timeout(Some(HANG));
                         let mut writer = stream.try_clone().unwrap();
                         let mut reader = BufReader::new(stream);
                         if let Some((_, path, _, _)) = read_http_request(&mut reader) {
@@ -956,7 +953,7 @@ fn verify_timeouts_idle_vs_trickle_vs_limit_vs_none(hooks: &SwiftHooks) {
                 report_progress: false,
                 tag: 0,
             },
-            Duration::from_secs(5),
+            HANG,
         );
         (res, t0.elapsed())
     };
@@ -1030,7 +1027,7 @@ fn verify_streaming_reply_and_slow_reader_backpressure(hooks: &SwiftHooks) {
     );
 
     // 1. Head arrives promptly before the full 8 MiB body is read.
-    let head = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let head = rx.recv_timeout(HANG).unwrap();
     match head {
         HopEvent::Head { status, headers } => {
             assert_eq!(status, 200);
@@ -1044,7 +1041,7 @@ fn verify_streaming_reply_and_slow_reader_backpressure(hooks: &SwiftHooks) {
     // 2. Receive first chunk, then pause 250 ms without calling read_next:
     //    no second chunk may arrive while paused, and the server must not finish blasting all 8 MiB!
     let mut got = 0usize;
-    match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+    match rx.recv_timeout(HANG).unwrap() {
         HopEvent::Chunk { bytes, done } => {
             assert!(!done);
             got += bytes.len();
@@ -1065,7 +1062,7 @@ fn verify_streaming_reply_and_slow_reader_backpressure(hooks: &SwiftHooks) {
     // 3. Now pull every remaining chunk to completion.
     loop {
         client.read_next(1);
-        match rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+        match rx.recv_timeout(HANG).unwrap() {
             HopEvent::Chunk { bytes, done } => {
                 got += bytes.len();
                 if done {
@@ -1122,7 +1119,7 @@ fn verify_full_duplex_streaming_upload(hooks: &SwiftHooks) {
 
     let mut sent = false;
     let mut echoed = Vec::new();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + HANG;
     loop {
         let rem = deadline.saturating_duration_since(Instant::now());
         match rx.recv_timeout(rem).unwrap() {
@@ -1212,7 +1209,7 @@ fn verify_direct_file_upload_and_download(hooks: &SwiftHooks) {
             report_progress: false,
             tag: 0,
         },
-        Duration::from_secs(10),
+        HANG,
     )
     .unwrap();
     assert_eq!(up.status, 200);
@@ -1238,7 +1235,7 @@ fn verify_direct_file_upload_and_download(hooks: &SwiftHooks) {
             report_progress: false,
             tag: 0,
         },
-        Duration::from_secs(10),
+        HANG,
     )
     .unwrap();
     assert_eq!(up_range.body, b"range");
@@ -1268,7 +1265,7 @@ fn verify_direct_file_upload_and_download(hooks: &SwiftHooks) {
     let mut got_head = false;
     let bytes_written;
     loop {
-        match rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+        match rx.recv_timeout(HANG).unwrap() {
             HopEvent::Head { status, .. } => {
                 assert_eq!(status, 200);
                 got_head = true;
@@ -1335,7 +1332,7 @@ fn verify_background_transfers_survive_relaunch(hooks: &SwiftHooks) {
     assert_eq!(started.id, "dl-1");
 
     // Wait for completion event.
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + HANG;
     loop {
         let rem = deadline.saturating_duration_since(Instant::now());
         let ev = rx.recv_timeout(rem).unwrap();
@@ -1371,4 +1368,46 @@ fn verify_background_transfers_survive_relaunch(hooks: &SwiftHooks) {
     drop(mgr2);
     server.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A Node server with the test certificate. It stops when its standard input closes, because
+/// `node` can be a wrapper whose child outlives a kill.
+pub(super) struct NodeServer {
+    pub(super) port: u16,
+    child: std::process::Child,
+}
+
+impl NodeServer {
+    /// Runs `script`, which prints `PORT:<n>` once it listens.
+    pub(super) fn start(script: &str) -> Self {
+        let tls = Path::new(env!("CARGO_MANIFEST_DIR")).join("../host/linux/tests/fixtures/tls");
+        let script = format!("{script}\nprocess.stdin.resume().on('end', () => process.exit());");
+        let mut child = Command::new("node")
+            .args(["-e", &script])
+            .env("LEAF_PEM", tls.join("local-leaf.pem"))
+            .env("LEAF_KEY_DER", tls.join("local-leaf-key.der"))
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::inherit())
+            .spawn()
+            .expect("start node");
+        let stdout = child.stdout.take().unwrap();
+        let mut server = Self { port: 0, child };
+        let mut line = String::new();
+        BufReader::new(stdout).read_line(&mut line).unwrap();
+        server.port = line
+            .trim()
+            .strip_prefix("PORT:")
+            .expect("the port of the Node server")
+            .parse()
+            .unwrap();
+        server
+    }
+}
+
+impl Drop for NodeServer {
+    fn drop(&mut self) {
+        drop(self.child.stdin.take());
+        let _ = self.child.wait();
+    }
 }

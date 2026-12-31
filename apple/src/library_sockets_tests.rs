@@ -19,6 +19,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Stops a test that hangs; it is not part of what a test checks.
+const HANG: Duration = Duration::from_secs(60);
+
 fn load_swift_socket_hooks() -> ExactLibrarySocketsHooks {
     static LOADED: std::sync::OnceLock<ExactLibrarySocketsHooks> = std::sync::OnceLock::new();
     *LOADED.get_or_init(compile_and_load_swift_socket_hooks)
@@ -405,7 +408,7 @@ fn live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_
             let _ = tx.send(ev);
         }),
     );
-    match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+    match rx.recv_timeout(HANG).unwrap() {
         WsEvent::Opened(o) => {
             assert_eq!(o.protocol, "chat.v2");
             assert!(o
@@ -447,7 +450,7 @@ fn live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_
     let mut sent_ok = 0usize;
     let mut got_text = false;
     let mut got_bin = false;
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + HANG;
     while sent_ok < 3 || !got_text || !got_bin {
         let ev = rx
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
@@ -472,7 +475,7 @@ fn live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_
         }
     }
     client.close(1, 4001, "bye".into());
-    match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+    match rx.recv_timeout(HANG).unwrap() {
         WsEvent::Closed {
             code: 4001,
             reason,
@@ -496,14 +499,11 @@ fn live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_
             let _ = tx.send(ev);
         }),
     );
-    assert!(matches!(
-        rx.recv_timeout(Duration::from_secs(5)).unwrap(),
-        WsEvent::Opened(_)
-    ));
+    assert!(matches!(rx.recv_timeout(HANG).unwrap(), WsEvent::Opened(_)));
     std::thread::sleep(Duration::from_millis(120));
     assert!(rx.try_recv().is_err(), "delivered message with 0 credits!");
     client.read(2, 1);
-    match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+    match rx.recv_timeout(HANG).unwrap() {
         WsEvent::Message(WsFrame {
             kind: WsMessageKind::Text,
             payload,
@@ -538,10 +538,7 @@ fn live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_
     }
     for (id, rx) in &rxs {
         assert!(
-            matches!(
-                rx.recv_timeout(Duration::from_secs(10)).unwrap(),
-                WsEvent::Opened(_)
-            ),
+            matches!(rx.recv_timeout(HANG).unwrap(), WsEvent::Opened(_)),
             "socket {id} failed to open"
         );
     }
@@ -559,7 +556,7 @@ fn live_url_session_websockets_verify_headers_subprotocols_messages_pings_close_
     for (id, rx) in &rxs {
         let mut got_msg = false;
         while !got_msg {
-            match rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+            match rx.recv_timeout(HANG).unwrap() {
                 WsEvent::Message(f) => {
                     assert_eq!(f.payload, format!("s-{id}").as_bytes());
                     got_msg = true;
@@ -596,10 +593,7 @@ fn item_18_ws_close_handshake_drains_sends_and_returns_peer_code_or_unclean() {
             let _ = tx.send(ev);
         }),
     );
-    assert!(matches!(
-        rx.recv_timeout(Duration::from_secs(5)).unwrap(),
-        WsEvent::Opened(_)
-    ));
+    assert!(matches!(rx.recv_timeout(HANG).unwrap(), WsEvent::Opened(_)));
     let t0 = Instant::now();
     for i in 0..5u64 {
         client.send(
@@ -613,7 +607,7 @@ fn item_18_ws_close_handshake_drains_sends_and_returns_peer_code_or_unclean() {
     }
     client.close(1, 4001, "client-bye".into());
     let mut sent_ok = 0usize;
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + HANG;
     loop {
         match rx
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
@@ -629,7 +623,7 @@ fn item_18_ws_close_handshake_drains_sends_and_returns_peer_code_or_unclean() {
                     sent_ok, 5,
                     "all 5 queued messages must be sent before close"
                 );
-                assert_eq!(code, 4002, "expected peer close code 4002, got {code}");
+                assert_eq!(code, 4002, "{reason} after {:?}", t0.elapsed());
                 assert_eq!(
                     reason, "got:5",
                     "expected server to see all 5 messages: {reason}"
@@ -661,11 +655,11 @@ fn item_18_ws_close_handshake_drains_sends_and_returns_peer_code_or_unclean() {
         }),
     );
     assert!(matches!(
-        rx2.recv_timeout(Duration::from_secs(5)).unwrap(),
+        rx2.recv_timeout(HANG).unwrap(),
         WsEvent::Opened(_)
     ));
     client.close(2, 4001, "client-bye".into());
-    match rx2.recv_timeout(Duration::from_secs(5)).unwrap() {
+    match rx2.recv_timeout(HANG).unwrap() {
         WsEvent::Closed { clean, .. } => {
             assert!(!clean, "RST during close handshake must report clean=false");
         }
@@ -696,10 +690,7 @@ fn item_19_ws_50_messages_and_close_with_20ms_reader() {
             let _ = tx.send(ev);
         }),
     );
-    assert!(matches!(
-        rx.recv_timeout(Duration::from_secs(5)).unwrap(),
-        WsEvent::Opened(_)
-    ));
+    assert!(matches!(rx.recv_timeout(HANG).unwrap(), WsEvent::Opened(_)));
     // Wait long enough for the server to finish blasting all 50 messages + Close + TCP FIN
     // BEFORE the reader begins taking 1 message every 20 ms.
     std::thread::sleep(Duration::from_millis(100));
@@ -709,7 +700,7 @@ fn item_19_ws_50_messages_and_close_with_20ms_reader() {
     for _ in 0..55 {
         client.read(1, 1);
         std::thread::sleep(Duration::from_millis(20));
-        match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+        match rx.recv_timeout(HANG).unwrap() {
             WsEvent::Message(WsFrame {
                 kind: WsMessageKind::Text,
                 payload,
@@ -757,7 +748,7 @@ fn item_20_ws_refused_handshake_exposes_401_and_503_status_headers_and_error_kin
             let _ = tx.send(ev);
         }),
     );
-    match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+    match rx.recv_timeout(HANG).unwrap() {
         WsEvent::Failed(f) => {
             assert_eq!(f.kind, WsErrorKind::HttpStatus, "got {f:?}");
             assert_eq!(f.status, Some(401), "got {f:?}");
@@ -786,7 +777,7 @@ fn item_20_ws_refused_handshake_exposes_401_and_503_status_headers_and_error_kin
             let _ = tx.send(ev);
         }),
     );
-    match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+    match rx.recv_timeout(HANG).unwrap() {
         WsEvent::Failed(f) => {
             assert_eq!(f.kind, WsErrorKind::HttpStatus, "got {f:?}");
             assert_eq!(f.status, Some(503), "got {f:?}");
@@ -819,7 +810,7 @@ fn item_20_ws_refused_handshake_exposes_401_and_503_status_headers_and_error_kin
             let _ = tx.send(ev);
         }),
     );
-    match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+    match rx.recv_timeout(HANG).unwrap() {
         WsEvent::Failed(f) => assert_eq!(f.kind, WsErrorKind::NoConnection, "got {f:?}"),
         other => panic!("expected Failed(NoConnection), got {other:?}"),
     }
@@ -838,7 +829,7 @@ fn item_20_ws_refused_handshake_exposes_401_and_503_status_headers_and_error_kin
             let _ = tx.send(ev);
         }),
     );
-    match rx.recv_timeout(Duration::from_secs(8)).unwrap() {
+    match rx.recv_timeout(HANG).unwrap() {
         WsEvent::Failed(f) => assert_eq!(f.kind, WsErrorKind::NameNotFound, "got {f:?}"),
         other => panic!("expected Failed(NameNotFound), got {other:?}"),
     }
@@ -874,10 +865,7 @@ fn item_22_300_open_ws_sockets_plus_one() {
     }
     for (id, rx) in &rxs {
         assert!(
-            matches!(
-                rx.recv_timeout(Duration::from_secs(15)).unwrap(),
-                WsEvent::Opened(_)
-            ),
+            matches!(rx.recv_timeout(HANG).unwrap(), WsEvent::Opened(_)),
             "ws socket {id} failed to open"
         );
     }
@@ -896,10 +884,7 @@ fn item_22_300_open_ws_sockets_plus_one() {
             let _ = tx.send(ev);
         }),
     );
-    assert!(matches!(
-        rx.recv_timeout(Duration::from_secs(10)).unwrap(),
-        WsEvent::Opened(_)
-    ));
+    assert!(matches!(rx.recv_timeout(HANG).unwrap(), WsEvent::Opened(_)));
     client.read(2000, 1);
     client.send(
         2000,
@@ -910,7 +895,7 @@ fn item_22_300_open_ws_sockets_plus_one() {
         },
     );
     loop {
-        match rx.recv_timeout(Duration::from_secs(10)).unwrap() {
+        match rx.recv_timeout(HANG).unwrap() {
             WsEvent::Message(f) => {
                 assert_eq!(f.payload, b"socket-301");
                 break;

@@ -7,15 +7,14 @@
 //!   CARGO_TARGET_DIR=target/cfg RUSTFLAGS='--cfg exact_app_library --cfg exact_app_http --cfg exact_app_sockets' \
 //!     cargo test --offline --release -p exact-apple-session --lib library_http::bench -- --ignored --nocapture
 
-use super::{open_client_from_hooks, ExactLibraryHttpHooks};
+use super::{open_client_from_hooks, tests::NodeServer, ExactLibraryHttpHooks};
 use crate::library_sockets::{open_client as open_ws_client, ExactLibrarySocketsHooks};
 use exact_grants::{HttpMethod, Origin};
 use exact_service_http::{HopBody, HopDest, HopEvent, HopRequest, HopTimeout};
 use exact_service_sockets::{SocketOpenRequest, WsEvent, WsFrame, WsMessageKind};
 use std::ffi::CString;
-use std::io::{BufRead, BufReader};
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -431,42 +430,6 @@ fn peak_rss_mib() -> f64 {
     }
 }
 
-struct NodeServer {
-    port: u16,
-    child: Child,
-}
-
-impl Drop for NodeServer {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-fn start_node_h2_server(manifest: &Path) -> NodeServer {
-    let tls_dir = manifest.join("../host/linux/tests/fixtures/tls");
-    let mut child = Command::new("node")
-        .arg("-e")
-        .arg(NODE_SERVER_JS)
-        .env("LEAF_PEM", tls_dir.join("local-leaf.pem"))
-        .env("LEAF_KEY_DER", tls_dir.join("local-leaf-key.der"))
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .expect("spawn node h2/wss server");
-    let stdout = child.stdout.take().unwrap();
-    let mut reader = BufReader::new(stdout);
-    let mut line = String::new();
-    reader.read_line(&mut line).expect("read PORT line");
-    let port: u16 = line
-        .trim()
-        .strip_prefix("PORT:")
-        .expect("PORT:<n>")
-        .parse()
-        .expect("valid port");
-    NodeServer { port, child }
-}
-
 #[test]
 #[ignore = "macOS release HTTPS+H2+WSS benchmark; run with --release -- --ignored --nocapture"]
 fn bench_macos_exact_vs_direct_urlsession() {
@@ -568,7 +531,7 @@ fn bench_macos_exact_vs_direct_urlsession() {
     let run_direct: RunDirectFn =
         unsafe { std::mem::transmute(sym("bench_run_direct_urlsession")) };
 
-    let srv = start_node_h2_server(manifest);
+    let srv = NodeServer::start(NODE_SERVER_JS);
     let port = srv.port;
     println!(
         "[BENCH] macOS HTTPS/H2+WSS server on port {port} baseline_rss={:.1}MiB",

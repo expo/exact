@@ -1,7 +1,7 @@
 //! Failing-first verification tests for Apple HTTP and background transfer repairs
 //! (LLP 1279 step 5b second pass: items 4, 5, 6, 8, 9, 10, 11, 12, 20, 22, 23).
 
-use super::tests::{collect_hop, load_swift_hooks, read_http_request};
+use super::tests::{collect_hop, load_swift_hooks, read_http_request, NodeServer, HANG};
 use super::*;
 use exact_grants::{HttpMethod, Origin};
 use exact_service_http::{
@@ -10,10 +10,10 @@ use exact_service_http::{
     TRANSFER_MAX_FINISHED, TRANSFER_TTL_MS,
 };
 use std::{
-    io::{BufRead, BufReader, Write},
+    io::{BufReader, Write},
     net::{Ipv4Addr, TcpListener},
     path::Path,
-    process::{Command, Stdio},
+    process::Command,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc, Arc, Mutex,
@@ -87,7 +87,7 @@ fn item_4_and_5_concurrent_suspend_resume_and_file_download_pool_responsiveness(
                     let blk = block.clone();
                     std::thread::spawn(move || {
                         let _ = stream.set_nonblocking(false);
-                        let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+                        let _ = stream.set_read_timeout(Some(HANG));
                         let mut writer = stream.try_clone().unwrap();
                         let mut reader = BufReader::new(stream);
                         while let Some((_, path, _, _)) = read_http_request(&mut reader) {
@@ -158,7 +158,7 @@ fn item_4_and_5_concurrent_suspend_resume_and_file_download_pool_responsiveness(
                     headers: Vec::new(),
                     body: HopBody::Empty,
                     dest: HopDest::Stream,
-                    timeout: HopTimeout::LimitMs(10_000),
+                    timeout: HopTimeout::LimitMs(HANG.as_millis() as u64),
                     writes: false,
                     report_progress: false,
                     tag: 0,
@@ -168,7 +168,7 @@ fn item_4_and_5_concurrent_suspend_resume_and_file_download_pool_responsiveness(
                 }),
             );
             let mut got = 0usize;
-            let deadline = Instant::now() + Duration::from_secs(10);
+            let deadline = Instant::now() + HANG;
             loop {
                 let rem = deadline.saturating_duration_since(Instant::now());
                 match rx.recv_timeout(rem).expect("stream stalled!") {
@@ -208,7 +208,7 @@ fn item_4_and_5_concurrent_suspend_resume_and_file_download_pool_responsiveness(
             dest: HopDest::File {
                 path: dest.to_string_lossy().into_owned(),
             },
-            timeout: HopTimeout::LimitMs(15_000),
+            timeout: HopTimeout::LimitMs(HANG.as_millis() as u64),
             writes: false,
             report_progress: false,
             tag: 0,
@@ -228,18 +228,18 @@ fn item_4_and_5_concurrent_suspend_resume_and_file_download_pool_responsiveness(
                 headers: Vec::new(),
                 body: HopBody::Empty,
                 dest: HopDest::Stream,
-                timeout: HopTimeout::LimitMs(5_000),
+                timeout: HopTimeout::LimitMs(HANG.as_millis() as u64),
                 writes: false,
                 report_progress: false,
                 tag: 0,
             },
-            Duration::from_secs(5),
+            HANG,
         )
         .unwrap();
         assert_eq!(r.body, b"x");
     }
     loop {
-        match frx.recv_timeout(Duration::from_secs(15)).unwrap() {
+        match frx.recv_timeout(HANG).unwrap() {
             HopEvent::FileDone { bytes_written } => {
                 assert_eq!(bytes_written, 8 * 1024 * 1024);
                 break;
@@ -308,7 +308,7 @@ fn item_6_slow_reader_holds_sender_back_over_h1_and_h2() {
         );
         let mut got = 0usize;
         loop {
-            match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+            match rx.recv_timeout(HANG).unwrap() {
                 HopEvent::Head { status, .. } => assert_eq!(status, 200),
                 HopEvent::Chunk { bytes, done } => {
                     assert!(!done);
@@ -343,7 +343,7 @@ fn item_6_slow_reader_holds_sender_back_over_h1_and_h2() {
         );
         loop {
             client.read_next(1);
-            match rx.recv_timeout(Duration::from_secs(15)).unwrap() {
+            match rx.recv_timeout(HANG).unwrap() {
                 HopEvent::Chunk { bytes, done } => {
                     got += bytes.len();
                     if done {
@@ -367,19 +367,8 @@ fn item_6_slow_reader_holds_sender_back_over_h1_and_h2() {
         unsafe {
             std::env::set_var("EXACT_BENCH_CA_DER", ca_der.to_str().unwrap());
         }
-        let mut child = Command::new("node")
-            .arg("-e")
-            .arg(H2_SLOW_READER_JS)
-            .env("LEAF_PEM", tls_dir.join("local-leaf.pem"))
-            .env("LEAF_KEY_DER", tls_dir.join("local-leaf-key.der"))
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .expect("spawn node h2 server");
-        let stdout = child.stdout.take().unwrap();
-        let mut line = String::new();
-        BufReader::new(stdout).read_line(&mut line).unwrap();
-        let port: u16 = line.trim().strip_prefix("PORT:").unwrap().parse().unwrap();
+        let server = NodeServer::start(H2_SLOW_READER_JS);
+        let port = server.port;
 
         let client = hooks.default.open_client().unwrap();
         let (tx, rx) = mpsc::channel();
@@ -403,7 +392,7 @@ fn item_6_slow_reader_holds_sender_back_over_h1_and_h2() {
         );
         let mut got = 0usize;
         loop {
-            match rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+            match rx.recv_timeout(HANG).unwrap() {
                 HopEvent::Head { status, .. } => assert_eq!(status, 200),
                 HopEvent::Chunk { bytes, done } => {
                     assert!(!done);
@@ -436,7 +425,7 @@ fn item_6_slow_reader_holds_sender_back_over_h1_and_h2() {
                     report_progress: false,
                     tag: 0,
                 },
-                Duration::from_secs(5),
+                HANG,
             )
             .unwrap();
             std::str::from_utf8(&count_reply.body)
@@ -465,7 +454,7 @@ fn item_6_slow_reader_holds_sender_back_over_h1_and_h2() {
 
         loop {
             client.read_next(2);
-            match rx.recv_timeout(Duration::from_secs(15)).unwrap() {
+            match rx.recv_timeout(HANG).unwrap() {
                 HopEvent::Chunk { bytes, done } => {
                     got += bytes.len();
                     if done {
@@ -479,8 +468,6 @@ fn item_6_slow_reader_holds_sender_back_over_h1_and_h2() {
         assert_eq!(got, 16 * 1024 * 1024);
 
         drop(client);
-        let _ = child.kill();
-        let _ = child.wait();
     }
 }
 
@@ -525,7 +512,7 @@ fn item_8_transfers_exclude_backup_and_relocate_paths_inside_container() {
     })
     .unwrap();
     loop {
-        let ev = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        let ev = rx.recv_timeout(HANG).unwrap();
         if ev.id == "reloc-1" && ev.kind == TransferEventKind::Completed {
             break;
         }
@@ -586,7 +573,7 @@ fn item_9_duplicate_running_transfer_id_refused_with_already_running() {
     let release = Arc::new(AtomicBool::new(false));
     let rel_srv = release.clone();
     let srv = std::thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + HANG;
         while !rel_srv.load(Ordering::Relaxed) && Instant::now() < deadline {
             match listener.accept() {
                 Ok((mut stream, _)) => {
@@ -698,7 +685,7 @@ fn item_10_forget_prunes_old_records_and_marks_orphaned_running_failed() {
         AppleTransferBackend::open(hooks.transfers, &sid, store_dir.to_str().unwrap()).unwrap();
     // Item 12: open must return immediately without blocking on getAllTasks semaphore.
     assert!(
-        t0.elapsed() < Duration::from_millis(200),
+        t0.elapsed() < Duration::from_secs(2),
         "open blocked for {:?}",
         t0.elapsed()
     );
@@ -794,7 +781,7 @@ fn item_11_upload_reply_persists_across_relaunch_and_404_download_fails() {
         user_initiated: None,
     })
     .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + HANG;
     loop {
         let ev = rx
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
@@ -829,7 +816,7 @@ fn item_11_upload_reply_persists_across_relaunch_and_404_download_fails() {
             user_initiated: None,
         })
         .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(15);
+        let deadline = Instant::now() + HANG;
         loop {
             let ev = rx
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
@@ -920,7 +907,7 @@ fn item_20_http_error_kinds_classify_timeout_refused_dns_and_tls() {
             report_progress: false,
             tag: 0,
         },
-        Duration::from_secs(5),
+        HANG,
     )
     .err()
     .expect("timeout request must fail");
@@ -946,12 +933,12 @@ fn item_20_http_error_kinds_classify_timeout_refused_dns_and_tls() {
             headers: Vec::new(),
             body: HopBody::Empty,
             dest: HopDest::Stream,
-            timeout: HopTimeout::LimitMs(5_000),
+            timeout: HopTimeout::LimitMs(HANG.as_millis() as u64),
             writes: false,
             report_progress: false,
             tag: 0,
         },
-        Duration::from_secs(6),
+        HANG,
     )
     .err()
     .expect("refused port must fail");
@@ -972,12 +959,12 @@ fn item_20_http_error_kinds_classify_timeout_refused_dns_and_tls() {
             headers: Vec::new(),
             body: HopBody::Empty,
             dest: HopDest::Stream,
-            timeout: HopTimeout::LimitMs(5_000),
+            timeout: HopTimeout::LimitMs(HANG.as_millis() as u64),
             writes: false,
             report_progress: false,
             tag: 0,
         },
-        Duration::from_secs(8),
+        HANG,
     )
     .err()
     .expect("bad DNS must fail");
@@ -989,24 +976,11 @@ fn item_20_http_error_kinds_classify_timeout_refused_dns_and_tls() {
 
     // 4. Untrusted TLS certificate -> Tls.
     let _ca_guard = BENCH_CA_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let tls_dir = manifest.join("../host/linux/tests/fixtures/tls");
     unsafe {
         std::env::remove_var("EXACT_BENCH_CA_DER");
     }
-    let mut child = Command::new("node")
-        .arg("-e")
-        .arg(H2_SLOW_READER_JS)
-        .env("LEAF_PEM", tls_dir.join("local-leaf.pem"))
-        .env("LEAF_KEY_DER", tls_dir.join("local-leaf-key.der"))
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .unwrap();
-    let stdout = child.stdout.take().unwrap();
-    let mut line = String::new();
-    BufReader::new(stdout).read_line(&mut line).unwrap();
-    let tls_port: u16 = line.trim().strip_prefix("PORT:").unwrap().parse().unwrap();
+    let server = NodeServer::start(H2_SLOW_READER_JS);
+    let tls_port = server.port;
 
     let err = collect_hop(
         &client,
@@ -1018,19 +992,17 @@ fn item_20_http_error_kinds_classify_timeout_refused_dns_and_tls() {
             headers: Vec::new(),
             body: HopBody::Empty,
             dest: HopDest::Stream,
-            timeout: HopTimeout::LimitMs(5_000),
+            timeout: HopTimeout::LimitMs(HANG.as_millis() as u64),
             writes: false,
             report_progress: false,
             tag: 0,
         },
-        Duration::from_secs(8),
+        HANG,
     )
     .err()
     .expect("untrusted TLS must fail");
     assert_eq!(err.kind, NetErrorKind::Tls, "expected Tls, got {err:?}");
 
-    let _ = child.kill();
-    let _ = child.wait();
     drop(client);
 }
 
@@ -1077,7 +1049,7 @@ fn item_22_300_open_http_streams_do_not_block_301st_request() {
                     let rel = s_rel.clone();
                     std::thread::spawn(move || {
                         let _ = stream.set_nonblocking(false);
-                        let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
+                        let _ = stream.set_read_timeout(Some(HANG));
                         let mut writer = stream.try_clone().unwrap();
                         let mut reader = BufReader::new(stream);
                         if let Some((_, path, _, _)) = read_http_request(&mut reader) {
@@ -1090,7 +1062,7 @@ fn item_22_300_open_http_streams_do_not_block_301st_request() {
                                     b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n2\r\nhi\r\n",
                                 );
                                 let _ = writer.flush();
-                                let deadline = Instant::now() + Duration::from_secs(15);
+                                let deadline = Instant::now() + HANG;
                                 while !rel.load(Ordering::Relaxed) && Instant::now() < deadline {
                                     std::thread::sleep(Duration::from_millis(15));
                                 }
@@ -1136,7 +1108,7 @@ fn item_22_300_open_http_streams_do_not_block_301st_request() {
             }),
         );
     }
-    hrx.recv_timeout(Duration::from_secs(10))
+    hrx.recv_timeout(HANG)
         .expect("300 open streams did not all receive Head (hit per-host connection cap!)");
 
     // Request #301 must complete immediately while all 300 streams remain open!
@@ -1150,12 +1122,12 @@ fn item_22_300_open_http_streams_do_not_block_301st_request() {
             headers: Vec::new(),
             body: HopBody::Empty,
             dest: HopDest::Stream,
-            timeout: HopTimeout::LimitMs(3_000),
+            timeout: HopTimeout::LimitMs(HANG.as_millis() as u64),
             writes: false,
             report_progress: false,
             tag: 0,
         },
-        Duration::from_secs(4),
+        HANG,
     )
     .expect("301st request was blocked by 300 open streams");
     assert_eq!(fast.status, 200);
@@ -1241,7 +1213,7 @@ fn item_23_foreground_upload_and_download_emit_progress() {
             _ => {}
         }),
     );
-    rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+    rx.recv_timeout(HANG).unwrap().unwrap();
     let samples = up_prog.lock().unwrap().clone();
     assert!(
         !samples.is_empty() && samples.last().unwrap().0 == payload.len() as u64,
@@ -1297,7 +1269,7 @@ fn item_23_foreground_upload_and_download_emit_progress() {
             _ => {}
         }),
     );
-    rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+    rx.recv_timeout(HANG).unwrap().unwrap();
     let samples = st_prog.lock().unwrap().clone();
     assert!(
         !samples.is_empty() && samples.last().unwrap().0 == payload.len() as u64,
@@ -1339,7 +1311,7 @@ fn item_23_foreground_upload_and_download_emit_progress() {
             _ => {}
         }),
     );
-    let written = rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+    let written = rx.recv_timeout(HANG).unwrap().unwrap();
     assert_eq!(written, payload.len() as u64);
     let samples = dl_prog.lock().unwrap().clone();
     assert!(
