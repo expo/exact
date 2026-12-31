@@ -24,7 +24,7 @@ class JSONArray internal constructor(internal val items: MutableList<Any?>) {
 }
 
 private fun show(value: Any?) =
-    if (value is String) "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"" else value.toString()
+    if (value is String) "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\u0000", "\\u0000") + "\"" else value.toString()
 
 private class Reader(private val text: String) {
     private var at = 0
@@ -34,7 +34,15 @@ private class Reader(private val text: String) {
         '[' -> JSONArray().also { made -> each(']') { made.put(value()) } }
         '"' -> buildString {
             at++
-            while (text[at] != '"') { if (text[at] == '\\') at++; append(text[at++]) }
+            while (text[at] != '"') {
+                if (text.startsWith("\\u", at)) {
+                    append(text.substring(at + 2, at + 6).toInt(16).toChar())
+                    at += 6
+                } else {
+                    if (text[at] == '\\') at++
+                    append(text[at++])
+                }
+            }
             at++
         }
         else -> {

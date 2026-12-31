@@ -21,8 +21,8 @@ pub(crate) fn emit_selection(selected: &SelectedPlan, swift: &mut String) {
     swift_sources!(swift; selected.archive_plan.confirm_leave => ["  var departure: MacDeparture?\n"]);
     swift_sources!(swift; selected.archive_plan.mac_show_file => ["  let filePreview = MacFilePreview()\n"]);
     swift_sources!(swift; selected.tier2 => ["  weak var glyphAnchor: MacGlyphTextView?\n"]);
-    swift_sources!(swift; selected.selection_groups && selected.native_hints => [
-        "  var selectionGroup: MacSelectionGroup?\n"
+    swift_sources!(swift; selected.text_selection && selected.native_hints => [
+        "  var pageReader: MacPageReader?\n"
     ]);
     swift_sources!(swift; selected.held_keys => ["  weak var delivered: NSEvent?\n"]
         else "  var delivered: NSEvent? { get { nil } set {} }\n");
@@ -45,7 +45,8 @@ pub(crate) fn emit_selection(selected: &SelectedPlan, swift: &mut String) {
         else "struct MacDocumentSelection {\n  @inline(__always) func bind(_ host: SessionView, _ id: UInt32, _ view: NSView, _ editor: NSTextView) {}\n}\n");
     swift_sources!(swift; selected.document_selection || selected.label_selection => [r#"@MainActor func clearMacDocumentSelection(_ host: SessionView) {
   guard let owner = macInputWindow(host) else { return }
-"#, optional(selected.label_selection, "  if let label = host.editorData.glyphAnchor, label.window === owner { label.clearSelection() }\n"),
+"#, optional(selected.text_selection && selected.native_hints, "  host.editorData.pageReader?.clear()\n"),
+        optional(selected.label_selection, "  if let label = host.editorData.glyphAnchor, label.window === owner { label.clearSelection() }\n"),
         optional(selected.document_selection, r#"  for case let view as SceneTextView in host.views.values {
     guard let reader = MacParagraph.reader(view), reader.selectedRange().length > 0,
       reader.window === owner else { continue }
@@ -634,15 +635,10 @@ extension SceneLinkTextView {
         },
         optional(selected.selection_groups, include_str!("../swift/SelectionGroup.swift")),
         &format!("let macosHasTextHighlights = {}\n", selected.text_decorations),
+        include_str!("../swift/PaintedText.swift"),
+        include_str!("../swift/PageSelection.swift"),
         include_str!("../swift/SelectableParagraph.swift")
-    ] else r#"
-@MainActor enum MacParagraph {
-  @inline(__always) static func display(_ reader:NSTextView, _ text:NSAttributedString) {}
-  @inline(__always) static func reader(_ view: SceneTextView) -> NSTextView? { nil }
-  @inline(__always) static func isReader(_ view: NSView) -> Bool { false }
-  @inline(__always) static func configure(_ host: SessionView, _ view: SceneTextView, _ snapshot: Snapshot, _ id: UInt32, _ enabled: Bool, _ pointerNone: Bool) {}
-}
-"#);
+    ] else include_str!("../swift/NoSelection.swift"));
     swift_sources!(swift; selected.gradient && selected.native_hints => [
         include_str!("../../../apple/gradient/NativeGradient.swift"),
         optional(selected.archive_plan.background_layers, include_str!("../../../apple/gradient/BackgroundLayers.swift"))

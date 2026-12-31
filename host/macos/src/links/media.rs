@@ -54,7 +54,7 @@ pub(super) fn emit_media_and_vector_links(
   @inline(__always) static func begin(_ host: SessionView) {}
   @inline(__always) static func finish(_ host: SessionView, _ accepted: Bool) {}
   @inline(__always) static func detach(from host: SessionView) {}
-  @inline(__always) static func reset(_ host: SessionView, id: UInt32) {}
+  @inline(__always) static func reset(_ host: SessionView, id: UInt32, stays: Bool) {}
 }
 "#);
     hooks! { swift, selected.archive_plan.images;
@@ -109,19 +109,18 @@ pub(super) fn emit_media_and_vector_links(
             selected.symbol_replace,
             "replace: style.map { $0.symbol_rendering & 4 != 0 && $0.extend == 0 } ?? false,",
         );
-        let status_image = optional(
-            selected.status_items,
-            "if let host { refreshMacStatusImage(host, id) }",
+        let held = optional(
+            selected.uniform,
+            "held: heldMacPicture(host, id, kind, source),",
         );
-        let alert_icon = optional(
-            selected.alert_icon,
-            "if let host { refreshMacAlertIcon(host, id) }",
-        );
+        let status_image = optional(selected.status_items, "refreshMacStatusImage(host, id)");
+        let alert_icon = optional(selected.alert_icon, "refreshMacAlertIcon(host, id)");
         let (pending, sync, capture) = if events.any() {
-            ("MacImageResults.pending(host) || ", "MacImageResults.syncSource(host, id: id, generation: gen, kind: row?.kind ?? 0, source: source)", ", weak imgView")
+            ("MacImageResults.pending(host) || ", "MacImageResults.syncSource(host, id: node.node, generation: node.generation, kind: kind, source: source)", ", weak imgView")
         } else {
             ("", "", "")
         };
+        let view = if events.any() { "imgView" } else { "nil" };
         let mut outcome = String::new();
         for (enabled, condition, event) in [
             (events.load, "size != nil", "load"),
@@ -129,7 +128,7 @@ pub(super) fn emit_media_and_vector_links(
         ] {
             if enabled {
                 outcome += &format!(
-                    "if {condition}, let host, let imgView, let row {{ MacImageResults.notify(host, id: id, generation: gen, kind: row.kind, source: source, view: imgView, result: ImageLoadResult(.{event}, size)) }}\n"
+                    "if {condition} {{ MacImageResults.notify(host, id: mount.node, generation: mount.generation, kind: kind, source: source, view: view, result: ImageLoadResult(.{event}, size)) }}\n"
                 );
             }
         }
@@ -152,6 +151,27 @@ pub(super) fn emit_media_and_vector_links(
 @MainActor func macImagesPending(_ host: SessionView) -> Bool {{
   {pending}((host.imageLoaderStorage as? MacWindowImages)?.hasPendingLoads ?? false)
 }}
+/// Begins the picture of an element. Its size is to be filled in when it is known.
+@MainActor func macImageMount(
+  _ host: SessionView, _ snapshot: Snapshot, _ node: ExactSceneNode, _ kind: UInt32, _ source: String
+) -> ExactSceneNaturalImageSize {{
+  {sync}
+  return ExactSceneNaturalImageSize(
+    session: snapshot.header.session, revision: snapshot.header.revision, node: node.node,
+    generation: node.generation, width: 0, height: 0, source_offset: 0, source_count: 0)
+}}
+/// Says that the picture of an element is there, or that it failed if it has no size. `view` is the
+/// element's, if it has one.
+@MainActor func macImageLoaded(
+  _ host: SessionView, _ mount: ExactSceneNaturalImageSize, _ kind: UInt32, _ source: String,
+  _ view: NSView?, _ size: CGSize?
+) {{
+  {outcome}
+  guard let size, size.width > 0, size.height > 0 else {{ return }}
+  var record = mount
+  (record.width, record.height) = (Float(size.width), Float(size.height))
+  macWindowImages(host).report(record, source: source, to: host)
+}}
 @MainActor func configureMacImageView(
   _ view: NSView, _ id: UInt32, _ node: ExactSceneNode, _ snapshot: Snapshot, _ host: SessionView,
   _ testId: String?
@@ -164,33 +184,27 @@ pub(super) fn emit_media_and_vector_links(
   let drawing = macViewAppearance(imgView.superview == nil ? host : imgView)
   let dark = drawing.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
   let tint = {tint}
-  let revision = snapshot.header.revision
-  let sessionId = snapshot.header.session
-  let gen = node.generation
+  let kind = row?.kind ?? 0
+  let mount = macImageMount(host, snapshot, node, kind, source)
   let paint: ExactScenePaint? = snapshot.row(id, .paint)
   imgView.axHidden = snapshot.isAccessibilityHidden(id)
   imgView.symbolPaintConfiguration = row?.kind == 2 ? symbolPaint(style, tint, source, imgView) : nil
   imgView.userInterfaceLayoutDirection =
     node.flags & SceneFlag.layoutRtl != 0 ? .rightToLeft : .leftToRight
-  {sync}
   imgView.imageEdges = style?.extend ?? 0
   imgView.applyBoxChrome(paint, dark: dark)
-  prepareImageArrival(imgView, snapshot, id, source, row?.kind ?? 0)
+  prepareImageArrival(imgView, snapshot, id, source, kind)
   imgView.configure(
-    source: source, kind: row?.kind ?? 0, fit: style?.fit ?? 0, tint: tint, drawing: drawing, generation: gen,
+    source: source, kind: kind, fit: style?.fit ?? 0, tint: tint, drawing: drawing, generation: node.generation,
     label: snapshot.name(id), symbolPointSize: row?.kind == 2 ? snapshot.font(id).map {{ CGFloat($0) }} : nil,
     symbolWeight: row?.kind == 2 ? macSymbolWeight(snapshot, id) : .regular,
-    symbolValue: symbolValue(style), symbolScale: symbolScale(style), {replacement} hintSize: node.frame.size, scale: {image_scale}host.textScale,
+    symbolValue: symbolValue(style), symbolScale: symbolScale(style), {replacement} hintSize: node.frame.size, scale: {image_scale}host.textScale, {held}
     loader: macWindowImages(host).loader
   ) {{ [weak host{capture}] size in
-    {outcome}
+    guard let host else {{ return }}
     {status_image}
     {alert_icon}
-    guard let host, let size, size.width > 0, size.height > 0 else {{ return }}
-    let record = ExactSceneNaturalImageSize(
-      session: sessionId, revision: revision, node: id, generation: gen,
-      width: Float(size.width), height: Float(size.height), source_offset: 0, source_count: 0)
-    macWindowImages(host).report(record, source: source, to: host)
+    macImageLoaded(host, mount, kind, source, {view}, size)
   }}
   imgView.syncMacIdentifier(testId ?? "")
   return true

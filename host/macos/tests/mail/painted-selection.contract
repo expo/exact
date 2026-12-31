@@ -1,0 +1,23 @@
+component App:
+  state words = "Select these words of a paragraph that is long enough to wrap onto a second line."
+  action replace:
+    words = "Other words"
+  view:
+    column padding=20 gap=12 width=360:
+      text words user-select="text" testId="plain"
+      text user-select="text" line-height="24px" testId="styled":
+        text "Some "
+        text "bold" font-weight=700
+        text " and "
+        text "code" font-family="ui-monospace, monospace" background-color="#dddddd" padding-left=3 padding-right=3
+        text " before "
+        text "a link" href="https://example.org" testId="link"
+        text " and more words, to wrap onto a second line."
+      text "let x = 1\n    let y = 2" user-select="text" white-space="pre" font-family="ui-monospace, monospace" font-size=13 testId="code"
+      text "שלום Hello עולם" user-select="text" testId="mixed"
+      text "A centred line" user-select="text" text-align="center" testId="centred"
+      column user-select="text" gap=12:
+        text "The first paragraph." testId="first"
+        text "The second paragraph." testId="second"
+      text "Not selectable" testId="fixed"
+      button "Replace" press=replace testId="replace"

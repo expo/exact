@@ -293,6 +293,8 @@ paths = [
     "host/windows/src/field/control.rs",
     "host/windows/src/field/control/receive.rs",
     "host/windows/src/lib.rs",
+    "host/windows/src/links.rs",
+    "host/windows/src/selection.rs",
     "host/windows/src/win32.rs",
     "host/windows/src/win32/playback.rs",
     "host/windows/src/win32/video.rs",

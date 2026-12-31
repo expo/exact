@@ -142,6 +142,7 @@ pub(super) fn has_no_record(parent: Solver, s: &BoxStyle) -> bool {
     s.display == Display::Contents
         || (s.display == Display::Inline
             && !matches!(s.position, Position::Absolute | Position::Fixed)
+            && (s.float, s.clear) == (FloatSide::None, ClearSide::None)
             && !matches!(parent, Solver::Flex | Solver::Grid))
 }
 

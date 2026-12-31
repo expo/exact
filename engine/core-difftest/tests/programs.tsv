@@ -20,7 +20,7 @@ corpus/persist	0	0	6	0	0
 corpus/properties	21	0	0	0	0
 corpus/records	12	0	0	0	0
 corpus/resources	14	0	2	0	0
-corpus/routes	25	0	0	2	5
+corpus/routes	30	0	0	0	5
 corpus/rows	17	0	1	0	0
 corpus/shell	2	0	2	0	0
 corpus/text	36	0	0	0	0
@@ -170,7 +170,7 @@ case	corpus/edge	"corpus/edge/row-action-root-write.contract: row and root"	equa
 case	corpus/edge	"corpus/edge/row-init-nonfinite.contract: growing"	equal
 case	corpus/edge	"corpus/edge/row-key-clock.contract: a retained key sees the clock of the current turn"	equal
 case	corpus/edge	"corpus/edge/row-key-signed-zero.contract: a retained position changing to negative zero rechecks its key"	equal
-case	corpus/edge	"corpus/edge/row-keys-before-init.contract: the last key can refuse before the first row initializer traps"	differs	line 13: core Some("# refused: a row key that is not finite"), reference Some("# refused: a path parameter cannot be empty, `.` or `..`")
+case	corpus/edge	"corpus/edge/row-keys-before-init.contract: the last key can refuse before the first row initializer traps"	differs	line 13: core Some("# refused: a row key that is not finite"), reference Some("# refused: a path parameter cannot be empty, `.` or `..`, or contain `/`, `\\` or NUL. Use two path parameters or `?id: string identity`")
 case	corpus/edge	"corpus/edge/row-refusal-keeps-siblings.contract: a later list's invalid key preserves every earlier binding and row"	equal
 case	corpus/edge	"corpus/edge/row-refusal-keeps-siblings.contract: a retiring list does not validate the keys it would have had"	equal
 case	corpus/edge	"corpus/edge/row-refusal-keeps-siblings.contract: a later initializer refusal discards every newly prepared row"	equal
@@ -373,11 +373,14 @@ case	corpus/routes	"corpus/routes/location-values.contract: decoded path and que
 case	corpus/routes	"corpus/routes/location-values.contract: unmatched location keeps its path and query"	equal
 case	corpus/routes	"corpus/routes/location-values.contract: text values exceed the trial byte limit"	equal
 case	corpus/routes	"corpus/routes/params.contract: path encodes and matching decodes"	equal
-case	corpus/routes	"corpus/routes/params.contract: empty and dot-only parameters are refused"	unverified	refusal-reason: core `Trap(PathParameter { pc: 15 })`, reference `refused: a path parameter cannot be empty, `.` or `..``
+case	corpus/routes	"corpus/routes/params.contract: empty and dot-only parameters are refused"	equal
 case	corpus/routes	"corpus/routes/params.contract: a leading BOM is path parameter data"	equal
 case	corpus/routes	"corpus/routes/params.contract: leading BOMs are query key and value data"	equal
 case	corpus/routes	"corpus/routes/params.contract: queries and canonical locations"	equal
-case	corpus/routes	"corpus/routes/refused-continuation.contract: a refused continuation leaves the next queued send due before the press"	unverified	refusal-reason: core `Trap(PathParameter { pc: 35 })`, reference `refused: a path parameter cannot be empty, `.` or `..``
+case	corpus/routes	"corpus/routes/params.contract: slash belongs in a query"	equal
+case	corpus/routes	"corpus/routes/params.contract: backslash belongs in a query"	equal
+case	corpus/routes	"corpus/routes/params.contract: nul belongs in a query"	equal
+case	corpus/routes	"corpus/routes/refused-continuation.contract: a refused continuation leaves the next queued send due before the press"	equal
 case	corpus/routes	"corpus/routes/tabs.contract: select keeps stacks; reselect pops to root"	equal
 case	corpus/routes	"corpus/routes/tabs.contract: unknown tabs are refused"	equal
 case	corpus/routes	"corpus/routes/tabs.contract: push stays on the selected tab"	equal
@@ -752,7 +755,7 @@ case	controls	"number-slot"	equal
 case	controls	"bool-slot"	equal
 case	departures	"refused-text-binding"	equal
 case	departures	"long-decimal"	equal
-case	departures	"empty-arm-key"	unverified	refusal-reason: core `region 0 refused because the path parameter is empty, a dot segment or reserved at byte 3`, reference `refused: a path parameter cannot be empty, `.` or `..``
+case	departures	"empty-arm-key"	unverified	refusal-reason: core `region 0 refused because invalid or reserved path at byte 3. a path parameter cannot be empty, `.` or `..`, or contain `/`, `\` or NUL. Use two path parameters or `?id: string identity``, reference `refused: a path parameter cannot be empty, `.` or `..`, or contain `/`, `\` or NUL. Use two path parameters or `?id: string identity``
 case	departures	"clock-limit-stateless"	differs	line 5: core Some("outcome refused"), reference Some("outcome ok")
 case	departures	"clock-limit-state"	differs	line 6: core Some("outcome refused"), reference Some("outcome ok")
 case	expression	"change-label"	equal
