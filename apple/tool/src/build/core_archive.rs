@@ -774,7 +774,7 @@ pub struct CoreArchivePlan {
     pub shared_streams: bool,
     pub lossless_changes: bool,
     pub app_module_views: bool,
-    /// The windows of a signed-in app share its account origin (LLP 1172.009.001).
+    /// The local or account collection shares one writer across windows (LLP 1172.009.001).
     pub account_windows: bool,
     pub clipboard_writer: bool,
     /// The `clipboard-html` feature links both sanitizers without the host command writer.

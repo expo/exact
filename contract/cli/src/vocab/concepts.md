@@ -687,6 +687,7 @@ component Home
 
 - A guard also covers the routes indented under its route.
 - `reset` ends every visit, so the browser's Back opens none of the last person's screens.
+- A mutation of the root can answer after the sign-out. Set it to `none` in `signOut`.
 
 More: docs/site/pages/sign-in.md
 

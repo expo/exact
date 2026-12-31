@@ -32,7 +32,7 @@ pub(crate) struct ActivationInput {
     tx_constant_derives_hash: [u8; 32],
     mounted_shadows: BTreeSet<usize>,
     inline_ground: Option<u32>,
-    flags: [bool; 23],
+    flags: [bool; 24],
     /// What the page and earlier pages selected. The output holds the same flags after the
     /// script, so a page takes it only when it starts from the same ones.
     script_flags: ScriptFlags<bool>,
@@ -259,6 +259,7 @@ impl ActivationCache {
                 plan.facts.tx_split,
                 plan.facts.release_single_session,
                 census.css_sheet.enabled,
+                crate::mutation::large_start(page),
             ],
         }
     }
