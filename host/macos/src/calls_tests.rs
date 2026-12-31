@@ -79,7 +79,11 @@ fn only_an_app_with_app_rs_links_a_library() {
     };
     let (selected, swift) = links(&config);
     assert!(
-        selected && swift.contains("exact_app_libraries_install(worker, exact_app_libraries())")
+        selected
+            && swift.contains(
+                "func loadAppCodeLibraries() -> UnsafeRawPointer? { exact_app_libraries() }"
+            )
+            && swift.contains("exact_app_libraries_install(worker, loadAppCodeLibraries())")
     );
     let (selected, swift) = links(&MacosAppConfig {
         app_code: false,
@@ -126,23 +130,20 @@ fn app_c_and_swift_coexist_with_app_ts_and_main_apps_are_never_refused() {
     );
     fs::remove_file(dir.path().join("app.c")).unwrap();
 
-    // Swift is refused below macOS 15.0 and coexists with app.ts when host.macos.minimumOS >= 15.0.
+    // Swift is refused below macOS 14.0 and coexists with app.ts at default macOS 14.0+.
     write(
         "app.swift",
         "let exactApp = exactExport(Notes.self, \"quick\")\n",
     );
-    let config_14 = MacosAppConfig::load(dir.path()).unwrap();
-    let min_err = compile(&plan, dir.path(), &config_14, false, false).unwrap_err();
+    let mut config_13 = MacosAppConfig::load(dir.path()).unwrap();
+    config_13.minimum_os = "13.0".to_owned();
+    let min_err = compile(&plan, dir.path(), &config_13, false, false).unwrap_err();
     assert!(
-        min_err.contains("host.macos.minimumOS") && min_err.contains("15.0"),
+        min_err.contains("host.macos.minimumOS") && min_err.contains("14.0"),
         "{min_err}"
     );
-    write(
-        "app.json",
-        r#"{"app":{"id":"dev.exact.swift","name":"Swift"},"host":{"macos":{"minimumOS":"15.0"}}}"#,
-    );
-    let config_15 = MacosAppConfig::load(dir.path()).unwrap();
-    assert!(compile(&plan, dir.path(), &config_15, false, false)
+    let config_14 = MacosAppConfig::load(dir.path()).unwrap();
+    assert!(compile(&plan, dir.path(), &config_14, false, false)
         .unwrap()
         .is_some());
 
@@ -397,19 +398,49 @@ fn direct_only_and_unused_source_app_rs_stay_used_and_non_rust_direct_is_refused
     );
     fs::remove_file(dir.path().join("app.c")).unwrap();
 
-    // Non-direct language (app.swift) is refused when app.ts imports exact:app.
+    // app.swift direct functions stay built and linked on macOS just like app.rs and app.c.
     write(
         "app.swift",
-        "let exactApp = exactExport(App.self, \"iosOnly\")\n",
+        "func best() -> Double { 1.0 }\nlet exactApp = exactExport(direct: \"best\")\n",
     );
     let config = MacosAppConfig::load(dir.path()).unwrap();
-    let err = compile_mapped(&plan, dir.path(), None, &config, false, false, None)
-        .err()
-        .expect("app.swift with direct import must fail");
+    let used_swift = compile_mapped(&plan, dir.path(), None, &config, false, false, None).unwrap();
     assert!(
-        err.message.contains("app.swift") && err.message.contains("exact:app"),
-        "app.swift: {}",
-        err.message
+        used_swift.uses_app_code && used_swift.ibc.is_some(),
+        "app.swift exporting a direct function must stay built and linked"
     );
     fs::remove_file(dir.path().join("app.swift")).unwrap();
+
+    // `code.swift.infoPlist` and `code.swift.entitlements` merge into macOS Info.plist and
+    // entitlements plist cleanly.
+    write(
+        "app.json",
+        r#"{
+            "app":{"id":"dev.exact.macswift","name":"MacSwift"},
+            "code":{
+                "swift":{
+                    "infoPlist":{"NSBluetoothAlwaysUsageDescription":"Talk to sensors"},
+                    "entitlements":{"com.apple.security.device.bluetooth":true}
+                }
+            }
+        }"#,
+    );
+    let swift_cfg = MacosAppConfig::load(dir.path()).unwrap();
+    let plist_xml = crate::plist::render_info_plist(&swift_cfg).unwrap();
+    assert!(
+        plist_xml.contains("NSBluetoothAlwaysUsageDescription")
+            && plist_xml.contains("Talk to sensors"),
+        "{plist_xml}"
+    );
+    let ent_xml = crate::plist::module_entitlements_with_extra(
+        &Default::default(),
+        &swift_cfg.bundle_id,
+        false,
+        &[],
+        &swift_cfg.swift_entitlements,
+    );
+    assert!(
+        ent_xml.contains("<key>com.apple.security.device.bluetooth</key><true/>"),
+        "{ent_xml}"
+    );
 }

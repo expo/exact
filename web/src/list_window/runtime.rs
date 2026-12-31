@@ -88,9 +88,23 @@ pub(crate) fn runtime(
     source.push_if(keyed, include_str!("../list-window-item.js"));
     source.push_if(selection.scroll, include_str!("../list-window-scroll.js"));
     source.push_if(selection.keep, include_str!("../list-window-keep.js"));
-    let exact = selection.shares || selection.snaps;
-    source.push_if(exact, include_str!("../list-window-exact.js"));
-    source.push_if(selection.snaps, include_str!("../list-window-snap.js"));
+    let shares = selection.shares || selection.shares_down;
+    let exact = shares || selection.snaps;
+    for (selected, part) in [
+        (exact, include_str!("../list-window-exact.js")),
+        (selection.snaps, include_str!("../list-window-snap.js")),
+        (selection.loose, include_str!("../list-window-loose.js")),
+    ] {
+        // In the other parts these choices contain `exact`, so they come after it below.
+        let part = select(
+            part,
+            &[
+                ("across", selection.across),
+                ("holds-end", selection.holds_end),
+            ],
+        );
+        source.push_if(selected, &part);
+    }
     source.push_if(selection.leftward, include_str!("../list-window-turn.js"));
     source.push_if(selection.holds_end, include_str!("../list-window-end.js"));
     if selection.lazy {
@@ -129,7 +143,8 @@ pub(crate) fn runtime(
     let source = select(
         &source,
         &[
-            ("shares", selection.shares),
+            ("loose", selection.loose),
+            ("shares", shares),
             ("snaps", selection.snaps),
             ("exact", exact),
             ("lazy-items", selection.lazy),
@@ -141,7 +156,7 @@ pub(crate) fn runtime(
             ("section-roles", selection.project_sections),
             ("work", development),
             ("glides", selection.glides),
-            ("padded", selection.padded),
+            ("padded", selection.padded || selection.loose),
             ("artwork", adoption.artwork),
             ("cold", adoption.cold),
             ("staged", staged),
@@ -250,6 +265,20 @@ pub(crate) fn runtime(
         source.patch(
             "width:max-content;left:'",
             "width:'+(state.share?state.pitch-state.gap+'px':'max-content')+';left:'",
+        )?;
+    }
+    if selection.shares_down {
+        if !selection.across {
+            source = source.replace("windowSlotStyle(", "windowSlotStyle(state,");
+        }
+        let down = if selection.across {
+            "state.share&&!state.across"
+        } else {
+            "state.share"
+        };
+        source.patch(
+            "+top+'px';",
+            &format!("+top+'px'+({down}?';height:'+state.pitch+'px':'');"),
         )?;
     }
     let source = mirrored(source, selection.leftward);

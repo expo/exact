@@ -12,6 +12,8 @@ use exact_layout_unit::*;
 mod order;
 mod overflow;
 mod resolve;
+mod root_size;
+pub(crate) use root_size::RootSize;
 mod row_users;
 mod slots;
 mod state;
@@ -481,12 +483,20 @@ pub struct SizeContainment {
     pub block: Option<LayoutUnit>,
 }
 
-/// Columns, breaks and size containment share one optional allocation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Containment {
+    Size(SizeContainment),
+    /// `contain: inline-size` with this `contain-intrinsic-inline-size`. The height still
+    /// follows the content.
+    Width(LayoutUnit),
+}
+
+/// Columns, breaks and containment share one optional allocation.
 /// Any of them disqualifies a box from the simple layout paths.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BlockStyle {
     pub columns: ColumnStyle,
-    pub size_containment: Option<SizeContainment>,
+    pub containment: Option<Containment>,
 }
 
 /// What a box is to the parent that lays it out by rules of its own.
@@ -681,13 +691,31 @@ impl BoxStyle {
         self.block.get_or_insert_with(Default::default)
     }
     pub fn size_containment(&self) -> Option<&SizeContainment> {
-        self.block.as_deref()?.size_containment.as_ref()
+        match self.block.as_deref()?.containment.as_ref()? {
+            Containment::Size(size) => Some(size),
+            Containment::Width(_) => None,
+        }
     }
     /// Enable size containment, initially with both overrides absent.
     pub fn size_containment_mut(&mut self) -> &mut SizeContainment {
-        self.block_style_mut()
-            .size_containment
-            .get_or_insert_default()
+        let containment = &mut self.block_style_mut().containment;
+        if !matches!(containment, Some(Containment::Size(_))) {
+            *containment = Some(Containment::Size(SizeContainment::default()));
+        }
+        match containment {
+            Some(Containment::Size(size)) => size,
+            _ => unreachable!(),
+        }
+    }
+    /// The inner width that the box asks for in place of its content's.
+    pub fn contained_width(&self) -> Option<LayoutUnit> {
+        match self.block.as_deref()?.containment? {
+            Containment::Width(width) => Some(width),
+            Containment::Size(_) => None,
+        }
+    }
+    pub fn contain_width(&mut self, width: LayoutUnit) {
+        self.block_style_mut().containment = Some(Containment::Width(width));
     }
     /// The box's column and break properties, initial where it declares none.
     pub fn column_style(&self) -> &ColumnStyle {
@@ -1231,7 +1259,9 @@ fn blank_text(text: &[u8], newline: bool) -> bool {
 
 struct TreeNode {
     parent: Option<NodeKey>,
-    children: Vec<NodeKey>,
+    // Only the live suffix can be visited. Keys before it may have been recycled.
+    child_keys: Vec<NodeKey>,
+    first_child: u32,
     ordinal: order::Ordinal,
     /// Shared by every node handed the same style: the rows of a list hold one.
     style: alloc::rc::Rc<BoxStyle>,
@@ -1258,6 +1288,10 @@ struct TreeNode {
     unread: core::cell::Cell<u64>,
 }
 impl TreeNode {
+    fn children(&self) -> &[NodeKey] {
+        &self.child_keys[self.first_child as usize..]
+    }
+
     fn text(&self) -> &str {
         self.text.as_deref().map_or("", |text| text.bytes.as_str())
     }
@@ -1350,7 +1384,7 @@ impl SimpleTree {
         self.detach_parent(k, None);
         let mut pending = vec![k];
         while let Some(key) = pending.pop() {
-            pending.extend(self.retire_node_slot(key).children);
+            pending.extend_from_slice(self.retire_node_slot(key).children());
         }
         self.bump_natural_gen();
     }

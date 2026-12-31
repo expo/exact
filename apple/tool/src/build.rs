@@ -70,7 +70,7 @@ fn build_at(
         .map_err(Failure::check)?;
     // Only a release that takes signed updates pays for them.
     own.config.any_expression =
-        any && !options.development && app_dir.join("delivery.json").is_file();
+        any && !options.development && contract::delivery_file(app_dir).is_file();
     let shared_host = resident.is_some() || options.reference || own.is_shared_host();
     let frame_health = swift_link::frame_health(&manifest, shared_host)?;
     let manifest_id = publication::manifest_id(&action, &manifest, options)?;
@@ -154,7 +154,13 @@ fn build_at(
         || app_code_present && app_code::sends(&manifest.json);
     let app_upload = live || app_http && app_upload(app_bytecode.as_deref());
     let app_download = live || app_http && app_download(app_bytecode.as_deref());
+    let app_services = if app_code_present {
+        exact_library_build::services_need(app_dir, &manifest.json)
+    } else {
+        Default::default()
+    };
     own.config.app_code = app_code;
+    own.config.app_services = app_services;
     own.config.app_direct = app_direct;
     own.config.app_http = app_http;
     own.config.app_upload = app_upload;
@@ -169,6 +175,7 @@ fn build_at(
     );
     if let Some(archive) = &mut session_archive {
         archive.activities &= declares_activities;
+        archive.app_services = app_services;
         archive.app_direct = app_direct;
         archive.app_http = app_http;
         archive.app_upload = app_upload;

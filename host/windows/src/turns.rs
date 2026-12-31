@@ -616,12 +616,17 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                     pixels,
                     labels,
                     Some(&mut commands),
-                    effect,
+                    &effect,
                 );
                 labels.ground.end(&mut painted.frame);
                 #[cfg(all(windows, feature = "uniform"))]
                 if let Some(uniform) = &mut labels.uniform {
-                    uniform.show(host, host.palette(), &mut painted.frame, dest)?;
+                    let changes = crate::uniform::Changes {
+                        effect: (!plain).then_some(&effect),
+                        #[cfg(feature = "motion")]
+                        rests: motion.as_ref().is_none_or(|motion| motion.rests()),
+                    };
+                    uniform.show(host, host.palette(), &mut painted.frame, dest, &changes)?;
                 }
                 let pending = std::mem::take(&mut labels.pending);
                 labels.check()?;
@@ -811,6 +816,8 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             }
             pixels.unwrap_or_default()
         };
+        #[cfg(feature = "tray")]
+        host.settle_panel();
         #[cfg(all(windows, feature = "directwrite"))]
         if let Some(labels) = view.as_mut().and_then(|v| v.labels.as_mut()) {
             labels.ground.presented();

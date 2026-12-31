@@ -410,6 +410,15 @@ impl SourceMap {
         self.publication_declarations_excluding(plan, needed_locally, check_secondary, &[])
     }
 
+    /// For a program or a test of Linux or Windows, add the sources that can return an async
+    /// iterator because `app.ts` reads a module's stream. An app with `dataActor` builds on neither.
+    pub fn declare_stream_reads(&self, plan: &exact_plan::Plan, text: &mut String) {
+        let actor = (self.admitted_manifest()).is_some_and(|(m, _)| !m.data_actor().is_empty());
+        if self.imports_module_stream() && !actor {
+            crate::typescript::declare_stream_reads(plan, text);
+        }
+    }
+
     /// TypeScript declarations for `app.ts`, omitting sources that compiled Rust code exports.
     pub fn publication_declarations_excluding(
         &self,

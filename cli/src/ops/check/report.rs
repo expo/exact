@@ -301,11 +301,15 @@ pub(super) fn check_report(
         if let Some((manifest, bytes)) = map.admitted_manifest().filter(|_| host == "android") {
             // Play's worker takes the icon from `--icon` and sets its own version.
             let play = profile(request).is_some_and(|p| p.eq_ignore_ascii_case("play"));
-            if matches!(request.verb, "check" | "build") && !play {
-                findings.extend(icon_warning(manifest, app_dir, "Android"));
-                if let Err(message) =
-                    exact_android_tool::HybridVerifyOptions::check_apk_version(manifest)
-                {
+            if matches!(request.verb, "check" | "build") {
+                use exact_android_tool::HybridVerifyOptions;
+                let checked = if play {
+                    HybridVerifyOptions::check_play_renderer(manifest)
+                } else {
+                    findings.extend(icon_warning(manifest, app_dir, "Android"));
+                    HybridVerifyOptions::check_apk_version(manifest)
+                };
+                if let Err(message) = checked {
                     findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
                 }
             }
@@ -572,6 +576,13 @@ pub(super) fn check_report(
                     }));
                     for key in advice.unused {
                         if watch.as_ref().is_some_and(|w| w.uses_purpose(&key)) {
+                            continue;
+                        }
+                        if key == "NSFaceIDUsageDescription"
+                            && map.admitted_manifest().is_some_and(|(m, _)| {
+                                exact_library_build::services_need(app_dir, &m.json).secrets
+                            })
+                        {
                             continue;
                         }
                         let field = format!("apple.permissions.{key}");
@@ -995,10 +1006,20 @@ pub(super) fn check_report(
     {
         let app_dir = path.parent().unwrap_or(&request.cwd);
         if path.file_name().and_then(|s| s.to_str()) == Some("app.contract") {
-            // `exact lsp` and `exact verify` run this check too, and declare no `--release`.
-            let release = request.flags.get("release") == Some(&true);
-            if let Err(message) = check_rust_app_code(app_dir, None, None, release) {
+            let manifest_json = contract::Manifest::read(app_dir)
+                .ok()
+                .map(|m| m.json)
+                .unwrap_or(serde_json::Value::Null);
+            if let Err(message) =
+                exact_library_build::check_service_grants(app_dir, &manifest_json, None)
+            {
                 findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
+            } else {
+                // `exact lsp` and `exact verify` run this check too, and declare no `--release`.
+                let release = request.flags.get("release") == Some(&true);
+                if let Err(message) = check_rust_app_code(app_dir, None, None, release) {
+                    findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
+                }
             }
         }
     }
@@ -1061,7 +1082,10 @@ fn check_rust_app_code(
         contract::root::checkout()
     };
     let work = exact_library_build::check_work_dir(app);
-    let target = check_rust_target(host);
+    let has_rust = langs
+        .iter()
+        .any(|(l, _)| *l == exact_library_build::Language::Rust);
+    let target = check_rust_target(host, has_rust);
     exact_library_build::Package {
         app,
         root: &root,
@@ -1074,7 +1098,7 @@ fn check_rust_app_code(
     .check_all(release)
 }
 
-fn check_rust_target(host: Option<&str>) -> String {
+fn check_rust_target(host: Option<&str>, has_rust: bool) -> String {
     let native = exact_library_build::host_target();
     let want = match host {
         Some("ios") if cfg!(target_os = "macos") => Some(if cfg!(target_arch = "aarch64") {
@@ -1088,6 +1112,9 @@ fn check_rust_target(host: Option<&str>) -> String {
     let Some(want) = want else {
         return native;
     };
+    if !has_rust {
+        return want.to_owned();
+    }
     static SYSROOT: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
     let sysroot = SYSROOT.get_or_init(|| {
         std::process::Command::new("rustc")

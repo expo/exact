@@ -364,7 +364,7 @@ test('a list that cannot hold its end is refused, and others carry none of its c
 `;
   const refused = [
     [grown, 'grows with its page'],
-    [apps.measured.replace('height=port', 'height=port scroll-snap-type="y mandatory"'), 'draws every row'],
+    [apps.measured.replace(measured, 'height="50%"'), 'draws every row'],
     [apps.measured.replace('scrollFollowEnd=true', 'scrollFollowEnd=(next > 3)'), '`true` or `false`'],
   ];
   for (const [source, why] of refused) {

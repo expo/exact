@@ -594,6 +594,7 @@ pub(crate) fn selection_expression(
     crate::derive::flush_pending_in_js(page, &derives, &js)?;
     // Every derive that the record calls is defined by now, and one with a list needs the counter.
     if crate::expr::Helper::ListSteps.needed(page) {
+        helpers.set(helpers.get().with_uncounted_steps());
         js = format!("$uncounted(()=>{js})");
     }
     Ok(Some(js))

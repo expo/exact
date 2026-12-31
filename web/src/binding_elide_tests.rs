@@ -229,8 +229,10 @@ fn a_fixed_button_holds_its_literal_caption_in_its_own_entry() {
 #[test]
 fn a_cached_condition_supplies_literal_choices_and_boolean_text() {
     let compiled = contract::compile(
-        r##"fn badge(enabled: bool) -> string = enabled ? "On" : "Off"
+        r##"type Product = { name: string, price: string }
+fn badge(enabled: bool) -> string = enabled ? "On" : "Off"
 component App:
+  state products = [Product(name="Tea", price="2")]
   state count = 1
   state label = "Ready"
   derive available = count > 0
@@ -242,6 +244,10 @@ component App:
       text (available ? label : "Closed")
       text available.toString()
       text total.toString()
+      for product in products key=product.name:
+        text (available ? product.name : "Sold")
+        text (available ? "" : product.price)
+        text (available ? product.price : label)
 "##,
     )
     .unwrap();
@@ -255,13 +261,13 @@ component App:
             .map(|b| elide_value_binding(&plan, b.expr, scope, development).unwrap())
             .collect::<Vec<_>>()
     };
-    assert_eq!(elides(&scope, false), [false; 7]);
+    assert_eq!(elides(&scope, false), [false; 10]);
     plan.facts.derive_cache.set(true);
-    assert_eq!(elides(&Scope::default(), false), [false; 7]);
-    assert_eq!(elides(&scope, true), [false; 7]);
+    assert_eq!(elides(&Scope::default(), false), [false; 10]);
+    assert_eq!(elides(&scope, true), [false; 10]);
     assert_eq!(
         elides(&scope, false),
-        [true, true, true, true, false, true, true]
+        [true, true, true, true, false, true, true, true, true, false]
     );
 }
 
@@ -270,11 +276,13 @@ fn scalar_work_can_use_one_eager_derive_without_another_cache() {
     let src = r#"component App:
   state count = 1
   state names = ["Moon"]
+  state unit = " kg"
   derive selected = count == 1
   derive next = count == 1 ? 2 : count
   derive saved = names
   derive inverse = 1 / count
   derive fixed = 8
+  derive long = unit + unit
   view:
     column:
       text `${!selected}`
@@ -285,6 +293,17 @@ fn scalar_work_can_use_one_eager_derive_without_another_cache() {
       text `${saved == names}`
       text `${inverse + 1}`
       text `${count + fixed}`
+      text ("Total " + long)
+      for name in names key=name:
+        let code = name + unit
+        text ("Item " + code)
+        text (code + " remaining")
+        text (code + code)
+        Badge(total=names.filter(n => n == name).length)
+
+component Badge(total: number):
+  view:
+    text `${total + 1}`
 "#;
     let compiled = contract::compile(src).unwrap();
     let mut plan = Plan::new(&compiled);
@@ -299,11 +318,12 @@ fn scalar_work_can_use_one_eager_derive_without_another_cache() {
             .map(|b| elide_value_binding(&plan, b.expr, scope, development).unwrap())
             .collect::<Vec<_>>()
     };
+    // Fixed text can share the row's cached result. An inlined argument would rerun the filter.
     assert_eq!(
         decisions(&scope, false),
-        [true, true, true, false, false, false, false, false]
+        [true, true, true, false, false, false, false, false, false, true, true, false, false]
     );
-    assert_eq!(decisions(&scope, true), [false; 8]);
+    assert_eq!(decisions(&scope, true), [false; 13]);
     scope.visit = Some("visit");
-    assert_eq!(decisions(&scope, false), [false; 8]);
+    assert_eq!(decisions(&scope, false), [false; 13]);
 }

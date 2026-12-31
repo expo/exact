@@ -23,7 +23,8 @@ use wasmparser::{ExternalKind, Parser as WasmParser, Payload, Validator};
 mod link;
 pub(crate) use link::{build_direct_module, combine_all_modules};
 
-const CARRIER_JS: &[u8] = include_bytes!("../../app-library/web/carrier.mjs");
+const CARRIER_JS: &str = include_str!("../../app-library/web/carrier.mjs");
+const SERVICES_JS: &[u8] = include_bytes!("../../app-library/web/services.mjs");
 const DIRECT_RUNTIME_JS: &str = include_str!("../../app-library/web/direct.mjs");
 const DIRECT_POOL_JS: &str = include_str!("../../app-library/web/direct_pool.mjs");
 const KOTLIN_ADAPTER_JS: &[u8] = include_bytes!("../../app-library/kotlin/web/adapter.mjs");
@@ -135,8 +136,16 @@ pub(crate) fn read_all_app_code(app: &Path) -> Result<Vec<(Language, Vec<u8>)>, 
     Ok(out)
 }
 
-/// Parses `net.fetch` lines from `app.json` `"grants"` using `exact_grants`.
+/// Parses `net.fetch` lines from `app.json` `"grants"` using `exact_grants`, and refuses
+/// native-only grants (`secret.keep`, `background.sync`, `background_tasks`) on the web using the
+/// table's refusal sentences (P15).
 pub(crate) fn parse_fetch_grants(manifest: &serde_json::Value) -> Result<FetchGrants, String> {
+    if manifest["background_tasks"]
+        .as_array()
+        .is_some_and(|rows| !rows.is_empty())
+    {
+        return Err(exact_library_build::capabilities::host_refusal("web_background").into());
+    }
     let mut out = FetchGrants::default();
     let lines = manifest["grants"]
         .as_array()
@@ -146,7 +155,14 @@ pub(crate) fn parse_fetch_grants(manifest: &serde_json::Value) -> Result<FetchGr
     for raw in lines {
         let line = raw.trim();
         let mut words = line.split_whitespace();
-        if words.next() != Some("net.fetch") {
+        let cap = words.next();
+        if cap == Some("secret.keep") {
+            return Err(exact_library_build::capabilities::host_refusal("web_secrets").into());
+        }
+        if cap == Some("background.sync") {
+            return Err(exact_library_build::capabilities::host_refusal("web_background").into());
+        }
+        if cap != Some("net.fetch") {
             continue;
         }
         let rest: Vec<&str> = words.collect();
@@ -378,6 +394,7 @@ fn compile_types_digest(
         Language::Zig => exact_library_build::zig_types_source(app, plans).ok()?,
         Language::Laser => exact_library_build::laser_types_source(app, plans).ok()?,
         Language::Blood => exact_library_build::blood_types_source(app, plans).ok()?,
+        Language::Kotlin => exact_library_build::kotlin_types_source(app, plans).ok()?,
         _ => return None,
     };
     Some(Sha256::digest(src.as_bytes()).into())
@@ -675,6 +692,47 @@ pub(super) fn direct_pool_js(runtime_file: &str) -> String {
     DIRECT_POOL_JS.replace("'./direct.mjs'", &quote(&format!("./{runtime_file}")))
 }
 
+pub(super) fn stage_kotlin_browser_assets(
+    import_object: &[u8],
+    js_builtins: &[u8],
+    assets: &mut BTreeMap<String, Vec<u8>>,
+    extra_modules: &mut Vec<String>,
+) -> Result<(String, String), String> {
+    let mut add_mjs = |stem: &str, bytes: Vec<u8>| -> String {
+        let file = format!("{stem}.{}.mjs", hash12(&bytes));
+        let path = format!("assets/{file}");
+        assets.insert(path.clone(), bytes);
+        if !extra_modules.contains(&path) {
+            extra_modules.push(path);
+        }
+        file
+    };
+    let adapter_file = add_mjs("exact-kotlin", KOTLIN_ADAPTER_JS.to_vec());
+    let host_file = add_mjs("exact-host", KOTLIN_HOST_STUB_JS.to_vec());
+    let builtins_str = std::str::from_utf8(js_builtins)
+        .map_err(|_| "Kotlin/Wasm js-builtins is not UTF-8".to_owned())?;
+    verify_kotlin_js(builtins_str, &[], "js-builtins")?;
+    let builtins_file = add_mjs("app-builtins", js_builtins.to_vec());
+
+    let raw_imports = std::str::from_utf8(import_object)
+        .map_err(|_| "Kotlin/Wasm import object is not UTF-8".to_owned())?;
+    let host_spec = format!("./{host_file}");
+    let builtins_spec = format!("./{builtins_file}");
+    let rewritten_imports = raw_imports
+        .replace("from './exact-host.mjs'", &format!("from '{host_spec}'"))
+        .replace(
+            "from './exact_app_code.js-builtins.mjs'",
+            &format!("from '{builtins_spec}'"),
+        );
+    verify_kotlin_js(
+        &rewritten_imports,
+        &[host_spec.as_str(), builtins_spec.as_str()],
+        "import object",
+    )?;
+    let imports_file = add_mjs("app-imports", rewritten_imports.into_bytes());
+    Ok((adapter_file, imports_file))
+}
+
 /// Generates the ES module for compiled app code sources alongside content-addressed assets.
 /// `rust_sources` are the exports exposed to the web plan; `rust_offered` are every source the
 /// compiled file exports, verified when the library opens.
@@ -690,14 +748,31 @@ pub(crate) fn build_code_module(
 ) -> Result<AppModule, String> {
     let mut assets = BTreeMap::new();
     let mut extra_modules = Vec::new();
-    let mut add_mjs = |stem: &str, bytes: Vec<u8>| -> String {
+    fn add_mjs(
+        assets: &mut BTreeMap<String, Vec<u8>>,
+        extra_modules: &mut Vec<String>,
+        stem: &str,
+        bytes: Vec<u8>,
+    ) -> String {
         let file = format!("{stem}.{}.mjs", hash12(&bytes));
         let path = format!("assets/{file}");
         assets.insert(path.clone(), bytes);
         extra_modules.push(path);
         file
-    };
-    let carrier_file = add_mjs("exact-library", CARRIER_JS.to_vec());
+    }
+    let services_file = add_mjs(
+        &mut assets,
+        &mut extra_modules,
+        "exact-services",
+        SERVICES_JS.to_vec(),
+    );
+    let carrier_src = CARRIER_JS.replace("'./services.mjs'", &quote(&format!("./{services_file}")));
+    let carrier_file = add_mjs(
+        &mut assets,
+        &mut extra_modules,
+        "exact-library",
+        carrier_src.into_bytes(),
+    );
 
     let (wasm_bytes, wasm_file, kotlin_files) = match code {
         CompiledCode::Plain(wasm) => {
@@ -710,30 +785,13 @@ pub(crate) fn build_code_module(
             js_builtins,
         } => {
             let wasm_file = format!("{wasm_prefix}.{}.wasm", hash12(&wasm));
-            let adapter_file = add_mjs("exact-kotlin", KOTLIN_ADAPTER_JS.to_vec());
-            let host_file = add_mjs("exact-host", KOTLIN_HOST_STUB_JS.to_vec());
-            let builtins_str = std::str::from_utf8(&js_builtins)
-                .map_err(|_| "Kotlin/Wasm js-builtins is not UTF-8".to_owned())?;
-            verify_kotlin_js(builtins_str, &[], "js-builtins")?;
-            let builtins_file = add_mjs("app-builtins", js_builtins);
-
-            let raw_imports = String::from_utf8(import_object)
-                .map_err(|_| "Kotlin/Wasm import object is not UTF-8".to_owned())?;
-            let host_spec = format!("./{host_file}");
-            let builtins_spec = format!("./{builtins_file}");
-            let rewritten_imports = raw_imports
-                .replace("from './exact-host.mjs'", &format!("from '{host_spec}'"))
-                .replace(
-                    "from './exact_app_code.js-builtins.mjs'",
-                    &format!("from '{builtins_spec}'"),
-                );
-            verify_kotlin_js(
-                &rewritten_imports,
-                &[host_spec.as_str(), builtins_spec.as_str()],
-                "import object",
+            let pair = stage_kotlin_browser_assets(
+                &import_object,
+                &js_builtins,
+                &mut assets,
+                &mut extra_modules,
             )?;
-            let imports_file = add_mjs("app-imports", rewritten_imports.into_bytes());
-            (wasm, wasm_file, Some((adapter_file, imports_file)))
+            (wasm, wasm_file, Some(pair))
         }
     };
 
@@ -758,7 +816,12 @@ pub(crate) fn build_code_module(
     let js_hash = hash12(js.as_bytes());
     let asset_path = format!("assets/{module_prefix}.{js_hash}.mjs");
     if uses_direct_rt {
-        let _ = add_mjs("exact-direct-rt", runtime_js.into_bytes());
+        let _ = add_mjs(
+            &mut assets,
+            &mut extra_modules,
+            "exact-direct-rt",
+            runtime_js.into_bytes(),
+        );
     }
     assets.insert(asset_path.clone(), js.into_bytes());
     assets.insert(wasm_path.clone(), wasm_bytes);

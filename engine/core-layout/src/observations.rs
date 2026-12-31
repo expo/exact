@@ -49,6 +49,8 @@ pub(super) struct Observations {
     pub(super) owners: BTreeMap<SlotId, OwnerBlock>,
     pub(super) readers: BTreeMap<SlotId, Depths>,
     pub(super) views: BTreeMap<SlotId, ViewRegions>,
+    #[cfg(exact_view_that_fits)]
+    pub(super) versions: crate::versions::Versions,
 }
 
 // An ancestor scroll port stops the walk. A path to the document keeps
@@ -62,6 +64,10 @@ struct AllocationCache<'a> {
 
 impl Observations {
     pub(crate) fn affects(&self, id: SlotId) -> bool {
+        #[cfg(exact_view_that_fits)]
+        if self.versions.affects(id) {
+            return true;
+        }
         self.expansions.contains_key(&id)
             || self.queries.contains_key(&id)
             || self.readers.contains_key(&id)
@@ -375,8 +381,8 @@ impl CoreLayoutDriver {
             .filter(|m| m.kind.is_top_layer())
         {
             if let Some(viewport) = meta.viewport() {
-                let style = self.dialog_viewport(id, meta.root_space().unwrap_or_default());
-                self.job.txn_set_shared_style(viewport, style);
+                let size = self.dialog_size(id, meta.root_space().unwrap_or_default());
+                self.resize_viewport(viewport, size);
             }
             self.releafed.push(id);
         } else if changed_space {
@@ -560,6 +566,8 @@ impl CoreLayoutDriver {
         state.padding.remove(&slot);
         state.readers.remove(&slot);
         state.views.remove(&slot);
+        #[cfg(exact_view_that_fits)]
+        state.versions.forget(slot);
     }
 
     fn changed_depth(

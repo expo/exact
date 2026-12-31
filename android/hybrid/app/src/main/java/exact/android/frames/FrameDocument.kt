@@ -43,9 +43,11 @@ internal data class FrameDocument(
         if (!scripts) return bytes
         // Keep the doctype first so the browser retains the page's layout mode.
         val html = bytes.decodeToString()
-        val end = Regex("""(?i)^\uFEFF?\s*<!doctype\s[^>]*>""").find(html)?.value?.length ?: 0
+        val end = doctypeEnd(html)
         return StringBuilder(html).insert(end, "<script>$LINK_POLICY</script>").toString().toByteArray()
     }
+
+    fun doctypeEnd(html: String) = Regex("""(?i)^\uFEFF?\s*<!doctype\s[^>]*>""").find(html)?.value?.length ?: 0
 
     fun listens(event: Int) = if (event == WINDOW) opens else flags and (2 shl event) != 0
 
@@ -127,10 +129,14 @@ internal data class FrameDocument(
         const val FAILED = 4
         // Not a row, but the number after them.
         const val WINDOW = 5
+        // Sent as NAVIGATE with bit 3 set in the state.
+        const val FORM = 6
 
         fun link(scheme: String?) = scheme.equals("http", true) || scheme.equals("https", true)
     }
 }
+
+internal const val FRAME_TAG = "ExactFrame"
 
 // WebView runs javascript: links locally, outside the navigation delegate.
 internal const val BLOCKED = "Blocked iframe link scheme"

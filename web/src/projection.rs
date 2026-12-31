@@ -151,6 +151,13 @@ impl Page {
         (self.has_inline_script, self.fixed_script) = (other, true);
     }
 
+    /// The same for a script that runs before the page's elements. It leaves the root.
+    pub(crate) fn open_with(&mut self, source: &str) {
+        let script = format!("<script>{source}document.currentScript?.remove();</script>");
+        self.html.insert_str(0, &script);
+        self.fixed_script = true;
+    }
+
     fn region_site(&mut self, site: NodesId, suffix: &str) {
         self.region_sites
             .entry(site)
@@ -539,6 +546,7 @@ pub(crate) fn project_plan<'p>(
     );
     // The cold doors write only scripts.
     page.has_inline_script |= page.html.len() > before;
+    crate::image_decoder::publish(plan, &mut page, context.census);
     let tail = page.html.len();
     if props::fills_slider(&plan.facts.part_rules.borrow()) {
         let fragment = context.census.fragment.as_deref();
@@ -581,10 +589,12 @@ pub(crate) fn project_plan<'p>(
     motion.publish_layouts(&mut page, plan, context.census);
     crate::page_scroll::publish(plan, &mut page);
     crate::scroll_start::SCRIPT.publish(plan, &mut page, context.census);
+    crate::animation_start::SCRIPT.publish(plan, &mut page, context.census);
     crate::scroll_zoom::SCRIPT.publish(plan, &mut page, context.census);
     crate::image_fade::SCRIPT.publish(plan, &mut page, context.census);
     crate::orientation_lock::SCRIPT.publish(plan, &mut page, context.census);
     crate::text_fit::SCRIPT.publish(plan, &mut page, context.census);
+    let fits = crate::view_that_fits::SCRIPT.publish(plan, &mut page, context.census);
     let swipes = crate::swipes::SCRIPT.publish(plan, &mut page, context.census);
     page.press_haptic = plan.facts.emitted_press_haptic.get();
     if page.press_haptic && context.census.embed.is_none() {
@@ -621,6 +631,7 @@ pub(crate) fn project_plan<'p>(
     }
     page.part_style = plan.facts.part_rules.borrow().iter().cloned().collect();
     page.part_style.push_if(swipes, crate::swipes::RULE);
+    page.part_style.push_if(fits, crate::view_that_fits::RULE);
     // Only the finished page tells us whether a hint can need ::after for a shortcut.
     for rule in plan.facts.materials.borrow().iter() {
         page.sides.system |= rule.contains("--exact-tint:light-dark(");

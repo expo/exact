@@ -41,12 +41,9 @@ EXACT_EXPORT(Notes, notes, addNote);
 #[cfg(target_os = "macos")]
 const APP_SWIFT: &str = r#"import ExactApp
 
-final class Notes: App {
-  init(afterFailure: Bool) {}
-
-  func call(source: String, args: [Value], tables: [Table]) async throws -> Value {
-    .text("hello")
-  }
+final class Notes {
+  func notes() -> String { "hello" }
+  func addNote() -> String { "hello" }
 }
 
 let exactApp = exactExport(Notes.self, "notes", "addNote")
@@ -312,19 +309,16 @@ fn check_ios_refuses_unsupported_combinations_and_checks_source_ownership() {
         .unwrap_err(),
         no_canvas("app.rs")
     );
-    assert_eq!(
-        check_ios(
-            dir.path(),
-            &plan,
-            &with_manifest(serde_json::json!({
-                "background_tasks": [{"id": "sync", "kind": "refresh", "handler": "sync"}]
-            })),
-            false,
-            false
-        )
-        .unwrap_err(),
-        no_background_tasks("app.rs")
-    );
+    assert!(check_ios(
+        dir.path(),
+        &plan,
+        &with_manifest(serde_json::json!({
+            "background_tasks": [{"id": "sync", "kind": "refresh", "handler": "notes"}]
+        })),
+        false,
+        false
+    )
+    .is_ok());
 
     fs::write(dir.path().join("delivery.json"), "{}").unwrap();
     assert_eq!(
@@ -395,23 +389,20 @@ fn check_ios_refuses_unsupported_combinations_and_checks_source_ownership() {
     fs::remove_file(dir.path().join(FILE)).unwrap();
     fs::write(
         dir.path().join("app.json"),
-        r#"{"app":{"id":"dev.exact.x","name":"X"},"host":{"ios":{"minimumOS":"18.0"}}}"#,
+        r#"{"app":{"id":"dev.exact.x","name":"X"}}"#,
     )
     .unwrap();
-    let ios18 = contract::Manifest::read(dir.path()).unwrap();
+    let ios16 = contract::Manifest::read(dir.path()).unwrap();
     fs::write(dir.path().join("app.c"), APP_C).unwrap();
-    check_ios(dir.path(), &unused_plan, &ios18, false, false).unwrap();
+    check_ios(dir.path(), &unused_plan, &ios16, false, false).unwrap();
     fs::remove_file(dir.path().join("app.c")).unwrap();
     fs::write(
         dir.path().join("app.swift"),
-        "let exactApp = exactExport(Notes.self, \"notes\")\n",
+        "func best() -> Double { 1.0 }\nlet exactApp = exactExport(direct: \"best\")\n",
     )
     .unwrap();
-    let err = check_ios(dir.path(), &unused_plan, &ios18, false, false).unwrap_err();
-    assert!(
-        err.contains("app.swift") && err.contains("exact:app"),
-        "{err}"
-    );
+    assert!(uses_any(dir.path(), &unused_plan));
+    check_ios(dir.path(), &unused_plan, &ios16, false, false).unwrap();
     fs::remove_file(dir.path().join("app.swift")).unwrap();
 }
 
@@ -505,14 +496,14 @@ fn ios_simulator_and_device_build_c_and_swift_with_minimum_os_checks() {
     let c_manifest = serde_json::json!({"grants": ["net.fetch http://127.0.0.1:9"]});
     let swift_manifest = serde_json::json!({
         "grants": ["net.fetch http://127.0.0.1:9"],
-        "host": {"ios": {"minimumOS": "18.0"}}
+        "host": {"ios": {"minimumOS": "16.0"}}
     });
     for (file, body, minimum, manifest, expected_sym) in [
         ("app.c", APP_C, "16.0", &c_manifest, "_exact_library_c"),
         (
             "app.swift",
             APP_SWIFT,
-            "18.0",
+            "16.0",
             &swift_manifest,
             "_exact_library_swift",
         ),
@@ -521,32 +512,32 @@ fn ios_simulator_and_device_build_c_and_swift_with_minimum_os_checks() {
         fs::write(dir.path().join("app.contract"), APP_CONTRACT).unwrap();
         fs::write(dir.path().join(file), body).unwrap();
         if file == "app.swift" {
-            let default_err = check_ios(
-                dir.path(),
-                &plan,
-                &contract::Manifest::default(),
-                false,
-                false,
-            )
-            .unwrap_err();
-            assert!(
-                default_err.contains("host.ios.minimumOS") && default_err.contains("18.0"),
-                "{default_err}"
+            // Omitting host.ios.minimumOS defaults to iOS 16.0, which app.swift now supports.
+            assert_eq!(
+                check_ios(
+                    dir.path(),
+                    &plan,
+                    &contract::Manifest::default(),
+                    false,
+                    false,
+                )
+                .unwrap(),
+                ["notes", "addNote"]
             );
             fs::write(
                 dir.path().join("app.json"),
-                r#"{"app":{"id":"dev.exact.sw","name":"Sw"},"host":{"ios":{"minimumOS":"17.0"}}}"#,
+                r#"{"app":{"id":"dev.exact.sw","name":"Sw"},"host":{"ios":{"minimumOS":"15.0"}}}"#,
             )
             .unwrap();
-            let ios17 = contract::Manifest::read(dir.path()).unwrap();
-            let err17 = check_ios(dir.path(), &plan, &ios17, false, false).unwrap_err();
+            let ios15 = contract::Manifest::read(dir.path()).unwrap();
+            let err15 = check_ios(dir.path(), &plan, &ios15, false, false).unwrap_err();
             assert!(
-                err17.contains("host.ios.minimumOS") && err17.contains("18.0"),
-                "{err17}"
+                err15.contains("host.ios.minimumOS") && err15.contains("16.0"),
+                "{err15}"
             );
             fs::write(
                 dir.path().join("app.json"),
-                r#"{"app":{"id":"dev.exact.sw","name":"Sw"},"host":{"ios":{"minimumOS":"18.0"}}}"#,
+                r#"{"app":{"id":"dev.exact.sw","name":"Sw"},"host":{"ios":{"minimumOS":"16.0"}}}"#,
             )
             .unwrap();
         }
@@ -624,30 +615,31 @@ fn resident_preflight_and_check_enforce_app_swift_minimum_os_and_stamp_plist() {
     .unwrap();
     fs::write(dir.path().join("app.swift"), APP_SWIFT).unwrap();
 
-    // Resident::check and Resident::preflight refuse app.swift without host.ios.minimumOS >= 18.0.
+    // Resident::check and Resident::preflight refuse app.swift below iOS 16.0, and accept default
+    // (16.0) or explicit >= 16.0.
     fs::write(
         dir.path().join("app.json"),
-        r#"{"app":{"id":"dev.exact.swift.resident","name":"SwiftResident"}}"#,
+        r#"{"app":{"id":"dev.exact.swift.resident","name":"SwiftResident"},"host":{"ios":{"minimumOS":"15.0"}}}"#,
     )
     .unwrap();
     let check_err = Resident::check("test-swift", dir.path())
         .unwrap_err()
         .to_string();
     assert!(
-        check_err.contains("host.ios.minimumOS") && check_err.contains("18.0"),
-        "Resident::check should refuse app.swift below iOS 18.0: {check_err}"
+        check_err.contains("host.ios.minimumOS") && check_err.contains("16.0"),
+        "Resident::check should refuse app.swift below iOS 16.0: {check_err}"
     );
     let preflight_err = Resident::preflight_interactive("test-swift", dir.path())
         .unwrap_err()
         .to_string();
     assert!(
-        preflight_err.contains("host.ios.minimumOS") && preflight_err.contains("18.0"),
-        "Resident::preflight should refuse app.swift below iOS 18.0: {preflight_err}"
+        preflight_err.contains("host.ios.minimumOS") && preflight_err.contains("16.0"),
+        "Resident::preflight should refuse app.swift below iOS 16.0: {preflight_err}"
     );
 
     fs::write(
         dir.path().join("app.json"),
-        r#"{"app":{"id":"dev.exact.swift.resident","name":"SwiftResident"},"host":{"ios":{"minimumOS":"18.0"}}}"#,
+        r#"{"app":{"id":"dev.exact.swift.resident","name":"SwiftResident"}}"#,
     )
     .unwrap();
     Resident::check("test-swift", dir.path()).unwrap();
@@ -664,17 +656,47 @@ fn resident_preflight_and_check_enforce_app_swift_minimum_os_and_stamp_plist() {
             Some(exact_apple_stamp::plist::LINKED_MINIMUM),
         )
         .unwrap(),
-        "18.0"
+        "16.0"
     );
 
-    // A second `.swift` file directly beside `app.swift` is refused with one sentence.
+    // A sibling `.swift` file beside `app.swift` is compiled alongside it, and `code.swift`
+    // Info.plist + entitlements entries propagate cleanly into iOS stamping.
     fs::write(dir.path().join("Helper.swift"), "struct Helper {}\n").unwrap();
-    let err = Resident::preflight_interactive("test-swift", dir.path())
-        .unwrap_err()
-        .to_string();
+    Resident::check("test-swift", dir.path()).unwrap();
+    let preview_sib = Resident::preflight_interactive("test-swift", dir.path()).unwrap();
+    assert!(matches!(preview_sib.host, InteractiveHost::Resident));
+
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{
+            "app": {"id": "dev.exact.swift.resident", "name": "SwiftResident"},
+            "code": {
+                "swift": {
+                    "infoPlist": {"NSHealthShareUsageDescription": "Read workouts"},
+                    "entitlements": {"com.apple.developer.healthkit": true}
+                }
+            }
+        }"#,
+    )
+    .unwrap();
+    let health_manifest = contract::Manifest::read(dir.path()).unwrap();
+    let ios_keys = exact_apple_stamp::plist::ios_info_keys(&health_manifest.json).unwrap();
+    assert_eq!(
+        ios_keys.get("NSHealthShareUsageDescription"),
+        Some(&serde_json::Value::String("Read workouts".into()))
+    );
+    let ents = exact_apple_stamp::plist::Entitlements::new(
+        &health_manifest,
+        "dev.exact.swift.resident",
+        exact_apple_stamp::SdkTarget::Device,
+        false,
+        false,
+        false,
+    );
+    let ents_xml = ents.plist(false);
     assert!(
-        err.contains("app.swift") && err.contains("Helper.swift"),
-        "expected refusal naming app.swift and Helper.swift, got: {err}"
+        ents_xml.contains("<key>com.apple.developer.healthkit</key><true/>"),
+        "expected HealthKit entitlement in iOS entitlements plist:\n{ents_xml}"
     );
 }
 

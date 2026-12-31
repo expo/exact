@@ -678,7 +678,8 @@ impl SimpleTree {
             refusing_children: Default::default(),
             parent,
             keyword_children: KeywordUses::default(),
-            children: vec![],
+            child_keys: vec![],
+            first_child: 0,
             ordinal: Default::default(),
             anonymous: core::cell::OnceCell::new(),
             unread: core::cell::Cell::new(Unread::NEVER_NOTED),
@@ -738,7 +739,7 @@ impl SimpleTree {
     }
     /// What the tree holds of `k`'s own style must not depend on the pixels of its size.
     #[cfg(debug_assertions)]
-    fn assert_same_summary(&self, k: NodeKey, next: &BoxStyle) {
+    pub(super) fn assert_same_summary(&self, k: NodeKey, next: &BoxStyle) {
         let node = self.node(k);
         let summary = |s: &BoxStyle| {
             let deps = s.dependencies(&self.calc);
@@ -1039,7 +1040,9 @@ impl SimpleTree {
     /// walking ancestor epochs. Returns the removed node's former children.
     pub fn remove_one_local(&mut self, k: NodeKey, crossed: &mut Vec<NodeKey>) -> Vec<NodeKey> {
         self.detach_parent(k, Some(&mut |anc| crossed.push(anc)));
-        let children = self.retire_node_slot(k).children;
+        let mut node = self.retire_node_slot(k);
+        node.child_keys.drain(..node.first_child as usize);
+        let children = node.child_keys;
         for &c in &children {
             self.set_parent(c, None);
             self.touch_local(c);
@@ -1210,6 +1213,7 @@ impl SimpleTree {
             && s.writing.mode == WritingMode::HorizontalTb
             && !s.establishes_columns()
             && s.size_containment().is_none()
+            && s.contained_width().is_none()
             && matches!(
                 s.leaf_sizing,
                 crate::LeafSizing::Intrinsic | crate::LeafSizing::BlockText
@@ -1234,6 +1238,7 @@ impl SimpleTree {
             && s.position != Position::Sticky
             && s.writing.mode == WritingMode::HorizontalTb
             && s.size_containment().is_none()
+            && s.contained_width().is_none()
             && !s.uses_stretch(1)
             && box_deps.percentage[1] == 0
             && box_deps.calc[1] == 0;
@@ -1254,7 +1259,7 @@ impl SimpleTree {
     /// Read before a style edit, while the subtree totals still describe the old box.
     pub(super) fn previous_box_deps(&self, k: NodeKey) -> SubtreeDeps {
         let n = self.node(k);
-        if n.children.is_empty() && alloc::rc::Rc::ptr_eq(&n.text_style, &self.plain_text) {
+        if n.children().is_empty() && alloc::rc::Rc::ptr_eq(&n.text_style, &self.plain_text) {
             // A measured leaf contributes one block read. Plain text contributes none.
             let mut deps = n.deps;
             deps.available_block -= u32::from(n.has_leaf);
@@ -1399,7 +1404,7 @@ impl SimpleTree {
         let has_leaf = save_leaf && self.leaves.as_mut().is_some_and(|table| table.save(k));
         let mut node = self.retire_node_slot(k);
         // Its children keep it for a parent until `orphan_children` has taken each.
-        let child_epochs = Vec::with_capacity(node.children.len());
+        let child_epochs = Vec::with_capacity(node.children().len());
         node.parent = parent;
         self.bump_natural_gen();
         RemovedNode {
@@ -1416,7 +1421,7 @@ impl SimpleTree {
     /// turn's epoch, and returns them.
     pub(crate) fn orphan_children<'a>(&mut self, removed: &'a mut RemovedNode) -> &'a [NodeKey] {
         let from = removed.child_epochs.len();
-        let children = &removed.node.children[from..];
+        let children = &removed.node.children()[from..];
         let children = &children[..children.len().min(64)];
         for &c in children {
             let child = self.node(c);
@@ -1479,7 +1484,7 @@ pub(crate) struct NodeFieldsSnapshot {
 impl RemovedNode {
     /// Whether `orphan_children` has taken every child.
     pub(crate) fn orphaned(&self) -> bool {
-        self.child_epochs.len() == self.node.children.len()
+        self.child_epochs.len() == self.node.children().len()
     }
 }
 

@@ -68,6 +68,8 @@ fn a_count_does_not_retain_the_list_or_text() {
   derive raw = query
   derive heading = query.toUpperCase()
   derive width = heading.length
+  derive total = [1].map(n => [n].map(m => m)).length + tags.length
+  derive both = [1].map(n => tags).length + tags.length
   action add:
     tags = tags.concat([2])
     query = "pen"
@@ -107,6 +109,11 @@ fn a_count_does_not_retain_the_list_or_text() {
     assert_eq!(read(&[10, 9]), ["s1?.length"]);
     assert_eq!(read(&[9, 11]), ["s1"]);
     assert_eq!(read(&[13]), ["d12('')?.length"]);
+    assert_eq!(read(&[14]), ["s0?.length"]);
+    assert_eq!(
+        crate::derive::inputs(&plan, plan.derives[15].body, &Scope::default()).unwrap(),
+        ["s0"]
+    );
 }
 
 #[test]
@@ -1247,6 +1254,7 @@ component App:
   state picked = 0
   state another = 1
   derive next = picked + 1
+  derive visible = picked == another ? next : picked
   state stations = [Station(id=0, channel=Channel(id=1)), Station(id=1, channel=Channel(id=0))]
   action selectStation(id: number):
     picked = id
@@ -1256,9 +1264,13 @@ component App:
         let active = picked == station.channel.id
         let upcoming = station.id == next || station.id == another
         let channel = station.channel
-        let later = channel.id != next
+        let later = visible != channel.id
+        let passed = picked >= station.id
+        let waiting = station.id > next
         text (upcoming ? "Next" : "")
         text (later ? "Later" : "")
+        text (passed ? "Passed" : "")
+        text (waiting ? "Waiting" : "")
         button press=selectStation(station.channel.id) aria-pressed=active:
           text (active ? "Playing" : "Listen")
         text `Picked ${picked}`
@@ -1286,7 +1298,15 @@ component App:
         ["s1", "v[0]===d0('')"]
     );
     let (mut all, _) = codes(&plan, None, arm);
-    let expected = ["s0", "s1", "v[0]===d0('')", "v[1][0]===d0('')"];
+    let (passed, _) = plan.nodes_at(None, arm).nth(2).unwrap();
+    assert_eq!(row_plan(&plan, passed, &scope).unwrap().deps, ["s0>=v[0]"]);
+    let expected = [
+        "s0",
+        "s1",
+        "v[0]===d0('')",
+        "v[0]>d0('')",
+        "v[1][0]===d1('')",
+    ];
     assert_eq!(inputs_for(all.clone()), expected);
     all.reverse();
     assert_eq!(inputs_for(all), expected);
@@ -1295,8 +1315,16 @@ component App:
 #[test]
 fn a_local_selection_keeps_other_tracks_and_players() {
     use crate::component_factories::component_dom;
-    let page = crate::expr_tests::build(
-        r#"type Track = { id: number }
+    for (tracks, id, name) in [
+        (
+            "[Track(id=0), Track(id=1), Track(id=2)]",
+            "track.id",
+            "trackId",
+        ),
+        ("[0, 1, 2]", "track", "track"),
+    ] {
+        let page = crate::expr_tests::build(&format!(
+            r#"type Track = {{ id: number }}
 component App:
   view:
     column:
@@ -1309,17 +1337,17 @@ component Player(start: number):
     picked = id
   view:
     column:
-      for track in [Track(id=0), Track(id=1), Track(id=2)] key=track.id:
-        let trackId = track.id
-        let idle = picked != trackId
-        button press=play(track.id):
+      for track in {tracks} key={id}:
+        let trackId = {id}
+        let idle = picked != {name}
+        button press=play({id}):
           text (idle ? "Play" : "Playing")
-"#,
-    )
-    .unwrap();
-    component_dom::run(
-        &component_dom::extract_scripts(&page),
-        r#"
+"#
+        ))
+        .unwrap();
+        component_dom::run(
+            &component_dom::extract_scripts(&page),
+            r#"
 const assert = require('node:assert/strict');
 const tracks = buttons(root);
 const before = tracks.map(n => n._row);
@@ -1328,7 +1356,8 @@ tracks[1].onclick(ev());
 assert.deepEqual(walk(root), ['Play', 'Playing', 'Play', 'Play', 'Play', 'Playing']);
 assert.deepEqual(buttons(root).map((n,i) => n._row === before[i]), [false,false,true,true,true,true]);
 "#,
-    );
+        );
+    }
 }
 
 #[test]
