@@ -1393,7 +1393,7 @@ component App:
 }, 60000);
 
 import {languageFileTests} from './text-files.mjs';
-languageFileTests(build, publish, localized, texts, () => ({browser, work}));
+languageFileTests(build, publish, localized, texts, observeTable, () => ({browser, work}));
 
 import {directionTests} from './text-direction.mjs';
 directionTests(fixture, build, publish, localized, greetings, spoken, shows, picker, texts, () => ({browser, work}));
@@ -1427,6 +1427,36 @@ test('an open popover follows the document direction even with its own direction
     expect(after.x + after.width).toBe(anchor.x + anchor.width);
   } finally {
     await page.context().close();
+    server.stop(true);
+  }
+}, 60000);
+
+test('a dev translation edit keeps the counter and fetches only the shown language', async () => {
+  const server = publish(fixture, 'edit', ['--dev']);
+  const page = await browser.newPage({ locale: 'de' });
+  const requests = [];
+  let word = 'Mehr';
+  try {
+    await page.route('**/exact-texts/*', route => {
+      requests.push(new URL(route.request().url()).pathname);
+      return route.fulfill({ json: { count: '{n} Dinge', add: word } });
+    });
+    await page.goto(server.url.href);
+    await page.getByText('Mehr', { exact: true }).click();
+    await page.getByText('2 Dinge').waitFor();
+    word = 'Weiter';
+    await page.evaluate(() => {
+      for (const detail of ['de-AT', 'de']) dispatchEvent(new CustomEvent('exact-texts', { detail }));
+    });
+    await page.getByText(word, { exact: true }).waitFor({ timeout: 3000 });
+    expect(await texts(page)).toEqual(['2 Dinge', word]);
+    expect(requests).toEqual(['/exact-texts/de.json', '/exact-texts/de.json']);
+    word = 'Nochmal';
+    await page.route('**/exact-texts/de.json', route => route.abort(), { times: 1 });
+    await page.evaluate(() => dispatchEvent(new CustomEvent('exact-texts', { detail: 'de' })));
+    await page.getByText(word, { exact: true }).waitFor({ timeout: 5000 });
+  } finally {
+    await page.close();
     server.stop(true);
   }
 }, 60000);

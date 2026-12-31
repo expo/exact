@@ -11,8 +11,10 @@ func insetContentBounds(_ bounds: CGRect, _ insets: UIEdgeInsets) -> CGRect {
     height: max(0, bounds.height - insets.top - insets.bottom))
 }
 
-class InsetTextField: UITextField, PaddedField {
-  var contentInsets = UIEdgeInsets.zero
+class InsetTextField: LineTextField, PaddedField {
+  var contentInsets = UIEdgeInsets.zero {
+    willSet { if contentInsets != newValue { resetLine() } }
+  }
 
   // UIKit positions its placeholder through textRect(forBounds:).
   override func textRect(forBounds bounds: CGRect) -> CGRect {

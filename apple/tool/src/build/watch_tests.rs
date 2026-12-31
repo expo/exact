@@ -395,6 +395,7 @@ module:
   async save() -> Reading
   stream readings: Reading latest-value
   stream numbers: int lossless(2)
+  stream silent: int lossless(2)
 ",
     )
     .unwrap();

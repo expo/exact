@@ -429,27 +429,8 @@ fn a_child_with_a_position_is_checked_at_each_place() {
     }
 }
 
-#[test]
-fn shared_virtual_lists_scroll_independently() {
-    let source = r#"component App:
-  state focus = ""
-  action hear(key: string, event: KeyboardEvent):
-    focus = event.target
-  view:
-    column width=300 height=400 testId="page" keydown=hear:
-      text focus testId="focus"
-      Feed(id="a")
-      Feed(id="b")
-component Feed(id: string):
-  state selected = -1
-  action pick(item: number):
-    selected = item
-  view:
-    list testId=id height=90 listStyle="none" virtualized=true estimated-item-height=30:
-      for item in range(100) key=item:
-        button id=`${id}-${item}` press=pick(item) height=30 appearance="none" testId=`${id}-${item}`:
-          text `${item} ${selected}`
-"#;
+/// Scroll two calls of one body, press and focus in them, and compare each step with copies.
+fn scrolls_apart(source: &str) {
     let [shared, copied] = both_forms(source);
     assert_eq!(missing(&shared), missing(&copied));
     let [ours, theirs] = [&shared, &copied].map(|plan| {
@@ -497,6 +478,81 @@ component Feed(id: string):
     });
     assert_eq!(ours, theirs);
     assert_eq!(shared.component_uses.len(), 2);
+}
+
+#[test]
+fn shared_virtual_lists_scroll_independently() {
+    let source = r#"component App:
+  state focus = ""
+  action hear(key: string, event: KeyboardEvent):
+    focus = event.target
+  view:
+    column width=300 height=400 testId="page" keydown=hear:
+      text focus testId="focus"
+      Feed(id="a")
+      Feed(id="b")
+component Feed(id: string):
+  state selected = -1
+  action pick(item: number):
+    selected = item
+  view:
+    list testId=id height=90 listStyle="none" virtualized=true estimated-item-height=30:
+      for item in range(100) key=item:
+        button id=`${id}-${item}` press=pick(item) height=30 appearance="none" testId=`${id}-${item}`:
+          text `${item} ${selected}`
+"#;
+    scrolls_apart(source);
+}
+
+/// Each call gives the list rows of its own, with their own keys, height and state around them.
+#[test]
+fn shared_virtual_lists_draw_the_rows_of_each_call() {
+    let source = r#"component App:
+  state focus = ""
+  state picked = ""
+  state items = range(60)
+  action hear(key: string, event: KeyboardEvent):
+    focus = event.target
+  action pick(id: string):
+    picked = `${picked}${id} `
+    items = items.filter((item) => item != 2)
+  view:
+    column width=300 height=400 testId="page" keydown=hear:
+      text focus testId="focus"
+      text picked
+      Feed(id="a", title="Inbox"):
+        for item in range(100) key=`mail-${item}`:
+          button id=`a-${item}` press=pick(`a-${item}`) height=30 appearance="none" testId=`a-${item}`:
+            text `${item} of ${items.length}`
+      Feed(id="b", title="Sent"):
+        for item, at in items key=item:
+          row height=30 testId=`row-${item}`:
+            Label(text=`${at}: ${item}`)
+            button id=`b-${item}` press=pick(`b-${item}`) height=24 appearance="none" testId=`b-${item}`:
+              text picked
+component Label(text: string):
+  view:
+    text text
+component Feed(id: string, title: string):
+  slot
+  state opened = 0
+  action open:
+    opened = opened + 1
+  view:
+    column:
+      button press=open appearance="none" testId=`${id}-title`:
+        text `${title} ${opened}`
+      list testId=id height=90 listStyle="none" virtualized=true estimated-item-height=30:
+        children
+"#;
+    scrolls_apart(source);
+    let filling = source.replace(
+        "    column:\n      button press=open",
+        "    column height=120:\n      button press=open",
+    );
+    let filling = filling.replace("testId=id height=90", "testId=id flex=1 min-height=0");
+    assert_ne!(filling, source);
+    scrolls_apart(&filling);
 }
 
 /// A header above each feed and a composer below it change the height that is left for the feed.

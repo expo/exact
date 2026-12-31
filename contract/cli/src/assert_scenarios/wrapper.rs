@@ -13,7 +13,14 @@ pub(super) fn build_wrapper_file(
 ) -> (File, BTreeMap<usize, usize>) {
     let mut wrapper = checked.file.clone();
     wrapper.routes = None;
-    wrapper.sources.clear();
+    wrapper.names.authored_root = Some(checked.file.authored_root().span);
+    if !wrapper
+        .components
+        .iter()
+        .any(|c| c.mutations.iter().any(|m| m.keep.is_some()))
+    {
+        wrapper.sources.clear();
+    }
     if wrapper.names.vnext().is_some() {
         let vn = wrapper.names.vnext_mut();
         vn.asserts.clear();

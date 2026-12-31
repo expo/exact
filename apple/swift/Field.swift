@@ -1,5 +1,108 @@
 import UIKit
 
+/// UITextField clips stacked marks to the backing surface of its line, even when the field
+/// has padding. Give TextKit a taller line and move its top up to keep the same baseline.
+class LineTextField: UITextField {
+  private var rise: CGFloat = 0
+  private var overhang: CGFloat = 0
+  private enum ParagraphUpdate { case idle, deferred, writing }
+  private var update = ParagraphUpdate.idle
+
+  // UIKit includes the paragraph height and rounds the drawing rectangle separately.
+  // Keep the height it measured before either adjustment.
+  private var normalHeight: CGFloat = 0
+
+  override var intrinsicContentSize: CGSize {
+    var size = super.intrinsicContentSize
+    if rise > 0 { size.height = normalHeight }
+    return size
+  }
+
+  override var font: UIFont? {
+    willSet { if font != newValue { resetLine() } }
+  }
+
+  override func layoutSubviews() {
+    fitLine()
+    super.layoutSubviews()
+  }
+
+  func resetLine() {
+    // UIKit can set the font again while installing the paragraph style.
+    guard update != .writing else { return }
+    if rise > 0, markedTextRange != nil {
+      update = .deferred
+      return
+    }
+    update = .idle
+    overhang = 0
+    guard rise > 0 else { return }
+    rise = 0
+    setLineHeight(0)
+  }
+
+  func fitLine() {
+    // Writing the paragraph style during composition would commit the marked text.
+    guard markedTextRange == nil, let font else { return }
+    if update == .deferred { resetLine() }
+    let empty = !hasText
+    let shown = empty ? placeholder : (isSecureTextEntry ? nil : text)
+    var height: CGFloat = 0
+    overhang = 0
+    if let shown, !shown.utf8.allSatisfy({ $0 < 128 }) {
+      let words = NSAttributedString(string: shown, attributes: defaultTextAttributes)
+      let ink = CTLineGetImageBounds(CTLineCreateWithAttributedString(words), nil)
+      if !ink.isEmpty {
+        overhang = max(0, ceil(ink.maxY - font.ascender), ceil(font.descender - ink.minY))
+        if !empty && ink.maxY > font.ascender {
+          height = ceil(ink.maxY) - font.descender
+        }
+      }
+    }
+    guard height > 0 || rise > 0 else { return }
+    if rise == 0 { normalHeight = super.intrinsicContentSize.height }
+    let scale = max(1, traitCollection.displayScale)
+    rise = max(0, floor(height * scale) - floor(font.lineHeight * scale)) / scale
+    setLineHeight(rise > 0 ? height : 0)
+  }
+
+  private func setLineHeight(_ height: CGFloat) {
+    let base = defaultTextAttributes[.paragraphStyle] as? NSParagraphStyle ?? .default
+    guard base.minimumLineHeight != height else { return }
+    let style = base.mutableCopy() as! NSMutableParagraphStyle
+    style.minimumLineHeight = height
+    update = .writing
+    setFieldParagraph(self, style)
+    update = .idle
+  }
+
+  override func textRect(forBounds bounds: CGRect) -> CGRect {
+    // UIKit centers the taller line in the original field and adds its extra ascent above it.
+    super.textRect(forBounds: bounds.insetBy(dx: 0, dy: -rise / 2).offsetBy(dx: 0, dy: -rise))
+  }
+
+  override func editingRect(forBounds bounds: CGRect) -> CGRect {
+    // The editor also scrolls its caret into view. Leave it room on both sides during typing.
+    let room = max(rise, overhang)
+    return super.editingRect(
+      forBounds: bounds.insetBy(dx: 0, dy: -room).offsetBy(dx: 0, dy: -rise / 2))
+  }
+
+  override func placeholderRect(forBounds bounds: CGRect) -> CGRect {
+    super.placeholderRect(forBounds: bounds).insetBy(dx: 0, dy: -overhang)
+  }
+}
+
+@MainActor private func setFieldParagraph<T: UITextField>(_ field: T, _ style: NSParagraphStyle) {
+  field.defaultTextAttributes[.paragraphStyle] = style
+}
+
+extension UITextField {
+  func textInputResetRecycled() {
+    (self as? LineTextField)?.resetLine()
+  }
+}
+
 /// Fields and text areas share composition, controlled writes and events (LLP 1245.000 S2).
 @MainActor
 protocol TextInputView: UIView, UITextInput {
@@ -79,7 +182,6 @@ extension UITextField: TextInputView {
   var textInputHost: SessionView? { delegate as? SessionView ?? searchFieldOwner(self) }
   var textInputIsSecure: Bool { isSecureTextEntry }
   func textInputRetireDelegate() { delegate = nil }
-  func textInputResetRecycled() {}
   func textInputApplyStyle(
     font: UIFont, adjustsFont: Bool, color: UIColor, alignment: NSTextAlignment?
   ) {

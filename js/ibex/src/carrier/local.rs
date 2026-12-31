@@ -238,11 +238,16 @@ pub struct LocalCall {
 /// Installing the adapter is the only reference to generator cleanup. Hosts that never
 /// call `with_local_streams` leave that code out of the binary.
 #[derive(Clone, Copy)]
-pub(super) struct Streams(fn(&mut Invocation) -> Result<(), RuntimeFault>);
+pub(super) struct Streams(fn(&mut Invocation));
 
 impl Streams {
     pub(super) fn new() -> Self {
-        Self(Invocation::close_reader)
+        Self(|call| {
+            // A cleanup that ran out of time or memory leaves a VM that no later call can use.
+            if let Err(fault) = call.close_reader() {
+                call.engine.finalize_fault(fault);
+            }
+        })
     }
 }
 
@@ -263,7 +268,7 @@ impl Drop for Invocation {
     fn drop(&mut self) {
         if let Some(Streams(close)) = self.streams {
             if self.reader.is_some() && !self.engine.is_retired() {
-                let _ = close(self);
+                close(self);
             }
         }
         if self.engine.is_retired() || !self.engine.last_used_template() {
@@ -1273,10 +1278,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn retiring_a_reader_runs_finally_once_at_await_and_yield() {
-        let carrier = open(
-            r#"
+    /// `run(0)` waits for a module and `run(1)` holds a value until `cleanup` runs.
+    fn open_reader(cleanup: &str, runaway_timeout_ms: u64) -> IbexAppCarrier {
+        let source = r#"
             let reject;
             export async function* run(id) {
                 try {
@@ -1284,7 +1288,7 @@ mod tests {
                     __exact_turn_host("local/probe#wait", "{}");
                     await new Promise((_, no) => { reject = no; });
                 } finally {
-                    console.log("finally", id);
+                    CLEANUP
                 }
             }
             export function __exactLocalPump() {
@@ -1292,9 +1296,18 @@ mod tests {
                 if (reply) reject(Error(reply));
                 return !!reply;
             }
-        "#,
-        )
-        .with_local_streams();
+        "#;
+        let config = EngineConfig {
+            runaway_timeout_ms,
+            ..EngineConfig::default()
+        };
+        open_with(&source.replace("CLEANUP", cleanup), config).with_local_streams()
+    }
+
+    #[test]
+    fn retiring_a_reader_runs_finally_once_at_await_and_yield() {
+        let limit = EngineConfig::default().runaway_timeout_ms;
+        let carrier = open_reader(r#"console.log("finally", id);"#, limit);
         for id in [0., 1.] {
             let mut call = start(&carrier, id);
             assert_eq!(call.take_requests().len(), usize::from(id == 0.));
@@ -1302,6 +1315,15 @@ mod tests {
             let host = call.running.as_ref().unwrap().engine.host_state.clone();
             drop(call);
             assert_eq!(host.borrow().console_lines, [format!("[log] finally {id}")]);
+        }
+    }
+
+    #[test]
+    fn a_runaway_finally_does_not_return_its_vm() {
+        let mut carrier = open_reader("while (true) {}", 200);
+        for id in [0., 1.] {
+            drop(start(&carrier, id));
+            assert!(!carrier.release_idle_vm(), "run({id}) kept its VM");
         }
     }
 

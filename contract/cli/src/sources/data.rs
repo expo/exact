@@ -90,9 +90,20 @@ impl Loader<'_, '_> {
             manifest.or(self.sources.manifest.as_ref()),
         );
         self.sources.fetch_grants = grants;
-        let names = names?;
+        let mut names = names?;
         if let Some(error) = target.and_then(|host| refused_on(host, &names)) {
             return Err(vec![error]);
+        }
+        let actor = manifest
+            .or(self.sources.manifest.as_ref())
+            .is_some_and(|m| !m.data_actor().is_empty());
+        if (target == Some("android") && actor)
+            || (matches!(target, Some("ios" | "macos"))
+                && (actor || self.units.iter().any(|u| !u.file.collections().is_empty())))
+        {
+            for bindings in names.values_mut() {
+                bindings.shared_session = true;
+            }
         }
         self.load_packages(names, target)
     }
@@ -471,7 +482,10 @@ impl Loader<'_, '_> {
         // Without a target the build of each host decides; compiled app code can subscribe to
         // package streams on every host that implements the package.
         let compiled = imported.is_some_and(|b| b.compiled);
-        let reads = matches!(target, None | Some("android" | "linux" | "windows" | "web"));
+        let reads = matches!(
+            target,
+            None | Some("ios" | "macos" | "android" | "linux" | "windows" | "web")
+        );
         let contract_only = |m: &contract_syntax::ModuleDecl| {
             contract_only(m).filter(|_| !((compiled && m.live) || (reads && streams(m))))
         };
@@ -486,7 +500,7 @@ impl Loader<'_, '_> {
                 .iter()
                 .any(|m| m.declared == *member && streams(m));
             let more = if stream {
-                ", and read this stream only on Android, Linux, Windows and the web"
+                ", and read this stream only on iOS, macOS, Android, Linux, Windows and the web"
             } else {
                 ""
             };
@@ -511,10 +525,16 @@ impl Loader<'_, '_> {
                 .iter()
                 .find(|m| streams(m) && (read(&m.declared) || read(WHOLE)))
             {
-                if imported.is_some_and(|b| b.android_actor) {
-                    return Err(vec![locate(&m.declared, super::name_error("contract-module-kind", format!(
-                        "To read the stream `{}` from `{name}` in app.ts on Android, use an app without dataActor.",
-                        m.declared), span))]);
+                if imported.is_some_and(|b| b.shared_session) {
+                    let message = if target == Some("android") {
+                        format!("To read the stream `{}` from `{name}` in app.ts on Android, use an app without dataActor.", m.declared)
+                    } else {
+                        format!("To read the stream `{}` from `{name}` in app.ts on iOS or macOS, use a standalone app without dataActor or collections.", m.declared)
+                    };
+                    return Err(vec![locate(
+                        &m.declared,
+                        super::name_error("contract-module-kind", message, span),
+                    )]);
                 }
                 self.sources.imports_module_stream = true;
             }
@@ -871,8 +891,6 @@ fn imported(
                     own.packages.push((key.clone(), site.clone()));
                 }
                 let package = names.entry(key).or_default();
-                package.android_actor = target == Some("android")
-                    && manifest.is_some_and(|m| !m.data_actor().is_empty());
                 package
                     .sites
                     .entry(String::new())
@@ -1049,7 +1067,7 @@ struct ImportedNames {
     members: BTreeSet<String>,
     /// True when scanned from compiled app code (`app.rs`/`app.c`) rather than `app.ts`.
     compiled: bool,
-    android_actor: bool,
+    shared_session: bool,
     #[cfg(feature = "ts-imports")]
     star: bool,
     /// One package can be imported by several files in the same directory.

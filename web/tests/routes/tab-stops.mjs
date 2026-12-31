@@ -8,7 +8,7 @@ import {siteFor} from '../routes-browser.mjs';
 import {serveStatic} from '../../serve/serve.mjs';
 import {fixtureReady} from '../support/browser.mjs';
 import {once} from '../support/differential.mjs';
-import {widgetKeys, keyedWidgets, wrappedGroups} from './widget-keys.mjs';
+import {widgetKeys, keyedWidgets, wrappedGroups, dialogRecovery} from './widget-keys.mjs';
 
 const node = id => `document.querySelector('[data-testid="${id}"]')`;
 const active = p => p.evaluate('document.activeElement.dataset.testid');
@@ -1205,6 +1205,10 @@ export function tabStopTests({test,tab,afterAll}) {
     }),300000);
     for(const [name,run] of Object.entries(recovery)){
       test(`tab lists recovery ${name}/${mode}`,()=>serve('local-recovery',mode,run),300000);
+    }
+    const dialogs=dialogRecovery({node,active,key,keyFrom,mouseClick,stop,settle});
+    for(const [name,run] of Object.entries(dialogs)){
+      test(`tab lists dialog ${name}/${mode}`,()=>serve('local-confirm',mode,run),300000);
     }
     const tools={node,focus,key,canceled,settle,walk};
     for(const [name,run] of Object.entries(widgetKeys(tools))){

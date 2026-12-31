@@ -358,6 +358,14 @@ impl<'a> Layout<'a> {
         }
         // An optional header slot keeps its `?` on its name (`@footer?: view`, LLP 1218.000).
         for w in tokens.windows(3) {
+            if matches!(&w[0].kind, TokenKind::Ident(s) if matches!(s.as_ref(), "keep" | "within"))
+                && matches!(w[1].kind, TokenKind::Number(_))
+                && matches!(&w[2].kind, TokenKind::Ident(s) if matches!(s.as_ref(), "m" | "h" | "d"))
+                && w[1].span.line == w[2].span.line
+                && w[1].span.end_col == w[2].span.col
+            {
+                attached.insert(w[2].span);
+            }
             if w[0].kind == TokenKind::Punct("@")
                 && matches!(w[1].kind, TokenKind::Ident(_))
                 && w[2].kind == TokenKind::Punct("?")

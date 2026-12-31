@@ -811,3 +811,32 @@ preview "Long title"(now=1799999999999, width=320, height=400, scheme="dark", te
         })
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn only_a_script_that_reads_the_stream_needs_its_own_module_host() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    let module = dir.join("modules/link");
+    fs::create_dir_all(module.join("rust")).unwrap();
+    fs::write(module.join("rust/lib.rs"), "").unwrap();
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  stream frames: bytes lossless(2)\n  async size() -> number\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"org.example.link","name":"Link"},"packages":["local/link"]}"#,
+    )
+    .unwrap();
+    fs::write(dir.join("app.contract"), "component App:\n  resource bytes = count() as shape number else empty()\n  view:\n    text bytes\n").unwrap();
+    for (script, reads) in [
+        ("import { size } from 'local/link'; export async function count() { return await size(); }", false),
+        ("import { frames } from 'local/link'; export async function* count() { for await (const f of frames()) yield f.length; }", true),
+    ] {
+        fs::write(dir.join("app.ts"), script).unwrap();
+        let plan = simulator_plan(dir, None).unwrap();
+        assert_eq!(plan.module_link, !reads, "{:?}", plan.native_reasons);
+    }
+}

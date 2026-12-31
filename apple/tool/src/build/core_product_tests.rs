@@ -124,6 +124,11 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         }
     }
     let mut host = Selected::of(&BuildAction::LinkOwn(Own::DynamicCore));
+    for delivery in [true, false] {
+        host.config.uikit.delivery_check = delivery;
+        let flags = ios_dynamic_recipe("out", "aarch64-apple-ios", ("rust", "session"), &host);
+        assert_eq!(flags.join(" ").contains("exact_delivery_check"), delivery);
+    }
     let dev = ios_dynamic_recipe(
         "out",
         "aarch64-apple-ios",

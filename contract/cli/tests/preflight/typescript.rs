@@ -74,22 +74,19 @@ fn typescript_reads_a_stream_of_the_apps_module_on_supported_hosts() {
         "import * as lens from 'local/lens';\nexport const go = async () => { for await (const _ of lens.frames()) return 1; };\n",
     ] {
         app.write("app.ts", source);
-        for host in ["android", "linux", "windows", "web"] {
+        for host in ["ios", "macos", "android", "linux", "windows", "web"] {
             assert_eq!(refusal(&app, host), None, "{host}");
-        }
-        for host in ["ios", "macos"] {
-            let error = refusal(&app, host).expect(host);
-            assert!(error.contains("contract-module-kind"), "{error}");
-            assert!(error.contains("`frames`") && error.contains("only on Android, Linux, Windows and the web"), "{error}");
         }
     }
     app.manifest(&json!({"app": {"id": "example.lens", "name": "Lens"},
         "packages": ["local/lens"], "dataActor": {"scope": "session-reset", "sources": ["go"]}}));
-    let error = refusal(&app, "android").expect("android");
-    assert!(
-        error.contains("`frames`") && error.contains("without dataActor"),
-        "{error}"
-    );
+    for host in ["ios", "macos", "android"] {
+        let error = refusal(&app, host).expect(host);
+        assert!(
+            error.contains("`frames`") && error.contains("without dataActor"),
+            "{error}"
+        );
+    }
     app.write(
         "app.ts",
         "import { last } from 'local/lens';\nexport { last };\n",

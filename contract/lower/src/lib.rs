@@ -79,6 +79,7 @@ pub use entry::{
 mod error;
 pub mod expr;
 mod fetches;
+mod kept_mutations;
 pub use fetches::{header_secrets, send_using};
 mod disclosure;
 mod fields;
@@ -893,6 +894,7 @@ fn lower_body<'a>(
         l.b.set_derive_body(l.derives[i], code);
     }
     let has_account_partition = file.collections().iter().any(|c| c.partition.is_some());
+    l.kept_mutations(root, &scope)?;
     l.resource_args(root, &scope, &ex.owned, has_account_partition)?;
     // @ref LLP 1048.003 D6 — a declared placeholder is a row of its own,
     // after every authored row; its arguments read no state.

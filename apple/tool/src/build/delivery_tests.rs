@@ -1446,3 +1446,24 @@ mod reads;
 
 #[path = "delivery_link_tests.rs"]
 mod links;
+
+#[test]
+#[ignore = "links a dynamic iOS host with the device SDK"]
+fn dynamic_core_links_delivery() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("app.contract");
+    fs::write(&source, "component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    fs::write(
+        dir.path().join("delivery.json"),
+        bootstrap(&signed_root()).to_string(),
+    )
+    .unwrap();
+    let product = Options::development(false)
+        .link_standalone(
+            "dynamic-delivery",
+            &source,
+            BuildAction::LinkOwn(core_product::Own::DynamicCore),
+        )
+        .unwrap();
+    assert!(product.bundle.join("delivery.json").is_file());
+}
