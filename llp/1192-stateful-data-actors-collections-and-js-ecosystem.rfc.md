@@ -143,7 +143,7 @@ packages answer both the actor and the other sources of `app.ts` through one gat
 and a reset or the end of the window cancels what the actor asked of them. A live
 activity and a drawing presenter have windows that run no `app.ts`. The build refuses
 these by name, and signed updates, an account's collection, a Rust query worker, a
-document store, drags and the uniform renderer.
+document store and drags.
 
 `exact test` runs the actor too, on the one thread of the session's
 TypeScript functions. A test step plays the network, so a held request leaves

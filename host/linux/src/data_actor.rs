@@ -237,6 +237,12 @@ impl Scope {
         }
         drop(requests);
         #[cfg(feature = "services")]
+        self.cancel_packages();
+    }
+
+    /// Cancel what the client has asked of packages.
+    #[cfg(feature = "services")]
+    fn cancel_packages(&self) {
         if let Some(gate) = &self.linked {
             let asked = std::mem::take(&mut *self.packages.lock().unwrap());
             asked.into_iter().for_each(|package| gate.cancel(package));

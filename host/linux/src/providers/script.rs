@@ -226,13 +226,13 @@ impl Running {
             self.app.release_idle_vm();
         }) {
             match message {
-                Message::Call(source, args, answer) => {
+                Message::Call(source, args, mut answer) => {
                     if !self.live.lock().unwrap().contains_key(&answer.key()) {
                         answer.discard();
                         continue;
                     }
                     self.enter(answer.key());
-                    let call = self.start(source, args, answer.target.clone());
+                    let call = self.start(source, args, answer.target.take());
                     let activated = answer.activated;
                     self.advance(answer, call, activated);
                 }

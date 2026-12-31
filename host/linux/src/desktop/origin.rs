@@ -34,6 +34,10 @@ use std::time::{Duration, Instant};
 pub(super) mod links;
 pub(super) mod startup;
 
+/// The program of a collection beside compiled code calls this, whatever else the build links.
+#[cfg(feature = "app-code")]
+const _: fn(bool) -> Result<(), String> = super::app_code::run_origin::<false, false>;
+
 impl Options {
     pub(super) fn collection(
         _id: &str,

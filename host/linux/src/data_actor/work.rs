@@ -10,7 +10,10 @@ use exact_js_api::{ActorIdentity, EngineConfig, ExecutionMode};
 use exact_js_ibex::actor::sockets::{SocketEvent, SocketMessage, SocketRequest, MESSAGE_LIMIT};
 use exact_js_ibex::actor::{http::Fetch, ActorRead, ActorTicket};
 #[cfg(feature = "services")]
-use exact_js_ibex::{actor::ActorOperation, carrier::CLOSE};
+use exact_js_ibex::{
+    actor::{ActorInstance, ActorOperation},
+    carrier::CLOSE,
+};
 use exact_js_ibex::{socket_grants, IbexActorRuntime, IbexAppCarrier};
 use exact_plan::Plan;
 use sha2::{Digest, Sha256};
@@ -43,6 +46,9 @@ struct Work {
     /// What the module asked of packages, by the number of each request.
     #[cfg(feature = "services")]
     asked: BTreeMap<u64, ActorOperation>,
+    /// The instance of the module that asked.
+    #[cfg(feature = "services")]
+    asker: ActorInstance,
 }
 
 /// The realm's requests of packages belong to no call.
@@ -104,6 +110,8 @@ impl<C> Actor<C> {
             });
             Work {
                 app,
+                #[cfg(feature = "services")]
+                asker: vm.instance(),
                 vm,
                 digest,
                 files,
@@ -160,13 +168,6 @@ impl Work {
                     self.vm.retire();
                     self.calls.clear();
                     self.sockets.clear();
-                    #[cfg(feature = "services")]
-                    {
-                        self.asked.clear();
-                        if let Some(packages) = &mut self.packages {
-                            packages.forget(REALM);
-                        }
-                    }
                     (self.scope, self.answers) = (scope, answers);
                 }
                 // The window has reset, so this belongs to the old client.
@@ -275,6 +276,14 @@ impl Work {
         let Some(packages) = &mut self.packages else {
             return;
         };
+        // A new instance numbers its requests from one again, so nothing of the old one may wait.
+        let instance = self.vm.instance();
+        if self.asker != instance {
+            self.asker = instance;
+            self.asked.clear();
+            packages.forget(REALM);
+            self.scope.cancel_packages();
+        }
         let mut requests = Vec::new();
         for (operation, request) in self.vm.take_requests() {
             if request.operation != CLOSE {

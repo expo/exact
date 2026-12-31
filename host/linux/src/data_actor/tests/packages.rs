@@ -146,6 +146,39 @@ fn the_client_ends_once_while_a_package_is_still_at_work() {
 }
 
 #[test]
+fn an_answer_for_a_client_that_ran_too_long_does_not_reach_the_next_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let module = module(
+        &format!("{CALLS}\nit.reply = () => {{ for (;;); }};"),
+        &[],
+        &[],
+    );
+    let Metered {
+        mut page,
+        events,
+        release,
+    } = metered(dir.path(), &module, None, false);
+    let next = || events.recv_timeout(WAIT).unwrap();
+    page.press("hold");
+    assert_eq!(next(), "read held");
+    page.press("ask");
+    let deadline = Instant::now() + WAIT;
+    while page.host.text("why").as_deref() == Some("none") {
+        assert!(Instant::now() < deadline, "the client still runs");
+        let _ = page.woken.recv_timeout(Duration::from_millis(50));
+        page.host.settle().unwrap();
+        page.host.frame().unwrap();
+    }
+
+    // The first request of the next client has the number that the held one had.
+    page.press("again");
+    std::thread::sleep(Duration::from_millis(100));
+    release.send(()).unwrap();
+    page.until("told", "more read");
+    assert_eq!([next(), next()], ["over true", "read more"]);
+}
+
+#[test]
 fn the_other_sources_send_requests_and_keep_secrets_beside_a_package() {
     let (server, address) = listen();
     let sends = r#"
