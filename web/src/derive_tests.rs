@@ -819,50 +819,13 @@ component App:
 }
 
 #[test]
-fn a_nested_row_reads_its_negated_flag_once() {
-    let compiled = contract::compile(
-        r#"component App:
-  view:
-    column:
-      for flag in [true, false] key=flag:
-        let enabled = flag
-        for n in [1, 2] key=n:
-          let muted = !enabled
-          text (muted ? "off" : "on")
-"#,
-    )
-    .unwrap();
-    let plan = Plan::new(&compiled);
-    plan.facts.derive_cache.set(true);
-    plan.facts.joined.set(true).unwrap();
-    let read = call(&plan, 1, &Scope::at_arm(&plan, plan.derives[1].owner)).unwrap();
-    crate::tests::run_js(&format!(
-        r#"{}{}
-const source = d0;
-let reads = 0;
-d0 = (...args) => {{ reads++; return source(...args) }};
-function check(n, flag) {{
-    const k = "row", items = [n, flag];
-    if ({read} !== !flag) throw Error("stale flag");
-}}
-check(1, true);
-check(2, true);
-check(2, false);
-if (reads !== 3) throw Error("source reads " + reads);
-if (deriveCache.size) throw Error("cached a direct flag");
-"#,
-        prelude(&plan),
-        runtime(false, false, false)
-    ));
-}
-
-#[test]
 fn row_scalars_read_current_fields_without_comparing_the_list() {
     let compiled = contract::compile(
         r#"type Product = { id: number, count: number, hidden: bool, label: string, code: string }
 type Display = { enabled: bool, fallback: string }
 component App:
   state display = Display(enabled=true, fallback="Offline")
+  resource settings = load() as shape Display
   state products = [Product(id=1, count=2, hidden=false, label="Apple", code="P")]
   view:
     column:
@@ -870,7 +833,7 @@ component App:
         let available = !p.hidden && p.count > 0
         let first = p.label < p.code
         let label = available ? "Available" : "Sold out"
-        let title = p.hidden ? "Hidden" : (display.enabled ? p.label : display.fallback)
+        let title = p.hidden ? "Hidden" : (display.enabled && settings.enabled ? p.label : display.fallback)
         let hidden = !available && p.count > 0
         let showCode = !hidden
         let choose = first && available
@@ -908,12 +871,16 @@ component App:
             r#"{}{}
 const $work={{derives:{{}}}};
 let s0=[true,"Offline"];
+const resources=[{{value:[true,""]}}];
 const item=(count,hidden,code="P")=>[[1,count,hidden,"Apple",code]];
 const read=(count,hidden)=>d2('p',item(count,hidden));
 if(read(1,false)!=='Available'||read(0,false)!=='Sold out'||read(1,true)!=='Sold out') process.exit(1);
 if(deriveCache.size!=={expected}) process.exit(2);
 if(!d1('p',item(1,false))||deriveCache.size!=={expected}+1) process.exit(3);
 if(d3('p',item(1,false))!=="Apple"||d3('p',item(1,true))!=="Hidden") process.exit(4);
+resources[0].value=[false,""];
+if(d3('p',item(1,false))!=="Offline") process.exit(17);
+resources[0].value=[true,""];
 s0=[false,"Closed"];
 if(d3('p',item(1,false))!=="Closed"||deriveCache.size!=={expected}+1+{extra}) process.exit(5);
 if(!d5('p',item(1,false))||d5('p',item(1,true))) process.exit(6);

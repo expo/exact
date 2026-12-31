@@ -188,3 +188,41 @@ check("A");
     );
     crate::tests::run_js(&script);
 }
+
+#[test]
+fn a_nested_row_reads_its_negated_flag_once() {
+    let compiled = contract::compile(
+        r#"component App:
+  view:
+    column:
+      for flag in [true, false] key=flag:
+        let enabled = flag
+        for n in [1, 2] key=n:
+          let muted = !enabled
+          text (muted ? "off" : "on")
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    plan.facts.derive_cache.set(true);
+    plan.facts.joined.set(true).unwrap();
+    let read = call(&plan, 1, &Scope::at_arm(&plan, plan.derives[1].owner)).unwrap();
+    crate::tests::run_js(&format!(
+        r#"{}{}
+const source = d0;
+let reads = 0;
+d0 = (...args) => {{ reads++; return source(...args) }};
+function check(n, flag) {{
+    const k = "row", items = [n, flag];
+    if ({read} !== !flag) throw Error("stale flag");
+}}
+check(1, true);
+check(2, true);
+check(2, false);
+if (reads !== 3) throw Error("source reads " + reads);
+if (deriveCache.size) throw Error("cached a direct flag");
+"#,
+        prelude(&plan),
+        runtime(false, false, false)
+    ));
+}
