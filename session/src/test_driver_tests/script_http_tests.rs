@@ -110,13 +110,26 @@ pub(super) fn reported_with(
     build: AppBuilder,
     files: &[(&str, &str)],
 ) -> Vec<(String, usize, Vec<String>)> {
+    reported_on(None, build, files)
+}
+
+/// As [`reported_with`], for one host.
+pub(super) fn reported_on(
+    host: Option<&str>,
+    build: AppBuilder,
+    files: &[(&str, &str)],
+) -> Vec<(String, usize, Vec<String>)> {
     let dir = Dir::fresh().unwrap();
     for (name, text) in files {
         let path = dir.0.join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
-    let outcome = crate::cli::test_with_builder(&request(&dir.0, "app.test.contract"), build);
+    let mut request = request(&dir.0, "app.test.contract");
+    if let Some(host) = host {
+        request.args = [("target", Some(exact_op::Arg::Strings(vec![host.into()])))].into();
+    }
+    let outcome = crate::cli::test_with_builder(&request, build);
     let rows = failures(&outcome);
     let reports = outcome.result["tests"].as_array().unwrap();
     // A test that did not run has no failures either.

@@ -29,7 +29,7 @@ fn failure_law(seed: Option<Seed>) -> Result<(), String> {
         let walk = walk::walk(&make, &mut World::new(None), &["/".into()], &context, &opts)?;
         let w = &walk.requests;
         let actual = (w.requests, w.forks, w.replayed_inputs, w.outcomes);
-        let bound = 5 * requests;
+        let bound = 6 * requests;
         let expected = (requests, bound, bound, bound);
         println!(
             "HTTP releases, forks, replayed inputs and deliveries {actual:?}, {:?} elapsed",
@@ -47,6 +47,20 @@ fn failure_law(seed: Option<Seed>) -> Result<(), String> {
 }
 
 #[test]
+fn the_http_failure_set_keeps_unsent_distinct_from_network() {
+    use std::collections::BTreeSet;
+    let expected = BTreeSet::from(
+        ["Network", "Timeout", "Refused", "Status", "Decode", "Unsent"].map(str::to_owned),
+    );
+    let kinds =
+        |failures: [FailureKind; 6]| BTreeSet::from(failures.map(|kind| format!("{kind:?}")));
+    assert_eq!(kinds(FAILURES), expected);
+    let seed =
+        FAILURES.map(|kind| if kind == FailureKind::Unsent { FailureKind::Network } else { kind });
+    assert_ne!(kinds(seed), expected);
+}
+
+#[test]
 fn failure_work_is_bounded_by_releases_and_the_length_of_their_paths() {
     failure_law(None).unwrap();
 }
@@ -55,7 +69,7 @@ fn failure_work_is_bounded_by_releases_and_the_length_of_their_paths() {
 fn seeded_extra_failure_is_refused_at_both_sizes() {
     assert_eq!(
         failure_law(Some(Seed::RequestExtraFailure)).unwrap_err(),
-        "expected (1, 5, 5, 5), counted (1, 6, 6, 6); expected (8, 40, 40, 40), counted (8, 48, 48, 48)"
+        "expected (1, 6, 6, 6), counted (1, 7, 7, 7); expected (8, 48, 48, 48), counted (8, 56, 56, 56)"
     );
 }
 
@@ -197,7 +211,7 @@ fn witness_work(seed: Option<Seed>) -> Result<(), String> {
             false,
         );
         let actual = (checks.outcomes, checks.candidates.len() as u64, attempts.get());
-        let expected = (5 * releases, 5 * releases, 5 * releases);
+        let expected = (6 * releases, 6 * releases, 6 * releases);
         println!(
             "{releases} releases: {actual:?} (deliveries, candidates, prefix replays), {:?}",
             timer.elapsed()
@@ -230,8 +244,8 @@ fn failure_witness_work_is_bounded_by_candidates() {
 #[test]
 fn seeded_a_second_replay_of_the_same_failure_witness_is_refused() {
     let why = witness_work(Some(Seed::RequestExtraWitness)).unwrap_err();
-    assert!(why.contains("expected (5, 5, 5); counted (5, 5, 10)"), "{why}");
-    assert!(why.contains("expected (40, 40, 40); counted (40, 40, 80)"), "{why}");
+    assert!(why.contains("expected (6, 6, 6); counted (6, 6, 12)"), "{why}");
+    assert!(why.contains("expected (48, 48, 48); counted (48, 48, 96)"), "{why}");
     println!("{why}");
 }
 
@@ -256,7 +270,7 @@ fn a_spent_commit_refusal_completes_the_http_probes() {
     );
     assert_eq!(
         (walked.requests.outcomes, walked.requests.gap.is_none(), results.verdict()),
-        (5, true, "held"),
+        (6, true, "held"),
         "failure gap {:?}; result probe {results}",
         walked.requests.gap
     );
@@ -492,7 +506,7 @@ component App:
         let make = || CoreEngine::compiled(&compiled, crate::SESSION);
         let walked =
             walk::walk(&make, &mut World::new(None), &["/".into()], &context, &options).unwrap();
-        assert_eq!(walked.requests.candidates.len(), 5);
+        assert_eq!(walked.requests.candidates.len(), 6);
         let candidate = &walked.requests.candidates[0];
         let counts = std::cell::RefCell::new(Vec::new());
         let read = |client: &Client| {

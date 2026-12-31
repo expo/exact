@@ -153,6 +153,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         route_results: plan.has_route_results(),
         shared_answers: plan.shares_answers(),
         send_keys: plan.has_send_keys(),
+        skipped_lists: plan.has_skipped_lists(),
         shared_derives: exact_core_eval::shares(plan),
         run_room: exact_core_plan::pads_runs(plan),
         font_leading: exact_core_plan::font_leading(plan),
@@ -536,6 +537,9 @@ fn link_product<const EMIT: bool>(
     }
     if any || has("table.send_keys") {
         out.push_str(exact_plan::code_links::SEND_KEYS);
+    }
+    if p.has_skipped_lists() {
+        out.push_str(exact_plan::code_links::SKIPPED_LISTS);
     }
     if any || has("table.date_styles") {
         out.push_str(exact_plan::code_links::DATE_STYLES);

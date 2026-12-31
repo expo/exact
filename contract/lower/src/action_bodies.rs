@@ -155,6 +155,7 @@ pub(super) fn prune(plan: &mut Plan, sites: Option<&mut Sites>, instances: &[u32
         renumber(&mut sites.shown_files, &ids);
         renumber(&mut sites.motion_canvases, &ids);
         renumber(&mut sites.share_files, &ids);
+        renumber(&mut sites.share_pictures, &ids);
         renumber(&mut sites.share_previews, &ids);
     }
     compact(plan, &ids);

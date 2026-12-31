@@ -295,3 +295,118 @@ fn seeded_declared_http_failure_reason_follows_a_json_pointer() {
         }
     }
 }
+
+#[test]
+fn seeded_write_failure_codes_match_the_engine_and_snapshot_connectivity() {
+    let source = include_str!("../../../engine/core-engine/tests/timeouts/write-failures.contract");
+    let steps = json!([
+        {"press":"save"}, {"reply":0,"kind":"Network"}, {"reply":1,"kind":"Network"},
+        {"press":"save"}, {"reply":2,"kind":"Unsent"},
+        {"press":"save"}, {"reply":3,"status":502,"rawBody":"gateway"},
+        {"press":"save"}, {"reply":4,"status":504,"body":{}},
+        {"press":"save"}, {"reply":5,"status":502,"body":{"reason":"closed"}}
+    ]);
+    let ids = ["read", "write"];
+    let want = journey(source, &steps, &ids);
+    assert!(want["frames"][3]["write"]
+        .as_str()
+        .unwrap()
+        .starts_with("unknown||"));
+    assert!(want["frames"][5]["write"]
+        .as_str()
+        .unwrap()
+        .starts_with("offline||"));
+    assert!(want["frames"][7]["write"]
+        .as_str()
+        .unwrap()
+        .starts_with("unknown||"));
+    assert!(want["frames"][9]["write"]
+        .as_str()
+        .unwrap()
+        .starts_with("unknown||"));
+    assert!(want["frames"][11]["write"]
+        .as_str()
+        .unwrap()
+        .starts_with("closed|closed|"));
+    let (temp, result) = publication_source("items", source, true);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
+    let read = |html: &str, steps: &Value, online: bool, after: bool| {
+        hostless(&json!({"html":html,"steps":steps,"ids":ids,"online":online,"afterOnline":after}))
+            .unwrap()
+    };
+    assert_eq!(read(&html, &steps, true, false), want);
+    for (from, to) in [
+        ("?'unknown':'offline'", "?'offline':'offline'"),
+        ("Unsent:'offline'", "Unsent:'unknown'"),
+        ("?\"unknown\":\"error\"", "?\"error\":\"error\""),
+        (
+            "Network:entry.mutation!==undefined?'unknown':'offline'",
+            "Network:'unknown'",
+        ),
+    ] {
+        assert!(html.contains(from), "missing seed {from}");
+        assert_ne!(
+            read(&html.replace(from, to), &steps, true, false),
+            want,
+            "seed {from}"
+        );
+    }
+    let steps = json!([{"press":"save"},{"reply":1,"kind":"Network"}]);
+    for (before, after, code) in [(false, true, "offline"), (true, false, "unknown")] {
+        let shown = read(&html, &steps, before, after);
+        assert_eq!(shown["frames"][2]["write"], format!("{code}||lost"));
+    }
+    let late = html
+        .replace("let u=navigator.onLine===false;", "let u=false;")
+        .replace(
+            "u&&'Unsent'||'Network'",
+            "navigator.onLine===false&&'Unsent'||'Network'",
+        );
+    assert_ne!(late, html);
+    assert_eq!(
+        read(&late, &steps, false, true)["frames"][2]["write"],
+        "unknown||lost"
+    );
+}
+
+#[test]
+fn an_offline_snapshot_does_not_make_a_body_failure_unsent() {
+    let source = include_str!("../../../engine/core-engine/tests/timeouts/write-failures.contract");
+    let (temp, result) = publication_source("items", source, true);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
+    for kind in [None, Some("Unsent")] {
+        let steps = json!([{"press":"save"},{"reply":1,"bodyError":true,"bodyErrorKind":kind}]);
+        let page =
+            hostless(&json!({"html":html,"steps":steps,"ids":["write"],"online":false})).unwrap();
+        assert_eq!(page["frames"][2]["write"], "unknown||body lost");
+    }
+}
+
+#[test]
+fn a_read_only_development_page_accepts_unsent_without_release_bytes() {
+    let source = "source read() -> string:\n  url \"https://fixture.example/read\"\ncomponent App:\n  resource item = read() else empty()\n  view:\n    text (match failure(item) { case some(f) => f.code, case none => \"\" }) testId=\"read\"\n";
+    for development in [true, false] {
+        let (temp, result) = publication_source("items", source, development);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let html = std::fs::read_to_string(temp.path().join("site/index.html")).unwrap();
+        if development {
+            let page = hostless(
+                &json!({"html":html,"steps":[{"reply":0,"directKind":"Unsent"}],"ids":["read"]}),
+            )
+            .unwrap();
+            assert_eq!(page["frames"][1]["read"], "offline");
+            let seed = html.replace("Unsent:'offline',", "");
+            assert_ne!(seed, html);
+            let page = hostless(
+                &json!({"html":seed,"steps":[{"reply":0,"directKind":"Unsent"}],"ids":["read"]}),
+            )
+            .unwrap();
+            assert_eq!(page["frames"][1]["read"], "error");
+        } else {
+            assert!(!html.contains("Unsent"));
+            assert!(!html.contains("navigator.onLine"));
+        }
+    }
+}

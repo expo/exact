@@ -827,9 +827,13 @@ impl Turn<'_> {
         self.vm.mark_promise_rejection_observed(value);
         let result =
             crate::unwrap_promise(self.vm, value, source, self.config).and_then(|v| match shape {
-                Some(shape) => rows
-                    .encode(self.vm, source, v, shape, self.config.memory_limit_bytes)
-                    .map_err(Host::encode_fault),
+                Some(shape) => {
+                    let bytes =
+                        rows.encode(self.vm, source, v, shape, self.config.memory_limit_bytes);
+                    #[cfg(exact_skipped_lists)]
+                    exact_js_value::skipped::log(shape);
+                    bytes.map_err(Host::encode_fault)
+                }
                 None => Host::encode(self.vm, self.config, v, None),
             });
         self.drain(result)

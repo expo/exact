@@ -31,6 +31,8 @@ pub(super) fn engine<C: crate::Sources>(
     let preview = exact_core_plan::show_file_required(app.program.app.plan())
         .then(|| app.calls.preview_files())
         .flatten();
+    #[cfg(feature = "share")]
+    let shared = app.calls.preview_files();
     #[cfg(feature = "controls")]
     let mut files = exact_core_plan::needs_file_picker(app.program.app.plan())
         .then(Box::<crate::files::Files>::default);
@@ -129,6 +131,8 @@ pub(super) fn engine<C: crate::Sources>(
                 })
             });
             use display::host::Launch;
+            #[cfg(feature = "share")]
+            let panel = targets.share.clone();
             display.host.on_launch(move |request| match request {
                 Launch::Web(address) => queue(copies::Output::Open(address.into())),
                 Launch::File { path, title } => {
@@ -139,6 +143,8 @@ pub(super) fn engine<C: crate::Sources>(
                         eprintln!("showFile: viewer queue unavailable");
                     }
                 }
+                #[cfg(feature = "share")]
+                Launch::Share(request) => share::offer(handle, &panel, *request, shared.clone()),
             });
         }
         display

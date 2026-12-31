@@ -2,7 +2,7 @@
 //! URLSession on Apple: the system TLS stack and App Transport Security apply, and no TLS
 //! crate is linked. The capability's grant and address checks run before the sender.
 //!
-//! Each hop goes through a loopback relay that connects once to the checked address.
+//! Each hop goes through a loopback relay that sends to one of the checked addresses.
 //! SOCKS5 keeps the original URL for TLS. For plain HTTP and for destinations that bypass
 //! proxies, the sender uses the relay's address in the URL and the original authority in Host.
 //! App Transport Security admits loopback, so a request to a device on the local network needs
@@ -13,7 +13,7 @@ use exact_service_http::{
 };
 use std::ffi::c_void;
 use std::io::Read;
-use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
+use std::net::{IpAddr, ToSocketAddrs};
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc::{sync_channel, SyncSender};
 use std::time::Duration;
@@ -205,7 +205,7 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
         reserve: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
     ) -> Result<HttpResponse<Box<dyn Read>>, CarrierError> {
         let error = |msg: &str| CarrierError::Transport(msg.into());
-        let target = SocketAddr::new(ip, req.origin.port);
+        let targets: Vec<_> = req.peers(ip).collect();
         let io_error = |e: std::io::Error| CarrierError::Transport(e.to_string());
         let (listener, direct) =
             relay::listen(&req.origin.scheme, &req.origin.host, ip).map_err(io_error)?;
@@ -271,7 +271,7 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
         std::thread::Builder::new()
             .name("exact-http-relay".into())
             .spawn(move || {
-                let error = forward(listener, target, direct, stop).err();
+                let error = forward(listener, &targets, direct, stop).err();
                 let _ = refused.send(error.filter(|e| e.raw_os_error().is_some()));
             })
             .map_err(io_error)?;

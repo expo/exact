@@ -69,24 +69,56 @@ const files = hero => ({
   'assets/film.webm': Buffer.from(clips.webm, 'base64'),
   'assets/tick.wav': readFileSync(join(import.meta.dir, '../../semantics/corpus/actions/assets/tick.wav')),
 });
+// Each "i" is as wide as its size in the first font, and 0.6 of it in the second.
+const brand = (colour, font, more = '') => ({
+  'app.json': JSON.stringify({app: {name: 'Brand', id: 'org.example.brand'}}),
+  'app.contract': `font "Brand" = "assets/Brand.ttf"
+
+style Body:
+  font-family="Brand, sans-serif"  font-size=20
+  :hover:
+    color="${colour}"
+
+component App:
+  state own = false
+  action swap:
+    own = true
+  view:
+    column:
+      text "iiii" class=Body testId="fixed"
+      text "iiii" font-size=20 font-family="Installed, serif" testId="installed"
+      text "iiii" font-size=20 font-family=(own ? "Brand, sans-serif" : "serif") testId="chosen"
+      button "Swap" press=swap
+${more}`,
+  'assets/Brand.ttf': readFileSync(join(import.meta.dir, '../..', font)),
+});
+const FITTED = `      text "iiii" font-size=20 font-family="Brand, sans-serif" width=40 text-fit="shrink 25%" testId="fitted"
+`;
+const MONO = 'fonts/exchequer-mono/ExchequerMono-Regular.ttf';
 // The second folder has every character that HTML or CSS could read as its own.
 const FIRST = '/apps/files/v1/', SECOND = "/apps/it's (v2)&copy/";
 const engine = process.env.EXACT_WINDOW_BROWSER ?? 'chromium';
-let root, browser, sites;
+let root, browser, sites, brands;
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), 'exact-embed-files-'));
   browser = await suiteBrowser(engine);
-  sites = Object.fromEntries([[FIRST, 'red'], [SECOND, 'blue']].map(([folder, hero]) => {
-    const app = join(root, hero), site = join(root, hero + '-site');
-    for (const [file, bytes] of Object.entries(files(hero))) {
-      mkdirSync(dirname(join(app, file)), {recursive: true});
-      writeFileSync(join(app, file), bytes);
-    }
-    const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, '--embed']);
-    if (build.exitCode !== 0) throw new Error(build.stdout.toString() + build.stderr.toString());
-    return [folder, site];
-  }));
+  sites = {[FIRST]: publish('red', files('red')), [SECOND]: publish('blue', files('blue'))};
+  brands = {
+    [FIRST]: publish('square', brand('red', 'layout/corpus/data/flow-square.ttf')),
+    [SECOND]: publish('mono', brand('blue', MONO, FITTED)),
+  };
 }, 120_000);
+/** Builds the embedded app `name` from its files, and returns the folder of its output. */
+function publish(name, sources) {
+  const app = join(root, name), site = join(root, name + '-site');
+  for (const [file, bytes] of Object.entries(sources)) {
+    mkdirSync(dirname(join(app, file)), {recursive: true});
+    writeFileSync(join(app, file), bytes);
+  }
+  const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, '--embed']);
+  if (build.exitCode !== 0) throw new Error(build.stdout.toString() + build.stderr.toString());
+  return site;
+}
 afterAll(async () => {
   await browser?.close();
   if (root) rmSync(root, {recursive: true, force: true});
@@ -132,6 +164,18 @@ async function open(server) {
   return {page, errors, shows};
 }
 
+const width = item => item.evaluate(node => {
+  const text = node.ownerDocument.createRange();
+  text.selectNodeContents(node);
+  return Math.round(text.getBoundingClientRect().width);
+});
+/** Waits until the text of `item` has the width. */
+const draws = async (item, wanted) => {
+  let seen;
+  await until(async () => (seen = await width(item)) === wanted, 'width').catch(() => {});
+  expect(seen).toBe(wanted);
+};
+
 test.each(['its own origin', 'another origin'])('two apps from folders of %s show their own files', async place => {
   const asked = [], stray = [];
   const store = serve(sites, asked), host = place === 'another origin' ? serve({}, stray) : store;
@@ -171,6 +215,152 @@ test.each(['its own origin', 'another origin'])('two apps from folders of %s sho
     await page.context().close();
     store.stop(true);
     host.stop(true);
+  }
+}, 60_000);
+
+test('two versions of an app draw with their own font and sheet', async () => {
+  const asked = [], stray = [], store = serve(brands, asked), host = serve({}, stray);
+  const {page, errors} = await open(host);
+  try {
+    // The page has a family of that name too, which it draws with a system font. Its other font
+    // stands for one that is installed on the machine.
+    const none = await page.evaluate(async mono => {
+      document.fonts.add(await new FontFace('Installed', `url(data:font/ttf;base64,${mono})`).load());
+      const own = Object.assign(document.createElement('p'), {id: 'page', textContent: 'iiii'});
+      own.style.font = '20px Brand,sans-serif';
+      document.body.append(own);
+      return document.fonts.size;
+    }, readFileSync(join(import.meta.dir, '../..', MONO)).toString('base64'));
+    const before = await width(page.locator('#page'));
+    for (const shadow of [true, false]) {
+      await page.evaluate(async ([addresses, shadow]) => {
+        window.apps = [];
+        // The first version stands on the page twice.
+        for (const address of [addresses[0], ...addresses]) {
+          const place = document.body.appendChild(document.createElement('section'));
+          apps.push((await import(address)).mount(place, {shadow}));
+        }
+      }, [[FIRST, SECOND].map(folder => new URL(encodeURI(folder) + 'index.js', store.url).href), shadow]);
+      const places = page.locator('section'), sizes = [80, 80, 48], colours = ['255, 0, 0', '255, 0, 0', '0, 0, 255'];
+      for (const [i, size] of sizes.entries()) {
+        const place = places.nth(i);
+        await draws(place.getByTestId('fixed'), size);
+        await draws(place.getByTestId('installed'), 48);
+        await place.getByTestId('fixed').hover();
+        expect(await place.getByTestId('fixed').evaluate(node => getComputedStyle(node).color)).toBe(`rgb(${colours[i]})`);
+        await place.getByRole('button', {name: 'Swap'}).click();
+        await draws(place.getByTestId('chosen'), size);
+      }
+      expect(await width(page.locator('#page'))).toBe(before);
+
+      const faces = i => page.evaluate(i => { apps[i].destroy(); return document.fonts.size; }, i);
+      const all = await page.evaluate(() => document.fonts.size);
+      expect(await faces(0)).toBe(all);
+      await draws(places.nth(1).getByTestId('fixed'), 80);
+      const second = await faces(1);
+      expect(second).toBeGreaterThan(none);
+      expect(second).toBeLessThan(all);
+      await draws(places.nth(2).getByTestId('fixed'), 48);
+      expect(await faces(2)).toBe(none);
+      await page.evaluate(() => document.querySelectorAll('section').forEach(place => place.remove()));
+    }
+    for (const folder of [FIRST, SECOND]) expect(asked.some(path => path.startsWith(`${folder}assets/Brand.`))).toBe(true);
+    expect([...asked, ...stray].filter(path => path.includes('Brand') && ![FIRST, SECOND].some(folder => path.startsWith(folder)))).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally {
+    await page.context().close();
+    store.stop(true);
+    host.stop(true);
+  }
+}, 60_000);
+
+test('a copy of an app draws with its font after another copy found none', async () => {
+  const store = serve({[FIRST]: brands[FIRST], '/apps/copy/': brands[FIRST]}, []), {page, errors} = await open(store);
+  try {
+    await page.route('**/apps/copy/assets/**', route => route.fulfill({status: 404}));
+    for (const shadow of [true, false]) {
+      const start = folder => page.evaluate(async ([address, shadow]) => {
+        const place = document.body.appendChild(document.createElement('section'));
+        (window.apps ??= []).push((await import(address)).mount(place, {shadow}));
+      }, [store.url.href + folder.slice(1) + 'index.js', shadow]);
+      const places = page.locator('section');
+      await start('/apps/copy/');
+      await page.waitForFunction(() => [...document.fonts].some(face => face.status === 'error'));
+      // WebKit keeps the system font for the name once it has drawn a frame without the file.
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+      await start(FIRST);
+      await draws(places.nth(1).getByTestId('fixed'), 80);
+      await page.evaluate(() => apps[0].destroy());
+      await draws(places.nth(1).getByTestId('fixed'), 80);
+      await page.evaluate(() => {
+        apps[1].destroy();
+        apps = [];
+        document.querySelectorAll('section').forEach(place => place.remove());
+      });
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    await page.context().close();
+    store.stop(true);
+  }
+}, 60_000);
+
+test('an app in a frame draws with its font there', async () => {
+  const store = serve(brands, []), {page, errors} = await open(store);
+  try {
+    const sheets = () => page.evaluate(() => [document, frame.contentDocument].map(doc => doc.head.querySelectorAll('style:not([data-exact-scope])').length));
+    await page.evaluate(() => { window.frame = document.body.appendChild(document.createElement('iframe')); });
+    for (const shadow of [true, false]) {
+      await page.evaluate(async ([address, shadow]) => {
+        const {mount} = await import(address);
+        window.start = doc => mount(doc.body.appendChild(doc.createElement('section')), {shadow});
+        window.apps = [null, start(frame.contentDocument)];
+      }, [new URL(encodeURI(SECOND) + 'index.js', store.url).href, shadow]);
+      const inside = page.frameLocator('iframe').getByTestId('fixed');
+      await draws(inside, 48);
+      // The system font fits at the full size, so this text shrinks after its own font has loaded.
+      await draws(page.frameLocator('iframe').getByTestId('fitted'), 40);
+      await page.evaluate(() => { apps[0] = start(document); });
+      await draws(page.locator('section').getByTestId('fixed'), 48);
+      expect(await sheets()).toEqual([1, 1]);
+      await page.evaluate(() => apps[0].destroy());
+      expect(await sheets()).toEqual([0, 1]);
+      await draws(inside, 48);
+      await page.evaluate(() => apps[1].destroy());
+      expect(await sheets()).toEqual([0, 0]);
+      await page.evaluate(() => [document, frame.contentDocument].forEach(doc => doc.querySelector('section').remove()));
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    await page.context().close();
+    store.stop(true);
+  }
+}, 60_000);
+
+test('fonts need no head, and a mount that throws leaves none', async () => {
+  const store = serve(brands, []), {page, errors} = await open(store);
+  try {
+    const threw = await page.evaluate(async address => {
+      document.head.remove();
+      const {mount} = await import(address), host = document.querySelector('main'), Observer = MutationObserver;
+      window.MutationObserver = class { constructor() { throw Error('no observer'); } };
+      try { mount(host, {shadow: false}); } catch (error) { return error.message; } finally {
+        window.MutationObserver = Observer;
+        host.replaceChildren();
+        window.start = () => { window.app = mount(host); };
+      }
+    }, new URL(encodeURI(SECOND) + 'index.js', store.url).href);
+    expect(threw).toBe('no observer');
+    const faces = () => page.evaluate(() => document.fonts.size);
+    expect(await faces()).toBe(0);
+    await page.evaluate(() => start());
+    await draws(page.getByTestId('fixed'), 48);
+    await page.evaluate(() => app.destroy());
+    expect(await faces()).toBe(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await page.context().close();
+    store.stop(true);
   }
 }, 60_000);
 

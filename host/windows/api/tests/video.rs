@@ -1,4 +1,4 @@
-//! The CLI and the installed program agree on the movie inside app.exact.
+//! The CLI and the installed program agree on the movies inside app.exact.
 #![cfg(feature = "video")]
 use exact_windows_api::{admit, decode, encode, App, Art};
 
@@ -29,7 +29,7 @@ fn seeded_a_local_video_travels_with_the_plan() {
     std::fs::remove_file(file).unwrap();
     let (_, _, copy) = decode(&package, runner).unwrap();
     assert_eq!(art, copy);
-    assert_eq!(copy.video, MOVIE);
+    assert_eq!(copy.videos["assets/clip.mp4"], MOVIE);
 }
 
 #[test]
@@ -43,10 +43,62 @@ fn seeded_a_clip_needs_a_granted_address_or_the_packaged_mp4() {
         r#"video "assets/clip.mp4" poster="symbol:star""#,
         r#"video "assets/clip.mp4" -exact-video-start="best""#,
         r#"audio "assets/clip.mp4" endTime=3"#,
-        "video \"assets/a.mp4\"\n      video \"assets/b.mp4\"",
     ] {
         assert!(admit(&page(leaf), &App::default()).is_err(), "{leaf}");
     }
+}
+
+#[test]
+fn each_branch_and_component_brings_its_own_movie() {
+    let plan = contract::compile(
+        r#"component App:
+  state first = true
+  action next:
+    first = !first
+  view:
+    column:
+      button "Next" press=next
+      if first:
+        video "assets/b.mp4"
+      else:
+        video (first ? "assets/a.mp4" : "assets/c.mp4")
+      Clip(name="assets/b.mp4")
+      Clip(name="assets/d.mp4")
+
+component Clip(name: string):
+  view:
+    video name
+"#,
+    )
+    .unwrap();
+    let (app, root) = (App::default(), tempfile::tempdir().unwrap());
+    let runner = admit(&plan, &app).unwrap();
+    std::fs::create_dir(root.path().join("assets")).unwrap();
+    let names = ["a", "b", "c", "d"].map(|name| format!("assets/{name}.mp4"));
+    for name in &names {
+        let bytes = [MOVIE, name.as_bytes()].concat();
+        std::fs::write(root.path().join(name), bytes).unwrap();
+    }
+    let art = Art::collect(root.path(), &plan).unwrap();
+    assert!(art.videos.keys().eq(&names));
+    let package = encode(&app, &plan, &art).unwrap();
+    assert_eq!(decode(&package, runner).unwrap().2, art);
+
+    let mut short = art.clone();
+    short.videos.remove(&names[3]);
+    assert!(encode(&app, &plan, &short).is_err());
+
+    // Together the files may hold 64 MiB. A sparse file has a length and no contents.
+    let size = |name: &str, bytes: u64| {
+        let file = std::fs::File::create(root.path().join(name)).unwrap();
+        file.set_len(bytes).unwrap();
+    };
+    size(&names[0], 40 << 20);
+    size(&names[1], 30 << 20);
+    let errors = Art::collect(root.path(), &plan).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].message.starts_with("`assets/b.mp4`"));
+    assert!(errors[0].message.contains("64 MiB"), "{errors:?}");
 }
 
 #[test]
@@ -154,7 +206,7 @@ component App:
     let root = tempfile::tempdir().unwrap();
     let art = Art::collect(root.path(), &plan).unwrap();
     let package = encode(&app, &plan, &art).unwrap();
-    assert!(decode(&package, runner).unwrap().2.video.is_empty());
+    assert!(decode(&package, runner).unwrap().2.videos.is_empty());
 }
 
 #[test]
@@ -168,7 +220,7 @@ fn a_literal_remote_movie_needs_no_bundled_bytes() {
     };
     let runner = admit(&plan, &app).unwrap();
     let package = encode(&app, &plan, &Art::default()).unwrap();
-    assert!(decode(&package, runner).unwrap().2.video.is_empty());
+    assert!(decode(&package, runner).unwrap().2.videos.is_empty());
 }
 
 #[test]
@@ -220,7 +272,7 @@ fn an_empty_source_leaves_the_other_choices_intact() {
         let plan = page(leaf);
         let runner = admit(&plan, &app).unwrap();
         let package = encode(&app, &plan, &Art::default()).unwrap();
-        assert!(decode(&package, runner).unwrap().2.video.is_empty());
+        assert!(decode(&package, runner).unwrap().2.videos.is_empty());
     }
     let app = App::default();
     let local = page(r#"video (a == 1 ? "" : "assets/a.mp4")"#);
@@ -228,10 +280,10 @@ fn an_empty_source_leaves_the_other_choices_intact() {
     std::fs::create_dir(root.path().join("assets")).unwrap();
     std::fs::write(root.path().join("assets/a.mp4"), MOVIE).unwrap();
     let art = Art::collect(root.path(), &local).unwrap();
-    assert_eq!(art.video.len(), MOVIE.len());
+    assert_eq!(art.videos["assets/a.mp4"], MOVIE);
     let runner = admit(&local, &app).unwrap();
     let package = encode(&app, &local, &art).unwrap();
-    assert_eq!(decode(&package, runner).unwrap().2.video, MOVIE);
+    assert_eq!(decode(&package, runner).unwrap().2, art);
     let denied = page(r#"video (a == 1 ? "" : "https://elsewhere.example.com/a.mp4")"#);
     assert!(admit(&denied, &app).is_err());
 }

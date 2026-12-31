@@ -1,5 +1,6 @@
 //! What a dialog's `::backdrop` block asks for. The compiler keeps its literals under reserved keys
 //! of the dialog's dataset.
+use alloc::string::String;
 use exact_core_eval::native_props::string_property;
 use exact_plan::Plan;
 #[cfg(not(exact_core_no_std))]
@@ -73,27 +74,70 @@ fn value(plan: &Plan, node: &NodesRow, key: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The colour as a host reads it: an sRGB colour, a `light-dark()` pair of them, or a token for one.
-pub fn backdrop_color(plan: &Plan, text: &str) -> Option<[u32; 2]> {
-    let css = if crate::theme::entry(plan, text).is_some() {
-        crate::theme_colour_with(plan, text, |_| true)?
+pub(crate) fn colour<'a>(plan: &'a Plan, text: &'a str) -> Option<&'a str> {
+    if crate::theme::entry(plan, text).is_some() {
+        crate::theme_colour_with(plan, text, |_| true)
     } else {
-        text
-    };
-    crate::colour_text(css)
+        Some(text.trim())
+    }
+}
+
+/// A fixed host needs the lookup only for a backdrop naming one of its colours.
+#[cfg(not(exact_core_no_std))]
+pub fn names_colour(plan: &Plan, host: &str) -> bool {
+    plan.nodes.iter().any(|node| {
+        declared(plan, &node).flatten().is_some_and(|text| {
+            colour(plan, &text)
+                .and_then(|css| crate::platform_name(css, host))
+                .is_some()
+        })
+    })
+}
+
+fn pair(css: &str) -> Option<[u32; 2]> {
+    crate::colour_text(crate::platform_fallback(css).unwrap_or(css))
+}
+
+/// Every host needs the fallback, even one that can look up a class colour or an asset.
+pub fn backdrop_color(plan: &Plan, text: &str) -> Option<[u32; 2]> {
+    pair(colour(plan, text)?)
 }
 
 /// The backdrop in a dialog's dataset.
 pub fn backdrop(plan: &Plan, dataset: &str) -> Option<Backdrop> {
+    read(plan, dataset, |backdrop, _| backdrop)
+}
+
+/// Keep the name with the panel so its view can resolve the colour again when its appearance changes.
+pub fn named_backdrop(
+    plan: &Plan,
+    dataset: &str,
+    host: &str,
+) -> Option<(Backdrop, Option<String>)> {
+    read(plan, dataset, |backdrop, css| {
+        let name = css
+            .and_then(|value| crate::platform_name(value, host))
+            .map(String::from);
+        (backdrop, name)
+    })
+}
+
+fn read<T>(
+    plan: &Plan,
+    dataset: &str,
+    finish: impl FnOnce(Backdrop, Option<&str>) -> T,
+) -> Option<T> {
     let color = string_property(dataset, COLOR);
     let filter = string_property(dataset, FILTER);
     if color.is_none() && filter.is_none() {
         return None;
     }
-    Some(Backdrop {
-        color: color.and_then(|text| backdrop_color(plan, &text)),
+    let css = color.as_deref().and_then(|text| colour(plan, text));
+    let backdrop = Backdrop {
+        color: css.and_then(pair),
         blur: radius(filter.as_deref()),
-    })
+    };
+    Some(finish(backdrop, css))
 }
 
 fn radius(filter: Option<&str>) -> f32 {
