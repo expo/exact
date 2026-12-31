@@ -377,7 +377,11 @@ fn link_product<const EMIT: bool>(
     if any || p.fetches.iter().any(|row| !p.str(row.body).is_empty()) {
         out.push_str(exact_plan::code_links::REQUEST_BODIES);
     }
-    if any || exact_core_plan::needs_live_time(has) {
+    let timed_panel = visible && !android && exact_core_plan::visibility::timed(p);
+    if any || timed_panel {
+        out.push_str(exact_plan::code_links::VISIBILITY_MOTION);
+    }
+    if any || timed_panel || exact_core_plan::needs_live_time(has) {
         out.push_str(exact_plan::code_links::LIVE_TIME);
     }
     if any || exact_core_plan::needs_transitions(has) {

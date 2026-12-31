@@ -30,6 +30,22 @@ pub fn word(text: &str) -> Option<bool> {
     (hidden || ["visible", "initial"].iter().any(is)).then_some(!hidden)
 }
 
+pub(crate) fn timing(value: &exact_plan::Value) -> Option<[f64; 2]> {
+    let text = crate::presentation::transition_text(value)?;
+    let list = exact_motion::Transitions::parse(text).ok()?;
+    let t = list.matching(exact_motion::Property::Visibility)?;
+    t.starts().then_some([t.delay * 1000., t.duration * 1000.])
+}
+
+pub(crate) fn timed_binding(p: &Plan, b: &BindingsRow) -> bool {
+    b.is_style(StyleId::Transition)
+        && crate::binding_closed_values(p, b, |v| timing(&v).is_none().then_some(())).is_none()
+}
+
+pub fn timed(p: &Plan) -> bool {
+    p.bindings.iter().any(|b| timed_binding(p, &b))
+}
+
 /// Whether any binding of the plan sets it.
 pub fn declared(p: &Plan) -> bool {
     p.bindings.iter().any(|b| declaration(&b))

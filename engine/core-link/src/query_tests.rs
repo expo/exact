@@ -387,29 +387,28 @@ fn android_visibility_uses_the_last_matching_time() {
 }
 
 #[test]
-fn android_immediate_visibility_does_not_extend_apple_transitions() {
-    use exact_core_plan::BindingKey;
-    for list in ["visibility 0s", "translate 600ms, visibility 0s"] {
+fn apple_visibility_links_a_clock_only_for_timed_changes() {
+    use exact_plan::code_links::VISIBILITY_MOTION;
+    for (list, timed) in [
+        ("translate 600ms", false),
+        ("visibility 0s", false),
+        ("translate 600ms, visibility 0s", false),
+        ("visibility 600ms, visibility 0s", false),
+        ("visibility 0s, visibility 600ms", true),
+        ("translate 600ms, visibility 0s 600ms", true),
+    ] {
         let plan = contract::compile(&format!(
-            "component Drawer:\n  view:\n    column transition=\"{list}\"\n"
+            r#"component Drawer:
+  state open = true
+  view:
+    column visibility=(open ? "visible" : "hidden") transition="{list}"
+"#
         ))
         .unwrap();
-        for result in [
-            crate::admit_ios(&plan, false).map(|_| ()),
-            crate::admit_appkit(&plan, false, true, true),
-        ] {
-            let error = result.unwrap_err();
-            assert!(error.contains("value.style.transition"), "{error}");
+        for emit in [crate::emit_uikit, crate::emit_appkit] {
+            let links = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(links.contains(VISIBILITY_MOTION), timed, "{list}");
         }
-        let binding = plan
-            .bindings
-            .iter()
-            .find(|b| b.is_style(exact_core_plan::vocab::StyleId::Transition))
-            .unwrap();
-        assert_eq!(
-            exact_core_plan::presentation::refused_transitions(&plan, &binding),
-            ["visibility"]
-        );
     }
 }
 
