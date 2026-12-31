@@ -243,7 +243,8 @@ impl Web {
 fn stop_group(child: &mut Child, closed: bool) -> Result<(), String> {
     let group = Pid::from_child(child);
     let mut forced = false;
-    let mut deadline = Instant::now() + Duration::from_secs(2);
+    // Only a browser that hangs takes this long; one on a busy machine can take seconds.
+    let mut deadline = Instant::now() + Duration::from_secs(20);
     loop {
         if !forced && (!closed || Instant::now() >= deadline) {
             match kill_process_group(group, Signal::KILL) {
