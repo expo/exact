@@ -1179,6 +1179,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("prop.typeSelect", "Remove `-exact-type-select` and use visible search text outside macOS workspace tables"),
         #[cfg(not(exact_core_product))]
         ("prop.writingTools", "Only iOS and macOS support Writing Tools. Remove `-exact-writing-tools` on this host."),
+        #[cfg(not(exact_core_product))]
         ("prop.writingSuggestions", "Only the web, iOS, macOS and Windows read `writingsuggestions`. Omit it from this entry. `spellcheck` and `autocorrect` work here."),
         #[cfg(not(exact_core_product))]
         ("handlers.file-error", "Remove `error` from the `input type=\"file\"`. Android, iOS, Linux, macOS and Windows report a failed import to the app."),

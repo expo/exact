@@ -12,12 +12,15 @@ struct MacWritingSuggestions: Equatable {
 
   /// The fields of a window share an editor. AppKit resets only its Writing Tools for the next
   /// field, so each setting is compared by itself.
-  @MainActor func apply(to editor: NSTextView) {
+  @MainActor func apply(to editor: NSTextView, replacing old: Self?) {
     guard #available(macOS 14.0, *) else { return }
-    if (editor.inlinePredictionType == .no) != predictionsOff {
+    if old?.predictionsOff != predictionsOff, (editor.inlinePredictionType == .no) != predictionsOff
+    {
       editor.inlinePredictionType = predictionsOff ? .no : .default
     }
-    if #available(macOS 15.0, *), (editor.writingToolsBehavior == .none) != toolsOff {
+    if #available(macOS 15.0, *), old?.toolsOff != toolsOff,
+      (editor.writingToolsBehavior == .none) != toolsOff
+    {
       editor.writingToolsBehavior = toolsOff ? .none : .default
     }
   }

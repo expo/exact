@@ -576,7 +576,14 @@ if #available(macOS 15.0, *) {
     // AppKit can choose a more specific behavior when it attaches the shared editor.
     precondition((editor.writingToolsBehavior == .none) == (field === predict))
     if field === plain {
-      for mask: UInt32 in [40, 8] {
+      editor.inlinePredictionType = .default
+      field.fieldHints = hints(40)
+      precondition(editor.inlinePredictionType == .default)
+      precondition(editor.writingToolsBehavior == .none)
+      editor.writingToolsBehavior = .default
+      field.fieldHints = hints(32)
+      precondition(editor.writingToolsBehavior == .default)
+      for mask: UInt32 in [8, 40, 8] {
         field.fieldHints = hints(mask)
         precondition(editor.inlinePredictionType == .no)
         precondition(editor.writingToolsBehavior == (mask == 40 ? .none : .default))

@@ -286,6 +286,22 @@ const APPKIT_WHEEL_KEYS: &str =
     "prop.navigationHistory handlers.event.wheel handlers.event.historyswipe";
 
 #[test]
+fn writing_tools_follow_the_selected_reader_and_repairs_stay_in_tools() {
+    assert_eq!(
+        catalog::PROPS
+            .iter()
+            .any(|&(_, name)| name == "writingTools"),
+        crate::support::WRITING_SUGGESTIONS
+    );
+    for key in ["prop.writingTools", "prop.writingSuggestions"] {
+        assert_eq!(
+            crate::lists::repair_for(key).is_some(),
+            !cfg!(exact_core_product)
+        );
+    }
+}
+
+#[test]
 fn schema_entries_have_one_disposition_and_no_stale_positive_rows() {
     use exact_core::style_ir::StylePropId;
     let format: serde_json::Value =
