@@ -610,6 +610,7 @@ final class KeyframesTest {
     }
 
     private void take() {
+        Native.active = false;
         context.sessionMs = 1300;
         row("@1000:note");
         check(canvas.gestureTransform$main(2).getTx() == 30, "late note missed 30% of the strip");
@@ -651,7 +652,7 @@ final class KeyframesTest {
     }
 }
 
-final class ExactActivity extends Context {
+final class ExactActivity extends android.app.Activity {
     long sessionMs;
     public long nowMs$main() { return sessionMs; }
 }
