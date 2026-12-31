@@ -534,6 +534,7 @@ fn window_commands_require_stable_ids_and_appkit() {
 component App:
   resource page = exactPage() as shape Page
   state selected = false
+  state mode = "icons"
   action archive:
     selected = true
   view:
@@ -568,6 +569,19 @@ component App:
         r#"toolbarPlacement="window""#,
         r#"toolbarPlacement=(page.platform == "macos" ? "window" : "")"#,
     );
+    for source in [view, &chosen] {
+        let dynamic = source.replace(r#"id="mail""#, r#"id="mail" value=mode"#);
+        std::fs::write(&path, dynamic).unwrap();
+        if source == chosen {
+            // A host-neutral compile leaves the placement for platform selection.
+            contract::compile_path_ported(&path).unwrap();
+        }
+        let errors = check("macos").err().expect("dynamic toolbar mode");
+        assert!(
+            errors.iter().any(|e| e.message.contains("literal value")),
+            "{errors:?}"
+        );
+    }
     std::fs::write(&path, chosen).unwrap();
     for host in ["ios", "windows", "linux", "android", "web", "macos"] {
         let contract::PortCompiled::Ordinary(plan, _) = check(host).unwrap() else {
@@ -587,6 +601,7 @@ component App:
             r#"toolbarPlacement="window""#,
             r#"toolbarPlacement=(selected ? "window" : "")"#,
         ),
+        view.replace(r#"role="toolbar""#, ""),
         view.replace(" id=\"mail\"", ""),
         view.replace(" id=\"archive\"", ""),
         view.replace("id=\"share\"", "id=\"archive\""),

@@ -335,18 +335,23 @@ fn toolbar_labels_follow_the_saved_choice() {
   detail "/detail"
 component App:
   state mode = "pending"
+  state paused = false
+  action toggle:
+    paused = !paused
   action report(value: string):
     mode = value
   action next:
     nav = push(nav, "/detail")
   view:
     main navigationKey=`${top(nav).id}`:
-      row role="toolbar" toolbarPlacement="window" id="study" value="both" change=report:
+      row role="toolbar" toolbarPlacement="window" id="study" value="both" change=report inert=paused:
         button id="archive" press=next:
           image "symbol:sf/archivebox" width=18 height=18
           text "Archive"
         button "Review" id="review" press=next
       text mode testId="mode"
+      button "Toggle" press=toggle testId="toggle"
+      text (paused ? "paused" : "active") testId="status"
       for e in stack(nav) key=e.id:
         column navigationKey=`${e.id}`:
           header:

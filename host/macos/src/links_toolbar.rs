@@ -250,7 +250,9 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
       hasMenu: snapshotContextMenuTarget(snapshot, id) != nil)
     return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, item: item)
   }
-  let backChanged = appToolbarBack(host).map { changed.contains($0.id) || removed.contains($0.id) } ?? false
+"#,
+        optional(selected.toolbar_changes, "  (th.savedToolbar as? MacSavedToolbar)?.reportPendingMode()\n"),
+        r#"  let backChanged = appToolbarBack(host).map { changed.contains($0.id) || removed.contains($0.id) } ?? false
   // Labels and title images can change without any change to the actions.
 "#,
         "  let titleChanged = named",

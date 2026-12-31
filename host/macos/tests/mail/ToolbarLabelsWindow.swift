@@ -39,7 +39,16 @@ extension ExactMacAppDelegate {
     }
     guard separate.displayMode == .iconOnly else { fatalError("ignored library default") }
     separate.displayMode = .labelOnly
+    func toggle(_ status: String) {
+      guard host.performAccessiblePress(find("toggle")!) else { fatalError("toggle refused") }
+      until(status) { find("status").flatMap { host.snapshot?.text($0) } == status }
+    }
+    toggle("paused")
     bar.displayMode = .iconOnly
+    var drained = false
+    DispatchQueue.main.async { drained = true }
+    until("mode notification") { drained }
+    toggle("active")
     until("icons") { reported("icons") }
     guard host.performAccessiblePress(find("next")!) else { fatalError("detail refused") }
     until("Back") { window.toolbar?.items.first?.itemIdentifier == MacToolbarHost.backId }

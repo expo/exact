@@ -12,30 +12,38 @@ class MacToolbarDisplay: NSToolbar {
     else { return }
     target = (id, generation)
     reported = nil
-    observation = observe(\.displayMode, options: [.initial, .new]) { bar, _ in
-      // Let AppKit finish restoration and the host finish presenting the scene.
-      DispatchQueue.main.async { [weak bar] in
-        guard let bar, let owner = bar.delegate as? MacToolbarHost, owner.savedToolbar === bar,
-          let host = owner.host,
-          let session = host.session, let snapshot = host.snapshot,
-          let target = bar.target, snapshot.node(target.id)?.generation == target.generation,
-          bar.reported != bar.displayMode
-        else { return }
-        let value =
-          switch bar.displayMode {
-          case .iconAndLabel: "both"
-          case .labelOnly: "labels"
-          default: "icons"
-          }
-        let input = ExactSceneTarget(
-          revision: snapshot.header.revision, node: target.id, generation: target.generation)
-        if postAppNativeEvent(
-          session, input, SceneNativeEvent.controlchange.rawValue, value, snapshot)
-        {
-          bar.reported = bar.displayMode
-          host.take()
-        }
+    observation = observe(\.displayMode, options: [.new]) { bar, _ in
+      DispatchQueue.main.async { [weak bar] in bar?.reportMode() }
+    }
+  }
+
+  // Retry after presentation if restoration or a cover prevented the last report.
+  @MainActor func reportPendingMode() {
+    guard target != nil, reported != displayMode else { return }
+    DispatchQueue.main.async { [weak self] in self?.reportMode() }
+  }
+
+  @MainActor private func reportMode() {
+    guard reported != displayMode, let target, let owner = delegate as? MacToolbarHost,
+      owner.savedToolbar === self, let host = owner.host,
+      let session = host.session, let snapshot = host.snapshot,
+      let row = snapshot.node(target.id), row.generation == target.generation,
+      row.flags & (SceneFlag.disabled | SceneFlag.authoredInert) == 0,
+      macHeaderCovered(snapshot, target.id),
+      let parent = UInt32(exactly: snapshot.parent(target.id)), !snapshot.inert(parent)
+    else { return }
+    let value =
+      switch displayMode {
+      case .iconAndLabel: "both"
+      case .labelOnly: "labels"
+      default: "icons"
       }
+    let input = ExactSceneTarget(
+      revision: snapshot.header.revision, node: target.id, generation: target.generation)
+    if postAppNativeEvent(session, input, SceneNativeEvent.controlchange.rawValue, value, snapshot)
+    {
+      reported = displayMode
+      host.take()
     }
   }
 }
