@@ -207,6 +207,7 @@ private struct FaceTracker {
         down = (white.y - eye.midY) / eye.width * 0.9
         right = (pupil.x - white.x) / eye.width * 0.5
       }
+      guard down.isFinite, right.isFinite else { return previous }
       // As on Android, use fractions of eye width as half-angle tangents.
       func limit(_ value: CGFloat) -> Float { Float(min(0.3, max(-0.3, value))) }
       return simd_normalize(SIMD4(limit(down), limit(right), 0, 1))
@@ -227,11 +228,18 @@ private struct FaceTracker {
   {
     guard CVPixelBufferLockBaseAddress(image, .readOnly) == kCVReturnSuccess else { return nil }
     defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
+    let width = CVPixelBufferGetWidth(image)
+    let height = CVPixelBufferGetHeight(image)
     let step: Int
     let channel: Int
     switch CVPixelBufferGetPixelFormatType(image) {
     case kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
       kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange:
+      // Vision's image coordinates must address a full-resolution luma plane.
+      guard CVPixelBufferGetPlaneCount(image) > 0,
+        CVPixelBufferGetWidthOfPlane(image, 0) == width,
+        CVPixelBufferGetHeightOfPlane(image, 0) == height
+      else { return nil }
       (step, channel) = (1, 0)
     case kCVPixelFormatType_422YpCbCr8:
       (step, channel) = (2, 1)
@@ -244,8 +252,7 @@ private struct FaceTracker {
     guard let base else { return nil }
     let row =
       step == 1 ? CVPixelBufferGetBytesPerRowOfPlane(image, 0) : CVPixelBufferGetBytesPerRow(image)
-    let width = CVPixelBufferGetWidth(image)
-    let height = CVPixelBufferGetHeight(image)
+    guard width > 0, row / step >= width, height <= Int.max / row else { return nil }
     let columns = 21
     let rows = 11
     let unit = eye.width / CGFloat(columns - 1)

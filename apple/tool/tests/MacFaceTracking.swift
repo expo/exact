@@ -218,6 +218,67 @@ extension FaceTrackingModule {
     return image
   }
 
+  static func checkEyePixels() {
+    let eye = CGRect(x: 24, y: 22, width: 32, height: 20)
+    let face = FaceFrame(
+      rightEye: .null, leftEye: eye, lips: .null, leftPupil: CGPoint(x: 34, y: 32))
+
+    // The pupil alone points left. A bright patch above and to its left
+    // should turn the eye down and right. Pad even malformed rows and planes.
+    let pixels = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: 64 * 64 * 4)
+    defer { pixels.deallocate() }
+    func draw(row: Int, step: Int, channel: Int, brightness: UInt8) {
+      pixels.initialize(repeating: 0)
+      for y in 26...28 {
+        for x in 26...30 {
+          pixels[y * row + x * step + channel] = brightness
+        }
+      }
+    }
+    var landmarks = FaceTracker()
+    let pupilOnly = landmarks.sample(face)
+    precondition(pupilOnly[57] < 0)
+    func check(_ image: CVPixelBuffer, useWhites: Bool) {
+      var tracker = FaceTracker()
+      let sample = tracker.sample(face, image: image)
+      if useWhites {
+        precondition(sample[56] > 0 && sample[57] > 0, "Missed the bright patch")
+      } else {
+        precondition(sample == pupilOnly, "Expected pupil direction")
+      }
+    }
+    for (format, step, brightness) in [
+      (kCVPixelFormatType_422YpCbCr8, 2, 255), (kCVPixelFormatType_32BGRA, 4, 255),
+      (kCVPixelFormatType_32BGRA, 4, 10), (kCVPixelFormatType_32ARGB, 4, 255),
+    ] {
+      draw(row: 64 * step, step: step, channel: 1, brightness: UInt8(brightness))
+      var image: CVPixelBuffer?
+      CVPixelBufferCreateWithBytes(
+        nil, 64, 64, format, pixels.baseAddress!, 64 * step, nil, nil, nil, &image)
+      check(image!, useWhites: brightness == 255 && format != kCVPixelFormatType_32ARGB)
+    }
+    for format in [
+      kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+      kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+    ] {
+      for (width, height, row) in [(64, 64, 64), (16, 64, 64), (64, 16, 64), (64, 64, 32)] {
+        draw(row: row, step: 1, channel: 0, brightness: 255)
+        let base = UnsafeMutableRawPointer(pixels.baseAddress!)
+        var planes: [UnsafeMutableRawPointer?] = [base, base + 64 * 64]
+        var widths = [width, 32]
+        var heights = [height, 32]
+        var strides = [row, 64]
+        var image: CVPixelBuffer?
+        let status = CVPixelBufferCreateWithPlanarBytes(
+          nil, 64, 64, format, nil, 0, 2, &planes, &widths, &heights, &strides, nil, nil, nil,
+          &image)
+        let valid = width == 64 && height == 64 && row == 64
+        if !valid && status == kCVReturnInvalidArgument { continue }
+        check(image!, useWhites: valid)
+      }
+    }
+  }
+
   // A 40-unit eyeball radius gives 22° of yaw for 15 units of travel
   // and 14.5° of pitch for 10. Vision sees only the rasterized frames.
   static func checkGaze() throws {
@@ -234,6 +295,8 @@ extension FaceTrackingModule {
       let dy = Float(y) / 40
       let target = SIMD3<Float>(dx, dy, sqrt(1 - dx * dx - dy * dy))
       for v in turns(sample) {
+        precondition(x == 0 || v.y * dx > 0, "Reversed eye yaw")
+        precondition(y == 0 || v.x * dy < 0, "Reversed eye pitch")
         let gaze = simd_quatf(vector: v).act([0, 0, 1])
         let error = acos(min(1, simd_dot(gaze, target))) * 180 / .pi
         precondition(
@@ -262,6 +325,11 @@ extension FaceTrackingModule {
       rightPupil: CGPoint(x: 12, y: 8), leftPupil: CGPoint(x: 100, y: 4))
     let both = turns(tracker.sample(face))
     precondition(both[0].x > 0 && both[0].y == 0 && both[1].x == 0 && both[1].y < 0)
+    let invalid = FaceFrame(
+      rightEye: CGRect(x: 0, y: 0, width: CGFloat.infinity, height: 16),
+      leftEye: CGRect(x: 80, y: 0, width: 40, height: CGFloat.infinity), lips: .null,
+      rightPupil: face.rightPupil, leftPupil: face.leftPupil)
+    precondition(turns(tracker.sample(invalid)) == both, "Invalid lids changed the eye turns")
     face.leftPupil = nil
     face.rightPupil = CGPoint(x: 28, y: 8)
     let single = turns(tracker.sample(face))
@@ -270,6 +338,7 @@ extension FaceTrackingModule {
 
   @MainActor static func main() async throws {
     try checkGaze()
+    checkEyePixels()
     var tracker = FaceTracker()
     // Vision landmark bounds in pixels from five unmirrored 640 × 480 frames.
     func box(_ x: Double, _ y: Double, _ w: Double, _ h: Double) -> CGRect {
