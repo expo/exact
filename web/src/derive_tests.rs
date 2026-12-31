@@ -1254,6 +1254,7 @@ fn shared_tables_keep_each_frame_and_follow_only_reachable_calls() {
             id,
             DeriveEntry::Structured(std::sync::Arc::new(StructuredDerive {
                 params: "items".into(),
+                guard: "".into(),
                 owned: true,
                 direct: false,
                 unsettled: false,

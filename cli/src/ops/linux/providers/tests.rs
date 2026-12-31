@@ -142,3 +142,89 @@ component App:
         );
     }
 }
+
+/// The status example of the guide (`modules/PACKAGES.md`) with and without its questions.
+#[test]
+fn only_an_app_that_asks_links_the_permission_read() {
+    let fixture = contract::root::checkout().join("modules/packages/notifications/tests/status");
+    let source = fs::read_to_string(fixture.join("app.contract")).unwrap();
+    let posts = r#"use scheduleLocal from "@exact/notifications"
+component App:
+  action remind:
+    scheduleLocal(id="42", title="Cards ready")
+  view:
+    button "Remind" press=remind
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::copy(fixture.join("app.json"), root.join("app.json")).unwrap();
+    for (source, asks) in [(&*source, true), (posts, false)] {
+        fs::write(root.join("app.contract"), source).unwrap();
+        let (app, plan, _) = linux::compile(root, false, None).unwrap();
+        linux::tests::open(&app, &plan, root).unwrap();
+        let (mut sources, _) = Sources::verified(root, &plan, &app).unwrap();
+        sources.main(b"");
+        let main = String::from_utf8_lossy(&sources.stage.files["src/main.rs"]);
+        let read = "reminders.with_permission(exact_linux::providers::allowed)";
+        assert_eq!(main.contains(read), asks, "{main}");
+        assert_eq!(main.contains("permission"), asks, "{main}");
+        if asks {
+            // The answer to a question is part of the release too.
+            let host = root.join("linux-sdk/host/linux");
+            let part = host.join("src/providers/reminders.rs");
+            fs::create_dir_all(part.parent().unwrap()).unwrap();
+            fs::write(host.join("src/providers/notifications.rs"), "").unwrap();
+            let missing = sources.bind_standard(&host).unwrap_err();
+            assert!(missing.contains(part.to_str().unwrap()), "{missing}");
+        }
+    }
+}
+
+#[test]
+fn a_refusal_names_the_package_of_an_app_that_only_asks() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = r#"use notificationStatus, NotificationStatus from "@exact/notifications"
+component App:
+  resource permission = notificationStatus() as shape NotificationStatus
+  view:
+    text permission.state
+"#;
+    fs::write(root.join("app.contract"), source).unwrap();
+    for (key, setting) in [
+        ("drawing", r#"{"drawers":["Chart"]}"#),
+        ("updates", r#"{"mode":"nextLaunch"}"#),
+    ] {
+        let manifest = format!(
+            r#"{{"app":{{"id":"org.example.notes","name":"Notes"}},"packages":["@exact/notifications"],"grants":["notifications.deliver"],"host":{{"linux":{{"{key}":{setting}}}}}}}"#
+        );
+        fs::write(root.join("app.json"), manifest).unwrap();
+        let reason = linux::compile(root, false, None).err().expect(key);
+        let remedy = format!("omit host.linux.{key} from app.json.");
+        assert_eq!(
+            reason,
+            format!("To use @exact/notifications on Linux, {remedy}")
+        );
+    }
+}
+
+#[test]
+fn a_window_with_reminders_links_the_browser_for_an_address() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("app.json"), r#"{"app":{"id":"org.example.notes","name":"Notes"},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#).unwrap();
+    for (action, features, lock) in [
+        ("", r#"desktop", "notifications"#, "Provider.lock"),
+        (
+            "\n    openURL(\"https://help.example/\")",
+            r#"desktop", "commands", "notifications", "web-links"#,
+            "commands-Provider.lock",
+        ),
+    ] {
+        let source = format!("use cancelLocal from \"@exact/notifications\"\ncomponent Notes:\n  action clear:\n    cancelLocal(id=\"one\"){action}\n  view:\n    button \"Clear\" press=clear\n");
+        fs::write(root.join("app.contract"), source).unwrap();
+        let (app, plan, _) = linux::compile(root, false, None).unwrap();
+        let linked = services(&app, &plan, false);
+        assert_eq!(linked, (features.to_owned(), lock.to_owned()));
+    }
+}

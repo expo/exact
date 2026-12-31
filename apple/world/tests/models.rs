@@ -213,3 +213,46 @@ fn canvas_worker_owns_each_stream_and_answer() {
         assert!(results[4].as_ref().unwrap_err().contains("closed"));
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn swift_canvas_replaces_bounds_and_cancels_downloads() {
+    use std::process::Command;
+    let exe = std::env::temp_dir().join(format!("world-models-{}", std::process::id()));
+    let bridge = Command::new("xcrun")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args([
+            "swiftc",
+            "-typecheck",
+            "-import-objc-header",
+            "include/exact_world_models.h",
+            "swift/WorldModels.swift",
+        ])
+        .status()
+        .unwrap();
+    assert!(bridge.success());
+    let build = Command::new("xcrun")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args([
+            "swiftc",
+            "-parse-as-library",
+            "-enable-actor-data-race-checks",
+            "-swift-version",
+            "5",
+            "swift/WorldModels.swift",
+            "tests/swift/WorldModelsTests.swift",
+            "-o",
+        ])
+        .arg(&exe)
+        .status()
+        .unwrap();
+    let result = if build.success() {
+        Command::new(&exe).status()
+    } else {
+        Ok(build)
+    };
+    if exe.try_exists().unwrap() {
+        std::fs::remove_file(exe).unwrap();
+    }
+    assert!(result.unwrap().success());
+}

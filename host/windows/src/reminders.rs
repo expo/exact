@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 #[cfg(windows)]
 mod toasts;
 #[cfg(windows)]
-pub use toasts::Toasts;
+pub use toasts::{allowed, Toasts};
 
 /// The button argument and its input. Both are empty for a click on the body.
 pub type Click = Box<dyn FnOnce(&str, &str) + Send>;
@@ -17,6 +17,22 @@ pub trait Notifier: Send {
         -> Result<(), String>;
     fn remove(&mut self, tag: &str) -> Result<(), String>;
 }
+
+/// What Windows says about the sender of toasts: its
+/// [setting](https://learn.microsoft.com/en-us/uwp/api/windows.ui.notifications.notificationsetting)
+/// or the code of the failure. `None` where Windows shows no toasts.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn shows(setting: Result<i32, i32>) -> Option<bool> {
+    match setting {
+        Ok(enabled) => Some(enabled == 0),
+        // Windows keeps a choice only for a sender that it knows.
+        Err(NOT_FOUND) => Some(true),
+        Err(_) => None,
+    }
+}
+
+/// `HRESULT_FROM_WIN32(ERROR_NOT_FOUND)`: Windows has no sender or toast of this app.
+const NOT_FOUND: i32 = 0x8007_0490_u32 as i32;
 
 /// Answers `scheduleLocal` and `cancelLocal`. The host has checked their arguments.
 pub struct Reminders<N>(pub N);
@@ -177,4 +193,16 @@ fn seeded_long_ids_keep_tags_of_their_own() {
     let long = |end: &str| tag(&("n".repeat(100) + end));
     assert_ne!(long("1"), long("2"));
     assert_eq!(long("1").len(), 64);
+}
+
+#[test]
+fn seeded_only_an_enabled_or_unknown_sender_may_show_toasts() {
+    assert_eq!(shows(Ok(0)), Some(true));
+    // The app, the user, a group policy and the app's manifest.
+    for disabled in 1..=4 {
+        assert_eq!(shows(Ok(disabled)), Some(false));
+    }
+    assert_eq!(shows(Err(NOT_FOUND)), Some(true));
+    // `E_ACCESSDENIED` gives no setting to report.
+    assert_eq!(shows(Err(0x8007_0005_u32 as i32)), None);
 }

@@ -19,7 +19,9 @@ use exact_schema::PropId::{
 use exact_schema::{NodeType, PropId, StyleId};
 
 mod menus;
-use menus::{menu_groups, menu_popovers, paragraph_menus, role_inside, toolbar_groups};
+use menus::{
+    can_have_role, menu_groups, menu_popovers, paragraph_menus, role_inside, toolbar_groups,
+};
 
 pub(crate) fn mac_access_sets(plan: &Plan) -> bool {
     selection::has_role(plan, &["tree", "treeitem"])
@@ -137,7 +139,7 @@ macro_rules! selection_flags {
             /// host then keeps the host it builds when an edit uses another feature. A store
             /// compiles for its plan.
             pub(crate) fn widen(&mut self, config: &MacosAppConfig) -> bool {
-                if config.store {
+                if config.store || self.archive_plan.mac_before_unload {
                     return false;
                 }
                 let host = dynamic_dev_selection(&config.minimum_os);
@@ -235,11 +237,7 @@ macro_rules! selection_flags {
                 let mut add = |name, enabled: bool| flags.extend(enabled.then_some(name));
                 $(add(stringify!($flag), self.$flag);)*
                 $(add(concat!("core.", stringify!($core)), *$core);)*
-                add("core.app_timers", app_services.timers);
-                add("core.app_life", app_services.life);
-                add("core.app_library_secrets", app_services.secrets);
-                add("core.app_files", app_services.files);
-                add("core.app_background", app_services.background);
+                app_services.names().for_each(|name| add(name, true));
                 add("data_actor", !data_actor.is_empty());
                 add("event_streams", !event_streams.is_empty());
                 add("socket_streams", exact_apple_tool::build::streams::sockets(event_streams));
@@ -365,6 +363,7 @@ selection_flags! {
         mac_characters: true derived(base.character_ranges),
         event_facts: true derived(base.event_facts),
         mac_show_file: false [shown] from exact_core_plan::show_file_required(plan),
+        mac_before_unload: false [input, standard_library] from handles(plan, &[EventKind::Beforeunload]),
         mac_text_export: false [shown] from exact_core_plan::text_export_required(plan),
         document_commands: false from exact_apple_tool::build::reader::document_commands(plan),
         mac_export_check: false derived(base.archive_plan.mac_text_export
@@ -706,6 +705,7 @@ selection_flags! {
         indicator_flash: true from exact_core_plan::calls_command(plan, "flashScrollIndicators"),
         reveal: true from exact_core_link::plan_uses_element_scroll(plan)
             || exact_core_plan::lists::uses_selection(plan),
+        cancel_close: false => "macDefersQuit" from exact_core_plan::calls_command(plan, "cancelClose"),
         window_commands: true from exact_core_link::plan_uses_window_commands(plan),
         page_zoom: true from uses_page_zoom(plan),
         nav_chrome: true [hint] => "macosHasNavChrome" from selection::navigation_controls(plan)
@@ -760,6 +760,7 @@ selection_flags! {
         button_tint: true derived((base.markdown_editor || base.button_face
             && (uses_button(plan, "push-accent") || uses_button(plan, "glass-accent")))
             && (exact_core_link::plan_uses_accent_color(plan) || exact_core_link::app_accent(plan).is_some())),
+        text_shadow: true [hint] from exact_core_link::plan_uses_alpha_shadow(plan),
         box_shadow: true [hint] from exact_core_link::plan_uses_box_shadow(plan),
         gradient: true from exact_core_link::plan_uses_gradient(plan),
         text_selection: true from exact_core_plan::uses_text_selection(plan),
@@ -962,19 +963,6 @@ impl SelectedPlan {
         self.file_drops || self.archive_plan.file_picker || (self.picked_files && self.field_paste)
     }
 
-    /// Whether a button of the page can open a pull-down menu.
-    pub(crate) fn opens_page_menus(&self) -> bool {
-        self.page_menus && self.dialogs && self.native_hints
-    }
-
-    pub(crate) fn collects_menu_rows(&self) -> bool {
-        self.native_hints
-            && (self.context_menus
-                || self.page_menus
-                || self.menu_submenus
-                || (self.status_items && self.dialogs))
-    }
-
     pub(crate) fn worker_needs_faces(&self) -> bool {
         self.font_families
             || self.worker_font_weights.is_empty()
@@ -1004,6 +992,7 @@ pub(crate) fn swift_conditions(selected: &SelectedPlan) -> impl Iterator<Item = 
     let shown = selected.captured.is_some_and(|c| c.shown);
     [
         (shown, "CAPTURED_SHOWN"),
+        (selected.cancel_close && selected.transport, "MAC_QUIT_HTTP"),
         (selected.archive_plan.reader_fetch, "READER_ILLUSTRATIONS"),
         (selected.archive_plan.reader_selection, "READER_SELECTION"),
         (selected.system_backgrounds, "MAC_SYSTEM_BACKGROUNDS"),
@@ -1089,17 +1078,6 @@ fn double_clicks_unpressed(plan: &Plan) -> bool {
     exact_core_plan::native_tables::listeners(plan, EventKind::Dblclick).any(|(_, node)| {
         node.node_type != NodeType::Pressable as u8
             && !exact_core_plan::handles(plan, &node, EventKind::Press)
-    })
-}
-
-fn can_have_role(plan: &Plan, node: &exact_plan::NodesRow, role: &str) -> bool {
-    use exact_apple_stamp::popovers::last_prop;
-    last_prop(plan, node, PropId::AccessibilityRole).is_some_and(|binding| {
-        let mut found = false;
-        let closed = exact_core_plan::closed_string_words(plan, &binding, |name| {
-            found |= matches!(Role::authored(name), Ok(Some(r)) if r.name() == role);
-        });
-        found || !closed
     })
 }
 
@@ -1414,6 +1392,7 @@ pub(crate) fn select_with_modules(
     // Every selected entry must accept a WorkerSession. Companions with
     // direct engine access stay on the ordinary captured session.
     s.worker_engine = config.worker_engine
+        && !s.archive_plan.mac_before_unload
         && !matches!(session, Session::Origin | Session::Account)
         && !widget_values
         && plan.module_events.is_empty()

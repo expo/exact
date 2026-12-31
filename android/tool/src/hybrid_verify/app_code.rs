@@ -1,5 +1,6 @@
 //! APK verification for compiled Rust app code (`libexact_app_code.so`, LLP 1279).
 
+use super::manifest::{library_background_tree, library_transfer_tree};
 use super::{native, HybridTools, HybridVerifyOptions, HYBRID_LIB};
 use crate::app_code::{
     self, DEV_CLASS, EXPORT, JNI_EXPORTS, JNI_EXPORT_PREFIX, KOTLIN_DEV_CLASS, LIB, NATIVE_CLASS,
@@ -10,6 +11,7 @@ use crate::verify;
 use crate::Result;
 use exact_plan::Plan;
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 /// Verifies `libexact_app_code.so` and `AppCodeNative` DEX/JNI P9 isolation and parity.
 /// Returns `Some(sources)` when compiled app code is packed in the APK, or `None` otherwise.
@@ -36,6 +38,10 @@ pub(super) fn check(
             "APK without compiled app code leaked exact.android.LibraryServicesNative in DEX (violates P9)");
         reject_if!(dex.contains("exact.android.LibraryServicesStubKt") =>
             "DEX leaked compile-only exact.android.LibraryServicesStubKt");
+        reject_if!(dex.contains("exact.android.LibrarySocketsNative") =>
+            "APK without compiled app code leaked exact.android.LibrarySocketsNative in DEX (violates P9)");
+        reject_if!(dex.contains("exact.android.LibrarySocketsStubKt") =>
+            "DEX leaked compile-only exact.android.LibrarySocketsStubKt");
         reject_if!(dex.contains("exact.app.JniBridge") =>
             "APK without app.kt leaked exact.app.JniBridge in DEX (violates P9)");
         reject_if!(dex.contains(KOTLIN_DEV_CLASS) =>
@@ -46,6 +52,7 @@ pub(super) fn check(
             if let Some(leaked) = android_exports.iter().find(|&&sym| {
                 sym.starts_with(JNI_EXPORT_PREFIX)
                     || sym.starts_with("Java_exact_android_LibraryServicesNative_")
+                    || sym.starts_with("Java_exact_android_LibrarySocketsNative_")
             }) {
                 bail!("APK without compiled app code leaked JNI export {leaked} in {HYBRID_LIB} (violates P9)");
             }
@@ -292,4 +299,35 @@ mod tests {
             assert_eq!(verify::debuggable(badge, takes_edits).is_ok(), passes);
         }
     }
+}
+
+/// Checks that the DEX has the background and transfer services exactly when the compiled code
+/// uses them, and removes their declarations from the manifest `tree`.
+pub(super) fn check_services(
+    mut tree: String,
+    dex: &HashSet<String>,
+    manifest: Option<&serde_json::Value>,
+    app: Option<&Path>,
+) -> Result<String> {
+    let need = match (manifest, app) {
+        (Some(manifest), Some(app)) => Some(if app_code::present(app) {
+            exact_library_build::services_need(app, manifest)
+        } else {
+            Default::default()
+        }),
+        _ => None,
+    };
+    let background = dex.contains("exact.android.LibraryBackgroundService");
+    reject_if!(need.is_some_and(|need| need.background != background) =>
+        "LibraryBackgroundService in DEX disagrees with compiled app-code background tasks. Rebuild the APK.");
+    if background {
+        tree = library_background_tree(&tree)?;
+    }
+    let transfers = dex.contains("exact.android.LibraryTransferService");
+    reject_if!(need.is_some_and(|need| need.transfers != transfers) =>
+        "LibraryTransferService in DEX disagrees with the background transfers of the compiled app code. Rebuild the APK.");
+    if transfers {
+        tree = library_transfer_tree(&tree)?;
+    }
+    Ok(tree)
 }

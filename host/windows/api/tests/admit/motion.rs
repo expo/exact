@@ -416,7 +416,7 @@ fn visibility_requires_a_painted_subtree() {
 }
 
 #[test]
-fn visibility_belongs_to_a_whole_paragraph_in_the_standard_renderer() {
+fn visibility_belongs_to_a_whole_paragraph() {
     let page = |body: &str| {
         plan(&format!(
             "component App:\n  state open = true\n  view:\n    {body}\n"
@@ -424,21 +424,17 @@ fn visibility_belongs_to_a_whole_paragraph_in_the_standard_renderer() {
     };
     let hidden = "visibility=(open ? \"visible\" : \"hidden\")";
     let whole = page(&format!("text \"Saved\" {hidden}"));
-    assert_eq!(admit(&whole, &App::default()).unwrap(), Runner::Standard);
+    for uniform in [false, true] {
+        let app = App {
+            uniform,
+            ..App::default()
+        };
+        assert_eq!(admit(&whole, &app).unwrap(), Runner::Standard);
+    }
 
     let run = page(&format!("text \"Saved\":\n      text \"now\" {hidden}"));
     let why = refused(&run);
     assert!(why.contains("put it under an if"), "{why}");
-
-    let uniform = App {
-        uniform: true,
-        ..App::default()
-    };
-    let why = admit(&whole, &uniform).unwrap_err();
-    assert!(
-        why[0].message.contains("uniform renderer does not hide"),
-        "{why:?}"
-    );
 }
 
 #[test]
