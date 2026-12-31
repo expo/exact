@@ -120,12 +120,7 @@ impl Pictures {
     #[cfg(feature = "reduced-pictures")]
     pub(crate) fn reduced(&mut self, source: &str, pixels: [u32; 2]) {
         let size = self.sizes.get_mut(source).unwrap();
-        assert!(
-            pixels
-                .iter()
-                .zip(size.natural)
-                .all(|(&n, max)| n > 0 && n <= max)
-        );
+        assert!(pixels.iter().all(|&side| side > 0));
         size.pixels = pixels;
     }
 
@@ -613,6 +608,12 @@ impl RasterKey {
             let size = pixels;
             (own, Enlarged { from, step, size })
         })
+    }
+
+    /// How many pixels of this raster the whole picture has, for a host that draws it at any size.
+    pub fn picture_size(&self) -> [f32; 2] {
+        let whole = self.whole.map(f32::from_bits);
+        [whole[2] - whole[0], whole[3] - whole[1]]
     }
 
     /// Rows of red, green, blue and alpha, premultiplied, clear where the picture does not

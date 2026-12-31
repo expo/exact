@@ -968,6 +968,14 @@ impl Links {
             if host == AdmissionHost::Portable && self.windows_display() && key == "style.cursor" {
                 return Some(Lower::Paint(crate::vocab::StyleId::Cursor as u16));
             }
+            if host == AdmissionHost::Portable
+                && self.windows_display()
+                && key == "style.scroll_snap_stop"
+            {
+                return Some(Lower::Style(
+                    exact_core::style_ir::StylePropId::SCROLL_SNAP_STOP,
+                ));
+            }
             let windows_fields = host == AdmissionHost::Portable && self.windows_forms();
             if host == AdmissionHost::Portable
                 && self.windows_display()

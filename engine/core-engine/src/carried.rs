@@ -307,7 +307,7 @@ pub(super) fn publish_media(
         _ => String::new(),
     };
     let flags = video_flags(set.as_ref(), &src);
-    #[cfg(any(exact_now_playing, exact_video_part))]
+    #[cfg(any(exact_now_playing, exact_video_part, exact_video_cuts))]
     let (mut src, mut flags) = (src, flags);
     #[cfg(exact_now_playing)]
     {
@@ -317,9 +317,26 @@ pub(super) fn publish_media(
     {
         flags |= append_part(&mut src, set.as_ref());
     }
+    #[cfg(exact_video_cuts)]
+    {
+        flags |= append_cuts(&mut src, set.as_ref())?;
+    }
     let media = exact_scene::VideoMedia::new(node, flags, fit, volume, rate, position);
     crate::publication::insert(sides, media, src);
     Ok(())
+}
+
+#[cfg(any(test, exact_video_cuts))]
+fn append_cuts(src: &mut String, set: &dyn Set) -> Result<u32, exact_core::CoreFault> {
+    let Some(list) = column_text(set, PropId::VideoCuts) else {
+        return Ok(0);
+    };
+    list.with_str(|cuts| {
+        src.try_reserve(1 + cuts.len())?;
+        src.push('\0');
+        src.push_str(cuts);
+        Ok(1 << 13)
+    })
 }
 
 #[cfg(any(test, exact_now_playing))]

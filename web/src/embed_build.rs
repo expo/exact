@@ -308,6 +308,10 @@ pub(crate) fn script_root(fragment: Option<&str>) -> String {
     )
 }
 
+/// The element that holds a fragment, which is the host of a shadow root. It carries what the
+/// app's script writes for the whole view.
+pub(crate) const FRAGMENT_HOST: &str = "(r.host??r)";
+
 /// The document reports the shadow host while a field inside it has focus.
 /// Outside the fragment, keep the document's distinction between the body and another control.
 pub(crate) fn fragment_focus(html: &mut String) -> Result<(), String> {
@@ -334,13 +338,9 @@ pub(crate) fn fragment_focus(html: &mut String) -> Result<(), String> {
     Ok(())
 }
 
-/// Format a `--fragment` HTML snippet with its scoped stylesheet.
-pub(crate) fn fragment_document(
-    root: &str,
-    scheme: Option<&str>,
-    layout_css: &str,
-    page_html: &str,
-) -> String {
+/// Format a `--fragment` HTML snippet with its scoped stylesheet. `@scope` without a root takes
+/// the parent of the sheet, or the host when that parent is a shadow root.
+pub(crate) fn fragment_document(scheme: Option<&str>, layout_css: &str, page_html: &str) -> String {
     // The page around a fixed scheme may have the other one, and its ink with it.
     let scheme = match scheme {
         Some(scheme @ ("light" | "dark")) => format!(";color-scheme:{scheme};color:CanvasText"),
@@ -348,7 +348,7 @@ pub(crate) fn fragment_document(
         None => String::new(),
     };
     let style_body = crate::sanitize::escape_inline_style(&format!(
-        "@scope (#{root}){{:scope{{font:1rem system-ui,sans-serif{scheme}}}{layout_css}}}"
+        "@scope{{:scope{{font:1rem system-ui,sans-serif{scheme}}}{layout_css}}}"
     ));
     // Only a script that moves or removes the mount's rows looks for the mark.
     let mark = crate::control_emission::pick(

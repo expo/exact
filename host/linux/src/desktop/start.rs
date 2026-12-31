@@ -20,10 +20,6 @@ pub fn run_sends() -> Result<(), String> {
     with_sends(app, plan, (), catalogue, options)
 }
 
-/// Whether a program linked for an app plays motion.
-#[cfg(any(feature = "providers", feature = "sends"))]
-const LINKED_MOTION: bool = cfg!(feature = "uniform");
-
 #[cfg(feature = "sends")]
 fn with_sends(
     app: api::App,
@@ -562,8 +558,7 @@ pub(super) fn show_providers(
     use api::Transport;
     let transport = linked_transport(&app, &plan)?;
     fonts()?;
-    #[cfg_attr(not(feature = "uniform"), allow(unused_mut))]
-    let mut options = Options {
+    let options = Options {
         settings: settings::open(&plan, || data_dir(&app)),
         #[cfg(feature = "notifications")]
         reminders: receiver,
@@ -585,9 +580,8 @@ pub(super) fn show_providers(
         dev,
         hint_delays: app.hint_delays,
         ..Options::of(&plan)
-    };
-    #[cfg(feature = "uniform")]
-    options.motion::<true>(&plan);
+    }
+    .linked_motion(&plan);
     let reorder = options.reorder;
     #[cfg(feature = "queries")]
     let supervisor = worker
