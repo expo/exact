@@ -37,6 +37,7 @@ import {
   NET_ERR_OTHER,
   NET_ERR_TIMEOUT,
   NET_ERR_NO_CONNECTION,
+  NET_ERR_UNSENT,
   NET_ERR_NAME_NOT_FOUND,
   NET_ERR_TLS,
   NET_ERR_REFUSED_BY_GRANT,
@@ -368,8 +369,10 @@ export function writeNetEvent(events, kind, p, handleFn) {
   }
 }
 
-function classifyWebError(err, timedOut) {
+function classifyWebError(err, timedOut, received) {
   if (timedOut) return NET_ERR_TIMEOUT;
+  if (err?.kind === 'Network') return NET_ERR_NO_CONNECTION;
+  if (err?.kind === 'Unsent') return received ? NET_ERR_NO_CONNECTION : NET_ERR_UNSENT;
   if (err?.code === 'E_INVALID') return NET_ERR_INVALID_INPUT;
   if (err?.name === 'AbortError') return NET_ERR_CANCELLED;
   const msg = String(err?.message ?? err ?? '').toLowerCase();
@@ -563,7 +566,7 @@ export function createWebNetService({ allowHttp = () => false, allowWs = () => f
           httpActive.delete(entry.key);
           replies.giveHttpEvent(entry.token, {
             kind: 'failed',
-            errorKind: classifyWebError(err, entry.timedOut),
+            errorKind: classifyWebError(err, entry.timedOut, entry.received),
             reason: entry.timedOut ? 'The request timed out.' : String(err?.message ?? err),
           });
         },
@@ -752,6 +755,7 @@ export function createWebNetService({ allowHttp = () => false, allowWs = () => f
           if (entry.closed) return;
 
           const res = await fetch(checked.target, init);
+          entry.received = true;
           if (entry.closed) {
             res.body?.cancel?.().catch(() => {});
             return;
@@ -846,7 +850,7 @@ export function createWebNetService({ allowHttp = () => false, allowWs = () => f
             entry.closed = true;
             replies.giveHttpEvent(token, {
               kind: 'failed',
-              errorKind: classifyWebError(err, entry.timedOut),
+              errorKind: classifyWebError(err, entry.timedOut, entry.received),
               reason: entry.timedOut ? 'The request timed out.' : String(err?.message ?? err),
             });
           }

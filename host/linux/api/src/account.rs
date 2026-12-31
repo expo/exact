@@ -221,7 +221,7 @@ impl Account {
             }
             #[cfg(feature = "app-code")]
             if let Some(code) = app_code {
-                app_code::verify_script(plan, module, &code.sources)?;
+                app_code::verify_script(plan, module, &code.sources, false)?;
             } else {
                 script::verify(plan, module, &[])?;
             }

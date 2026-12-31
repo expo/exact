@@ -438,3 +438,33 @@ test('web latest-value stream still delivers newest value when hidden (rAF pause
     globalThis.cancelAnimationFrame = origCaf;
   }
 });
+
+test('a scripted unsent fetch reaches compiled app code with its kind', async () => {
+  const {createWebNetService} = await import('../net.mjs');
+  const {NET_ERR_UNSENT, NET_ERR_NO_CONNECTION} = await import('../abi.mjs');
+  const load = globalThis.fetch;
+  try {
+    for (const received of [false, true]) for (const kind of ['Unsent', 'Network']) for (const path of ['write', 'timeout']) {
+      const url = 'https://fixture.example/' + path;
+      const message = kind === 'Network' ? `fetch failed (driver fault): ${url}` : `the verification world returned Unsent for ${url}`;
+      const error = Object.assign(new TypeError(message), {kind});
+      globalThis.fetch = async () => {
+        if (!received) throw error;
+        return new Response(new ReadableStream({start(controller) {controller.error(error);}}));
+      };
+      let finish;
+      const failed = new Promise(resolve => finish = resolve);
+      const events = [];
+      const service = createWebNetService({allowHttp: () => true})({giveHttpEvent: (_, event) => {
+        events.push(event);
+        if (event.kind === 'failed') finish();
+      }}, {});
+      await service.httpOpen({opening: 1, request: 1}, {
+        url, method: 'POST', headers: [],
+        body: {kind: 0}, response: {kind: 0},
+      });
+      await failed;
+      expect(events.at(-1)).toEqual({kind: 'failed', errorKind: !received && kind === 'Unsent' ? NET_ERR_UNSENT : NET_ERR_NO_CONNECTION, reason: message});
+    }
+  } finally { globalThis.fetch = load; }
+});

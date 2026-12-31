@@ -948,6 +948,31 @@ class Preview {
 
 Pass `null` to clear the place. The call waits for the frame that encodes the change and returns `true` for a load or `false` for a clear. It throws `IllegalStateException` if the world closes or refuses the operation. Bound the download before reading it into memory. The bridge copies at most 96 MiB from Java. A hidden world may wait for its next visible frame. Contract buttons on Android still need a host adapter.
 
+For downloads, compile [ModelDownloads.java](../../android/shell/models/dev/exact/shell/ModelDownloads.java) alongside the bridge and give the app the Android `INTERNET` permission. Create one controller after `onReady`. A button can replace a preview with a converted bundle at a direct HTTPS URL.
+
+```java
+import dev.exact.shell.ModelDownloads;
+import java.net.URL;
+
+class PreviewButtons {
+    final ModelDownloads requests;
+
+    PreviewButtons(dev.exact.shell.ExactWorldSurface surface) {
+        requests = new ModelDownloads(surface);
+    }
+
+    void show(URL url, ModelDownloads.Reply reply) {
+        requests.send("stage", url, reply);
+    }
+
+    void clear(ModelDownloads.Reply reply) {
+        requests.send("stage", null, reply);
+    }
+}
+```
+
+Each callback receives `(shown, error)` once. Check the error first and post UI changes to the main thread. A second press cancels the previous download for that place. A change already submitted to the world can draw before its replacement. Two places can have pending requests. The worker handles them in order, allowing 30 seconds and 96 MiB per download. Serve the bundle with HTTP 200 and no redirect. Keep the controller across Home and return. Call `requests.close()` when removing the preview, before destroying its surface.
+
 With a JDK installed, check the Java calls and the preview's frame replies from the repository root.
 
 ```sh

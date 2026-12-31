@@ -40,8 +40,6 @@ pub struct Page {
     pub scripts: bool,
     /// The app listens to what a page of the web does, or takes the links of a document.
     pub listens: bool,
-    /// The app decides where a page of the web goes.
-    pub asks: bool,
 }
 
 impl Page {
@@ -135,7 +133,6 @@ impl<
             let mut events = node.handlers.iter().map(|id| plan.handler(id).event);
             Some(Page {
                 listens: events.any(|e| FRAME_EVENTS[1..].contains(&e)),
-                asks: frame_veto(plan, node) == Some(true),
                 scripts: sandbox.and_then(|b| b.direct_text(plan)) == Some("allow-scripts"),
                 session,
                 target,
@@ -146,10 +143,18 @@ impl<
         nodes.into_iter().map(|node| (node, page(node))).collect()
     }
 
-    /// Whether the page is one of the web and not a document of the app.
-    pub fn web_page(&self, page: &Page) -> bool {
+    /// Whether the source is a web page and whether the app hears every navigation.
+    /// Both depend only on the declaration, so the window asks once when it opens the page.
+    pub fn page_policy(&self, page: &Page) -> (bool, bool) {
         let plan = self.engine.plan();
-        exact_core_link::reader::web_page(plan, &plan.node(NodesId(page.declaration - 1)))
+        let node = plan.node(NodesId(page.declaration - 1));
+        let web = exact_core_link::reader::web_page(plan, &node);
+        let asks = if web {
+            frame_veto(plan, node) == Some(true)
+        } else {
+            exact_core_link::reader::reports_all(plan, &node)
+        };
+        (web, asks)
     }
 
     /// Add each `iframe` shown to the stops of the page.

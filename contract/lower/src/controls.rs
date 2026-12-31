@@ -149,6 +149,21 @@ pub(crate) fn check_material_placement(
             );
         }
     }
+    if let Some(union) = attrs.iter().find(|a| a.name == "-exact-glass-union") {
+        let style = attrs.iter().find(|a| a.name == "buttonStyle");
+        let glass = style.and_then(|a| literals(&a.value)).is_some_and(|names| {
+            names
+                .iter()
+                .all(|name| matches!(*name, "glass" | "clear-glass"))
+        });
+        if tag != "button" || !glass {
+            return err(
+                "lower-glass-union",
+                "`-exact-glass-union` joins the glass of sibling buttons: write it on a `button` with `buttonStyle=\"glass\"` or `\"clear-glass\"`",
+                union.span,
+            );
+        }
+    }
     let Some(group) = attrs.iter().find(|a| a.name == "glassGroup") else {
         return Ok(());
     };
