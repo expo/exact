@@ -154,6 +154,7 @@ struct MacPickerFocus {
 "#);
     swift_sources!(swift; retains_window => [include_str!("../swift/KeptWindow.swift")]
         else r#"struct MacKeptWindow {
+  var window: ExactWindow? { nil }
   var active: Bool { false }
   var restores: UInt16 { 0 }
 }
