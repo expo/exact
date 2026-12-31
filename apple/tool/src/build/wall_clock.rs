@@ -4,9 +4,9 @@ pub fn account(header: &mut String, swift: &mut String) {
     *swift += "let refreshSessionWallClock = exact_account_view_refresh_wall_clock\n";
 }
 
-pub(super) fn ios_account(header: &mut String, swift: &mut String) {
+pub(super) fn ios_account(header: &mut String, swift: &mut String, localized: bool) {
     account(header, swift);
-    ios(swift, true);
+    ios(swift, localized);
     *swift += include_str!("../../../account-origin/swift/WallClock.swift");
 }
 

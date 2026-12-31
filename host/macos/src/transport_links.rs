@@ -69,7 +69,9 @@ public func exactMacLocale(
             link_wall_clock(header, swift, selected.worker_engine, selected.origin);
         }
         swift.push_str(include_str!("../swift/WallClock.swift"));
-        if selected.archive_plan.localized || selected.account.is_some() {
+        if selected.archive_plan.localized
+            || selected.account.as_ref().is_some_and(|a| a.observes_locale)
+        {
             r#"observeWallClock(host)
   NotificationCenter.default.addObserver(
     host, selector: #selector(SessionView.wallClockChanged(_:)),

@@ -212,6 +212,8 @@ fn macos_account_clock_links_follow_the_open_views_reads() {
         ("", "", false),
         ("epochAtZero", "number", false),
         ("timeZone", "string", false),
+        ("utcOffset", "number", false),
+        ("resolvedLocale", "string", false),
         ("locale", "string", false),
         ("firstDayOfWeek", "number", true),
         ("formatLocale", "string", true),
@@ -247,6 +249,8 @@ fn macos_account_clock_links_follow_the_open_views_reads() {
             assert!(selected.account.is_some());
             let (header, swift) = super::emit_links(&selected);
             let clock = !field.is_empty();
+            assert!(selected.clock);
+            assert!(swift.contains("exact_session_live_clock(session, macHostNowMs)"));
             assert_eq!(selected.archive_plan.localized, regional, "{field}");
             assert_eq!(swift.contains("func exactMacLocale("), regional);
             assert_eq!(
@@ -255,6 +259,11 @@ fn macos_account_clock_links_follow_the_open_views_reads() {
                 "{field}"
             );
             assert_eq!(swift.contains("observeWallClock(host)"), clock);
+            assert_eq!(
+                swift.contains("NSLocale.currentLocaleDidChangeNotification"),
+                regional || matches!(field, "locale" | "resolvedLocale"),
+                "{field}"
+            );
             assert!(!header.contains("exact_origin_view_refresh_wall_clock"));
         }
     }
@@ -921,16 +930,21 @@ fn seeded_macos_account_retires_the_view_before_another_login() {
     let source = fs::read_to_string(&path).unwrap();
     fs::write(
         &path,
-        source.replace(
-            r#"notes "/":"#,
-            r#"notes "/" split width=320 minWidth=600:"#,
-        ),
+        source
+            .replace(
+                "epochAtZero: number,",
+                "epochAtZero: number, firstDayOfWeek: number,",
+            )
+            .replace(
+                r#"notes "/":"#,
+                r#"notes "/" split width=320 minWidth=600:"#,
+            ),
     )
     .unwrap();
     let mut config = super::MacosAppConfig::load(dir.path()).unwrap();
     let app = super::compile_presented_app(dir.path(), None, false).unwrap();
     let mut selected = app.select(&mut config, true);
-    // Install the observer without a timer or its wake host.
+    // Isolate the observer from the wake host in the window double.
     selected.clock = false;
     let (_, links) = super::emit_links(&selected);
     let start = links.find("@MainActor func placeMacPage(").unwrap();

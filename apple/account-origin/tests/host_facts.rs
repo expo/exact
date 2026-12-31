@@ -7,7 +7,8 @@
 ))]
 mod support;
 use exact_apple_account_origin::{
-    exact_account_view_free, exact_account_view_refresh_wall_clock, AccountOrigin, Startup,
+    exact_account_view_free, exact_account_view_live_clock, exact_account_view_refresh_wall_clock,
+    AccountOrigin, Startup,
 };
 use exact_engine_api::{Answered, Engine as _, Event, Question, Verdict};
 use exact_plan::Value;
@@ -26,7 +27,12 @@ fn clock_world() -> World {
 fn activation_ignores_elapsed_time_between_device_samples() {
     let world = clock_world();
     let mut device = world.launch(Startup::Active);
-    assert!(device.engine().wall_time().epoch_at_zero > 0.);
+    let origin = device.engine().wall_time().epoch_at_zero;
+    assert!(origin > 0.);
+    device.engine().set_wall_clock(|facts| {
+        let (epoch, offset) = exact_apple_session::wall_clock(facts)?;
+        Ok((epoch + 86_400_000., offset))
+    });
     let view = unsafe { AccountOrigin::view(std::ptr::NonNull::from(&mut device.origin)) };
     let wakes = device.signal.count();
     unsafe {
@@ -35,6 +41,7 @@ fn activation_ignores_elapsed_time_between_device_samples() {
         exact_account_view_free(view);
     }
     assert_eq!(device.signal.count(), wakes);
+    assert_eq!(device.engine().wall_time().epoch_at_zero, origin);
 }
 
 fn queue_draft(host: &mut Host, text: &str) {
@@ -48,6 +55,63 @@ fn queue_draft(host: &mut Host, text: &str) {
         text: text.into(),
     };
     assert_eq!(host.engine().post(edit), Verdict::Queued);
+}
+
+fn notify(host: &mut Host) -> i32 {
+    unsafe {
+        let view = AccountOrigin::view(std::ptr::NonNull::from(&mut host.origin));
+        let changed = exact_account_view_refresh_wall_clock(view, true);
+        exact_account_view_free(view);
+        changed
+    }
+}
+
+#[test]
+fn a_clock_notification_without_a_timer_uses_the_host_clock() {
+    const EPOCH: f64 = 1_700_000_000_000.;
+    let world = clock_world();
+    let mut host = world.launch(Startup::Active);
+    host.sign_in("acct-a");
+    extern "C" fn uptime() -> f64 {
+        exact_apple_session::running_ms()
+    }
+    unsafe {
+        let view = AccountOrigin::view(std::ptr::NonNull::from(&mut host.origin));
+        assert!(exact_account_view_live_clock(view, uptime));
+        exact_account_view_free(view);
+    }
+    host.engine().set_wall_clock(|facts| {
+        facts.time_zone = "America/Chicago".into();
+        facts.locale = "en-US".into();
+        facts.format_locale = "en-US".into();
+        Ok((EPOCH - 86_400_000., -360.))
+    });
+    assert_eq!(notify(&mut host), 1);
+    host.engine().set_wall_clock(|facts| {
+        facts.time_zone = "Europe/Berlin".into();
+        facts.locale = "de-DE".into();
+        facts.format_locale = "de-DE".into();
+        Ok((EPOCH, 60.))
+    });
+    let before = host.engine().sample_elapsed();
+    assert_eq!(notify(&mut host), 1);
+    let origin = host.engine().wall_time().epoch_at_zero;
+    let elapsed = EPOCH - origin;
+    let after = host.engine().sample_elapsed();
+    assert_eq!(
+        host.engine().resource("wall"),
+        Some(&Value::record(vec![
+            Value::str("Europe/Berlin"),
+            Value::str("de-DE"),
+            Value::Number(1.),
+            Value::Number(origin)
+        ]))
+    );
+    // Subtracting Unix milliseconds can round by a fraction of a millisecond.
+    assert!(
+        after > before && (before - 0.001..=after + 0.001).contains(&elapsed),
+        "elapsed {elapsed} outside {before}..={after}"
+    );
 }
 
 #[test]
@@ -73,12 +137,6 @@ fn a_clock_notification_samples_elapsed_time_after_pending_input() {
     );
     host.engine()
         .set_wall_clock(|_| Ok((NEXT_DAY + ELAPSED, 0.)));
-    let notify = |host: &mut Host| unsafe {
-        let view = AccountOrigin::view(std::ptr::NonNull::from(&mut host.origin));
-        let changed = exact_account_view_refresh_wall_clock(view, true);
-        exact_account_view_free(view);
-        changed
-    };
     assert_eq!(notify(&mut host), 1);
     assert_eq!(host.engine().resource("wall"), Some(&clock(NEXT_DAY)));
     let wakes = host.signal.count();

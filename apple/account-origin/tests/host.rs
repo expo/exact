@@ -818,7 +818,7 @@ fn a_returning_scene_waits_for_its_account_and_consumes_the_activity_once() {
     let links = dir.path().join("Links.swift");
     let mut swift = APP.to_owned();
     origin_records::bind("exact_account_view_", &mut String::new(), &mut swift);
-    wall_clock::ios_account(&mut String::new(), &mut swift);
+    wall_clock::ios_account(&mut String::new(), &mut swift, true);
     std::fs::write(&links, swift).unwrap();
     let source = include_str!("../swift/AccountOriginStartup.swift");
     let early = source.replace("waitingForLogin(session) ? nil : ", "");
