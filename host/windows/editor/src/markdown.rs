@@ -702,10 +702,17 @@ impl Markdown {
     }
 
     #[cfg(feature = "decorations")]
-    pub fn field_runs(&mut self) -> Box<[Decoration]> {
+    pub fn field_runs(&mut self, visible: Range<usize>) -> Box<[Decoration]> {
         let mut runs = Vec::new();
-        let mut start = 0;
-        for number in 0..self.text.len_lines() {
+        let at = self
+            .text
+            .utf16_cu_to_char(visible.start.min(self.text.len_utf16_cu()));
+        let first = self.text.char_to_line(at);
+        let mut start = self.text.char_to_utf16_cu(self.text.line_to_char(first));
+        for number in first..self.text.len_lines() {
+            if start >= visible.end {
+                break;
+            }
             for mut run in self.field_line(number) {
                 run.range = run.range.start + start..run.range.end + start;
                 runs.push(run);

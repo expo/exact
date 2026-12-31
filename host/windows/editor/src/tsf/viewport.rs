@@ -314,7 +314,7 @@ impl<'a> Builder<'a> {
             #[cfg(feature = "markdown")]
             if let Some(markdown) = &mut self.markdown {
                 #[cfg(feature = "decorations")]
-                if self.renderer.own_colors.get() {
+                if self.renderer.form_contrast.get().is_some() {
                     return markdown.field_line(number);
                 }
                 return markdown.line(number);

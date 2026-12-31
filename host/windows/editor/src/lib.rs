@@ -26,6 +26,21 @@ pub struct Decoration {
 }
 
 #[cfg(feature = "decorations")]
+impl Decoration {
+    pub fn field_ink(&self, contrast: bool) -> u32 {
+        if contrast {
+            0
+        } else {
+            self.rgba
+        }
+    }
+
+    pub fn needs_text_bounds(&self) -> bool {
+        self.strike || self.source.as_ref().is_some_and(|style| style.underline)
+    }
+}
+
+#[cfg(feature = "decorations")]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SourceStyle {
     pub underline: bool,

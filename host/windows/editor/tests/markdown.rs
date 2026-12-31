@@ -1122,7 +1122,7 @@ fn a_form_keeps_source_offsets_when_the_field_loses_focus() {
     let source = "# 🦊\n- **a** *b* `c` [d](url)";
     let mut doc = Document::new(FIELD, 1, source).unwrap().with_markdown();
     let mut view = doc.markdown().unwrap();
-    let runs = view.field_runs();
+    let runs = view.field_runs(0..source.encode_utf16().count());
     let at = |n| runs.iter().find(|run| run.range.contains(&n)).unwrap();
     assert!(at(2).bold);
     assert_eq!(at(2).source.as_ref().unwrap().heading, 1);
@@ -1142,4 +1142,39 @@ fn a_form_keeps_source_offsets_when_the_field_loses_focus() {
     let plain = Document::new(FIELD, 1, source).unwrap();
     assert!(plain.toolbar("bold", "").is_none());
     assert!(plain.markdown().is_none());
+}
+
+#[cfg(feature = "decorations")]
+#[test]
+fn field_ink_and_bounds_follow_the_visible_marks() {
+    let doc = Document::new(FIELD, 1, "[Site](url) ~~x~~")
+        .unwrap()
+        .with_markdown();
+    let mut view = doc.markdown().unwrap();
+    let runs = view.field_line(0);
+    let marker = &runs[0];
+    assert_ne!(marker.field_ink(false), 0);
+    assert_eq!(marker.field_ink(true), 0);
+    assert!(!marker.needs_text_bounds());
+    for at in [1, 14] {
+        assert!(runs
+            .iter()
+            .any(|run| run.range.contains(&at) && run.needs_text_bounds()));
+    }
+}
+
+#[cfg(feature = "decorations")]
+#[test]
+fn blurred_field_styles_only_the_window_with_its_block_context() {
+    let source = format!(
+        "{}```\n**x**\n```\n{}",
+        "🦊\n".repeat(1000),
+        "**y**\n".repeat(1000)
+    );
+    let doc = Document::new(FIELD, 1, &source).unwrap().with_markdown();
+    let mut view = doc.markdown().unwrap();
+    let runs = view.field_runs(3004..3009);
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].range, 3004..3009);
+    assert!(runs[0].source.as_ref().unwrap().monospace);
 }

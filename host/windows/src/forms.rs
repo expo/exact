@@ -20,9 +20,11 @@ pub const MOST: usize = 1 << 20;
 // The caret, hit testing and scrolling share a uniform pitch. Leave room
 // for a first-level heading even on a line that starts out empty.
 pub(crate) fn line_height(height: Option<f32>, size: f32, markdown: bool) -> Option<f32> {
-    height
-        .filter(|&h| h > 0.)
-        .or_else(|| markdown.then_some(2.1 * size))
+    if markdown {
+        Some(height.unwrap_or_default().max(2.1 * size))
+    } else {
+        height.filter(|&h| h > 0.)
+    }
 }
 
 /// The font and line box of a field's text, as the painter resolves them.
@@ -49,6 +51,7 @@ pub struct Active {
     pub published: Published,
     #[cfg(feature = "field-decorations")]
     pub decorations: Option<Box<[exact_windows_editor::Decoration]>>,
+    pub high_contrast: bool,
     pub writing_suggestions: bool,
     /// The visible part of the field's border box. A press on its padding
     /// moves the caret.
@@ -70,9 +73,34 @@ pub struct Shown {
 pub(crate) struct FieldPaint {
     pub top: Top,
     #[cfg(all(feature = "field-decorations", feature = "field-markdown"))]
-    markdown: Option<Box<(Field, u64, u64)>>,
+    pub markdown: Option<Box<MarkdownPaint>>,
     #[cfg(feature = "field-decorations")]
     pub runs: Option<Box<[exact_windows_editor::Decoration]>>,
+}
+
+#[cfg(all(windows, feature = "field-decorations", feature = "field-markdown"))]
+pub(crate) struct MarkdownPaint {
+    version: (Field, u64, u64, bool),
+    view: exact_windows_editor::Markdown,
+    visible: std::ops::Range<usize>,
+}
+
+#[cfg(all(windows, feature = "field-decorations", feature = "field-markdown"))]
+impl FieldPaint {
+    pub fn prepare_markdown(&mut self, start: usize, text: &str) {
+        let Some(markdown) = &mut self.markdown else {
+            return;
+        };
+        let visible = start..start + text.encode_utf16().count();
+        if markdown.visible != visible {
+            let mut runs = markdown.view.field_runs(visible.clone());
+            for run in &mut runs {
+                run.rgba = run.field_ink(markdown.version.3);
+            }
+            self.runs = Some(runs);
+            markdown.visible = visible;
+        }
+    }
 }
 
 struct Form {
@@ -337,10 +365,15 @@ impl Forms {
                     .node(node)
                     .is_some_and(|m| m.markup_markdown)
             {
-                let version = (form.field, form.ledger.serial(), form.ledger.applied());
+                let version = (
+                    form.field,
+                    form.ledger.serial(),
+                    form.ledger.applied(),
+                    _host.palette_at(node).contrast().is_some(),
+                );
                 if let Some(paint) = fields
                     .get_mut(&node)
-                    .filter(|p| p.markdown.as_deref() == Some(&version))
+                    .filter(|p| p.markdown.as_ref().is_some_and(|m| m.version == version))
                 {
                     paint.top = form.top;
                     continue;
@@ -352,8 +385,12 @@ impl Forms {
                     node,
                     FieldPaint {
                         top: form.top,
-                        markdown: Some(Box::new(version)),
-                        runs: Some(doc.markdown().unwrap().field_runs()),
+                        markdown: Some(Box::new(MarkdownPaint {
+                            version,
+                            view: doc.markdown().unwrap(),
+                            visible: 0..0,
+                        })),
+                        runs: None,
                     },
                 );
                 continue;
@@ -420,6 +457,7 @@ impl Forms {
         let facts = meta.paragraph.unwrap_or_default();
         let size = if facts.size > 0. { facts.size } else { 16. };
         Some(Active {
+            high_contrast: palette.contrast().is_some(),
             writing_suggestions: !face.secure
                 && mode.and_then(|p| p.writing_suggestions).unwrap_or(true),
             face,
@@ -721,4 +759,11 @@ mod tests {
             [replace("X", None), replace("Z", None)]
         );
     }
+}
+
+#[test]
+fn markdown_reserves_heading_space_even_with_tight_leading() {
+    assert_eq!(line_height(Some(16.), 16., true), Some(33.6));
+    assert_eq!(line_height(Some(40.), 16., true), Some(40.));
+    assert_eq!(line_height(Some(16.), 16., false), Some(16.));
 }
