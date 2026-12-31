@@ -221,6 +221,7 @@ fn txn_text(txn: &TxnState, out: &mut String) {
         flushed_since_turn: _,
         dirty,
         other_dirty: _,
+        new_lines: _,
         dirty_set,
         undo,
         observed_saved,

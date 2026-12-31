@@ -56,6 +56,9 @@ pub enum Other {
     /// The tint of a picture.
     Tint([u32; 2]),
     Opacity(f32),
+    /// Its `scale` in each direction, in place of its own. A page does not have it: a host that can shows
+    /// it by where it draws the element.
+    Scale([f32; 2]),
 }
 
 impl Look {
@@ -75,7 +78,7 @@ impl Look {
     }
 
     /// Whether both are of the same thing of a node.
-    fn alike(&self, other: &Self) -> bool {
+    pub fn alike(&self, other: &Self) -> bool {
         self.node == other.node
             && match (self.other, other.other) {
                 (Other::Border(sides, _), Other::Border(others, _)) => sides == others,
