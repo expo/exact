@@ -156,12 +156,17 @@ private final class Board: UIViewController {
           button = UIButton(type: .system)
           button.addTarget(self, action: #selector(selectPoint(_:)), for: .primaryActionTriggered)
         }
-        var style = UIButton.Configuration.filled()
-        style.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 6)
-        style.title = item.title
-        button.configuration = style
-        button.titleLabel?.numberOfLines = 1
-        button.titleLabel?.adjustsFontSizeToFitWidth = true
+        if button.currentTitle != item.title || button.bounds.size != item.frame.size {
+          var style = UIButton.Configuration.filled()
+          style.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 6)
+          let font = UIFont.preferredFont(forTextStyle: .body)
+          let width = (item.title as NSString).size(withAttributes: [.font: font]).width
+          let scale = min(1, max(1, item.frame.width - 16) / max(1, width))
+          var title = AttributedString(item.title)
+          title.font = font.withSize(font.pointSize * scale)
+          style.attributedTitle = title
+          button.configuration = style
+        }
         button.isEnabled = item.target != nil
         button.isUserInteractionEnabled = button.isEnabled
         targets[ObjectIdentifier(button)] = item.target
