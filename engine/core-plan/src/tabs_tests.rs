@@ -45,9 +45,11 @@ fn document(tabs: usize, reversed: bool, selected: bool, content: &str) -> Strin
     s
 }
 
-/// The passes of the boot's whole render, and the panels it leaves waiting.
+/// The passes of the boot's whole render, and the panels it leaves waiting. The kept rows
+/// record both, so the panels come from a list that the root keeps by its rows.
 #[cfg(debug_assertions)]
-fn boot_passes(p: &exact_plan::Plan) -> String {
+fn boot_passes(source: &str) -> String {
+    let p = &contract::compile(&source.replace("in nav.tabs", "in nav.tabs.slice(0)")).unwrap();
     let links = Links {
         regions: Some(TAB_REGIONS),
         columns: Some(&TAB_COLUMNS),
@@ -68,12 +70,12 @@ fn boot_passes(p: &exact_plan::Plan) -> String {
 fn a_boot_renders_once_for_each_panel_it_makes_and_once_more() {
     for tabs in [2, 3, 5] {
         let waiting: Vec<String> = (1..tabs).map(|t| format!("\"/0:4:s:t{t}/0\"")).collect();
-        let selected = boot_passes(&plan(tabs, false, true));
+        let selected = boot_passes(&source(tabs, false, true));
         assert_eq!(
             selected,
             format!("panels waiting [{}] whole in 2 passes", waiting.join(", "))
         );
-        let reversed = boot_passes(&plan(tabs, true, false));
+        let reversed = boot_passes(&source(tabs, true, false));
         assert_eq!(
             reversed,
             format!("panels waiting [] whole in {} passes", tabs + 1)
@@ -124,10 +126,10 @@ fn a_panel_arm_may_declare_a_row_with_no_unit() {
         "contain-intrinsic-height=\"auto 36px\"",
     ] {
         let panel = format!("role=\"tabpanel\" {row}");
-        let source = source(2, false, true).replace("role=\"tabpanel\"", &panel);
-        assert!(source.contains(row));
-        let passes = boot_passes(&contract::compile(&source).unwrap());
-        assert_eq!(passes, boot_passes(&plan(2, false, true)), "{row}");
+        let declared = source(2, false, true).replace("role=\"tabpanel\"", &panel);
+        assert!(declared.contains(row));
+        let passes = boot_passes(&declared);
+        assert_eq!(passes, boot_passes(&source(2, false, true)), "{row}");
     }
 }
 

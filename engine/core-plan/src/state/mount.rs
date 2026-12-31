@@ -746,10 +746,12 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             link = list::select(p, parent, link);
         }
         links.regions = Some(link);
+        // A loop over the router renders by its sites, since a page is seldom one small row.
         let mut keyed = link
             .kept
             .and_then(|k| (k.rows)(program.as_ref()))
-            .filter(|_| !windowed || direct);
+            .filter(|_| !windowed || direct)
+            .filter(|&region| !rows::beside::pages(p, region));
         let regions = if const { SELECT & crate::WINDOWS != 0 } && has_lists && !direct {
             crate::lists::window_regions(p, &links)
                 .map(|(i, _)| i)
@@ -763,7 +765,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             keyed.is_none()
                 && !windowed
                 && regions.is_empty()
-                && crate::links::forest(program.as_ref()).is_ok()
+                && crate::links::forest(crate::lists::cells::authored(program.as_ref())).is_ok()
                 && rows::beside::has_lists(p)
         });
         if let Some((kept, fns)) = link.kept.as_mut().zip(beside) {

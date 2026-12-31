@@ -52,14 +52,16 @@ pub fn delivers(p: &Plan) -> bool {
     !delivered_regions(p).is_empty()
 }
 
-/// The plan's one outer region, where that is a keyed one and the root's only content.
+/// The plan's one outer region, where that is a keyed one and the root's only content. A loop
+/// over the router is content that the lists in its pages stand among.
 fn sole(p: &Plan) -> Option<u32> {
     let skip = p.component_regions();
     let mut outer = (0..p.regions.len() as u32)
         .filter(|&r| p.regions[r as usize].arm.is_none() && !skip[r as usize]);
     let root = outer.next()?;
     let alone = outer.next().is_none() && p.component_uses.iter().all(|u| u.arm.is_some());
-    (alone && p.regions[root as usize].kind == RegionKind::Each).then_some(root)
+    let rows = p.regions[root as usize].kind == RegionKind::Each;
+    (alone && rows && !super::rows::beside::pages(p, root)).then_some(root)
 }
 
 /// Whether the plan's root has lists whose rows a session keeps among its other content
