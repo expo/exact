@@ -141,6 +141,11 @@ fn setting<'a>(
     Some(binding.direct_text(plan))
 }
 
+/// Whether this document also reports attempts to leave without a press.
+pub fn reports_all(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    setting(plan, node, PropId::FrameNavigation) == Some(Some("all"))
+}
+
 /// An address that `navigate` can go to, as a browser writes it.
 pub fn page_address(text: &str) -> Option<String> {
     let text = text.trim();
@@ -365,10 +370,12 @@ fn frame<'a>(
         }
         match PropId::from_wire(binding.id) {
             Some(PropId::Src) => src = Some(literal(binding.expr)),
-            Some(PropId::FrameNavigation) if !tabs => {
-                return Err(refuse(
-                    "cannot report automatic navigation attempts. Remove `-exact-navigation`",
-                ));
+            Some(PropId::FrameNavigation) => {
+                if literal(binding.expr) != Some("all") || frame_veto(plan, node) != Some(true) {
+                    return Err(refuse(
+                        r#"takes `-exact-navigation="all"` with a `navigate=` action that calls `preventDefault()` before any branch. Add that action or remove `-exact-navigation`"#,
+                    ));
+                }
             }
             Some(PropId::Sandbox) => sandbox = literal(binding.expr),
             Some(prop @ (PropId::ScrollLeft | PropId::ScrollTop))
@@ -480,13 +487,6 @@ pub(crate) fn android(plan: &Plan, node: exact_plan::NodesRow) -> Result<(), Str
     let events = [&FRAME_EVENTS[..], &[Message, Newwindow]].concat();
     let page = frame(plan, node, &events, true, refuse)?;
     let veto = frame_veto(plan, node).ok_or_else(|| refuse(DECIDES))?;
-    if let Some(value) = setting(plan, &node, PropId::FrameNavigation) {
-        if value != Some("all") || !page.navigates || !veto {
-            return Err(refuse(
-                r#"takes `-exact-navigation="all"` with a `navigate=` action that calls `preventDefault()` before any branch. Add that action or remove `-exact-navigation`"#,
-            ));
-        }
-    }
     if veto && ((page.sandbox.is_none() && partition.is_none()) || opens || origins.is_some()) {
         return Err(refuse(VETO));
     }

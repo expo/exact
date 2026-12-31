@@ -230,7 +230,7 @@ const VIDEO: &[PropId] = {
 };
 
 /// What only an `iframe` reads. [`crate::Art`] checks their values.
-const FRAME: &[PropId] = &[PropId::Src, PropId::Sandbox];
+const FRAME: &[PropId] = &[PropId::Src, PropId::Sandbox, PropId::FrameNavigation];
 
 /// The control types that the host draws and operates.
 const CONTROLS: &[&str] = &[

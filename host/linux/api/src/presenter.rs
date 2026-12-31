@@ -309,6 +309,13 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if super::frames::decides(plan) {
         protocol.push_str("-decides");
     }
+    if plan
+        .nodes
+        .iter()
+        .any(|node| exact_core_link::reader::reports_all(plan, &node))
+    {
+        protocol.push_str("-automatic");
+    }
     protocol
 }
 
