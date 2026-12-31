@@ -29,12 +29,18 @@ pub(crate) fn selected(plan: &Plan) -> bool {
     !plan.facts.modules.image_decoders.is_empty() && SCRIPT.selected(plan)
 }
 
+/// Whether a decoder also reads what a declared source answers.
+pub(crate) fn reads_sources(plan: &Plan) -> bool {
+    plan.has_pictures() && selected(plan)
+}
+
 fn with_addresses(plan: &Plan, script: String, embed: bool, standalone: bool) -> String {
     let files = plan.facts.modules.image_decoders.iter();
     let files =
         files.map(|file| crate::resource::quote(&crate::modules::address(plan, file, standalone)));
     // An embedded module finds the files beside itself, also on a page of another origin.
     let script = crate::control_emission::select_template(&script, "embed", embed);
+    let script = crate::control_emission::select_template(&script, "sources", reads_sources(plan));
     script.replace(
         "/*decoders*/[]",
         &format!("[{}]", crate::resource::comma(files)),

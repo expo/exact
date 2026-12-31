@@ -4,7 +4,7 @@ const pictures=new Set();
 function dropPictures(){
   if(!pictures.size)return;
   const held=new Set(resources.map(row=>row.value?.[0]));
-  for(const src of pictures)if(!held.has(src)){pictures.delete(src);URL.revokeObjectURL(src);}
+  for(const src of pictures)if(!held.has(src)){pictures.delete(src);URL.revokeObjectURL(src);/*decoder*/}
 }
 function settlePicture(capability,reply){
   if(reply.picture)pictures.add(reply.picture);

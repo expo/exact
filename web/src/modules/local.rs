@@ -14,6 +14,9 @@ const MODULE_URL: &str = "__exactModuleURL";
 /// run in the page.
 const SCANNER_FILES: &str = "exact-pkg/barcode-scanner/";
 
+/// The script that `web/image-decoder` gets for `exact:rust`.
+const RUST_DECODER: &str = "rust-decoder.mjs";
+
 /// The address is relative to the provider's own, so both come from one build under any base path.
 /// `mark` stands for the content-hashed directory while the provider is bundled. The files of a split
 /// provider are one directory deeper.
@@ -240,6 +243,7 @@ fn worker(
     release: bool,
     (folder, name): (&str, &str),
     (source, file): (&str, &str),
+    rust: Option<&Path>,
     assets: &mut BTreeMap<String, Vec<u8>>,
 ) -> Result<String, Refused> {
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
@@ -251,6 +255,11 @@ fn worker(
     if release {
         command.arg("--minify");
     }
+    let made = |name: &str| rust.map(|dir| dir.join(name));
+    if let Some(script) = made(RUST_DECODER) {
+        command.arg(format!("--alias:{}={}", web::IMPORT, script.display()));
+    }
+    let made = [RUST_DECODER, "decoder.wasm"].map(|name| made(name)?.canonicalize().ok());
     let result = command
         .stdin(fs::File::open(input).map_err(|e| e.to_string())?)
         .args(["--loader:.wasm=file", "--asset-names=[name]"])
@@ -272,14 +281,30 @@ fn worker(
     let own = own.and_then(|dir| app.join(dir).canonicalize().ok());
     for name in inputs(&read_graph(&graph)?)?.filter(|name| *name != "<stdin>") {
         let path = app.join(name).canonicalize().map_err(|e| e.to_string())?;
-        if !path.starts_with(app) && !own.as_ref().is_some_and(|dir| path.starts_with(dir)) {
+        if !path.starts_with(app)
+            && !own.as_ref().is_some_and(|dir| path.starts_with(dir))
+            && !made.contains(&Some(path))
+        {
             return Err(outside(file, name));
         }
     }
+    // The bundler names each input in a comment. This one has a new path in each build.
+    let mark = rust
+        .and_then(Path::file_name)
+        .map(|name| name.to_string_lossy());
     let mut files = BTreeMap::new();
     for entry in fs::read_dir(&out).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
-        let bytes = fs::read(entry.path()).map_err(|e| e.to_string())?;
+        let mut bytes = fs::read(entry.path()).map_err(|e| e.to_string())?;
+        if let Some(mark) = mark
+            .as_deref()
+            .filter(|_| entry.path().extension() == Some("mjs".as_ref()))
+        {
+            let text = String::from_utf8_lossy(&bytes);
+            let lines = text.split_inclusive('\n');
+            let lines = lines.filter(|line| !(line.starts_with("//") && line.contains(mark)));
+            bytes = lines.collect::<String>().into_bytes();
+        }
         files.insert(entry.file_name().to_string_lossy().into_owned(), bytes);
     }
     let version = digest(files.iter().map(|(name, bytes)| (name.as_str(), &**bytes)));
@@ -308,6 +333,7 @@ fn decoder(
         release,
         place,
         (local::scanner::DECODER, &file),
+        None,
         assets,
     )?;
     Ok(format!("../../../{path}"))
@@ -343,9 +369,29 @@ pub(super) fn image_decoder(
         quote(&format!("./{file}")),
         crate::image_decoder::WORKER
     );
+    let text = fs::read_to_string(app.join(file)).map_err(|e| format!("{file}: {e}"))?;
+    let mut rust = None;
+    if text.contains(web::IMPORT) {
+        let entry = format!("modules/{slug}/{}", local::rust::ENTRY);
+        if !app.join(&entry).is_file() {
+            return Err(format!("{file} imports {}, so the app needs {entry}", web::IMPORT).into());
+        }
+        let schema = local::load(&app, pkg, Target::Web)?;
+        let module =
+            super::rust::decoder(&schema, slug, &app).map_err(|why| format!("{pkg}: {why}"))?;
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        for (name, bytes) in [
+            (RUST_DECODER, super::rust::DECODER.as_bytes()),
+            ("decoder.wasm", &module),
+        ] {
+            fs::write(dir.path().join(name), bytes).map_err(|e| e.to_string())?;
+        }
+        rust = Some(dir);
+    }
     let release = !plan.facts.development;
     let place = (crate::image_decoder::FILES, slug);
-    worker(&tools, &app, release, place, (&source, file), assets).map(Some)
+    let rust = rust.as_ref().map(|dir| dir.path());
+    worker(&tools, &app, release, place, (&source, file), rust, assets).map(Some)
 }
 
 pub(super) fn bundle(
@@ -419,7 +465,9 @@ pub(super) fn bundle(
             .arg(format!("./{file}"))
             .args(["--splitting", "--loader:.wasm=file"])
             .arg(format!("--alias:{MODULES}={}", modules.display()));
-        if web::imported(&app.join("modules").join(slug))? {
+        let importers = web::importers(&app.join("modules").join(slug))?;
+        let decodes = |file: &PathBuf| file.file_stem() == Some("image-decoder".as_ref());
+        if !importers.iter().all(decodes) {
             let (module, source) = super::rust::provider(&schema, slug, &app)
                 .map_err(|why| format!("{pkg}: {why}"))?;
             module_in_rust = Some(module);
