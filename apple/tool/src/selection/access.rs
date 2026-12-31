@@ -23,6 +23,7 @@ pub fn accessibility(plan: &Plan) -> bool {
     hrefs(plan)
         || exact_core_link::plan_uses_native_slots(plan)
         || accessibility_focus(plan)
+        || combobox(plan)
         || accessibility_rows(plan, None)
         || super::accessibility_hidden(plan)
         || exact_core_plan::presentation::has_swipe_groups(plan)
@@ -44,7 +45,8 @@ pub fn spoken_ranges(plan: &Plan) -> bool {
 /// The Swift files for the actions and the details that elements offer and for the ranges that
 /// VoiceOver reads in their own way.
 pub(crate) fn element_access(plan: &Plan, reloadable: bool) -> Vec<&'static str> {
-    let parts: [(fn(&Plan) -> bool, &[&str]); 5] = [
+    let parts: [(fn(&Plan) -> bool, &[&str]); 6] = [
+        (combobox, &["accessibility/Combobox"]),
         (exact_core_plan::list_rotors, &["accessibility/ListRotors"]),
         (
             exact_core_plan::window_rotors,
@@ -148,6 +150,15 @@ fn accessibility_rows(plan: &Plan, flag: Option<&str>) -> bool {
             .iter()
             .filter(|b| b.is_prop(PropId::AccessibilityRole))
             .any(|b| may_name_role(plan, &b, &names))
+}
+
+/// A select has the same implicit role but needs no suggestion reader.
+pub(crate) fn combobox(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        node.node_type == exact_schema::NodeType::TextInput as u8
+            && crate::admit::last_prop(plan, &node, PropId::AccessibilityRole)
+                .is_some_and(|b| may_name_role(plan, &b, &["combobox"]))
+    })
 }
 
 /// Whether an element can be a toolbar or a grid that the arrow keys move in.

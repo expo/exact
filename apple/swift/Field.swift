@@ -407,6 +407,7 @@ extension SessionView: UITextFieldDelegate {
       (input.window as? KeyWindow)?.editing = input
     #endif
     textInputFocus(input, focused: true)
+    comboFocus(self, input, true)
   }
   func textInputDidEnd(_ input: TextInputView) {
     let id = UInt32(clamping: input.tag)
@@ -418,6 +419,7 @@ extension SessionView: UITextFieldDelegate {
     // A late end-editing callback must leave a replacement’s held keys alone.
     if views[id] === input { clearTextInputHeldKeys(id) }
     input.clearWindowEditing()
+    comboFocus(self, input, false)
     textInputFocus(input, focused: false)
   }
   func fieldEditsQueued(_ session: UnsafeMutableRawPointer) -> Set<UInt32> {
@@ -625,6 +627,7 @@ extension SessionView: UITextFieldDelegate {
 }
 
 @inline(__always) private func watchSuggestions<T>(_: T, _: UITextField) {}
+@inline(__always) private func comboFocus(_: some UIView, _: TextInputView, _: Bool) {}
 @inline(__always) private func settleFocusLoss<T>(_: T) {}
 
 @inline(__always) private func recycleSearch(_: some UIView, _: TextInputView) {}
