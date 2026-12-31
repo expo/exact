@@ -61,11 +61,62 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-/// Thread-safe handle allowing a desktop window or OS event loop to push `LifeEvent`s to every
-/// installed compiled library in one session without global mutable state (P12).
-#[derive(Clone, Default)]
+#[derive(Clone, Copy, Debug)]
+struct CombinedLifeState {
+    window_active: bool,
+    system_awake: bool,
+    session_unlocked: bool,
+    last_foreground: bool,
+}
+
+impl CombinedLifeState {
+    fn new() -> Self {
+        Self {
+            window_active: true,
+            system_awake: true,
+            session_unlocked: true,
+            last_foreground: true,
+        }
+    }
+
+    fn effective(&self) -> bool {
+        self.window_active && self.system_awake && self.session_unlocked
+    }
+
+    fn transition(&mut self) -> Option<LifeEvent> {
+        let next = self.effective();
+        if next == self.last_foreground {
+            return None;
+        }
+        self.last_foreground = next;
+        Some(LifeEvent {
+            kind: if next {
+                exact_library_session::abi::life_kind::FOREGROUND
+            } else {
+                exact_library_session::abi::life_kind::BACKGROUND
+            },
+            task_id: 0,
+        })
+    }
+}
+
+struct LifePusherInner {
+    state: CombinedLifeState,
+    targets: Vec<Replies>,
+}
+
+/// Thread-safe handle combining window visibility/focus with system sleep and session-lock state
+/// in one place and pushing `LifeEvent`s to every installed compiled library in a session without
+/// global mutable state (P12).
+#[derive(Clone)]
 pub struct DesktopLifePusher {
-    targets: Arc<Mutex<Vec<Replies>>>,
+    inner: Arc<Mutex<LifePusherInner>>,
+}
+
+impl Default for DesktopLifePusher {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl std::fmt::Debug for DesktopLifePusher {
@@ -76,21 +127,63 @@ impl std::fmt::Debug for DesktopLifePusher {
 
 impl DesktopLifePusher {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            inner: Arc::new(Mutex::new(LifePusherInner {
+                state: CombinedLifeState::new(),
+                targets: Vec::new(),
+            })),
+        }
     }
 
     pub fn register(&self, replies: Replies) {
-        self.targets
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(replies);
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if !inner.state.last_foreground {
+            replies.push_life(
+                None,
+                LifeEvent {
+                    kind: exact_library_session::abi::life_kind::BACKGROUND,
+                    task_id: 0,
+                },
+            );
+        }
+        inner.targets.push(replies);
     }
 
-    pub fn push(&self, event: LifeEvent) {
-        let targets = self.targets.lock().unwrap_or_else(|e| e.into_inner());
-        for replies in targets.iter() {
+    pub fn set_window_active(&self, active: bool) -> Option<LifeEvent> {
+        self.update_state(|st| st.window_active = active)
+    }
+
+    pub fn set_system_awake(&self, awake: bool) -> Option<LifeEvent> {
+        self.update_state(|st| st.system_awake = awake)
+    }
+
+    pub fn set_session_unlocked(&self, unlocked: bool) -> Option<LifeEvent> {
+        self.update_state(|st| st.session_unlocked = unlocked)
+    }
+
+    pub fn is_foreground(&self) -> bool {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .state
+            .last_foreground
+    }
+
+    pub fn push_event(&self, opening: Option<u64>, event: LifeEvent) {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        for replies in inner.targets.iter() {
+            replies.push_life(opening, event);
+        }
+    }
+
+    fn update_state(&self, edit: impl FnOnce(&mut CombinedLifeState)) -> Option<LifeEvent> {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        edit(&mut inner.state);
+        let event = inner.state.transition()?;
+        for replies in inner.targets.iter() {
             replies.push_life(None, event);
         }
+        Some(event)
     }
 }
 
@@ -250,6 +343,7 @@ impl PreparedDesktopServices {
             bundle = bundle.with_life(linux_life::LinuxLifeBackend::new(
                 self.config.identity.id.clone(),
                 replies.clone(),
+                self.config.life_pusher.clone(),
             ));
         }
         #[cfg(all(windows, feature = "app-code-life"))]
@@ -257,6 +351,7 @@ impl PreparedDesktopServices {
             bundle = bundle.with_life(windows_life::WindowsLifeBackend::new(
                 self.config.identity.id.clone(),
                 replies.clone(),
+                self.config.life_pusher.clone(),
             ));
         }
 

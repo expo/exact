@@ -420,12 +420,30 @@ async fn session(
         source.attach(None);
         source
     });
-    #[cfg(feature = "commands")]
-    if page {
-        let tx = input.clone();
-        window.connect_is_active_notify(move |w| {
-            let _ = tx.send(Action::Active(w.is_active()));
-        });
+    #[cfg(any(feature = "commands", feature = "app-code-life"))]
+    {
+        #[cfg(feature = "commands")]
+        let watch_active = page;
+        #[cfg(not(feature = "commands"))]
+        let watch_active = false;
+        if watch_active || cfg!(feature = "app-code-life") {
+            let tx = input.clone();
+            window.connect_is_active_notify(move |w| {
+                let active = if cfg!(feature = "app-code-life") {
+                    w.is_active() && w.is_visible()
+                } else {
+                    w.is_active()
+                };
+                let _ = tx.send(Action::Active(active));
+            });
+            #[cfg(feature = "app-code-life")]
+            {
+                let tx = input.clone();
+                window.connect_visible_notify(move |w| {
+                    let _ = tx.send(Action::Active(w.is_active() && w.is_visible()));
+                });
+            }
+        }
     }
     #[cfg(all(feature = "commands", not(feature = "tray")))]
     drop(kept);

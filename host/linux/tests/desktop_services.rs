@@ -708,6 +708,20 @@ fn linux_five_services_rust_c_and_benchmarks() {
                 );
                 std::thread::sleep(Duration::from_millis(15));
             }
+            // B.8: suspend + resume while window is inactive must keep app in background.
+            app.window_active(false);
+            assert_eq!(call_text(&mut app, "lifeStatus", vec![]), "background");
+            mock.emit_prepare_for_sleep(true);
+            std::thread::sleep(Duration::from_millis(50));
+            mock.emit_prepare_for_sleep(false);
+            std::thread::sleep(Duration::from_millis(80));
+            assert_eq!(
+                call_text(&mut app, "lifeStatus", vec![]),
+                "background",
+                "PrepareForSleep(false) while window is inactive must not send FOREGROUND ({lang})"
+            );
+            app.window_active(true);
+            assert_eq!(call_text(&mut app, "lifeStatus", vec![]), "foreground");
         }
         if lang == "rust" {
             rust_life_built = Some(life);

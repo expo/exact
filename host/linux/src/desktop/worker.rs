@@ -1049,8 +1049,13 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 #[cfg(feature = "commands")]
                 Action::Open(issuing, _) if issuing != epoch => continue,
+                #[cfg(any(feature = "commands", feature = "app-code-life"))]
+                Action::Active(_) => {
+                    host.input(action)?;
+                    continue;
+                }
                 #[cfg(feature = "commands")]
-                Action::Active(_) | Action::Open(..) => {
+                Action::Open(..) => {
                     host.input(action)?;
                     continue;
                 }

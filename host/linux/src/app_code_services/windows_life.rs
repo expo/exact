@@ -10,6 +10,7 @@
 //! handle so the system delays idle sleep while bounded work finishes, releasing it on `end_task`
 //! or session close.
 
+use super::DesktopLifePusher;
 use exact_library_session::{
     abi, services::LifeBackend, LifeEvent, LifeTaskReply, Replies, ServiceReply, Token,
 };
@@ -49,7 +50,9 @@ const DEVICE_NOTIFY_WINDOW_HANDLE: u32 = 0;
 const LOW_MEMORY_RESOURCE_NOTIFICATION: i32 = 0;
 const QS_ALLINPUT: u32 = 0x04FF;
 const WAIT_OBJECT_0: u32 = 0;
+const WAIT_TIMEOUT: u32 = 0x0000_0102;
 const INFINITE: u32 = 0xFFFF_FFFF;
+const LOW_MEMORY_COOLDOWN: Duration = Duration::from_secs(5);
 
 const POWER_REQUEST_CONTEXT_VERSION: u32 = 0;
 const POWER_REQUEST_CONTEXT_SIMPLE_STRING: u32 = 1;
@@ -264,6 +267,7 @@ struct ActiveTask {
 struct SharedWinLife {
     tasks: Mutex<BTreeMap<u64, ActiveTask>>,
     replies: Replies,
+    life_pusher: DesktopLifePusher,
 }
 
 impl SharedWinLife {
@@ -284,37 +288,23 @@ impl SharedWinLife {
                 },
             );
         }
-        self.replies.push_life(
-            None,
-            LifeEvent {
-                kind: abi::life_kind::BACKGROUND,
-                task_id: 0,
-            },
-        );
+        self.life_pusher.set_system_awake(false);
     }
 
     fn emit_resume(&self) {
-        self.replies.push_life(
-            None,
-            LifeEvent {
-                kind: abi::life_kind::FOREGROUND,
-                task_id: 0,
-            },
-        );
+        self.life_pusher.set_system_awake(true);
     }
 
-    fn emit_background(&self) {
-        self.replies.push_life(
-            None,
-            LifeEvent {
-                kind: abi::life_kind::BACKGROUND,
-                task_id: 0,
-            },
-        );
+    fn emit_session_locked(&self) {
+        self.life_pusher.set_session_unlocked(false);
+    }
+
+    fn emit_session_unlocked(&self) {
+        self.life_pusher.set_session_unlocked(true);
     }
 
     fn emit_low_memory(&self) {
-        self.replies.push_life(
+        self.life_pusher.push_event(
             None,
             LifeEvent {
                 kind: abi::life_kind::MEMORY_WARNING,
@@ -347,11 +337,11 @@ unsafe extern "system" fn life_wnd_proc(
             },
             WM_WTSSESSION_CHANGE => match w_param {
                 WTS_SESSION_LOCK | WTS_CONSOLE_DISCONNECT | WTS_REMOTE_DISCONNECT => {
-                    state.emit_background();
+                    state.emit_session_locked();
                     return 0;
                 }
                 WTS_SESSION_UNLOCK | WTS_CONSOLE_CONNECT | WTS_REMOTE_CONNECT => {
-                    state.emit_resume();
+                    state.emit_session_unlocked();
                     return 0;
                 }
                 _ => {}
@@ -376,6 +366,62 @@ impl Drop for MonitorThread {
             let _ = h.join();
         }
     }
+}
+
+/// Runs the Win32 life message loop, removing `low_mem` from `MsgWaitForMultipleObjects` for
+/// `cooldown` after each signalled report so a continuously signalled low-memory handle never
+/// busy-spins the monitor thread.
+unsafe fn run_life_wait_loop(
+    low_mem: Handle,
+    cooldown: Duration,
+    mut on_low_mem: impl FnMut(),
+) -> u64 {
+    const PM_REMOVE: u32 = 1;
+    let mut msg: Msg = unsafe { std::mem::zeroed() };
+    let mut low_mem_resume_at: Option<Instant> = None;
+    let mut wait_calls: u64 = 0;
+    'outer: loop {
+        while unsafe { PeekMessageW(&mut msg, ptr::null_mut(), 0, 0, PM_REMOVE) } != 0 {
+            if msg.message == WM_QUIT {
+                break 'outer;
+            }
+            unsafe {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        let now = Instant::now();
+        let (wait_low_mem, timeout_ms) = if low_mem.is_null() {
+            (false, INFINITE)
+        } else if let Some(resume_at) = low_mem_resume_at {
+            if now >= resume_at {
+                low_mem_resume_at = None;
+                (true, INFINITE)
+            } else {
+                let rem = resume_at.saturating_duration_since(now);
+                let ms = (rem.as_millis().min(u128::from(INFINITE - 1)) as u32).max(1);
+                (false, ms)
+            }
+        } else {
+            (true, INFINITE)
+        };
+        wait_calls += 1;
+        let wait = unsafe {
+            if wait_low_mem {
+                let handles = [low_mem];
+                MsgWaitForMultipleObjects(1, handles.as_ptr(), 0, timeout_ms, QS_ALLINPUT)
+            } else {
+                MsgWaitForMultipleObjects(0, ptr::null(), 0, timeout_ms, QS_ALLINPUT)
+            }
+        };
+        if wait_low_mem && wait == WAIT_OBJECT_0 {
+            low_mem_resume_at = Some(Instant::now() + cooldown);
+            on_low_mem();
+        } else if wait == WAIT_TIMEOUT {
+            low_mem_resume_at = None;
+        }
+    }
+    wait_calls
 }
 
 fn start_windows_life_monitor(shared: Arc<SharedWinLife>) -> Option<MonitorThread> {
@@ -416,32 +462,7 @@ fn start_windows_life_monitor(shared: Arc<SharedWinLife>) -> Option<MonitorThrea
             let low_mem = CreateMemoryResourceNotification(LOW_MEMORY_RESOURCE_NOTIFICATION);
             let _ = tx.send(hwnd as isize);
 
-            const PM_REMOVE: u32 = 1;
-            let mut msg: Msg = std::mem::zeroed();
-            let mut last_low_mem: Option<Instant> = None;
-            'outer: loop {
-                while PeekMessageW(&mut msg, ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
-                    if msg.message == WM_QUIT {
-                        break 'outer;
-                    }
-                    TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
-                }
-                let wait = if !low_mem.is_null() {
-                    let handles = [low_mem];
-                    MsgWaitForMultipleObjects(1, handles.as_ptr(), 0, INFINITE, QS_ALLINPUT)
-                } else {
-                    MsgWaitForMultipleObjects(0, ptr::null(), 0, INFINITE, QS_ALLINPUT)
-                };
-                if !low_mem.is_null() && wait == WAIT_OBJECT_0 {
-                    let should_emit =
-                        last_low_mem.is_none_or(|t| t.elapsed() >= Duration::from_secs(5));
-                    if should_emit {
-                        last_low_mem = Some(Instant::now());
-                        shared.emit_low_memory();
-                    }
-                }
-            }
+            let _ = run_life_wait_loop(low_mem, LOW_MEMORY_COOLDOWN, || shared.emit_low_memory());
 
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
             if !low_mem.is_null() {
@@ -480,10 +501,11 @@ pub struct WindowsLifeBackend {
 }
 
 impl WindowsLifeBackend {
-    pub fn new(app_id: String, replies: Replies) -> Self {
+    pub fn new(app_id: String, replies: Replies, life_pusher: DesktopLifePusher) -> Self {
         let shared = Arc::new(SharedWinLife {
             tasks: Mutex::new(BTreeMap::new()),
             replies,
+            life_pusher,
         });
         let monitor = start_windows_life_monitor(shared.clone());
         Self {
@@ -543,5 +565,60 @@ impl LifeBackend for WindowsLifeBackend {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .retain(|_, t| t.opening != opening);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateEventW(
+            attrs: *mut c_void,
+            manual_reset: i32,
+            initial_state: i32,
+            name: *const u16,
+        ) -> Handle;
+        fn GetCurrentThreadId() -> u32;
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn PostThreadMessageW(thread_id: u32, msg: u32, w_param: usize, l_param: isize) -> i32;
+    }
+
+    #[test]
+    fn b9_signalled_low_mem_event_does_not_busy_spin() {
+        let ev = unsafe { CreateEventW(ptr::null_mut(), 1, 1, ptr::null()) };
+        assert!(!ev.is_null());
+        let ev_raw = ev as usize;
+        let emitted = Arc::new(AtomicUsize::new(0));
+        let emitted_w = emitted.clone();
+        let (tid_tx, tid_rx) = std::sync::mpsc::channel::<u32>();
+        let handle = thread::spawn(move || unsafe {
+            // Force message queue creation before sending thread id.
+            let mut msg: Msg = std::mem::zeroed();
+            let _ = PeekMessageW(&mut msg, ptr::null_mut(), 0, 0, 0);
+            let _ = tid_tx.send(GetCurrentThreadId());
+            run_life_wait_loop(ev_raw as Handle, Duration::from_millis(250), || {
+                emitted_w.fetch_add(1, Ordering::SeqCst);
+            })
+        });
+        let tid = tid_rx.recv().unwrap();
+        thread::sleep(Duration::from_millis(120));
+        unsafe {
+            assert_ne!(PostThreadMessageW(tid, WM_QUIT, 0, 0), 0);
+        }
+        let wait_calls = handle.join().unwrap();
+        unsafe {
+            CloseHandle(ev);
+        }
+        assert_eq!(emitted.load(Ordering::SeqCst), 1);
+        assert!(
+            wait_calls <= 4,
+            "signalled low-memory handle busy-spun the monitor loop ({wait_calls} wait calls in 120 ms)"
+        );
     }
 }

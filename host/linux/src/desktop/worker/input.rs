@@ -212,7 +212,7 @@ pub(in crate::desktop) enum Action {
     Drawn(Box<surface::Event>),
     #[cfg(feature = "videos")]
     Played(Box<video::Event>),
-    #[cfg(feature = "commands")]
+    #[cfg(any(feature = "commands", feature = "app-code-life"))]
     Active(bool),
     #[cfg(feature = "commands")]
     Open(u64, String),

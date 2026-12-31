@@ -629,18 +629,29 @@ fn windows_five_services_rust_c_and_benchmarks() {
             assert_eq!(call_text(&mut app, "probeBgTask", vec![]), "life-ok");
 
             // Deliver real Win32 power & WTS session messages to our invisible HWND_MESSAGE monitor.
-            let cls: Vec<u16> = "ExactWindowsLifeMonitor\0".encode_utf16().collect();
+            let cls: Vec<u16> = "ExactWinLifeMessageWindow\0".encode_utf16().collect();
             let hwnd = unsafe { FindWindowExW(HWND_MESSAGE, 0, cls.as_ptr(), ptr::null()) };
-            if hwnd != 0 {
-                unsafe { SendMessageW(hwnd, WM_POWERBROADCAST, PBT_APMSUSPEND, 0) };
-                assert_eq!(call_text(&mut app, "lifeStatus", vec![]), "background");
-                unsafe { SendMessageW(hwnd, WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC, 0) };
-                assert_eq!(call_text(&mut app, "lifeStatus", vec![]), "foreground");
-                unsafe { SendMessageW(hwnd, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, 0) };
-                assert_eq!(call_text(&mut app, "lifeStatus", vec![]), "background");
-                unsafe { SendMessageW(hwnd, WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK, 0) };
-                assert_eq!(call_text(&mut app, "lifeStatus", vec![]), "foreground");
-            }
+            assert_ne!(hwnd, 0, "invisible HWND_MESSAGE monitor window must exist");
+            unsafe { SendMessageW(hwnd, WM_POWERBROADCAST, PBT_APMSUSPEND, 0) };
+            assert_eq!(call_text(&mut app, "lifeStatus", vec![]), "background");
+            unsafe { SendMessageW(hwnd, WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC, 0) };
+            assert_eq!(call_text(&mut app, "lifeStatus", vec![]), "foreground");
+            unsafe { SendMessageW(hwnd, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, 0) };
+            assert_eq!(call_text(&mut app, "lifeStatus", vec![]), "background");
+            unsafe { SendMessageW(hwnd, WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK, 0) };
+            assert_eq!(call_text(&mut app, "lifeStatus", vec![]), "foreground");
+
+            // B.8: suspend+resume and lock+unlock while window is inactive must keep background.
+            app.window_active(false);
+            assert_eq!(call_text(&mut app, "lifeStatus", vec![]), "background");
+            unsafe { SendMessageW(hwnd, WM_POWERBROADCAST, PBT_APMSUSPEND, 0) };
+            unsafe { SendMessageW(hwnd, WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC, 0) };
+            assert_eq!(call_text(&mut app, "lifeStatus", vec![]), "background");
+            unsafe { SendMessageW(hwnd, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, 0) };
+            unsafe { SendMessageW(hwnd, WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK, 0) };
+            assert_eq!(call_text(&mut app, "lifeStatus", vec![]), "background");
+            app.window_active(true);
+            assert_eq!(call_text(&mut app, "lifeStatus", vec![]), "foreground");
         }
         if lang == "rust" {
             rust_life_built = Some(life);

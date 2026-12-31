@@ -5,7 +5,7 @@
 //! sleep delay inhibitor lock (`Inhibit("sleep", ..., "delay")`) off the library's turn thread for
 //! `life::begin_background_task`, releasing the inhibitor FD on `end_task` / session close.
 
-use super::linux_dbus::*;
+use super::{linux_dbus::*, DesktopLifePusher};
 use exact_library_session::{
     abi, services::LifeBackend, LifeEvent, LifeTaskReply, Replies, ServiceReply, Token,
 };
@@ -30,6 +30,7 @@ struct ActiveTask {
 struct SharedLifeState {
     tasks: Mutex<BTreeMap<u64, ActiveTask>>,
     replies: Replies,
+    life_pusher: DesktopLifePusher,
 }
 
 struct MonitorControl {
@@ -176,17 +177,23 @@ pub struct LinuxLifeBackend {
 }
 
 impl LinuxLifeBackend {
-    pub fn new(app_id: String, replies: Replies) -> Self {
+    pub fn new(app_id: String, replies: Replies, life_pusher: DesktopLifePusher) -> Self {
         let bus_override = std::env::var("EXACT_LINUX_LOGIND_BUS")
             .ok()
             .filter(|s| !s.is_empty());
-        Self::new_with_bus(app_id, replies, bus_override)
+        Self::new_with_bus(app_id, replies, life_pusher, bus_override)
     }
 
-    pub fn new_with_bus(app_id: String, replies: Replies, bus_override: Option<String>) -> Self {
+    pub fn new_with_bus(
+        app_id: String,
+        replies: Replies,
+        life_pusher: DesktopLifePusher,
+        bus_override: Option<String>,
+    ) -> Self {
         let shared = Arc::new(SharedLifeState {
             tasks: Mutex::new(BTreeMap::new()),
             replies,
+            life_pusher,
         });
         let monitor = start_logind_monitor(shared.clone(), bus_override.clone());
         Self {
@@ -340,21 +347,9 @@ unsafe extern "C" fn on_prepare_for_sleep(
                 },
             );
         }
-        ctx.1.replies.push_life(
-            None,
-            LifeEvent {
-                kind: abi::life_kind::BACKGROUND,
-                task_id: 0,
-            },
-        );
+        ctx.1.life_pusher.set_system_awake(false);
     } else {
-        ctx.1.replies.push_life(
-            None,
-            LifeEvent {
-                kind: abi::life_kind::FOREGROUND,
-                task_id: 0,
-            },
-        );
+        ctx.1.life_pusher.set_system_awake(true);
     }
 }
 

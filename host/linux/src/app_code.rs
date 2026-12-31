@@ -416,8 +416,6 @@ pub struct AppCode {
     dev_nav: Option<std::path::PathBuf>,
     _file: Option<File>,
     life_pusher: DesktopLifePusher,
-    #[cfg(feature = "app-code-life")]
-    last_active: Option<bool>,
 }
 
 // `AppCode` is owned by one session; panics never cross its boundary.
@@ -561,8 +559,6 @@ impl AppCode {
             dev_nav: None,
             _file: None,
             life_pusher,
-            #[cfg(feature = "app-code-life")]
-            last_active: None,
         })
     }
 
@@ -808,17 +804,7 @@ impl Calls for AppCode {
 
     #[cfg(feature = "app-code-life")]
     fn window_active(&mut self, active: bool) {
-        if self.last_active != Some(active) {
-            self.last_active = Some(active);
-            self.life_pusher.push(exact_library_session::LifeEvent {
-                kind: if active {
-                    abi::life_kind::FOREGROUND
-                } else {
-                    abi::life_kind::BACKGROUND
-                },
-                task_id: 0,
-            });
-        }
+        self.life_pusher.set_window_active(active);
     }
 
     fn attach_platform_main(&self, hook: DesktopPlatformMainHook) {

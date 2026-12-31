@@ -611,3 +611,148 @@ fn app_identity_separates_dev_and_matches_api_app_dir() {
         assert_eq!(crate::library_http::app_state_dir(&dev), dev_dir);
     }
 }
+
+#[cfg(feature = "app-code-life")]
+#[test]
+fn b8_suspend_resume_while_window_inactive_never_sends_foreground() {
+    static SEEN_LIFE: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+
+    unsafe extern "C" fn open_life(_: *const abi::Host) -> *mut c_void {
+        Box::into_raw(Box::new(Vec::<u8>::new())).cast()
+    }
+    unsafe extern "C" fn turn_life(
+        app: *mut c_void,
+        events: *const abi::Batch,
+        work: *mut abi::Batch,
+    ) -> i32 {
+        let buf = &mut *app.cast::<Vec<u8>>();
+        buf.clear();
+        let ev = &*events;
+        let bytes = if ev.records.data.is_null() {
+            &[][..]
+        } else {
+            std::slice::from_raw_parts(ev.records.data, ev.records.length)
+        };
+        let mut out = Vec::new();
+        if let Ok(Value::List(items)) = Value::from_bytes(bytes) {
+            for item in items.iter() {
+                let Value::List(fields) = item else { continue };
+                let Some(Value::Number(k)) = fields.first() else {
+                    continue;
+                };
+                if *k as u8 == abi::event::LIFE {
+                    if let Some(Value::Number(kind)) = fields.get(1) {
+                        SEEN_LIFE.lock().unwrap().push(*kind as u8);
+                    }
+                } else if *k as u8 == abi::event::CALL {
+                    let id = match fields.get(1) {
+                        Some(Value::Number(n)) => *n,
+                        _ => 1.0,
+                    };
+                    out.push(Value::list(vec![
+                        Value::Number(f64::from(abi::work::ANSWER)),
+                        Value::Number(id),
+                        Value::Unit,
+                    ]));
+                }
+            }
+        }
+        *buf = Value::list(out).to_bytes();
+        (*work).records = abi::Bytes {
+            data: buf.as_ptr(),
+            length: buf.len(),
+        };
+        (*work).views = std::ptr::null();
+        (*work).view_count = 0;
+        0
+    }
+    unsafe extern "C" fn close_life(app: *mut c_void) {
+        drop(Box::from_raw(app.cast::<Vec<u8>>()));
+    }
+    extern "C" fn life_entry(_: *const abi::Platform) -> *const abi::Library {
+        static EXPORTS: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        let exports = EXPORTS.get_or_init(|| {
+            Value::list(vec![Value::list(vec![
+                Value::Number(f64::from(abi::export::SOURCE)),
+                Value::str("ping"),
+                Value::str(""),
+            ])])
+            .to_bytes()
+        });
+        static LIB: std::sync::OnceLock<abi::Library> = std::sync::OnceLock::new();
+        LIB.get_or_init(|| abi::Library {
+            version: abi::VERSION,
+            size: std::mem::size_of::<abi::Library>() as u32,
+            exports: abi::Bytes {
+                data: exports.as_ptr(),
+                length: exports.len(),
+            },
+            functions: std::ptr::null(),
+            function_count: 0,
+            open: open_life,
+            turn: turn_life,
+            release: release_probe,
+            close: close_life,
+            drop_view: None,
+        })
+    }
+
+    SEEN_LIFE.lock().unwrap().clear();
+    static ENTRIES: [abi::Entry; 1] = [life_entry];
+    let app: &'static AppLibraries = Box::leak(Box::new(AppLibraries::linked(&ENTRIES, "")));
+    let plan = exact_plan::builder::PlanBuilder::new(0, 0)
+        .finish()
+        .unwrap();
+    let mut app_code = AppCode::open_linked(
+        app,
+        &plan,
+        false,
+        AppIdentity::new("test.desktop.b8", false),
+    )
+    .unwrap();
+    let pusher = app_code.life_pusher();
+    // Open the library first.
+    app_code
+        .run_source_blocking("ping", &[], Duration::from_secs(2))
+        .unwrap();
+    // 1. Window becomes inactive -> BACKGROUND.
+    crate::Calls::window_active(&mut app_code, false);
+    // 2. System suspends then resumes while window is STILL inactive -> zero FOREGROUND.
+    pusher.set_system_awake(false);
+    pusher.set_system_awake(true);
+    // 3. Session locks then unlocks while window is STILL inactive -> zero FOREGROUND.
+    pusher.set_session_unlocked(false);
+    pusher.set_session_unlocked(true);
+    app_code
+        .run_source_blocking("ping", &[], Duration::from_secs(2))
+        .unwrap();
+    let seen = SEEN_LIFE.lock().unwrap().clone();
+    assert_eq!(
+        seen,
+        vec![abi::life_kind::BACKGROUND],
+        "suspend/resume or lock/unlock while window is inactive must emit only one BACKGROUND; got {seen:?}"
+    );
+    // 4. Window regains focus -> FOREGROUND; lock + suspend + resume (still locked) -> only BACKGROUND until unlock.
+    SEEN_LIFE.lock().unwrap().clear();
+    crate::Calls::window_active(&mut app_code, true);
+    crate::Calls::window_active(&mut app_code, true); // duplicate ignored
+    pusher.set_session_unlocked(false);
+    pusher.set_system_awake(false);
+    pusher.set_system_awake(true); // still locked -> stays BACKGROUND
+    assert!(!pusher.is_foreground());
+    pusher.set_session_unlocked(true); // unlocked with focused window -> FOREGROUND
+    assert!(pusher.is_foreground());
+    app_code
+        .run_source_blocking("ping", &[], Duration::from_secs(2))
+        .unwrap();
+    let seen2 = SEEN_LIFE.lock().unwrap().clone();
+    assert_eq!(
+        seen2,
+        vec![
+            abi::life_kind::FOREGROUND,
+            abi::life_kind::BACKGROUND,
+            abi::life_kind::FOREGROUND,
+        ],
+        "expected deduped FG -> BG -> FG sequence; got {seen2:?}"
+    );
+}
