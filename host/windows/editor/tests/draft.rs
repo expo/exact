@@ -205,6 +205,28 @@ fn seeded_a_write_of_the_apps_own_answers_no_edit() {
 }
 
 #[test]
+fn a_rejected_edit_is_not_made_again() {
+    let mut ledger = Ledger::new(Some("ab"));
+    let mut editor = Editor::open(&ledger);
+    let edits = ["c", "d"].map(|text| editor.append(text));
+    // The second edit was made before the editor saw the first answer.
+    for sent in &edits {
+        ledger.reject(sent);
+        assert!(!ledger.take(sent));
+    }
+    let written = editor.0.receive(&ledger.publish(), 100).unwrap();
+    assert_eq!(written.text, "ab");
+    assert!(written.sent.is_none() && !editor.0.waits());
+    // An edit that comes twice changes nothing.
+    let serial = ledger.serial();
+    ledger.reject(&edits[1]);
+    assert_eq!(ledger.serial(), serial);
+    let sent = editor.append("e");
+    assert!(ledger.take(&sent));
+    assert_eq!(ledger.text(), "abe");
+}
+
+#[test]
 fn a_refused_paste_leaves_the_text_and_the_selection() {
     let mut ledger = Ledger::new(Some("a🦊bc"));
     let mut editor = Editor::open(&ledger);

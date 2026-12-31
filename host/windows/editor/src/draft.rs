@@ -379,6 +379,15 @@ impl Ledger {
         self.serial += 1;
     }
 
+    /// Drop an edit that came after the field was locked. The editor takes the text back from
+    /// here and does not send the edit again, even one made before the app's last write.
+    pub fn reject(&mut self, sent: &Sent) {
+        if sent.revision > self.applied {
+            self.applied = sent.revision;
+            self.serial += 1;
+        }
+    }
+
     /// Keep out the paste that `sent` holds. The editor makes the later edits again without it.
     pub fn refuse(&mut self, sent: &Sent) {
         // The editor had seen the answers up to `sent.serial` when it made this edit.
