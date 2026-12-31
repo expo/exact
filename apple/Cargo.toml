@@ -20,7 +20,7 @@ event-streams = ["exact-core-plan/app-modules", "exact-core-engine/event-streams
 gestures = ["dep:exact-motion"]
 tier2-text = ["dep:exact-text-coretext", "dep:exact-text", "dep:exact-layout"]
 # The uniform renderer draws the text, so layout measures its font (LLP 1172.023.007 D4).
-uniform-text = ["tier2-text", "exact-core-engine/uniform", "dep:exact-uniform-text"]
+uniform-text = ["tier2-text", "dep:exact-uniform-text"]
 tier2-stress-lab = ["tier2-text", "dep:exact-text-typeset"]
 
 [dependencies]

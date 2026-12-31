@@ -41,6 +41,8 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
         // is always dark: its ground, a text and a border in it, and a light part in that. The last ones are
         // over the scroller: a box, and a panel with a scroller, a text field and a box over both. A symbol
         // is between them. After them, what is in a box with a material, and over it.
+        // Then a box over a symbol, a scroller over that box, a box over a symbol in the scroller, a box over
+        // both, and a symbol in it.
         let (red, green, blue) = ([0, 0, 255], [0, 255, 0], [255, 0, 0]);
         let page = |card, row| {
             let points = [
@@ -67,6 +69,11 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
                 (175, 115),
                 (175, 150),
                 (212, 150),
+                (170, 195),
+                (190, 190),
+                (200, 210),
+                (208, 215),
+                (220, 195),
             ];
             let colours = [
                 card,
@@ -92,6 +99,11 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
                 blue,
                 green,
                 blue,
+                red,
+                blue,
+                red,
+                blue,
+                green,
             ];
             points.into_iter().zip(colours).collect::<Vec<_>>()
         };
@@ -336,4 +348,28 @@ component Page:
     let out = workspace_root().join("target/macos-drawn-states");
     let exercise = include_str!("UniformStates.swift");
     crate::exercise_window(app.path(), &out, "States", exercise, false);
+}
+
+#[test]
+#[ignore = "builds a release app and reads its window with and without the keyboard"]
+fn the_uniform_renderer_shows_a_selection_and_no_button_of_the_menu_bar() {
+    let page = r##"component Page:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column width="100%" height="100%" color-scheme="light" background-color="#ffffff" padding=10:
+      button -exact-menu="status" aria-label="Tools" press=add:
+        text "Tools"
+      row width=100 height=80 background-color="SelectedItem":
+        text "█" font-size=80 line-height=1 font-family="monospace" color="SelectedItemText" testId="letter"
+"##;
+    let app = tempfile::tempdir().unwrap();
+    let id = json!({"id": "com.example.selection", "name": "Selection"});
+    let manifest = json!({"name": "Selection", "app": id, "renderer": "uniform"});
+    std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    std::fs::write(app.path().join("app.contract"), page).unwrap();
+    let out = workspace_root().join("target/macos-drawn-selection");
+    let exercise = include_str!("UniformSelection.swift");
+    crate::exercise_window(app.path(), &out, "Selection", exercise, false);
 }

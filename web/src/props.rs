@@ -706,6 +706,17 @@ fn expression(
         return Ok(routes::link(plan, code, value).0);
     }
     let (name, printer) = row(id, tag, namespace)?;
+    if id == PropId::ImageSource
+        && tag == "img"
+        && !plan.facts.asset_urls.is_empty()
+        && !exact_plan::bytecode::is_literal(plan, plan.code(code))
+        && serde_json::from_str::<String>(value).is_err()
+    {
+        // Keep the authored spelling beside the published URL. Only a change of spelling
+        // can retry the same file. Repainting a row after an error must not retry it again.
+        let url = plan.facts.live_rows.borrow_mut().image("$source");
+        return Ok(format!("...($source=>({{$source,src:{url}}}))({value})"));
+    }
     let value = if matches!(printer, Printer::Presence | Printer::InversePresence) {
         let (yes, no) = if printer == Printer::Presence {
             ("\"\"", "null")
@@ -1337,6 +1348,36 @@ pub(crate) fn attribute_at(
         out = out.replacen(" aria-label=", " alt=", 1);
     }
     Ok(out)
+}
+
+// A deferred image can report complete before the browser selects a source. WebKit
+// needs the failed source removed before it will fetch the same URL again.
+pub(crate) fn image_writer(direct: bool) -> String {
+    // A direct binding starts with its slot value. A cold patch keeps the published
+    // row without visiting its attributes. Other patches learn the spelling on first use.
+    let (url, previous) = if direct {
+        ("=$image(v)", "n._source")
+    } else {
+        ("", "n._source??n._row?.attrs?.$source")
+    };
+    format!(
+        "function image(n,v,u{url}){{const s=n.getAttribute('src'),p={previous};n._source=v;\
+         if(s!==u||p!=null&&p!==v&&n.complete&&!n.naturalWidth&&n.currentSrc){{\
+         if(s===u)n.removeAttribute('src');n.setAttribute('src',u)}}}}"
+    )
+}
+
+pub(crate) fn image_aliases(plan: &Plan) -> bool {
+    // An opening page also writes the images of the routes it can mount.
+    !plan.facts.asset_urls.is_empty()
+        && plan.view_nodes().any(|(site, node)| {
+            node.node_type == NodeType::Image as u8
+                && crate::plan::first_prop(plan, &node, PropId::ImageSource).is_some_and(|b| {
+                    !exact_plan::bytecode::is_literal(plan, plan.code(b.expr))
+                        && !artwork::dynamic(plan, &node)
+                        && artwork::address(plan, site, b.expr)
+                })
+        })
 }
 
 pub(crate) fn image_runtime(plan: &Plan) -> String {

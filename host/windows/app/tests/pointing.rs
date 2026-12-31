@@ -300,6 +300,9 @@ component Edit:
     assert_eq!(log(&display), "in out ");
 
     send(&mut display, Stroke("BrowserBack", Held::default(), false));
+    // The mouse has not moved since the sheet closed.
+    assert_eq!(log(&display), "in out ");
+    send(&mut display, Move(31, 20));
     assert_eq!(log(&display), "in out in ");
     send(&mut display, Wheel(20, 20, 30.));
     send(&mut display, Pan(20, 20, 30.));

@@ -207,7 +207,14 @@ pub(super) fn stage(
     }
     let mut identity = app.id.clone();
     if let Some(selected) = queries {
-        let names = exact_core_plan::app_sources(plan);
+        let names: Vec<String> = exact_core_plan::app_sources(plan)
+            .into_iter()
+            .filter(|name| {
+                !app.app_code
+                    .as_ref()
+                    .is_some_and(|c| c.sources.iter().any(|s| s == name))
+            })
+            .collect();
         // An edit to the data crate replaces the program even when the plan stays the same.
         let hash = if selected.supply == exact_engine_carrier::Supply::Sdk {
             let mut hash = Sha256::new();
@@ -317,7 +324,15 @@ fn queries(
     app: &mut api::App,
 ) -> Result<Option<exact_engine_carrier::live::Selection>, String> {
     use exact_engine_carrier::live;
-    if !exact_core_plan::has_app_sources(plan) || !live::unanswered(root) {
+    let remaining: Vec<String> = exact_core_plan::app_sources(plan)
+        .into_iter()
+        .filter(|name| {
+            !app.app_code
+                .as_ref()
+                .is_some_and(|c| c.sources.iter().any(|s| s == name))
+        })
+        .collect();
+    if remaining.is_empty() || !live::unanswered(root) {
         return Ok(None);
     }
     let manifest = contract::Manifest::read(root)?;
@@ -331,7 +346,7 @@ fn queries(
     // Admission still checks the rest of the plan if this provider fails.
     // The author chose Rust, so a missing app.ts export is no further error.
     app.providers = Some("queries:".into());
-    let names = exact_core_plan::app_sources(plan).join(", ");
+    let names = remaining.join(", ");
     if !manifest.data_actor().is_empty() {
         return Err(format!(
             "Remove dataActor for rust.module.package `{package}` or export {names} from app.ts."

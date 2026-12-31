@@ -169,6 +169,7 @@ row_hooks! {
     modal_keys: bool = false,
     bound_dialog: bool = false,
     press_keys: bool = false,
+    styled_markdown: bool = false,
     focus_path: bool = false,
     client_shell: bool = false,
     menu_pointer: bool = false,

@@ -554,7 +554,7 @@ fn chrome_bar_sources() -> (String, String, Vec<PathBuf>) {
             "MenuWindow.didBecomeKey",
         );
     let chrome_src = format!(
-        "{}\n{}\n{}\nextension SessionView {{\n{}\n}}\n{join}\n{commands}\n{}\n{}\n{}\n{}\n{}\n",
+        "{}\n{}\n{}\nextension SessionView {{\n{}\n}}\n{join}\n{commands}\n{}\n{}\n{}\n{}\n{}\n{}\n",
         fs::read_to_string(swift.join("Chrome.swift")).unwrap(),
         &search[start_place..end_place],
         include_str!("../../swift/ChromeProminence.swift"),
@@ -564,6 +564,7 @@ fn chrome_bar_sources() -> (String, String, Vec<PathBuf>) {
         include_str!("../../swift/SheetBar.swift"),
         include_str!("../../system-bars/BarScheme.swift"),
         include_str!("../../swift/BarInk.swift"),
+        include_str!("../../toolbar/BottomAction.swift"),
     );
     let style = exact_core_plan::measured_button_style("bordered-prominent").unwrap();
     let harness =
