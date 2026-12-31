@@ -148,7 +148,6 @@ pub fn unsupported(missing: &BTreeMap<String, usize>) -> String {
         "command.openURL" => Some(OPEN_REPAIR),
         "value.prop.dropAccept" => Some(DROP_REPAIR),
         super::videos::CONTROLS => Some(super::videos::CONTROLS_REPAIR),
-        "command.motion" => Some(exact_core_link::MOTION_REPAIR),
         _ => None,
     }) {
         advice.push_str(". ");

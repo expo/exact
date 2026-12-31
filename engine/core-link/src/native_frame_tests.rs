@@ -23,7 +23,7 @@ fn bundled_page_refuses_navigation_without_changing_its_sandbox() {
 }
 
 #[test]
-fn android_frames_only_veto_links_in_inline_documents() {
+fn android_frames_require_an_unconditional_veto_and_a_sandbox() {
     let source = r#"component App
   state last = ""
   action went(e: FrameNavigation)
@@ -39,9 +39,11 @@ fn android_frames_only_veto_links_in_inline_documents() {
         require_presenters(&contract::compile(src).unwrap(), Some(android_targets()[0]))
     };
     check(&passive).unwrap();
+    for page in [&passive, &vetoed] {
+        check(&page.replace("data:text/html,Hello", "https://example.com/")).unwrap();
+    }
     for bad in [
-        vetoed.replace("data:text/html,Hello", "https://example.com/"),
-        passive.replace("data:text/html,Hello", "https://example.com/"),
+        passive.replace("data:text/html,Hello", "http://example.com/"),
         passive.replace(r#" sandbox="""#, ""),
         passive.replace(
             "preventDefault()",

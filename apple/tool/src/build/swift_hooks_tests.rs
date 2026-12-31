@@ -147,16 +147,25 @@ fn ibex_carrier_hooks_are_empty_stubs_until_opted_in() {
     assert!(!plain.contains("installIbexCarrier"));
     assert!(!plain.contains("pumpIbexCarrier"));
 
-    let mut wired = String::new();
-    SwiftHooks {
+    let mut hooks = SwiftHooks {
         ibex_carrier: true,
         ..SwiftHooks::default()
-    }
-    .emit(&mut wired);
+    };
+    let mut wired = String::new();
+    hooks.emit(&mut wired);
     assert!(wired.contains("IbexCarrierHost.loadBundled(plan: $0)"));
     assert!(!wired.contains("DeliveryHost"));
     assert!(!wired.contains("LiveDevReloader"));
 
+    assert!(!wired.contains("useWindowPlan"));
+    hooks.window_host = true;
+    hooks.in_app_abi = true;
+    for delivery in [DeliveryHooks::None, DeliveryHooks::View] {
+        hooks.delivery = delivery;
+        let mut window = String::new();
+        hooks.emit(&mut window);
+        assert!(window.contains("carrier?.useWindowPlan { (UIApplication.shared.delegate as? AppDelegate)?.loadedExactApp }"));
+    }
     let mut resident_wired = String::new();
     SwiftHooks {
         ibex_carrier: true,

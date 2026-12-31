@@ -128,6 +128,7 @@ struct MacInlineHits {
 struct MacBorderLayers {
   func layout(_ view: NSView) {}
 }
+func macShadowBackground(_ view: NSView) -> CALayer? { nil }
 struct MacBackground {
   func reset() {}
   func painted(_ layer: CALayer?) {}

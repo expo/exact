@@ -837,6 +837,8 @@ impl Program {
             ("showPicker", 1) => false,
             #[cfg(feature = "canvas-capture")]
             ("captureScreenshot", 3) if !plan.surfaces.is_empty() => false,
+            // With no player every change already takes effect at once.
+            ("motion", 1) => false,
             #[cfg(feature = "motion")]
             (name, 1) if name.starts_with(exact_plan::MOTION_THEN) => false,
             // It does nothing in an app without an `iframe`.

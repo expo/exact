@@ -8,7 +8,7 @@ use crate::{
     projection::styles::{disposition, Disposition},
     resource::quote,
 };
-use exact_kernel_style::style::offset::Offset;
+use exact_kernel_style::style::{offset::Offset, space::Transform};
 use exact_kernel_style::{StyleId, StyleMask};
 use exact_plan::{BindingsId, BindingsRow};
 use std::collections::BTreeMap;
@@ -320,11 +320,13 @@ impl Site<'_> {
         if !crate::projection::nodes::keep_style(tag, b.id, b.written) {
             return Ok(());
         }
-        if crate::projection::styles::region_length(style)
-            && exact_kernel_style::NodeType::from_wire(
+        let node_type = || {
+            exact_kernel_style::NodeType::from_wire(
                 plan.node(exact_plan::NodesId(node_site as u32)).node_type,
             )
-            .is_some_and(crate::projection::styles::svg_region)
+        };
+        if crate::projection::styles::region_length(style)
+            && node_type().is_some_and(crate::projection::styles::svg_region)
         {
             let row = style;
             style_scope.svg_length = Some(row);
@@ -513,6 +515,14 @@ impl Site<'_> {
                 exact_plan::Value::Option(Some(payload)) => payload.as_ref(),
                 value => value,
             };
+            if style == StyleId::Transform
+                && node_type().and_then(|ty| ty.svg_tag()).is_some()
+                && value.as_str().and_then(Transform::tilt).is_some()
+            {
+                return Err(
+                    "SVG takes affine transforms. Put the tilt on a surrounding box.".into(),
+                );
+            }
             if style == StyleId::LetterSpacing && value.as_str() == Some("normal") {
                 return Ok(quote("letter-spacing:normal;"));
             }

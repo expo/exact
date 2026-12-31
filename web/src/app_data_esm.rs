@@ -30,6 +30,8 @@ pub(crate) struct AppModule {
     /// Local names backed by app.ts, app.rs or a typed package operation.
     pub(crate) exports: BTreeSet<String>,
     pub(super) assets: BTreeMap<String, Vec<u8>>,
+    /// The standalone entry includes app.ts.
+    pub(crate) typescript: bool,
     pub(crate) local_imports: bool,
     pub(crate) owned_sources: bool,
     pub(crate) client: Option<Client>,
@@ -468,6 +470,7 @@ pub(crate) fn prepare_with_direct(
         inputs,
         AppModule {
             asset_path: path(0),
+            typescript: true,
             local_imports: local,
             client,
             exports: required_exports.iter().cloned().collect(),
@@ -1215,7 +1218,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         )
     };
     let keeps_records = plan.facts.keeps_records.get()
-        && crate::number_rows::repeats(plan, |row| resource(plan, row));
+        && crate::number_rows::repeats(plan, |_, row| resource(plan, row));
     let [answer, late_answer] = [("row", "out"), ("cur", "val")].map(|(row, value)| {
         let answer = format!("{row}.decode({value})");
         if keeps_records {
