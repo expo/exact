@@ -391,10 +391,20 @@ span in one walk. Across an unchanged gap, the order cursor skips
 whole subtrees by logical count, including rows of zero width
 (`skipping_a_subtree_counts_hidden_rows_and_keeps_the_remaining_length`).
 
-In a keyed list among siblings, check the common prefix and any common
-suffix at unchanged indices against their items, reads and local writes.
-Replace the entire intervening span together so a move cannot cross a
-retained row. On a trim include the last surviving row in the replacement.
+In a keyed list among siblings, check the common prefix and suffix
+against their items, reads and local writes. A root rendered by sites
+can keep a suffix at new positions if the plan never loads an index.
+Otherwise the indices must match. Replace the intervening span together
+so a move cannot cross a retained row. When a deletion leaves no new
+row in that span, include the first row of the suffix to account for
+the removed children. A tail trim can use an empty span.
+Beside a virtualized list, selecting a row, inserting at the front and
+removing the first item each render one node at both 70 and 2,400 rows.
+In a stack inside a tab panel the same edits render two nodes each,
+and Back renders one. The renderer still checks the keys and charges
+retained windows against the same string limit as a full render
+(`changing_shapes_beside_a_window_or_in_a_panel`).
+
 Retire old paths even if they emitted no rows. Replacing the first or
 last of three counters skips the other two buttons and labels.
 Restoring the removed counter starts its count at zero

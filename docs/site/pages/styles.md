@@ -223,6 +223,16 @@ A bare number in `line-height` is a multiple that each element applies to its ow
 
 A number suits text of several sizes.
 
+On iOS and macOS, use `line-height="-exact-tight"` or `line-height="-exact-loose"` to let a system text style choose the distance between baselines. The first baseline stays in place. The adjustment follows the text size and applies to selectable text too. A font without the requested adjustment keeps its normal spacing. In a widget, omit `line-height` or use a multiple such as `1.5`.
+
+```contract
+component App:
+  view:
+    column width="9rem" gap=12:
+      text "A short note below the photo." font="-exact-footnote" line-height="-exact-tight"
+      text "The train runs every half hour on weekdays." font="-exact-body" line-height="-exact-loose" user-select="text"
+```
+
 On iOS, macOS and Android, and in a `text` outside a button on Windows, `line-height="-exact-gap(4px)"` puts room between lines and leaves each line the height that its text style or font gives.
 
 ```contract
@@ -883,6 +893,8 @@ A `text` with `press` needs a `role`. A `button` or `link` cannot go inside a `t
 | `href`, or `press` with a `role` | Yes | Yes | No | Yes |
 
 `exact check` does not report the missing ones yet. On iOS, macOS and Linux, a percentage and the padding above and below an inner `text` have no effect. iOS and macOS draw only `solid` and `inset` borders there, and `exact check` refuses the others. Linux draws only `solid` borders, on any element, and `exact build linux` refuses the others. To open a card beside a word under the pointer, see [Place a card beside the hovered element](interactions.md#place-a-card-beside-the-hovered-element). On Linux, put a `button` or `link` beside the paragraph.
+
+A native app can wrap the whole paragraph by the `white-space` of the outer `text`, whatever an inner `text` says. A line can then break inside an inner `text` with `white-space="nowrap"`, which the web keeps together. Put a no-break space, `"\u{a0}"`, between words that must stay on one line.
 
 ### Make the links of a Markdown text work
 

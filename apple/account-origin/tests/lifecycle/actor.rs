@@ -155,11 +155,10 @@ fn login_changes(target: &str) {
     check(&mut host, 1.);
     assert_eq!(host.profile().as_deref(), Some(ACCOUNTS[1]));
     let sent = host.carrier.bearers();
-    // Reset asks for the profile again under the refreshed login.
+    // Restarting asks for the profile again under the same login.
     assert_eq!(sent.len(), 4);
-    assert_ne!(sent[0], sent[1]);
     assert_eq!(sent[1], sent[2]);
-    assert!(!sent[..3].contains(&sent[3]));
+    assert!(sent[0] != sent[1] && !sent[..3].contains(&sent[3]));
 }
 
 fn queue_replies(host: &mut Host, button: &str) {

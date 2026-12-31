@@ -2549,6 +2549,17 @@ A closed window discards pending wakes and releases the session after the
 active turn returns. File I/O and JS execution never borrow an AppKit
 object or a live session on the worker.
 
+A standalone app with one window can put one `beforeunload` listener on a
+permanent root view. Finish composition and commit the current edit before
+asking about a close or quit. A veto also prevents hiding the window. If the
+app declares `cancelClose()`, hold a vetoed quit with `.terminateLater`
+until `close()` approves or `cancelClose()` declines. Otherwise cancel
+immediately so a veto alone cannot stall logout. During a deferred quit,
+deliver HTTP replies and timer wakes in AppKit's modal loop because the
+main dispatch queue can be blocked. The AppKit tests
+`beforeunload_reviews_close_and_quit` and `beforeunload_kept_http` check
+marked text, both replies and an HTTP save during quit.
+
 During workspace review (LLP 1115.002), suspend edits and cancel timer
 wakes in each window. When the workspace binds Save, also hold the live
 clock at its last sample so the button press cannot trigger an autosave.

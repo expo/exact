@@ -517,15 +517,17 @@ pub(crate) fn run_apple_background(
     #[cfg(all(exact_app_library, exact_app_http))]
     let outcome = {
         if let Some(h) = http_hooks {
-            let hooks = crate::library_http::Hooks {
+            let hooks = crate::library_http::ExactLibraryHttpHooks {
                 open: h.open,
                 start: h.start,
+                read_next: h.read_next,
+                push_body: h.push_body,
                 cancel: h.cancel,
                 close: h.close,
             };
             match exact_library_session::network::Network::new(
                 grants,
-                Arc::new(move || hooks.open_client()),
+                Arc::new(move || crate::library_http::open_client_from_hooks(hooks)),
             ) {
                 Ok((make_http, _closes)) => run_background_task(
                     library,

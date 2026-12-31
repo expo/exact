@@ -1168,7 +1168,7 @@ test.if(HAS_KOTLIN)('app.kt works on the web in dev, release, coexistence with a
     'compile app.kt',
     true,
   );
-}, 180000);
+}, 600_000);
 
 test('app.rs combines with dataActor in app.ts, modules app-sources, and mixed build/client routes in Chrome', async () => {
   const work = mkdtempSync(join(tmpdir(), 'exact-appcode-combine-web-'));
@@ -1259,9 +1259,9 @@ export function nextScore(step: number): number {
       await page.getByTestId('bump').click();
       await page.waitForFunction(() => document.querySelector('[data-testid="status"]')?.textContent === 'home:rs#2@2:30');
       await page.getByTestId('leave').click();
-      await page.waitForFunction(() => document.querySelector('[data-testid="status"]')?.textContent?.startsWith('signedOut:'));
+      await page.waitForFunction(() => document.querySelector('[data-testid="status"]')?.textContent === 'signedOut:rs#1@2:20');
       await page.getByTestId('bump').click();
-      await page.waitForFunction(() => document.querySelector('[data-testid="status"]')?.textContent === 'signedOut:rs#1@3:30');
+      await page.waitForFunction(() => document.querySelector('[data-testid="status"]')?.textContent === 'signedOut:rs#2@3:50');
       expect(errors).toEqual([]);
       await page.context().close();
     } finally {

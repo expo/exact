@@ -49,10 +49,13 @@ fn seeded_macos_account_selects_one_archive_and_its_own_startup() {
             };
             assert!(matches(&selected), "{name}, release={release}");
             if selected.origin {
+                selected.router = true;
                 selected.haptic_commands = true;
+                let (_, swift) = emit_links(&selected);
+                assert_eq!(swift.contains("let exact_session_back = "), local);
                 let owner = if expected { "account" } else { "origin" };
                 let drain = format!("let takeHapticCommands = exact_{owner}_view_take_haptics\n");
-                assert!(emit_links(&selected).1.contains(&drain), "{name}");
+                assert!(swift.contains(&drain), "{name}");
             }
             // Drop the hooks from the account build or leak them into another product.
             selected.account = if expected { None } else { account.clone() };

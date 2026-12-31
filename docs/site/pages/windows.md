@@ -88,7 +88,7 @@ Linux and Windows refuse `window` on a link, and `target` on a link into the app
 
 ### Finish work before a window closes
 
-On Linux, an action on `beforeunload` runs when a person closes the window or chooses Quit from a status item. Call `preventDefault()` to keep the window open. Call `close()` when the work is done, which does not ask again:
+On macOS and Linux, an action on `beforeunload` runs when a person closes the window. On macOS it also runs when the app receives a quit request. On Linux it runs when a person chooses Quit from a status item. Call `preventDefault()` to keep the window open. Call `close()` when the work is done, which does not ask again:
 
 ```contract
 component App:
@@ -104,8 +104,12 @@ component App:
         button "Close without saving" press=discard
 ```
 
+On macOS, put the listener in a standalone app with one window. The close button and ⌘W ask before hiding a window kept by `keepRunning` or a status item. Calling `hideWindow()` directly skips the question. ⌘Q and Quit from the Dock ask even when the window is hidden. A veto brings the window back.
+
+To answer after a save on macOS, include both `close()` and `cancelClose()` in the app. Call `close()` on success to finish the original close or quit. Call `cancelClose()` when the person stays or the save fails. Every vetoed quit needs an answer, since macOS can be waiting to log out or restart. Without a call to `cancelClose()` in the app, a veto cancels Quit immediately and a later `close()` closes only the window.
+
 - Put the one listener on a root view outside any `if` or `for`. `exact check linux` refuses it elsewhere, and in an app with a collection, an account, reminders, live activities, live updates (`updates` with `mode` set to `live`), server regions or a game.
-- Hiding the window to a status item does not ask. If the app keeps a hidden window, the window comes back.
+- On Linux, hiding the window to a status item does not ask. If the app keeps a hidden window, the window comes back.
 - A sign-out that closes other windows does not ask them.
 - On the web, the browser [asks the person itself](../../@main/web/INTERACTIONS.md).
 
