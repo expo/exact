@@ -32,6 +32,7 @@ paths = [
     "modules/packages/clipboard",
     "modules/packages/dictionary",
     "modules/packages/vision/tests/corners.png",
+    "modules/packages/vision/tests/sideways.jpg",
     "modules/packages/vision/tests/visitor/app.ts",
     "modules/schema/src/local/install/fit-actions",
     "modules/schema/src/local/install/reading-text",
