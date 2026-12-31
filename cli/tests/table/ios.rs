@@ -6,6 +6,8 @@ mod background;
 mod device;
 #[path = "ios/events.rs"]
 mod events;
+#[path = "ios/header_menu.rs"]
+mod header_menu;
 #[path = "ios/percentages.rs"]
 mod percentages;
 
