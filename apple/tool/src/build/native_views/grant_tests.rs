@@ -665,6 +665,8 @@ fn two_providers_cannot_both_receive_a_spotlight_selection() {
 
 #[test]
 fn age_range_signs_only_for_a_linked_call_and_reads_link_no_sheet() {
+    use exact_module_schema::local::age_range::PACKAGE_ID;
+
     let app = tempfile::tempdir().unwrap();
     let fixture = root().join("modules/packages/age-range/tests/search");
     fs::copy(fixture.join("app.json"), app.path().join("app.json")).unwrap();
@@ -689,16 +691,18 @@ fn age_range_signs_only_for_a_linked_call_and_reads_link_no_sheet() {
         serde_json::to_value(&app.devices).unwrap()["com.apple.developer.declared-age-range"]
             == true
     };
-    let plain = compile("use requestAgeRange from \"@exact/age-range\"\ncomponent App:\n  view:\n    text \"Local\"\n");
+    let plain = compile(&format!(
+        "use requestAgeRange from \"{PACKAGE_ID}\"\ncomponent App:\n  view:\n    text \"Local\"\n"
+    ));
     assert!(!plain.selected() && !signs(&plain));
-    let reads = compile(
-        r#"use isEligibleForAgeFeatures, AgeEligibility from "@exact/age-range"
+    let reads = compile(&format!(
+        r#"use isEligibleForAgeFeatures, AgeEligibility from "{PACKAGE_ID}"
 component App:
   resource check = isEligibleForAgeFeatures() as shape AgeEligibility
   view:
     text check.status
-"#,
-    );
+"#
+    ));
     assert!(signs(&reads));
     let provider = &reads.providers[0];
     assert_eq!(provider.sources.len(), 2);
