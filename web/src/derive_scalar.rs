@@ -181,12 +181,14 @@ fn forwarded_resource(plan: &Plan, id: u32) -> Option<String> {
 // Share only plain slot names, after projection and removal of covered fields.
 pub(super) fn group_slots(plan: &Plan, id: u32, deps: &mut Vec<String>) {
     const WIDTH: usize = 32;
+    let d = &plan.derives[id as usize];
     if deps.len() < WIDTH
         || !plan.facts.release_single_session
         || plan.facts.tx_split
         || plan.facts.development
         || plan.facts.test_hooks
-        || effects(plan, plan.derives[id as usize].body).instance
+        || !plan.repeated(d.owner)
+        || effects(plan, d.body).instance
     {
         return;
     }

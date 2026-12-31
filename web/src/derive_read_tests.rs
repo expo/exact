@@ -1437,3 +1437,36 @@ $withSlots(()=>read(13,12));
         prelude(&plan),
     ));
 }
+
+#[test]
+fn wide_slot_reads_outside_a_list_stay_in_the_reader() {
+    let states: String = (0..32).map(|i| format!("  state count{i} = 0\n")).collect();
+    let sum = (0..32)
+        .map(|i| format!("count{i}"))
+        .collect::<Vec<_>>()
+        .join(" + ");
+    for (list, shared) in [("", false), ("      for line in [1, 2] key=line:\n", true)] {
+        let pad = if shared { "  " } else { "" };
+        let app = contract::compile(&format!(
+            r#"component App:
+{states}  state orders = [1, 3]
+  view:
+    column:
+{list}{pad}      match first(orders):
+{pad}        case some(order):
+{pad}          let total = order + {sum}
+{pad}          text total.toString()
+{pad}        case none:
+{pad}          text "No orders"
+"#
+        ))
+        .unwrap();
+        let mut plan = Plan::new(&app);
+        plan.facts.release_single_session = true;
+        plan.facts.joined.set(true).unwrap();
+        plan.facts.derive_cache.set(true);
+        define(&plan, 0).unwrap();
+        assert_eq!(prelude(&plan).contains("$readSlots("), shared);
+        assert_eq!(crate::expr::Helper::SlotGroup.needed(&plan), shared);
+    }
+}
