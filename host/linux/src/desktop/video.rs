@@ -19,7 +19,8 @@ use std::{
     cell::{Cell, RefCell},
     sync::{mpsc::Sender, Arc, Mutex},
 };
-use stream::Room;
+pub(super) use stream::Rates;
+use stream::{Guide, Room};
 
 /// What the app asks of a video.
 pub(super) struct Packet {
@@ -105,6 +106,9 @@ pub(super) struct ViewData {
     app: RefCell<Option<Sender<Action>>>,
     /// A video without an address, or with one that the window may not read, has no player.
     player: RefCell<Option<(VideoFacts, Option<Player>)>>,
+    /// Chooses the renditions of the player's stream.
+    guide: RefCell<Guide>,
+    rates: RefCell<Rates>,
     picture: RefCell<Option<gdk::Texture>>,
     /// The video has played or moved, so its own picture shows in place of the poster.
     began: Cell<bool>,
@@ -113,6 +117,8 @@ pub(super) struct ViewData {
     opened: Cell<u32>,
     fit: Cell<u32>,
     edges: Cell<[f32; 4]>,
+    /// The size of the box, borders included.
+    size: Cell<(i32, i32)>,
 }
 
 /// The poster as the box shows it.
@@ -171,20 +177,26 @@ impl WidgetImpl for ViewData {
 }
 
 impl View {
-    pub fn new(app: Sender<Action>) -> Self {
+    pub fn new(app: Sender<Action>, rates: Rates) -> Self {
         let view: Self = glib::Object::new();
         view.set_overflow(Overflow::Hidden);
         view.imp().app.replace(Some(app));
+        view.imp().rates.replace(rates);
+        view.connect_scale_factor_notify(|view| view.imp().guide.borrow().fit(view.room()));
         view
     }
 
     pub fn apply(&self, c: &Control, sources: &mut raster::Sources) {
         let Some(packet) = &c.video else { return };
         let data = self.imp();
-        if data.fit.replace(packet.fit) != packet.fit
-            || data.edges.replace(packet.edges) != packet.edges
-        {
+        let framed = data.fit.replace(packet.fit) != packet.fit
+            || data.edges.replace(packet.edges) != packet.edges;
+        if framed {
             self.queue_draw();
+        }
+        let size = (c.rect.w, c.rect.h);
+        if data.size.replace(size) != size || framed {
+            data.guide.borrow().fit(self.room());
         }
         let mut player = data.player.borrow_mut();
         match &mut *player {
@@ -209,6 +221,18 @@ impl View {
     pub fn seek(&self, second: f64) {
         if let Some((_, Some(player))) = &*self.imp().player.borrow() {
             player.seek(second);
+        }
+    }
+
+    fn room(&self) -> Room {
+        let data = self.imp();
+        let ([top, right, bottom, left], (w, h)) = (data.edges.get(), data.size.get());
+        let pixels = |length: i32, edges: f32| {
+            ((length as f32 - edges).max(0.) * self.scale_factor() as f32).round() as u32
+        };
+        Room {
+            size: (pixels(w, left + right), pixels(h, top + bottom)),
+            fit: data.fit.get(),
         }
     }
 
@@ -271,22 +295,11 @@ impl View {
         };
         // A person can pay for each byte of a metered connection.
         let best = packet.facts.best && !gio::NetworkMonitor::default().is_network_metered();
-        let room = best.then(|| {
-            let [top, right, bottom, left] = packet.edges;
-            let pixels = |length: i32, edges: f32| {
-                ((length as f32 - edges).max(0.) * self.scale_factor() as f32).round() as u32
-            };
-            Room {
-                size: (
-                    pixels(c.rect.w, left + right),
-                    pixels(c.rect.h, top + bottom),
-                ),
-                cover: packet.fit == 3,
-            }
-        });
+        let guide = Guide::new(self.room(), best, self.imp().rates.borrow().clone());
+        self.imp().guide.replace(guide.clone());
         let (show, mut pictures) = newest();
         let ticks = packet.ticks;
-        let player = Player::open(uri, room, packet.facts.clone(), move |said| match said {
+        let player = Player::open(uri, guide, packet.facts.clone(), move |said| match said {
             Said::Picture(picture) => {
                 let ((w, h), format) = (picture.size, gdk::MemoryFormat::R8g8b8x8);
                 let shown = gdk::MemoryTexture::new(w, h, format, &picture.rgbx, picture.stride);

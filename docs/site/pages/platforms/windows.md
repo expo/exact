@@ -563,7 +563,7 @@ $to.Dispose(); $copy.Dispose()
 | Files | `input type="file"` with `accept`, `multiple` and `webkitdirectory`, and [`showPicker`](../controls.md#which-control-each-host-draws) with the `id` of a file input | `showPicker` with the `id` of another control |
 | Controls | Buttons, checkboxes, radio buttons, switches, sliders, `select`, `input type="color"`, progress bars, and `details` with a `summary`, `open` and `toggle` | `details` missing `open` or `toggle` |
 | Pointer | `press` (use `stopPropagation()` to keep a press or key from reaching an enclosing control), [`hover` with a boolean and an optional `PointerEvent` or `HoverEvent`](../interactions.md#place-a-card-beside-the-hovered-element), and [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](../interactions.md#track-one-hold) from the mouse | `wheel`, `pan`, `dblclick`, `longpress` and the swipes |
-| Pictures | Packaged PNG, JPEG and static WebP, pictures over HTTP, [JPEG photos up to 64 megapixels](#show-large-photos), [HEIC and AVIF photos](#show-heic-and-avif-photos), `symbol:` icons, and SVG whose [shapes follow data](../motion.md#animate-a-drawing) | Animated vectors |
+| Pictures | Packaged PNG, JPEG and static WebP, other packaged formats with a Rust decoder, pictures over HTTP, [JPEG photos up to 64 megapixels](#show-large-photos), [HEIC and AVIF photos](#show-heic-and-avif-photos), `symbol:` icons, and SVG whose [shapes follow data](../motion.md#animate-a-drawing) | Animated vectors |
 | Video | [One bundled MP4](#play-part-of-a-video), playback of a part, loops, `fastSeek`, and the events `play`, `playing`, `pause`, `seeked`, `ended`, `error`, `timeupdate`, `durationchange` and `ratechange` | Remote video, built-in controls and a separate `audio` element |
 | Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, `navigate`, `traverseHistory`, `stopLoading`, the [events of a web page](../contract-grammar.md#frames-and-canvases), and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | The events of a web page on a document of the app, except `navigate` with `sandbox=""` |
 | Motion | `translate`, `rotate`, [`scale`](../motion.md#animate-a-change-with-transition), a 2D `transform` list and `transform-origin`. [`transition` and `keyframes`](#move-an-awning) play these, `opacity` and `background-color`. | Transitions and `keyframes` of other properties, `-exact-exit-animation`, 3D transforms, `box-shadow`, `text-shadow` and `filter` |
@@ -745,9 +745,9 @@ component App:
 
 An `image` can show a HEIC or AVIF still from the web, or one that the app's [own Rust](#call-win32) saved. Windows decodes it with extensions from the Microsoft Store: the HEIF Image Extensions, and the HEVC Video Extensions for HEIC or the AV1 Video Extension for AVIF.
 
-If the extensions are missing, a [Rust provider](#use-a-rust-crate) can decode a file it saved. If neither decoder can read the file, the image's place stays empty and its `error` action runs, so the page can show another picture or a text there. Screen readers still read the `alt`. The rest of the app goes on, and `exact dev windows` prints one line with the reason and the extensions.
+An app with a [Rust decoder](#use-a-rust-crate) can also show these photos without the extensions and open photos from the package or a file input. If neither decoder can read the file, the image's place stays empty and its `error` action runs, so the page can show another picture or a text there. Screen readers still read the `alt`. The rest of the app goes on, and `exact dev windows` prints one line with the reason and the extensions.
 
-A photo from the web can have 8 MiB and 16 megapixels, and Windows reduces its longer side to 1024 pixels. The check refuses a HEIC or AVIF in the app's package, because it cannot know what the person has installed. Package a JPEG, PNG or WebP.
+A photo from the web or the package can have 8 MiB and 16 megapixels. The Windows codec reduces its longer side to 1024 pixels. For packaged formats other than JPEG, PNG and WebP, `exact check windows` looks for a Rust provider and checks the header of a HEIC or AVIF. Only `exact build windows` can verify that a compiled provider exports `IMAGE_DECODER`. Your decoder decides which formats it accepts at run time. The clipboard still requires PNG, JPEG or WebP for `writeImage`.
 
 ## Show an HTML document
 
@@ -994,13 +994,29 @@ component App:
         image shown alt="The lake at dawn"
 ```
 
-Give each picture a new name. The page caches pictures by address. Two images of the same address share one decode. The image worker can ask the module's `IMAGE_DECODER` to read a file under `app:/data/modules/photo/`. The built-in readers and Windows codecs go first. The provider can read up to 32 MiB, or 8 MiB for HEIC and AVIF. Both original and decoded sizes must fit 16 megapixels and 8192 pixels on each side.
+Give each picture a new name. The page caches pictures by address. Two images of the same address share one decode. For a file under `app:/data/modules/photo/`, the built-in readers and Windows codecs go first. Only `photo` can then try its own `IMAGE_DECODER`. The provider can read up to 32 MiB, or 8 MiB for HEIC and AVIF. Both original and decoded sizes must fit 16 megapixels and 8192 pixels on each side.
 
 Return `None` for another format or `Some(Err(reason))` for a damaged photo. If the first decode fails, the image's `error` action gets the reason. If the decoder refuses a larger size later, the viewer keeps the smaller picture. Windows logs the reason and the action does not run. Return upright pixels in row order from the top left, four bytes per pixel in RGBA order with straight alpha. Convert wide-gamut colours to sRGB first.
 
 This crate decodes the whole photo. A decoder that can reduce it as it reads can use `_target`, the box in device pixels. The worker asks for 2048 by 2048 while the size is unknown. Give the original upright size in `natural` and the decoded size in `width` and `height`. When the box grows beyond the requested and returned sizes, the worker asks again if the original has more detail.
 
-The same [decoder works on Linux](linux.md#show-a-picture-that-a-module-saved), which also asks it for [pictures from the web, from the package and from chosen files](linux.md#show-heic-and-avif-photos). For a provider without this callback, save a PNG and return its address instead.
+The same provider can open a photo directly from the server, the package or a file input. Keep the `picture` resource above so the app includes the provider. Add this state and action to the component, then put the images and file input inside its `main`.
+
+```contract
+  state shot = ""
+  action picked(files: Picked[]):
+    shot = files.at(0)?.path ?? ""
+```
+
+```contract
+      image "https://photos.example/IMG_0002.heic" width=400 height=300 alt="On the server"
+      image "assets/photo.heic" width=40 height=30 alt="In the package"
+      input type="file" change=picked aria-label="Open"
+      if shot != "":
+        image shot width=400 height=300 alt="Selection"
+```
+
+Use the path in the same window. A worker asks the decoders in module name order, up to 8 MiB per file. The first answer wins. If all return `None`, Windows tries its codec. PNG, JPEG and WebP stay with the built-in readers. A chosen baseline JPEG can be up to 32 MiB. See [large photo limits](#show-large-photos). [Linux](linux.md#show-heic-and-avif-photos) tries the installed codec first. For a provider without this callback, save a PNG and return its address instead.
 
 The [`heic-rs`](https://crates.io/crates/heic-rs) crate is written in Rust and has the MIT or the Apache-2.0 license. Exact does not include it. Read the license of every crate that you ship.
 

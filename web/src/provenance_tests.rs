@@ -455,6 +455,7 @@ component App:
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     let html = std::fs::read_to_string(request.out.join("index.html")).unwrap();
     assert!(html.contains("value:(d0(k,v)>1)"), "{html}");
+    assert!(html.contains("const $uncounted="), "{html}");
     assert!(
         html.contains("'data-selection':$uncounted(()=>JSON"),
         "{html}"

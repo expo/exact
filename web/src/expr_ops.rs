@@ -671,7 +671,7 @@ pub(super) fn lower_ops(
                         || scope.optional_style
                         || scope.authored_data.enabled())
                     .then_some(Value::NONE),
-                    ..entry("null".into(), false)
+                    ..entry("null".into(), true)
                 }),
                 Opcode::Some => {
                     let mut value = pop(&mut stack)?;
