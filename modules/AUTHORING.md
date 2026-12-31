@@ -3929,12 +3929,15 @@ component App:
 ```
 
 - **What `decode` gets.** The bytes of the file, as a `Uint8Array`. It runs in a
-  worker of its own, one picture at a time, so the page stays responsive.
+  worker of its own, one picture at a time. If the address changes during a
+  decode, the page stops the worker and starts a new one when needed.
 - **What it returns.** An `ImageBitmap`, or an object with `width`, `height` and
   `data`: the whole upright picture, four bytes per pixel in RGBA order, straight
   alpha and sRGB colour, top row first. An `ImageData` is such an object. If you
-  reduce the picture, also give the size of the original as `natural`, for the
-  layout and the `load` action. Return `null` for a format that it does not know.
+  reduce the picture, keep the exact aspect ratio and give the original size
+  as `natural` for layout and `load`. For example, 4000 by 3000 can become
+  400 by 300. Omit `natural` to use the decoded size.
+  Return `null` for a format that the decoder does not know.
   Throw an error for a damaged file. The `error` action then runs with `"error"`,
   and the browser console has your message.
 - **When it runs.** After the browser has refused the picture. It never gets a
@@ -3950,9 +3953,12 @@ component App:
   8192 pixels on a side.
 - **WebAssembly.** Import the file and fetch its address, as in
   `import address from "./codec.wasm"` and
-  `fetch(new URL(address, import.meta.url))`. Start it inside `decode`, because
-  the file cannot use `await` outside a function. It cannot import `exact:rust` or
-  `exact:modules`.
+  `fetch(new URL(address, import.meta.url))`. Start and await the load inside
+  `decode` so a failure reaches `error`. The file cannot use top-level `await`
+  or import `exact:rust` or `exact:modules`. If your server sends a
+  `Content-Security-Policy` header on the worker script, allow
+  `'wasm-unsafe-eval'` in that script's `script-src`. The page does not need
+  that permission for the decoder.
 
 The decoder does not read a background picture, a `placeholder`, a marker of a map
 or a [`source` that answers `Image`](https://exact.expo.dev/docs/learn/contract-for-humans/resources-and-mutations#show-a-picture-that-needs-a-header).

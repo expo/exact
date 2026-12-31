@@ -8,6 +8,8 @@ async function picture(file) {
     throw Error("the decoder gave a picture of " + width + " by " + height + " pixels. It can have 16 megapixels and 8192 pixels on a side");
   if (!whole(natural.width, Infinity) || natural.width < width || !whole(natural.height, Infinity) || natural.height < height)
     throw Error("`natural` is the width and height of the original, which has at least the decoded pixels");
+  if (natural.width * height !== natural.height * width)
+    throw Error("the decoded picture must have the same aspect ratio as the original");
   const canvas = new OffscreenCanvas(width, height);
   if (made instanceof ImageBitmap) canvas.getContext("bitmaprenderer").transferFromImageBitmap(made);
   else {

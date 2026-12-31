@@ -11,10 +11,10 @@ import {scriptIn, until, webPublisher} from './support/browser.mjs';
 const dot = (rgb, size = [2, 1], natural = size) => Buffer.from([...Buffer.from('DOT'), ...rgb, ...size, ...natural]);
 const BLUE = [0, 0, 255], GREEN = [0, 128, 0];
 const decoder = `import address from './noop.wasm';
-const ready = WebAssembly.instantiateStreaming(fetch(new URL(address, import.meta.url)));
+let ready;
 export async function decode(file) {
   if (String.fromCharCode(...file.subarray(0, 3)) !== 'DOT') return null;
-  await ready;
+  await (ready ??= WebAssembly.instantiateStreaming(fetch(new URL(address, import.meta.url))));
   if (file.length < 10) throw new Error('the dot ends early');
   const [r, g, b, width, height, across, down] = file.subarray(3);
   const data = new Uint8Array(width * height * 4).map((_, i) => [r, g, b, 255][i % 4]);
@@ -49,10 +49,14 @@ component App:
       button "Missing" press=change("/photos/missing.dot")
       button "Large" press=change("/photos/large.dot")
       button "Reduced" press=change("/photos/reduced.dot")
+      button "Empty" press=change("/photos/empty.dot")
       button "Plain" press=change("/photos/plain.svg")
       text log testId="log"
       text label
 `;
+const single = contract.replace(/.*green\.dot.*\n/, '');
+const readable = single.replace('/photos/blue.dot', '/photos/plain.svg');
+const standIn = source => source.replace(/(image source.*) testId/, '$1 placeholder="/photos/plain.svg" fadeDuration=100 testId');
 const files = {
   'app.json': JSON.stringify({app: {name: 'Dots', id: 'org.example.dots'}, modules: ['app-sources'], packages: ['local/dots'],
     host: {web: {csp: {'connect-src': ['https://api.example'], 'img-src': ['https://photos.example']}}}}),
@@ -94,7 +98,7 @@ function publish(name, changes = {}, ...flags) {
 }
 
 /** Serves the site under its own policy, and the photos beside it. */
-async function open(site) {
+async function open(site, setup) {
   const serve = staticPublication(site), asked = [], {found: {policy}} = await serve('/');
   const server = Bun.serve({hostname: '127.0.0.1', port: 0, async fetch(request) {
     const {pathname} = new URL(request.url);
@@ -107,6 +111,7 @@ async function open(site) {
       if (found.policy) headers['content-security-policy'] = found.policy;
       return new Response(found.body, {headers});
     }
+    if (photo === 'empty') return new Response(null, {status: 204});
     const type = photo === 'plain' ? 'image/svg+xml' : 'application/octet-stream';
     return new Response(photos[photo], {status: photos[photo] ? 200 : 404, headers: {'content-type': type}});
   }});
@@ -114,6 +119,7 @@ async function open(site) {
   page.setDefaultTimeout(10_000);
   page.on('console', message => logs.push(message.text()));
   page.on('pageerror', error => logs.push('pageerror ' + error.message));
+  await setup?.(page);
   await page.goto(server.url.href);
   const log = async wanted => {
     let seen;
@@ -144,9 +150,11 @@ async function open(site) {
 test.each([['release'], ['development', '--dev']])('a module decodes the pictures that the browser cannot read, in %s', async (name, ...flags) => {
   const site = publish(name, {}, ...flags);
   const {page, policy, logs, asked, log, colours, press, close} = await open(site);
-  expect(policy).toContain("worker-src 'self'");
-  expect(policy).toContain("connect-src 'self' https://api.example https://photos.example blob:");
   try {
+    expect(policy).toContain("worker-src 'self'");
+    expect(policy).not.toContain("'wasm-unsafe-eval'");
+    expect(policy).toContain("connect-src 'self' https://api.example https://photos.example blob:");
+    expect(policy.split('; ')).toContain("img-src 'self' data: https://photos.example blob:");
     await log('2x1');
     // `contain` leaves the box above and below a picture of two by one white.
     expect(await colours('photo', [[50, 50], [2, 50], [50, 10]])).toEqual([BLUE, BLUE, [255, 255, 255]]);
@@ -170,7 +178,7 @@ test.each([['release'], ['development', '--dev']])('a module decodes the picture
 
     let told = '2x1 80x40 8x4 4x4';
     for (const [button, reason] of [['Damaged', 'the dot ends early'], ['Unknown', 'no decoder of the app reads this format'],
-      ['Missing', 'HTTP 404'], ['Large', 'the file is larger than 8 MiB']]) {
+      ['Missing', 'HTTP 404'], ['Empty', 'the file is empty'], ['Large', 'the file is larger than 8 MiB']]) {
       await press(button);
       await log(told += ' error');
       expect(logs.filter(line => line.startsWith('exact: ')).at(-1)).toEndWith(reason);
@@ -185,19 +193,24 @@ test.each([['release'], ['development', '--dev']])('a module decodes the picture
 }, 60_000);
 
 test('a stand-in waits for the decoder and fades to its picture', async () => {
-  const source = contract.replace(/(image source.*) testId/, '$1 placeholder="/photos/plain.svg" fadeDuration=100 testId');
-  const {page, log, colours, close} = await open(publish('stand-in', {'app.contract': source}));
+  const source = standIn(single);
+  const {page, log, colours, asked, press, close} = await open(publish('stand-in', {'app.contract': source}));
   try {
     await log('2x1');
     await page.waitForFunction(() => !document.querySelector('[data-testid=photo]').getAnimations().length);
     expect(await colours('photo', [[50, 50], [50, 10]])).toEqual([BLUE, [255, 255, 255]]);
+    const photo = page.getByTestId('photo');
+    await photo.evaluate(image => image.removeAttribute('src'));
+    expect(await photo.evaluate(i => [i.complete, i.srcset, i.sizes, i.getAnimations().length])).toEqual([true, '', '', 0]);
+    await press('Plain');
+    await log('2x1 8x4');
+    expect(asked).not.toContain('/1x');
   } finally {
     await close();
   }
 }, 60_000);
 
 test('only a page with a picture that needs the decoder loads it', async () => {
-  const readable = contract.replace('/photos/blue.dot', '/photos/plain.svg').replace(/.*green\.dot.*\n/, '');
   const {asked, log, close} = await open(publish('readable', {'app.contract': readable}));
   try {
     await log('8x4');
@@ -216,35 +229,160 @@ test('only a page with a picture that needs the decoder loads it', async () => {
   } finally {
     await refused.close();
   }
-  const bare = publish('bare', {'app.contract': readable.replace(/.*image source.*\n/, '').replace(/  action loaded[^]*?\n  action failed/, '  action failed')});
+  const fixed = readable.replace(/  action loaded[^]*?\n  action failed/, '  action failed');
+  const bare = publish('bare', {'app.contract': fixed.replace(/.*image source.*\n/, '')});
   expect(html(bare)).not.toContain('FinalizationRegistry');
   expect(scriptIn(bare, 'exact-pkg/image-decoder/**')).toBeUndefined();
+  const template = publish('template', {
+    'app.json': JSON.stringify({...JSON.parse(files['app.json']), web_image_templates: {stamp: 'assets/stamp.svg'}}),
+    'app.contract': fixed.replace(/image source.*/, 'image "stamp" alt="Stamp" width=32 height=16'),
+    'assets/stamp.svg': photos.plain,
+  });
+  expect(html(template)).toContain('<svg');
+  expect(html(template)).not.toContain('<img ');
+  expect(scriptIn(template, 'exact-pkg/image-decoder/**')).toBeUndefined();
+  expect((await staticPublication(template)('/')).found.policy).toContain("worker-src 'none'");
 }, 60_000);
 
-test('an embedded module finds the decoder beside itself', async () => {
-  const site = publish('embed', {}, '--embed'), asked = [];
+const stuck = decoder.replace("throw new Error('the dot ends early')", "return fetch('/reading').then(() => new Promise(() => {}))");
+
+test.each(['embed', 'fragment'])('the decoder loads in a shadow root with --%s', async kind => {
+  const embed = kind === 'embed', errors = [];
+  const changes = {'app.contract': single, 'modules/dots/web/image-decoder.mjs': stuck};
+  const flags = embed ? ['--embed'] : ['--fragment', 'part'];
+  const site = publish(kind, changes, ...flags), asked = [];
+  const host = embed ? '<main></main>' : `<div id="part"><template shadowrootmode="open">${readFileSync(join(site, 'index.html'))}</template></div>`;
   const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch(request) {
     const {pathname} = new URL(request.url);
     asked.push(pathname);
-    if (pathname === '/embed/') return new Response('<!doctype html><main></main>', {headers: {'content-type': 'text/html'}});
-    if (pathname.startsWith('/photos/')) return new Response(photos.blue);
+    if (pathname === '/embed/') return new Response('<!doctype html>' + host, {headers: {'content-type': 'text/html'}});
+    if (pathname.startsWith('/photos/')) return new Response(pathname.endsWith('damaged.dot') ? photos.damaged : photos.blue);
     if (!pathname.startsWith('/embed/')) return new Response(null, {status: 404});
     return new Response(Bun.file(join(site, pathname.slice('/embed'.length))));
   }});
   const page = await browser.newPage();
   page.setDefaultTimeout(10_000);
   try {
+    page.on('pageerror', error => errors.push(error.message));
     await page.goto(server.url.href + 'embed/');
-    await page.evaluate(async () => { window.app = (await import('./index.js')).mount(document.querySelector('main')); });
-    await page.waitForFunction(() => window.app && [...document.querySelectorAll('*')].map(n => n.shadowRoot ?? n)
-      .some(n => n.querySelector?.('[data-testid=photo]')?.naturalWidth === 2));
+    if (embed) await page.evaluate(async () => { window.app = (await import('./index.js')).mount(document.querySelector('main')); });
+    await page.getByTestId('log').filter({hasText: '2x1'}).waitFor();
     expect(asked.some(path => path.startsWith('/embed/exact-pkg/image-decoder/'))).toBe(true);
+    if (embed) {
+      await page.getByRole('button', {name: 'Damaged'}).click();
+      await until(() => asked.includes('/reading'), 'decoder started');
+      const photo = await page.getByTestId('photo').elementHandle();
+      await page.evaluate(() => window.app.destroy());
+      await photo.waitForElementState('hidden');
+      expect(await photo.evaluate(i => Object.hasOwn(i, 'complete'))).toBe(false);
+    }
+    expect(errors).toEqual([]);
   } finally {
     await page.context().close();
     server.stop(true);
   }
 }, 60_000);
 
-test('a decoder without `decode` stops the build', () => {
+test('an ambiguous decoder or one without `decode` stops the build', () => {
+  expect(() => publish('duplicate', {'modules/dots/web/image-decoder.js': decoder})).toThrow(/Keep one of .*image-decoder\.mjs and .*image-decoder\.js/);
   expect(() => publish('unnamed', {'modules/dots/web/image-decoder.mjs': 'export const read = 1;'})).toThrow(/image-decoder\.mjs.*No matching export.*decode/);
+});
+
+test('a replacement does not wait for a decoder that never answers', async () => {
+  const site = publish('replace', {'app.contract': standIn(single), 'modules/dots/web/image-decoder.mjs': stuck});
+  const {asked, log, press, close} = await open(site);
+  try {
+    await log('2x1');
+    await press('Damaged');
+    await until(() => asked.includes('/reading'), 'decoder started');
+    await press('Reduced');
+    await log('2x1 80x40');
+  } finally {
+    await close();
+  }
+});
+
+test('a worker reply that cannot be read frees the next photo', async () => {
+  const site = publish('message', {'app.contract': single});
+  const fake = page => page.addInitScript(() => {
+    let first = true;
+    window.Worker = class extends Worker {
+      postMessage(...args) {
+        if (!first) return super.postMessage(...args);
+        first = false;
+        this.dispatchEvent(new Event('messageerror'));
+      }
+    };
+  });
+  const {log, press, close} = await open(site, fake);
+  try {
+    await log('error');
+    await press('Reduced');
+    await log('error 80x40');
+  } finally {
+    await close();
+  }
+});
+
+test('a decoder must keep the aspect ratio and fit both pixel limits', async () => {
+  const sizes = `export function decode(file) {
+    if (file[0] === 1) return {width: 8193, height: 1};
+    if (file[0] === 2) return {width: 4096, height: 4097};
+    return {width: 2, height: 1, data: new Uint8Array(8), natural: {width: 80, height: 41}};
+  }`;
+  const site = publish('limits', {'app.contract': readable, 'modules/dots/web/image-decoder.mjs': sizes});
+  const {page, log, logs, close} = await open(site);
+  try {
+    let told = '8x4';
+    await log(told);
+    for (const [byte, reason] of [[1, '8192 pixels on a side'], [2, '16 megapixels'], [3, 'aspect ratio']]) {
+      await page.getByLabel('Files').setInputFiles({name: byte + '.dot', mimeType: '', buffer: Buffer.from([byte])});
+      await log(told += ' error');
+      expect(logs.filter(line => line.startsWith('exact: ')).at(-1)).toContain(reason);
+    }
+  } finally {
+    await close();
+  }
+});
+
+test('damaged browser formats never start the decoder', async () => {
+  const {page, log, logs, asked, close} = await open(publish('damage', {'app.contract': readable}));
+  try {
+    let told = '8x4';
+    await log(told);
+    for (const header of ['\xff\xd8', '\x89PNG', 'GIF89a', 'RIFF0000WEBP', '<svg']) {
+      await page.getByLabel('Files').setInputFiles({name: 'bad.dot', mimeType: '', buffer: Buffer.from(header, 'latin1')});
+      await log(told += ' error');
+      expect(logs.filter(line => line.startsWith('exact: ')).at(-1)).toContain('file is damaged');
+    }
+    expect(asked.some(path => path.includes('image-decoder'))).toBe(false);
+  } finally {
+    await close();
+  }
+});
+
+test('after a cross-origin retry, the first decoder can leave a photo for the next', async () => {
+  const site = publish('order', {
+    'app.json': files['app.json'].replace('"local/dots"', '"local/dots","local/album"'),
+    'app.contract': single.replace('component App:', 'use title from "local/album"\ncomponent App:\n  resource heading = title() as shape string else empty()')
+      .replace('text label', 'text label\n      text heading').replace('/photos/blue.dot', 'https://photos.example/blue.dot'),
+    'modules/dots/web/image-decoder.mjs': null,
+    'modules/dots/web/image-decoder.js': decoder,
+    'modules/album/module.contract': 'module:\n  read title() -> string\n',
+    'modules/album/web/index.mjs': 'export const title = () => "Album";',
+    'modules/album/web/image-decoder.ts': 'export function decode(file: Uint8Array) { return null; }',
+  });
+  let reads = 0;
+  const setup = page => page.route('https://photos.example/**', route => {
+    if (route.request().resourceType() !== 'image' && ++reads === 1) return route.abort();
+    return route.fulfill({body: photos.blue, headers: {'access-control-allow-origin': '*'}});
+  });
+  const {log, asked, close} = await open(site, setup);
+  try {
+    await log('2x1');
+    expect(reads).toBe(2);
+    expect(asked.filter(path => path.includes('image-decoder') && path.endsWith('.mjs')).map(path => path.split('/').at(-1))).toEqual(['album.mjs', 'dots.mjs']);
+  } finally {
+    await close();
+  }
 });

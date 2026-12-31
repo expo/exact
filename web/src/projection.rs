@@ -153,7 +153,7 @@ impl Page {
 
     /// The same for a script that runs before the page's elements. It leaves the root.
     pub(crate) fn open_with(&mut self, source: &str) {
-        let script = format!("<script>{source}document.currentScript.remove();</script>");
+        let script = format!("<script>{source}document.currentScript?.remove();</script>");
         self.html.insert_str(0, &script);
         self.fixed_script = true;
     }

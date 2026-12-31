@@ -322,15 +322,17 @@ pub(super) fn image_decoder(
     assets: &mut BTreeMap<String, Vec<u8>>,
 ) -> Result<Option<String>, Refused> {
     let app = app.canonicalize().map_err(|e| e.to_string())?;
-    let slug = match local::slug(pkg) {
-        Ok(slug) if crate::image_decoder::has_images(plan) => slug,
-        _ => return Ok(None),
+    let Ok(slug) = local::slug(pkg) else {
+        return Ok(None);
     };
     let names = ["mjs", "js", "ts"].map(|e| format!("modules/{slug}/web/image-decoder.{e}"));
     let mut found = names.iter().filter(|name| app.join(name).is_file());
     let Some(file) = found.next() else {
         return Ok(None);
     };
+    if !crate::image_decoder::has_images(plan) {
+        return Ok(None);
+    }
     if let Some(other) = found.next() {
         return Err(format!("Keep one of {file} and {other}").into());
     }

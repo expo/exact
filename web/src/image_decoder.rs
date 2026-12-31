@@ -2,7 +2,7 @@
 //! (LLP 1172.008.003).
 
 use crate::{plan::Plan, projection::Page, scroll_start::BoxScript};
-use exact_kernel_style::NodeType;
+use exact_kernel_style::{NodeType, PropId};
 
 /// The decoders run in workers, so they stand outside `exact-pkg/local/`, whose scripts run in the
 /// page.
@@ -12,13 +12,17 @@ pub(crate) const WORKER: &str = include_str!("image-decoder-worker.js");
 const SCRIPT: BoxScript = BoxScript {
     attribute: "<img ",
     source: include_str!("image-decoder.js"),
-    holds: |_, _, node| node.node_type == NodeType::Image as u8,
+    holds: |plan, site, node| {
+        node.node_type == NodeType::Image as u8
+            && crate::plan::first_prop(plan, node, PropId::ImageSource)
+                .is_some_and(|b| crate::projection::props::artwork::address(plan, site, b.expr))
+    },
     added: "",
-    ended: "sources.disconnect();for(const decoder of decoders.splice(0))decoder.end();",
+    ended: "sources.disconnect();root.removeEventListener('error',failed,true);for(const decoder of decoders)decoder.end();",
 };
 
 pub(crate) fn has_images(plan: &Plan) -> bool {
-    (plan.nodes.iter()).any(|node| node.node_type == NodeType::Image as u8)
+    SCRIPT.selected(plan)
 }
 
 pub(crate) fn selected(plan: &Plan) -> bool {
@@ -38,6 +42,7 @@ fn with_addresses(plan: &Plan, script: String, standalone: bool) -> String {
 pub(crate) fn embedded(plan: &Plan) -> String {
     with_addresses(plan, SCRIPT.embedded(), false)
         .replace("/*base*/document.baseURI", "import.meta.url")
+        .replace("/*signal*/job.signal", "__sig(job.signal)")
 }
 
 /// Puts the script before everything else in the page's element, so that no `error` of an image comes
