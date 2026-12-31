@@ -77,16 +77,20 @@ fn empty_conditional_arms_leave_no_rows() {
 }
 
 fn publish_with_fields(count: usize, source: &str) -> String {
+    publish_fields_in(count, "App", source)
+}
+
+fn publish_fields_in(count: usize, component: &str, source: &str) -> String {
     let mut fields = String::new();
     let mut labels = String::new();
     for i in 0..count {
         fields.push_str(&format!("  state value{i} = {i}\n"));
         labels.push_str(&format!("      text value{i}.toString()\n"));
     }
-    let source = source
-        .replace("component App:\n", &format!("component App:\n{fields}"))
-        .replacen("    column:\n", &format!("    column:\n{labels}"), 1);
-    crate::expr_tests::build(&source).unwrap()
+    let head = format!("component {component}:\n");
+    let (before, body) = source.split_once(&head).unwrap();
+    let body = body.replacen("    column:\n", &format!("    column:\n{labels}"), 1);
+    crate::expr_tests::build(&format!("{before}{head}{fields}{body}")).unwrap()
 }
 
 #[test]
@@ -207,5 +211,44 @@ component Shelf:
         routeLocals.clear();
         if(routeLocal(511,b).value!==31)throw Error('retired');
     "#
+    ));
+}
+
+#[test]
+fn a_wide_view_restores_session_values_across_local_defaults() {
+    let html = publish_fields_in(
+        510,
+        "Editor",
+        r#"component App:
+  state open = true
+  state edits = 0
+  action toggle:
+    open = !open
+    edits = edits + 1
+  view:
+    column:
+      button edits.toString() press=toggle
+      if open:
+        Editor()
+component Editor:
+  action add:
+    value0 = value0 + 1
+  view:
+    column:
+      button "Add" press=add
+"#,
+    );
+    let start = html.find("let s0=").unwrap();
+    let end = html.find("const sources=").unwrap();
+    crate::tests::run_js(&format!(
+        r#"{}
+const saved=read();
+if(saved.length!==512||Object.keys($setSlot).join()!=="0,1")throw Error("scope");
+applyWrite(0,false);
+applyWrite(1,7);
+if(s0!==false||s1!==7||s511!==509)throw Error("write");
+restore(saved);
+if(read().some((x,i)=>x!==saved[i]))throw Error("rollback");"#,
+        &html[start..end],
     ));
 }
