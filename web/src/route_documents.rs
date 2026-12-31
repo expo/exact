@@ -596,8 +596,6 @@ pub(crate) fn project(
             String::new()
         };
         page.host_head.push_str(shared.preview_head);
-        let reader = crate::live_replies::preload(plan, &page.activation);
-        page.host_head.push_str(&reader.unwrap_or_default());
         if page.turns {
             census.scripted.extend(route);
         }

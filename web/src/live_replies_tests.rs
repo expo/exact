@@ -251,3 +251,81 @@ fn a_table_beside_another_selection_links_no_cell_separators() {
         assert_eq!(page.contains("cell.prepend("), linked);
     }
 }
+
+/// The Markdown reader Wasm loads on first use without an eager head preload, and a client shell
+/// shares it as an external asset instead of inlining base64 into its session script.
+#[test]
+fn markdown_reader_loads_on_first_use_without_preloading() {
+    for (client_shell, routes) in [
+        (
+            false,
+            "  home \"/\" render=build\n  note \"/note\" render=build",
+        ),
+        (true, "  home \"/\"\n    note \"/note\""),
+    ] {
+        let source = format!(
+            r#"routes nav:
+{routes}
+component App:
+  state draft = "**hello**"
+  action edit(v: string):
+    draft = v
+  action go:
+    nav = push(nav, "/note")
+  view:
+    column:
+      if top(nav).name == "home":
+        button "Open" press=go
+      if top(nav).name == "note":
+        input value=draft input=edit aria-label="Draft"
+        text draft markup="markdown"
+"#
+        );
+        let (_temp, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = false;
+        let manifest = if client_shell {
+            r#"{"name":"Test","app":{"id":"dev.exact.test","name":"Test"},"web_live_markdown":true,"web_routes":{"client_shell":true}}"#
+        } else {
+            r#"{"name":"Test","app":{"id":"dev.exact.test","name":"Test"},"web_live_markdown":true}"#
+        };
+        std::fs::write(request.app.join("app.json"), manifest).unwrap();
+        let site = crate::prepare(&request).unwrap();
+        let readers: Vec<_> = site
+            .files
+            .keys()
+            .filter(|name| name.starts_with("assets/reader.") && name.ends_with(".wasm"))
+            .collect();
+        assert_eq!(readers.len(), 1, "client_shell={client_shell}: {readers:?}");
+        for doc in ["index.html", "note/index.html"] {
+            if let Some(bytes) = site.files.get(doc) {
+                let html = std::str::from_utf8(bytes).unwrap();
+                assert!(
+                    !html.contains(r#"rel="preload""#),
+                    "client_shell={client_shell} {doc}: unexpected reader preload"
+                );
+            }
+        }
+        let script = if client_shell {
+            let (_, bytes) = site
+                .files
+                .iter()
+                .find(|(name, _)| name.starts_with("assets/session."))
+                .expect("client shell session script");
+            std::str::from_utf8(bytes).unwrap()
+        } else {
+            std::str::from_utf8(&site.files["note/index.html"]).unwrap()
+        };
+        assert!(
+            script.contains("function ensureReader()"),
+            "client_shell={client_shell}: missing lazy ensureReader()"
+        );
+        assert!(
+            !script.contains("atob("),
+            "client_shell={client_shell}: reader Wasm should not be inlined"
+        );
+        assert!(
+            script.contains("integrity:'sha256-"),
+            "client_shell={client_shell}: missing integrity check on reader fetch"
+        );
+    }
+}

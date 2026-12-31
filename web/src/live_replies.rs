@@ -531,19 +531,6 @@ fn theme_colors(plan: &Plan) -> String {
     out
 }
 
-/// Asks for the shared reader in the head of a document whose script loads it, because a page
-/// can start that script as late as its first input.
-pub(crate) fn preload(plan: &Plan, script: &str) -> Option<String> {
-    let files = plan.facts.replies.files.as_ref()?.lock().unwrap();
-    // The script can also contain text of the app, so only a published path counts.
-    let path = files
-        .keys()
-        .find(|path| script.contains(&format!("fetch('/{path}'")))?;
-    Some(format!(
-        r#"<link rel="preload" as="fetch" href="/{path}" crossorigin>"#
-    ))
-}
-
 /// The script of the styled editor, with the sections that the fields of the page use.
 fn styled_editor(plan: &Plan) -> String {
     let replies = &plan.facts.replies;

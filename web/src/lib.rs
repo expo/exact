@@ -974,12 +974,10 @@ fn prepare_inner(
         && !client_shell
         && !plan.facts.replies.enabled();
     let cache_session = client_shell && standalone && !options.development;
-    // The one script of a client shell is a file already.
     let shares_reader = plan.facts.replies.reads()
         && standalone
         && !options.development
-        && !client_shell
-        && routes.len() > 1;
+        && (client_shell || routes.len() > 1);
     plan.facts.replies.files = shares_reader.then(Default::default);
     let full_documents =
         can_split && standalone && snapshot.is_none() && !routes::split::selected(&plan);

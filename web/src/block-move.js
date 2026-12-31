@@ -14,7 +14,7 @@ function blockEdit(value,start,end,target){
 /*commands{*/
 function queueBlockMove(id,key,down){
   const field=document.activeElement;
-  if(!liveReader||!canMove(field))return;
+  if(!liveReader||!canMove(field)){if(!liveReader&&canMove(field))ensureReader();return;}
   const {value,selectionStart:start,selectionEnd:end}=field;
   browserCommands.push([()=>focusById(id,key,node=>{
     if(node!==field||document.activeElement!==node||!canMove(node)||node.value!==value||

@@ -4,7 +4,7 @@ function editorRuns(field){
   const source=field.value,plain=()=>[[0,source.length,source,'']];
   field._pairs=[];field._lines=field._indents=null;
   if(!source)return [];
-  if(!liveReader/*atoms{*/?.parse||field._atoms?.plain/*}else{*//*}atoms*/)return plain();
+  if(!liveReader/*atoms{*/?.parse||field._atoms?.plain/*}else{*//*}atoms*/){if(!liveReader&&typeof ensureReader==='function')ensureReader();return plain();}
   const value=readerPart(source),rows=value!==undefined&&liveMarkdown(value,'editor',3);
   if(!rows)return plain();
   const [syntax,pairs,content]=editorFacts({value},'projection');
