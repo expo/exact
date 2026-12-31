@@ -82,7 +82,7 @@ pub(super) fn resolve_flex_child_container(
         // Kept even when an earlier turn has the answer below: a later resize that leaves
         // this width as it is asks the item's content height again.
         cold.keep_layout(ch, it.child_display.child_solver(), id);
-        cold.note_measured(id, it.obs_serial);
+        cold.note_measured(ctx.tree, id, it.obs_serial);
     }
     let mut child_prev = again;
     if prev.is_some() || cold.has_caches() {

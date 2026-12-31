@@ -153,3 +153,62 @@ fn a_collection_script_knows_the_window_on_its_first_call() {
     .unwrap();
     facts::check_first_call(calls);
 }
+
+/// The first try and the retry read the same package, whose compiled app code answers a source.
+#[cfg(all(feature = "app-code", feature = "login-item"))]
+#[test]
+fn seeded_device_recovery_reads_a_package_with_compiled_app_code_again() {
+    let root = tempfile::tempdir().unwrap();
+    let package = exact_module_schema::local::login_item::PACKAGE_ID;
+    let manifest = serde_json::json!({
+        "app": {"id": "org.example.notes", "name": "Notes"},
+        "packages": [package],
+    });
+    std::fs::write(root.path().join("app.json"), manifest.to_string()).unwrap();
+    let source = r#"use loginItem, LoginItem from "LOGIN_ITEM"
+type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  resource login = loginItem() as shape LoginItem
+  resource total = counted() as shape number
+  view:
+    column:
+      text `${current(login)} ${total}`
+      list virtualized=true height=96 estimated-item-height=48:
+        for note in notes:
+          text note.title height=48
+"#;
+    let entry = root.path().join("app.contract");
+    std::fs::write(&entry, source.replace("LOGIN_ITEM", package)).unwrap();
+    let contract::PortCompiled::Collection(compiled) =
+        contract::compile_path_ported_for_target(&entry, "linux").unwrap()
+    else {
+        panic!("expected a collection")
+    };
+    let linked = api::providers::Linked {
+        collection: Some(compiled.envelope),
+        ..Default::default()
+    };
+    let envelope = linked.envelope_for(true).unwrap().unwrap();
+    let code = api::app_code::AppCode::new(false, vec!["counted".into()]);
+    let app = linked
+        .describe_with_app_code(root.path(), envelope.plan(), false, Some(code))
+        .unwrap();
+    // A file stands where the data folder belongs.
+    let path = entry.join("Origin");
+    let (channels, mut pages) = fixture();
+    let input = channels.input.clone();
+    let start = std::thread::spawn(move || {
+        let font = crate::desktop::screen::tests::facts::font();
+        Startup::new(&channels, (540, 480))
+            .connect(&app, envelope, path, font, false)
+            .map(|started| started.is_some())
+    });
+    let mut prompt = || page(&mut pages).refusal.unwrap().id;
+    assert_eq!(prompt(), 1);
+    input.send(Action::Retry(1)).unwrap();
+    assert_eq!(prompt(), 2);
+    input.send(Action::End).unwrap();
+    assert_eq!(start.join().unwrap(), Ok(false));
+}

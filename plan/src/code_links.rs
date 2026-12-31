@@ -108,6 +108,8 @@ pub struct Archive {
     pub shared_derives: bool,
     /// Keep room beside the text of an element inside a paragraph.
     pub run_room: bool,
+    /// Read the leading requested from a named font.
+    pub font_leading: bool,
     /// Carry the language of a text.
     pub text_language: bool,
     /// Hold the text of a subtree below a text size category.
@@ -135,7 +137,7 @@ pub struct Archive {
 }
 
 impl Archive {
-    fn markers(&mut self) -> [(&mut bool, &'static str); 28] {
+    fn markers(&mut self) -> [(&mut bool, &'static str); 29] {
         [
             (&mut self.defaults, "+defaults"),
             (&mut self.functions, FUNCTION_SUFFIX),
@@ -153,6 +155,7 @@ impl Archive {
             (&mut self.send_keys, "+send-keys"),
             (&mut self.shared_derives, SHARED_SUFFIX),
             (&mut self.run_room, "+run-room"),
+            (&mut self.font_leading, "+font-leading"),
             (&mut self.text_language, "+text-language"),
             (&mut self.text_size_limit, "+text-size-limit"),
             (&mut self.decoration_ink, "+decoration-ink"),
@@ -195,6 +198,7 @@ impl Archive {
             FIRST_DAY => self.first_day,
             LOCALE_CHOICE => self.locale_choice,
             RUN_ROOM => self.run_room,
+            FONT_LEADING => self.font_leading,
             TEXT_LANGUAGE => self.text_language,
             TEXT_SIZE_LIMIT => self.text_size_limit,
             DECORATION_INK => self.decoration_ink,
@@ -310,6 +314,8 @@ pub const FORMAT_HOURS: &str = "// format hours\n";
 pub const LIVE_TIME: &str = "// live time\n";
 /// A visibility deadline updates an Apple scene through its presentation clock.
 pub const VISIBILITY_MOTION: &str = "// visibility motion\n";
+/// A mounted visibility track owns the scene column.
+pub const VISIBILITY_KEYFRAMES: &str = "// visibility keyframes\n";
 /// CSS and layout transitions share a parser.
 pub const TRANSITIONS: &str = "// transition parser\n";
 /// JSON and GraphQL sources encode their arguments in the request body.
@@ -349,6 +355,9 @@ pub const DECORATION_INK: &str = "// decoration inks\n";
 
 /// Fixed products only keep room beside a run when an element inside a paragraph has padding.
 pub const RUN_ROOM: &str = "// room beside runs\n";
+
+/// A text style with tight or loose leading.
+pub const FONT_LEADING: &str = "// font leading\n";
 
 /// Fixed products only keep a mode on each box when the design has axes.
 pub const THEME_MODES: &str = "// theme modes\n";

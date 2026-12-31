@@ -173,7 +173,7 @@ fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
     }
     for bits in (0..524288).chain([
         524288, 1048576, 1572864, 2097152, 4194304, 8388608, 16777216, 33554432, 67108864,
-        134217728, 268435456,
+        134217728, 268435456, 536870912,
     ]) {
         let code = Archive {
             paged: bits & 1 != 0,
@@ -193,6 +193,7 @@ fn the_archive_and_the_plan_reader_agree_on_each_optional_feature() {
             shared_answers: bits & 32768 != 0,
             send_keys: bits & 16384 != 0,
             run_room: bits & 65536 != 0,
+            font_leading: bits & 536870912 != 0,
             text_language: bits & 131072 != 0,
             accent_roles: bits & 262144 != 0,
             theme_modes: bits & 524288 != 0,

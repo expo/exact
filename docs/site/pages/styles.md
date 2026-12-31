@@ -223,6 +223,16 @@ A bare number in `line-height` is a multiple that each element applies to its ow
 
 A number suits text of several sizes.
 
+On iOS and macOS, use `line-height="-exact-tight"` or `line-height="-exact-loose"` to let a system text style choose the distance between baselines. The first baseline stays in place. The adjustment follows the text size and applies to selectable text too. A font without the requested adjustment keeps its normal spacing. In a widget, omit `line-height` or use a multiple such as `1.5`.
+
+```contract
+component App:
+  view:
+    column width="9rem" gap=12:
+      text "A short note below the photo." font="-exact-footnote" line-height="-exact-tight"
+      text "The train runs every half hour on weekdays." font="-exact-body" line-height="-exact-loose" user-select="text"
+```
+
 On iOS, macOS and Android, and in a `text` outside a button on Windows, `line-height="-exact-gap(4px)"` puts room between lines and leaves each line the height that its text style or font gives.
 
 ```contract

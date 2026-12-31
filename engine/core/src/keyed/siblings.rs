@@ -162,6 +162,7 @@ pub struct Siblings<V> {
     changed: BTreeSet<usize>,
     writes: Vec<String>,
     disabled: bool,
+    shift_rows: bool,
     reused: usize,
 }
 
@@ -400,8 +401,12 @@ impl<V: Clone + Default> Siblings<V> {
         self.renew_all()
     }
 
-    /// Keep the common prefix and any common suffix whose indices did not
-    /// change. Replace the middle together so no move crosses a retained row.
+    /// Enable only when no binding or callback can read a row index.
+    pub fn allow_row_shifts(&mut self) {
+        self.shift_rows = true;
+    }
+
+    /// Replace the middle together so no move crosses a retained row.
     pub fn occurrences(&mut self, paths: &[String], items: &[V], same: fn(&V, &V) -> bool) {
         if self.disabled {
             return;
@@ -429,20 +434,24 @@ impl<V: Clone + Default> Siblings<V> {
             }
         } else if prefix < self.parts.len() {
             let start = prefix.min(paths.len().saturating_sub(1));
-            let mut end = self.parts.len();
-            if end == paths.len() {
-                while end > start + 1 && *self.parts[end - 1].path == paths[end - 1] {
-                    end -= 1;
+            let mut old_end = self.parts.len();
+            let mut new_end = paths.len();
+            if self.shift_rows || old_end == new_end {
+                // Keep one new span to account for removed rows on a pure deletion.
+                while old_end > start
+                    && new_end > start + 1
+                    && *self.parts[old_end - 1].path == paths[new_end - 1]
+                {
+                    old_end -= 1;
+                    new_end -= 1;
                 }
             }
-            if start == 0 && end == self.parts.len() {
+            if start == 0 && old_end == self.parts.len() {
                 self.parts.clear();
             } else {
-                let replacements = paths[start..end.min(paths.len())]
-                    .iter()
-                    .map(|s| Self::part(s));
+                let replacements = paths[start..new_end].iter().map(|s| Self::part(s));
                 let mut rows = 0;
-                for part in self.parts.splice(start..end, replacements) {
+                for part in self.parts.splice(start..old_end, replacements) {
                     rows += part.rows;
                     self.retired.push(part.path);
                 }
