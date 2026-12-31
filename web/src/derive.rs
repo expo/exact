@@ -889,7 +889,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
         // A direct projection reads them through its source.
         // Record `routeLocal` declarations in exact emission order (reusing `callee_cap.route_slots`).
         let mut route_slot_decls = Vec::new();
-        if !direct && effects(plan, d.body).instance {
+        if !direct && !field && effects(plan, d.body).instance {
             for slot in crate::active::access(plan, d.body, Opcode::LoadSlot) {
                 if plan.instance_value(slot) {
                     if let Ok(i) = slots(plan).binary_search(&slot) {

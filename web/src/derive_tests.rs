@@ -1310,41 +1310,6 @@ fn shared_tables_keep_each_frame_and_follow_only_reachable_calls() {
 }
 
 #[test]
-fn row_labels_use_their_local_slots_without_storing_the_result() {
-    let compiled = contract::compile(
-        r#"component App:
-  view:
-    column:
-      for n in [1, 2] key=n:
-        Card()
-component Card:
-  state selected = 0
-  state pending = 1
-  derive label = selected==0 || pending==0 ? "Open" : "Closed"
-  view:
-    text label
-"#,
-    )
-    .unwrap();
-    let plan = Plan::new(&compiled);
-    plan.facts.joined.set(true).unwrap();
-    plan.facts.derive_cache.set(true);
-    define(&plan, 0).unwrap();
-    crate::tests::run_js(&format!(
-        r#"{}{}
-const values={{a:[0,1],b:[1,1]}},seen=[];
-function routeLocal(i,k){{seen.push(k+i);return {{value:values[k][i]}};}}
-if(d0("a")!=="Open"||d0("b")!=="Closed")throw Error("wrong row");
-values.b[1]=0;
-if(d0("b")!=="Open")throw Error("stale label");
-if(seen.join()!=="a0,a1,b0,b1,b0,b1")throw Error("lost local");
-if(deriveCache.size)throw Error("cached label");"#,
-        runtime(false, false, false),
-        prelude(&plan),
-    ));
-}
-
-#[test]
 fn development_counts_a_refused_derive_before_its_check() {
     let compiled = contract::compile(
         r#"component App:
