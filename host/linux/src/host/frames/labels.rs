@@ -293,3 +293,44 @@ impl Native for Labels {
         true
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Frames, Size};
+
+    #[test]
+    fn seeded_a_change_shapes_no_other_label_below_the_fold() {
+        let source = r#"component App
+  state changed = false
+  action change
+    changed = true
+  view
+    column width=60 height=40 overflow-y="scroll" color="white"
+      text (changed ? "after" : "before") height=60 flex-shrink=0
+      text "same" height=20 flex-shrink=0
+      text (changed ? "new" : "old") height=20 flex-shrink=0
+"#;
+        let size = Size {
+            width: 64,
+            height: 48,
+            scale: 1.,
+        };
+        let mut frames: Frames = Frames::open(contract::compile(source).unwrap(), size).unwrap();
+        frames.frame();
+        // Shaping a label again replaces this mark, which is far below the fold.
+        let mark = 1_000_000;
+        assert_eq!(frames.labels.bounds.len(), 2);
+        for bounds in frames.labels.bounds.values_mut() {
+            bounds.ink.y = mark;
+        }
+        frames.act("change", &[]).unwrap();
+        frames.frame();
+        let kept = |text: &str| {
+            let saved = frames.labels.bounds.values();
+            let mut saved = saved.filter(|b| b.saved.as_ref().unwrap().0.as_ref() == text);
+            saved.next().map(|bounds| bounds.ink.y == mark)
+        };
+        let found = ["same", "old", "new"].map(kept);
+        assert_eq!(found, [Some(true), None, Some(false)]);
+    }
+}
