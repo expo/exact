@@ -149,10 +149,7 @@ pub fn pass_orders(t: exact.Table(types.Order)) exact.Table(types.Order) {
 
     // 2. Run a Zig test executable against the generated `exact_types.zig` + `exact_app.zig`
     //    verifying IBSL v1 golden bytes, NaN refusal, strict RFC 8259 JSON + RFC 6901 error paths.
-    let gen_types = work
-        .join("zig")
-        .join(&target)
-        .join("debug/gen/exact_types.zig");
+    let gen_types = built.library.with_file_name("gen/exact_types.zig");
     let expected_hex: String = GOLDEN_ORDER_BYTES
         .iter()
         .map(|b| format!("0x{b:02x}"))

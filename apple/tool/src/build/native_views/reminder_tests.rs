@@ -653,6 +653,45 @@ fn push_plan(app: &Path, source: &str) -> Plan {
 }
 
 #[test]
+fn pushmessage_explains_why_a_local_collection_cannot_wake() {
+    let (app, source) = push_app();
+    let source = source
+        .replace(
+            "component App:",
+            r#"type Entry = {
+  id: string,
+  kind: string,
+}
+
+collection history: Entry key id origin:
+  order (id)
+
+component App:"#,
+        )
+        .replace(
+            "      text seen",
+            r#"      text seen
+      list virtualized=true height=384 estimated-item-height=48:
+        for entry in history:
+          row height=48:
+            text entry.kind"#,
+        );
+    let entry = app.path().join("app.contract");
+    fs::write(&entry, source).unwrap();
+    let errors = contract::compile_path_ported_for_target(&entry, "ios")
+        .err()
+        .unwrap();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("pushmessage")
+                && error.message.contains("HTTP")
+                && error.message.contains("collection")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn pushmessage_needs_a_standalone_single_window_in_checks_and_builds() {
     use crate::build::{core_product::Selected, BuildAction};
     let (app, source) = push_app();

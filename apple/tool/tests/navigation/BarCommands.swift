@@ -32,12 +32,13 @@ struct MenuDialogs {
   func hearsShortcuts(_ dialog: UInt32?) -> Bool { dialog == presented.last }
 }
 
-final class MenuWindow {
+final class MenuWindow: NSObject {
+  static let didBecomeKey = Notification.Name("MenuWindowDidBecomeKey")
   var isKeyWindow = true
   var isHidden = false
   var windowScene: MenuWindow? { self }
   var session: MenuWindow { self }
-  let persistentIdentifier = "main"
+  var persistentIdentifier = "main"
   var activationState = UIScene.ActivationState.foregroundActive
 }
 
@@ -64,6 +65,60 @@ extension ChromeBarItemsMain {
     _ screen: ScreenController, _ host: SessionView, _ scene: Snapshot
   ) {
     guard #available(iOS 26, *) else { return }
+    let table = UInt64(SceneTable.shortcut.rawValue) << 32
+    scene.store.texts[table | 22] = "Meta+["
+    scene.store.texts[table | 23] = "Physical+Meta+["
+    scene.mounting = [22, 23]
+    let other = ScreenController()
+    let second = SessionView()
+    other.soleSession = second
+    second.snapshot = Snapshot()
+    second.snapshot?.mounting = [23]
+    second.snapshot?.store.texts[table | 23] = "Physical+Meta+["
+    second.menuWindow = MenuWindow()
+    second.menuWindow?.persistentIdentifier = "second"
+    second.menuWindow?.isKeyWindow = false
+    let window = MenuWindow()
+    host.menuWindow = window
+    defer { host.menuWindow = nil }
+    scene.mounting = [22]
+    let menus = UIMenuSystem.main
+    _ = ScreenController.shortcuts([screen, other])
+    host.menuWindow?.isKeyWindow = false
+    second.menuWindow?.isKeyWindow = true
+    NotificationCenter.default.post(name: MenuWindow.didBecomeKey, object: second.menuWindow)
+    let switches = menus.rebuilds
+    menus.rebuilds = 0
+    host.menuWindow?.isKeyWindow = true
+    scene.mounting = [22, 23]
+    let keys = ScreenController.shortcuts([screen])
+    guard let bracket = keys.first(where: { $0.input == "[" }) else {
+      return check(false, "missing bracket shortcut")
+    }
+    screen.validate(bracket)
+    check(bracket.allowsAutomaticMirroring, "automatic owner lost mirroring")
+    scene.blockedTargets.insert(22)
+    _ = MenuBindings.observe(host, screen)
+    updatePlacedCommands(host, Revision(nodes: [22]), false)
+    check(
+      switches == 1 && menus.rebuilds == 1,
+      "expected one rebuild each for key window and owner changes, got \(switches) and \(menus.rebuilds)"
+    )
+    menus.rebuilds = 0
+    let rebuilt = ScreenController.shortcuts([screen]).first { $0.input == "[" }
+    check(rebuilt?.allowsAutomaticMirroring == false, "menu indexed a hidden owner's key")
+    screen.validate(bracket)
+    check(!bracket.allowsAutomaticMirroring, "physical owner inherited mirroring")
+    var claims = ShortcutClaims(keys)
+    let placed = claims.command(screen, scene, 23, generation: 7) as? UIKeyCommand
+    check(placed?.allowsAutomaticMirroring == false, "placed shortcut lost its physical key")
+    scene.blockedTargets.remove(22)
+    screen.validate(bracket)
+    check(bracket.allowsAutomaticMirroring, "automatic owner did not regain mirroring")
+    scene.mounting = []
+    scene.store.texts[table | 22] = nil
+    scene.store.texts[table | 23] = nil
+    _ = ScreenController.shortcuts([screen])
     let system = UIMenuSystem.main
     let row = ExactSceneMenuCommand(node: 23, flags: 0)
     scene.menu[23] = row
@@ -76,9 +131,6 @@ extension ChromeBarItemsMain {
       _ = screen.perform(item.action, with: item)
       check(item.attributes.contains(.hidden) && host.pressed.isEmpty, reason)
     }
-    let window = MenuWindow()
-    host.menuWindow = window
-    defer { host.menuWindow = nil }
     window.isKeyWindow = false
     stale("inactive window kept a placed command")
     window.isKeyWindow = true

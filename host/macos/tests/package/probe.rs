@@ -677,9 +677,10 @@ fn seeded_worker_probe_misses_text_a_person_cannot_type() {
     check_focus(&left, "", 3, &["blur:locked", "blur:echo", "blur:query"]);
     assert!(probe_texts(&left).contains(&"Blurs 1"), "{left}");
 
-    // A key goes to the app's listeners, never into the field with the focus.
-    let keyed = run("key:o:31;focus:query;key:o:31;type:query:ok");
-    check_focus(&keyed, "query", 3, &["key:o:31"]);
+    // A key other than a character goes to the app's listeners only.
+    let keyed = run("key:o:31;focus:query;key:o:31;key:k:40;key:\u{1b}:53");
+    check_focus(&keyed, "query", 4, &["key:\u{1b}:53"]);
+    assert!(probe_texts(&keyed).contains(&"echo:ok"), "{keyed}");
     let reason = keyed["script"]["reasons"][0]["reason"].as_str().unwrap();
     assert!(reason.contains("write type:<testId>:<text>"), "{keyed}");
 

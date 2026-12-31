@@ -465,7 +465,79 @@ component App:
 - An `infinite` animation cannot follow a timeline (`lower-timeline-endless`).
 - The browser does not stop the motion for a person who asks for less. Turn it off as `Progress` does. With Reduce Motion on, iOS and macOS finish the animation at once. The element keeps the last keyframe with `forwards` or `both`, and its own style otherwise.
 
-On the other hosts, keep a header in view with `position="sticky"`, which works on every host. You can also store the offset from a [`scroll` event](interactions.md#scrolling) in state and style from it, except on Windows, which refuses the event. The web needs a choice between fixed values there, such as `opacity=(stuck ? 1 : 0)`.
+On Android and Linux, store the offset from a [`scroll` event](interactions.md#scrolling) in state and style from it. Windows refuses the event. The web can place an element that way with ``translate=`${x}px` `` and needs a choice between fixed values for other styles, such as `opacity=(stuck ? 1 : 0)`.
+
+### Keep the first column and the header in sight
+
+A wide table scrolls both ways. Put the vertical `list` inside a horizontal `scroll`, and the header above the list. The header then moves sideways with the rows and never scrolls up. A named timeline moves the first cell of each row by the distance scrolled, so the cell stays in place. This app does it on iOS and macOS, and in a browser that has [`scroll-timeline`](https://developer.mozilla.org/en-US/docs/Web/CSS/scroll-timeline):
+
+```contract
+keyframes hold:
+  from translate="0px 0"
+  to translate="4000px 0"
+
+style Sheet:
+  scroll-timeline="--sheet inline"
+
+style Held:
+  animation="hold 1s linear both"
+  animation-timeline="--sheet"
+  animation-range="0px 4000px"
+  @media (prefers-reduced-motion: reduce):
+    animation="none"
+
+component App:
+  state x = 0
+  state chosen = "Nothing"
+  action moved(left: number, top: number):
+    x = left
+  action choose(name: string):
+    chosen = name
+  view:
+    column height="100%":
+      text `${chosen} is chosen` padding=8
+      scroll class=Sheet scroll=moved overflow-x="scroll" overflow-y="hidden" flex=1 min-height=0:
+        column width="76rem" height="100%":
+          row height="2.5rem" align-items="center" background-color="light-dark(#e4ece6, #28352c)":
+            text "Item" class=Held translate=`${x}px` z-index=1 width="10rem" flex-shrink=0 padding-left=8 background-color="light-dark(#e4ece6, #28352c)"
+            for week in range(11) key=week:
+              text `Week ${week + 1}` width="6rem"
+          list virtualized=true listStyle="none" flex=1 min-height=0 aria-label="Items":
+            for r in range(200) key=r:
+              row height="2.5rem" align-items="center":
+                button `Item ${r + 1}` press=choose(`Item ${r + 1}`) class=Held translate=`${x}px` z-index=1 appearance="none" width="10rem" height="2.5rem" flex-shrink=0 text-align="left" padding-left=8 background-color="light-dark(#ffffff, #1c1c1e)"
+                for week in range(11) key=week:
+                  text `${(r + 1) * (week + 1)}` width="6rem"
+```
+
+- In `hold`, the end of the range is the distance that the cell moves. Make both the same number, and larger than the table is wide.
+- Give the held cells a background and a `z-index`, because the other cells pass under them.
+- iOS and macOS finish the animation at once with Reduce Motion on. `animation="none"` then leaves the place to `translate`, which follows the `scroll` event. While the animation runs, it replaces `translate`.
+- Keep the `column` with `height="100%"` around the `scroll`. Directly in a `main`, which ignores `flex=1` on its children, the list grows to its full length and the rows do not scroll.
+
+A browser without `scroll-timeline` plays the animation by the clock, and the column leaves the table. Android refuses the attribute. On both, `translate` can hold the column alone. Move `hold`, `Sheet` and `Held` to `columns.contract`, and import the styles in the app with `use { Sheet, Held } from "./columns.contract" by platform`. Then add this file as `columns.android.contract` and as `columns.web.contract`:
+
+```text
+style Sheet:
+  overflow-y="hidden"
+
+style Held:
+  z-index=1
+```
+
+What a reader sees:
+
+- **With the timeline**, the column stands still during a fast swipe. On iOS and macOS, a table pulled past its left or right edge takes the column along, and both spring back.
+- **With `translate` alone**, the column moves after the `scroll` event, at least a frame late. During a fast swipe it shakes, on Android by up to its own width, and it is in place again when the table stops. This is also what a person with Reduce Motion on sees.
+
+`position="sticky"` does not hold a column in this table on any host. `exact check` warns about a box that scrolls away despite it:
+
+| Host | Holds a `position="sticky"` box |
+| --- | --- |
+| Web | On every side, but only in its nearest scroller. For a row of the table above that is the `list`, which does not scroll sideways. |
+| iOS and macOS | With `top=0`, on a `header` directly in a `section` of a `list` |
+| Linux and Windows | With `top=0`, no other inset and no vertical margin |
+| Android | Never |
 
 ### Follow a drag
 

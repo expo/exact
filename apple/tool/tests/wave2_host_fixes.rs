@@ -545,10 +545,15 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     let search = include_str!("../../search/HeaderSearch.swift");
     let start_place = search.find("@MainActor\nfunc searchToolbarItem(").unwrap();
     let end_place = start_place + search[start_place..].find("\n}").unwrap() + 2;
-    let commands = include_str!("../../keyboard/Shortcuts.swift").replace(
-        "UIDevice.current.userInterfaceIdiom",
-        "UIUserInterfaceIdiom.pad",
-    );
+    let commands = include_str!("../../keyboard/Shortcuts.swift")
+        .replace(
+            "UIDevice.current.userInterfaceIdiom",
+            "UIUserInterfaceIdiom.pad",
+        )
+        .replace(
+            "UIWindow.didBecomeKeyNotification",
+            "MenuWindow.didBecomeKey",
+        );
     let chrome_src = format!(
         "{}\n{}\n{}\nextension SessionView {{\n{}\n}}\n{join}\n{commands}\n{}\n{}\n{}\n{}\n{}\n",
         fs::read_to_string(swift.join("Chrome.swift")).unwrap(),
