@@ -1232,6 +1232,7 @@ pub(super) fn button_window(input: Sender<Action>) -> WindowState {
         spare: None,
         parked: Default::default(),
         details: Default::default(),
+        actions: Default::default(),
         sources: Default::default(),
         #[cfg(feature = "providers")]
         views: Default::default(),

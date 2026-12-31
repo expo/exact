@@ -213,8 +213,8 @@ pub struct SolverRegistry {
     pub balance: SolverFactory,
     configured: Option<Box<ConfiguredFactory>>,
     configured_active: Option<Box<dyn Fn() -> bool>>,
-    /// Whether a resize takes the fast paths beside `configured`.
-    configured_resizes: bool,
+    /// Whether a job takes the fast paths beside `configured`.
+    beside_fast_paths: bool,
     leaf: Option<&'static LeafFactory>,
 }
 impl LayoutRefusal {
