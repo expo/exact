@@ -98,7 +98,12 @@ internal fun testCanvasMotion() {
         check(handle.motion?.policy == (policy and 3))
         check(scene.gesturesChanged && scene.axTopologyChanged && handle.renderDirty)
     }
-    for (policy in listOf(8, 16, 36, -1)) {
+    // `-exact-pan-start="none"` stands on an element without a pan, alone or beside directions.
+    for (policy in listOf(64, 64 or 257, 0)) {
+        apply(3, touch = policy, tx = 2f)
+        check(handle.motion?.policy == policy)
+    }
+    for (policy in listOf(8, 16, 36, 68, 128, -1)) {
         requireThrows("invalid pan policy $policy") { apply(3, touch = policy) }
     }
     requireThrows("layout pan on a named handle") { apply(3, 12, 1, 7) }
@@ -264,6 +269,14 @@ internal fun testScrollFlagBeforeSlop(canvas: ExactCanvasView, scene: SceneState
 
     outer.flags = 0
     outer.motion = CanvasMotion(0, 0, 28, 0f, 0f, 1f, null)
+    list.flags = 0
+    list.motion = CanvasMotion(0, 0, 64, 0f, 0f, 1f, null)
+    canvas.onSceneUpdated()
+    touch(MotionEvent.ACTION_DOWN, 316)
+    touch(MotionEvent.ACTION_MOVE, 260)
+    check(scene.activePan == null) { "A drag from the empty box reached the sheet" }
+    touch(MotionEvent.ACTION_UP, 260)
+    list.motion = null
     begin()
     touch(MotionEvent.ACTION_MOVE, 260)
     check(scene.activePan != null)
@@ -298,6 +311,15 @@ internal fun testLayoutPan(pan: Int, release: Int, cancel: Int) {
     fun hit() = hitTestScene(scene, 0, { null }, 40f, 40f)
     fun target(x: Float, y: Float) = hit().choosePan(scene, 0, x, y)
 
+    val stop = node(5, chart.id).apply { flags = FLAG_PRESSABLE }
+    check(target(30f, 2f)?.id == chart.id) { "A button took the drag from the pan around it" }
+    stop.motion = motion(64)
+    for (flags in listOf(0, FLAG_DISABLED, FLAG_PRESSABLE, FLAG_PRESSABLE or FLAG_DISABLED)) {
+        stop.flags = flags
+        check(hit().pans == null && target(30f, 2f) == null) { "A pan started on an element that stops it, flags=$flags" }
+    }
+    chart.children = SceneNode.EMPTY_INTS
+    scene.nodes.remove(stop.id)
     val control = node(4, chart.id).apply { kind = KIND_NATIVE_VIEW }
     check(target(30f, 2f)?.id == chart.id)
     check(target(2f, -30f) == null)

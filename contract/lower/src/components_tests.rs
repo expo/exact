@@ -536,8 +536,9 @@ fn the_root_of_a_page_stays_out_of_a_shared_body() {
     let named = "component Panel\n  slot\n  slot body\n  view\n    @body\n";
     let body = "Panel()\n      @body\n        Page()";
     let bodies = [using("Home", body), using("Far", body)].concat();
+    // Two routes of one component share its page.
+    assert_eq!(routed(&format!("{}{page}", routes("Page", "Page"))).1, 3);
     for (source, uses) in [
-        (format!("{}{page}", routes("Page", "Page")), 0),
         (format!("{}{page}{home}{far}", routes("Home", "Far")), 0),
         (format!("{}{frame}{filled}", routes("Home", "Far")), 4),
         (format!("{}{frame}{often}", routes("Home", "Far")), 8),

@@ -35,6 +35,7 @@ pub(super) fn part(start: f64, end: f64) -> VideoFacts {
         rate: 1.,
         time: None,
         part: [start, end],
+        cuts: None,
         best: false,
     }
 }
@@ -49,16 +50,16 @@ pub(super) fn number(picture: &Picture) -> i32 {
     (0..8).fold(0, |all, i| all * 2 + bit(i)) - 1
 }
 
-struct Window {
-    player: Player,
+pub(super) struct Window {
+    pub(super) player: Player,
     said: Receiver<(Instant, Said)>,
-    frames: Vec<(Instant, i32)>,
-    events: Vec<(EventKind, Option<f64>)>,
+    pub(super) frames: Vec<(Instant, i32)>,
+    pub(super) events: Vec<(EventKind, Option<f64>)>,
     last: Option<Picture>,
 }
 
 impl Window {
-    fn open(facts: VideoFacts) -> Self {
+    pub(super) fn open(facts: VideoFacts) -> Self {
         Self::busy(facts, |_, _| false)
     }
 
@@ -75,9 +76,18 @@ impl Window {
         facts: VideoFacts,
         slow: impl Fn(EventKind, Option<f64>) -> bool + Send + Sync + 'static,
     ) -> Self {
+        Self::guided(file, Guide::default(), facts, slow)
+    }
+
+    pub(super) fn guided(
+        file: &str,
+        guide: Guide,
+        facts: VideoFacts,
+        slow: impl Fn(EventKind, Option<f64>) -> bool + Send + Sync + 'static,
+    ) -> Self {
         let (tx, said) = channel();
         let uri = gtk4::glib::filename_to_uri(file, None).unwrap().to_string();
-        let player = Player::open(uri, Guide::default(), facts, move |said| {
+        let player = Player::open(uri, guide, facts, move |said| {
             let slow = matches!(said, Said::Event(kind, time) if slow(kind, time));
             let _ = tx.send((Instant::now(), said));
             if slow {
@@ -94,7 +104,7 @@ impl Window {
     }
 
     /// Reads the next thing that the player says, or nothing for `wait`.
-    fn next(&mut self, wait: Duration) -> bool {
+    pub(super) fn next(&mut self, wait: Duration) -> bool {
         let Ok((at, said)) = self.said.recv_timeout(wait) else {
             return false;
         };
@@ -112,7 +122,7 @@ impl Window {
         true
     }
 
-    fn until(&mut self, what: &str, ready: impl Fn(&Self) -> bool) {
+    pub(super) fn until(&mut self, what: &str, ready: impl Fn(&Self) -> bool) {
         let start = Instant::now();
         while !ready(self) {
             let left = Duration::from_secs(20).saturating_sub(start.elapsed());
@@ -121,14 +131,14 @@ impl Window {
         }
     }
 
-    fn past(&mut self, number: i32) {
+    pub(super) fn past(&mut self, number: i32) {
         self.until(&format!("frame {number}"), |w| {
             w.frames.last().is_some_and(|last| last.1 >= number)
         });
     }
 
     /// The first and last frame of each stretch without a gap.
-    fn runs(&self) -> Vec<(i32, i32)> {
+    pub(super) fn runs(&self) -> Vec<(i32, i32)> {
         let mut runs: Vec<(i32, i32)> = Vec::new();
         for &(_, number) in &self.frames {
             match runs.last_mut() {
@@ -139,12 +149,12 @@ impl Window {
         runs
     }
 
-    fn heard(&self, kind: EventKind) -> usize {
+    pub(super) fn heard(&self, kind: EventKind) -> usize {
         self.events.iter().filter(|event| event.0 == kind).count()
     }
 
     /// The events without the reports of the time.
-    fn story(&self) -> Vec<EventKind> {
+    pub(super) fn story(&self) -> Vec<EventKind> {
         let events = self.events.iter().map(|event| event.0);
         events
             .filter(|kind| !matches!(kind, Timeupdate | Durationchange))
@@ -152,7 +162,7 @@ impl Window {
     }
 
     /// The longest time between two pictures.
-    fn longest(&self) -> Duration {
+    pub(super) fn longest(&self) -> Duration {
         let pairs = self.frames.windows(2).map(|pair| pair[1].0 - pair[0].0);
         pairs.max().unwrap()
     }
@@ -687,6 +697,7 @@ fn seeded_the_end_of_a_part_runs_an_action_that_sets_the_next() {
             let event = Event {
                 target: hero,
                 source: source.into(),
+                cuts: None,
                 kind,
                 time,
             };
@@ -753,6 +764,7 @@ fn seeded_a_video_beside_a_collection_hears_and_moves() {
             let event = Event {
                 target: hero,
                 source: "assets/character.mp4".into(),
+                cuts: None,
                 kind,
                 time,
             };
