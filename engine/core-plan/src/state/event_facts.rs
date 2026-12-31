@@ -6,6 +6,8 @@ use exact_core::scene_delta::StringProperty;
 /// The lock keys in the flags of a press, after four modifiers and two bits for the pointer.
 pub const CAPS_LOCK: u8 = 64;
 pub const NUM_LOCK: u8 = 128;
+/// Desktop pointer records carry the device separately. A press uses this bit for the device.
+pub const POINTER_SCROLL_LOCK: u8 = 32;
 
 /// Adds the optional fields to a record of the fields that every app has.
 pub fn with_facts(record: Value, facts: Vec<Value>) -> Value {
@@ -53,6 +55,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub fn press_facts(&self, inner: impl Fn() -> Option<SlotId>, flags: Option<u8>) -> Vec<Value> {
         self.facts("MouseEvent", |field| match field {
             "target" => inner().map_or_else(|| Value::str(""), |slot| self.nearest_id(slot)),
+            // The native host delivers the activation, including keyboard and assistive presses.
+            "isTrusted" => Value::Bool(true),
             "pointerType" => Value::str(match flags.map(|flags| flags >> 4 & 3) {
                 None => "",
                 Some(1) => "touch",
@@ -107,6 +111,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             "width" | "height" => Value::Number(1.),
             "movementX" => Value::Number(dx),
             "movementY" => Value::Number(dy),
+            r#"getModifierState("ScrollLock")"# => Value::Bool(flags & POINTER_SCROLL_LOCK != 0),
             field => locked(field, flags),
         }
     }

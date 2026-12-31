@@ -165,23 +165,26 @@ impl Runs {
             _ => (left, right),
         };
         for (i, side, units) in [(first, 0, before), (last, 1, after)] {
-            self.rooms[i].1[side] += if PLACES_ROOM { units } else { 0 };
+            self.rooms[i].1[side] += if places_room() { units } else { 0 };
             self.list[i].room[side] += points(units);
         }
     }
 }
 
-/// Hosts that measure the room with the text and place it on the same line.
-#[cfg(exact_run_room)]
-const PLACES_ROOM: bool = cfg!(any(
-    test,
-    target_os = "linux",
-    exact_host_appkit,
-    all(
-        target_os = "ios",
-        not(any(exact_apple_canvas, exact_android_canvas))
-    )
-));
+/// Whether the host measures the room with the text and places it on the same line.
+#[cfg(all(exact_run_room, not(test)))]
+fn places_room() -> bool {
+    cfg!(any(
+        target_os = "linux",
+        exact_host_appkit,
+        all(
+            target_os = "ios",
+            not(any(exact_apple_canvas, exact_android_canvas))
+        )
+    ))
+}
+#[cfg(all(exact_run_room, test))]
+use tests::places_room;
 
 /// The text that a host measures for a run with room beside it, in points. Unicode reserves this
 /// character for a program's own use. A line without words gets a joiner without width, so that
@@ -191,7 +194,7 @@ pub(super) fn with_room([before, after]: [f32; 2], mut text: &str) -> String {
     if text.is_empty() {
         text = ["\u{2060}", "\u{FEFF}"][usize::from(cfg!(target_os = "linux"))];
     }
-    if !PLACES_ROOM {
+    if !places_room() {
         return text.into();
     }
     alloc::format!("\u{FDD0}{before} {after}\u{FDD0}{text}")

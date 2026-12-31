@@ -639,9 +639,9 @@ export async function engine({
       // Track the contact beyond the hit box without taking the child's click.
       const scope = el.ownerDocument?.defaultView ?? el;
       let contacts;
-      /*pinch{*/// For each contact that an element inside this one also follows, whether that one still does.
+      /*nested{*/// For each contact that an element inside this one also follows, whether that one still does.
       const inner = new Map();
-      /*}else{*//*}pinch*//*percent{*/el.$held = () => contacts;
+      /*}else{*//*}nested*//*percent{*/el.$held = () => contacts;
       /*}else{*//*}percent*/// A native drag, of a link or of selected text, would cancel the pointer of a gesture that moves.
       const keepPointer = (e) => { if (handleBinding || !/^(auto|manipulation)$/.test(el.style?.touchAction)/*pinch{*/ && el.style.touchAction !== 'pan-x pan-y'/*}else{*//*}pinch*/) e.preventDefault(); };
       const stopTracking = () => {
@@ -699,7 +699,7 @@ export async function engine({
           }
         }
         /*}else{*//*}tap*/
-        /*pinch{*/// One element gives each sample. The innermost knows its own tap position and captures its pointer.
+        /*nested{*/// One element gives each sample. The innermost knows its own tap position and captures its pointer.
         let given = false;
         if (!handleBinding) {
           if (phase === 0) {
@@ -711,7 +711,7 @@ export async function engine({
           e.$given ||= !given;
           if (phase >= 2) inner.delete(pointer);
         }
-        /*}else{*//*}pinch*/const batch = /*pinch{*/given ? gpResult() : /*}else{*//*}pinch*/gestureProgram.pointer(pointer, phase, point.clientX ?? 0, point.clientY ?? 0, timeS, chain, lead, trail);
+        /*}else{*//*}nested*/const batch = /*nested{*/given ? gpResult() : /*}else{*//*}nested*/gestureProgram.pointer(pointer, phase, point.clientX ?? 0, point.clientY ?? 0, timeS, chain, lead, trail);
         dispatchBatch(batch, phase === 1 ? e : null/*knee{*/, e/*}else{*//*}knee*/);
         /*surface{*/
         // An unsteady press moves a little. Until the drag takes it, its click belongs to the button inside.

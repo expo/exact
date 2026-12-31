@@ -266,4 +266,6 @@ final class UniformTextLayer: CALayer {
 @MainActor private func readContrast(_: some NSObject) {}
 
 /// UIKit's engine gives its revisions to the main thread alone.
-@MainActor func shareUniform(_: UnsafeMutableRawPointer, _: UnsafeMutableRawPointer) {}
+@MainActor func shareUniform(
+  _: UnsafeMutableRawPointer, _: UnsafeMutableRawPointer, _: UnsafeMutableRawPointer
+) {}
