@@ -2223,12 +2223,11 @@ component App:
 When a host refuses a share, nothing opens and its log says why. Closing the sheet is
 not an error.
 
-In standalone iOS and macOS apps, `share(files=["app:/data/words.csv"])` sends a copy named
-`words.csv`. Grant `fs.read app:/data/words.csv` in app.json and write the file
+In an Android app and in standalone iOS and macOS apps,
+`share(files=["app:/data/words.csv"])` sends a copy named `words.csv`. Grant `fs.read app:/data/words.csv` in app.json and write the file
 before sharing. You can share up to 20 regular files under `app:/data/`,
 `app:/cache/` or `app:/tmp/`, up to 16 MiB in all. A missing or ungranted file
-keeps the sheet closed. Android shares pictures only in `files=`. Use
-`if page.canShareFiles` to offer text elsewhere.
+keeps the sheet closed. Use `if page.canShareFiles` to offer text elsewhere.
 
 ## use: an app in several `.contract` files
 names: import, imports, export, exports, require, include, multiple files, several files, split, by platform, platform-specific file

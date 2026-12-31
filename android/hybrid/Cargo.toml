@@ -218,6 +218,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_media_seek)',
   'cfg(exact_video_picture)',
   'cfg(exact_canvas_capture)',
+  'cfg(exact_share_files)',
   'cfg(exact_show_file)',
   'cfg(exact_file_cancel)',
   'cfg(exact_file_error)',

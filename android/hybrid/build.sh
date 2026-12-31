@@ -372,6 +372,7 @@ for row in \
     has_quiet_push:quiet-push \
     has_share_pictures:SharedPngs.kt \
     has_show_file:ShownFiles.kt \
+    has_share_files:share-files \
     has_canvas_capture:capture/CaptureGrants.kt \
     has_reminder_clicks:reminder-clicks \
     has_local_calls:calls.kt \
@@ -596,6 +597,7 @@ for option in \
     "$has_video_picture:--cfg exact_video_picture" \
     "$has_canvas_capture:--cfg exact_canvas_capture" \
     "$has_show_file:--cfg exact_show_file" \
+    "$has_share_files:--cfg exact_share_files" \
     "$has_file_folders:--cfg exact_file_folders" \
     "$has_file_drops:--cfg exact_file_error --cfg exact_android_file_drops" \
     "$has_file_input:--cfg exact_file_input --cfg exact_file_cancel --cfg exact_file_error" \
