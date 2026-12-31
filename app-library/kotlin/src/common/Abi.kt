@@ -25,6 +25,10 @@ internal object Abi {
     const val EVENT_FILE_RESULT = 25
     const val EVENT_FILE_CHANGED = 26
     const val EVENT_BG_RESULT = 27
+    const val EVENT_PACKAGE_RESULT = 60
+    const val EVENT_PACKAGE_EVENT = 61
+    const val EVENT_PLATFORM_MAIN_RESULT = 62
+    const val EVENT_STREAM_DEMAND = 63
 
     const val WORK_ANSWER = 1
     const val WORK_FAIL = 2
@@ -42,6 +46,16 @@ internal object Abi {
     const val WORK_SECRET = 24
     const val WORK_FILE = 25
     const val WORK_BG = 27
+    const val WORK_PACKAGE_CALL = 60
+    const val WORK_PACKAGE_SUBSCRIBE = 61
+    const val WORK_PACKAGE_UNSUBSCRIBE = 62
+    const val WORK_PLATFORM_MAIN = 63
+    const val WORK_STREAM_OPEN = 64
+    const val WORK_STREAM_EMIT = 65
+    const val WORK_STREAM_EMIT_VIEW = 66
+    const val WORK_STREAM_EMIT_HANDLE = 67
+    const val WORK_STREAM_END = 68
+    const val WORK_REFRESH = 69
 
     const val TAG_NUMBER = 0
     const val TAG_BOOL = 1
@@ -101,4 +115,20 @@ internal object Abi {
     const val BG_REGISTER = 2
     const val BG_REQUEST = 3
     const val BG_UNREGISTER = 4
+
+    const val PKG_EVENT_ITEM = 1
+    const val PKG_EVENT_END = 2
+    const val PKG_EVENT_ERROR = 3
+
+    const val PLATFORM_HOSTLESS = 0
+    const val PLATFORM_IOS = 1
+    const val PLATFORM_MACOS = 2
+    const val PLATFORM_ANDROID = 3
+    const val PLATFORM_WINDOWS = 4
+    const val PLATFORM_LINUX = 5
+    const val PLATFORM_WEB = 6
+    const val PLATFORM_WATCHOS = 7
+
+    const val STREAM_LATEST = 1
+    const val STREAM_EVERY = 2
 }

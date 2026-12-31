@@ -1058,21 +1058,7 @@ async fn session(
         request();
         glib::Propagation::Stop
     });
-    let context = window.pango_context();
-    let [row, edges] = text::theme_row(options.skip_theme_row);
-    let font = text::Font {
-        row,
-        edges,
-        #[cfg(feature = "commands")]
-        slider: options
-            .slider
-            .then(forms::slider_height)
-            .unwrap_or_default(),
-        #[cfg(not(feature = "commands"))]
-        slider: 0.,
-        round: context.is_round_glyph_positions(),
-        theme: Some(context.font_description().unwrap_or_default()),
-    };
+    let font = window_font(&window, &options);
     #[cfg(feature = "activities")]
     let companion = options
         .activities
@@ -1108,6 +1094,8 @@ async fn session(
         commands: commands.is_some(),
         #[cfg(feature = "commands")]
         port,
+        #[cfg(feature = "app-code")]
+        platform_main: Some(gtk_platform_main(&window)),
         input: input.clone(),
         events,
         frames: send.clone(),

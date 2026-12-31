@@ -639,6 +639,76 @@ impl Worker {
             let pending = session.modules.as_mut().ok_or("provider host missing")?;
             pending.inbox.push(work);
         }
+        #[cfg(all(feature = "app-modules", exact_app_library, any(test, exact_app_packages)))]
+        {
+            let compiled_reqs = self.libraries.take_package_requests();
+            if !compiled_reqs.is_empty() {
+                session
+                    .modules
+                    .get_or_insert_default()
+                    .compiled_inbox
+                    .extend(compiled_reqs);
+            }
+        }
+        #[cfg(all(exact_app_library, any(test, exact_app_streams)))]
+        {
+            enum StreamOp {
+                Opened(Ticket, bool),
+                Sample(Ticket, u64, exact_library_session::StreamSampleData),
+                Ended(Ticket),
+                Failed(Ticket, CallFailure),
+            }
+            let mut ops = Vec::new();
+            self.libraries.drain_streams(true, |notice| {
+                ops.push(match notice {
+                    exact_library_session::StreamNotice::Opened { cap, lossless } => {
+                        StreamOp::Opened(cap.clone(), lossless)
+                    }
+                    exact_library_session::StreamNotice::Sample {
+                        cap,
+                        sequence,
+                        sample,
+                    } => StreamOp::Sample(cap.clone(), sequence, sample),
+                    exact_library_session::StreamNotice::Ended { cap } => StreamOp::Ended(cap),
+                    exact_library_session::StreamNotice::Failed { cap, failure } => {
+                        StreamOp::Failed(cap, failure)
+                    }
+                });
+            });
+            for op in ops {
+                let settle = session.settler();
+                let loaded = session.engine()?;
+                let before = loaded.engine.next_turn_index();
+                match op {
+                    StreamOp::Opened(cap, lossless) => {
+                        let _ = loaded.engine.open_stream_read(&cap, lossless);
+                    }
+                    StreamOp::Sample(cap, seq, sample) => {
+                        use exact_library_session::StreamSampleData;
+                        match sample {
+                            StreamSampleData::Bytes(b) => {
+                                let _ = loaded.engine.publish_stream_value_bytes(&cap, seq, &b);
+                            }
+                            StreamSampleData::Table(t) => {
+                                let _ = loaded.engine.publish_stream_table(&cap, seq, &t);
+                            }
+                            StreamSampleData::RawBytes(b) => {
+                                let _ = loaded.engine.publish_stream_bytes(&cap, seq, &b);
+                            }
+                        }
+                    }
+                    StreamOp::Ended(cap) => {
+                        let _ = loaded.engine.finish_actor_read(&cap);
+                    }
+                    StreamOp::Failed(cap, failure) => {
+                        let _ = loaded.engine.deliver(&cap, Reply::Called(Err(failure)));
+                    }
+                }
+                if before != loaded.engine.next_turn_index() {
+                    settle(loaded);
+                }
+            }
+        }
         #[cfg(feature = "data-actor")]
         // A pull can answer immediately. Leave that value for the next wake.
         for update in self.issued.reads.try_iter().collect::<Vec<_>>() {
@@ -716,6 +786,24 @@ impl Worker {
                     settle(loaded);
                 }
             }
+            #[cfg(all(exact_app_library, any(test, exact_app_refresh)))]
+            {
+                let refreshes = _worker.libraries.take_refreshes();
+                if !refreshes.is_empty() {
+                    let settle = session.settler();
+                    let loaded = session.engine()?;
+                    let before = loaded.engine.next_turn_index();
+                    let refs: Vec<&str> = refreshes.iter().map(String::as_str).collect();
+                    if loaded
+                        .engine
+                        .refresh_terminal_sources(&refs)
+                        .unwrap_or(false)
+                        || before != loaded.engine.next_turn_index()
+                    {
+                        settle(loaded);
+                    }
+                }
+            }
             #[cfg_attr(not(exact_live_queries), allow(unused_mut))]
             let mut calls = session.ordinary_calls()?;
             #[cfg(exact_live_queries)]
@@ -739,17 +827,36 @@ pub unsafe fn take_worker_modules(
     raw: *mut c_void,
     push: impl FnOnce(&mut dyn FnMut(&mut crate::app_modules::Inbox)),
 ) -> bool {
+    let mut any = false;
     #[cfg(feature = "ibex-carrier")]
-    if let Some(worker) = raw.cast::<Worker>().as_mut() {
-        let mut iter = worker.drain_nested();
-        if let Some(first) = iter.next() {
-            // Drain the channel before locking the inbox. A single call needs no batch allocation.
-            let mut batch = core::iter::once(first).chain(iter.collect::<Vec<_>>());
-            push(&mut |inbox| inbox.requests.extend(&mut batch));
-            return true;
-        }
+    let mut ibex_batch: Vec<_> = raw
+        .cast::<Worker>()
+        .as_mut()
+        .map(|w| w.drain_nested().collect())
+        .unwrap_or_default();
+    #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+    let mut compiled_batch: Vec<_> = raw
+        .cast::<Worker>()
+        .as_ref()
+        .map(|w| w.libraries.take_package_requests())
+        .unwrap_or_default();
+    #[cfg(feature = "ibex-carrier")]
+    if !ibex_batch.is_empty() {
+        any = true;
     }
-    #[cfg(not(feature = "ibex-carrier"))]
+    #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+    if !compiled_batch.is_empty() {
+        any = true;
+    }
+    if any {
+        push(&mut |inbox| {
+            #[cfg(feature = "ibex-carrier")]
+            inbox.requests.extend(std::mem::take(&mut ibex_batch));
+            #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+            inbox.compiled.extend(std::mem::take(&mut compiled_batch));
+        });
+        return true;
+    }
     let _ = (raw, push);
     false
 }
@@ -758,7 +865,10 @@ pub unsafe fn take_worker_modules(
 ///
 /// # Safety
 /// Non-null pointers belong to the same live window, exclusively borrowed on main.
-#[cfg(all(feature = "app-modules", feature = "ibex-carrier"))]
+#[cfg(all(
+    feature = "app-modules",
+    any(feature = "ibex-carrier", all(exact_app_library, exact_app_packages))
+))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_mac_calls_transfer(raw: *mut c_void, session: *mut c_void) -> bool {
     let (Some(worker), Some(session)) = (
@@ -771,11 +881,33 @@ pub unsafe extern "C" fn exact_mac_calls_transfer(raw: *mut c_void, session: *mu
         return false;
     }
     let modules = &mut session.modules;
+    #[cfg(feature = "ibex-carrier")]
     for work in worker.drain_nested() {
         modules.get_or_insert_default().inbox.push(work);
     }
+    #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+    {
+        let compiled = worker.libraries.take_package_requests();
+        if !compiled.is_empty() {
+            modules
+                .get_or_insert_default()
+                .compiled_inbox
+                .extend(compiled);
+        }
+    }
     // The last pump before a take may already have moved a request ahead of its wake.
-    modules.as_ref().is_some_and(|p| !p.inbox.is_empty())
+    let mut has_pending = false;
+    #[cfg(feature = "ibex-carrier")]
+    {
+        has_pending |= modules.as_ref().is_some_and(|p| !p.inbox.is_empty());
+    }
+    #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+    {
+        has_pending |= modules
+            .as_ref()
+            .is_some_and(|p| !p.compiled_inbox.is_empty());
+    }
+    has_pending
 }
 
 /// # Safety
@@ -844,7 +976,11 @@ pub unsafe extern "C" fn exact_library_http_install(
         exact_app_life,
         exact_app_library_secrets,
         exact_app_files,
-        exact_app_background
+        exact_app_background,
+        exact_app_packages,
+        exact_app_platform,
+        exact_app_streams,
+        exact_app_refresh
     )
 ))]
 #[no_mangle]

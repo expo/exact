@@ -3,13 +3,14 @@
 use exact_engine_api::{Call, CallFailure, CallFailureKind, Reply as EngineReply, SharedBytes};
 pub use exact_library_carrier::{
     abi, refuse_unsupported_service, Answer, AnswerValue, BgReply, BgRequest, Carrier, ClockSample,
-    Failure, FileChangeEvent, FileReply, FileRequest, Library, LifeEvent, LifeTaskReply, Replies,
+    Failure, FileChangeEvent, FileReply, FileRequest, Library, LifeEvent, LifeTaskReply,
+    MainClosure, PackageCallRequest, PackageEvent, PackageReply, PackageSubscribeRequest, Replies,
     Reply, Request, SecretOptionsWire, SecretReply, SecretRequest, ServiceError, ServiceOp,
-    ServiceReply, Services, Table, Timeout, Token,
+    ServiceReply, Services, StreamEvent, StreamKind, StreamSample, Table, Timeout, Token,
 };
 use std::{
     any::Any,
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     sync::{Arc, Mutex},
 };
 
@@ -19,7 +20,11 @@ use std::{
     feature = "life",
     feature = "secrets",
     feature = "files",
-    feature = "background"
+    feature = "background",
+    feature = "packages",
+    feature = "platform",
+    feature = "streams",
+    feature = "refresh"
 ))]
 pub mod background;
 #[cfg(feature = "host-load")]
@@ -32,7 +37,11 @@ pub mod network;
     feature = "life",
     feature = "secrets",
     feature = "files",
-    feature = "background"
+    feature = "background",
+    feature = "packages",
+    feature = "platform",
+    feature = "streams",
+    feature = "refresh"
 ))]
 pub mod services;
 mod tables;
@@ -176,35 +185,185 @@ pub struct Libraries<Cap> {
     _closes: Vec<Box<dyn Any + Send>>,
 }
 
+/// One sample payload delivered from a compiled stream to the host engine.
+pub enum StreamSampleData {
+    /// Plan-encoded value bytes.
+    Bytes(Vec<u8>),
+    /// IBSL v1 table handle borrowed from the library without copying.
+    Table(SharedBytes),
+    /// Raw opaque bytes handle borrowed from the library without copying.
+    RawBytes(SharedBytes),
+}
+
+/// One stream lifecycle or sample transition yielded by [`Libraries::drain_streams`].
+pub enum StreamNotice<'a, Cap> {
+    Opened {
+        cap: &'a Cap,
+        lossless: bool,
+    },
+    Sample {
+        cap: &'a Cap,
+        sequence: u64,
+        sample: StreamSampleData,
+    },
+    Ended {
+        cap: Cap,
+    },
+    Failed {
+        cap: Cap,
+        failure: CallFailure,
+    },
+}
+
+struct StreamTicketState {
+    kind: StreamKind,
+    opened_emitted: bool,
+    sequence: u64,
+    latest: Option<StreamSample>,
+    every: VecDeque<StreamSample>,
+    terminal: Option<Result<(), CallFailure>>,
+}
+
+#[derive(Default)]
+struct StreamInbox {
+    states: BTreeMap<u64, StreamTicketState>,
+    /// Tickets that currently have a pending `Opened`, `every` item, `latest` item, or `terminal`.
+    dirty: VecDeque<u64>,
+    dirty_set: std::collections::BTreeSet<u64>,
+}
+
+impl StreamInbox {
+    fn mark_dirty(&mut self, ticket: u64) -> bool {
+        if self.dirty_set.insert(ticket) {
+            self.dirty.push_back(ticket);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn has_pending_latest(&self) -> bool {
+        self.states.values().any(|s| s.latest.is_some())
+    }
+
+    fn has_immediate(&self) -> bool {
+        self.states
+            .values()
+            .any(|s| !s.opened_emitted || !s.every.is_empty() || s.terminal.is_some())
+    }
+}
+
 struct Answered {
     /// The session has a wake for the first answer, and takes all of them at once.
     answers: Mutex<Vec<(u64, EngineReply)>>,
+    /// Per-stream coalesced `latest` and ordered `every` updates.
+    streams: Mutex<StreamInbox>,
+    /// Coalesced source names requested via `EXACT_REFRESH`.
+    refreshes: Mutex<Vec<String>>,
     wake: Box<dyn Fn() + Send + Sync>,
+}
+
+fn map_failure(why: Failure) -> CallFailure {
+    let failure = |code: Option<&str>, message| {
+        CallFailure::with_source_code(CallFailureKind::Unavailable, message, code.map(Into::into))
+    };
+    match why {
+        Failure::App { code, message } => failure(Some(&code), message),
+        Failure::Unavailable(message) => failure(None, message),
+        Failure::Unknown(message) => failure(Some("E_UNKNOWN"), message),
+    }
 }
 
 impl Answered {
     fn give(&self, ticket: u64, answer: Answer) {
-        let failure = |code: Option<&str>, message| {
-            CallFailure::with_source_code(
-                CallFailureKind::Unavailable,
-                message,
-                code.map(Into::into),
-            )
-        };
         let reply = match answer {
             Ok(AnswerValue::Bytes(bytes)) => EngineReply::Called(Ok(bytes)),
             Ok(AnswerValue::Table(table)) => EngineReply::CalledTable(SharedBytes::new(table)),
-            Err(why) => EngineReply::Called(Err(match why {
-                Failure::App { code, message } => failure(Some(&code), message),
-                Failure::Unavailable(message) => failure(None, message),
-                Failure::Unknown(message) => failure(Some("E_UNKNOWN"), message),
-            })),
+            Err(why) => EngineReply::Called(Err(map_failure(why))),
         };
-        let mut answers = self.answers.lock().unwrap();
+        let mut answers = self.answers.lock().unwrap_or_else(|e| e.into_inner());
         answers.push((ticket, reply));
         let first = answers.len() == 1;
         drop(answers);
         if first {
+            (self.wake)();
+        }
+    }
+
+    fn give_stream(&self, ticket: u64, event: StreamEvent) {
+        let wake = {
+            let mut inbox = self.streams.lock().unwrap_or_else(|e| e.into_inner());
+            match event {
+                StreamEvent::Opened { kind } => {
+                    inbox.states.insert(
+                        ticket,
+                        StreamTicketState {
+                            kind,
+                            opened_emitted: false,
+                            sequence: 0,
+                            latest: None,
+                            every: VecDeque::new(),
+                            terminal: None,
+                        },
+                    );
+                    inbox.mark_dirty(ticket)
+                }
+                StreamEvent::Sample(sample) => {
+                    let Some(state) = inbox.states.get_mut(&ticket) else {
+                        return;
+                    };
+                    match state.kind {
+                        StreamKind::Latest => {
+                            let was_empty = state.latest.is_none();
+                            state.latest = Some(sample);
+                            if was_empty {
+                                inbox.mark_dirty(ticket)
+                            } else {
+                                false
+                            }
+                        }
+                        StreamKind::Every { .. } => {
+                            state.every.push_back(sample);
+                            inbox.mark_dirty(ticket)
+                        }
+                    }
+                }
+                StreamEvent::Ended => {
+                    let Some(state) = inbox.states.get_mut(&ticket) else {
+                        return;
+                    };
+                    state.terminal = Some(Ok(()));
+                    inbox.mark_dirty(ticket)
+                }
+                StreamEvent::Failed(why) => {
+                    let Some(state) = inbox.states.get_mut(&ticket) else {
+                        return;
+                    };
+                    state.terminal = Some(Err(map_failure(why)));
+                    inbox.mark_dirty(ticket)
+                }
+            }
+        };
+        if wake {
+            (self.wake)();
+        }
+    }
+
+    fn push_refreshes(&self, names: Vec<String>) {
+        if names.is_empty() {
+            return;
+        }
+        let wake = {
+            let mut list = self.refreshes.lock().unwrap_or_else(|e| e.into_inner());
+            let was_empty = list.is_empty();
+            for name in names {
+                if !list.contains(&name) {
+                    list.push(name);
+                }
+            }
+            was_empty && !list.is_empty()
+        };
+        if wake {
             (self.wake)();
         }
     }
@@ -222,6 +381,8 @@ impl<Cap> Libraries<Cap> {
             asked: BTreeMap::new(),
             answered: Arc::new(Answered {
                 answers: Mutex::default(),
+                streams: Mutex::default(),
+                refreshes: Mutex::default(),
                 wake: Box::new(wake),
             }),
             notify_idle: false,
@@ -307,16 +468,23 @@ impl<Cap> Libraries<Cap> {
         for library in loaded {
             let (services, closes) = services(grants)?;
             self._closes.push(Box::new(closes));
-            let carrier = if self.notify_idle {
+            let on_idle = self.notify_idle.then(|| {
                 let answered = self.answered.clone();
-                Carrier::start_with_idle(
-                    library.clone(),
-                    services,
-                    Arc::new(move || (answered.wake)()),
-                )
-            } else {
-                Carrier::start(library.clone(), services)
+                Arc::new(move || (answered.wake)()) as Arc<dyn Fn() + Send + Sync>
+            });
+            let owned: Vec<String> = library.sources().map(str::to_owned).collect();
+            let on_refresh = {
+                let answered = self.answered.clone();
+                Some(Arc::new(move |names: Vec<String>| {
+                    let filtered = if names.is_empty() {
+                        owned.clone()
+                    } else {
+                        names.into_iter().filter(|n| owned.contains(n)).collect()
+                    };
+                    answered.push_refreshes(filtered);
+                }) as Arc<dyn Fn(Vec<String>) + Send + Sync>)
             };
+            let carrier = Carrier::start_with_hooks(library.clone(), services, on_idle, on_refresh);
             self.open.push((library, carrier));
         }
         Ok(())
@@ -387,9 +555,18 @@ impl<Cap> Libraries<Cap> {
             return false;
         };
         let answered = self.answered.clone();
-        let id = self.open[owner].1.ask(source, args, tables, move |answer| {
-            answered.give(ticket, answer);
-        });
+        let answered_stream = self.answered.clone();
+        let id = self.open[owner].1.ask_streaming(
+            source,
+            args,
+            tables,
+            move |answer| {
+                answered.give(ticket, answer);
+            },
+            move |event| {
+                answered_stream.give_stream(ticket, event);
+            },
+        );
         self.asked.insert(ticket, (owner, id, cap));
         true
     }
@@ -452,9 +629,179 @@ impl<Cap> Libraries<Cap> {
     /// Drops the calls that `live` refuses, which also stops their requests.
     pub fn retain(&mut self, live: impl Fn(&Cap) -> bool) {
         self.failed.retain(|(cap, _)| live(cap));
-        for (_, (owner, id, _)) in self.asked.extract_if(.., |_, (_, _, cap)| !live(cap)) {
+        let mut dropped_tickets = Vec::new();
+        for (ticket, (owner, id, _)) in self.asked.extract_if(.., |_, (_, _, cap)| !live(cap)) {
             self.open[owner].1.drop_call(id);
+            dropped_tickets.push(ticket);
         }
+        if !dropped_tickets.is_empty() {
+            let mut inbox = self
+                .answered
+                .streams
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            for ticket in dropped_tickets {
+                inbox.states.remove(&ticket);
+                inbox.dirty_set.remove(&ticket);
+            }
+        }
+    }
+
+    /// Drains ready stream transitions (`Opened`, `Sample`, `Ended`, `Failed`) for all live
+    /// streaming calls.
+    ///
+    /// Pass `flush_latest = true` on a display frame (or in hostless tests) to deliver the newest
+    /// sample of each `latest-value` stream. Pass `flush_latest = false` on non-frame wakes so
+    /// `every-value` streams and lifecycle events deliver immediately while `latest-value` samples
+    /// coalesce until the next display frame.
+    pub fn drain_streams(
+        &mut self,
+        flush_latest: bool,
+        mut visit: impl FnMut(StreamNotice<'_, Cap>),
+    ) {
+        enum Pending {
+            Opened {
+                ticket: u64,
+                lossless: bool,
+            },
+            Sample {
+                ticket: u64,
+                sequence: u64,
+                sample: StreamSampleData,
+            },
+            Ended(u64),
+            Failed(u64, CallFailure),
+        }
+
+        let mut events = Vec::new();
+        let mut demand_grants: Vec<(u64, u32)> = Vec::new();
+
+        {
+            let mut inbox = self
+                .answered
+                .streams
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let dirty = std::mem::take(&mut inbox.dirty);
+            inbox.dirty_set.clear();
+            let mut requeue = Vec::new();
+
+            for ticket in dirty {
+                if !self.asked.contains_key(&ticket) {
+                    inbox.states.remove(&ticket);
+                    continue;
+                }
+                let Some(state) = inbox.states.get_mut(&ticket) else {
+                    continue;
+                };
+                if !state.opened_emitted {
+                    state.opened_emitted = true;
+                    events.push(Pending::Opened {
+                        ticket,
+                        lossless: matches!(state.kind, StreamKind::Every { .. }),
+                    });
+                }
+                match state.kind {
+                    StreamKind::Latest => {
+                        if flush_latest || state.terminal.is_some() {
+                            if let Some(sample) = state.latest.take() {
+                                state.sequence += 1;
+                                events.push(Pending::Sample {
+                                    ticket,
+                                    sequence: state.sequence,
+                                    sample: convert_sample(sample),
+                                });
+                            }
+                        } else if state.latest.is_some() {
+                            requeue.push(ticket);
+                        }
+                    }
+                    StreamKind::Every { .. } => {
+                        let count = state.every.len();
+                        while let Some(sample) = state.every.pop_front() {
+                            state.sequence += 1;
+                            events.push(Pending::Sample {
+                                ticket,
+                                sequence: state.sequence,
+                                sample: convert_sample(sample),
+                            });
+                        }
+                        if count > 0 {
+                            demand_grants.push((ticket, u32::try_from(count).unwrap_or(u32::MAX)));
+                        }
+                    }
+                }
+                if let Some(terminal) = state.terminal.take() {
+                    match terminal {
+                        Ok(()) => events.push(Pending::Ended(ticket)),
+                        Err(failure) => events.push(Pending::Failed(ticket, failure)),
+                    }
+                    inbox.states.remove(&ticket);
+                }
+            }
+            for ticket in requeue {
+                inbox.mark_dirty(ticket);
+            }
+        }
+
+        for (ticket, credits) in demand_grants {
+            if let Some(&(owner, call_id, _)) = self.asked.get(&ticket) {
+                self.open[owner].1.grant_stream_demand(call_id, credits);
+            }
+        }
+
+        for ev in events {
+            match ev {
+                Pending::Opened { ticket, lossless } => {
+                    if let Some((_, _, cap)) = self.asked.get(&ticket) {
+                        visit(StreamNotice::Opened { cap, lossless });
+                    }
+                }
+                Pending::Sample {
+                    ticket,
+                    sequence,
+                    sample,
+                } => {
+                    if let Some((_, _, cap)) = self.asked.get(&ticket) {
+                        visit(StreamNotice::Sample {
+                            cap,
+                            sequence,
+                            sample,
+                        });
+                    }
+                }
+                Pending::Ended(ticket) => {
+                    if let Some((_, _, cap)) = self.asked.remove(&ticket) {
+                        visit(StreamNotice::Ended { cap });
+                    }
+                }
+                Pending::Failed(ticket, failure) => {
+                    if let Some((_, _, cap)) = self.asked.remove(&ticket) {
+                        visit(StreamNotice::Failed { cap, failure });
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether any `latest-value` stream has an undelivered sample waiting for the next frame.
+    pub fn has_pending_latest_streams(&self) -> bool {
+        self.answered
+            .streams
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .has_pending_latest()
+    }
+
+    /// Drains coalesced source names requested via `EXACT_REFRESH`.
+    pub fn take_refreshes(&mut self) -> Vec<String> {
+        std::mem::take(
+            &mut *self
+                .answered
+                .refreshes
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        )
     }
 
     /// Closes every open library and stops its requests so the next call opens fresh. Waiting
@@ -489,11 +836,38 @@ impl<Cap> Libraries<Cap> {
         self.open.iter().any(|(_, carrier)| carrier.is_busy())
     }
 
-    /// Whether any active call is not yet parked (or a queued answer has not been drained yet).
+    /// Whether any active call is not yet parked (or a queued answer/stream/refresh has not been drained yet).
     pub fn has_unparked(&self, is_parked: impl Fn(&Cap) -> bool) -> bool {
         !self.failed.is_empty()
-            || !self.answered.answers.lock().unwrap().is_empty()
+            || !self
+                .answered
+                .answers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_empty()
+            || {
+                let s = self
+                    .answered
+                    .streams
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                s.has_immediate() || s.has_pending_latest()
+            }
+            || !self
+                .answered
+                .refreshes
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_empty()
             || self.asked.values().any(|(_, _, cap)| !is_parked(cap))
+    }
+}
+
+fn convert_sample(sample: StreamSample) -> StreamSampleData {
+    match sample {
+        StreamSample::Bytes(bytes) => StreamSampleData::Bytes(bytes),
+        StreamSample::Table(table) => StreamSampleData::Table(SharedBytes::new(table)),
+        StreamSample::RawBytes(bytes) => StreamSampleData::RawBytes(SharedBytes::new(bytes)),
     }
 }
 
@@ -617,3 +991,12 @@ mod tests {
         assert!(err.contains("extra"), "{err}");
     }
 }
+
+#[cfg(all(
+    test,
+    feature = "packages",
+    feature = "platform",
+    feature = "streams",
+    feature = "refresh"
+))]
+mod step5c_tests;

@@ -13,7 +13,18 @@ use exact_engine_carrier::{Answered, Asked, Heard};
 use exact_library_build::{build_host_libraries, Host, Language};
 use exact_library_session::abi;
 use exact_library_session::network::{MakeClient, Network};
-use exact_library_session::{load_dynamic_entry_named, DynamicEntry, Libraries};
+use exact_library_session::{
+    load_dynamic_entry_named, DynamicEntry, Libraries, StreamNotice, StreamSampleData,
+};
+
+pub(crate) enum StreamAction {
+    Opened { lossless: bool },
+    Value { sequence: u64, bytes: Vec<u8> },
+    Table { sequence: u64, table: exact_engine_api::SharedBytes },
+    RawBytes { sequence: u64, bytes: exact_engine_api::SharedBytes },
+    Ended,
+    Failed(exact_engine_api::CallFailure),
+}
 use exact_service_http::{AsyncHttpClient, HopReply, HopRequest, HopTimeout, OnHopDone};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
@@ -225,6 +236,7 @@ impl HostlessLibraries {
 
         let services = Arc::new(TestServices::new(
             &built.app_root,
+            plan,
             built.entries.clone(),
             built.grants.clone(),
             faults.cloned(),
@@ -555,6 +567,36 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
         moved |= host.expire_timeouts(state.now_ms());
         moved |= host.drain_requests(state, faults);
         moved |= host.drain_answers(faults);
+        host.libraries.drain_streams(true, |notice| {
+            let (ticket, action) = match notice {
+                StreamNotice::Opened { cap, lossless } => {
+                    (cap.issued.capability.ticket, StreamAction::Opened { lossless })
+                }
+                StreamNotice::Sample {
+                    cap,
+                    sequence,
+                    sample,
+                } => {
+                    let act = match sample {
+                        StreamSampleData::Bytes(bytes) => StreamAction::Value { sequence, bytes },
+                        StreamSampleData::Table(table) => StreamAction::Table { sequence, table },
+                        StreamSampleData::RawBytes(bytes) => {
+                            StreamAction::RawBytes { sequence, bytes }
+                        }
+                    };
+                    (cap.issued.capability.ticket, act)
+                }
+                StreamNotice::Ended { cap } => (cap.issued.capability.ticket, StreamAction::Ended),
+                StreamNotice::Failed { cap, failure } => {
+                    (cap.issued.capability.ticket, StreamAction::Failed(failure))
+                }
+            };
+            moved |= state.apply_compiled_stream(ticket, action);
+        });
+        let refreshes = host.libraries.take_refreshes();
+        if !refreshes.is_empty() {
+            moved |= state.refresh_compiled_sources(&refreshes);
+        }
 
         if let Some(scripts) = &mut host.scripts {
             scripts.end(|ticket| !restarted && state.live(ticket));

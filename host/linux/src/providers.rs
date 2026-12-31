@@ -142,6 +142,8 @@ impl Package {
 mod commands;
 #[cfg(all(target_os = "linux", any(test, feature = "providers")))]
 pub(crate) use commands::*;
+#[cfg(feature = "app-code")]
+mod compiled;
 #[cfg(feature = "script-worker")]
 mod arrays;
 mod later;
@@ -571,9 +573,16 @@ impl Services {
         self.gate.exports.contains_key(source)
     }
 
+    /// Session-owned bridge allowing compiled app code to call and subscribe to linked packages.
+    #[cfg(feature = "app-code")]
+    pub fn package_host(&self) -> Arc<dyn crate::app_code::DesktopPackageHost> {
+        Arc::new(compiled::GatePackageHost::new(self.gate.clone()))
+    }
+
     /// Answer compiled app-code sources (`app.rs` / `app.c`) beside linked packages.
     #[cfg(all(target_os = "linux", feature = "app-code"))]
     pub fn run_app_code(&mut self, app_code: crate::app_code::AppCode) {
+        app_code.set_package_host(self.package_host());
         self.app_code = Some(app_code);
     }
 
@@ -1033,6 +1042,13 @@ impl Calls for Services {
     #[cfg(all(target_os = "linux", feature = "app-code"))]
     fn dev_nav_dir(&self) -> Option<&Path> {
         self.app_code.as_ref().and_then(|c| c.dev_nav_dir())
+    }
+
+    #[cfg(all(target_os = "linux", feature = "app-code"))]
+    fn attach_platform_main(&self, hook: crate::app_code::DesktopPlatformMainHook) {
+        if let Some(app_code) = &self.app_code {
+            app_code.attach_platform_main(hook);
+        }
     }
 
     fn call(&mut self, source: &str, args: &[Value], answer: Answer) {

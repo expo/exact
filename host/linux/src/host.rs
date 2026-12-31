@@ -822,6 +822,8 @@ impl<
                             self.engine.deliver(&capability, Reply::CalledTable(table));
                         }
                     }
+                    #[cfg(feature = "app-code")]
+                    Mail::Compiled(mail) => self.deliver_compiled(mail),
                     #[cfg(feature = "services")]
                     Mail::Sent(call, line) => self.publish(call, &line),
                     #[cfg(all(test, not(feature = "services")))]

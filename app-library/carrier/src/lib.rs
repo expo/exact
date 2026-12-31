@@ -11,8 +11,9 @@ pub use exact_library_abi as abi;
 use exact_plan::Value;
 pub use service_ops::{
     BgReply, BgRequest, ClockSample, FileChangeEvent, FileReply, FileRequest, LifeEvent,
-    LifeTaskReply, SecretOptionsWire, SecretReply, SecretRequest, ServiceError, ServiceOp,
-    ServiceReply, refuse_unsupported_service,
+    LifeTaskReply, MainClosure, PackageCallRequest, PackageEvent, PackageReply,
+    PackageSubscribeRequest, SecretOptionsWire, SecretReply, SecretRequest, ServiceError,
+    ServiceOp, ServiceReply, StreamEvent, StreamKind, StreamSample, refuse_unsupported_service,
 };
 use std::{
     ffi::c_void,
@@ -256,6 +257,8 @@ pub(crate) enum Message {
     TimerFired(u64, u64),
     Life(Option<u64>, LifeEvent),
     FileChanged(u64, FileChangeEvent),
+    PackageEvent(u64, PackageEvent),
+    StreamDemand(u64, u32),
     ServiceReply(Token, ServiceReply),
     Wake(u64),
     Reset(String),
@@ -268,6 +271,7 @@ pub(crate) struct Asked {
     pub args: Vec<u8>,
     pub tables: Vec<Table>,
     pub answer: Box<dyn FnOnce(Answer) + Send>,
+    pub stream: Option<Box<dyn FnMut(StreamEvent) + Send>>,
 }
 
 /// Tracks messages sent to the carrier worker whose turns have not yet settled (P12: per carrier).
@@ -340,7 +344,12 @@ impl Replies {
         self.send(Message::FileChanged(opening, event));
     }
 
-    /// Delivers the reply to a service request (`LIFE_BEGIN_TASK`, `SECRET`, `FILE`, `BG`).
+    /// Delivers a package event or stream sample to `opening`.
+    pub fn push_package_event(&self, opening: u64, event: PackageEvent) {
+        self.send(Message::PackageEvent(opening, event));
+    }
+
+    /// Delivers the reply to a service request (`LIFE_BEGIN_TASK`, `SECRET`, `FILE`, `BG`, `PACKAGE`, `PLATFORM_MAIN`).
     pub fn give_service(&self, token: Token, reply: ServiceReply) {
         self.send(Message::ServiceReply(token, reply));
     }
@@ -367,7 +376,7 @@ impl Carrier {
         library: Library,
         services: impl FnOnce(Replies) -> S,
     ) -> Self {
-        Self::start_inner(library, services, None)
+        Self::start_inner(library, services, None, None)
     }
 
     /// As [`Self::start`], also invoking `on_idle` whenever the worker finishes all pending turns.
@@ -376,13 +385,24 @@ impl Carrier {
         services: impl FnOnce(Replies) -> S,
         on_idle: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
-        Self::start_inner(library, services, Some(on_idle))
+        Self::start_inner(library, services, Some(on_idle), None)
+    }
+
+    /// Starts the carrier with optional idle and resource-refresh hooks.
+    pub fn start_with_hooks<S: Services + 'static>(
+        library: Library,
+        services: impl FnOnce(Replies) -> S,
+        on_idle: Option<Arc<dyn Fn() + Send + Sync>>,
+        on_refresh: Option<Arc<dyn Fn(Vec<String>) + Send + Sync>>,
+    ) -> Self {
+        Self::start_inner(library, services, on_idle, on_refresh)
     }
 
     fn start_inner<S: Services + 'static>(
         library: Library,
         services: impl FnOnce(Replies) -> S,
         on_idle: Option<Arc<dyn Fn() + Send + Sync>>,
+        on_refresh: Option<Arc<dyn Fn(Vec<String>) + Send + Sync>>,
     ) -> Self {
         let (messages, inbox) = channel();
         let activity = Activity::new(on_idle);
@@ -395,7 +415,8 @@ impl Carrier {
         let thread = std::thread::Builder::new()
             .name("exact-library".into())
             .spawn(move || {
-                opening::Worker::new(library, services, waker, worker_activity).run(&inbox)
+                opening::Worker::new(library, services, waker, worker_activity, on_refresh)
+                    .run(&inbox)
             })
             .expect("a thread for the library");
         Self {
@@ -434,8 +455,37 @@ impl Carrier {
             args,
             tables,
             answer: Box::new(answer),
+            stream: None,
         }));
         id
+    }
+
+    /// Asks a source that may either answer once or open a live Contract stream (`EXACT_STREAM_OPEN`).
+    pub fn ask_streaming(
+        &self,
+        source: &str,
+        args: Vec<u8>,
+        tables: Vec<Table>,
+        answer: impl FnOnce(Answer) + Send + 'static,
+        stream: impl FnMut(StreamEvent) + Send + 'static,
+    ) -> u64 {
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        self.send(Message::Ask(Asked {
+            id,
+            source: source.into(),
+            args,
+            tables,
+            answer: Box::new(answer),
+            stream: Some(Box::new(stream)),
+        }));
+        id
+    }
+
+    /// Grants `credits` additional items to an open every-value (`EXACT_STREAM_EVERY`) stream.
+    pub fn grant_stream_demand(&self, call_id: u64, credits: u32) {
+        if credits > 0 {
+            self.send(Message::StreamDemand(call_id, credits));
+        }
     }
 
     /// Nobody waits for this call any more. Its `answer` does not run.

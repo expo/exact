@@ -146,6 +146,7 @@ internal class CallState(val id: Long) {
 internal class OutView(
     val bytes: ByteArray,
     val ownedTable: Boolean,
+    val mainClosure: Boolean = false,
 )
 
 private class WorkItem(
@@ -158,6 +159,7 @@ private class WorkItem(
     val tableBytes: ByteArray? = null,
     val answerHandle: Long? = null,
     val keptTable: Kept? = null,
+    val mainClosureId: Long? = null,
 )
 
 private class ReplyEntry(val call: Long, val waiter: Waiter<Http.Reply>)
@@ -200,6 +202,10 @@ internal class Runtime(val shared: SharedState) {
     private val secretWaiters = LinkedHashMap<Long, Pair<Long, Waiter<ServiceDataReply>>>()
     private val fileWaiters = LinkedHashMap<Long, Pair<Long, Waiter<ServiceDataReply>>>()
     private val bgWaiters = LinkedHashMap<Long, Pair<Long, Waiter<Value>>>()
+    private val platformMainWaiters = LinkedHashMap<Long, Pair<Long, Waiter<Unit>>>()
+    private val mainClosuresLock = PlatformLock()
+    private var nextMainClosure: Long = 0L
+    private val mainClosures = LinkedHashMap<Long, (Int, Any?, Any?, Any?) -> Unit>()
 
     fun requestReopen() {
         reopenRequested = true
@@ -506,6 +512,46 @@ internal class Runtime(val shared: SharedState) {
         bgWaiters.remove(request)?.second?.resolve(result)
     }
 
+    internal suspend fun platformMain(
+        callId: Long,
+        invoke: (Int, Any?, Any?, Any?) -> Unit,
+    ) {
+        val rootId = rootCallIdOf(callId)
+        checkNotCancelled(callId)
+        val number = ++nextRequest
+        val waiter = Waiter<Unit>()
+        val closureId = mainClosuresLock.withLock {
+            val id = ++nextMainClosure
+            mainClosures[id] = invoke
+            id
+        }
+        platformMainWaiters[number] = Pair(rootId, waiter)
+        val idBytes = ByteArray(8)
+        for (i in 0 until 8) idBytes[i] = ((closureId ushr (i * 8)) and 0xffL).toByte()
+        work.addLast(
+            WorkItem(
+                call = rootId,
+                request = number,
+                fields = mutableListOf(
+                    Value.Number(Abi.WORK_PLATFORM_MAIN.toDouble()),
+                    Value.Number(rootId.toDouble()),
+                    Value.Number(number.toDouble()),
+                    Value.Number(0.0),
+                ),
+                body = idBytes,
+                mainClosureId = closureId,
+            )
+        )
+        awaitWaiter(callId, waiter)
+    }
+
+    internal fun deliverPlatformMain(request: Long, result: Result<Unit>) {
+        platformMainWaiters.remove(request)?.second?.resolve(result)
+    }
+
+    internal fun takeMainClosure(closureId: Long): ((Int, Any?, Any?, Any?) -> Unit)? =
+        mainClosuresLock.withLock { mainClosures.remove(closureId) }
+
     internal suspend fun keep(
         callId: Long,
         handle: Long,
@@ -637,7 +683,14 @@ internal class Runtime(val shared: SharedState) {
 
     internal fun dropCall(id: Long) {
         val state = calls.remove(id)
-        work.removeAll { it.call == id }
+        val workIter = work.iterator()
+        while (workIter.hasNext()) {
+            val item = workIter.next()
+            if (item.call == id) {
+                item.mainClosureId?.let { cid -> mainClosuresLock.withLock { mainClosures.remove(cid) } }
+                workIter.remove()
+            }
+        }
         val stopped = ArrayList<Waiter<Http.Reply>>()
         val iter = replies.entries.iterator()
         while (iter.hasNext()) {
@@ -671,6 +724,11 @@ internal class Runtime(val shared: SharedState) {
         while (bIter.hasNext()) {
             val e = bIter.next()
             if (e.value.first == id) { bIter.remove(); e.value.second.resolve(Result.failure(dropErr)) }
+        }
+        val pmIter = platformMainWaiters.entries.iterator()
+        while (pmIter.hasNext()) {
+            val e = pmIter.next()
+            if (e.value.first == id) { pmIter.remove(); e.value.second.resolve(Result.failure(dropErr)) }
         }
         state?.cancel()
     }
@@ -716,6 +774,8 @@ internal class Runtime(val shared: SharedState) {
                 deliverFile(request, Result.failure(err))
             } else if (bgWaiters.containsKey(request)) {
                 deliverBg(request, Result.failure(err))
+            } else if (platformMainWaiters.containsKey(request)) {
+                deliverPlatformMain(request, Result.failure(err))
             }
         } else {
             work.addFirst(
@@ -767,6 +827,9 @@ internal class Runtime(val shared: SharedState) {
         val cancelVal = Result.failure<Value>(CallCancelledException())
         for (entry in bgWaiters.values.toList()) entry.second.resolve(cancelVal)
         bgWaiters.clear()
+        for (entry in platformMainWaiters.values.toList()) entry.second.resolve(cancelUnit)
+        platformMainWaiters.clear()
+        mainClosuresLock.withLock { mainClosures.clear() }
 
         work.clear()
         keeps.clear()
@@ -825,6 +888,8 @@ internal class Runtime(val shared: SharedState) {
                     is Http.Timeout.Milliseconds -> Value.some(Value.Number(t.ms.toDouble()))
                 }
                 item.fields.add(encodedTimeout)
+            } else if (item.mainClosureId != null) {
+                item.fields[3] = Value.Number(viewsOut.size.toDouble())
             } else if (item.tableBytes != null) {
                 item.fields.add(Value.Number(viewsOut.size.toDouble()))
             }
@@ -851,6 +916,8 @@ internal class Runtime(val shared: SharedState) {
                     } else if (item.request != null && item.timeout != null) {
                         item.fields.removeAt(item.fields.lastIndex)
                         item.fields.removeAt(item.fields.lastIndex)
+                    } else if (item.mainClosureId != null) {
+                        item.fields[3] = Value.Number(0.0)
                     } else if (item.tableBytes != null) {
                         item.fields.removeAt(item.fields.lastIndex)
                     }
@@ -864,7 +931,7 @@ internal class Runtime(val shared: SharedState) {
             emittedWork++
             viewBytesTotal += viewLen
             if (item.body != null) {
-                viewsOut.add(OutView(item.body, ownedTable = false))
+                viewsOut.add(OutView(item.body, ownedTable = false, mainClosure = item.mainClosureId != null))
             } else if (item.tableBytes != null) {
                 viewsOut.add(OutView(item.tableBytes, ownedTable = true))
             }
@@ -1148,6 +1215,18 @@ internal class OpenSession(
                 runtime.deliverBg(req, res)
                 true
             }
+            Abi.EVENT_PLATFORM_MAIN_RESULT -> {
+                if (fields.size != 5) return false
+                val req = fields[1].whole ?: return false
+                val ok = fields[2].bool ?: return false
+                val code = fields[3].text ?: return false
+                val msg = fields[4].text ?: return false
+                val res = if (ok) Result.success(Unit) else Result.failure(ExactError(code, msg))
+                runtime.deliverPlatformMain(req, res)
+                true
+            }
+            Abi.EVENT_PACKAGE_RESULT, Abi.EVENT_PACKAGE_EVENT -> fields.size == 7
+            Abi.EVENT_STREAM_DEMAND -> fields.size == 3
             else -> false
         }
     }

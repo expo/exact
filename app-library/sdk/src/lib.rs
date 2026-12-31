@@ -10,12 +10,16 @@ pub mod http;
 pub mod join;
 pub mod json;
 pub mod life;
+pub mod packages;
+pub mod platform;
 mod random;
+mod refresh;
 mod runtime;
 pub mod secrets;
 pub mod slab;
 mod spawn;
 mod state;
+pub mod stream;
 mod table;
 mod time;
 mod timeout;
@@ -25,12 +29,15 @@ pub use blocking::blocking;
 pub use exact_library_abi as abi;
 pub use join::join_all;
 pub use life::life;
+pub use packages::PackageEvents;
 pub use random::{random_array, random_bytes};
+pub use refresh::{refresh, refresh_all, refresh_many, refresher, Refresher};
 #[cfg(not(target_arch = "wasm32"))]
 pub use runtime::thread;
 pub use slab::{Row, Rows};
 pub use spawn::spawn;
 pub use state::State;
+pub use stream::{Bytes, Every, EveryStream, Latest, Stream, TrySendError};
 pub use table::{Table, TableBuilder, TableEditor};
 pub use time::{
     Elapsed, Instant, Interval, Sleep, interval, now, now_duration, now_ms, sleep, timeout,
@@ -165,14 +172,18 @@ pub mod __private {
     #[cfg(target_arch = "wasm32")]
     pub use crate::runtime::wasm;
     pub use crate::runtime::{Function, library};
+    pub use crate::stream::{IntoStreamOutcome, StreamPayload};
     pub use crate::table::{AnswerTable, RawKept, RawTable};
     pub use crate::value::{ContractValue, Value};
-    use crate::{Error, abi};
+    use crate::{abi, Error};
     use std::{future::Future, pin::Pin, rc::Rc};
 
     pub enum Answer {
         Value(Value),
         Table(AnswerTable),
+        /// A stream source's future finished cleanly; `EXACT_STREAM_END` is sent once its last
+        /// `Stream<T, Mode>` handle drops.
+        StreamDone,
     }
 
     impl From<Value> for Answer {

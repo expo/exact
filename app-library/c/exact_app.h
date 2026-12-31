@@ -358,10 +358,16 @@ typedef struct exact_work_item_ {
     uint8_t *body;
     size_t body_len;
     bool has_body;
+    uint8_t **extra_views;
+    size_t *extra_view_lens;
+    size_t extra_view_count;
     uint8_t *tail;
     size_t tail_len;
     bool has_timeout;
     uint64_t timeout_ms;
+    bool is_bytes_sample;
+    bool has_main_closure;
+    exact_main_closure main_closure;
     exact_slab_buf_ *owned_table;
     exact_held_ *held_table;
     struct exact_work_item_ *next;
@@ -820,7 +826,15 @@ static inline void exact_rt_release_(void *raw) {
 static inline void exact_work_free_(exact_work_item_ *d) {
     exact_buf_free(&d->record);
     free(d->body);
+    if (d->extra_views) {
+        for (size_t i = 0; i < d->extra_view_count; i++) free(d->extra_views[i]);
+        free(d->extra_views);
+        free(d->extra_view_lens);
+    }
     free(d->tail);
+    if (d->has_main_closure && d->main_closure.drop_ctx) {
+        d->main_closure.drop_ctx(d->main_closure.user_data);
+    }
     exact_slab_buf_release_(d->owned_table);
     exact_held_release_(d->held_table);
     free(d);
@@ -1042,6 +1056,8 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
         }
     }
 
+    exact_svc_drain_pending_(rt);
+
     /* Emit work records. On wasm32, split across turns under EXACT_WASM_RECORDS / EXACT_WASM_BYTES
      * while reserving room for pending auto-keeps; native hosts impose no batch limit. */
     exact_buf_init(&rt->out_records);
@@ -1072,15 +1088,9 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
 
     while (rt->work_head) {
         exact_work_item_ *item = rt->work_head;
-        size_t extra_rec = item->record.len + item->tail_len
-            + ((item->kind == EXACT_SEND || item->kind == EXACT_SECRET || item->kind == EXACT_FILE)
-                ? 20u : (item->kind == EXACT_ANSWER_VIEW ? 9u : 0u));
+        size_t extra_rec = item->record.len + item->tail_len;
         size_t extra_body = item->has_body ? item->body_len : 0u;
-#ifdef __wasm__
-        if (item->kind == EXACT_ANSWER_VIEW && item->owned_table) {
-            extra_body = item->owned_table->length;
-        }
-#endif
+        exact_svc_item_extra_(item, &extra_rec, &extra_body);
         size_t projected = rt->out_records.len + extra_rec + body_bytes + extra_body
             + keep_byte_reserve + 64u;
         if (emitted >= work_room || projected > max_bytes) {
@@ -1106,7 +1116,7 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
                         }
                         free(hit);
                     }
-                } else {
+                } else if (!exact_svc_refuse_wasm_(rt, item)) {
                     exact_val_w_list(&rt->out_records, 4u);
                     exact_val_w_f64(&rt->out_records, (double)EXACT_FAIL);
                     exact_val_w_f64(&rt->out_records, (double)item->call_id);
@@ -1126,19 +1136,7 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
         exact_buf_append(&rt->out_records, item->record.data, item->record.len);
         if (item->kind == EXACT_SEND) {
             if (item->has_body) {
-                if (rt->out_view_count == view_cap) {
-                    view_cap = view_cap ? view_cap * 2u : 8u;
-                    rt->out_views = (exact_view *)realloc(rt->out_views, view_cap * sizeof(exact_view));
-                    rt->out_bodies = (uint8_t **)realloc(rt->out_bodies, view_cap * sizeof(uint8_t *));
-                    rt->out_slabs = (exact_slab_buf_ **)realloc(rt->out_slabs, view_cap * sizeof(exact_slab_buf_ *));
-                    if (!rt->out_views || !rt->out_bodies || !rt->out_slabs) abort();
-                }
-                size_t place = rt->out_view_count++;
-                rt->out_views[place].handle = 0;
-                rt->out_views[place].bytes.data = item->body;
-                rt->out_views[place].bytes.length = item->body_len;
-                rt->out_bodies[place] = item->body;
-                rt->out_slabs[place] = NULL;
+                size_t place = exact_svc_push_body_view_(rt, item->body, item->body_len, &view_cap);
                 item->body = NULL;
                 body_bytes += item->body_len;
                 exact_val_w_some(&rt->out_records);
@@ -1152,62 +1150,17 @@ static inline int32_t exact_rt_turn_(void *raw, const exact_batch *events, exact
             } else {
                 exact_val_w_none(&rt->out_records);
             }
-        } else if (item->kind == EXACT_SECRET || item->kind == EXACT_FILE) {
-            if (item->has_body) {
-                if (rt->out_view_count == view_cap) {
-                    view_cap = view_cap ? view_cap * 2u : 8u;
-                    rt->out_views = (exact_view *)realloc(rt->out_views, view_cap * sizeof(exact_view));
-                    rt->out_bodies = (uint8_t **)realloc(rt->out_bodies, view_cap * sizeof(uint8_t *));
-                    rt->out_slabs = (exact_slab_buf_ **)realloc(rt->out_slabs, view_cap * sizeof(exact_slab_buf_ *));
-                    if (!rt->out_views || !rt->out_bodies || !rt->out_slabs) abort();
-                }
-                size_t place = rt->out_view_count++;
-                rt->out_views[place].handle = 0;
-                rt->out_views[place].bytes.data = item->body;
-                rt->out_views[place].bytes.length = item->body_len;
-                rt->out_bodies[place] = item->body;
-                rt->out_slabs[place] = NULL;
-                item->body = NULL;
-                body_bytes += item->body_len;
-                exact_val_w_some(&rt->out_records);
-                exact_val_w_f64(&rt->out_records, (double)place);
-            } else {
-                exact_val_w_none(&rt->out_records);
-            }
-            if (item->tail && item->tail_len > 0) {
-                exact_buf_append(&rt->out_records, item->tail, item->tail_len);
-            }
         } else if (item->kind == EXACT_ANSWER_VIEW && item->owned_table) {
-            if (rt->out_view_count == view_cap) {
-                view_cap = view_cap ? view_cap * 2u : 8u;
-                rt->out_views = (exact_view *)realloc(rt->out_views, view_cap * sizeof(exact_view));
-                rt->out_bodies = (uint8_t **)realloc(rt->out_bodies, view_cap * sizeof(uint8_t *));
-                rt->out_slabs = (exact_slab_buf_ **)realloc(rt->out_slabs, view_cap * sizeof(exact_slab_buf_ *));
-                if (!rt->out_views || !rt->out_bodies || !rt->out_slabs) abort();
-            }
-            size_t place = rt->out_view_count++;
-            exact_slab_buf_ *buf = item->owned_table;
+            size_t place = exact_svc_push_slab_view_(rt, item->owned_table, &view_cap, &body_bytes);
             item->owned_table = NULL;
-            rt->out_bodies[place] = NULL;
-#ifdef __wasm__
-            rt->out_views[place].handle = 0;
-            rt->out_views[place].bytes.data = buf->bytes;
-            rt->out_views[place].bytes.length = buf->length;
-            rt->out_slabs[place] = buf;
-            body_bytes += buf->length;
-#else
-            /* Transfer ref directly to Exact: zero copy; Exact calls drop_view once. */
-            rt->out_views[place].handle = (uint64_t)(uintptr_t)buf;
-            rt->out_views[place].bytes.data = buf->bytes;
-            rt->out_views[place].bytes.length = buf->length;
-            rt->out_slabs[place] = NULL;
-#endif
             exact_val_w_f64(&rt->out_records, (double)place);
         } else if (item->kind == EXACT_ANSWER_HANDLE && item->held_table) {
             /* Drop the hold AFTER writing ANSWER_HANDLE: skips KEEP+RELEASE if same-turn,
              * or queues RELEASE right after ANSWER_HANDLE in this batch if kept earlier. */
             exact_held_release_(item->held_table);
             item->held_table = NULL;
+        } else {
+            exact_svc_emit_work_item_(rt, item, &view_cap, &body_bytes);
         }
         emitted++;
         exact_work_free_(item);

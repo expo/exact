@@ -5,8 +5,9 @@
 //! [`ServiceBundle`] (P12).
 
 use exact_library_carrier::{
-    refuse_unsupported_service, BgRequest, ClockSample, FileRequest, Replies, Request,
-    SecretRequest, ServiceOp, Services, Token,
+    refuse_unsupported_service, BgRequest, ClockSample, FileRequest, MainClosure,
+    PackageCallRequest, PackageSubscribeRequest, Replies, Request, SecretRequest, ServiceOp,
+    Services, Token,
 };
 use std::time::Duration;
 
@@ -46,7 +47,30 @@ pub trait BackgroundBackend: Send {
     fn close_opening(&mut self, opening: u64);
 }
 
-/// Composes an HTTP [`Services`] core with any subset of Step 5a capability backends.
+/// Device package call and event/stream subscription backend shared with `app.ts` providers.
+pub trait PackageBackend: Send {
+    fn call(&mut self, token: Token, req: PackageCallRequest, replies: &Replies);
+    fn subscribe(
+        &mut self,
+        opening: u64,
+        call: u64,
+        sub_id: u64,
+        req: PackageSubscribeRequest,
+        replies: &Replies,
+    );
+    fn unsubscribe(&mut self, opening: u64, sub_id: u64);
+    fn stop(&mut self, token: Token);
+    fn close_opening(&mut self, opening: u64);
+}
+
+/// Host main-thread closure dispatch backend lending borrowed native handles.
+pub trait PlatformMainBackend: Send {
+    fn run_main(&mut self, token: Token, closure: MainClosure, replies: &Replies);
+    fn stop(&mut self, token: Token);
+    fn close_opening(&mut self, opening: u64);
+}
+
+/// Composes an HTTP [`Services`] core with any subset of Step 5 capability backends.
 pub struct ServiceBundle<H> {
     http: H,
     replies: Replies,
@@ -55,6 +79,8 @@ pub struct ServiceBundle<H> {
     secrets: Option<Box<dyn SecretBackend>>,
     files: Option<Box<dyn FileBackend>>,
     background: Option<Box<dyn BackgroundBackend>>,
+    packages: Option<Box<dyn PackageBackend>>,
+    platform: Option<Box<dyn PlatformMainBackend>>,
 }
 
 impl<H: Services> ServiceBundle<H> {
@@ -67,6 +93,8 @@ impl<H: Services> ServiceBundle<H> {
             secrets: None,
             files: None,
             background: None,
+            packages: None,
+            platform: None,
         }
     }
 
@@ -94,6 +122,16 @@ impl<H: Services> ServiceBundle<H> {
         self.background = Some(Box::new(backend));
         self
     }
+
+    pub fn with_packages(mut self, backend: impl PackageBackend + 'static) -> Self {
+        self.packages = Some(Box::new(backend));
+        self
+    }
+
+    pub fn with_platform_main(mut self, backend: impl PlatformMainBackend + 'static) -> Self {
+        self.platform = Some(Box::new(backend));
+        self
+    }
 }
 
 impl<H: Services> Services for ServiceBundle<H> {
@@ -110,6 +148,12 @@ impl<H: Services> Services for ServiceBundle<H> {
             b.stop(token);
         }
         if let Some(b) = &mut self.background {
+            b.stop(token);
+        }
+        if let Some(b) = &mut self.packages {
+            b.stop(token);
+        }
+        if let Some(b) = &mut self.platform {
             b.stop(token);
         }
     }
@@ -129,6 +173,12 @@ impl<H: Services> Services for ServiceBundle<H> {
             b.close_opening(opening);
         }
         if let Some(b) = &mut self.background {
+            b.close_opening(opening);
+        }
+        if let Some(b) = &mut self.packages {
+            b.close_opening(opening);
+        }
+        if let Some(b) = &mut self.platform {
             b.close_opening(opening);
         }
     }
@@ -200,6 +250,54 @@ impl<H: Services> Services for ServiceBundle<H> {
                         &self.replies,
                         ServiceOp::Bg { token, req },
                         "this host has no background scheduler configured",
+                    );
+                }
+            }
+            ServiceOp::PackageCall { token, req } => {
+                if let Some(b) = &mut self.packages {
+                    b.call(token, req, &self.replies);
+                } else {
+                    refuse_unsupported_service(
+                        &self.replies,
+                        ServiceOp::PackageCall { token, req },
+                        "this host has no device package backend attached",
+                    );
+                }
+            }
+            ServiceOp::PackageSubscribe {
+                opening,
+                call,
+                sub_id,
+                req,
+            } => {
+                if let Some(b) = &mut self.packages {
+                    b.subscribe(opening, call, sub_id, req, &self.replies);
+                } else {
+                    refuse_unsupported_service(
+                        &self.replies,
+                        ServiceOp::PackageSubscribe {
+                            opening,
+                            call,
+                            sub_id,
+                            req,
+                        },
+                        "this host has no device package backend attached",
+                    );
+                }
+            }
+            ServiceOp::PackageUnsubscribe { opening, sub_id } => {
+                if let Some(b) = &mut self.packages {
+                    b.unsubscribe(opening, sub_id);
+                }
+            }
+            ServiceOp::PlatformMain { token, closure } => {
+                if let Some(b) = &mut self.platform {
+                    b.run_main(token, closure, &self.replies);
+                } else {
+                    refuse_unsupported_service(
+                        &self.replies,
+                        ServiceOp::PlatformMain { token, closure },
+                        "this host does not provide native platform handles",
                     );
                 }
             }

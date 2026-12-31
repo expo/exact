@@ -97,6 +97,33 @@ impl Loader<'_, '_> {
         self.load_packages(names, target)
     }
 
+    /// Loads the declaration of each `@exact/*` package referenced by compiled app code (`app.rs`,
+    /// `app.c`), applying the same host refusals, grants, and slice selection as `app.ts` (P11).
+    pub(super) fn load_compiled_packages(
+        &mut self,
+        target: Option<&str>,
+    ) -> Result<(), Vec<crate::CompileError>> {
+        let scanned =
+            exact_library_build::codegen_packages::scan_compiled_package_refs(self.app_root);
+        if scanned.is_empty() {
+            return Ok(());
+        }
+        let mut names = BTreeMap::new();
+        for (pkg, ops) in scanned {
+            let imported = ImportedNames {
+                all: ops.is_empty(),
+                names: ops,
+                compiled: true,
+                ..Default::default()
+            };
+            names.insert((self.app_root.to_owned(), pkg), imported);
+        }
+        if let Some(error) = target.and_then(|host| refused_on(host, &names)) {
+            return Err(vec![error]);
+        }
+        self.load_packages(names, target)
+    }
+
     /// LLP 1172.014 E7. Resolve these roots before name allocation so
     /// multiple packages can expose the same operation in an update.
     pub(super) fn link_locals(
@@ -142,6 +169,7 @@ impl Loader<'_, '_> {
                 if let Some(module) = ts_file(&self.app_root.join("app")) {
                     self.load_data_packages(&module, None, None)?;
                 }
+                self.load_compiled_packages(None)?;
             }
             let tags = self
                 .units
@@ -440,10 +468,13 @@ impl Loader<'_, '_> {
                 )]);
             }
         }
-        // Without a target the build of each host decides.
+        // Without a target the build of each host decides; compiled app code can subscribe to
+        // package streams on every host that implements the package.
+        let compiled = imported.is_some_and(|b| b.compiled);
         let reads = matches!(target, None | Some("linux" | "windows" | "web"));
-        let contract_only =
-            |m: &contract_syntax::ModuleDecl| contract_only(m).filter(|_| !(reads && streams(m)));
+        let contract_only = |m: &contract_syntax::ModuleDecl| {
+            contract_only(m).filter(|_| !((compiled && m.live) || (reads && streams(m))))
+        };
         let members = imported.into_iter().flat_map(|bindings| &bindings.members);
         if let Some(member) = names.iter().chain(members).find(|n| {
             file.modules
@@ -485,13 +516,24 @@ impl Loader<'_, '_> {
         // Some host refuses these calls, so a whole-module import brings in only those it reads.
         let unread: BTreeSet<&str> = (declaration.iter())
             .flat_map(|d| {
-                let operations = d["operations"].as_array().into_iter().flatten();
-                operations.filter(|op| {
-                    let slice = op["slice"].as_str().unwrap_or_default();
+                let ops = d["operations"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|op| Some((op["name"].as_str()?, op["slice"].as_str().unwrap_or_default())));
+                let streams = d["streams"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|(k, st)| {
+                        let name = st["name"].as_str().unwrap_or(k.as_str());
+                        Some((name, st["slice"].as_str().unwrap_or_default()))
+                    });
+                ops.chain(streams).filter(move |&(_, slice)| {
                     !d["slices"][slice]["targetRefusals"].is_null()
                 })
             })
-            .filter_map(|op| op["name"].as_str())
+            .map(|(op, _)| op)
             .filter(|op| {
                 let group = op.split_once('.').map_or(*op, |(group, _)| group);
                 ![WHOLE, group, *op].into_iter().any(read)
@@ -973,6 +1015,8 @@ struct ImportedNames {
     types: BTreeSet<String>,
     /// Names read from a namespace import or requested through `export *`, or [`WHOLE`].
     members: BTreeSet<String>,
+    /// True when scanned from compiled app code (`app.rs`/`app.c`) rather than `app.ts`.
+    compiled: bool,
     #[cfg(feature = "ts-imports")]
     star: bool,
     /// One package can be imported by several files in the same directory.

@@ -989,6 +989,17 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.data_mut().is_some_and(|d| d.open_actor_read(cap))
     }
 
+    #[cfg(feature = "app-modules")]
+    pub fn open_stream_read(&mut self, cap: Capability, lossless: bool) -> bool {
+        self.data_mut()
+            .is_some_and(|d| d.open_stream_read(cap, lossless))
+    }
+
+    #[cfg(feature = "app-modules")]
+    pub fn is_lossless_actor_read(&self, cap: Capability) -> bool {
+        self.data().is_some_and(|d| d.is_lossless_actor_read(cap))
+    }
+
     /// A nonempty iterator already committed its last value and its settled flags.
     #[cfg(feature = "app-modules")]
     pub fn finish_actor_read(&mut self, cap: Capability) -> Result<(), ActionError> {

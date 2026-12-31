@@ -488,13 +488,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     pub fn open_actor_read(&mut self, cap: &Capability) -> Verdict {
+        self.open_stream_read(cap, false)
+    }
+
+    pub fn open_stream_read(&mut self, cap: &Capability, lossless: bool) -> Verdict {
         if let Err(verdict) = self.check_reply_admitted(cap) {
             return verdict;
         }
         if self
             .session
             .as_mut()
-            .is_some_and(|s| s.open_actor_read(cap.record))
+            .is_some_and(|s| s.open_stream_read(cap.record, lossless))
         {
             Verdict::Accepted
         } else {
@@ -560,13 +564,125 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let stream = &mut self.calls.streams.shared[at];
             (stream.sequence, stream.latest) = (sequence, Some(value));
         } else if !cfg!(exact_no_lossless_changes)
-            && resource.is_some_and(|index| {
-                self.lossless_source(self.plan.str(self.plan.resources[index].source))
-            })
+            && (self
+                .session
+                .as_ref()
+                .is_some_and(|s| s.is_lossless_actor_read(cap.record))
+                || resource.is_some_and(|index| {
+                    self.lossless_source(self.plan.str(self.plan.resources[index].source))
+                }))
         {
             return self.stream_changes(false);
         }
         verdict
+    }
+
+    /// Publishes one plan-encoded sample of a compiled stream (LLP 1279 step 5c).
+    #[cfg(all(
+        not(exact_core_no_std),
+        any(not(exact_core_product), exact_app_calls, exact_app_library)
+    ))]
+    pub fn publish_stream_value_bytes(
+        &mut self,
+        cap: &Capability,
+        sequence: u64,
+        bytes: &[u8],
+    ) -> Verdict {
+        if !DATA {
+            return Verdict::AppRefused;
+        }
+        if let Err(verdict) = self.check_reply_admitted(cap) {
+            return verdict;
+        }
+        match Value::from_bytes(bytes) {
+            Ok(value) => self.publish_module_value(cap, sequence, value),
+            Err(_) => {
+                let arrival = self.begin_arrival();
+                self.refuse_sample(cap, arrival);
+                Verdict::Accepted
+            }
+        }
+    }
+
+    /// Publishes one IBSL v1 table sample directly from a borrowed [`SharedBytes`] handle without
+    /// intermediate copies or plan-byte re-encoding (LLP 1279 step 5c).
+    #[cfg(all(
+        not(exact_core_no_std),
+        any(not(exact_core_product), exact_app_calls, exact_app_library)
+    ))]
+    pub fn publish_stream_table(
+        &mut self,
+        cap: &Capability,
+        sequence: u64,
+        table: &SharedBytes,
+    ) -> Verdict {
+        if !DATA {
+            return Verdict::AppRefused;
+        }
+        if let Err(verdict) = self.check_reply_admitted(cap) {
+            return verdict;
+        }
+        let Some(session) = self.session.as_ref() else {
+            return Verdict::OwnerGone;
+        };
+        if session.next_sample(cap.record) != Some(sequence) {
+            return Verdict::Dropped;
+        }
+        let Some(ty) = session.call_type(cap.record) else {
+            return Verdict::AppRefused;
+        };
+        match exact_slab::decode_table(&self.plan, ty, table, None) {
+            Ok(Some(value)) => self.publish_module_value(cap, sequence, value),
+            Ok(None) | Err(_) => {
+                let arrival = self.begin_arrival();
+                self.refuse_sample(cap, arrival);
+                Verdict::Accepted
+            }
+        }
+    }
+
+    /// Publishes one raw `Bytes` sample from a borrowed [`SharedBytes`] handle (LLP 1279 step 5c).
+    #[cfg(all(
+        not(exact_core_no_std),
+        any(not(exact_core_product), exact_app_calls, exact_app_library)
+    ))]
+    pub fn publish_stream_bytes(
+        &mut self,
+        cap: &Capability,
+        sequence: u64,
+        bytes: &SharedBytes,
+    ) -> Verdict {
+        if !DATA {
+            return Verdict::AppRefused;
+        }
+        if let Err(verdict) = self.check_reply_admitted(cap) {
+            return verdict;
+        }
+        let Some(session) = self.session.as_ref() else {
+            return Verdict::OwnerGone;
+        };
+        if session.next_sample(cap.record) != Some(sequence) {
+            return Verdict::Dropped;
+        }
+        let Some(ty) = session.call_type(cap.record) else {
+            return Verdict::AppRefused;
+        };
+        let value = match self.plan.type_(ty).kind {
+            exact_plan::TypeKind::String => match core::str::from_utf8(bytes.as_slice()) {
+                Ok(text) => Value::str(text),
+                Err(_) => Value::str(&encode_base64_bytes(bytes.as_slice())),
+            },
+            exact_plan::TypeKind::List => {
+                let list = bytes.as_slice().iter().map(|&b| Value::Number(f64::from(b))).collect();
+                Value::List(list)
+            }
+            _ => {
+                let arrival = self.begin_arrival();
+                self.refuse_sample(cap, arrival);
+                return Verdict::Accepted;
+            }
+        };
+        self.publish_module_value(cap, sequence, value)
     }
 
     fn refuse_sample(&mut self, reader: &Capability, arrival: Option<Arrival>) {
@@ -652,4 +768,31 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         (verdict, refused)
     }
+}
+
+#[cfg(all(
+    not(exact_core_no_std),
+    any(not(exact_core_product), exact_app_calls, exact_app_library)
+))]
+fn encode_base64_bytes(bytes: &[u8]) -> alloc::string::String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = alloc::string::String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0];
+        let b1 = *chunk.get(1).unwrap_or(&0);
+        let b2 = *chunk.get(2).unwrap_or(&0);
+        out.push(TABLE[(b0 >> 2) as usize] as char);
+        out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[(((b1 & 0x0f) << 2) | (b2 >> 6)) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(b2 & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
 }

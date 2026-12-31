@@ -171,6 +171,76 @@ fn kotlinc_wasm(tools: &KotlinTools, libs: &str, out_dir: &Path, name: &str) -> 
     cmd
 }
 
+fn find_android_platform_jar() -> Option<PathBuf> {
+    let sdk = env::var_os("ANDROID_HOME")
+        .or_else(|| env::var_os("ANDROID_SDK_ROOT"))
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)?;
+    let mut jars: Vec<(Vec<u32>, PathBuf)> = fs::read_dir(sdk.join("platforms"))
+        .ok()?
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let name = e.file_name();
+            let ver = name.to_str()?.strip_prefix("android-")?;
+            let key: Vec<u32> = ver
+                .split(|c: char| !c.is_ascii_digit())
+                .filter_map(|p| p.parse().ok())
+                .collect();
+            let jar = e.path().join("android.jar");
+            (!key.is_empty() && jar.is_file()).then_some((key, jar))
+        })
+        .collect();
+    jars.sort_by(|(a, _), (b, _)| a.cmp(b));
+    jars.pop().map(|(_, jar)| jar)
+}
+
+/// Compiles tiny compile-only `android.app.{Application,Activity}` stubs so `exact-app.jar`
+/// exposes typed Android platform handles without bundling Android SDK classes into the jar.
+pub(crate) fn ensure_android_stubs_jar(
+    work: &Path,
+    tools: &KotlinTools,
+) -> Result<PathBuf, String> {
+    let sdk_out = work.join("kotlin-sdk");
+    fs::create_dir_all(&sdk_out).map_err(|e| format!("{}: {e}", sdk_out.display()))?;
+    let stubs_jar = sdk_out.join("android-stubs.jar");
+    let stamp = fingerprint(&["android-stubs-v1"], &[&tools.java], &[])?;
+    cached(
+        &sdk_out.join("android-stubs.stamp"),
+        &stamp,
+        stubs_jar.is_file(),
+        || {
+            let src_dir = sdk_out.join("android-stubs-src/android/app");
+            let cls_dir = sdk_out.join("android-stubs-cls");
+            let _ = fs::remove_dir_all(&cls_dir);
+            fs::create_dir_all(&src_dir).map_err(|e| format!("{}: {e}", src_dir.display()))?;
+            fs::create_dir_all(&cls_dir).map_err(|e| format!("{}: {e}", cls_dir.display()))?;
+            let app_java = src_dir.join("Application.java");
+            let act_java = src_dir.join("Activity.java");
+            write_changed(
+                &app_java,
+                "package android.app;\npublic class Application {}\n",
+            )?;
+            write_changed(
+                &act_java,
+                "package android.app;\npublic class Activity {}\n",
+            )?;
+            let javac = tools.java_home.join("bin/javac");
+            let jar = tools.java_home.join("bin/jar");
+            let mut c = Command::new(&javac);
+            c.args(["--release", "17", "-d"])
+                .arg(&cls_dir)
+                .arg(&app_java)
+                .arg(&act_java);
+            run(c, "compile Android handle stubs")?;
+            let mut j = Command::new(&jar);
+            j.args(["cf"]).arg(&stubs_jar).arg("-C").arg(&cls_dir).arg(".");
+            run(j, "archive Android handle stubs")?;
+            Ok(())
+        },
+    )?;
+    Ok(stubs_jar)
+}
+
 pub(crate) fn ensure_exact_app_jar(
     root: &Path,
     work: &Path,
@@ -179,12 +249,13 @@ pub(crate) fn ensure_exact_app_jar(
     let sdk_out = work.join("kotlin-sdk");
     fs::create_dir_all(&sdk_out).map_err(|e| format!("{}: {e}", sdk_out.display()))?;
     let sdk_jar = sdk_out.join("exact-app.jar");
+    let stubs_jar = ensure_android_stubs_jar(work, tools)?;
     let kotlin_root = root.join("app-library/kotlin");
     let mut sources = collect_ext(&kotlin_root.join("src/common"), "kt")?;
     sources.extend(collect_ext(&kotlin_root.join("src/jvm"), "kt")?);
     let stamp = fingerprint(
-        &["jvm-17"],
-        &[&tools.java, &tools.compiler_jar, &tools.stdlib_jar],
+        &["jvm-17-handles"],
+        &[&tools.java, &tools.compiler_jar, &tools.stdlib_jar, &stubs_jar],
         &sources,
     )?;
     cached(
@@ -192,9 +263,10 @@ pub(crate) fn ensure_exact_app_jar(
         &stamp,
         sdk_jar.is_file(),
         || {
+            let cp = format!("{}{CP_SEP}{}", tools.stdlib_jar.display(), stubs_jar.display());
             run_kotlinc_jvm(
                 tools,
-                &tools.stdlib_jar.to_string_lossy(),
+                &cp,
                 &["-Werror"],
                 &sdk_jar,
                 &sources,
@@ -217,13 +289,21 @@ impl Package<'_> {
 
         let source = validated_kotlin_source(source)?;
         let sdk_jar = ensure_exact_app_jar(self.root, self.work, &tools)?;
+        let stubs_jar = ensure_android_stubs_jar(self.work, &tools)?;
         let entry_kt = out_dir.join("ExactEntry.kt");
         write_changed(&entry_kt, ENTRY_KT)?;
         let app_jar = out_dir.join("app.jar");
+        let android_jar = self
+            .target
+            .contains("android")
+            .then(find_android_platform_jar)
+            .flatten();
+        let platform_cp = android_jar.as_deref().unwrap_or(&stubs_jar);
         let cp = format!(
-            "{}{CP_SEP}{}",
+            "{}{CP_SEP}{}{CP_SEP}{}",
             sdk_jar.display(),
-            tools.stdlib_jar.display()
+            tools.stdlib_jar.display(),
+            platform_cp.display()
         );
         run_kotlinc_jvm(
             &tools,

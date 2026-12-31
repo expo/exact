@@ -1,16 +1,17 @@
 // Runs one plain WebAssembly app library for one session, in turns (LLP 1279 D1, D2; LLP 1279.000 D3).
 import {
-  Reader,
+  Events,
   WEB_REFUSAL_BACKGROUND,
   WEB_REFUSAL_LIFE_BG_TASK,
+  WEB_REFUSAL_PLATFORM,
   WEB_REFUSAL_SECRETS,
-  Writer,
   asBytes,
   copyWorkOut,
   createOpfsStore,
+  createWebStream,
   decodeExports,
+  decodeWork,
   handleWebFileWork,
-  isWhole,
   scheduleChunkedTimeout,
 } from './services.mjs';
 
@@ -43,6 +44,10 @@ const EVENT_SECRET_RESULT = 24;
 const EVENT_FILE_RESULT = 25;
 const EVENT_FILE_CHANGED = 26;
 const EVENT_BG_RESULT = 27;
+const EVENT_PACKAGE_RESULT = 60;
+const EVENT_PACKAGE_EVENT = 61;
+const EVENT_PLATFORM_MAIN_RESULT = 62;
+const EVENT_STREAM_DEMAND = 63;
 
 const WORK_ANSWER = 1;
 const WORK_FAIL = 2;
@@ -60,6 +65,16 @@ const WORK_LIFE_END_TASK = 23;
 const WORK_SECRET = 24;
 const WORK_FILE = 25;
 const WORK_BG = 27;
+const WORK_PACKAGE_CALL = 60;
+const WORK_PACKAGE_SUBSCRIBE = 61;
+const WORK_PACKAGE_UNSUBSCRIBE = 62;
+const WORK_PLATFORM_MAIN = 63;
+const WORK_STREAM_OPEN = 64;
+const WORK_STREAM_EMIT = 65;
+const WORK_STREAM_EMIT_VIEW = 66;
+const WORK_STREAM_EMIT_HANDLE = 67;
+const WORK_STREAM_END = 68;
+const WORK_REFRESH = 69;
 
 const TAG_NUMBER = 0;
 const TAG_BOOL = 1;
@@ -119,6 +134,22 @@ const BG_AVAILABILITY = 1;
 const BG_REGISTER = 2;
 const BG_REQUEST = 3;
 const BG_UNREGISTER = 4;
+
+const PKG_EVENT_ITEM = 1;
+const PKG_EVENT_END = 2;
+const PKG_EVENT_ERROR = 3;
+
+const PLATFORM_HOSTLESS = 0;
+const PLATFORM_IOS = 1;
+const PLATFORM_MACOS = 2;
+const PLATFORM_ANDROID = 3;
+const PLATFORM_WINDOWS = 4;
+const PLATFORM_LINUX = 5;
+const PLATFORM_WEB = 6;
+const PLATFORM_WATCHOS = 7;
+
+const STREAM_LATEST = 1;
+const STREAM_EVERY = 2;
 // END GENERATED
 
 const REQUIRED_EXPORTS = [
@@ -144,341 +175,57 @@ export class LibraryFailure extends Error {
 
 export const align8 = (n) => Math.ceil(n / 8) * 8;
 
-class Events {
-  constructor() {
-    this.count = 0;
-    this.writer = new Writer();
-    this.writer.list(0);
-    this.views = [];
-    this.viewMap = new Map();
-  }
+const EVENT_IDS = {
+  EVENT_OPENED,
+  EVENT_CALL,
+  EVENT_DROPPED,
+  EVENT_REPLY,
+  EVENT_REPLY_FAILED,
+  EVENT_KEPT,
+  EVENT_CLOCK,
+  EVENT_TIMER_FIRED,
+  EVENT_LIFE,
+  EVENT_LIFE_TASK_RESULT,
+  EVENT_SECRET_RESULT,
+  EVENT_FILE_RESULT,
+  EVENT_FILE_CHANGED,
+  EVENT_BG_RESULT,
+  EVENT_PACKAGE_RESULT,
+  EVENT_PACKAGE_EVENT,
+  EVENT_PLATFORM_MAIN_RESULT,
+  EVENT_STREAM_DEMAND,
+};
 
-  isEmpty() {
-    return this.count === 0;
-  }
-
-  isFull() {
-    return this.count >= LIMIT_RECORDS;
-  }
-
-  begin(kind, fields) {
-    this.count++;
-    this.writer.list(fields + 1);
-    this.writer.number(kind);
-  }
-
-  addView(handle, bytes) {
-    const place = this.views.length;
-    this.writer.number(place);
-    this.views.push([handle, bytes]);
-    this.viewMap.set(handle, bytes);
-  }
-
-  opened(afterFailure) {
-    this.begin(EVENT_OPENED, 1);
-    this.writer.bool(afterFailure);
-  }
-
-  call(id, source, args, tables) {
-    this.begin(EVENT_CALL, 4);
-    this.writer.number(id);
-    this.writer.text(source);
-    this.writer.raw(args);
-    this.writer.list(tables.length);
-    for (const [handle, bytes] of tables) this.addView(handle, bytes);
-  }
-
-  dropped(id) {
-    this.begin(EVENT_DROPPED, 1);
-    this.writer.number(id);
-  }
-
-  reply(request, reply, handle) {
-    if (reply.ok) {
-      const headers = reply.headers ?? [];
-      this.begin(EVENT_REPLY, 4);
-      this.writer.number(request);
-      this.writer.number(reply.status);
-      this.writer.list(headers.length);
-      for (const [name, value] of headers) {
-        this.writer.list(2);
-        this.writer.text(String(name));
-        this.writer.text(String(value));
-      }
-      this.addView(handle, asBytes(reply.body));
-    } else {
-      this.begin(EVENT_REPLY_FAILED, 2);
-      this.writer.number(request);
-      this.writer.text(String(reply.reason));
-    }
-  }
-
-  kept(handle, ok) {
-    this.begin(EVENT_KEPT, 2);
-    this.writer.number(Number(handle));
-    this.writer.bool(ok);
-  }
-
-  clock(wallSecs, wallNanos, monoSecs, monoNanos, entropy) {
-    this.begin(EVENT_CLOCK, 5);
-    this.writer.number(wallSecs);
-    this.writer.number(wallNanos);
-    this.writer.number(monoSecs);
-    this.writer.number(monoNanos);
-    this.writer.list(8);
-    for (let i = 0; i < 8; i++) this.writer.number(entropy[i] >>> 0);
-  }
-
-  timerFired(timerId) {
-    this.begin(EVENT_TIMER_FIRED, 1);
-    this.writer.number(timerId);
-  }
-
-  life(kind, taskId = 0) {
-    this.begin(EVENT_LIFE, 2);
-    this.writer.number(kind);
-    this.writer.number(taskId);
-  }
-
-  lifeTaskResult(request, ok, taskId, remainingMs, code, message) {
-    this.begin(EVENT_LIFE_TASK_RESULT, 6);
-    this.writer.number(request);
-    this.writer.bool(ok);
-    this.writer.number(taskId);
-    if (remainingMs === null || remainingMs === undefined) {
-      this.writer.none();
-    } else {
-      this.writer.some();
-      this.writer.number(remainingMs);
-    }
-    this.writer.text(code);
-    this.writer.text(message);
-  }
-
-  dataMetaResult(eventKind, request, ok, dataBytes, handle, meta, code, message) {
-    this.begin(eventKind, 6);
-    this.writer.number(request);
-    this.writer.bool(ok);
-    if (ok && dataBytes !== null && dataBytes !== undefined) {
-      this.writer.some();
-      this.addView(handle, asBytes(dataBytes));
-    } else {
-      this.writer.none();
-    }
-    this.writer.value(ok ? meta : undefined);
-    this.writer.text(code);
-    this.writer.text(message);
-  }
-
-  bgResult(request, ok, value, code, message) {
-    this.begin(EVENT_BG_RESULT, 5);
-    this.writer.number(request);
-    this.writer.bool(ok);
-    this.writer.value(ok ? value : undefined);
-    this.writer.text(code);
-    this.writer.text(message);
-  }
-
-  viewed(handle) {
-    return this.viewMap.get(handle);
-  }
-
-  prependClock(wallSecs, wallNanos, monoSecs, monoNanos, entropy) {
-    const pre = new Writer(128);
-    pre.list(this.count + 1);
-    pre.list(6);
-    pre.number(EVENT_CLOCK);
-    pre.number(wallSecs);
-    pre.number(wallNanos);
-    pre.number(monoSecs);
-    pre.number(monoNanos);
-    pre.list(8);
-    for (let i = 0; i < 8; i++) pre.number(entropy[i] >>> 0);
-    const rest = this.writer.buf.subarray(5, this.writer.length);
-    pre.raw(rest);
-    this.writer = pre;
-    this.count += 1;
-  }
-
-  recordsBytes() {
-    this.writer.view.setUint32(1, this.count, true);
-    return this.writer.buf.subarray(0, this.writer.length);
-  }
-}
-
-function decodeWork(records, views) {
-  if (records.byteLength === 0) return [];
-  const reader = new Reader(records);
-  if (reader.u8() !== TAG_LIST) throw new Error('the work is not a list');
-  const count = reader.u32();
-  if (count > LIMIT_RECORDS) throw new Error('WebAssembly memory limit: batch exceeds 4,096 records');
-  if (count > reader.left()) throw new Error('truncated work');
-  const out = new Array(count);
-  const expectWhole = () => {
-    if (reader.u8() !== TAG_NUMBER) throw new Error('expected a whole number');
-    const n = reader.f64();
-    if (!isWhole(n)) throw new Error('expected a whole number');
-    return n;
-  };
-  const expectText = () => {
-    if (reader.u8() !== TAG_TEXT) throw new Error('expected text');
-    return reader.text();
-  };
-  for (let i = 0; i < count; i++) {
-    if (reader.u8() !== TAG_LIST) throw new Error('a record is not a list');
-    const fields = reader.u32();
-    if (fields === 0) throw new Error('empty record');
-    const kind = expectWhole();
-    switch (kind) {
-      case WORK_ANSWER:
-        if (fields !== 3) throw new Error('wrong answer record');
-        out[i] = { kind, call: expectWhole(), value: reader.sliceValue(2) };
-        break;
-      case WORK_ANSWER_VIEW: {
-        if (fields !== 3) throw new Error('wrong answer view record');
-        const call = expectWhole();
-        const place = expectWhole();
-        if (place >= views.length) throw new Error('view index out of range');
-        out[i] = { kind, call, value: views[place] };
-        break;
-      }
-      case WORK_ANSWER_HANDLE:
-        if (fields !== 3) throw new Error('wrong answer handle record');
-        out[i] = { kind, call: expectWhole(), handle: BigInt(expectWhole()) };
-        break;
-      case WORK_FAIL:
-        if (fields !== 4) throw new Error('wrong fail record');
-        out[i] = { kind, call: expectWhole(), code: expectText(), message: expectText() };
-        break;
-      case WORK_SEND: {
-        if (fields !== 8) throw new Error('wrong send record');
-        const call = expectWhole();
-        const request = expectWhole();
-        const method = expectText();
-        const url = expectText();
-        if (reader.u8() !== TAG_LIST) throw new Error('wrong headers list');
-        const headerCount = reader.u32();
-        if (headerCount > reader.left()) throw new Error('truncated headers');
-        const headers = [];
-        for (let j = 0; j < headerCount; j++) {
-          if (reader.u8() !== TAG_LIST || reader.u32() !== 2) {
-            throw new Error('wrong header pair');
-          }
-          headers.push([expectText(), expectText()]);
-        }
-        const optTag = reader.u8();
-        let body = null;
-        if (optTag === TAG_SOME) {
-          const place = expectWhole();
-          if (place >= views.length) throw new Error('view index out of range');
-          body = views[place];
-        } else if (optTag !== TAG_NONE) {
-          throw new Error('wrong body option');
-        }
-        const timeoutTag = reader.u8();
-        let timeout = null;
-        if (timeoutTag === TAG_SOME) {
-          timeout = expectWhole();
-        } else if (timeoutTag !== TAG_NONE) {
-          throw new Error('wrong timeout option');
-        }
-        out[i] = { kind, call, request, requestObj: { method, url, headers, body, timeout } };
-        break;
-      }
-      case WORK_KEEP:
-        if (fields !== 2) throw new Error('wrong keep record');
-        out[i] = { kind, handle: BigInt(expectWhole()) };
-        break;
-      case WORK_RELEASE:
-        if (fields !== 2) throw new Error('wrong release record');
-        out[i] = { kind, handle: BigInt(expectWhole()) };
-        break;
-      case WORK_AGAIN:
-        if (fields !== 1) throw new Error('wrong again record');
-        out[i] = { kind };
-        break;
-      case WORK_REOPEN:
-        if (fields !== 1) throw new Error('wrong reopen record');
-        out[i] = { kind };
-        break;
-      case WORK_TIMER_SET: {
-        if (fields !== 5) throw new Error('wrong timer_set record');
-        const call = expectWhole();
-        const timerId = expectWhole();
-        if (timerId === 0) throw new Error('zero timer id');
-        const delaySecs = expectWhole();
-        const delayNanos = expectWhole();
-        if (delayNanos >= 1_000_000_000) throw new Error('invalid delay nanos');
-        out[i] = { kind, call, timerId, delaySecs, delayNanos };
-        break;
-      }
-      case WORK_TIMER_CLEAR:
-        if (fields !== 2) throw new Error('wrong timer_clear record');
-        out[i] = { kind, timerId: expectWhole() };
-        break;
-      case WORK_LIFE_BEGIN_TASK:
-        if (fields !== 4) throw new Error('wrong life_begin_task record');
-        out[i] = { kind, call: expectWhole(), request: expectWhole(), name: expectText() };
-        break;
-      case WORK_LIFE_END_TASK:
-        if (fields !== 2) throw new Error('wrong life_end_task record');
-        out[i] = { kind, taskId: expectWhole() };
-        break;
-      case WORK_SECRET: {
-        if (fields !== 7) throw new Error('wrong secret record');
-        const call = expectWhole();
-        const request = expectWhole();
-        const action = expectWhole();
-        const key = expectText();
-        const optTag = reader.u8();
-        let data = null;
-        if (optTag === TAG_SOME) {
-          const place = expectWhole();
-          if (place >= views.length) throw new Error('view index out of range');
-          data = views[place];
-        } else if (optTag !== TAG_NONE) {
-          throw new Error('wrong secret data option');
-        }
-        const options = reader.readValue(2);
-        out[i] = { kind, call, request, action, key, data, options };
-        break;
-      }
-      case WORK_FILE: {
-        if (fields !== 7) throw new Error('wrong file record');
-        const call = expectWhole();
-        const request = expectWhole();
-        const action = expectWhole();
-        const arg = expectText();
-        const optTag = reader.u8();
-        let data = null;
-        if (optTag === TAG_SOME) {
-          const place = expectWhole();
-          if (place >= views.length) throw new Error('view index out of range');
-          data = views[place];
-        } else if (optTag !== TAG_NONE) {
-          throw new Error('wrong file data option');
-        }
-        const extra = reader.readValue(2);
-        out[i] = { kind, call, request, action, arg, data, extra };
-        break;
-      }
-      case WORK_BG: {
-        if (fields !== 6) throw new Error('wrong bg record');
-        const call = expectWhole();
-        const request = expectWhole();
-        const action = expectWhole();
-        const taskId = expectText();
-        const extra = reader.readValue(2);
-        out[i] = { kind, call, request, action, taskId, extra };
-        break;
-      }
-      default:
-        throw new Error(`unknown work kind ${kind}`);
-    }
-  }
-  if (reader.left() !== 0) throw new Error('trailing bytes in work');
-  return out;
-}
+const WORK_IDS = {
+  WORK_ANSWER,
+  WORK_ANSWER_VIEW,
+  WORK_ANSWER_HANDLE,
+  WORK_FAIL,
+  WORK_SEND,
+  WORK_KEEP,
+  WORK_RELEASE,
+  WORK_AGAIN,
+  WORK_REOPEN,
+  WORK_TIMER_SET,
+  WORK_TIMER_CLEAR,
+  WORK_LIFE_BEGIN_TASK,
+  WORK_LIFE_END_TASK,
+  WORK_SECRET,
+  WORK_FILE,
+  WORK_BG,
+  WORK_PACKAGE_CALL,
+  WORK_PACKAGE_SUBSCRIBE,
+  WORK_PACKAGE_UNSUBSCRIBE,
+  WORK_PLATFORM_MAIN,
+  WORK_STREAM_OPEN,
+  WORK_STREAM_EMIT,
+  WORK_STREAM_EMIT_VIEW,
+  WORK_STREAM_EMIT_HANDLE,
+  WORK_STREAM_END,
+  WORK_REFRESH,
+  STREAM_LATEST,
+  STREAM_EVERY,
+};
 
 /** Reserves `length` bytes aligned to 8 in `instance` memory; returns 0 if refused. */
 export function reserve(instance, length) {
@@ -619,6 +366,16 @@ export function start(module, services) {
       inbox.push({ type: 'life', kind, taskId });
       scheduleMicrotask();
     },
+    givePackage(token, payload) {
+      if (closed || !token) return;
+      inbox.push({ type: 'service_reply', token, kind: EVENT_PACKAGE_RESULT, payload });
+      scheduleMicrotask();
+    },
+    pushPackageEvent(openingNum, event) {
+      if (closed) return;
+      inbox.push({ type: 'pkg_event', opening: openingNum, event });
+      scheduleMicrotask();
+    },
   };
 
   const hostServices = typeof services === 'function'
@@ -710,13 +467,48 @@ export function start(module, services) {
         break;
       case 'drop':
         if (opening !== null) {
-          const call = opening.calls.get(message.id);
-          if (call && call.resolve !== null) {
-            call.resolve = null;
-            call.reject = null;
+          const stream = opening.streams.get(message.id);
+          if (stream) {
+            opening.streams.delete(message.id);
             opening.events.dropped(message.id);
             opening.dropped.add(message.id);
+          } else {
+            const call = opening.calls.get(message.id);
+            if (call && call.resolve !== null) {
+              call.resolve = null;
+              call.reject = null;
+              opening.events.dropped(message.id);
+              opening.dropped.add(message.id);
+            }
           }
+        }
+        break;
+      case 'stream_demand':
+        if (
+          opening !== null
+          && opening.number === message.opening
+          && opening.streams.has(message.call)
+        ) {
+          opening.events.streamDemand(message.call, message.credits);
+        }
+        break;
+      case 'pkg_event':
+        if (
+          opening !== null
+          && opening.number === message.opening
+          && opening.pkgSubs.has(message.event.subId)
+        ) {
+          const ev = message.event;
+          if (ev.kind !== PKG_EVENT_ITEM) opening.pkgSubs.delete(ev.subId);
+          const viewEntries = (ev.views ?? []).map((b) => [++opening.lastHandle, b]);
+          opening.events.packageEvent(
+            ev.subId,
+            ev.kind,
+            ev.payload ?? null,
+            viewEntries,
+            ev.code ?? '',
+            ev.message ?? '',
+          );
         }
         break;
       case 'reply':
@@ -780,6 +572,23 @@ export function start(module, services) {
               p.code ?? '',
               p.message ?? '',
             );
+          } else if (message.kind === EVENT_PACKAGE_RESULT) {
+            const viewEntries = p.ok ? (p.views ?? []).map((b) => [++opening.lastHandle, b]) : [];
+            opening.events.packageResult(
+              message.token.request,
+              p.ok,
+              p.value ?? null,
+              viewEntries,
+              p.code ?? '',
+              p.message ?? '',
+            );
+          } else if (message.kind === EVENT_PLATFORM_MAIN_RESULT) {
+            opening.events.platformMainResult(
+              message.token.request,
+              p.ok,
+              p.code ?? '',
+              p.message ?? '',
+            );
           }
         }
         break;
@@ -820,13 +629,15 @@ export function start(module, services) {
       requests: new Map(),
       assetAborts: new Map(),
       timers: new Map(),
+      pkgSubs: new Map(),
+      streams: new Map(),
       monoStartMs: typeof performance !== 'undefined' ? performance.now() : Date.now(),
       lastRequest: 0,
       lastHandle: 0n,
       kept: new Map(),
       keptBytes: 0,
       turnViews: null,
-      events: new Events(),
+      events: new Events(EVENT_IDS, LIMIT_RECORDS),
       dropped: new Set(),
       again: false,
       afterFailure: failed,
@@ -905,18 +716,24 @@ export function start(module, services) {
     const answered = new Set();
     const kept = new Set(state.kept.keys());
     const timers = new Set(state.timers.keys());
+    const pkgSubs = new Set(state.pkgSubs.keys());
+    const streams = new Set(state.streams.keys());
     let lastRequest = state.lastRequest;
     for (const item of work) {
       const waits = (id) => state.calls.has(id) && !answered.has(id);
       switch (item.kind) {
         case WORK_ANSWER:
         case WORK_ANSWER_VIEW:
+          if (!waits(item.call) || streams.has(item.call)) return 'an answer to a call that does not wait';
+          answered.add(item.call);
+          break;
         case WORK_FAIL:
           if (!waits(item.call)) return 'an answer to a call that does not wait';
           answered.add(item.call);
+          streams.delete(item.call);
           break;
         case WORK_ANSWER_HANDLE:
-          if (!waits(item.call)) return 'an answer to a call that does not wait';
+          if (!waits(item.call) || streams.has(item.call)) return 'an answer to a call that does not wait';
           if (events.viewed(item.handle) === undefined && !kept.has(item.handle)) {
             return 'it answers with a handle that it does not hold';
           }
@@ -927,9 +744,39 @@ export function start(module, services) {
         case WORK_SECRET:
         case WORK_FILE:
         case WORK_BG:
+        case WORK_PACKAGE_CALL:
+        case WORK_PLATFORM_MAIN:
           if (item.call !== SESSION && !waits(item.call)) return 'a request for a call that does not wait';
           if (item.request <= lastRequest) return 'the number of a request is used twice';
           lastRequest = item.request;
+          break;
+        case WORK_PACKAGE_SUBSCRIBE:
+          if (item.call !== SESSION && !waits(item.call)) return 'a package subscription for a call that does not wait';
+          if (pkgSubs.has(item.subId)) return 'the number of a package subscription is already active';
+          pkgSubs.add(item.subId);
+          break;
+        case WORK_PACKAGE_UNSUBSCRIBE:
+          pkgSubs.delete(item.subId);
+          break;
+        case WORK_STREAM_OPEN:
+          if (!waits(item.call) || streams.has(item.call)) return 'a stream open for a call that cannot stream';
+          streams.add(item.call);
+          break;
+        case WORK_STREAM_EMIT:
+        case WORK_STREAM_EMIT_VIEW:
+          if (!waits(item.call) || !streams.has(item.call)) return 'a stream sample for a call that is not streaming';
+          break;
+        case WORK_STREAM_EMIT_HANDLE:
+          if (!waits(item.call) || !streams.has(item.call)) return 'a stream sample for a call that is not streaming';
+          if (events.viewed(item.handle) === undefined && !kept.has(item.handle)) {
+            return 'it streams a handle that it does not hold';
+          }
+          break;
+        case WORK_STREAM_END:
+          if (!waits(item.call) || !streams.delete(item.call)) return 'a stream end for a call that is not streaming';
+          answered.add(item.call);
+          break;
+        case WORK_REFRESH:
           break;
         case WORK_TIMER_SET:
           if (item.call !== SESSION && !waits(item.call)) return 'a timer for a call that does not wait';
@@ -979,6 +826,11 @@ export function start(module, services) {
     );
   }
 
+  function isLiveCall(state, callId) {
+    const call = state.calls.get(callId);
+    return Boolean(call && (call.resolve !== null || state.streams.has(callId)));
+  }
+
   function startWorkItem(state, item, events) {
     switch (item.kind) {
       case WORK_ANSWER:
@@ -999,20 +851,27 @@ export function start(module, services) {
       }
       case WORK_FAIL: {
         state.answered = true;
-        const call = state.calls.get(item.call);
-        state.calls.delete(item.call);
-        call?.reject?.(new LibraryFailure('app', item.message, item.code));
+        const stream = state.streams.get(item.call);
+        if (stream) {
+          state.streams.delete(item.call);
+          state.calls.delete(item.call);
+          stream.fail(new LibraryFailure('app', item.message, item.code));
+        } else {
+          const call = state.calls.get(item.call);
+          state.calls.delete(item.call);
+          call?.reject?.(new LibraryFailure('app', item.message, item.code));
+        }
         break;
       }
       case WORK_SEND: {
         state.lastRequest = item.request;
         const req = item.requestObj;
         if (item.call !== SESSION) {
-          const call = state.calls.get(item.call);
-          if (call.resolve === null) {
+          if (!isLiveCall(state, item.call)) {
             state.events.reply(item.request, { ok: false, reason: 'nobody waits for this call any more' }, 0n);
             return;
           }
+          const call = state.calls.get(item.call);
           const method = req.method.toUpperCase();
           if (method !== 'GET' && method !== 'HEAD') call.wrote = true;
         }
@@ -1043,10 +902,7 @@ export function start(module, services) {
         state.again = true;
         break;
       case WORK_TIMER_SET: {
-        if (item.call !== SESSION) {
-          const call = state.calls.get(item.call);
-          if (!call || call.resolve === null) return;
-        }
+        if (item.call !== SESSION && !isLiveCall(state, item.call)) return;
         const delayMs = item.delaySecs * 1000 + item.delayNanos / 1e6;
         armTimer(state, item.timerId, item.call, delayMs);
         break;
@@ -1061,7 +917,7 @@ export function start(module, services) {
       }
       case WORK_LIFE_BEGIN_TASK: {
         state.lastRequest = item.request;
-        if (item.call !== SESSION && state.calls.get(item.call)?.resolve === null) return;
+        if (item.call !== SESSION && !isLiveCall(state, item.call)) return;
         state.requests.set(item.request, item.call);
         const token = { opening: state.number, request: item.request };
         replies.giveService(token, EVENT_LIFE_TASK_RESULT, {
@@ -1075,7 +931,7 @@ export function start(module, services) {
         break;
       case WORK_SECRET: {
         state.lastRequest = item.request;
-        if (item.call !== SESSION && state.calls.get(item.call)?.resolve === null) return;
+        if (item.call !== SESSION && !isLiveCall(state, item.call)) return;
         state.requests.set(item.request, item.call);
         const token = { opening: state.number, request: item.request };
         replies.giveService(token, EVENT_SECRET_RESULT, {
@@ -1087,7 +943,7 @@ export function start(module, services) {
       }
       case WORK_FILE: {
         state.lastRequest = item.request;
-        if (item.call !== SESSION && state.calls.get(item.call)?.resolve === null) return;
+        if (item.call !== SESSION && !isLiveCall(state, item.call)) return;
         state.requests.set(item.request, item.call);
         const token = { opening: state.number, request: item.request };
         let signal;
@@ -1101,7 +957,7 @@ export function start(module, services) {
       }
       case WORK_BG: {
         state.lastRequest = item.request;
-        if (item.call !== SESSION && state.calls.get(item.call)?.resolve === null) return;
+        if (item.call !== SESSION && !isLiveCall(state, item.call)) return;
         state.requests.set(item.request, item.call);
         const token = { opening: state.number, request: item.request };
         if (item.action === BG_AVAILABILITY) {
@@ -1116,6 +972,112 @@ export function start(module, services) {
             message: WEB_REFUSAL_BACKGROUND,
           });
         }
+        break;
+      }
+      case WORK_PACKAGE_CALL: {
+        state.lastRequest = item.request;
+        if (item.call !== SESSION && !isLiveCall(state, item.call)) return;
+        state.requests.set(item.request, item.call);
+        const token = { opening: state.number, request: item.request };
+        if (typeof hostServices.packageCall === 'function') {
+          hostServices.packageCall(token, item, replies);
+        } else {
+          replies.givePackage(token, {
+            ok: false,
+            code: 'E_UNAVAILABLE',
+            message: `package ${item.pkg}.${item.operation} is unavailable on this host`,
+          });
+        }
+        break;
+      }
+      case WORK_PACKAGE_SUBSCRIBE: {
+        if (item.call !== SESSION && !isLiveCall(state, item.call)) return;
+        state.pkgSubs.set(item.subId, item.call);
+        if (typeof hostServices.packageSubscribe === 'function') {
+          hostServices.packageSubscribe(state.number, item.subId, item, replies);
+        } else {
+          replies.pushPackageEvent(state.number, {
+            subId: item.subId,
+            kind: PKG_EVENT_ERROR,
+            code: 'E_UNAVAILABLE',
+            message: `package event ${item.pkg}.${item.event} is unavailable on this host`,
+          });
+        }
+        break;
+      }
+      case WORK_PACKAGE_UNSUBSCRIBE: {
+        if (state.pkgSubs.delete(item.subId)) {
+          hostServices.packageUnsubscribe?.(state.number, item.subId);
+        }
+        break;
+      }
+      case WORK_PLATFORM_MAIN: {
+        state.lastRequest = item.request;
+        if (item.call !== SESSION && !isLiveCall(state, item.call)) return;
+        state.requests.set(item.request, item.call);
+        replies.giveService({ opening: state.number, request: item.request }, EVENT_PLATFORM_MAIN_RESULT, {
+          ok: false,
+          code: 'E_UNSUPPORTED',
+          message: WEB_REFUSAL_PLATFORM,
+        });
+        break;
+      }
+      case WORK_STREAM_OPEN: {
+        state.answered = true;
+        const call = state.calls.get(item.call);
+        const openingNum = state.number;
+        const callId = item.call;
+        const stream = createWebStream(
+          item.streamKind === STREAM_LATEST,
+          item.capacity,
+          (credits) => {
+            inbox.push({ type: 'stream_demand', opening: openingNum, call: callId, credits });
+            scheduleMicrotask();
+          },
+          () => {
+            if (!closed) {
+              inbox.push({ type: 'drop', id: callId });
+              scheduleMicrotask();
+            }
+          },
+        );
+        state.streams.set(callId, stream);
+        if (call) {
+          const resolve = call.resolve;
+          call.resolve = null;
+          call.reject = null;
+          resolve?.(stream.handle);
+        }
+        break;
+      }
+      case WORK_STREAM_EMIT: {
+        state.streams.get(item.call)?.push({ bytes: item.value, isView: false, isBytes: false });
+        break;
+      }
+      case WORK_STREAM_EMIT_VIEW: {
+        state.streams.get(item.call)?.push({ bytes: item.value, isView: true, isBytes: item.isBytes });
+        break;
+      }
+      case WORK_STREAM_EMIT_HANDLE: {
+        const bytes = state.kept.get(item.handle) ?? events.viewed(item.handle);
+        if (bytes !== undefined) {
+          state.streams.get(item.call)?.push({ bytes, isView: true, isBytes: item.isBytes });
+        }
+        break;
+      }
+      case WORK_STREAM_END: {
+        const stream = state.streams.get(item.call);
+        state.streams.delete(item.call);
+        state.calls.delete(item.call);
+        stream?.end();
+        break;
+      }
+      case WORK_REFRESH: {
+        const owned = libraryExports.filter((e) => !e.function).map((e) => e.name);
+        const filtered = item.names.length === 0
+          ? owned
+          : item.names.filter((n) => owned.includes(n));
+        if (filtered.length > 0) hostServices.onRefresh?.(filtered);
         break;
       }
     }
@@ -1184,7 +1146,7 @@ export function start(module, services) {
     }
     let work;
     try {
-      work = decodeWork(copied.records, copied.views);
+      work = decodeWork(copied.records, copied.views, WORK_IDS, LIMIT_RECORDS);
     } catch (err) {
       return { error: `the library's work was refused: ${err.message}` };
     }
@@ -1199,7 +1161,7 @@ export function start(module, services) {
     const state = opening;
     state.again = false;
     const events = state.events;
-    state.events = new Events();
+    state.events = new Events(EVENT_IDS, LIMIT_RECORDS);
     const dropped = state.dropped;
     state.dropped = new Set();
 
@@ -1263,6 +1225,12 @@ export function start(module, services) {
           clearTimeout(entry.handle);
         }
       }
+      for (const [subId, callId] of [...state.pkgSubs.entries()]) {
+        if (dropped.has(callId)) {
+          state.pkgSubs.delete(subId);
+          hostServices.packageUnsubscribe?.(state.number, subId);
+        }
+      }
     }
     if (reopen) {
       failed = false;
@@ -1286,6 +1254,14 @@ export function start(module, services) {
       clearTimeout(entry.handle);
     }
     state.timers.clear();
+    for (const subId of state.pkgSubs.keys()) {
+      hostServices.packageUnsubscribe?.(state.number, subId);
+    }
+    state.pkgSubs.clear();
+    for (const stream of state.streams.values()) {
+      stream.fail(new LibraryFailure('unavailable', why));
+    }
+    state.streams.clear();
     // Do not call exact_close on an instance that trapped.
     if (!state.trapped) {
       try {

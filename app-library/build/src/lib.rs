@@ -10,6 +10,7 @@ pub mod codegen_blood;
 pub mod codegen_c;
 pub mod codegen_cpp;
 pub mod codegen_laser;
+pub mod codegen_packages;
 mod codegen_schema_c;
 pub mod codegen_zig;
 mod cpp;
@@ -1303,6 +1304,7 @@ impl Package<'_> {
         )?;
         let types_src = codegen::render_types_crate(plans, &decl, &direct_surface)?;
         write_changed(&types_dir.join("src/lib.rs"), &types_src)?;
+        codegen_packages::prepare_rust_crate(&package, &app, &sdk_path, plans)?;
 
         // Validate and merge optional `<app>/Cargo.toml` and sync `<app>/Cargo.lock`.
         let author = cargo_toml::load(&app)?;

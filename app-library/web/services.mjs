@@ -21,6 +21,213 @@ export const WEB_REFUSAL_HOST_FILES =
   'A web page has no native filesystem folders or OS file watchers; use exact_app::files::private (OPFS) or exact_app::files::asset.';
 export const WEB_REFUSAL_BACKGROUND =
   'A web page cannot wake an app in the background after the tab closes.';
+export const WEB_REFUSAL_PLATFORM =
+  'A web page has no native window, activity, or view controller handles; use browser APIs or device packages instead.';
+
+/** Plan value event batch builder for one turn of the web carrier. */
+export class Events {
+  constructor(ids, limitRecords) {
+    this.ids = ids;
+    this.limitRecords = limitRecords;
+    this.count = 0;
+    this.writer = new Writer();
+    this.writer.list(0);
+    this.views = [];
+    this.viewMap = new Map();
+  }
+
+  isEmpty() {
+    return this.count === 0;
+  }
+
+  isFull() {
+    return this.count >= this.limitRecords;
+  }
+
+  begin(kind, fields) {
+    this.count++;
+    this.writer.list(fields + 1);
+    this.writer.number(kind);
+  }
+
+  addView(handle, bytes) {
+    const place = this.views.length;
+    this.writer.number(place);
+    this.views.push([handle, bytes]);
+    this.viewMap.set(handle, bytes);
+  }
+
+  opened(afterFailure) {
+    this.begin(this.ids.EVENT_OPENED, 1);
+    this.writer.bool(afterFailure);
+  }
+
+  call(id, source, args, tables) {
+    this.begin(this.ids.EVENT_CALL, 4);
+    this.writer.number(id);
+    this.writer.text(source);
+    this.writer.raw(args);
+    this.writer.list(tables.length);
+    for (const [handle, bytes] of tables) this.addView(handle, bytes);
+  }
+
+  dropped(id) {
+    this.begin(this.ids.EVENT_DROPPED, 1);
+    this.writer.number(id);
+  }
+
+  reply(request, reply, handle) {
+    if (reply.ok) {
+      const headers = reply.headers ?? [];
+      this.begin(this.ids.EVENT_REPLY, 4);
+      this.writer.number(request);
+      this.writer.number(reply.status);
+      this.writer.list(headers.length);
+      for (const [name, value] of headers) {
+        this.writer.list(2);
+        this.writer.text(String(name));
+        this.writer.text(String(value));
+      }
+      this.addView(handle, asBytes(reply.body));
+    } else {
+      this.begin(this.ids.EVENT_REPLY_FAILED, 2);
+      this.writer.number(request);
+      this.writer.text(String(reply.reason));
+    }
+  }
+
+  kept(handle, ok) {
+    this.begin(this.ids.EVENT_KEPT, 2);
+    this.writer.number(Number(handle));
+    this.writer.bool(ok);
+  }
+
+  clock(wallSecs, wallNanos, monoSecs, monoNanos, entropy) {
+    this.begin(this.ids.EVENT_CLOCK, 5);
+    this.writer.number(wallSecs);
+    this.writer.number(wallNanos);
+    this.writer.number(monoSecs);
+    this.writer.number(monoNanos);
+    this.writer.list(8);
+    for (let i = 0; i < 8; i++) this.writer.number(entropy[i] >>> 0);
+  }
+
+  timerFired(timerId) {
+    this.begin(this.ids.EVENT_TIMER_FIRED, 1);
+    this.writer.number(timerId);
+  }
+
+  life(kind, taskId = 0) {
+    this.begin(this.ids.EVENT_LIFE, 2);
+    this.writer.number(kind);
+    this.writer.number(taskId);
+  }
+
+  lifeTaskResult(request, ok, taskId, remainingMs, code, message) {
+    this.begin(this.ids.EVENT_LIFE_TASK_RESULT, 6);
+    this.writer.number(request);
+    this.writer.bool(ok);
+    this.writer.number(taskId);
+    if (remainingMs === null || remainingMs === undefined) {
+      this.writer.none();
+    } else {
+      this.writer.some();
+      this.writer.number(remainingMs);
+    }
+    this.writer.text(code);
+    this.writer.text(message);
+  }
+
+  dataMetaResult(eventKind, request, ok, dataBytes, handle, meta, code, message) {
+    this.begin(eventKind, 6);
+    this.writer.number(request);
+    this.writer.bool(ok);
+    if (ok && dataBytes !== null && dataBytes !== undefined) {
+      this.writer.some();
+      this.addView(handle, asBytes(dataBytes));
+    } else {
+      this.writer.none();
+    }
+    this.writer.value(ok ? meta : undefined);
+    this.writer.text(code);
+    this.writer.text(message);
+  }
+
+  bgResult(request, ok, value, code, message) {
+    this.begin(this.ids.EVENT_BG_RESULT, 5);
+    this.writer.number(request);
+    this.writer.bool(ok);
+    this.writer.value(ok ? value : undefined);
+    this.writer.text(code);
+    this.writer.text(message);
+  }
+
+  packageResult(request, ok, valueBytes, viewEntries, code, message) {
+    this.begin(this.ids.EVENT_PACKAGE_RESULT, 6);
+    this.writer.number(request);
+    this.writer.bool(ok);
+    if (ok && valueBytes && valueBytes.byteLength > 0) this.writer.raw(valueBytes);
+    else this.writer.unit();
+    const list = ok && Array.isArray(viewEntries) ? viewEntries : [];
+    this.writer.list(list.length);
+    for (const [handle, bytes] of list) this.addView(handle, asBytes(bytes));
+    this.writer.text(code);
+    this.writer.text(message);
+  }
+
+  packageEvent(subId, evKind, payloadBytes, viewEntries, code, message) {
+    this.begin(this.ids.EVENT_PACKAGE_EVENT, 6);
+    this.writer.number(subId);
+    this.writer.number(evKind);
+    if (payloadBytes && payloadBytes.byteLength > 0) this.writer.raw(payloadBytes);
+    else this.writer.unit();
+    const list = Array.isArray(viewEntries) ? viewEntries : [];
+    this.writer.list(list.length);
+    for (const [handle, bytes] of list) this.addView(handle, asBytes(bytes));
+    this.writer.text(code);
+    this.writer.text(message);
+  }
+
+  platformMainResult(request, ok, code, message) {
+    this.begin(this.ids.EVENT_PLATFORM_MAIN_RESULT, 4);
+    this.writer.number(request);
+    this.writer.bool(ok);
+    this.writer.text(code);
+    this.writer.text(message);
+  }
+
+  streamDemand(call, credits) {
+    this.begin(this.ids.EVENT_STREAM_DEMAND, 2);
+    this.writer.number(call);
+    this.writer.number(credits);
+  }
+
+  viewed(handle) {
+    return this.viewMap.get(handle);
+  }
+
+  prependClock(wallSecs, wallNanos, monoSecs, monoNanos, entropy) {
+    const pre = new Writer(128);
+    pre.list(this.count + 1);
+    pre.list(6);
+    pre.number(this.ids.EVENT_CLOCK);
+    pre.number(wallSecs);
+    pre.number(wallNanos);
+    pre.number(monoSecs);
+    pre.number(monoNanos);
+    pre.list(8);
+    for (let i = 0; i < 8; i++) pre.number(entropy[i] >>> 0);
+    const rest = this.writer.buf.subarray(5, this.writer.length);
+    pre.raw(rest);
+    this.writer = pre;
+    this.count += 1;
+  }
+
+  recordsBytes() {
+    this.writer.view.setUint32(1, this.count, true);
+    return this.writer.buf.subarray(0, this.writer.length);
+  }
+}
 
 /** Plan value writer for event batches. */
 export class Writer {
@@ -521,4 +728,404 @@ export function handleWebFileWork(opfs, hostServices, replies, token, item, ids,
       fail('E_UNSUPPORTED', WEB_REFUSAL_HOST_FILES);
       break;
   }
+}
+
+/** Decodes a work batch from Wasm records + views, validating every field and view index. */
+export function decodeWork(records, views, W, limitRecords) {
+  if (records.byteLength === 0) return [];
+  const reader = new Reader(records);
+  if (reader.u8() !== TAG_LIST) throw new Error('the work is not a list');
+  const count = reader.u32();
+  if (count > limitRecords) throw new Error('WebAssembly memory limit: batch exceeds 4,096 records');
+  if (count > reader.left()) throw new Error('truncated work');
+  const out = new Array(count);
+  const expectWhole = () => {
+    if (reader.u8() !== TAG_NUMBER) throw new Error('expected a whole number');
+    const n = reader.f64();
+    if (!isWhole(n)) throw new Error('expected a whole number');
+    return n;
+  };
+  const expectText = () => {
+    if (reader.u8() !== TAG_TEXT) throw new Error('expected text');
+    return reader.text();
+  };
+  const expectBool = () => {
+    if (reader.u8() !== TAG_BOOL) throw new Error('expected bool');
+    const b = reader.u8();
+    if (b > 1) throw new Error('invalid bool');
+    return b === 1;
+  };
+  const expectViewList = () => {
+    if (reader.u8() !== TAG_LIST) throw new Error('wrong view list');
+    const vc = reader.u32();
+    if (vc > reader.left()) throw new Error('truncated view list');
+    const list = new Array(vc);
+    for (let j = 0; j < vc; j++) {
+      const place = expectWhole();
+      if (place >= views.length) throw new Error('view index out of range');
+      list[j] = views[place];
+    }
+    return list;
+  };
+  for (let i = 0; i < count; i++) {
+    if (reader.u8() !== TAG_LIST) throw new Error('a record is not a list');
+    const fields = reader.u32();
+    if (fields === 0) throw new Error('empty record');
+    const kind = expectWhole();
+    switch (kind) {
+      case W.WORK_ANSWER:
+        if (fields !== 3) throw new Error('wrong answer record');
+        out[i] = { kind, call: expectWhole(), value: reader.sliceValue(2) };
+        break;
+      case W.WORK_ANSWER_VIEW: {
+        if (fields !== 3) throw new Error('wrong answer view record');
+        const call = expectWhole();
+        const place = expectWhole();
+        if (place >= views.length) throw new Error('view index out of range');
+        out[i] = { kind, call, value: views[place] };
+        break;
+      }
+      case W.WORK_ANSWER_HANDLE:
+        if (fields !== 3) throw new Error('wrong answer handle record');
+        out[i] = { kind, call: expectWhole(), handle: BigInt(expectWhole()) };
+        break;
+      case W.WORK_FAIL:
+        if (fields !== 4) throw new Error('wrong fail record');
+        out[i] = { kind, call: expectWhole(), code: expectText(), message: expectText() };
+        break;
+      case W.WORK_SEND: {
+        if (fields !== 8) throw new Error('wrong send record');
+        const call = expectWhole();
+        const request = expectWhole();
+        const method = expectText();
+        const url = expectText();
+        if (reader.u8() !== TAG_LIST) throw new Error('wrong headers list');
+        const headerCount = reader.u32();
+        if (headerCount > reader.left()) throw new Error('truncated headers');
+        const headers = [];
+        for (let j = 0; j < headerCount; j++) {
+          if (reader.u8() !== TAG_LIST || reader.u32() !== 2) throw new Error('wrong header pair');
+          headers.push([expectText(), expectText()]);
+        }
+        const optTag = reader.u8();
+        let body = null;
+        if (optTag === TAG_SOME) {
+          const place = expectWhole();
+          if (place >= views.length) throw new Error('view index out of range');
+          body = views[place];
+        } else if (optTag !== TAG_NONE) throw new Error('wrong body option');
+        const timeoutTag = reader.u8();
+        let timeout = null;
+        if (timeoutTag === TAG_SOME) timeout = expectWhole();
+        else if (timeoutTag !== TAG_NONE) throw new Error('wrong timeout option');
+        out[i] = { kind, call, request, requestObj: { method, url, headers, body, timeout } };
+        break;
+      }
+      case W.WORK_KEEP:
+      case W.WORK_RELEASE:
+        if (fields !== 2) throw new Error('wrong handle record');
+        out[i] = { kind, handle: BigInt(expectWhole()) };
+        break;
+      case W.WORK_AGAIN:
+      case W.WORK_REOPEN:
+        if (fields !== 1) throw new Error('wrong control record');
+        out[i] = { kind };
+        break;
+      case W.WORK_TIMER_SET: {
+        if (fields !== 5) throw new Error('wrong timer_set record');
+        const call = expectWhole();
+        const timerId = expectWhole();
+        if (timerId === 0) throw new Error('zero timer id');
+        const delaySecs = expectWhole();
+        const delayNanos = expectWhole();
+        if (delayNanos >= 1_000_000_000) throw new Error('invalid delay nanos');
+        out[i] = { kind, call, timerId, delaySecs, delayNanos };
+        break;
+      }
+      case W.WORK_TIMER_CLEAR:
+        if (fields !== 2) throw new Error('wrong timer_clear record');
+        out[i] = { kind, timerId: expectWhole() };
+        break;
+      case W.WORK_LIFE_BEGIN_TASK:
+        if (fields !== 4) throw new Error('wrong life_begin_task record');
+        out[i] = { kind, call: expectWhole(), request: expectWhole(), name: expectText() };
+        break;
+      case W.WORK_LIFE_END_TASK:
+        if (fields !== 2) throw new Error('wrong life_end_task record');
+        out[i] = { kind, taskId: expectWhole() };
+        break;
+      case W.WORK_SECRET:
+      case W.WORK_FILE: {
+        if (fields !== 7) throw new Error('wrong view service record');
+        const call = expectWhole();
+        const request = expectWhole();
+        const action = expectWhole();
+        const arg = expectText();
+        const optTag = reader.u8();
+        let data = null;
+        if (optTag === TAG_SOME) {
+          const place = expectWhole();
+          if (place >= views.length) throw new Error('view index out of range');
+          data = views[place];
+        } else if (optTag !== TAG_NONE) throw new Error('wrong service data option');
+        const tail = reader.readValue(2);
+        out[i] = kind === W.WORK_SECRET
+          ? { kind, call, request, action, key: arg, data, options: tail }
+          : { kind, call, request, action, arg, data, extra: tail };
+        break;
+      }
+      case W.WORK_BG:
+        if (fields !== 6) throw new Error('wrong bg record');
+        out[i] = {
+          kind,
+          call: expectWhole(),
+          request: expectWhole(),
+          action: expectWhole(),
+          taskId: expectText(),
+          extra: reader.readValue(2),
+        };
+        break;
+      case W.WORK_PACKAGE_CALL: {
+        if (fields !== 7) throw new Error('wrong package_call record');
+        const call = expectWhole();
+        const request = expectWhole();
+        const pkg = expectText();
+        const operation = expectText();
+        const argsBytes = reader.sliceValue(2);
+        const viewList = expectViewList();
+        out[i] = { kind, call, request, pkg, operation, argsBytes, views: viewList };
+        break;
+      }
+      case W.WORK_PACKAGE_SUBSCRIBE: {
+        if (fields !== 7) throw new Error('wrong package_subscribe record');
+        const call = expectWhole();
+        const subId = expectWhole();
+        if (subId === 0) throw new Error('zero package sub id');
+        const pkg = expectText();
+        const event = expectText();
+        const argsBytes = reader.sliceValue(2);
+        const viewList = expectViewList();
+        out[i] = { kind, call, subId, pkg, event, argsBytes, views: viewList };
+        break;
+      }
+      case W.WORK_PACKAGE_UNSUBSCRIBE:
+        if (fields !== 2) throw new Error('wrong package_unsubscribe record');
+        out[i] = { kind, subId: expectWhole() };
+        break;
+      case W.WORK_PLATFORM_MAIN: {
+        if (fields !== 4) throw new Error('wrong platform_main record');
+        const call = expectWhole();
+        const request = expectWhole();
+        const place = expectWhole();
+        if (place >= views.length) throw new Error('view index out of range');
+        out[i] = { kind, call, request };
+        break;
+      }
+      case W.WORK_STREAM_OPEN: {
+        if (fields !== 4) throw new Error('wrong stream_open record');
+        const call = expectWhole();
+        const streamKind = expectWhole();
+        const capacity = expectWhole();
+        if (streamKind !== W.STREAM_LATEST && streamKind !== W.STREAM_EVERY) {
+          throw new Error('invalid stream kind');
+        }
+        if (streamKind === W.STREAM_EVERY && capacity === 0) {
+          throw new Error('zero every-value stream capacity');
+        }
+        out[i] = { kind, call, streamKind, capacity };
+        break;
+      }
+      case W.WORK_STREAM_EMIT:
+        if (fields !== 3) throw new Error('wrong stream_emit record');
+        out[i] = { kind, call: expectWhole(), value: reader.sliceValue(2) };
+        break;
+      case W.WORK_STREAM_EMIT_VIEW: {
+        if (fields !== 4) throw new Error('wrong stream_emit_view record');
+        const call = expectWhole();
+        const place = expectWhole();
+        if (place >= views.length) throw new Error('view index out of range');
+        const isBytes = expectBool();
+        out[i] = { kind, call, value: views[place], isBytes };
+        break;
+      }
+      case W.WORK_STREAM_EMIT_HANDLE:
+        if (fields !== 4) throw new Error('wrong stream_emit_handle record');
+        out[i] = {
+          kind,
+          call: expectWhole(),
+          handle: BigInt(expectWhole()),
+          isBytes: expectBool(),
+        };
+        break;
+      case W.WORK_STREAM_END:
+        if (fields !== 2) throw new Error('wrong stream_end record');
+        out[i] = { kind, call: expectWhole() };
+        break;
+      case W.WORK_REFRESH: {
+        if (fields !== 2) throw new Error('wrong refresh record');
+        if (reader.u8() !== TAG_LIST) throw new Error('wrong refresh names');
+        const nc = reader.u32();
+        if (nc > reader.left()) throw new Error('truncated refresh names');
+        const names = new Array(nc);
+        for (let j = 0; j < nc; j++) names[j] = expectText();
+        out[i] = { kind, names };
+        break;
+      }
+      default:
+        throw new Error(`unknown work kind ${kind}`);
+    }
+  }
+  if (reader.left() !== 0) throw new Error('trailing bytes in work');
+  return out;
+}
+
+/**
+ * Bridges a compiled stream (`STREAM_LATEST` or `STREAM_EVERY`) into a standard `ReadableStream`
+ * consumed by `web/src/source-stream.js`.
+ */
+export function createWebStream(isLatest, capacity, onDemand, onCancel) {
+  let controller = null;
+  let closed = false;
+  let ended = false;
+  let latest = null;
+  let hasLatest = false;
+  let rafId = null;
+  let microScheduled = false;
+  const queue = [];
+  let pendingCredits = 0;
+  const demandThreshold = Math.max(1, Math.floor((capacity || 64) / 2));
+
+  const scheduleLatestFlush = () => {
+    if (closed || rafId !== null || microScheduled) return;
+    if (typeof requestAnimationFrame === 'function') {
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        flushLatest();
+      });
+    } else {
+      microScheduled = true;
+      queueMicrotask(() => {
+        microScheduled = false;
+        flushLatest();
+      });
+    }
+  };
+
+  const flushLatest = () => {
+    if (closed || !controller) return;
+    if (hasLatest) {
+      const sample = latest;
+      latest = null;
+      hasLatest = false;
+      try {
+        controller.enqueue(sample);
+      } catch {
+        closed = true;
+        return;
+      }
+    }
+    if (ended && !closed) {
+      closed = true;
+      try {
+        controller.close();
+      } catch {}
+    }
+  };
+
+  const flushDemand = () => {
+    if (closed || isLatest || pendingCredits === 0) return;
+    const grant = pendingCredits;
+    pendingCredits = 0;
+    onDemand(grant);
+  };
+
+  const readable = new ReadableStream({
+    start(c) {
+      controller = c;
+    },
+    pull(c) {
+      if (closed || isLatest) return;
+      if (queue.length > 0) {
+        const sample = queue.shift();
+        pendingCredits += 1;
+        c.enqueue(sample);
+        if (pendingCredits >= demandThreshold || queue.length === 0) flushDemand();
+      } else if (ended) {
+        closed = true;
+        c.close();
+      } else {
+        flushDemand();
+      }
+    },
+    cancel() {
+      if (closed) return;
+      closed = true;
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      queue.length = 0;
+      latest = null;
+      hasLatest = false;
+      onCancel();
+    },
+  });
+
+  return {
+    handle: { __exactStream: true, isLatest, readable },
+    push(sample) {
+      if (closed || ended) return;
+      if (isLatest) {
+        latest = sample;
+        hasLatest = true;
+        scheduleLatestFlush();
+        return;
+      }
+      if (controller && controller.desiredSize > 0 && queue.length === 0) {
+        pendingCredits += 1;
+        try {
+          controller.enqueue(sample);
+        } catch {
+          closed = true;
+          return;
+        }
+        if (pendingCredits >= demandThreshold) flushDemand();
+      } else {
+        queue.push(sample);
+      }
+    },
+    end() {
+      if (closed || ended) return;
+      ended = true;
+      if (isLatest) {
+        if (!hasLatest) {
+          closed = true;
+          try {
+            controller?.close();
+          } catch {}
+        } else {
+          scheduleLatestFlush();
+        }
+      } else if (queue.length === 0) {
+        closed = true;
+        try {
+          controller?.close();
+        } catch {}
+      }
+    },
+    fail(err) {
+      if (closed) return;
+      closed = true;
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      queue.length = 0;
+      latest = null;
+      hasLatest = false;
+      try {
+        controller?.error(err);
+      } catch {}
+    },
+  };
 }

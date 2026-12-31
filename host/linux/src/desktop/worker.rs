@@ -217,6 +217,8 @@ pub(super) struct Channels {
     pub commands: bool,
     #[cfg(feature = "commands")]
     pub port: Option<windows::Port>,
+    #[cfg(feature = "app-code")]
+    pub platform_main: Option<crate::app_code::DesktopPlatformMainHook>,
     pub input: Sender<Action>,
     pub events: Receiver<Action>,
     pub frames: UnboundedSender<Result<Frame, String>>,
@@ -276,6 +278,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         commands,
         #[cfg(feature = "commands")]
         mut port,
+        #[cfg(feature = "app-code")]
+            platform_main: _,
     }: Channels,
     #[cfg(feature = "signed-live")] mut update: Option<&mut DeliveryControl<'_, B>>,
 ) -> Result<(), String> {

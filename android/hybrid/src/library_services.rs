@@ -9,12 +9,19 @@
 use exact_library_session::{
     abi,
     background::{run_background_task, BackgroundCancel},
-    services::{BackgroundBackend, LifeBackend, ServiceBundle},
-    Answer, BgReply, BgRequest, Library, LifeEvent, Replies, ServiceError, ServiceReply, Services,
+    services::{
+        BackgroundBackend, LifeBackend, PackageBackend, PlatformMainBackend, ServiceBundle,
+    },
+    Answer, BgReply, BgRequest, Library, LifeEvent, MainClosure, PackageCallRequest, PackageEvent,
+    PackageReply, PackageSubscribeRequest, Replies, ServiceError, ServiceReply, Services, Table,
     Token,
 };
 use exact_plan::Value;
-use std::sync::{Arc, Mutex};
+use std::collections::BTreeMap;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 use std::time::Duration;
 
 /// Thread-safe handle returned to Kotlin (`LibraryServicesHost`) for delivering OS lifecycle
@@ -198,10 +205,234 @@ impl BackgroundBackend for AndroidBackgroundBackend {
     fn close_opening(&mut self, _: u64) {}
 }
 
-/// Per-session Android Step 5a service configuration (P12).
+/// Hook installed by `app_library_services.rs` to post compiled closures onto Android's main
+/// `Looper` with live `(Application, Activity?, JavaVM, ClassLoader)` handles (LLP 1279 5c).
+pub type AndroidPlatformMainHook = Arc<
+    dyn Fn(MainClosure, Box<dyn FnOnce(Result<(), ServiceError>) + Send>) + Send + Sync,
+>;
+
+/// Android `exact_app::platform::main_thread` backend forwarding closures asynchronously to
+/// Android's main `Handler` without blocking the library's turn thread.
+pub struct AndroidPlatformMainBackend {
+    hook: Option<AndroidPlatformMainHook>,
+}
+
+impl AndroidPlatformMainBackend {
+    pub fn new(hook: Option<AndroidPlatformMainHook>) -> Self {
+        Self { hook }
+    }
+}
+
+impl PlatformMainBackend for AndroidPlatformMainBackend {
+    fn run_main(&mut self, token: Token, closure: MainClosure, replies: &Replies) {
+        if let Some(hook) = &self.hook {
+            let replies = replies.clone();
+            hook(
+                closure,
+                Box::new(move |res| {
+                    replies.give_service(token, ServiceReply::PlatformMain(res));
+                }),
+            );
+        } else {
+            let handles = abi::PlatformHandles::empty(abi::platform_kind::ANDROID);
+            closure.run_with(&handles);
+            replies.give_service(token, ServiceReply::PlatformMain(Ok(())));
+        }
+    }
+
+    fn stop(&mut self, _: Token) {}
+    fn close_opening(&mut self, _: u64) {}
+}
+
+/// Reply callback for one compiled-code package call routed through `ExactLocalCalls.kt`.
+pub type CompiledCallReply =
+    Box<dyn FnOnce(Result<(Vec<u8>, Vec<Vec<u8>>), (String, String)>) + Send>;
+
+/// Event callback for one compiled-code package subscription (`Ok` = item, `Err(None)` = end,
+/// `Err(Some((code, msg)))` = error).
+pub type CompiledSubEvent =
+    Box<dyn Fn(Result<(Vec<u8>, Vec<Vec<u8>>), Option<(String, String)>>) + Send + Sync>;
+
+/// One package call or stream subscription queued by compiled app code for Android `LocalCalls`.
+pub enum CompiledPackageRequest {
+    Call {
+        package: String,
+        operation: String,
+        args_bytes: Vec<u8>,
+        views: Vec<Vec<u8>>,
+        alive: Arc<AtomicBool>,
+        reply: CompiledCallReply,
+    },
+    Subscribe {
+        package: String,
+        event: String,
+        args_bytes: Vec<u8>,
+        views: Vec<Vec<u8>>,
+        alive: Arc<AtomicBool>,
+        on_event: CompiledSubEvent,
+    },
+}
+
+/// Per-session queue transferring compiled-code package requests into `LocalCalls`.
+pub type CompiledPackageMailbox = Arc<Mutex<Vec<CompiledPackageRequest>>>;
+
+/// Android package backend forwarding compiled-code package calls and streams directly into
+/// `LocalCalls` -> `GeneratedLocalCalls` (P11, zero JS engine).
+pub struct AndroidPackageBackend {
+    mailbox: CompiledPackageMailbox,
+    wake: Arc<dyn Fn() + Send + Sync>,
+    live_calls: BTreeMap<(u64, u64), Arc<AtomicBool>>,
+    live_subs: BTreeMap<(u64, u64), Arc<AtomicBool>>,
+}
+
+impl AndroidPackageBackend {
+    pub fn new(mailbox: CompiledPackageMailbox, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
+        Self {
+            mailbox,
+            wake,
+            live_calls: BTreeMap::new(),
+            live_subs: BTreeMap::new(),
+        }
+    }
+}
+
+impl PackageBackend for AndroidPackageBackend {
+    fn call(&mut self, token: Token, req: PackageCallRequest, replies: &Replies) {
+        let key = (token.opening(), token.request_id());
+        let alive = Arc::new(AtomicBool::new(true));
+        self.live_calls.insert(key, alive.clone());
+        let replies = replies.clone();
+        let reply: CompiledCallReply = Box::new(move |outcome| match outcome {
+            Ok((value, views)) => replies.give_service(
+                token,
+                ServiceReply::Package(Ok(PackageReply {
+                    value,
+                    views: views.iter().map(|b| Table::new(b)).collect(),
+                })),
+            ),
+            Err((code, message)) => replies.give_service(
+                token,
+                ServiceReply::Package(Err(ServiceError::new(code, message))),
+            ),
+        });
+        {
+            let mut q = self.mailbox.lock().unwrap_or_else(|e| e.into_inner());
+            q.push(CompiledPackageRequest::Call {
+                package: req.package,
+                operation: req.operation,
+                args_bytes: req.args,
+                views: req.views.iter().map(|t| t.bytes().to_vec()).collect(),
+                alive,
+                reply,
+            });
+        }
+        (self.wake)();
+    }
+
+    fn stop(&mut self, token: Token) {
+        let key = (token.opening(), token.request_id());
+        if let Some(alive) = self.live_calls.remove(&key) {
+            alive.store(false, Ordering::Release);
+            (self.wake)();
+        }
+    }
+
+    fn subscribe(
+        &mut self,
+        opening: u64,
+        _call: u64,
+        sub_id: u64,
+        req: PackageSubscribeRequest,
+        replies: &Replies,
+    ) {
+        let alive = Arc::new(AtomicBool::new(true));
+        self.live_subs.insert((opening, sub_id), alive.clone());
+        let replies = replies.clone();
+        let on_event: CompiledSubEvent = Box::new(move |ev| match ev {
+            Ok((payload, views)) => replies.push_package_event(
+                opening,
+                PackageEvent {
+                    sub_id,
+                    kind: abi::pkg_event::ITEM,
+                    payload,
+                    views: views.iter().map(|b| Table::new(b)).collect(),
+                    error: None,
+                },
+            ),
+            Err(None) => replies.push_package_event(
+                opening,
+                PackageEvent {
+                    sub_id,
+                    kind: abi::pkg_event::END,
+                    payload: Vec::new(),
+                    views: Vec::new(),
+                    error: None,
+                },
+            ),
+            Err(Some((code, message))) => replies.push_package_event(
+                opening,
+                PackageEvent {
+                    sub_id,
+                    kind: abi::pkg_event::ERROR,
+                    payload: Vec::new(),
+                    views: Vec::new(),
+                    error: Some(ServiceError::new(code, message)),
+                },
+            ),
+        });
+        {
+            let mut q = self.mailbox.lock().unwrap_or_else(|e| e.into_inner());
+            q.push(CompiledPackageRequest::Subscribe {
+                package: req.package,
+                event: req.event,
+                args_bytes: req.args,
+                views: req.views.iter().map(|t| t.bytes().to_vec()).collect(),
+                alive,
+                on_event,
+            });
+        }
+        (self.wake)();
+    }
+
+    fn unsubscribe(&mut self, opening: u64, sub_id: u64) {
+        if let Some(alive) = self.live_subs.remove(&(opening, sub_id)) {
+            alive.store(false, Ordering::Release);
+            (self.wake)();
+        }
+    }
+
+    fn close_opening(&mut self, opening: u64) {
+        let mut any = false;
+        self.live_calls.retain(|&(op, _), alive| {
+            if op == opening {
+                alive.store(false, Ordering::Release);
+                any = true;
+                false
+            } else {
+                true
+            }
+        });
+        self.live_subs.retain(|&(op, _), alive| {
+            if op == opening {
+                alive.store(false, Ordering::Release);
+                any = true;
+                false
+            } else {
+                true
+            }
+        });
+        if any {
+            (self.wake)();
+        }
+    }
+}
+
+/// Per-session Android Step 5a/5c service configuration (P12).
 #[derive(Clone, Default)]
 pub struct AndroidServiceConfig {
     pub background: Option<AndroidBackgroundHooks>,
+    pub platform_main: Option<AndroidPlatformMainHook>,
+    pub packages: Option<(CompiledPackageMailbox, Arc<dyn Fn() + Send + Sync>)>,
     #[cfg(all(exact_app_library, exact_app_library_secrets))]
     pub secrets: Option<Arc<dyn exact_service_secrets::native::NativeSecretStore>>,
     #[cfg(all(exact_app_library, exact_app_library_secrets))]
@@ -233,17 +464,23 @@ pub fn compose_android_services<H: Services>(
     bundle
 }
 
-/// Validated Android Step 5a service inputs ready to attach without failing inside a carrier start.
+/// Validated Android Step 5a/5c service inputs ready to attach without failing inside a carrier start.
 #[cfg(any(
     test,
     exact_app_timers,
     exact_app_life,
     exact_app_library_secrets,
     exact_app_files,
-    exact_app_background
+    exact_app_background,
+    exact_app_packages,
+    exact_app_platform,
+    exact_app_streams,
+    exact_app_refresh
 ))]
 pub struct PreparedAndroidServices {
     background: Option<(String, AndroidBackgroundHooks)>,
+    platform_main: Option<AndroidPlatformMainHook>,
+    packages: Option<(CompiledPackageMailbox, Arc<dyn Fn() + Send + Sync>)>,
     #[cfg(all(exact_app_library, exact_app_library_secrets))]
     granted_secrets: Option<Arc<exact_service_secrets::native::GrantedSecrets>>,
     #[cfg(all(exact_app_library, exact_app_files))]
@@ -260,7 +497,11 @@ pub struct PreparedAndroidServices {
     exact_app_life,
     exact_app_library_secrets,
     exact_app_files,
-    exact_app_background
+    exact_app_background,
+    exact_app_packages,
+    exact_app_platform,
+    exact_app_streams,
+    exact_app_refresh
 ))]
 impl PreparedAndroidServices {
     pub fn new(grants: &str, config: &AndroidServiceConfig) -> Result<Self, String> {
@@ -294,6 +535,8 @@ impl PreparedAndroidServices {
         let _ = grants;
         Ok(Self {
             background,
+            platform_main: config.platform_main.clone(),
+            packages: config.packages.clone(),
             #[cfg(all(exact_app_library, exact_app_library_secrets))]
             granted_secrets,
             #[cfg(all(exact_app_library, exact_app_files))]
@@ -314,6 +557,18 @@ impl PreparedAndroidServices {
                 .as_ref()
                 .map(|(g, h)| (g.as_str(), h.clone())),
         );
+        #[cfg(any(test, all(exact_app_library, exact_app_platform)))]
+        {
+            bundle = bundle.with_platform_main(AndroidPlatformMainBackend::new(self.platform_main));
+        }
+        #[cfg(not(any(test, all(exact_app_library, exact_app_platform))))]
+        let _ = self.platform_main;
+        #[cfg(any(test, all(exact_app_library, exact_app_packages)))]
+        if let Some((mailbox, wake)) = self.packages {
+            bundle = bundle.with_packages(AndroidPackageBackend::new(mailbox, wake));
+        }
+        #[cfg(not(any(test, all(exact_app_library, exact_app_packages))))]
+        let _ = self.packages;
         #[cfg(all(exact_app_library, exact_app_library_secrets))]
         if let Some(granted) = self.granted_secrets {
             bundle = bundle.with_secrets(
@@ -340,14 +595,18 @@ impl PreparedAndroidServices {
     }
 }
 
-/// Composes `http` with every Android Step 5a service enabled by this build's P9 cfgs.
+/// Composes `http` with every Android Step 5a/5c service enabled by this build's P9 cfgs.
 #[cfg(any(
     test,
     exact_app_timers,
     exact_app_life,
     exact_app_library_secrets,
     exact_app_files,
-    exact_app_background
+    exact_app_background,
+    exact_app_packages,
+    exact_app_platform,
+    exact_app_streams,
+    exact_app_refresh
 ))]
 pub fn compose_android_services_full<H: Services>(
     http: H,
@@ -373,3 +632,7 @@ pub fn run_android_background_task<S: Services + 'static>(
 #[cfg(test)]
 #[path = "library_services_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "library_services_step5c_tests.rs"]
+mod step5c_tests;

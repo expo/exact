@@ -2,7 +2,7 @@
 //! apps) into one browser ES module (LLP 1279 D1, D2, D4).
 
 use super::{
-    direct_pool_js, direct_runtime_js, hash12, verify_esm, Language, CARRIER_JS, CLOSE,
+    direct_pool_js, direct_runtime_js, hash12, verify_esm, Language, CARRIER_JS, CLOSE, HOST,
     SERVICES_JS, WITH,
 };
 use crate::app_data::esm::AppModule;
@@ -301,6 +301,7 @@ pub(crate) fn combine_all_modules(
         .unwrap();
         let mut bindings = Vec::new();
         let mut close_calls = Vec::new();
+        let mut host_calls = Vec::new();
         let mut with_wrap = String::from("f()");
         for (mi, (rel, srcs)) in compiled_rels.iter().enumerate() {
             let mut imports = Vec::new();
@@ -311,6 +312,7 @@ pub(crate) fn combine_all_modules(
             }
             imports.push(format!("{} as $c{mi}", quote(CLOSE)));
             imports.push(format!("{} as $w{mi}", quote(WITH)));
+            imports.push(format!("{} as $h{mi}", quote(HOST)));
             writeln!(
                 js,
                 "import {{{}}} from {};",
@@ -319,22 +321,31 @@ pub(crate) fn combine_all_modules(
             )
             .unwrap();
             close_calls.push(format!("$c{mi}()"));
+            host_calls.push(format!("$h{mi}(h)"));
             with_wrap = format!("$w{mi}(s,()=>({with_wrap}))");
         }
         writeln!(
             js,
-            "function $allClose(){{{};}}\nfunction $allWith(s,f){{return {with_wrap};}}",
-            close_calls.join(";")
+            "function $allClose(){{{};}}\nfunction $allHost(h){{{};}}\nfunction $allWith(s,f){{return {with_wrap};}}",
+            close_calls.join(";"),
+            host_calls.join(";")
         )
         .unwrap();
         bindings.push(format!("[{}]:$allWith", quote(WITH)));
+        bindings.push(format!("[{}]:$allHost", quote(HOST)));
         writeln!(
             js,
             "export function bind(c){{return Object.assign($b(c),{{{}}});}}",
             bindings.join(",")
         )
         .unwrap();
-        writeln!(js, "export {{$allClose as {}}};", quote(CLOSE)).unwrap();
+        writeln!(
+            js,
+            "export {{$allClose as {},$allHost as {}}};",
+            quote(CLOSE),
+            quote(HOST)
+        )
+        .unwrap();
     } else if account {
         if let Some((ts_mod, _)) = &ts {
             let ts_rel = ts_mod
@@ -357,22 +368,27 @@ pub(crate) fn combine_all_modules(
             objects.push("await $t.create(c)".to_owned());
         }
         let mut close_calls = Vec::new();
+        let mut host_calls = Vec::new();
         let mut with_wrap = String::from("f()");
         for mi in 0..compiled_rels.len() {
             writeln!(init, "const $o{mi}=$r{mi}.create();").unwrap();
             objects.push(format!("$o{mi}"));
             close_calls.push(format!("$o{mi}[{}]?.()", quote(CLOSE)));
+            host_calls.push(format!("$o{mi}[{}]?.(h)", quote(HOST)));
             with_wrap = format!("$o{mi}[{}](s,()=>({with_wrap}))", quote(WITH));
         }
         writeln!(
             js,
             "export async function create(c){{{init}return Object.assign({},{{\
                 [{}]:()=>{{{};}},\
+                [{}]:(h)=>{{{};}},\
                 [{}]:(s,f)=>{with_wrap}\
             }});}}",
             objects.join(","),
             quote(CLOSE),
             close_calls.join(";"),
+            quote(HOST),
+            host_calls.join(";"),
             quote(WITH),
         )
         .unwrap();
@@ -401,6 +417,7 @@ pub(crate) fn combine_all_modules(
             let mut list: Vec<String> = srcs.iter().map(|s| quote(s)).collect();
             list.push(quote(CLOSE));
             list.push(quote(WITH));
+            list.push(quote(HOST));
             writeln!(
                 js,
                 "export {{{}}} from {};",
@@ -410,6 +427,7 @@ pub(crate) fn combine_all_modules(
             .unwrap();
         } else {
             let mut close_calls = Vec::new();
+            let mut host_calls = Vec::new();
             let mut with_wrap = String::from("f()");
             for (mi, (rel, srcs)) in compiled_rels.iter().enumerate() {
                 if !srcs.is_empty() {
@@ -418,21 +436,25 @@ pub(crate) fn combine_all_modules(
                 }
                 writeln!(
                     js,
-                    "import {{{} as $c{mi},{} as $w{mi}}} from {};",
+                    "import {{{} as $c{mi},{} as $w{mi},{} as $h{mi}}} from {};",
                     quote(CLOSE),
                     quote(WITH),
+                    quote(HOST),
                     quote(&format!("./{rel}"))
                 )
                 .unwrap();
                 close_calls.push(format!("$c{mi}()"));
+                host_calls.push(format!("$h{mi}(h)"));
                 with_wrap = format!("$w{mi}(s,()=>({with_wrap}))");
             }
             writeln!(
                 js,
-                "function $allClose(){{{};}}\nfunction $allWith(s,f){{return {with_wrap};}}\n\
-                 export {{$allClose as {},$allWith as {}}};",
+                "function $allClose(){{{};}}\nfunction $allHost(h){{{};}}\nfunction $allWith(s,f){{return {with_wrap};}}\n\
+                 export {{$allClose as {},$allHost as {},$allWith as {}}};",
                 close_calls.join(";"),
+                host_calls.join(";"),
                 quote(CLOSE),
+                quote(HOST),
                 quote(WITH)
             )
             .unwrap();

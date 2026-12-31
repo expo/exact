@@ -25,6 +25,7 @@ typedef struct ExactAppleServicesHooks {\n\
   bool (*open_picked)(void *, const uint8_t *, size_t, bool, uint64_t *, void *, void (*)(void *, bool, const uint8_t *, size_t));\n\
   void (*release_picked)(void *, uint64_t);\n\
   bool (*bg_op)(void *, uint8_t, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, int64_t, bool, bool, void *, void (*)(void *, bool, const uint8_t *, size_t));\n\
+  void (*platform_main)(void *, void *, void (*)(void *, uint8_t, const void *, const void *, const void *, const void *), void (*)(void *), void *, void (*)(void *, bool, const uint8_t *, size_t));\n\
 } ExactAppleServicesHooks;\n\
 typedef struct ExactAppleFolders {\n\
   const uint8_t *data; size_t data_len;\n\

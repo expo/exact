@@ -309,7 +309,17 @@ swarm-trial = ["world-trial"]
 plant-trial = ["world-trial"]
 script-worker = ["dep:base64", "dep:exact-js-ibex", "dep:exact-service-http"]
 # Compiled app code (`app.rs`, `app.c`) loaded as a shared library (LLP 1279).
-app-code = ["dep:exact-library-session", "dep:sha2", "exact-linux-api?/app-code"]
+app-code = [
+    "dep:exact-library-session",
+    "exact-library-session/packages",
+    "exact-library-session/platform",
+    "exact-library-session/streams",
+    "exact-library-session/refresh",
+    "exact-core-engine/app-modules",
+    "exact-engine-origin?/app-modules",
+    "dep:sha2",
+    "exact-linux-api?/app-code",
+]
 # Outbound HTTP for compiled app code under `net.fetch` grants, without a JavaScript engine.
 app-code-http = ["app-code", "exact-library-session/http", "dep:exact-service-http"]
 # Direct functions (`exact:app` and `exact:table`) called from `app.ts` into `app.rs`.

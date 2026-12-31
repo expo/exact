@@ -62,6 +62,7 @@ private struct WorkItem {
     case record([Value])
     case answerTable([UInt8])
     case answerHandle(UInt64, Kept?)
+    case platformMain(PendingMainClosure)
   }
 
   let call: UInt64
@@ -278,6 +279,7 @@ internal final class Runtime: @unchecked Sendable {
   fileprivate var secretWaiters: [UInt64: (call: UInt64, waiter: Waiter<ServiceDataReply>)] = [:]
   fileprivate var fileWaiters: [UInt64: (call: UInt64, waiter: Waiter<ServiceDataReply>)] = [:]
   fileprivate var bgWaiters: [UInt64: (call: UInt64, waiter: Waiter<Value>)] = [:]
+  fileprivate var platformMainWaiters: [UInt64: (call: UInt64, waiter: Waiter<Void>)] = [:]
 
   var opening: UInt64 {
     shared.host.opening
@@ -541,6 +543,25 @@ internal final class Runtime: @unchecked Sendable {
     return try await waiter.wait()
   }
 
+  func platformMain(_ closure: PendingMainClosure) async throws {
+    let call = CurrentContext.callID
+    nextRequest += 1
+    let number = nextRequest
+    let waiter = Waiter<Void>()
+    platformMainWaiters[number] = (call: call, waiter: waiter)
+    work.pushBack(
+      WorkItem(
+        call: call,
+        request: number,
+        payload: .platformMain(closure),
+        body: nil,
+        timeout: nil,
+        viewIndex: nil
+      )
+    )
+    try await waiter.wait()
+  }
+
   func keep(handle: UInt64, bytes: exact_bytes) async throws -> Kept {
     let waiter = Waiter<Kept>()
     if keeping[handle] != nil {
@@ -569,6 +590,8 @@ internal final class Runtime: @unchecked Sendable {
       } else if let entry = fileWaiters.removeValue(forKey: request) {
         entry.waiter.resolve(.failure(err))
       } else if let entry = bgWaiters.removeValue(forKey: request) {
+        entry.waiter.resolve(.failure(err))
+      } else if let entry = platformMainWaiters.removeValue(forKey: request) {
         entry.waiter.resolve(.failure(err))
       }
     } else {
@@ -755,6 +778,10 @@ internal final class Runtime: @unchecked Sendable {
       bgWaiters.removeValue(forKey: req)
       entry.waiter.resolve(.failure(dropErr))
     }
+    for (req, entry) in platformMainWaiters where entry.call == id {
+      platformMainWaiters.removeValue(forKey: req)
+      entry.waiter.resolve(.failure(dropErr))
+    }
     task?.cancel()
   }
 }
@@ -864,6 +891,10 @@ internal final class OpenSession {
     runtime.fileWaiters.removeAll()
     for (_, entry) in runtime.bgWaiters { entry.waiter.resolve(.failure(CancellationError())) }
     runtime.bgWaiters.removeAll()
+    for (_, entry) in runtime.platformMainWaiters {
+      entry.waiter.resolve(.failure(CancellationError()))
+    }
+    runtime.platformMainWaiters.removeAll()
     runtime.work.removeAll()
     runtime.keeps.removeAll()
 
@@ -1139,6 +1170,28 @@ internal final class OpenSession {
       }
       return true
 
+    case Int32(EXACT_PLATFORM_MAIN_RESULT):
+      guard fields.count == 5,
+        let req = fields[1].whole,
+        let ok = fields[2].bool,
+        let code = fields[3].text,
+        let msg = fields[4].text
+      else { return false }
+      if let entry = runtime.platformMainWaiters.removeValue(forKey: req) {
+        if ok {
+          entry.waiter.resolve(.success(()))
+        } else {
+          entry.waiter.resolve(.failure(ExactError.code(code, msg)))
+        }
+      }
+      return true
+
+    case Int32(EXACT_PACKAGE_RESULT), Int32(EXACT_PACKAGE_EVENT):
+      return fields.count == 7
+
+    case Int32(EXACT_STREAM_DEMAND):
+      return fields.count == 3
+
     default:
       return false
     }
@@ -1196,6 +1249,20 @@ internal final class OpenSession {
         emittedWork += 1
         // Any `Kept` attached to this item drops as `item` leaves scope, pushing `handle` onto
         // `shared.free` so `EXACT_RELEASE` is emitted below in this same batch.
+
+      case .platformMain(let closure):
+        guard let req = item.request else { continue }
+        let place = views.count
+        views.append(.body(closure.takeBytes()))
+        let fields: [Value] = [
+          .number(Double(EXACT_PLATFORM_MAIN)),
+          .number(Double(item.call)),
+          .number(Double(req)),
+          .number(Double(place)),
+        ]
+        _ = Value.list(fields).tryEncode(into: &recordsScratch, depth: 1)
+        count += 1
+        emittedWork += 1
 
       case .record(var fields):
         if let viewIdx = item.viewIndex {

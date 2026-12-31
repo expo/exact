@@ -43,6 +43,66 @@ impl<
         self.mailbox.take(streams)
     }
 
+    /// Deliver one compiled-code stream update or `EXACT_REFRESH` wake into the engine.
+    #[cfg(feature = "app-code")]
+    pub(super) fn deliver_compiled(&mut self, mail: crate::app_code::CompiledMail) {
+        use crate::app_code::CompiledMail;
+        use exact_library_session::StreamSampleData;
+        match mail {
+            CompiledMail::StreamOpened { call, lossless } => {
+                if let Some(capability) = self.asked.get(&call).cloned() {
+                    let _ = self.engine.open_stream_read(&capability, lossless);
+                }
+            }
+            CompiledMail::StreamSample {
+                call,
+                sequence,
+                sample,
+            } => {
+                let Some(capability) = self.asked.get(&call).cloned() else {
+                    return;
+                };
+                match sample {
+                    StreamSampleData::Bytes(bytes) => {
+                        let _ = self
+                            .engine
+                            .publish_stream_value_bytes(&capability, sequence, &bytes);
+                    }
+                    StreamSampleData::Table(table) => {
+                        let _ = self
+                            .engine
+                            .publish_stream_table(&capability, sequence, &table);
+                    }
+                    StreamSampleData::RawBytes(bytes) => {
+                        let _ = self
+                            .engine
+                            .publish_stream_bytes(&capability, sequence, &bytes);
+                    }
+                }
+                self.drain_input();
+                let due = self.engine.armed_deadline();
+                if let Some(arm) = due.filter(|arm| arm.time.at_ms <= arm.time.now_ms) {
+                    self.engine.post_deadline(arm, arm.time.now_ms);
+                }
+                self.obey();
+            }
+            CompiledMail::StreamEnded { call } => {
+                if let Some(capability) = self.asked.remove(&call) {
+                    let _ = self.engine.finish_actor_read(&capability);
+                }
+            }
+            CompiledMail::StreamFailed { call, failure } => {
+                if let Some(capability) = self.asked.remove(&call) {
+                    self.engine.deliver(&capability, Reply::Called(Err(failure)));
+                }
+            }
+            CompiledMail::Refresh(names) => {
+                let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+                let _ = self.engine.refresh_terminal_sources(&refs);
+            }
+        }
+    }
+
     /// Show the values that a stream sent, each in a turn of its own. The page ends a stream
     /// whose value it cannot take.
     #[cfg(feature = "services")]

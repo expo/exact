@@ -121,8 +121,10 @@ impl<'a> ResourceRows<'a> {
     /// Whether an iterator of the actor is open for this resource or for one of its members.
     pub fn is_actor_read(&self, index: usize) -> bool {
         let row = &self.rows[index];
-        matches!(row.sample.get(), SampleKind::Actor(_))
-            || row.family().is_some_and(|family| family.live.streams())
+        matches!(
+            row.sample.get(),
+            SampleKind::Actor(_) | SampleKind::LosslessActor(_)
+        ) || row.family().is_some_and(|family| family.live.streams())
     }
 
     pub fn is_family(&self, index: usize) -> bool {
@@ -190,9 +192,19 @@ impl dyn Book {
 
     /// Only the actor knows at call time whether the result is an iterator.
     pub fn open_actor_read(&mut self, cap: Capability) -> bool {
+        self.open_stream_read(cap, false)
+    }
+
+    /// Upgrades an in-flight resource call to a live stream (`lossless` for every-value streams).
+    pub fn open_stream_read(&mut self, cap: Capability, lossless: bool) -> bool {
         let index = match self.target(cap) {
             Some(Target::Resource(index)) => index,
-            Some(Target::Member { family, id }) => return self.open_member_read(family, id, cap),
+            Some(Target::Member { family, id }) => {
+                if lossless {
+                    return false;
+                }
+                return self.open_member_read(family, id, cap);
+            }
             _ => return false,
         };
         let row = &self.resources().rows[index];
@@ -202,8 +214,23 @@ impl dyn Book {
         {
             return false;
         }
-        row.sample.set(SampleKind::Actor(0));
+        row.sample.set(if lossless {
+            SampleKind::LosslessActor(0)
+        } else {
+            SampleKind::Actor(0)
+        });
         true
+    }
+
+    /// Whether `cap` is currently an open every-value (lossless) stream.
+    pub fn is_lossless_actor_read(&self, cap: Capability) -> bool {
+        let Some(Target::Resource(index)) = self.target(cap) else {
+            return false;
+        };
+        self.resources()
+            .rows
+            .get(index)
+            .is_some_and(|row| matches!(row.sample.get(), SampleKind::LosslessActor(_)))
     }
 
     /// Zero until the current lease has committed its first sample.
@@ -229,6 +256,7 @@ impl dyn Book {
         if row.held.active == Some(cap) {
             row.sample.set(match row.sample.get() {
                 SampleKind::Actor(_) => SampleKind::Actor(sequence),
+                SampleKind::LosslessActor(_) => SampleKind::LosslessActor(sequence),
                 SampleKind::Stream(_) => SampleKind::Stream(sequence),
                 _ => return,
             });
@@ -864,7 +892,10 @@ book! {
     ) -> Result<Option<Question>, Trap> {
         let res = &self.resources[index];
         let sample = layout.or_else(|| match res.sample.get() {
-            SampleKind::None | SampleKind::Stream(_) | SampleKind::Actor(_) => None,
+            SampleKind::None
+            | SampleKind::Stream(_)
+            | SampleKind::Actor(_)
+            | SampleKind::LosslessActor(_) => None,
             #[cfg(any(not(exact_core_product), exact_socket_streams))]
             SampleKind::Socket(_) => None,
             SampleKind::Viewport => self

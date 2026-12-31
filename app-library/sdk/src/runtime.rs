@@ -74,6 +74,12 @@ struct HeldEntry {
 #[derive(Default)]
 struct State {
     ready: BTreeSet<TaskId>,
+    /// Stream call ids that have pending samples or a sender-close waiting to drain on a turn.
+    ready_streams: BTreeSet<u64>,
+    /// Pending `refresh_all()` signal from any thread.
+    refresh_all: bool,
+    /// Pending targeted `refresh(name)` signals from any thread.
+    refresh_names: Vec<String>,
     /// Whether the library's thread runs a turn, which looks at this state again before it ends.
     turning: bool,
     /// Exact-owned table handles currently held by the library.
@@ -194,6 +200,8 @@ type ReplySlot = Slot<Result<Reply, String>>;
 type LifeTaskSlot = Slot<Result<(u64, Option<u64>), Error>>;
 type DataMetaSlot = Slot<Result<(Option<Vec<u8>>, Value), Error>>;
 type ValueSlot = Slot<Result<Value, Error>>;
+type PackageSlot = Slot<Result<(Value, Vec<Vec<u8>>), Error>>;
+type UnitSlot = Slot<Result<(), Error>>;
 
 enum ServiceSlot {
     LifeTask(LifeTaskSlot),
@@ -202,6 +210,9 @@ enum ServiceSlot {
     FileOpenPicked(DataMetaSlot),
     FileWatchStart(DataMetaSlot),
     Bg(ValueSlot),
+    Package(PackageSlot),
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    PlatformMain(UnitSlot),
 }
 
 impl ServiceSlot {
@@ -212,6 +223,8 @@ impl ServiceSlot {
                 s.give(Err(err))
             }
             Self::Bg(s) => s.give(Err(err)),
+            Self::Package(s) => s.give(Err(err)),
+            Self::PlatformMain(s) => s.give(Err(err)),
         }
     }
 }
@@ -226,10 +239,26 @@ enum WorkPayload {
     },
     /// Service work whose optional view place is written at `fields[index]`.
     ViewAt { index: usize, bytes: Vec<u8> },
+    /// Service work whose list of sidecar view places is written at `fields[index]`.
+    ViewsAt { index: usize, views: Vec<Vec<u8>> },
+    /// `EXACT_PLATFORM_MAIN` closure packed into a single handle-0 view at `fields[index]`.
+    #[cfg(not(target_arch = "wasm32"))]
+    ClosureView {
+        index: usize,
+        closure: PendingMainClosure,
+    },
     /// Zero-copy owned table answer (`EXACT_ANSWER_VIEW`).
     AnswerOwned(Arc<SlabBuf>),
     /// Zero-copy Exact-owned table answer (`EXACT_ANSWER_HANDLE`).
     AnswerHandle(Arc<ExactHold>),
+    /// Zero-copy owned table or `Bytes` stream sample (`EXACT_STREAM_EMIT_VIEW`).
+    StreamOwned {
+        buf: Arc<SlabBuf>,
+        #[allow(dead_code)]
+        is_bytes: bool,
+    },
+    /// Zero-copy Exact-owned table stream sample (`EXACT_STREAM_EMIT_HANDLE`).
+    StreamHandle(Arc<ExactHold>),
 }
 
 /// An answer, a failure, or a request waiting to leave on a turn batch.
@@ -246,6 +275,16 @@ struct Work {
 #[path = "runtime_services.rs"]
 mod services;
 use services::ClockState;
+#[cfg(not(target_arch = "wasm32"))]
+use services::PendingMainClosure;
+pub(crate) use services::{RefreshHandle, StreamWaker};
+
+type PackageSubEntry = (
+    u64,
+    VecDeque<Result<(Value, Vec<Vec<u8>>), Error>>,
+    bool,
+    Option<Waker>,
+);
 
 pub(crate) struct Runtime {
     shared: Arc<Shared>,
@@ -262,7 +301,7 @@ pub(crate) struct Runtime {
     new_spawned: RefCell<Vec<(u64, SpawnedFuture)>>,
     /// The call of each HTTP request (or `abi::SESSION`), and where its reply goes.
     replies: RefCell<BTreeMap<u64, (u64, ReplySlot)>>,
-    /// Pending Step 5a service replies keyed by request id.
+    /// Pending service replies keyed by request id.
     service_replies: RefCell<BTreeMap<u64, (u64, ServiceSlot)>>,
     /// Active timers keyed by timer id.
     timers: RefCell<BTreeMap<u64, (u64, Slot<()>)>>,
@@ -274,6 +313,11 @@ pub(crate) struct Runtime {
     life_subs: RefCell<BTreeMap<u64, (VecDeque<life::Event>, Option<Waker>)>>,
     /// Active file watchers keyed by host watch id.
     watchers: RefCell<BTreeMap<u64, (VecDeque<files::Change>, Option<Waker>)>>,
+    /// Active device-package event subscriptions keyed by subscription id.
+    next_pkg_sub: Cell<u64>,
+    pkg_subs: RefCell<BTreeMap<u64, PackageSubEntry>>,
+    /// Active Contract stream channels keyed by call id.
+    streams: RefCell<BTreeMap<u64, Arc<dyn crate::stream::StreamSource>>>,
     keeping: RefCell<BTreeMap<u64, Vec<Slot<Option<Hold>>>>>,
     #[cfg(not(target_arch = "wasm32"))]
     threads: RefCell<Vec<JoinHandle<()>>>,
@@ -565,6 +609,9 @@ unsafe extern "C" fn open<A: App>(host: *const abi::Host) -> *mut c_void {
         next_life_sub: Cell::default(),
         life_subs: RefCell::default(),
         watchers: RefCell::default(),
+        next_pkg_sub: Cell::default(),
+        pkg_subs: RefCell::default(),
+        streams: RefCell::default(),
         keeping: RefCell::default(),
         #[cfg(not(target_arch = "wasm32"))]
         threads: RefCell::default(),
@@ -633,7 +680,12 @@ unsafe extern "C" fn close<A: App>(app: *mut c_void) {
     quietly(&mut || drop(open.app.take()));
     drop(open);
     CURRENT.set(None);
-    // Drop any queued work holding `ExactHold`s before waiting for external threads to finish.
+    // Mark open streams closed before joining external threads so blocked `send_blocking` calls
+    // wake and exit cleanly instead of deadlocking shutdown.
+    for (_, stream) in runtime.streams.take() {
+        stream.close_from_host();
+    }
+    // Drop any queued work holding `ExactHold`s or `PendingMainClosure`s before waiting on threads.
     runtime.work.take();
     runtime.replies.take();
     runtime.keeping.take();
@@ -641,6 +693,7 @@ unsafe extern "C" fn close<A: App>(app: *mut c_void) {
     runtime.timers.take();
     runtime.life_subs.take();
     runtime.watchers.take();
+    runtime.pkg_subs.take();
     #[cfg(not(target_arch = "wasm32"))]
     {
         if let Some(pool) = runtime.blocking_pool.take() {
@@ -785,6 +838,7 @@ impl<A: App> Open<A> {
         for (id, task) in runtime.new_spawned.take() {
             self.spawned.insert(id, task);
         }
+        services::drain_streams_and_refreshes(&runtime);
         #[cfg(not(target_arch = "wasm32"))]
         for thread in runtime
             .threads
@@ -829,6 +883,9 @@ impl<A: App> Open<A> {
             abi::event::DROPPED => {
                 let id = next()?.whole()?;
                 self.calls.remove(&id);
+                if let Some(stream) = runtime.streams.borrow_mut().remove(&id) {
+                    stream.close_from_host();
+                }
                 runtime.work.borrow_mut().retain(|work| work.call != id);
                 // Another call can wait for a request of this one.
                 let mut replies = runtime.replies.borrow_mut();
@@ -843,6 +900,15 @@ impl<A: App> Open<A> {
                 drop(svc);
                 for (_, (_, slot)) in stopped_svc {
                     slot.fail(Error::code("E_CANCELLED", "the call was dropped"));
+                }
+                let mut subs = runtime.pkg_subs.borrow_mut();
+                let stopped_subs: Vec<_> =
+                    subs.extract_if(.., |_, (call, _, _, _)| *call == id).collect();
+                drop(subs);
+                for (_, (_, _, _, waker)) in stopped_subs {
+                    if let Some(w) = waker {
+                        w.wake();
+                    }
                 }
                 runtime
                     .timers
@@ -916,235 +982,7 @@ impl<A: App> Open<A> {
                     }
                 }
             }
-            abi::event::CLOCK => {
-                let wall_secs = next()?.whole()?;
-                let wall_nanos = u32::try_from(next()?.whole()?).ok()?;
-                let mono_secs = next()?.whole()?;
-                let mono_nanos = u32::try_from(next()?.whole()?).ok()?;
-                let Value::List(words) = next()? else {
-                    return None;
-                };
-                if words.len() != 8 {
-                    return None;
-                }
-                let mut entropy = [0u32; 8];
-                for (i, w) in words.iter().enumerate() {
-                    entropy[i] = u32::try_from(w.whole()?).ok()?;
-                }
-                let mut clock = runtime.clock.borrow_mut();
-                clock.has_clock = true;
-                clock.wall_secs = wall_secs;
-                clock.wall_nanos = wall_nanos;
-                clock.mono_secs = mono_secs;
-                clock.mono_nanos = mono_nanos;
-                clock.rng.reseed(entropy);
-            }
-            abi::event::TIMER_FIRED => {
-                let timer_id = next()?.whole()?;
-                if let Some((_, slot)) = runtime.timers.borrow_mut().remove(&timer_id) {
-                    slot.give(());
-                }
-            }
-            abi::event::LIFE => {
-                let kind_code = u8::try_from(next()?.whole()?).ok()?;
-                let task_id = next()?.whole()?;
-                if matches!(
-                    kind_code,
-                    abi::life_kind::FOREGROUND | abi::life_kind::BACKGROUND
-                ) {
-                    runtime.life_state.set(kind_code);
-                }
-                if let Some(ev) = life::Event::from_wire(kind_code, task_id) {
-                    let mut wakers = Vec::new();
-                    for (queue, waker) in runtime.life_subs.borrow_mut().values_mut() {
-                        queue.push_back(ev);
-                        if let Some(w) = waker.take() {
-                            wakers.push(w);
-                        }
-                    }
-                    for w in wakers {
-                        w.wake();
-                    }
-                }
-            }
-            abi::event::LIFE_TASK_RESULT => {
-                let request = next()?.whole()?;
-                let ok = next()? == Value::Bool(true);
-                let task_id = next()?.whole()?;
-                let remaining_ms = match next()? {
-                    Value::Option(Some(inner)) => Some(inner.whole()?),
-                    Value::Option(None) => None,
-                    _ => return None,
-                };
-                let code = next()?.text()?.to_owned();
-                let message = next()?.text()?.to_owned();
-                if let Some((_, slot)) = runtime.service_replies.borrow_mut().remove(&request) {
-                    match slot {
-                        ServiceSlot::LifeTask(slot) => {
-                            if ok {
-                                if slot.is_waiting() {
-                                    slot.give(Ok((task_id, remaining_ms)));
-                                } else if task_id != 0 {
-                                    // The caller dropped `begin_background_task` before the host
-                                    // reply arrived; release the OS task immediately.
-                                    runtime.end_life_task(task_id);
-                                }
-                            } else {
-                                slot.give(Err(Error::code(&code, message)));
-                            }
-                        }
-                        other => other.fail(Error::code("E_PROTOCOL", "mismatched service reply")),
-                    }
-                }
-            }
-            abi::event::SECRET_RESULT => {
-                let request = next()?.whole()?;
-                let ok = next()? == Value::Bool(true);
-                let data = match next()? {
-                    Value::Option(Some(inner)) => {
-                        let view = views.get(inner.whole()? as usize)?;
-                        Some(read_view(view)?)
-                    }
-                    Value::Option(None) => None,
-                    _ => return None,
-                };
-                let meta = next()?;
-                let code = next()?.text()?.to_owned();
-                let message = next()?.text()?.to_owned();
-                if let Some((_, slot)) = runtime.service_replies.borrow_mut().remove(&request) {
-                    let res = if ok {
-                        Ok((data, meta))
-                    } else {
-                        Err(Error::code(&code, message))
-                    };
-                    match slot {
-                        ServiceSlot::Secret(s) => s.give(res),
-                        other => other.fail(Error::code("E_PROTOCOL", "mismatched service reply")),
-                    }
-                }
-            }
-            abi::event::FILE_RESULT => {
-                let request = next()?.whole()?;
-                let ok = next()? == Value::Bool(true);
-                let data = match next()? {
-                    Value::Option(Some(inner)) => {
-                        let view = views.get(inner.whole()? as usize)?;
-                        Some(read_view(view)?)
-                    }
-                    Value::Option(None) => None,
-                    _ => return None,
-                };
-                let meta = next()?;
-                let code = next()?.text()?.to_owned();
-                let message = next()?.text()?.to_owned();
-                if let Some((_, slot)) = runtime.service_replies.borrow_mut().remove(&request) {
-                    match slot {
-                        ServiceSlot::File(s) => {
-                            let res = if ok {
-                                Ok((data, meta))
-                            } else {
-                                Err(Error::code(&code, message))
-                            };
-                            s.give(res);
-                        }
-                        ServiceSlot::FileOpenPicked(s) => {
-                            if ok && !s.is_waiting() {
-                                // Caller dropped `open_picked` before the reply arrived: release
-                                // the host lease and any detached unix fd immediately.
-                                if let Value::List(fields) = &meta {
-                                    if let Some(Value::Number(n)) = fields.first() {
-                                        if *n > 0.0 {
-                                            runtime.close_picked_lease(*n as u64);
-                                        }
-                                    }
-                                    #[cfg(all(unix, not(target_arch = "wasm32")))]
-                                    if let Some(Value::Option(Some(inner))) = fields.get(2) {
-                                        if let Value::Number(fd_num) = inner.as_ref() {
-                                            let fd = *fd_num as i32;
-                                            if fd >= 0 {
-                                                use std::os::fd::{FromRawFd, OwnedFd};
-                                                // SAFETY: detached fd owned exclusively by this dropped reply.
-                                                unsafe { drop(OwnedFd::from_raw_fd(fd)) };
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                let res = if ok {
-                                    Ok((data, meta))
-                                } else {
-                                    Err(Error::code(&code, message))
-                                };
-                                s.give(res);
-                            }
-                        }
-                        ServiceSlot::FileWatchStart(s) => {
-                            if ok {
-                                let watch_id = match &meta {
-                                    Value::Number(n) if *n > 0.0 => *n as u64,
-                                    _ => 0,
-                                };
-                                if !s.is_waiting() {
-                                    if watch_id != 0 {
-                                        runtime.stop_watch(watch_id);
-                                    }
-                                } else {
-                                    // Register before any later `FILE_CHANGED` record in this batch.
-                                    if watch_id != 0 {
-                                        runtime.register_watch(watch_id);
-                                    }
-                                    s.give(Ok((data, meta)));
-                                }
-                            } else {
-                                s.give(Err(Error::code(&code, message)));
-                            }
-                        }
-                        other => other.fail(Error::code("E_PROTOCOL", "mismatched service reply")),
-                    }
-                }
-            }
-            abi::event::FILE_CHANGED => {
-                let watch_id = next()?.whole()?;
-                let change_code = u8::try_from(next()?.whole()?).ok()?;
-                let path = next()?.text()?.to_owned();
-                if let Some(kind) = files::ChangeKind::from_wire(change_code) {
-                    let waker = {
-                        let mut watchers = runtime.watchers.borrow_mut();
-                        if let Some((queue, waker)) = watchers.get_mut(&watch_id) {
-                            queue.push_back(files::Change {
-                                kind,
-                                path: PathBuf::from(path),
-                            });
-                            waker.take()
-                        } else {
-                            None
-                        }
-                    };
-                    if let Some(w) = waker {
-                        w.wake();
-                    }
-                }
-            }
-            abi::event::BG_RESULT => {
-                let request = next()?.whole()?;
-                let ok = next()? == Value::Bool(true);
-                let val = next()?;
-                let code = next()?.text()?.to_owned();
-                let message = next()?.text()?.to_owned();
-                if let Some((_, slot)) = runtime.service_replies.borrow_mut().remove(&request) {
-                    match slot {
-                        ServiceSlot::Bg(slot) => {
-                            if ok {
-                                slot.give(Ok(val));
-                            } else {
-                                slot.give(Err(Error::code(&code, message)));
-                            }
-                        }
-                        other => other.fail(Error::code("E_PROTOCOL", "mismatched service reply")),
-                    }
-                }
-            }
-            _ => return None,
+            other => services::hear_service_event(runtime, other, next, views)?,
         }
         Some(())
     }
@@ -1183,7 +1021,11 @@ impl<A: App> Open<A> {
                             WorkPayload::AnswerHandle(hold),
                         )
                     }
+                    Ok(Answer::StreamDone) => return,
                     Err(Error { code, message }) => {
+                        if let Some(stream) = self.runtime.streams.borrow_mut().remove(&id) {
+                            stream.close_from_host();
+                        }
                         let fields = [Value::Text(code), Value::Text(message)];
                         self.runtime
                             .work(id, abi::work::FAIL, fields, WorkPayload::Record)
@@ -1251,7 +1093,9 @@ impl<A: App> Open<A> {
             let Some(mut work) = next else { break };
             let start = out.records.len();
             match &work.payload {
-                WorkPayload::Record | WorkPayload::AnswerHandle(_) => {}
+                WorkPayload::Record
+                | WorkPayload::AnswerHandle(_)
+                | WorkPayload::StreamHandle(_) => {}
                 WorkPayload::Send { body, timeout } => {
                     let place = body.as_ref().map(|_| out.views.len() as f64);
                     work.fields
@@ -1262,8 +1106,22 @@ impl<A: App> Open<A> {
                     work.fields[*index] =
                         Value::Option(Some(Box::new(Value::Number(out.views.len() as f64))));
                 }
+                WorkPayload::ViewsAt { index, views } => {
+                    let base = out.views.len();
+                    let places = (0..views.len())
+                        .map(|i| Value::Number((base + i) as f64))
+                        .collect();
+                    work.fields[*index] = Value::List(places);
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                WorkPayload::ClosureView { index, .. } => {
+                    work.fields[*index] = Value::Number(out.views.len() as f64);
+                }
                 WorkPayload::AnswerOwned(_) => {
                     work.fields.push(Value::Number(out.views.len() as f64));
+                }
+                WorkPayload::StreamOwned { .. } => {
+                    work.fields[2] = Value::Number(out.views.len() as f64);
                 }
             }
 
@@ -1275,8 +1133,13 @@ impl<A: App> Open<A> {
                 let payload_bytes = match &work.payload {
                     WorkPayload::Send { body, .. } => body.as_ref().map_or(0, Vec::len),
                     WorkPayload::ViewAt { bytes, .. } => bytes.len(),
-                    WorkPayload::AnswerOwned(buf) => buf.len(),
-                    WorkPayload::Record | WorkPayload::AnswerHandle(_) => 0,
+                    WorkPayload::ViewsAt { views, .. } => views.iter().map(Vec::len).sum(),
+                    WorkPayload::AnswerOwned(buf) | WorkPayload::StreamOwned { buf, .. } => {
+                        buf.len()
+                    }
+                    WorkPayload::Record
+                    | WorkPayload::AnswerHandle(_)
+                    | WorkPayload::StreamHandle(_) => 0,
                 };
                 // Room for pending auto-keeps + trailing AGAIN/REOPEN record.
                 let spare = 64 + pending_keeps_reserve * 24;
@@ -1300,10 +1163,18 @@ impl<A: App> Open<A> {
                         WorkPayload::ViewAt { index, .. } => {
                             fields[*index] = Value::Option(None);
                         }
+                        WorkPayload::ViewsAt { index, .. } => {
+                            fields[*index] = Value::List(Vec::new());
+                        }
                         WorkPayload::AnswerOwned(_) => {
                             fields.pop();
                         }
-                        WorkPayload::Record | WorkPayload::AnswerHandle(_) => {}
+                        WorkPayload::StreamOwned { .. } => {
+                            fields[2] = Value::Number(0.0);
+                        }
+                        WorkPayload::Record
+                        | WorkPayload::AnswerHandle(_)
+                        | WorkPayload::StreamHandle(_) => {}
                     }
                     runtime
                         .work
@@ -1328,10 +1199,21 @@ impl<A: App> Open<A> {
                     WorkPayload::ViewAt { index, .. } => {
                         fields[*index] = Value::Option(None);
                     }
+                    WorkPayload::ViewsAt { index, .. } => {
+                        fields[*index] = Value::List(Vec::new());
+                    }
+                    WorkPayload::ClosureView { index, .. } => {
+                        fields[*index] = Value::Number(0.0);
+                    }
                     WorkPayload::AnswerOwned(_) => {
                         fields.pop();
                     }
-                    WorkPayload::Record | WorkPayload::AnswerHandle(_) => {}
+                    WorkPayload::StreamOwned { .. } => {
+                        fields[2] = Value::Number(0.0);
+                    }
+                    WorkPayload::Record
+                    | WorkPayload::AnswerHandle(_)
+                    | WorkPayload::StreamHandle(_) => {}
                 }
                 runtime
                     .work
@@ -1344,9 +1226,9 @@ impl<A: App> Open<A> {
             count += 1;
             match work.payload {
                 WorkPayload::Record => {}
-                WorkPayload::AnswerHandle(hold) => {
-                    // Dropping `hold` after writing `ANSWER_HANDLE` queues `RELEASE` below if it
-                    // was kept across turns, or skips `KEEP`+`RELEASE` completely if same-turn!
+                WorkPayload::AnswerHandle(hold) | WorkPayload::StreamHandle(hold) => {
+                    // Dropping `hold` after writing `ANSWER_HANDLE` / `STREAM_EMIT_HANDLE` queues
+                    // `RELEASE` below if kept across turns, or skips `KEEP`+`RELEASE` if same-turn.
                     drop(hold);
                 }
                 WorkPayload::Send {
@@ -1364,7 +1246,33 @@ impl<A: App> Open<A> {
                     out.views.push(view);
                 }
                 WorkPayload::Send { body: None, .. } => {}
-                WorkPayload::AnswerOwned(buf) => {
+                WorkPayload::ViewsAt { views, .. } => {
+                    for body in views {
+                        let view = abi::View {
+                            handle: 0,
+                            bytes: abi::Bytes {
+                                data: body.as_ptr(),
+                                length: body.len(),
+                            },
+                        };
+                        out._backings.push(OutBacking::Body(body));
+                        out.views.push(view);
+                    }
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                WorkPayload::ClosureView { mut closure, .. } => {
+                    let body = closure.take_bytes();
+                    let view = abi::View {
+                        handle: 0,
+                        bytes: abi::Bytes {
+                            data: body.as_ptr(),
+                            length: body.len(),
+                        },
+                    };
+                    out._backings.push(OutBacking::Body(body));
+                    out.views.push(view);
+                }
+                WorkPayload::AnswerOwned(buf) | WorkPayload::StreamOwned { buf, .. } => {
                     #[cfg(not(target_arch = "wasm32"))]
                     {
                         out.views.push(crate::table::into_raw_view(buf));
@@ -1400,7 +1308,11 @@ impl<A: App> Open<A> {
         let release_count = state.free.len().min(release_cap);
         let releases: Vec<u64> = state.free.drain(..release_count).collect();
         state.turning = false;
-        let ready = !state.ready.is_empty() || !state.free.is_empty();
+        let ready = !state.ready.is_empty()
+            || !state.free.is_empty()
+            || !state.ready_streams.is_empty()
+            || state.refresh_all
+            || !state.refresh_names.is_empty();
         drop(state);
 
         for handle in auto_keeps {

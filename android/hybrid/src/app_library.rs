@@ -37,7 +37,11 @@ pub(crate) struct AppLibraryState {
         exact_app_life,
         exact_app_library_secrets,
         exact_app_files,
-        exact_app_background
+        exact_app_background,
+        exact_app_packages,
+        exact_app_platform,
+        exact_app_streams,
+        exact_app_refresh
     ))]
     services: Arc<std::sync::OnceLock<crate::library_services::AndroidServiceConfig>>,
     #[cfg(any(
@@ -45,9 +49,17 @@ pub(crate) struct AppLibraryState {
         exact_app_life,
         exact_app_library_secrets,
         exact_app_files,
-        exact_app_background
+        exact_app_background,
+        exact_app_packages,
+        exact_app_platform,
+        exact_app_streams,
+        exact_app_refresh
     ))]
     life_targets: Arc<std::sync::Mutex<Vec<exact_library_session::Replies>>>,
+    #[cfg(any(test, exact_app_packages))]
+    packages_mailbox: crate::library_services::CompiledPackageMailbox,
+    #[cfg(any(test, exact_app_packages))]
+    packages_dirty: Arc<std::sync::atomic::AtomicBool>,
     epoch: u64,
     account: Option<String>,
     state: State,
@@ -64,7 +76,11 @@ impl Default for AppLibraryState {
                 exact_app_life,
                 exact_app_library_secrets,
                 exact_app_files,
-                exact_app_background
+                exact_app_background,
+                exact_app_packages,
+                exact_app_platform,
+                exact_app_streams,
+                exact_app_refresh
             ))]
             services: Arc::default(),
             #[cfg(any(
@@ -72,9 +88,17 @@ impl Default for AppLibraryState {
                 exact_app_life,
                 exact_app_library_secrets,
                 exact_app_files,
-                exact_app_background
+                exact_app_background,
+                exact_app_packages,
+                exact_app_platform,
+                exact_app_streams,
+                exact_app_refresh
             ))]
             life_targets: Arc::default(),
+            #[cfg(any(test, exact_app_packages))]
+            packages_mailbox: Arc::default(),
+            #[cfg(any(test, exact_app_packages))]
+            packages_dirty: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             epoch: 0,
             account: None,
             state: State::Pending(Vec::new()),
@@ -89,7 +113,11 @@ impl Drop for AppLibraryState {
             exact_app_life,
             exact_app_library_secrets,
             exact_app_files,
-            exact_app_background
+            exact_app_background,
+            exact_app_packages,
+            exact_app_platform,
+            exact_app_streams,
+            exact_app_refresh
         ))]
         self.life_targets
             .lock()
@@ -133,13 +161,17 @@ impl Session {
         self.app_libraries.set_http(make_client);
     }
 
-    /// Installs per-session Android Step 5a services and returns a thread-safe lifecycle pusher.
+    /// Installs per-session Android Step 5a/5c services and returns a thread-safe lifecycle pusher.
     #[cfg(any(
         exact_app_timers,
         exact_app_life,
         exact_app_library_secrets,
         exact_app_files,
-        exact_app_background
+        exact_app_background,
+        exact_app_packages,
+        exact_app_platform,
+        exact_app_streams,
+        exact_app_refresh
     ))]
     pub fn install_library_services(
         &mut self,
@@ -147,6 +179,22 @@ impl Session {
     ) -> crate::library_services::LifePusher {
         let _ = self.app_libraries.services.set(config);
         crate::library_services::LifePusher::new(self.app_libraries.life_targets.clone())
+    }
+
+    #[cfg(any(test, exact_app_packages))]
+    pub(crate) fn take_compiled_package_requests(
+        &self,
+    ) -> Vec<crate::library_services::CompiledPackageRequest> {
+        self.app_libraries
+            .packages_dirty
+            .store(false, std::sync::atomic::Ordering::Release);
+        std::mem::take(
+            &mut *self
+                .app_libraries
+                .packages_mailbox
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        )
     }
 
     /// Opens the compiled libraries of `app` with `platform`, waking the owner through `wake`
@@ -173,17 +221,33 @@ impl Session {
             exact_app_life,
             exact_app_library_secrets,
             exact_app_files,
-            exact_app_background
+            exact_app_background,
+            exact_app_packages,
+            exact_app_platform,
+            exact_app_streams,
+            exact_app_refresh
         ))]
         {
             #[cfg(exact_app_http)]
             let http = self.app_libraries.http.clone();
-            let config = self
+            let mut config = self
                 .app_libraries
                 .services
                 .get()
                 .cloned()
                 .unwrap_or_default();
+            #[cfg(any(test, exact_app_packages))]
+            if config.packages.is_none() {
+                let weak_wake = Arc::downgrade(&wake);
+                let dirty = self.app_libraries.packages_dirty.clone();
+                let pkg_wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+                    dirty.store(true, std::sync::atomic::Ordering::Release);
+                    if let Some(wake) = weak_wake.upgrade() {
+                        wake();
+                    }
+                });
+                config.packages = Some((self.app_libraries.packages_mailbox.clone(), pkg_wake));
+            }
             let staged_targets: Arc<std::sync::Mutex<Vec<exact_library_session::Replies>>> =
                 Arc::default();
             libraries.install(app, platform, |grants| {
@@ -226,7 +290,11 @@ impl Session {
             exact_app_life,
             exact_app_library_secrets,
             exact_app_files,
-            exact_app_background
+            exact_app_background,
+            exact_app_packages,
+            exact_app_platform,
+            exact_app_streams,
+            exact_app_refresh
         )))]
         {
             #[cfg(exact_app_http)]
@@ -295,14 +363,21 @@ impl Session {
         self.dispatch_parked_app_calls(queued, now_ms);
     }
 
-    /// Delivers ready answers from compiled app libraries and advances the loader.
+    /// Delivers ready answers, streams, refreshes, and package wakes from compiled app libraries.
     pub fn wake_app_libraries(&mut self, now_ms: u64) -> bool {
         let fenced = self.sync_auth_fence_at(now_ms);
         let answered = self.drain_app_libraries();
         if answered {
             self.pump_loader(now_ms);
         }
-        fenced || answered
+        #[cfg(any(test, exact_app_packages))]
+        let pkg_dirty = self
+            .app_libraries
+            .packages_dirty
+            .load(std::sync::atomic::Ordering::Acquire);
+        #[cfg(not(any(test, exact_app_packages)))]
+        let pkg_dirty = false;
+        fenced || answered || pkg_dirty
     }
 
     pub fn app_libraries_idle(&self) -> bool {
@@ -322,14 +397,102 @@ impl Session {
 
     pub(crate) fn drain_app_libraries(&mut self) -> bool {
         self.sync_app_libraries_account(false);
-        let State::Ready(libraries) = &mut self.app_libraries.state else {
-            return false;
+        let mut progressed = false;
+        #[cfg(any(test, exact_app_streams))]
+        enum StreamOp {
+            Opened(Capability, bool),
+            Sample(Capability, u64, exact_library_session::StreamSampleData),
+            Ended(Capability),
+            Failed(Capability, exact_engine_api::CallFailure),
+        }
+        #[cfg(any(test, exact_app_streams))]
+        let stream_ops = {
+            let mut ops = Vec::new();
+            if let State::Ready(libraries) = &mut self.app_libraries.state {
+                let engine = &self.engine;
+                libraries.retain(|cap| engine.check_reply_admitted(cap).is_ok());
+                libraries.drain_streams(true, |notice| {
+                    ops.push(match notice {
+                        exact_library_session::StreamNotice::Opened { cap, lossless } => {
+                            StreamOp::Opened(cap.clone(), lossless)
+                        }
+                        exact_library_session::StreamNotice::Sample {
+                            cap,
+                            sequence,
+                            sample,
+                        } => StreamOp::Sample(cap.clone(), sequence, sample),
+                        exact_library_session::StreamNotice::Ended { cap } => StreamOp::Ended(cap),
+                        exact_library_session::StreamNotice::Failed { cap, failure } => {
+                            StreamOp::Failed(cap, failure)
+                        }
+                    });
+                });
+            }
+            ops
         };
-        let engine = &self.engine;
-        libraries.retain(|cap| engine.check_reply_admitted(cap).is_ok());
-        let answers = libraries.answers();
+        #[cfg(any(test, exact_app_streams))]
+        for op in stream_ops {
+            let fenced = self.engine.sync_auth_fence();
+            self.sync_app_libraries_account(fenced);
+            if fenced {
+                progressed = true;
+                break;
+            }
+            use exact_library_session::StreamSampleData;
+            match op {
+                StreamOp::Opened(cap, lossless) => {
+                    let _ = self.engine.open_stream_read(&cap, lossless);
+                }
+                StreamOp::Sample(cap, seq, sample) => {
+                    match sample {
+                        StreamSampleData::Bytes(b) => {
+                            let _ = self.engine.publish_stream_value_bytes(&cap, seq, &b);
+                        }
+                        StreamSampleData::Table(t) => {
+                            let _ = self.engine.publish_stream_table(&cap, seq, &t);
+                        }
+                        StreamSampleData::RawBytes(b) => {
+                            let _ = self.engine.publish_stream_bytes(&cap, seq, &b);
+                        }
+                    }
+                    progressed = true;
+                }
+                StreamOp::Ended(cap) => {
+                    let _ = self.engine.finish_actor_read(&cap);
+                    progressed = true;
+                }
+                StreamOp::Failed(cap, failure) => {
+                    let _ = self
+                        .engine
+                        .deliver(&cap, exact_engine_api::Reply::Called(Err(failure)));
+                    progressed = true;
+                }
+            }
+        }
+        #[cfg(any(test, exact_app_refresh))]
+        {
+            let refreshes = if let State::Ready(libraries) = &mut self.app_libraries.state {
+                libraries.take_refreshes()
+            } else {
+                Vec::new()
+            };
+            if !refreshes.is_empty() {
+                let refs: Vec<&str> = refreshes.iter().map(String::as_str).collect();
+                if self.engine.refresh_terminal_sources(&refs).unwrap_or(false) {
+                    progressed = true;
+                }
+            }
+        }
+        let answers = {
+            let State::Ready(libraries) = &mut self.app_libraries.state else {
+                return progressed;
+            };
+            let engine = &self.engine;
+            libraries.retain(|cap| engine.check_reply_admitted(cap).is_ok());
+            libraries.answers()
+        };
         if answers.is_empty() {
-            return false;
+            return progressed;
         }
         for (cap, reply) in answers {
             let fenced = self.engine.sync_auth_fence();

@@ -21,6 +21,10 @@ What app code beside `app.contract` can do across languages and hosts. TypeScrip
 | Secrets and hardware keys | Read, write, and delete secrets under secret.keep grants with full store accessibility, unlock prompts, access groups, and hardware-backed keys. | `secret.keep <key>` | **Native secret size:** Native stores accept arbitrary sizes bounded only by the system store and host memory (no 64 KiB cap like app.ts and no Exact batch cap). **Hardware key backing:** Apple uses Secure Enclave (P-256 ECDSA, ECIES, ECDH); Android uses Keystore with StrongBox where present and TEE fallback (P-256 ECDSA and ECDH on API 31+; biometry-only ECDH requires API 36.1+); Windows TPM keys are a dated gap. Call Apple Security or Android Keystore directly for other key types. **No web secret store:** Browsers have no hardware-backed system secret store, so secrets are refused on the web. |
 | App folders, picked files, assets, and watch | Discover app folders, open user-picked files across launches, read bundled assets, run blocking I/O off the turn thread, watch paths for changes, and use OPFS private storage on the web. | `none` | **Standard language file I/O:** Compiled native code reads and writes directly with std::fs, fopen, FileManager, or java.io.File inside the returned app folders and opened picked handles. **Web uses OPFS:** Web provides files::private backed by the Origin Private File System and files::asset over bundled files; native folders, picked handles, and OS watchers are refused on the web. **Isolated test folder:** exact test assigns each test a fresh temporary directory that persists across reload and is deleted when the test finishes. |
 | Background work | Schedule refresh and long processing tasks that open the library without a screen and run one declared source. | `background.sync` | **System scheduling:** iOS (BGTaskScheduler) and Android (JobScheduler, 15-minute minimum recurring floor) run headless background wakes; desktop hosts run while-running tasks with closed-app relaunch recorded as a dated gap. **No web background wake:** Browsers cannot wake closed tabs to run headless app code, so background work is refused on the web. |
+| Device packages and package events | Call every device package operation and receive package events that app.ts can use, several at once, through generated typed bindings. | `package grants declared in app.json` | **Same host matrix as app.ts:** Each package operation runs through the same host provider, permission checks, and target refusals as app.ts; operations requiring a live press remain Contract actions. |
+| Platform handles on the main thread | Run a closure on the host main thread with borrowed OS handles (Activity/Application/JavaVM on Android, UIWindowScene/UIWindow/UIViewController on iOS, NSWindow on macOS, HWND on Windows, GtkWindow on Linux). | `none` | **Closure-scoped lifetime:** Handles are borrowed strictly for the duration of the main-thread closure (enforced by Rust lifetimes and Swift ~Copyable, and documented for C) so a closed screen or destroyed Activity cannot dangle. **Native hosts only:** Web pages have no native UI handles and refuse exact_app::platform::main_thread. |
+| Streams to a screen | Answer a Contract resource as a latest-value or every-value stream from any thread, delivering tables and bytes by handle without copying. | `none` | **Frame coalescing and backpressure:** Latest-value streams overwrite pending values without holding the producer back and commit at most once per display frame; every-value streams hold the producer back at the bounded credit window until the screen drains each value. |
+| Wake and refresh owned resources | Request the host to re-run one or all Contract resources owned by the library, from any thread, on every host and the web. | `none` | **Owned sources only:** A library can refresh only resources whose source it exports, preventing cross-library interference. |
 
 ## WebAssembly memory limits
 
@@ -471,6 +475,231 @@ Native hosts impose no batch size, record count, or kept-table limit of Exact's 
 - `app.blood` on Linux (2026-12-30): Blood host services SDK is not written yet.
 - `app.blood` on Windows (2026-12-30): Blood host services SDK is not written yet.
 - `app.swift` on watchOS (2026-12-30): watchOS host services for compiled app code are not wired yet.
+
+### Device packages and package events
+
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Works | Works | Works | Refused | Works | Works | Works | Works |
+| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
+| C (`app.c`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
+| Zig (`app.zig`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
+| Laser S (`app.lsr`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused |
+| Blood (`app.blood`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
+| Swift (`app.swift`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused |
+
+**Gaps**
+
+- `app.rs` on watchOS (2026-12-31): watchOS device package dispatch for compiled app code is not wired yet.
+- `app.c` on watchOS (2026-12-31): watchOS device package dispatch for compiled app code is not wired yet.
+- `app.cpp` on exact test (2026-12-31): C++ device package bindings are owned by the C++ language lane.
+- `app.cpp` on macOS (2026-12-31): C++ device package bindings are owned by the C++ language lane.
+- `app.cpp` on iOS (2026-12-31): C++ device package bindings are owned by the C++ language lane.
+- `app.cpp` on watchOS (2026-12-31): C++ device package bindings are owned by the C++ language lane.
+- `app.cpp` on Android (2026-12-31): C++ device package bindings are owned by the C++ language lane.
+- `app.cpp` on Web (2026-12-31): C++ device package bindings are owned by the C++ language lane.
+- `app.cpp` on Linux (2026-12-31): C++ device package bindings are owned by the C++ language lane.
+- `app.cpp` on Windows (2026-12-31): C++ device package bindings are owned by the C++ language lane.
+- `app.zig` on exact test (2026-12-31): Zig device package bindings are owned by the Zig language lane.
+- `app.zig` on macOS (2026-12-31): Zig device package bindings are owned by the Zig language lane.
+- `app.zig` on iOS (2026-12-31): Zig device package bindings are owned by the Zig language lane.
+- `app.zig` on watchOS (2026-12-31): Zig device package bindings are owned by the Zig language lane.
+- `app.zig` on Android (2026-12-31): Zig device package bindings are owned by the Zig language lane.
+- `app.zig` on Web (2026-12-31): Zig device package bindings are owned by the Zig language lane.
+- `app.zig` on Linux (2026-12-31): Zig device package bindings are owned by the Zig language lane.
+- `app.zig` on Windows (2026-12-31): Zig device package bindings are owned by the Zig language lane.
+- `app.lsr` on exact test (2026-12-31): Laser S device package bindings are owned by the Laser S language lane.
+- `app.lsr` on macOS (2026-12-31): Laser S device package bindings are owned by the Laser S language lane.
+- `app.lsr` on iOS (2026-12-31): Laser S device package bindings are owned by the Laser S language lane.
+- `app.lsr` on watchOS (2026-12-31): Laser S device package bindings are owned by the Laser S language lane.
+- `app.lsr` on Android (2026-12-31): Laser S device package bindings are owned by the Laser S language lane.
+- `app.lsr` on Web (2026-12-31): Laser S device package bindings are owned by the Laser S language lane.
+- `app.lsr` on Linux (2026-12-31): Laser S device package bindings are owned by the Laser S language lane.
+- `app.blood` on exact test (2026-12-31): Blood device package bindings are owned by the Blood language lane.
+- `app.blood` on macOS (2026-12-31): Blood device package bindings are owned by the Blood language lane.
+- `app.blood` on iOS (2026-12-31): Blood device package bindings are owned by the Blood language lane.
+- `app.blood` on watchOS (2026-12-31): Blood device package bindings are owned by the Blood language lane.
+- `app.blood` on Web (2026-12-31): Blood device package bindings are owned by the Blood language lane.
+- `app.blood` on Linux (2026-12-31): Blood device package bindings are owned by the Blood language lane.
+- `app.blood` on Windows (2026-12-31): Blood device package bindings are owned by the Blood language lane.
+- `app.swift` on exact test (2026-12-31): Swift device package bindings are owned by the Swift language lane.
+- `app.swift` on macOS (2026-12-31): Swift device package bindings are owned by the Swift language lane.
+- `app.swift` on iOS (2026-12-31): Swift device package bindings are owned by the Swift language lane.
+- `app.swift` on watchOS (2026-12-31): Swift device package bindings are owned by the Swift language lane.
+- `app.kt` on Android (2026-12-31): Kotlin device package bindings are owned by the Kotlin language lane.
+- `app.kt` on Web (2026-12-31): Kotlin device package bindings are owned by the Kotlin language lane.
+
+### Platform handles on the main thread
+
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Refused | Refused | Refused | Refused | Refused | Refused | Refused | Refused |
+| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Works |
+| C (`app.c`) | Works | Works | Works | Gap (2026-12-31) | Works | Refused | Works | Works |
+| C++ (`app.cpp`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Gap (2026-12-31) |
+| Zig (`app.zig`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Gap (2026-12-31) |
+| Laser S (`app.lsr`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Refused |
+| Blood (`app.blood`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused | Gap (2026-12-31) | Gap (2026-12-31) |
+| Swift (`app.swift`) | Works | Works | Works | Gap (2026-12-31) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Works | Refused | Refused | Refused |
+
+**Gaps**
+
+- `app.rs` on watchOS (2026-12-31): watchOS platform handles for compiled app code are not wired yet.
+- `app.c` on watchOS (2026-12-31): watchOS platform handles for compiled app code are not wired yet.
+- `app.cpp` on exact test (2026-12-31): C++ platform handle wrapper is owned by the C++ language lane.
+- `app.cpp` on macOS (2026-12-31): C++ platform handle wrapper is owned by the C++ language lane.
+- `app.cpp` on iOS (2026-12-31): C++ platform handle wrapper is owned by the C++ language lane.
+- `app.cpp` on watchOS (2026-12-31): C++ platform handle wrapper is owned by the C++ language lane.
+- `app.cpp` on Android (2026-12-31): C++ platform handle wrapper is owned by the C++ language lane.
+- `app.cpp` on Linux (2026-12-31): C++ platform handle wrapper is owned by the C++ language lane.
+- `app.cpp` on Windows (2026-12-31): C++ platform handle wrapper is owned by the C++ language lane.
+- `app.zig` on exact test (2026-12-31): Zig platform handle wrapper is owned by the Zig language lane.
+- `app.zig` on macOS (2026-12-31): Zig platform handle wrapper is owned by the Zig language lane.
+- `app.zig` on iOS (2026-12-31): Zig platform handle wrapper is owned by the Zig language lane.
+- `app.zig` on watchOS (2026-12-31): Zig platform handle wrapper is owned by the Zig language lane.
+- `app.zig` on Android (2026-12-31): Zig platform handle wrapper is owned by the Zig language lane.
+- `app.zig` on Linux (2026-12-31): Zig platform handle wrapper is owned by the Zig language lane.
+- `app.zig` on Windows (2026-12-31): Zig platform handle wrapper is owned by the Zig language lane.
+- `app.lsr` on exact test (2026-12-31): Laser S platform handle wrapper is owned by the Laser S language lane.
+- `app.lsr` on macOS (2026-12-31): Laser S platform handle wrapper is owned by the Laser S language lane.
+- `app.lsr` on iOS (2026-12-31): Laser S platform handle wrapper is owned by the Laser S language lane.
+- `app.lsr` on watchOS (2026-12-31): Laser S platform handle wrapper is owned by the Laser S language lane.
+- `app.lsr` on Android (2026-12-31): Laser S platform handle wrapper is owned by the Laser S language lane.
+- `app.lsr` on Linux (2026-12-31): Laser S platform handle wrapper is owned by the Laser S language lane.
+- `app.blood` on exact test (2026-12-31): Blood platform handle wrapper is owned by the Blood language lane.
+- `app.blood` on macOS (2026-12-31): Blood platform handle wrapper is owned by the Blood language lane.
+- `app.blood` on iOS (2026-12-31): Blood platform handle wrapper is owned by the Blood language lane.
+- `app.blood` on watchOS (2026-12-31): Blood platform handle wrapper is owned by the Blood language lane.
+- `app.blood` on Linux (2026-12-31): Blood platform handle wrapper is owned by the Blood language lane.
+- `app.blood` on Windows (2026-12-31): Blood platform handle wrapper is owned by the Blood language lane.
+- `app.swift` on watchOS (2026-12-31): watchOS platform handles for compiled app code are not wired yet.
+
+### Streams to a screen
+
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
+| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
+| C (`app.c`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
+| Zig (`app.zig`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
+| Laser S (`app.lsr`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused |
+| Blood (`app.blood`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
+| Swift (`app.swift`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused |
+
+**Gaps**
+
+- `app.ts` on exact test (2026-12-31): Ordinary app.ts without dataActor answers one-shot resources rather than Stream<T> pushes.
+- `app.ts` on macOS (2026-12-31): Ordinary app.ts without dataActor answers one-shot resources rather than Stream<T> pushes.
+- `app.ts` on iOS (2026-12-31): Ordinary app.ts without dataActor answers one-shot resources rather than Stream<T> pushes.
+- `app.ts` on Android (2026-12-31): Ordinary app.ts without dataActor answers one-shot resources rather than Stream<T> pushes.
+- `app.ts` on Web (2026-12-31): Ordinary app.ts without dataActor answers one-shot resources rather than Stream<T> pushes.
+- `app.ts` on Linux (2026-12-31): Ordinary app.ts without dataActor answers one-shot resources rather than Stream<T> pushes.
+- `app.ts` on Windows (2026-12-31): Ordinary app.ts without dataActor answers one-shot resources rather than Stream<T> pushes.
+- `app.rs` on watchOS (2026-12-31): watchOS compiled streams are not wired yet.
+- `app.c` on watchOS (2026-12-31): watchOS compiled streams are not wired yet.
+- `app.cpp` on exact test (2026-12-31): C++ streams SDK is owned by the C++ language lane.
+- `app.cpp` on macOS (2026-12-31): C++ streams SDK is owned by the C++ language lane.
+- `app.cpp` on iOS (2026-12-31): C++ streams SDK is owned by the C++ language lane.
+- `app.cpp` on watchOS (2026-12-31): C++ streams SDK is owned by the C++ language lane.
+- `app.cpp` on Android (2026-12-31): C++ streams SDK is owned by the C++ language lane.
+- `app.cpp` on Web (2026-12-31): C++ streams SDK is owned by the C++ language lane.
+- `app.cpp` on Linux (2026-12-31): C++ streams SDK is owned by the C++ language lane.
+- `app.cpp` on Windows (2026-12-31): C++ streams SDK is owned by the C++ language lane.
+- `app.zig` on exact test (2026-12-31): Zig streams SDK is owned by the Zig language lane.
+- `app.zig` on macOS (2026-12-31): Zig streams SDK is owned by the Zig language lane.
+- `app.zig` on iOS (2026-12-31): Zig streams SDK is owned by the Zig language lane.
+- `app.zig` on watchOS (2026-12-31): Zig streams SDK is owned by the Zig language lane.
+- `app.zig` on Android (2026-12-31): Zig streams SDK is owned by the Zig language lane.
+- `app.zig` on Web (2026-12-31): Zig streams SDK is owned by the Zig language lane.
+- `app.zig` on Linux (2026-12-31): Zig streams SDK is owned by the Zig language lane.
+- `app.zig` on Windows (2026-12-31): Zig streams SDK is owned by the Zig language lane.
+- `app.lsr` on exact test (2026-12-31): Laser S streams SDK is owned by the Laser S language lane.
+- `app.lsr` on macOS (2026-12-31): Laser S streams SDK is owned by the Laser S language lane.
+- `app.lsr` on iOS (2026-12-31): Laser S streams SDK is owned by the Laser S language lane.
+- `app.lsr` on watchOS (2026-12-31): Laser S streams SDK is owned by the Laser S language lane.
+- `app.lsr` on Android (2026-12-31): Laser S streams SDK is owned by the Laser S language lane.
+- `app.lsr` on Web (2026-12-31): Laser S streams SDK is owned by the Laser S language lane.
+- `app.lsr` on Linux (2026-12-31): Laser S streams SDK is owned by the Laser S language lane.
+- `app.blood` on exact test (2026-12-31): Blood streams SDK is owned by the Blood language lane.
+- `app.blood` on macOS (2026-12-31): Blood streams SDK is owned by the Blood language lane.
+- `app.blood` on iOS (2026-12-31): Blood streams SDK is owned by the Blood language lane.
+- `app.blood` on watchOS (2026-12-31): Blood streams SDK is owned by the Blood language lane.
+- `app.blood` on Web (2026-12-31): Blood streams SDK is owned by the Blood language lane.
+- `app.blood` on Linux (2026-12-31): Blood streams SDK is owned by the Blood language lane.
+- `app.blood` on Windows (2026-12-31): Blood streams SDK is owned by the Blood language lane.
+- `app.swift` on exact test (2026-12-31): Swift streams SDK is owned by the Swift language lane.
+- `app.swift` on macOS (2026-12-31): Swift streams SDK is owned by the Swift language lane.
+- `app.swift` on iOS (2026-12-31): Swift streams SDK is owned by the Swift language lane.
+- `app.swift` on watchOS (2026-12-31): Swift streams SDK is owned by the Swift language lane.
+- `app.kt` on Android (2026-12-31): Kotlin streams SDK is owned by the Kotlin language lane.
+- `app.kt` on Web (2026-12-31): Kotlin streams SDK is owned by the Kotlin language lane.
+
+### Wake and refresh owned resources
+
+| Language | exact test | macOS | iOS | watchOS | Android | Web | Linux | Windows |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TypeScript (`app.ts`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
+| Rust (`app.rs`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
+| C (`app.c`) | Works | Works | Works | Gap (2026-12-31) | Works | Works | Works | Works |
+| C++ (`app.cpp`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
+| Zig (`app.zig`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
+| Laser S (`app.lsr`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused |
+| Blood (`app.blood`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) |
+| Swift (`app.swift`) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused | Refused | Refused |
+| Kotlin (`app.kt`) | Refused | Refused | Refused | Refused | Gap (2026-12-31) | Gap (2026-12-31) | Refused | Refused |
+
+**Gaps**
+
+- `app.ts` on exact test (2026-12-31): app.ts relies on Contract mutation refreshes rather than an imperative refresh() push.
+- `app.ts` on macOS (2026-12-31): app.ts relies on Contract mutation refreshes rather than an imperative refresh() push.
+- `app.ts` on iOS (2026-12-31): app.ts relies on Contract mutation refreshes rather than an imperative refresh() push.
+- `app.ts` on Android (2026-12-31): app.ts relies on Contract mutation refreshes rather than an imperative refresh() push.
+- `app.ts` on Web (2026-12-31): app.ts relies on Contract mutation refreshes rather than an imperative refresh() push.
+- `app.ts` on Linux (2026-12-31): app.ts relies on Contract mutation refreshes rather than an imperative refresh() push.
+- `app.ts` on Windows (2026-12-31): app.ts relies on Contract mutation refreshes rather than an imperative refresh() push.
+- `app.rs` on watchOS (2026-12-31): watchOS resource refresh for compiled app code is not wired yet.
+- `app.c` on watchOS (2026-12-31): watchOS resource refresh for compiled app code is not wired yet.
+- `app.cpp` on exact test (2026-12-31): C++ refresh SDK is owned by the C++ language lane.
+- `app.cpp` on macOS (2026-12-31): C++ refresh SDK is owned by the C++ language lane.
+- `app.cpp` on iOS (2026-12-31): C++ refresh SDK is owned by the C++ language lane.
+- `app.cpp` on watchOS (2026-12-31): C++ refresh SDK is owned by the C++ language lane.
+- `app.cpp` on Android (2026-12-31): C++ refresh SDK is owned by the C++ language lane.
+- `app.cpp` on Web (2026-12-31): C++ refresh SDK is owned by the C++ language lane.
+- `app.cpp` on Linux (2026-12-31): C++ refresh SDK is owned by the C++ language lane.
+- `app.cpp` on Windows (2026-12-31): C++ refresh SDK is owned by the C++ language lane.
+- `app.zig` on exact test (2026-12-31): Zig refresh SDK is owned by the Zig language lane.
+- `app.zig` on macOS (2026-12-31): Zig refresh SDK is owned by the Zig language lane.
+- `app.zig` on iOS (2026-12-31): Zig refresh SDK is owned by the Zig language lane.
+- `app.zig` on watchOS (2026-12-31): Zig refresh SDK is owned by the Zig language lane.
+- `app.zig` on Android (2026-12-31): Zig refresh SDK is owned by the Zig language lane.
+- `app.zig` on Web (2026-12-31): Zig refresh SDK is owned by the Zig language lane.
+- `app.zig` on Linux (2026-12-31): Zig refresh SDK is owned by the Zig language lane.
+- `app.zig` on Windows (2026-12-31): Zig refresh SDK is owned by the Zig language lane.
+- `app.lsr` on exact test (2026-12-31): Laser S refresh SDK is owned by the Laser S language lane.
+- `app.lsr` on macOS (2026-12-31): Laser S refresh SDK is owned by the Laser S language lane.
+- `app.lsr` on iOS (2026-12-31): Laser S refresh SDK is owned by the Laser S language lane.
+- `app.lsr` on watchOS (2026-12-31): Laser S refresh SDK is owned by the Laser S language lane.
+- `app.lsr` on Android (2026-12-31): Laser S refresh SDK is owned by the Laser S language lane.
+- `app.lsr` on Web (2026-12-31): Laser S refresh SDK is owned by the Laser S language lane.
+- `app.lsr` on Linux (2026-12-31): Laser S refresh SDK is owned by the Laser S language lane.
+- `app.blood` on exact test (2026-12-31): Blood refresh SDK is owned by the Blood language lane.
+- `app.blood` on macOS (2026-12-31): Blood refresh SDK is owned by the Blood language lane.
+- `app.blood` on iOS (2026-12-31): Blood refresh SDK is owned by the Blood language lane.
+- `app.blood` on watchOS (2026-12-31): Blood refresh SDK is owned by the Blood language lane.
+- `app.blood` on Web (2026-12-31): Blood refresh SDK is owned by the Blood language lane.
+- `app.blood` on Linux (2026-12-31): Blood refresh SDK is owned by the Blood language lane.
+- `app.blood` on Windows (2026-12-31): Blood refresh SDK is owned by the Blood language lane.
+- `app.swift` on exact test (2026-12-31): Swift refresh SDK is owned by the Swift language lane.
+- `app.swift` on macOS (2026-12-31): Swift refresh SDK is owned by the Swift language lane.
+- `app.swift` on iOS (2026-12-31): Swift refresh SDK is owned by the Swift language lane.
+- `app.swift` on watchOS (2026-12-31): Swift refresh SDK is owned by the Swift language lane.
+- `app.kt` on Android (2026-12-31): Kotlin refresh SDK is owned by the Kotlin language lane.
+- `app.kt` on Web (2026-12-31): Kotlin refresh SDK is owned by the Kotlin language lane.
 
 ## Minimum OS requirements
 

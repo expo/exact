@@ -2,9 +2,11 @@ use crate::{
     Activity, AnswerValue, Asked, Failure, Library, Message, Reply, Request, Services, Table,
     Token, Waker,
     batch::{self, Events, Work},
-    service_ops::{ServiceError, ServiceOp, ServiceReply, ServiceWork},
+    service_ops::{
+        ServiceError, ServiceOp, ServiceReply, ServiceWork, StreamEvent, StreamKind, StreamSample,
+    },
 };
-use exact_library_abi::{Batch, Bytes};
+use exact_library_abi::{Batch, Bytes, pkg_event};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::c_void,
@@ -12,8 +14,14 @@ use std::{
 };
 
 struct Call {
-    /// `None` once nobody waits for the call.
+    /// `None` once nobody waits for the call or once upgraded to an open stream.
     answer: Option<Box<dyn FnOnce(crate::Answer) + Send>>,
+    /// Present when the caller can receive stream lifecycle/sample events.
+    stream: Option<Box<dyn FnMut(StreamEvent) + Send>>,
+    /// `Some` once the library emitted `EXACT_STREAM_OPEN` for this call.
+    stream_kind: Option<StreamKind>,
+    /// True once nobody waits for the call (`Message::Drop`).
+    dropped: bool,
     wrote: bool,
 }
 
@@ -25,6 +33,8 @@ struct Opening {
     requests: BTreeMap<u64, u64>,
     /// The call (or `SESSION`) that owns each active timer id.
     timers: BTreeMap<u64, u64>,
+    /// The call (or `SESSION`) that owns each active package event/stream subscription id.
+    pkg_subs: BTreeMap<u64, u64>,
     last_request: u64,
     last_handle: u64,
     kept: BTreeMap<u64, Table>,
@@ -41,6 +51,7 @@ pub(crate) struct Worker<S> {
     services: S,
     waker: &'static Waker,
     activity: Arc<Activity>,
+    on_refresh: Option<Arc<dyn Fn(Vec<String>) + Send + Sync>>,
     openings: u64,
     opening: Option<Opening>,
     failed: bool,
@@ -54,12 +65,14 @@ impl<S: Services> Worker<S> {
         services: S,
         waker: &'static Waker,
         activity: Arc<Activity>,
+        on_refresh: Option<Arc<dyn Fn(Vec<String>) + Send + Sync>>,
     ) -> Self {
         Self {
             library,
             services,
             waker,
             activity,
+            on_refresh,
             openings: 0,
             opening: None,
             failed: false,
@@ -107,10 +120,14 @@ impl<S: Services> Worker<S> {
             Message::Ask(asked) => self.ask(asked),
             Message::Drop(id) => {
                 if let Some(opening) = &mut self.opening {
-                    let waits = opening.calls.get_mut(&id).map(|call| call.answer.take());
-                    if waits.is_some_and(|answer| answer.is_some()) {
-                        opening.events.dropped(id);
-                        opening.dropped.insert(id);
+                    if let Some(call) = opening.calls.get_mut(&id) {
+                        if !call.dropped {
+                            call.dropped = true;
+                            call.answer = None;
+                            call.stream = None;
+                            opening.events.dropped(id);
+                            opening.dropped.insert(id);
+                        }
                     }
                 }
             }
@@ -133,6 +150,28 @@ impl<S: Services> Worker<S> {
                 if let Some(opening) = &mut self.opening {
                     if opening.number == opening_num {
                         opening.events.file_changed(event);
+                    }
+                }
+            }
+            Message::PackageEvent(opening_num, event) => {
+                if let Some(opening) = &mut self.opening {
+                    if opening.number == opening_num && opening.pkg_subs.contains_key(&event.sub_id)
+                    {
+                        if matches!(event.kind, pkg_event::END | pkg_event::ERROR) {
+                            opening.pkg_subs.remove(&event.sub_id);
+                        }
+                        opening
+                            .events
+                            .package_event(event, &mut opening.last_handle);
+                    }
+                }
+            }
+            Message::StreamDemand(call_id, credits) => {
+                if let Some(opening) = &mut self.opening {
+                    if opening.calls.get(&call_id).is_some_and(|c| {
+                        !c.dropped && matches!(c.stream_kind, Some(StreamKind::Every { .. }))
+                    }) {
+                        opening.events.stream_demand(call_id, credits);
                     }
                 }
             }
@@ -184,6 +223,9 @@ impl<S: Services> Worker<S> {
             asked.id,
             Call {
                 answer: Some(asked.answer),
+                stream: asked.stream,
+                stream_kind: None,
+                dropped: false,
                 wrote: false,
             },
         );
@@ -212,6 +254,7 @@ impl<S: Services> Worker<S> {
             calls: BTreeMap::new(),
             requests: BTreeMap::new(),
             timers: BTreeMap::new(),
+            pkg_subs: BTreeMap::new(),
             last_request: 0,
             last_handle: 0,
             kept: BTreeMap::new(),
@@ -254,10 +297,17 @@ impl<S: Services> Worker<S> {
                             Work::Answer(..)
                                 | Work::AnswerView(..)
                                 | Work::AnswerHandle(..)
+                                | Work::StreamEnd(..)
                                 | Work::Fail(..)
                         )
                     {
-                        opening.start(work, &events, &mut self.services);
+                        opening.start(
+                            work,
+                            &events,
+                            &mut self.services,
+                            &self.library,
+                            self.on_refresh.as_deref(),
+                        );
                     }
                 }
                 if !dropped.is_empty() {
@@ -276,6 +326,13 @@ impl<S: Services> Worker<S> {
                         self.services.service(ServiceOp::TimerClear {
                             opening: opening.number,
                             timer_id,
+                        });
+                    }
+                    let stopped_subs = |_: &u64, call: &mut u64| dropped.contains(call);
+                    for (sub_id, _) in opening.pkg_subs.extract_if(.., stopped_subs) {
+                        self.services.service(ServiceOp::PackageUnsubscribe {
+                            opening: opening.number,
+                            sub_id,
                         });
                     }
                 }
@@ -306,17 +363,27 @@ impl<S: Services> Worker<S> {
                 call,
             });
         }
+        for (sub_id, _) in opening.pkg_subs {
+            self.services.service(ServiceOp::PackageUnsubscribe {
+                opening: opening.number,
+                sub_id,
+            });
+        }
         self.services.close_opening(opening.number);
         // SAFETY: `app` is open, and nothing uses it after this call. What the library kept is
         // freed after it, with `opening`.
         unsafe { (self.library.table.close)(opening.app) };
-        for call in opening.calls.into_values() {
+        for mut call in opening.calls.into_values() {
             let why = why.to_owned();
             let failure = match call.wrote {
                 true => Failure::Unknown(why),
                 false => Failure::Unavailable(why),
             };
-            if let Some(answer) = call.answer {
+            if call.stream_kind.is_some() {
+                if let Some(mut stream) = call.stream.take() {
+                    stream(StreamEvent::Failed(failure));
+                }
+            } else if let Some(answer) = call.answer.take() {
                 answer(Err(failure));
             }
         }
@@ -354,22 +421,31 @@ impl Opening {
 
     fn check(&self, work: &[Work], events: &Events) -> Result<(), &'static str> {
         let mut answered = BTreeSet::new();
+        let mut opened_streams = BTreeSet::new();
         let mut kept: BTreeSet<_> = self.kept.keys().copied().collect();
         let mut timers: BTreeSet<_> = self.timers.keys().copied().collect();
+        let mut pkg_subs: BTreeSet<_> = self.pkg_subs.keys().copied().collect();
         let mut last_request = self.last_request;
         for work in work {
             let waits = |id: &u64, answered: &BTreeSet<u64>| {
                 self.calls.contains_key(id) && !answered.contains(id)
             };
+            let is_stream = |id: &u64, opened_streams: &BTreeSet<u64>| {
+                opened_streams.contains(id)
+                    || self
+                        .calls
+                        .get(id)
+                        .is_some_and(|call| call.stream_kind.is_some())
+            };
             match work {
-                Work::Answer(id, _) | Work::AnswerView(id, _) | Work::Fail(id, ..) => {
-                    if !waits(id, &answered) {
+                Work::Answer(id, _) | Work::AnswerView(id, _) => {
+                    if !waits(id, &answered) || is_stream(id, &opened_streams) {
                         return Err("an answer to a call that does not wait");
                     }
                     answered.insert(*id);
                 }
                 Work::AnswerHandle(id, handle) => {
-                    if !waits(id, &answered) {
+                    if !waits(id, &answered) || is_stream(id, &opened_streams) {
                         return Err("an answer to a call that does not wait");
                     }
                     if events.viewed(*handle).is_none() && !kept.contains(handle) {
@@ -377,6 +453,38 @@ impl Opening {
                     }
                     answered.insert(*id);
                 }
+                Work::Fail(id, ..) => {
+                    if !waits(id, &answered) {
+                        return Err("an answer to a call that does not wait");
+                    }
+                    answered.insert(*id);
+                }
+                Work::StreamOpen { call, .. } => {
+                    if !waits(call, &answered) || is_stream(call, &opened_streams) {
+                        return Err("a stream open for a call that does not wait");
+                    }
+                    opened_streams.insert(*call);
+                }
+                Work::StreamEmit(call, _) | Work::StreamEmitView(call, _, _) => {
+                    if !waits(call, &answered) || !is_stream(call, &opened_streams) {
+                        return Err("a stream sample for a call that is not an open stream");
+                    }
+                }
+                Work::StreamEmitHandle(call, handle, _) => {
+                    if !waits(call, &answered) || !is_stream(call, &opened_streams) {
+                        return Err("a stream sample for a call that is not an open stream");
+                    }
+                    if events.viewed(*handle).is_none() && !kept.contains(handle) {
+                        return Err("it streams a handle that it does not hold");
+                    }
+                }
+                Work::StreamEnd(call) => {
+                    if !waits(call, &answered) || !is_stream(call, &opened_streams) {
+                        return Err("a stream end for a call that is not an open stream");
+                    }
+                    answered.insert(*call);
+                }
+                Work::Refresh(_) => {}
                 Work::Send(id, request, _) => {
                     if *id != exact_library_abi::SESSION && !waits(id, &answered) {
                         return Err("a request for a call that does not wait");
@@ -410,10 +518,23 @@ impl Opening {
                     ServiceWork::TimerClear { timer_id } => {
                         timers.remove(timer_id);
                     }
+                    ServiceWork::PackageSubscribe { call, sub_id, .. } => {
+                        if *call != exact_library_abi::SESSION && !waits(call, &answered) {
+                            return Err("a package subscription for a call that does not wait");
+                        }
+                        if !pkg_subs.insert(*sub_id) {
+                            return Err("the number of a package subscription is already active");
+                        }
+                    }
+                    ServiceWork::PackageUnsubscribe { sub_id } => {
+                        pkg_subs.remove(sub_id);
+                    }
                     ServiceWork::LifeBeginTask { call, request, .. }
                     | ServiceWork::Secret { call, request, .. }
                     | ServiceWork::File { call, request, .. }
-                    | ServiceWork::Bg { call, request, .. } => {
+                    | ServiceWork::Bg { call, request, .. }
+                    | ServiceWork::PackageCall { call, request, .. }
+                    | ServiceWork::PlatformMain { call, request, .. } => {
                         if *call != exact_library_abi::SESSION && !waits(call, &answered) {
                             return Err("a request for a call that does not wait");
                         }
@@ -429,7 +550,14 @@ impl Opening {
         Ok(())
     }
 
-    fn start(&mut self, work: Work, events: &Events, services: &mut impl Services) {
+    fn start(
+        &mut self,
+        work: Work,
+        events: &Events,
+        services: &mut impl Services,
+        library: &Library,
+        on_refresh: Option<&(dyn Fn(Vec<String>) + Send + Sync)>,
+    ) {
         match work {
             Work::Answer(id, value) => self.answer(id, Ok(AnswerValue::Bytes(value))),
             Work::AnswerView(id, table) => self.answer(id, Ok(AnswerValue::Table(table))),
@@ -442,7 +570,79 @@ impl Opening {
                     .clone();
                 self.answer(id, Ok(AnswerValue::Table(table)));
             }
-            Work::Fail(id, code, message) => self.answer(id, Err(Failure::App { code, message })),
+            Work::Fail(id, code, message) => self.fail_call(id, Failure::App { code, message }),
+            Work::StreamOpen { call, kind } => {
+                if let Some(entry) = self.calls.get_mut(&call) {
+                    entry.stream_kind = Some(kind);
+                    entry.answer = None;
+                    if let Some(stream) = entry.stream.as_mut() {
+                        stream(StreamEvent::Opened { kind });
+                    }
+                }
+            }
+            Work::StreamEmit(call, bytes) => {
+                self.answered = true;
+                if let Some(entry) = self.calls.get_mut(&call) {
+                    if let Some(stream) = entry.stream.as_mut() {
+                        stream(StreamEvent::Sample(StreamSample::Bytes(bytes)));
+                    }
+                }
+            }
+            Work::StreamEmitView(call, table, is_bytes) => {
+                self.answered = true;
+                if let Some(entry) = self.calls.get_mut(&call) {
+                    if let Some(stream) = entry.stream.as_mut() {
+                        let sample = if is_bytes {
+                            StreamSample::RawBytes(table)
+                        } else {
+                            StreamSample::Table(table)
+                        };
+                        stream(StreamEvent::Sample(sample));
+                    }
+                }
+            }
+            Work::StreamEmitHandle(call, handle, is_bytes) => {
+                self.answered = true;
+                let table = self
+                    .kept
+                    .get(&handle)
+                    .or_else(|| events.viewed(handle))
+                    .expect("a checked handle")
+                    .clone();
+                if let Some(entry) = self.calls.get_mut(&call) {
+                    if let Some(stream) = entry.stream.as_mut() {
+                        let sample = if is_bytes {
+                            StreamSample::RawBytes(table)
+                        } else {
+                            StreamSample::Table(table)
+                        };
+                        stream(StreamEvent::Sample(sample));
+                    }
+                }
+            }
+            Work::StreamEnd(call) => {
+                self.answered = true;
+                if let Some(mut entry) = self.calls.remove(&call) {
+                    if let Some(mut stream) = entry.stream.take() {
+                        stream(StreamEvent::Ended);
+                    }
+                }
+            }
+            Work::Refresh(names) => {
+                if let Some(cb) = on_refresh {
+                    let owned: Vec<String> = if names.is_empty() {
+                        library.sources().map(str::to_owned).collect()
+                    } else {
+                        names
+                            .into_iter()
+                            .filter(|n| library.sources().any(|s| s == n))
+                            .collect()
+                    };
+                    if !owned.is_empty() {
+                        cb(owned);
+                    }
+                }
+            }
             Work::Send(id, number, request) => self.send(id, number, request, services),
             Work::Keep(handle) => {
                 if !self.kept.contains_key(&handle) {
@@ -470,10 +670,7 @@ impl Opening {
                 delay,
             } => {
                 if call != exact_library_abi::SESSION
-                    && self
-                        .calls
-                        .get(&call)
-                        .is_none_or(|entry| entry.answer.is_none())
+                    && self.calls.get(&call).is_none_or(|entry| entry.dropped)
                 {
                     return;
                 }
@@ -525,6 +722,44 @@ impl Opening {
                     services.service(ServiceOp::Bg { token, req });
                 }
             }
+            ServiceWork::PackageCall { call, request, req } => {
+                if let Some(token) =
+                    self.admit_service_request(call, request, |err| ServiceReply::Package(Err(err)))
+                {
+                    services.service(ServiceOp::PackageCall { token, req });
+                }
+            }
+            ServiceWork::PackageSubscribe { call, sub_id, req } => {
+                if call != exact_library_abi::SESSION
+                    && self.calls.get(&call).is_none_or(|entry| entry.dropped)
+                {
+                    return;
+                }
+                self.pkg_subs.insert(sub_id, call);
+                services.service(ServiceOp::PackageSubscribe {
+                    opening,
+                    call,
+                    sub_id,
+                    req,
+                });
+            }
+            ServiceWork::PackageUnsubscribe { sub_id } => {
+                if self.pkg_subs.remove(&sub_id).is_some() {
+                    services.service(ServiceOp::PackageUnsubscribe { opening, sub_id });
+                }
+            }
+            ServiceWork::PlatformMain {
+                call,
+                request,
+                closure,
+            } => {
+                if let Some(token) = self.admit_service_request(call, request, |err| {
+                    ServiceReply::PlatformMain(Err(err))
+                }) {
+                    services.service(ServiceOp::PlatformMain { token, closure });
+                }
+                // If `admit_service_request` returned `None`, `closure` drops here running `drop_ctx`.
+            }
         }
     }
 
@@ -537,7 +772,7 @@ impl Opening {
         self.last_request = request;
         if call != exact_library_abi::SESSION {
             let entry = self.calls.get(&call).expect("a checked call");
-            if entry.answer.is_none() {
+            if entry.dropped {
                 let err = ServiceError::new("E_CANCELLED", "nobody waits for this call any more");
                 self.events
                     .service_reply(request, dropped_reply(err), &mut self.last_handle);
@@ -560,11 +795,23 @@ impl Opening {
         }
     }
 
+    fn fail_call(&mut self, id: u64, failure: Failure) {
+        self.answered = true;
+        let mut call = self.calls.remove(&id).expect("a checked call");
+        if call.stream_kind.is_some() {
+            if let Some(mut stream) = call.stream.take() {
+                stream(StreamEvent::Failed(failure));
+            }
+        } else if let Some(answer) = call.answer.take() {
+            answer(Err(failure));
+        }
+    }
+
     fn send(&mut self, id: u64, number: u64, request: Request, services: &mut impl Services) {
         self.last_request = number;
         if id != exact_library_abi::SESSION {
             let call = self.calls.get_mut(&id).expect("a checked call");
-            if call.answer.is_none() {
+            if call.dropped {
                 let reason = "nobody waits for this call any more".to_owned();
                 return self.events.reply(number, Err(reason), 0);
             }
@@ -614,6 +861,7 @@ mod tests {
             Nothing,
             Waker::new(channel().0, activity.clone()),
             activity,
+            None,
         );
         let ask = |source: &str| {
             Message::Ask(Asked {
@@ -622,6 +870,7 @@ mod tests {
                 args: Value::list(vec![]).to_bytes(),
                 tables: Vec::new(),
                 answer: Box::new(|_| ()),
+                stream: None,
             })
         };
         worker.take(ask("crash"));

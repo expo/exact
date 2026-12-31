@@ -1,0 +1,19 @@
+type Price = { amount: number, currency: string }
+type Row = { id: number, label: string }
+
+component App:
+  state active = false
+  resource latest = prices() when active as shape Price
+  resource every = ticks() when active as shape number
+  resource rows = tableStream() when active as shape Row[] else empty()
+  resource raw = bytesStream() when active as shape string else empty()
+  derive lastLabel = match rows.at(-1) { case some(r) => r.label, case none => "" }
+  action start:
+    active = true
+  view:
+    column:
+      text `${latest.amount}:${latest.currency}` testId="latest"
+      text `${every}` testId="every"
+      text `${rows.length}:${lastLabel}` testId="rows"
+      text raw testId="raw"
+      button "Start" press=start testId="start"

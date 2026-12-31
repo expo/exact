@@ -134,7 +134,13 @@ impl Services for BakeServices {
             ServiceOp::Secret { .. } => Some("secrets"),
             ServiceOp::File { .. } => Some("files"),
             ServiceOp::Bg { .. } => Some("background work"),
-            ServiceOp::TimerClear { .. } | ServiceOp::LifeEndTask { .. } => None,
+            ServiceOp::PackageCall { .. } | ServiceOp::PackageSubscribe { .. } => {
+                Some("device package")
+            }
+            ServiceOp::PlatformMain { .. } => Some("platform main thread"),
+            ServiceOp::TimerClear { .. }
+            | ServiceOp::LifeEndTask { .. }
+            | ServiceOp::PackageUnsubscribe { .. } => None,
         };
         if let Some(what) = what {
             let mut slot = self.sent.lock().unwrap_or_else(|e| e.into_inner());

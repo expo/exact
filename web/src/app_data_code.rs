@@ -835,6 +835,26 @@ fn generate_esm(
         rows.push((name.as_str(), row));
     }
 
+    let mut pkg_rows = Vec::new();
+    let mut seen_pkgs = BTreeSet::new();
+    let view = crate::plan::Plan::new(plan);
+    for mrow in &plan.modules {
+        if !(mrow.send || mrow.live) {
+            continue;
+        }
+        let pkg = plan.str(mrow.package);
+        let decl = plan.str(mrow.declared);
+        if !seen_pkgs.insert((pkg, decl)) {
+            continue;
+        }
+        let ext = crate::modules::row_name(&view, mrow);
+        let src = &plan.sources[mrow.source.0 as usize];
+        pkg_rows.push((pkg, decl, ext, mrow.live, src));
+    }
+    if !pkg_rows.is_empty() {
+        needs_writer = true;
+    }
+
     let mut js = String::new();
     writeln!(
         js,
@@ -897,6 +917,7 @@ fn generate_esm(
     } else {
         emit_fetch_service(&mut js, grants);
     }
+    emit_pkg_service(plan, &pkg_rows, &mut js)?;
     if kotlin.is_some() {
         js.push_str(
             "let $mod;const $load=()=>$mod??=WebAssembly.compileStreaming(fetch($W),$KO).then($m=>$KA($m,$KI)).catch(e=>{$mod=null;throw e;});\n",
@@ -943,11 +964,16 @@ fn generate_esm(
             format!(",[{}]", table_exprs.join(","))
         };
         let decode = decode_value(plan, row.ty, 0)?;
+        let raw_expr = match plan.type_(row.ty).kind {
+            TypeKind::String => "if($raw)return $raws($b);",
+            TypeKind::List => "if($raw)return Array.from($b);",
+            _ => "if($raw)throw $bad('a value');",
+        };
         if let Some(ret_layout) = exact_slab::flat_list_layout(plan, row.ty) {
             let spec = ibsl_spec_js(plan, row.ty, &ret_layout)?;
             writeln!(
                 body,
-                "async function $f{i}({}){{{encode}const $b=await $ask({},{args_expr}{tables_arg});if($b.byteLength>=64&&$b[0]===73&&$b[1]===66&&$b[2]===83&&$b[3]===76)return $dibsl($b,{spec});const $r=new $Rd($b),$v={decode};$r.end();return $v;}}",
+                "async function $f{i}({}){{{encode}const $dec=($b,$raw)=>{{{raw_expr}if($b.byteLength>=64&&$b[0]===73&&$b[1]===66&&$b[2]===83&&$b[3]===76)return $dibsl($b,{spec});const $r=new $Rd($b),$v={decode};$r.end();return $v;}};const $res=await $ask({},{args_expr}{tables_arg});if($res&&$res.__exactStream)return $strm($res,s=>$dec(s.bytes,s.isBytes));return $dec($res,false);}}",
                 params.join(","),
                 quote(name),
             )
@@ -955,7 +981,7 @@ fn generate_esm(
         } else {
             writeln!(
                 body,
-                "async function $f{i}({}){{{encode}const $r=new $Rd(await $ask({},{args_expr}{tables_arg})),$v={decode};$r.end();return $v;}}",
+                "async function $f{i}({}){{{encode}const $dec=($b,$raw)=>{{{raw_expr}const $r=new $Rd($b),$v={decode};$r.end();return $v;}};const $res=await $ask({},{args_expr}{tables_arg});if($res&&$res.__exactStream)return $strm($res,s=>$dec(s.bytes,s.isBytes));return $dec($res,false);}}",
                 params.join(","),
                 quote(name),
             )
@@ -967,13 +993,14 @@ fn generate_esm(
     js.push_str(&body);
     let close = quote(CLOSE);
     let with = quote(WITH);
+    let host = quote(HOST);
     if account {
         let sources = rows.iter().enumerate();
         let sources = sources.map(|(i, (name, _))| format!("[{}]:of($f{i})", quote(name)));
         let sources: Vec<String> = sources.collect();
         writeln!(
             js,
-            "export function create(){{const g=$g,of=f=>async(...a)=>{{if(g!==$g)throw $gone();return f(...a);}};return {{{},{close}:$close,{with}:$with}};}}",
+            "export function create(){{const g=$g,of=f=>async(...a)=>{{if(g!==$g)throw $gone();return f(...a);}};return {{{},{close}:$close,{with}:$with,{host}:$host}};}}",
             sources.join(",")
         )
         .unwrap();
@@ -983,12 +1010,57 @@ fn generate_esm(
         let sources: Vec<String> = sources.collect();
         writeln!(
             js,
-            "export {{{},$close as {close},$with as {with}}};",
+            "export {{{},$close as {close},$with as {with},$host as {host}}};",
             sources.join(",")
         )
         .unwrap();
     }
     Ok((js, needs_ibsl))
+}
+
+fn emit_pkg_service(
+    plan: &Plan,
+    pkg_rows: &[(&str, &str, &str, bool, &exact_plan::SourcesRow)],
+    js: &mut String,
+) -> Result<(), String> {
+    if pkg_rows.is_empty() {
+        js.push_str("const $pkgSvc=()=>({});\n");
+        return Ok(());
+    }
+    js.push_str("const $PKGS={");
+    for (idx, &(pkg, decl, ext, live, src)) in pkg_rows.iter().enumerate() {
+        if idx > 0 {
+            js.push(',');
+        }
+        let key = format!("{pkg}\0{decl}");
+        let args_fn = if src.params.len == 0 {
+            "()=>[]".to_owned()
+        } else {
+            let mut decs = Vec::with_capacity(src.params.len as usize);
+            for pid in src.params.iter() {
+                let ty = plan.source_params[pid.0 as usize].ty;
+                decs.push(decode_value(plan, ty, 0)?);
+            }
+            format!(
+                "$r=>{{$r.t(6);const $n=$r.k();if($n!=={})throw $bad('package args');const $a=[{}];$r.end();return $a;}}",
+                decs.len(),
+                decs.join(",")
+            )
+        };
+        let enc_ret = encode_value(plan, src.ty, "$v", 0)?;
+        write!(
+            js,
+            "{}:{{e:{},o:{},s:{},a:{args_fn},r:($w,$v)=>{{{enc_ret};}}}}",
+            quote(&key),
+            quote(ext),
+            quote(decl),
+            u8::from(live),
+        )
+        .unwrap();
+    }
+    js.push_str("};\n");
+    js.push_str(PKG_SVC_JS);
+    Ok(())
 }
 
 fn emit_fetch_service(js: &mut String, grants: &FetchGrants) {
@@ -1157,14 +1229,31 @@ pub(super) fn verify_esm(js: &str) -> Result<(), String> {
 pub(super) const CLOSE: &str = "exact:close";
 /// Scopes an `AbortSignal` to one compiled call so dropping a resource or mutation cancels it.
 pub(super) const WITH: &str = "exact:with";
+/// Connects page-level refresh and package host callbacks to the compiled module.
+pub(super) const HOST: &str = "exact:host";
 
 /// One library for the page. Closing ends its calls and requests, also those that still wait for
 /// the file, and the next call opens a new one. A page that the browser keeps for Back keeps its library.
 const LIBRARY_JS: &str = "\
-let $car=null,$g=0,$s=null;\n\
+let $car=null,$g=0,$s=null,$h=null;\n\
 const $gone=()=>Error('the session closed'),$drop=()=>Error('the call was dropped');\n\
 function $close(){$g++;const c=$car;$car=null;c?.close();}\n\
 function $with(s,f){const p=$s;$s=s;try{return f();}finally{$s=p;}}\n\
+function $host(h){$h=h;}\n\
+function $b64(u){let s='';for(let i=0;i<u.length;i+=16384)s+=String.fromCharCode(...u.subarray(i,i+16384));return btoa(s);}\n\
+function $raws(u){try{return $d.decode(u);}catch{return $b64(u);}}\n\
+function $strm(h,fn){const rd=h.readable.getReader();return new ReadableStream({async pull(c){const{done,value}=await rd.read();if(done){c.close();return;}try{c.enqueue(fn(value));}catch(e){c.error(e);rd.cancel().catch(()=>{});}},cancel(r){return rd.cancel(r);}});}\n\
+function $open(mod){\
+const pkgAborts=new Map(),pkgSubs=new Map();\
+return start(mod,(replies)=>{\
+const base=$fetchSvc(replies);\
+return {\
+send:base.send,\
+stop(token){base.stop(token);const k=token.opening+':'+token.request,ac=pkgAborts.get(k);if(ac){pkgAborts.delete(k);ac.abort();}},\
+onRefresh(names){$h?.refresh?.(names);},\
+...$pkgSvc(replies,pkgAborts,pkgSubs),\
+};\
+});}\n\
 function $check(c){\
 const o=new Set(c.exports.filter(e=>!e.function).map(e=>e.name));\
 for(const n of $T)if(!o.has(n)){c.close();throw Error('the compiled library does not export expected source `'+n+'`');}\
@@ -1175,6 +1264,43 @@ async function $ask(s,a,t){const g=$g,sig=$s;if(sig?.aborted)throw $drop();const
 const car=($car??=$check($open(m))),p=car.ask(s,a,t);\
 try{if(!sig)return await p;return await new Promise((ok,no)=>{const on=()=>{car.drop(p.id);no($drop());};sig.addEventListener('abort',on,{once:true});p.then(v=>{sig.removeEventListener('abort',on);ok(v);},e=>{sig.removeEventListener('abort',on);no(e);});});}\
 catch(e){if(e?.unknown)e.code='E_UNKNOWN';throw e;}}\n";
+
+const PKG_SVC_JS: &str = "\
+function $pkgSvc(replies,pkgAborts,pkgSubs){\n\
+return {\n\
+packageCall(token,item){\n\
+const entry=$PKGS[item.pkg+'\\0'+item.operation];\n\
+if(!entry||typeof $h?.packageCall!=='function'){replies.givePackage(token,{ok:false,code:'E_UNAVAILABLE',message:'package '+item.pkg+'.'+item.operation+' is unavailable on this host'});return;}\n\
+let args;try{args=entry.a(new $Rd(item.argsBytes,item.views));}catch(e){replies.givePackage(token,{ok:false,code:'E_INVALID',message:String(e?.message??e)});return;}\n\
+const k=token.opening+':'+token.request,ac=new AbortController();pkgAborts.set(k,ac);\n\
+$h.packageCall(entry.e,entry.o,args,ac.signal).then(val=>{\n\
+if(!pkgAborts.delete(k))return;\n\
+try{const w=new $Wr();entry.r(w,val);replies.givePackage(token,{ok:true,value:w.out(),views:[]});}\n\
+catch(e){replies.givePackage(token,{ok:false,code:'E_PROTOCOL',message:String(e?.message??e)});}\n\
+},e=>{\n\
+if(!pkgAborts.delete(k))return;\n\
+replies.givePackage(token,{ok:false,code:typeof e?.code==='string'?e.code:'E_UNAVAILABLE',message:String(e?.message??e)});\n\
+});\n\
+},\n\
+packageSubscribe(opening,subId,item){\n\
+const entry=$PKGS[item.pkg+'\\0'+item.event];\n\
+if(!entry||typeof $h?.packageSubscribe!=='function'){replies.pushPackageEvent(opening,{subId,kind:3,code:'E_UNAVAILABLE',message:'package event '+item.pkg+'.'+item.event+' is unavailable on this host'});return;}\n\
+let args;try{args=entry.a(new $Rd(item.argsBytes,item.views));}catch(e){replies.pushPackageEvent(opening,{subId,kind:3,code:'E_INVALID',message:String(e?.message??e)});return;}\n\
+const k=opening+':'+subId,ac=new AbortController();pkgSubs.set(k,ac);\n\
+$h.packageSubscribe(entry.e,entry.o,args,ac.signal,val=>{\n\
+if(!pkgSubs.has(k))return;\n\
+try{const w=new $Wr();entry.r(w,val);replies.pushPackageEvent(opening,{subId,kind:1,payload:w.out(),views:[]});}catch{}\n\
+}).then(()=>{\n\
+if(pkgSubs.delete(k))replies.pushPackageEvent(opening,{subId,kind:2});\n\
+},e=>{\n\
+if(pkgSubs.delete(k))replies.pushPackageEvent(opening,{subId,kind:3,code:typeof e?.code==='string'?e.code:'E_UNAVAILABLE',message:String(e?.message??e)});\n\
+});\n\
+},\n\
+packageUnsubscribe(opening,subId){\n\
+const k=opening+':'+subId,ac=pkgSubs.get(k);if(ac){pkgSubs.delete(k);ac.abort();}\n\
+},\n\
+};\n\
+}\n";
 
 const WRITER_JS: &str = "\
 class $Wr{\n\
@@ -1193,12 +1319,12 @@ out(){return this.b.subarray(0,this.n);}\n\
 const READER_JS: &str = "\
 function $bad(exp,got){return Object.assign(Error('the answer does not fit its type: expected '+exp+(got===undefined?'':', got '+($K[got]??'tag '+got))),{code:'shape'});}\n\
 class $Rd{\n\
-constructor(b){this.b=b;this.v=new DataView(b.buffer,b.byteOffset,b.byteLength);this.i=0;}\n\
+constructor(b,u){this.b=b;this.v=new DataView(b.buffer,b.byteOffset,b.byteLength);this.i=0;this.u=u||null;}\n\
 t(e){if(this.i>=this.b.length)throw $bad($K[e]);const g=this.b[this.i++];if(g!==e)throw $bad($K[e],g);}\n\
 k(){if(this.i+4>this.b.length)throw $bad('a length');const n=this.v.getUint32(this.i,true);this.i+=4;return n;}\n\
 f(){this.t(0);if(this.i+8>this.b.length)throw $bad($K[0]);const n=this.v.getFloat64(this.i,true);this.i+=8;return n;}\n\
 o(){this.t(1);if(this.i>=this.b.length)throw $bad($K[1]);const b=this.b[this.i++];if(b>1)throw $bad($K[1]);return b===1;}\n\
-s(){this.t(2);const n=this.k();if(this.i+n>this.b.length)throw $bad($K[2]);try{const s=$d.decode(this.b.subarray(this.i,this.i+n));this.i+=n;return s;}catch{throw $bad($K[2]);}}\n\
+s(){this.t(2);const n=this.k();if(this.i+n>this.b.length)throw $bad($K[2]);try{const s=$d.decode(this.b.subarray(this.i,this.i+n));this.i+=n;if(this.u&&this.u.length&&s.charCodeAt(0)===64){const idx=Number(s.slice(1));if(Number.isInteger(idx)&&idx>=0&&idx<this.u.length)return $b64(this.u[idx]);}return s;}catch{throw $bad($K[2]);}}\n\
 u(){this.t(3);return undefined;}\n\
 q(f){if(this.i>=this.b.length)throw $bad($K[5]);const g=this.b[this.i++];if(g===4)return null;if(g===5)return f();throw $bad($K[5],g);}\n\
 l(f){this.t(6);const n=this.k(),a=[];for(let j=0;j<n;j++)a.push(f());return a;}\n\
@@ -1207,11 +1333,11 @@ end(){if(this.i!==this.b.length)throw $bad('end of value');}\n\
 }\n";
 
 const NO_FETCH_JS: &str = "\
-function $open(mod){\n\
-return start(mod,(replies)=>({\n\
+function $fetchSvc(replies){\n\
+return {\n\
 send(token,req){let o=req.url;try{o=new URL(req.url,globalThis.location?.href).origin;}catch{}replies.give(token,{ok:false,reason:'Grant net.fetch for '+o});},\n\
 stop(){},\n\
-}));\n\
+};\n\
 }\n";
 
 /// A browser follows a redirect before a page can compare it with the grants, so none is followed.
@@ -1227,9 +1353,9 @@ const reader=res.body.getReader(),chunks=[];let size=0;\n\
 for(;;){const {done,value}=await reader.read();if(done){const out=new Uint8Array(size);let at=0;for(const c of chunks){out.set(c,at);at+=c.byteLength;}return out;}\n\
 size+=value.byteLength;if(size>limit){reader.cancel().catch(()=>{});throw RangeError('The reply is larger than '+limit+' bytes');}chunks.push(value);}\n\
 }\n\
-function $open(mod){\n\
+function $fetchSvc(replies){\n\
 const active=new Map();\n\
-return start(mod,(replies)=>({\n\
+return {\n\
 send(token,req){\n\
 let target;try{target=new URL(req.url,globalThis.location?.href);}catch{replies.give(token,{ok:false,reason:'Invalid URL: '+req.url});return;}\n\
 const method=String(req.method).toUpperCase();\n\
@@ -1259,7 +1385,7 @@ if(active.delete(key))replies.give(token,{ok:false,reason:timedOut?'The request 
 });\n\
 },\n\
 stop(token){const key=token.opening+':'+token.request,entry=active.get(key);if(entry){active.delete(key);if(entry.timer!==null)clearTimeout(entry.timer);entry.ac.abort();}},\n\
-}));\n\
+};\n\
 }\n";
 
 #[cfg(test)]

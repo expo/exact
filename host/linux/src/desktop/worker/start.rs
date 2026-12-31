@@ -35,6 +35,10 @@ pub(in crate::desktop) fn work_session<const MOTION: bool, H: Http>(
     #[cfg(feature = "facts")] installed: Option<exact_core_plan::host_facts::DeliveryFacts>,
     #[cfg(feature = "activities")] activities: Option<Box<activity::Service>>,
 ) -> Result<(), String> {
+    #[cfg(feature = "app-code")]
+    if let Some(hook) = channels.platform_main.take() {
+        calls.attach_platform_main(hook);
+    }
     #[cfg(feature = "commands")]
     let mut focused = (channels.commands && api::reads_page(&plan)).then_some(false);
     #[cfg(feature = "commands")]

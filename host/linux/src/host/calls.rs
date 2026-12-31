@@ -41,6 +41,9 @@ pub trait Calls {
         None
     }
 
+    #[cfg(feature = "app-code")]
+    fn attach_platform_main(&self, _hook: crate::app_code::DesktopPlatformMainHook) {}
+
     /// The streams that the app's package declares.
     #[cfg(feature = "event-streams")]
     fn event_streams(&self) -> Option<crate::event_streams::Declared> {

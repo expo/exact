@@ -5,7 +5,7 @@
 use crate::{capabilities, detect_all, keeps_secrets, sends, sources, Host, Language};
 use std::{fs, path::Path};
 
-/// Which Step 5a host services compiled app code uses, so apps without them link zero bytes (P9).
+/// Which host services compiled app code uses, so apps without them link zero bytes (P9).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ServicesNeed {
     pub timers: bool,
@@ -13,11 +13,23 @@ pub struct ServicesNeed {
     pub secrets: bool,
     pub files: bool,
     pub background: bool,
+    pub packages: bool,
+    pub platform: bool,
+    pub streams: bool,
+    pub refresh: bool,
 }
 
 impl ServicesNeed {
     pub const fn any(self) -> bool {
-        self.timers || self.life || self.secrets || self.files || self.background
+        self.timers
+            || self.life
+            || self.secrets
+            || self.files
+            || self.background
+            || self.packages
+            || self.platform
+            || self.streams
+            || self.refresh
     }
 }
 
@@ -346,6 +358,73 @@ fn uses_background_api(code: &str) -> bool {
     )
 }
 
+fn uses_packages_code(code: &str) -> bool {
+    has_any(
+        code,
+        &[
+            "exact_packages::",
+            "exact_app::packages",
+            "packages::call(",
+            "packages::subscribe(",
+            "exact_pkg_",
+            "exact_package_call(",
+            "exact_package_subscribe(",
+            "EXACT_PACKAGE_CALL",
+            "EXACT_PACKAGE_SUBSCRIBE",
+        ],
+    )
+}
+
+fn uses_platform_code(code: &str) -> bool {
+    has_any(
+        code,
+        &[
+            "exact_app::platform",
+            "platform::main_thread(",
+            "exact_platform_main_thread(",
+            "EXACT_PLATFORM_MAIN",
+            "Platform.mainThread",
+            "WORK_PLATFORM_MAIN",
+        ],
+    )
+}
+
+fn uses_streams_code(code: &str) -> bool {
+    has_any(
+        code,
+        &[
+            "Stream<",
+            "EveryStream<",
+            "exact_app::stream",
+            "exact_stream_open(",
+            "exact_stream_emit",
+            "EXACT_STREAM_OPEN",
+            "EXACT_STREAM_EMIT",
+        ],
+    )
+}
+
+fn uses_refresh_code(code: &str) -> bool {
+    has_any(
+        code,
+        &[
+            "exact_app::refresh",
+            "exact_app::refresh_all",
+            "exact_app::refresh_many",
+            "exact_app::refresher",
+            "exact_app::Refresher",
+            "refresh(",
+            "refresh_all(",
+            "refresh_many(",
+            "refresher(",
+            "exact_refresh(",
+            "exact_refresh_all(",
+            "exact_refresh_many(",
+            "EXACT_REFRESH",
+        ],
+    )
+}
+
 fn schedules_background_tasks(code: &str) -> bool {
     has_any(
         code,
@@ -440,6 +519,10 @@ pub fn services_need(app: &Path, manifest: &serde_json::Value) -> ServicesNeed {
         secrets: uses_secrets_code(&code),
         files: uses_files_code(&code),
         background,
+        packages: uses_packages_code(&code),
+        platform: uses_platform_code(&code),
+        streams: uses_streams_code(&code),
+        refresh: uses_refresh_code(&code),
     }
 }
 
@@ -527,6 +610,10 @@ pub fn check_service_grants(
                     .into(),
             );
         }
+    }
+
+    if uses_platform_code(&code) && host == Some(Host::Web) {
+        return Err(capabilities::host_refusal("web_platform").into());
     }
 
     Ok(())

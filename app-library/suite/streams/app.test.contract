@@ -1,0 +1,7 @@
+test "streams latest-value, every-value, zero-copy tables, and zero-copy bytes into a screen":
+  tap "start"
+  clock +50
+  expect text "latest" == "30:USD"
+  expect text "every" == "5"
+  expect text "rows" == "2:beta"
+  expect text "raw" == "stream-bytes-ok"

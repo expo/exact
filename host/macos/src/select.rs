@@ -240,6 +240,10 @@ macro_rules! selection_flags {
                 add("core.app_library_secrets", app_services.secrets);
                 add("core.app_files", app_services.files);
                 add("core.app_background", app_services.background);
+                add("core.app_packages", app_services.packages);
+                add("core.app_platform", app_services.platform);
+                add("core.app_streams", app_services.streams);
+                add("core.app_refresh", app_services.refresh);
                 add("data_actor", !data_actor.is_empty());
                 add("event_streams", !event_streams.is_empty());
                 add("socket_streams", exact_apple_tool::build::streams::sockets(event_streams));
