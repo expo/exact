@@ -265,8 +265,3 @@ pub mod focus_record_layouts {
 
 #[cfg(target_os = "android")]
 include!(concat!(env!("OUT_DIR"), "/scene-android.rs"));
-
-/// One function, so that every plain name shares one compiled walk.
-pub(crate) fn hides_none(_: u32) -> bool {
-    false
-}

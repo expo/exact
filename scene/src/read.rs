@@ -208,18 +208,18 @@ impl Snapshot {
     /// The accessible name: the authored label, else, for a role named by its content, its
     /// text in reading order. Paragraphs are separated by spaces, inline runs carry their own.
     pub fn name(&self, node: u32) -> Option<String> {
-        self.name_in(node, true, hides_none, &mut String::new()).map(Cow::into_owned)
+        self.name_in(node, true, &mut String::new()).map(Cow::into_owned)
     }
 
     /// As `name`, without the content below `node` that the presenter hides itself.
     pub fn name_without(&self, node: u32, hides: impl Fn(u32) -> bool) -> Option<String> {
-        self.name_in(node, true, hides, &mut String::new()).map(Cow::into_owned)
+        self.name_hiding(node, true, hides, &mut String::new()).map(Cow::into_owned)
     }
 
     /// Borrow a label or single caption from this revision. Only a name
     /// assembled from several parts needs the caller's buffer.
     pub fn name_with<'a>(&'a self, node: u32, buffer: &'a mut String) -> Option<&'a str> {
-        match self.name_in(node, true, hides_none, buffer)? {
+        match self.name_in(node, true, buffer)? {
             Cow::Borrowed(s) => Some(s),
             Cow::Owned(s) => {
                 *buffer = s;
@@ -230,10 +230,14 @@ impl Snapshot {
 
     /// The content name for inspection, including covered entry roots and descendants.
     pub fn content_name(&self, node: u32) -> Option<String> {
-        self.name_in(node, false, hides_none, &mut String::new()).map(Cow::into_owned)
+        self.name_in(node, false, &mut String::new()).map(Cow::into_owned)
     }
 
-    fn name_in(
+    fn name_in(&self, node: u32, live: bool, name: &mut String) -> Option<Cow<'_, str>> {
+        self.name_hiding(node, live, |_| false, name)
+    }
+
+    fn name_hiding(
         &self,
         node: u32,
         live: bool,
