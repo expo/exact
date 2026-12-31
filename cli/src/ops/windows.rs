@@ -16,6 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(any(windows, test))]
+mod image;
 pub(super) mod providers;
 #[cfg(any(windows, test))]
 mod receipt;
@@ -798,6 +800,7 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
     };
     #[cfg(windows)]
     if release {
+        image::check_release(&program)?;
         let (version, icon) = package.resources;
         resources::write(&program, version.as_deref(), icon)?;
     }
