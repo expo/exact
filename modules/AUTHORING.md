@@ -3892,6 +3892,71 @@ export function implementation() {
 }
 ```
 
+### Decode pictures on the web
+
+A module can read a picture format that the browser cannot, such as HEIC outside
+Safari. Export `decode` from `web/image-decoder.mjs`, `.js` or `.ts`, beside the
+module's `web/index`. An `image` then shows such a picture from the network, from
+`assets/` or from a file that the person chose. It keeps its `alt`, `object-fit`,
+`placeholder`, `load` and `error`.
+
+Here is a small format to try. The file has the text `DOT`, then the red, green
+and blue of one colour. Put this in `modules/dots/web/image-decoder.mjs`:
+
+```js
+export async function decode(file) {
+  if (String.fromCharCode(...file.subarray(0, 3)) !== "DOT") return null;
+  if (file.length < 6) throw new Error("the dot ends early");
+  const width = 40, height = 30, data = new Uint8Array(width * height * 4);
+  for (let i = 0; i < data.length; i += 4) data.set([...file.subarray(3, 6), 255], i);
+  return { width, height, data, natural: { width: 4000, height: 3000 } };
+}
+```
+
+The page names the picture as usual, and uses a function of the module somewhere:
+
+```contract
+use name from "local/dots"
+
+component App:
+  resource label = name() as shape string else empty()
+  view:
+    main:
+      image "https://photos.example/blue.dot" alt="A blue dot" width=100 height=75
+      text label
+```
+
+- **What `decode` gets.** The bytes of the file, as a `Uint8Array`. It runs in a
+  worker of its own, one picture at a time, so the page stays responsive.
+- **What it returns.** An `ImageBitmap`, or an object with `width`, `height` and
+  `data`: the whole upright picture, four bytes per pixel in RGBA order, straight
+  alpha and sRGB colour, top row first. An `ImageData` is such an object. If you
+  reduce the picture, also give the size of the original as `natural`, for the
+  layout and the `load` action. Return `null` for a format that it does not know.
+  Throw an error for a damaged file. The `error` action then runs with `"error"`,
+  and the browser console has your message.
+- **When it runs.** After the browser has refused the picture. It never gets a
+  JPEG, PNG, GIF, WebP or SVG. The page loads the decoder for the first picture
+  that needs it, so other pages do not request it.
+- **More than one decoder.** The page asks the modules in the alphabetical order
+  of their names until one returns something other than `null`.
+- **Pictures from another site.** The page's script requests the file again, so
+  that server has to send `Access-Control-Allow-Origin`, and the request carries
+  no cookies to it. If `app.json` lists origins in `host.web.csp`, the origins in
+  `img-src` are enough.
+- **Limits.** A file can have 8 MiB. A decoded picture can have 16 megapixels and
+  8192 pixels on a side.
+- **WebAssembly.** Import the file and fetch its address, as in
+  `import address from "./codec.wasm"` and
+  `fetch(new URL(address, import.meta.url))`. Start it inside `decode`, because
+  the file cannot use `await` outside a function. It cannot import `exact:rust` or
+  `exact:modules`.
+
+The decoder does not read a background picture, a `placeholder`, a marker of a map
+or a [`source` that answers `Image`](https://exact.expo.dev/docs/learn/contract-for-humans/resources-and-mutations#show-a-picture-that-needs-a-header).
+Linux and Windows call [`IMAGE_DECODER`](https://exact.expo.dev/docs/platforms/linux#show-a-picture-that-a-module-saved)
+of the module's Rust provider instead.
+
 ### Answer while other calls run
 
 A call that takes long holds up the module's next call. Give its work to
