@@ -213,3 +213,38 @@ fn canvas_worker_owns_each_stream_and_answer() {
         assert!(results[4].as_ref().unwrap_err().contains("closed"));
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn swift_canvas_replaces_bounds_and_cancels_downloads() {
+    use std::process::Command;
+    let exe = std::env::temp_dir().join(format!("world-models-{}", std::process::id()));
+    let bridge = Command::new("xcrun")
+        .args([
+            "swiftc",
+            "-typecheck",
+            "-import-objc-header",
+            "include/exact_world_models.h",
+            "swift/WorldModels.swift",
+        ])
+        .status()
+        .unwrap();
+    assert!(bridge.success());
+    let build = Command::new("xcrun")
+        .args([
+            "swiftc",
+            "-parse-as-library",
+            "-swift-version",
+            "5",
+            "swift/WorldModels.swift",
+            "tests/swift/WorldModelsTests.swift",
+            "-o",
+        ])
+        .arg(&exe)
+        .status()
+        .unwrap();
+    assert!(build.success());
+    let run = Command::new(&exe).status().unwrap();
+    std::fs::remove_file(exe).unwrap();
+    assert!(run.success());
+}
