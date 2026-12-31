@@ -165,7 +165,11 @@ const READERS: bool = cfg!(all(
 #[cfg(feature = "ibex-carrier")]
 pub(crate) fn configure(carrier: exact_js_ibex::IbexAppCarrier) -> exact_js_ibex::IbexAppCarrier {
     let carrier = carrier.with_local_arrays();
-    if READERS && carrier.plan().modules.iter().any(|m| m.live) {
+    if READERS
+        && (cfg!(exact_script_streams)
+            || (carrier.plan().modules.iter().any(|m| m.live)
+                && exact_js_ibex::IbexAppCarrier::reads_local_streams(carrier.bytecode())))
+    {
         carrier.with_local_streams()
     } else {
         carrier
@@ -836,6 +840,8 @@ impl Session {
             {
                 reply
             } else {
+                // A yield can release dependent work before the page asks for another value.
+                self.pump_loader(now_ms);
                 return true;
             }
         } else {

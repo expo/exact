@@ -208,6 +208,8 @@ fn command(args: Vec<OsString>) -> Result<()> {
             println!("app_secrets={}", u8::from(!kept.is_empty()));
             let has_direct = exact_js_ibex::has_direct_trailer(&ibc).map_err(|e| e.to_string())?;
             println!("app_direct={}", u8::from(has_direct));
+            let streams = exact_js_ibex::IbexAppCarrier::reads_local_streams(&ibc);
+            println!("module_streams={}", u8::from(streams));
         }
         [command, plan_file, app] if command == "event-streams" => {
             let plan = read_plan(Path::new(plan_file))?;
@@ -311,12 +313,6 @@ fn command(args: Vec<OsString>) -> Result<()> {
             );
             flag("lossless_changes", exact_core_plan::lossless_changes(&plan));
             flag("shared_streams", shares_streams(&plan));
-            flag(
-                "module_streams",
-                plan.modules
-                    .iter()
-                    .any(|row| row.live && plan.str(row.package).starts_with("local/")),
-            );
             let manifest = host::hybrid_verify::app_manifest(Path::new(app_dir))?;
             flag("has_data_actor", !manifest.data_actor().is_empty());
         }

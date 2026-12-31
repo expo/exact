@@ -711,9 +711,52 @@ component App:
         feature = "app-modules",
         feature = "ibex-carrier"
     ))]
+    fn sample_reader(plan: &exact_plan::Plan, source: &str) -> (Session, wire::Mirror, u64) {
+        use exact_plan::Value;
+        let ibc = compile_module("app.ts", source).unwrap();
+        let mut session = Session::boot_with_kept_and_ibc(
+            &plan.encode(),
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            None,
+            Some(ibc.bytes),
+        )
+        .unwrap();
+        let mut mirror = wire::Mirror::default();
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        let frames = session.take_local_calls();
+        let mut rest = frames.as_slice();
+        let mut reader = None;
+        while !rest.is_empty() {
+            let size = u32::from_le_bytes(rest[..4].try_into().unwrap()) as usize + 4;
+            let (id, activation) = wire::local_call(
+                &rest[..size],
+                "local/counter",
+                "samples",
+                Value::list(vec![]),
+            );
+            if activation == u64::MAX {
+                reader = Some(id);
+            }
+            rest = &rest[size..];
+        }
+        (
+            session,
+            mirror,
+            reader.expect("script must open its own reader"),
+        )
+    }
+
+    #[cfg(all(
+        exact_native,
+        exact_local_calls,
+        feature = "app-modules",
+        feature = "ibex-carrier"
+    ))]
     #[test]
     fn script_reads_one_provider_until_end_or_return() {
-        use super::wire;
         use exact_plan::Value;
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/native-calls-demo/app.contract");
@@ -754,36 +797,7 @@ export function __exactLocalPump() {
   return true
 }"#
             .replace("FINISH", if finish == "return" { "true" } else { "false" });
-            let ibc = compile_module("app.ts", &source).unwrap();
-            let mut session = Session::boot_with_kept_and_ibc(
-                &plan.encode(),
-                1,
-                viewport(),
-                SafeAreaInsets::default(),
-                FixedMeasure,
-                None,
-                Some(ibc.bytes),
-            )
-            .unwrap();
-            let mut mirror = wire::Mirror::default();
-            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
-            let frames = session.take_local_calls();
-            let mut rest = frames.as_slice();
-            let mut reader = None;
-            while !rest.is_empty() {
-                let size = u32::from_le_bytes(rest[..4].try_into().unwrap()) as usize + 4;
-                let (id, activation) = wire::local_call(
-                    &rest[..size],
-                    "local/counter",
-                    "samples",
-                    Value::list(vec![]),
-                );
-                if activation == u64::MAX {
-                    reader = Some(id);
-                }
-                rest = &rest[size..];
-            }
-            let id = reader.expect("script must open its own reader");
+            let (mut session, mut mirror, id) = sample_reader(&plan, &source);
             for (i, s) in ["a", "b", "c"].iter().enumerate() {
                 let n = i as u64 + 1;
                 let bytes = Value::from(*s).to_bytes();
@@ -829,7 +843,6 @@ export function __exactLocalPump() {
     ))]
     #[test]
     fn generator_waits_for_each_turn_and_keeps_the_last_value_on_failure() {
-        use super::wire;
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/native-calls-demo/app.contract");
         let plan = contract::compile_path_source(
@@ -838,61 +851,61 @@ export function __exactLocalPump() {
 component App:
   resource raw = samples() as shape string
   resource echo = collect() as shape string
+  resource copy = copyText(echo) as shape string
   view:
-    text `Echo: ${echo} ${failed(echo) ? "failed" : "reading"}`
+    text `Echo: ${copy} ${failed(echo) ? "failed" : "reading"}`
 "#,
         )
         .unwrap();
-        let ibc = compile_module(
-            "app.ts",
-            r#"
+        let source = r#"
+let done
+export function copyText(text) { return text }
 export async function* collect() {
-   yield "one"
-   yield "two"
-   yield "three"
-   throw Error("broken")
-}"#,
-        )
-        .unwrap();
-        let mut session = Session::boot_with_kept_and_ibc(
-            &plan.encode(),
-            1,
-            viewport(),
-            SafeAreaInsets::default(),
-            FixedMeasure,
-            None,
-            Some(ibc.bytes),
-        )
-        .unwrap();
-        let mut mirror = wire::Mirror::default();
-        for text in [
-            "one reading",
-            "two reading",
-            "three reading",
-            "three failed",
-        ] {
-            mirror.apply(&session.take_and_acknowledge_delta().expect(text));
+  const id = __exact_turn_host("@stream local/counter#samples", "{}")
+  for (let i = 0; i < 3; i++) {
+    const place = await new Promise(resolve => { done = resolve })
+    yield String(new Uint8Array(__exact_turn_host("@take", place))[1])
+    if (i < 2) __exact_turn_host("@next", id)
+  }
+  __exact_turn_host("@close", id)
+  throw Error("broken")
+}
+export function __exactLocalPump() {
+  const reply = __exact_turn_host("poll", "")
+  if (!reply) return false
+  done(JSON.parse(reply.slice(3))[0])
+  return true
+}"#;
+        let (mut session, mut mirror, id) = sample_reader(&plan, source);
+        for n in 1..=3 {
+            let bytes = exact_js_ibex::carrier::arrays::frame(
+                &[vec![0xff, n as u8]],
+                &exact_plan::Value::from("@0").to_bytes(),
+            );
+            assert_eq!(
+                session.publish_local_sample(id, n, &bytes, n),
+                Some(exact_engine_api::Verdict::Accepted)
+            );
+            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
             assert_eq!(
                 mirror.texts_under(mirror.roots[0]),
-                [format!("Echo: {text}")]
+                [format!("Echo: {n} reading")]
             );
-            let frames = session.take_local_calls();
-            if text == "three failed" {
-                assert!(frames.is_empty());
-                break;
+            let pull = session.take_local_calls();
+            assert_eq!(pull.len(), 12);
+            let ticket = u64::from_le_bytes(pull[4..].try_into().unwrap());
+            assert!(session.complete_local_call(ticket, Some(vec![]), n));
+            let command = session.take_local_calls();
+            assert_eq!(&command[4..12], &(-(id as i64)).to_le_bytes());
+            if n == 3 {
+                assert_eq!(command.len(), 12);
+            } else {
+                assert_eq!(&command[12..], &2u64.to_le_bytes());
             }
-            let mut rest = frames.as_slice();
-            let mut pull = None;
-            while !rest.is_empty() {
-                let size = u32::from_le_bytes(rest[..4].try_into().unwrap()) as usize + 4;
-                if size == 12 {
-                    pull = Some(u64::from_le_bytes(rest[4..12].try_into().unwrap()));
-                }
-                rest = &rest[size..];
-            }
-            assert!(session.take_local_calls().is_empty());
-            assert!(session.complete_local_call(pull.unwrap(), Some(vec![]), 2));
         }
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert_eq!(mirror.texts_under(mirror.roots[0]), ["Echo: 3 failed"]);
+        assert!(session.take_local_calls().is_empty());
     }
     /// Answers the calls that wait and returns how many asked for a photo's address.
     #[cfg(all(

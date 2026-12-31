@@ -77,7 +77,7 @@ class ExactPromptSlot internal constructor(
 }
 
 /** Activity teardown can race the worker posting a value or the owner asking for another. */
-private class ScriptReader(
+internal class ScriptReader(
     private val send: suspend (ByteArray) -> Unit,
 ) : suspend (ByteArray) -> Unit {
     override suspend fun invoke(bytes: ByteArray) = send(bytes)
@@ -89,11 +89,18 @@ private class ScriptReader(
         held = reply
     }
 
-    @Synchronized fun release(worker: java.util.concurrent.Executor, read: Boolean) {
-        if (!read) closed = true
-        val reply = held ?: return
-        held = null
-        worker.execute { reply.resumeWith(runCatching { check(read) { "Subscription retired" } }) }
+    fun release(worker: java.util.concurrent.Executor, read: Boolean) {
+        val reply = synchronized(this) {
+            if (!read) closed = true
+            held?.also { held = null }
+        } ?: return
+        try {
+            worker.execute { reply.resumeWith(runCatching { check(read) { "Subscription retired" } }) }
+        } catch (_: RejectedExecutionException) {
+            // Teardown won the race. Unwind the suspended provider even without its worker.
+            synchronized(this) { closed = true }
+            reply.resumeWith(Result.failure(IllegalStateException("Subscription retired")))
+        }
     }
 }
 

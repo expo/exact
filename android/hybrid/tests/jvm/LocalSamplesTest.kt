@@ -75,6 +75,16 @@ private val prompts = CopyOnWriteArrayList<() -> Unit>()
 private val finishes = LinkedBlockingQueue<Int>()
 
 fun main() {
+    val reader = exact.android.ScriptReader {}
+    var cancelled = 0
+    reader.hold(kotlin.coroutines.Continuation(kotlin.coroutines.EmptyCoroutineContext) {
+        check(it.isFailure)
+        cancelled++
+    })
+    val stopped = java.util.concurrent.Executor { throw java.util.concurrent.RejectedExecutionException() }
+    reader.release(stopped, true)
+    reader.release(stopped, false)
+    check(cancelled == 1)
     reader(false)
     reader(true)
     reader(true, teardown = true)
