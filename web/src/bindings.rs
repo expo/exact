@@ -562,6 +562,12 @@ enum ModeTest {
     Position(Vec<exact_plan::StrId>),
 }
 
+impl ModeTest {
+    fn is_text(&self) -> bool {
+        matches!(self, Self::Comparison(test) if test.starts_with("===\""))
+    }
+}
+
 // A leading list of literals cannot take its items from another branch.
 // For both includes and indexOf keep the first match, so a hit at a
 // different position still checks the new amount of list work.
@@ -745,8 +751,16 @@ fn version_inputs(
                                 mode_test(plan, field.is_some(), &bytes[..i.pc], &mut ops)
                             {
                                 let key = (index, field.map(|i| i.args[0]));
-                                if comparisons.get(&key).is_none_or(|prior| *prior == test) {
-                                    comparisons.insert(key, test);
+                                let tests: &mut Vec<_> = comparisons.entry(key).or_default();
+                                if tests.contains(&test) {
+                                    continue;
+                                }
+                                // Typed text passes many values that match none of a few
+                                // labels. Several bounds of a number cost more than the number.
+                                if tests.is_empty()
+                                    || tests.len() < 3 && test.is_text() && tests[0].is_text()
+                                {
+                                    tests.push(test);
                                     continue;
                                 }
                             }
@@ -855,7 +869,7 @@ fn version_inputs(
         }
         values.insert(slot);
     }
-    for ((index, field), test) in comparisons {
+    for ((index, field), tests) in comparisons {
         let slot = format!("s{index}");
         let input = field.map_or_else(|| slot.clone(), |k| format!("{slot}?.[{k}]"));
         if values.contains(&slot) || values.contains(&input) {
@@ -867,13 +881,13 @@ fn version_inputs(
             values.insert(input);
         } else {
             let quoted = |id| crate::resource::quote(plan.str(id));
-            values.insert(match test {
+            values.extend(tests.into_iter().map(|test| match test {
                 ModeTest::Comparison(test) => format!("{input}{test}"),
                 ModeTest::Position(words) => {
                     let list = crate::resource::comma(words.into_iter().map(quoted));
                     format!("[{list}].indexOf({input})")
                 }
-            });
+            }));
         }
     }
     // A full text or list read covers its count. Membership reuses that

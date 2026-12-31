@@ -33,6 +33,9 @@ component App:
   derive title = panel.settings.mode
   derive stamp = panel.settings.stamp
   derive both = panel.settings
+  derive tiny = mode != "tiny"
+  derive narrow = mode == "narrow"
+  derive wide = settings.mode != "wide"
   action show:
     panel = panel with { settings: settings }
     mode = "detail"
@@ -55,11 +58,20 @@ component App:
         let guard = vec![plan.derives[ids[0]].body];
         let members =
             version_inputs(&plan, guard, &scope, Version::Membership(&view), false).unwrap();
-        assert_eq!(members.values, view);
+        // Only the first test decides which rows a covered list has.
+        assert_eq!(members.values, &view[..1]);
         view
     };
     assert_eq!(read(&[0, 1]), [r#"s0==="detail""#]);
-    assert_eq!(read(&[0, 2]), ["s0"]);
+    let [detail, large, tiny] = ["detail", "large", "tiny"].map(|s| format!("s0==={s:?}"));
+    assert_eq!(read(&[0, 2]), [&*detail, &large]);
+    assert_eq!(read(&[0, 2, 23]), [&*detail, &large, &tiny]);
+    assert_eq!(read(&[0, 2, 23, 24]), ["s0"]);
+    assert_eq!(read(&[0, 2, 3]), ["s0"]);
+    assert_eq!(
+        read(&[4, 25]),
+        [r#"s1?.[0]==="detail""#, r#"s1?.[0]==="wide""#]
+    );
     assert_eq!(read(&[0, 3]), ["s0"]);
     assert_eq!(read(&[4]), [r#"s1?.[0]==="detail""#]);
     assert_eq!(read(&[4, 5]), ["s1?.[0]"]);
