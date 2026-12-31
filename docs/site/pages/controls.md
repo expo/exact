@@ -1091,7 +1091,24 @@ This app passes `exact check` on the web, iOS, Android, macOS and Linux.
 
 On iOS and macOS, a segmented radio group takes the buttons’ shared `-exact-control-size`. Set it once on the row. Different sizes keep the buttons separate. On iOS, mini through regular use the picker’s natural height. Large and extra-large use up to 48 points, limited by the height of the buttons.
 
-Exact supplies no arrow keys for other group roles, such as `listbox` and `tree`. To avoid the `lower-role-keys` warning, handle the keys with `keydown` on the group or a member. A group named in another element’s `aria-controls` can leave the keys to that element.
+On the web, a `listbox` of `option` elements or a `tree` of `treeitem` elements has one Tab stop. Up and Down move past disabled items. Home and End go to the first and last available items. Type the start of a label to move to a match. Space and Enter run the focused item’s `press` action. Moving focus alone leaves the selection unchanged.
+
+```contract
+component App:
+  state selected = "Bold"
+  action pick(name: string):
+    selected = name
+  view:
+    column role="listbox" aria-label="Formatting":
+      for name in ["Bold", "Italic", "Underline", "Code"] key=name:
+        text name role="option" aria-selected=(selected == name) press=pick(name)
+```
+
+For a tree branch, set `aria-expanded` and give it a `press` action that toggles the children, in a `role="group"` after the branch. Right opens the branch or moves to its first available child. Left closes the branch or returns to the parent. In right-to-left text the keys reverse. A horizontal listbox uses Left and Right too.
+
+In a [virtualized listbox](../../@main/web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists), put `role="option"` on the root of each row. End and typing can reach options outside the visible window.
+
+Write the keys yourself on native hosts and for virtualized trees. A field that controls a popup keeps its own keys. Other roles, including `treegrid` and `menubar`, still need app keys. To avoid the `lower-role-keys` warning, handle the keys with `keydown` on the group or a member. A group named in another element’s `aria-controls` can leave the keys to that element.
 
 ## Toolbars and grids
 
@@ -1164,6 +1181,27 @@ component App:
 
 On Android, Linux and Windows, use `role="toolbar"` in place of `role="group"` in the example above.
 
+On the web, a modal dialog can remove the focused toolbar button that opened it. When the dialog closes, the next available button gets focus. If you removed the last button, focus moves back one. In this example, press Enter on Italic and then on Remove. Underline gets focus. Choose Keep instead to return to Italic. To send focus elsewhere, call `focus(id)` after `close("confirm")` in the action.
+
+```contract
+component App:
+  state tools: string[4] = ["Bold", "Italic", "Underline", "Code"]
+  state pending: string? = none
+  action ask(tool: string):
+    pending = some(tool)
+  action remove:
+    tools = tools.filter(tool => some(tool) != pending)
+    close("confirm")
+  view:
+    column:
+      row role="toolbar" aria-label="Formatting":
+        for tool in tools key=tool:
+          button tool press=ask(tool)
+      dialog id="confirm" bind=pending aria-label="Remove this tool?":
+        button "Remove" press=remove
+        button "Keep" commandfor="confirm" command="close"
+```
+
 On Android, Tab enters at the last button you focused. If Material has scrolled that button out of view, Tab enters at the first visible button instead. In a grid or a row of `role="tab"` buttons inside a `role="tablist"`, a selected member takes priority and scrolls into view. Arrows move focus without pressing a button. Press Enter to choose it. A second Tab leaves the group.
 
 On Android, group keys and focus recovery apply to pressable controls such as buttons, links, checkboxes and switches. In a button’s `keydown` action, call `preventDefault()` to cancel an arrow move or to stop Enter or Space from pressing the button. This works with or without `tabindex`. When a key moves focus, Exact scrolls the destination into view. Text fields, sliders and links inside a paragraph do not take part.
@@ -1195,7 +1233,7 @@ component App:
       text "Banana" id="banana" role="option" tabindex=(active == "banana" ? 0 : -1) aria-selected=(selected == "banana") press=pick("banana")
 ```
 
-Exact leaves [focus within the group](accessibility.md#focus) to you for `option`, `treeitem`, `gridcell`, `row`, `menuitem`, `menuitemcheckbox`, `menuitemradio`, `tab` and `radio` on these elements. A role can also vary by item, as in `role=(branch ? "treeitem" : "option")`.
+With your own key handler, you manage [focus within the group](accessibility.md#focus) for `option`, `treeitem`, `gridcell`, `row`, `menuitem`, `menuitemcheckbox`, `menuitemradio`, `tab` and `radio` on these elements. A role can also vary by item, as in `role=(branch ? "treeitem" : "option")`.
 
 In a list of fallback roles such as `role="custom link"`, the first recognized role determines the Tab stop and activation keys.
 
@@ -1353,7 +1391,7 @@ On Android, a `label` can wrap a text field, a `textarea`, a checkbox, a switch 
 
 A `placeholder` is not a name, and neither is a symbol's own name, so a button that holds only `image "symbol:add"` needs an `aria-label`. A control with `aria-hidden` needs none. Neither does a button directly in a route's `header` with `-exact-button-role="close"`, `"cancel"` or `"confirm"`, because [iOS and macOS name it](navigation.md#close-cancel-and-done-with-the-systems-words). The other hosts need a title there, or an `-exact-fallback-title`. [`lower-control-unnamed`](../../@main/diag/REFERENCE.md#lower-control-unnamed) reports a control that nothing names, and [`lower-control-image-unnamed`](../../@main/diag/REFERENCE.md#lower-control-image-unnamed) a control that shows only an image.
 
-Linux and Windows refuse `aria-labelledby`, so name a control with `aria-label` in an app that ships on either host. Both also refuse `aria-description`, `aria-current`, `aria-required`, `aria-disabled` and `aria-activedescendant`, and `aria-valuetext` except on a [spinbutton of your own](accessibility.md#build-a-stepper). Both accept `aria-describedby`, which describes a control with the text of the elements whose `id`s it lists. On Linux, that works on a button, link, checkbox, switch, slider or text field. [Accessibility and screen readers](accessibility.md#states) shows which states each host reads out.
+Linux and Windows refuse `aria-labelledby`, so name a control with `aria-label` in an app that ships on either host. Both also refuse `aria-description`, `aria-current`, `aria-required` and `aria-disabled`, and `aria-valuetext` except on a [spinbutton of your own](accessibility.md#build-a-stepper). Both accept `aria-describedby`, which describes a control with the text of the elements whose `id`s it lists. On Linux, that works on a button, link, checkbox, switch, slider or text field. Both accept `aria-activedescendant`, which [names the active option](accessibility.md#name-the-active-option-while-a-field-keeps-the-focus) of a combobox. [Accessibility and screen readers](accessibility.md#states) shows which states each host reads out.
 
 A `role` must be an ARIA role: `exact check` refuses a misspelt one, such as `role="buton"` (`lower-unknown-role`). iOS and macOS refuse some roles:
 

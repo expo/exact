@@ -206,3 +206,253 @@ private func checkReleasedTap(_ parent: SessionView, _ wire: String) {
     }
   }
 }
+
+@MainActor
+func checkReturningExit(_ session: SessionView, _ snap: Snapshot, _ wires: [String]) {
+  let parent = UIView(frame: session.bounds)
+  session.addSubview(parent)
+  let host = MotionHost.ensure(on: session)
+  let initial = host.activeGhostCount
+  var generation: UInt32 = 0
+  var scoped = false
+  func mount(_ id: UInt32, _ wire: String, as type: UIView.Type? = UILabel.self) -> CALayer {
+    generation += 1
+    snap.nodes[id] = ExactSceneNode(node: id, generation: generation, width: 100, height: 32)
+    snap.keyframeAnims[id] = ExactSceneKeyframeAnim(node: id, flags: 2)
+    snap.keyframeWires[id] = Array(wire.utf8)
+    let frame = CGRect(x: 0, y: 0, width: 100, height: 32)
+    let layer: CALayer
+    if let type {
+      let view = returningView(session, id, type) ?? type.init()
+      view.frame = frame
+      (view as? UILabel)?.text = "Tooltip"
+      parent.addSubview(view)
+      session.views[id] = view
+      layer = view.layer
+    } else {
+      let returned = returningLayer(session, id)
+      layer = scoped ? scopedPaint(returned) { nil } : returned ?? CALayer()
+      suppressLayerActions(layer)
+      layer.frame = frame
+      parent.layer.addSublayer(layer)
+      session.layers[id] = layer
+    }
+    session.syncMotionApply([id])
+    return layer
+  }
+  func leave(_ id: UInt32) -> CALayer {
+    snap.nodes[id] = nil
+    session.prepareExitMotion(id)
+    session.retireMotion(id)
+    session.views.removeValue(forKey: id)?.removeFromSuperview()
+    session.layers.removeValue(forKey: id)?.removeFromSuperlayer()
+    check(host.activeGhostCount == initial + 1, "expected a single departing picture")
+    return parent.layer.sublayers!.last!
+  }
+  func clear(_ id: UInt32) {
+    session.retireMotion(id)
+    session.views.removeValue(forKey: id)?.removeFromSuperview()
+    session.layers.removeValue(forKey: id)?.removeFromSuperlayer()
+    snap.nodes[id] = nil
+    snap.keyframeAnims[id] = nil
+    snap.keyframeWires[id] = nil
+  }
+  let sample = motionSampler()
+  let sampleDelayed = motionSampler(delays: true)
+  func checkPose(_ layer: CALayer, after time: Double, fraction: Double, opacity: Double) {
+    let shown = sample(layer, time)
+    let t = shown.transform
+    check(abs(Double(shown.opacity) - opacity) < 0.01, "opacity \(shown.opacity) at \(time)")
+    check(abs(t.m41 - 100 * fraction) < 0.01, "translation \(t.m41) at \(time)")
+    check(abs(hypot(t.m11, t.m12) - (1 - fraction / 2)) < 0.01, "scale at \(time)")
+    check(abs(atan2(t.m12, t.m11) * 180 / .pi - fraction * 30) < 0.1, "angle at \(time)")
+  }
+
+  _ = mount(701, wires[0])
+  beginMotionResults(session)
+  let departing = leave(701)
+  let decoration = CALayer()
+  departing.addSublayer(decoration)
+  var cancelled: Bool?
+  MotionResults.of(session).follow(701) { _, finished in
+    cancelled = !finished
+    return true
+  }
+  beginMotionResults(session)
+  let other = mount(701, wires[1])
+  check(
+    departing.superlayer === parent.layer && other.animationKeys()?.isEmpty != false,
+    "a different key with the same number took the exit")
+  checkPose(departing, after: 0.8, fraction: 0.4, opacity: 0.6)
+  session.exitTime += 0.8
+  session.exitPresentation = { sample($0, session.exitTime) }
+  let back = mount(702, wires[0])
+  check(
+    host.activeGhostCount == initial && parent.layer.sublayers?.count == 2,
+    "the returning key still has two copies")
+  session.exitPresentation = { _ in nil }
+  check(back === departing, "the label lost its layer at the turn")
+  check(back.sublayers == [decoration], "the mount should remove only the exit picture")
+  check(other.animationKeys()?.isEmpty != false, "return moved the other key")
+  checkPose(back, after: 0, fraction: 0.4, opacity: 0.6)
+  session.syncMotionApply([702])
+  checkPose(back, after: 0.4, fraction: 0.2, opacity: 0.8)
+  let deadline = Date().addingTimeInterval(5)
+  while cancelled == nil && Date() < deadline {
+    RunLoop.main.run(mode: .default, before: deadline)
+  }
+  check(cancelled == true, "the interrupted exit must report cancellation")
+
+  // Half of the 800 ms return was left. A new 200 ms exit takes 600 ms to undo.
+  session.exitTime += 0.4
+  session.exitPresentation = { sample($0, 0.4) }
+  let again = leave(702)
+  session.exitTime += 0.2
+  session.exitPresentation = { _ in nil }
+  checkPose(again, after: 0.2, fraction: 0.28, opacity: 0.72)
+  let twice = mount(702, wires[0])
+  checkPose(twice, after: 0.3, fraction: 0.14, opacity: 0.86)
+
+  // Without a presentation layer, the session clock supplies the sample.
+  // The new entrance owns opacity for 300 ms. The slide still takes 800 ms.
+  _ = leave(701)
+  session.exitTime += 0.8
+  let entered = mount(701, wires[2])
+  checkPose(entered, after: 0.15, fraction: 0.325, opacity: 0.8)
+  clear(701)
+  clear(702)
+  let renderer = motionRenderer()
+  renderer.layer = session.window!.layer
+  // Detaching the renderer drops the live tracks at the next transaction flush.
+  defer { renderer.layer = nil }
+  parent.layer.speed = 0
+  // A paint layer comes back the same with and without colour scopes.
+  for (type, scopes): (UIView.Type?, Bool) in [
+    (UILabel.self, false), (UIView.self, false), (nil, false), (nil, true),
+  ] {
+    scoped = scopes
+    let source = mount(703, wires[0], as: type)
+    withoutMotionActions {
+      source.opacity = 0.75
+      source.backgroundColor = UIColor.orange.cgColor
+      source.cornerRadius = 8
+      source.zPosition = 3
+      source.anchorPoint = .zero
+    }
+    let box = leave(703)
+    CATransaction.flush()
+    check(box.presentation() != nil, "the exit must have been presented before reclaiming it")
+    session.exitTime += 0.8
+    let returned = mount(703, wires[0], as: type)
+    check(
+      box === returned && box.contents == nil, "the box must reuse its layer without the picture")
+    let implicit = (returned.animationKeys() ?? []).filter { !$0.hasPrefix("exact.") }
+    check(implicit.isEmpty, "implicit animations on the returned box \(implicit)")
+    checkPose(returned, after: 0.4, fraction: 0.2, opacity: 0.725)
+    clear(703)
+  }
+  scoped = false
+
+  // The first entrance has a delay and only a final stop. The second declares 0% twice.
+  for index in [3, 4] {
+    _ = mount(704, wires[0])
+    _ = leave(704)
+    session.exitTime += 0.8
+    let hint = mount(704, wires[index])
+    if index == 3 {
+      let held = sampleDelayed(hint, 0.05).opacity
+      check(abs(held - 0.6) < 0.01, "delayed entrance jumped to \(held)")
+    }
+    let midway = sampleDelayed(hint, index == 3 ? 0.25 : 0.15).opacity
+    check(abs(midway - 0.8) < 0.01, "entrance restarted at its authored opacity, got \(midway)")
+    clear(704)
+  }
+
+  _ = mount(705, wires[5])
+  let tint = leave(705)
+  session.exitTime += 0.8
+  // The presented frame predates the sample on the session clock.
+  let shown = sample(tint, 0.6)
+  session.exitPresentation = { _ in shown }
+  let colored = mount(705, wires[5])
+  session.exitPresentation = { _ in nil }
+  let before = shown.backgroundColor!.components!
+  let after = sample(colored, 0).backgroundColor!.components!
+  check(
+    zip(before, after).allSatisfy { abs($0 - $1) < 0.005 },
+    "color jumped from \(before) to \(after)")
+  clear(705)
+
+  // A 2 s fade and 500 ms slide return separately. The next exit combines them.
+  _ = mount(706, wires[6])
+  _ = leave(706)
+  session.exitTime += 0.8
+  _ = mount(706, wires[0])
+  session.exitTime += 0.2
+  session.exitPresentation = { sample($0, 0.2) }
+  _ = leave(706)
+  session.exitPresentation = { _ in nil }
+  session.exitTime += 0.2
+  let combined = mount(706, wires[0])
+  // After 200 ms back and 200 ms out, the slide still takes 500 ms and the fade 800 ms.
+  let halfway = sample(combined, 0.4)
+  check(abs(halfway.opacity - 0.815) < 0.01, "lost the longer fade, got \(halfway.opacity)")
+  check(abs(halfway.transform.m41 - 12.8) < 0.01, "lost the shorter slide")
+  clear(706)
+
+  func turn(
+    _ index: Int, after time: Double = 0.8, resting: CATransform3D = CATransform3DIdentity
+  ) -> (Double) -> CALayer {
+    mount(707, wires[index]).transform = resting
+    _ = leave(707)
+    session.exitTime += time
+    let back = mount(707, wires[index])
+    back.transform = resting
+    return { sampleDelayed(back, $0) }
+  }
+  func expect(_ shown: CGFloat, _ value: CGFloat, _ what: String) {
+    check(abs(shown - value) < 0.01, "\(what): expected \(value), got \(shown)")
+  }
+  // Of two entrances for one property the last wins. It takes 600 ms here, the first 300 ms.
+  let pair = turn(7)
+  expect(CGFloat(pair(0).opacity), 0.6, "two entrances jumped at the turn")
+  expect(CGFloat(pair(0.3).opacity), 0.8, "two entrances halfway")
+  clear(707)
+  // The last waits 400 ms without a fill, so the first shows until then.
+  let chain = turn(8)
+  expect(CGFloat(chain(0).opacity), 0.6, "an entrance before a delayed one jumped")
+  expect(CGFloat(chain(0.15).opacity), 0.8, "an entrance before a delayed one, halfway")
+  expect(CGFloat(chain(0.55).opacity), 0.5, "the delayed entrance lost its own first frame")
+  clear(707)
+  // The exit fades. The entrance also moves, and has no fill during its delay of 100 ms.
+  let hint = turn(9)
+  expect(CGFloat(hint(0.05).opacity), 0.6, "opacity during the delay")
+  expect(hint(0.05).transform.m41, 0, "a property of the entrance alone moved during the delay")
+  expect(CGFloat(hint(0.25).opacity), 0.8, "opacity after the delay")
+  expect(hint(0.25).transform.m41, 12, "translation after the delay")
+  clear(707)
+  // The scale reaches zero at 40% and stays there. The matrix on screen has no angle.
+  session.exitPresentation = { sample($0, 1) }
+  let flat = turn(10, after: 1)
+  session.exitPresentation = { _ in nil }
+  let grown = flat(0.5).transform
+  expect(atan2(grown.m12, grown.m11) * 180 / .pi, 7.5, "angle after a scale of zero")
+  clear(707)
+  // A turn in space leaves half the width on screen, which is not a scale.
+  snap.transforms[707] = ExactSceneTransform(
+    node: 707, tx: 0, ty: 0, tx_pct: 0, ty_pct: 0, tz: 0, angle: 60, axis_y: 1, axis_z: 0)
+  session.exitPresentation = { sample($0, 0.8) }
+  let tilted = turn(11, resting: CATransform3DMakeRotation(.pi / 3, 0, 1, 0))
+  session.exitPresentation = { _ in nil }
+  expect(tilted(0).transform.m22, 0.8, "height of a tilted box")
+  expect(tilted(0).transform.m11, 0.4, "width of a tilted box")
+  clear(707)
+  snap.transforms[707] = nil
+  // The delay of 400 ms counts only for opacity, which has a first frame to hold.
+  let held = turn(12, after: 1.2)
+  expect(CGFloat(held(0.4).opacity), 0.3 + 0.7 / 3, "opacity over 1200 ms")
+  expect(held(0.4).transform.m41, 20, "translation over 800 ms")
+  clear(707)
+  session.exitPresentation = { $0.presentation() }
+  parent.removeFromSuperview()
+}

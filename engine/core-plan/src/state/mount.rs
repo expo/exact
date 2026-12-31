@@ -348,10 +348,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
             || c.visibility()
                 && links.admission_host().presenter() == crate::AdmissionHost::AndroidCanvas
     }) {
-        if crate::visibility::selected(used)
-            && (crate::visibility::has_changing_panel(p)
-                || columns.projects_visibility() && crate::visibility::fades(p))
-        {
+        if crate::visibility::selected(used) && crate::visibility::has_changing_panel(p) {
             let times =
                 state.live_times.take().map(|t| *t).unwrap_or_else(|| {
                     crate::live_time::LiveTimes::new(columns, host_facts.as_ref())

@@ -21,6 +21,7 @@ pub use documents::run as run_documents;
 #[cfg(feature = "script")]
 pub use script::run as run_script;
 mod actions;
+mod active;
 #[cfg(feature = "activities")]
 pub mod activity;
 mod announce;
@@ -199,6 +200,7 @@ struct WindowState {
     parked: Widgets,
     details: details::Details,
     actions: actions::Offered,
+    active: active::Shown,
     sources: raster::Sources,
     #[cfg(feature = "providers")]
     views: views::Registry,
@@ -566,6 +568,7 @@ async fn session(
         parked: Widgets::new(),
         details: Default::default(),
         actions: Default::default(),
+        active: Default::default(),
         sources: raster::Sources::default(),
         #[cfg(feature = "providers")]
         views: options.views,

@@ -1,6 +1,7 @@
+use crate::build::keep_key;
 use crate::game::{
-    defines, keep_key, keystore_path, manifest, not_the_package, shader_bundle, signer,
-    surface_links, verify_game, GameSizes, Tools,
+    defines, keystore_path, manifest, not_the_package, shader_bundle, signer, surface_links,
+    verify_game, GameSizes, Tools,
 };
 use crate::tests::{elf, manifest_tree, zip};
 use crate::{activity, Product, Result};
