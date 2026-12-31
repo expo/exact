@@ -1042,14 +1042,17 @@ pub fn links_call(package: &str, slice: &str, declared: &str, target: &str) -> b
         (bluetooth::PACKAGE_ID, "core", _) | (sensors::PACKAGE_ID, "core", sensors::HINGE) => {
             matches!(target, "ios" | "android")
         }
-        (media::PACKAGE_ID, media::VIDEO, media::MUTE_VIDEO) => matches!(target, "ios" | "macos"),
         (language_model::PACKAGE_ID, language_model::DOWNLOAD, _)
         | (media::PACKAGE_ID, media::STILL, media::STILL_PHOTO) => target == "android",
         (media::PACKAGE_ID, media::CAMERA, media::PHOTO) => {
             matches!(target, "ios" | "android")
         }
         (media::PACKAGE_ID, media::AUDIO, media::START | media::STOP | media::LEVEL)
-        | (media::PACKAGE_ID, media::VIDEO, media::START_VIDEO | media::STOP_VIDEO)
+        | (
+            media::PACKAGE_ID,
+            media::VIDEO,
+            media::START_VIDEO | media::STOP_VIDEO | media::MUTE_VIDEO,
+        )
         | (media::PACKAGE_ID, media::PLAYBACK, media::PLAYBACK_LEVEL)
         | (browser::PACKAGE_ID, browser::CORE, browser::OPEN)
         | (device::PACKAGE_ID, device::CORE, _)

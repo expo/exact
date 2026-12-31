@@ -8,7 +8,7 @@ before adding a package to
 [`packages` in `app.json`](../contract/reference/APP-JSON.md#packages-and-modules).
 
 Beside them, `@exact/convex` is a TypeScript package for
-[live Convex queries and sign-in](../docs/site/pages/typescript.md#use-convex).
+[live Convex queries, sign-in, paged lists and file uploads](../docs/site/pages/typescript.md#use-convex).
 Import it in `app.ts` and leave it out of `packages`.
 
 ## Where packages run
@@ -200,7 +200,7 @@ export async function whereAmI(): Promise<{ text: string }> {
 |---|---|
 | Web | Those in the table above, except the ones that need a press, plus `writePng` |
 | iOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `subscribePush`, `unsubscribePush`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
-| Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
+| Android | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `getCurrentPosition`, `geolocationPermission`, `isSupported`, `startAudioRecording`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `subscribePush`, `unsubscribePush`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
 | macOS | `canAuthenticate`, `getClientCapabilities`, `getInfo`, `getNetwork`, `isSupported`, `stopAudioRecording`, `stopVideoRecording`, `setVideoRecordingMuted`, `scheduleLocal`, `cancelLocal`, `notificationSettings`, `setAppBadge`, `clearAppBadge`, `translate`, `translationStatus`, `hasProbableWebURL`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
 | Linux | `scheduleLocal`, `cancelLocal`, `writeHtml`, `writeImage`, `writePng` and `writeUrl` |
 | Windows | `scheduleLocal` and `cancelLocal` |
@@ -2653,7 +2653,7 @@ playing `audio`.
 | `startAudioRecording` | none | none | `media.microphone` |
 | `stopAudioRecording` | none | `RecordingOutput` | `media.microphone` |
 | `startVideoRecording` | `facingMode`, `width`, `height`, `frameRate`, `maxDuration` | none | `media.camera`, `media.microphone` |
-| `setVideoRecordingMuted` | on iOS, macOS and the web: `muted: bool` | none | `media.camera`, `media.microphone` |
+| `setVideoRecordingMuted` | `muted: bool` | none | `media.camera`, `media.microphone` |
 | `stopVideoRecording` | none | `RecordingOutput` | `media.camera`, `media.microphone` |
 | `takePhoto` | none | `string` | `media.camera` |
 | `takeStillPhoto` | on Android: none | `string` | `media.camera` |
@@ -2671,7 +2671,7 @@ records for up to 30 seconds.
 The recording clock starts when the first picture and sound are both
 available. On iOS 16, video follows the app window’s orientation at the
 start of the take and defaults to portrait when the orientation is unknown.
-On iOS, macOS and the web, use `setVideoRecordingMuted(muted=true)` for silence and `muted=false` to
+Use `setVideoRecordingMuted(muted=true)` for silence and `muted=false` to
 restore sound. After capture ends, a mute request fails and the file
 remains available. Finish with `send stopped = stopVideoRecording()`, where
 `stopped` is a mutation of shape `RecordingOutput`. The result points to one
@@ -2955,8 +2955,29 @@ no recording to stop, `failure(clip)?.code` reports only `error`.
 Only one recording can run at a time, with or without pictures. A second start
 fails, and the first recording goes on.
 
-`exact check android` refuses `setVideoRecordingMuted`. That call is available
-on iOS, macOS and the web.
+To mute a take on Android, import `setVideoRecordingMuted` from
+`@exact/media` and add these actions to the component above.
+
+```contract
+  action mute:
+    setVideoRecordingMuted(muted=true)
+  action unmute:
+    setVideoRecordingMuted(muted=false)
+```
+
+Bind them with `button "Mute" press=mute` and `button "Unmute" press=unmute`.
+To start quietly on Android, call `setVideoRecordingMuted(muted=true)`
+immediately after `startVideoRecording()` in the same action. Android remembers
+the setting while the camera opens. A mute request after capture ends fails
+with `NotRecording`. You can still collect the file with `stopVideoRecording()`.
+
+The MP4 keeps one AAC track. To keep earlier sound from bleeding into a mute,
+the recorder can silence about a tenth of a second before the tap.
+After a mute, packets without a reliable capture time stay silent until
+Android supplies timestamps again. Android keeps capturing while the recorder
+writes silence, so the microphone privacy indicator stays on where available.
+Muting a take leaves other apps, system microphone settings and audio focus
+alone. Apps without a mute call keep using Android’s `MediaRecorder`.
 
 **Analyze frames during a recording on Android**
 
@@ -3178,10 +3199,11 @@ apps without collections support `scheduleLocal` and `cancelLocal`, and Android
 [push through Firebase](#push-on-android). Linux also supports device-local
 collections and an optional `app.ts` worker. Omit `app.ibc`, `rust.module.package`,
 `host.linux.updates`, `host.linux.drawing`, kept secrets and live activity
-calls such as `startActivity`. Linux reminder windows also exclude command
-controls such as checkboxes and shortcuts, `exactPage`, network requests, remote
-images and other native modules or views. They can use the
-[clipboard](#exactclipboard).
+calls such as `startActivity`. Linux reminder windows also exclude `openWindow`,
+network requests, remote images, other native modules or views and, with a
+collection, `exactPage`. They can use the [clipboard](#exactclipboard),
+[`decorations`](../docs/site/pages/contract-grammar.md#decorations), pointer events
+and controls such as `select` and checkboxes.
 Standalone iOS apps without
 collections or Canvas drawers in `data/` support `scheduleLocal`, `cancelLocal`,
 `notificationSettings` and registration with Apple Push Notification service (APNs).

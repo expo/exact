@@ -145,6 +145,8 @@ const PROPS: &[PropId] = {
         ListItemKey,
         EstimatedItemHeight,
         EstimatedItemWidth,
+        ScrollStart,
+        ScrollFollowEnd,
         ReachMargin,
         Command,
         Commandfor,
@@ -768,6 +770,9 @@ impl Report<'_> {
                 false => self.binding(kind, &binding, site),
             }
         }
+        if exact_core_plan::lists::follows_unwindowed_end(self.plan, id) {
+            self.refuse(FOLLOW.into(), Some(site));
+        }
     }
 
     fn binding(&mut self, on: NodeType, b: &BindingsRow, site: AdmissionSite) {
@@ -839,6 +844,8 @@ impl Report<'_> {
         }
     }
 }
+
+const FOLLOW: &str = "Windows follows the end of a virtualized list only. Put the rows in a `list virtualized=true`, or remove `scrollFollowEnd` for Windows.";
 
 const FIT: &str =
     "Put `text-fit` on a `text` that has a literal `white-space=\"nowrap\"` and no elements inside it. To shrink the title of a `button`, put that `text` in a `button appearance=\"none\"`. Windows keeps the font size of any other text. To cut a long line off, use `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"`.";
