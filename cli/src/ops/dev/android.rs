@@ -170,9 +170,12 @@ impl AndroidRunner {
 
         let (artifact, ext) = if langs == [app_code::Language::Kotlin] {
             let app = self.app.clone();
-            let compiled = self
-                .ensure_kotlin_compiler(&code)
-                .and_then(|worker| worker.compile_dex(&app, minimum, &work.join("kotlin-dex")));
+            let compiled =
+                contract::app_code_plans(&app, None, Some("android")).and_then(|plans| {
+                    self.ensure_kotlin_compiler(&code).and_then(|worker| {
+                        worker.compile_dex(&app, &plans, minimum, &work.join("kotlin-dex"))
+                    })
+                });
             match compiled {
                 Ok((dex, files)) => {
                     self.code_files = files;
@@ -237,9 +240,16 @@ impl AndroidRunner {
             self.code_files = app_code::files(&self.app, &code_work, device.target());
             if has_kotlin {
                 let app = self.app.clone();
-                if let Ok(worker) = self.ensure_kotlin_compiler(&code_work) {
-                    // Warm the JIT once so the first edit stays well under 2 s.
-                    let _ = worker.compile_dex(&app, minimum, &work.join("kotlin-dex-warm"));
+                if let Ok(plans) = contract::app_code_plans(&app, None, Some("android")) {
+                    if let Ok(worker) = self.ensure_kotlin_compiler(&code_work) {
+                        // Warm the JIT once so the first edit stays well under 2 s.
+                        let _ = worker.compile_dex(
+                            &app,
+                            &plans,
+                            minimum,
+                            &work.join("kotlin-dex-warm"),
+                        );
+                    }
                 }
             }
             self.installed = Some(Installed {

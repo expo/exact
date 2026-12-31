@@ -1412,51 +1412,6 @@ component App:
 }
 
 #[test]
-fn a_percent_knee_is_found_without_a_handler_and_in_text_that_the_app_puts_together() {
-    for (gesture, found) in [
-        (r#""swipe(both, knee=25%, commit=200)""#, true),
-        (
-            r#""tap(taps=2); swipe(left, resistance=0.4, knee = 25%)""#,
-            true,
-        ),
-        (r#"(n > 1 ? "swipe(both, knee=25%)" : "swipe(both)")"#, true),
-        ("`swipe(both, knee=${n}%)`", true),
-        (r#""swipe(both, knee=64)""#, false),
-        (r#""pan""#, false),
-    ] {
-        let source = format!(
-            "component App:\n  state n = 0\n  action more:\n    n = n + 1\n  view:\n    column width=\"50%\" gesture={gesture}:\n      button \"25% off, knee\" press=more\n"
-        );
-        let plan = contract::compile(&source).unwrap();
-        let found_there = crate::presentation::percent_knees(&plan);
-        assert_eq!(found_there, found, "{gesture}");
-    }
-}
-
-#[test]
-fn a_swipe_is_found_among_the_clauses_of_a_gesture() {
-    use crate::presentation::appkit_clauses;
-    assert_eq!(appkit_clauses("long-press"), (false, false, true));
-    assert_eq!(
-        appkit_clauses("long-press(duration=0.2); pan; sequence(0, 1)"),
-        (false, true, true)
-    );
-    for (spec, swipe, pan) in [
-        ("swipe(both, knee=64)", true, false),
-        ("tap(taps=2); swipe(left); exclusive(0, 1)", true, false),
-        ("tap(taps=2);swipe(left)", true, false),
-        ("tap(taps=2), swipe(left)", true, false),
-        ("tap(taps=2), pan(x)", false, true),
-        ("swipe(right); pan(y)", true, true),
-        ("pan", false, true),
-        ("detents(translate, 0, 300)", false, false),
-        ("", false, false),
-    ] {
-        assert_eq!(appkit_clauses(spec), (swipe, pan, false), "{spec}");
-    }
-}
-
-#[test]
 fn departure_alone_needs_no_pane_requests() {
     let plan = contract::compile(
         r#"

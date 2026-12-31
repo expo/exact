@@ -537,10 +537,7 @@ impl Args<'_> {
     fn length(&mut self) -> Result<Value, Trap> {
         let n = match &self.values[0] {
             Value::List(xs) => xs.len(),
-            _ => match self.text(0)? {
-                t if t.is_ascii() => t.len(),
-                t => exact_stdlib::text::length(t),
-            },
+            _ => exact_stdlib::text::length(self.text(0)?),
         };
         Ok(Value::Number(n as f64))
     }
@@ -590,19 +587,11 @@ impl Args<'_> {
             self.keep_list(kept.to_vec())
         } else {
             let text = self.text(0)?;
-            if !text.is_ascii() {
-                return Ok(Value::str(&strings::slice(text, start, end)));
-            }
-            let (from, to) = (
-                strings::clamp(start, text.len()),
-                strings::clamp(end, text.len()),
-            );
-            Ok(if from >= to {
-                Value::str("")
-            } else if from == 0 && to == text.len() {
+            let part = strings::slice_view(text, start, end);
+            Ok(if part.len() == text.len() {
                 self.values[0].clone()
             } else {
-                Value::str(&text[from..to])
+                Value::str(&part)
             })
         }
     }
