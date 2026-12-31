@@ -130,18 +130,39 @@ internal fun ExactCanvasView.drawNodeBody(
             target.clipRect(-pastX, -pastY, wPx + pastX, hPx + pastY)
             val scrollX = if (LIST_STRIP) scene.shownScrollX(node) else node.scrollX
             val scrollY = scene.shownScrollY(node)
-            target.translate(-(scrollX * density).roundToInt().toFloat(), -(scrollY * density).roundToInt().toFloat())
+            // A drag or fling moves a recording by whole pixels. Only the remaining
+            // displacement changes where its children fall between pixels.
+            val motion = node.inputToken as? ScrollMotion
+            if (motion != null) {
+                if (scrollX == 0f) motion.x = 0.0
+                if (scrollY == 0f) motion.y = 0.0
+            }
+            val movedX = motion?.x ?: 0.0
+            val movedY = motion?.y ?: 0.0
+            val x = (scrollX - movedX) * density
+            val y = (scrollY - movedY) * density
+            val wholeX = x.roundToInt()
+            val wholeY = y.roundToInt()
+            val restX = (wholeX - x).toFloat()
+            val restY = (wholeY - y).toFloat()
+            val grid = primitives.grid
+            target.translate(
+                -wholeX - (movedX * density).roundToInt() + if (grid.whole) 0f else restX,
+                -wholeY - (movedY * density).roundToInt() + if (grid.whole) 0f else restY,
+            )
             val margin = if (BOX_SHADOWS) maxOf(64f, scene.shadowOutset) else 64f
             val visLeft = scrollX - margin
             val visRight = scrollX + node.shownWidth + margin
             val visTop = scrollY - margin
             val visBottom = scrollY + hPx / density + margin
-            drawChildren(
-                target, node.children, canCache = !node.zooms && !(EXIT_MOTION && scene.exits.recording), cacheDepth = 0,
-                clipLeftDp = visLeft, clipRightDp = visRight,
-                clipTopDp = visTop, clipBottomDp = visBottom,
-                suppressVideoPunch = suppressVideoPunch, skipCovered = true,
-            )
+            grid.within(grid.x + restX, grid.y + restY, grid.whole) {
+                drawChildren(
+                    target, node.children, canCache = !node.zooms && !(EXIT_MOTION && scene.exits.recording), cacheDepth = 0,
+                    clipLeftDp = visLeft, clipRightDp = visRight,
+                    clipTopDp = visTop, clipBottomDp = visBottom,
+                    suppressVideoPunch = suppressVideoPunch, skipCovered = true,
+                )
+            }
             if (drawsFields(target)) (parent as? FieldScrollLayout)?.drawFields(target, node.id)
             if (EXIT_MOTION) scene.exits.draw(scene, target, node.id, primitives)
             target.restoreToCount(scSave)
