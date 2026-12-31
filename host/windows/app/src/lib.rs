@@ -19,6 +19,7 @@ pub const PACKAGE: &str = "app.exact";
 
 /// What the command line asks of a packaged app.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(not(feature = "app-code-background"), derive(Copy))]
 pub enum Request {
     Protocol,
     /// Check the package without opening a window.
@@ -39,26 +40,29 @@ pub enum Request {
 pub type Asked = (Request, Option<PathBuf>);
 
 pub fn request(mut args: impl Iterator<Item = OsString>) -> Result<Asked, String> {
-    let (first, second) = (args.next(), args.next());
     #[cfg(feature = "app-code-background")]
-    if first.as_deref().is_some_and(|a| a == "--clean-background") {
-        if second.is_some() || args.next().is_some() {
-            return Err("too many arguments".into());
+    let (first, package) = {
+        let (first, second) = (args.next(), args.next());
+        if first.as_deref().is_some_and(|a| a == "--clean-background") {
+            if second.is_some() || args.next().is_some() {
+                return Err("too many arguments".into());
+            }
+            return Ok((Request::CleanBackground, None));
         }
-        return Ok((Request::CleanBackground, None));
-    }
-    #[cfg(feature = "app-code-background")]
-    if first.as_deref().is_some_and(|a| a == "--background") {
-        let Some(src) = second.and_then(|s| s.into_string().ok()) else {
-            return Err("missing source name after --background".into());
-        };
-        let package = args.next().map(PathBuf::from);
-        if args.next().is_some() {
-            return Err("too many arguments".into());
+        if first.as_deref().is_some_and(|a| a == "--background") {
+            let Some(src) = second.and_then(|s| s.into_string().ok()) else {
+                return Err("missing source name after --background".into());
+            };
+            let package = args.next().map(PathBuf::from);
+            if args.next().is_some() {
+                return Err("too many arguments".into());
+            }
+            return Ok((Request::Background(src), package));
         }
-        return Ok((Request::Background(src), package));
-    }
-    let package = second.map(PathBuf::from);
+        (first, second.map(PathBuf::from))
+    };
+    #[cfg(not(feature = "app-code-background"))]
+    let (first, package) = (args.next(), args.next().map(PathBuf::from));
     let request = match first.as_deref() {
         None => Request::Open,
         #[cfg(feature = "login-item")]

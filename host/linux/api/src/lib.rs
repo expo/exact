@@ -6,6 +6,7 @@ pub mod activity;
 #[cfg(feature = "app-code")]
 pub mod app_code;
 mod artwork;
+#[cfg(feature = "app-code")]
 pub mod bg_names;
 #[cfg(feature = "facts")]
 pub mod delivery;
