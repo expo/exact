@@ -162,17 +162,31 @@ pub fn run(args: &[String], cwd: &Path) -> Envelope {
 
 /// Without this, an app that declares no `variants` would be built as the released one.
 fn undeclared_variant(op: &spec::OpSpec, request: &exact_op::Request) -> Option<Diagnostic> {
-    if !op.args.iter().any(|arg| arg.name == "variant") {
+    let takes = op.args.iter().any(|arg| arg.name == "variant");
+    let given = takes.then(|| request.string("variant")).flatten();
+    let chosen = contract::variant();
+    let name = given.or(chosen.as_deref())?;
+    let check = op.verb == "check";
+    let grammar = ["grammar-textmate", "grammar-treesitter"];
+    if check && grammar.iter().any(|flag| request.flag(flag))
+        || op.hosts.is_empty() && !op.side_effects.contains(&spec::SideEffect::Spawns)
+    {
         return None;
     }
-    let chosen = contract::variant();
-    let name = request.string("variant").or(chosen.as_deref())?;
-    let start = request.cwd.join(request.target.as_deref().unwrap_or("."));
+    // Only these verbs have a path as their target.
+    let place = match op.verb {
+        "check" => request.string("stdin-as").or(request.target.as_deref()),
+        "test" | "verify" => request.target.as_deref(),
+        _ => None,
+    };
+    let start = request.cwd.join(place.unwrap_or("."));
     let file = start.ancestors().map(|dir| dir.join("app.json"));
-    let json = file
-        .filter_map(|path| std::fs::read(path).ok())
-        .next()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    let json = match file.filter_map(|path| std::fs::read(path).ok()).next() {
+        // The command itself reports a manifest that it cannot read.
+        Some(bytes) => Some(serde_json::from_slice::<Value>(&bytes).ok()?),
+        None if given.is_none() && !matches!(op.verb, "build" | "dev") => return None,
+        None => None,
+    };
     let declared = json.as_ref().map(|json| &json["variants"]);
     if declared.is_some_and(|variants| variants.get(name).is_some()) {
         return None;
@@ -194,7 +208,7 @@ fn undeclared_variant(op: &spec::OpSpec, request: &exact_op::Request) -> Option<
         .fix(Fix::command(
             "Read how to declare a variant",
             Applicability::None,
-            ["exact", "help", op.verb],
+            ["exact", "help", "build"],
         )),
     )
 }

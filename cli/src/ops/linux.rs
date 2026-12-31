@@ -1290,8 +1290,8 @@ fn build_inner(r: &Request, findings: &mut Vec<Diagnostic>) -> Result<Outcome, S
         let text = notice.unwrap_or("Linux x86-64 plan admitted");
         return Ok(Outcome::new(result, text));
     }
-    let output = r.string("out").unwrap_or("target/exact-linux/build");
-    let dir = r.cwd.join(output);
+    let default = format!("target/exact-linux/{}", contract::for_variant("build"));
+    let dir = r.cwd.join(r.string("out").unwrap_or(&default));
     if provider == api::Provider::DrawingActivities {
         if let Some((package, bytes)) = updates
             .as_ref()

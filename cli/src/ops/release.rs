@@ -716,8 +716,8 @@ fn build_admitted(input: &mut std::borrow::Cow<'_, Request>) -> Outcome {
         return usage("--link-resources requires android --host-pack STAGE.");
     }
     let release = request.flag("release");
-    if contract::variant().is_some() && request.string("store-input").is_some() {
-        return usage("A build from --store-input has the identity of its approved input. Leave out --variant and unset EXACT_VARIANT.");
+    if let Some(refusal) = store::refused_variant(request) {
+        return refusal;
     }
     let manifest = contract::Manifest::read_diagnostics(&request.cwd);
     if host_str == "android" {
@@ -910,7 +910,7 @@ fn refused_windows_options(request: &Request, profile: DistributionProfile) -> O
         return Some(usage("Use the direct profile for a Windows build plan."));
     }
     for (name, value) in &request.args {
-        if value.is_some() && !matches!(*name, "profile" | "out") {
+        if value.is_some() && !matches!(*name, "profile" | "out" | "variant") {
             return Some(usage(format!("Windows builds do not accept --{name}.")));
         }
     }

@@ -126,14 +126,14 @@ exact build macos
 exact build macos --variant dev
 ```
 
-The first command builds Notes, `org.example.notes`, in `.exact/build/macos`. The second builds Notes Dev, `org.example.notes.dev`, in `.exact/build/macos-dev`. Every host builds a variant in the same way. For the other commands, such as `exact push`, set `EXACT_VARIANT=dev`. A name that `variants` lacks is refused, and a build without a variant is the same as if the key were absent.
+The first command builds Notes, `org.example.notes`, in `.exact/build/macos`. The second builds Notes Dev, `org.example.notes.dev`, in `.exact/build/macos-dev`. Every host builds a variant in the same way, and its default output folder also ends in `-dev`. For the other commands, such as `exact push`, set `EXACT_VARIANT=dev`. A name that `variants` lacks is refused, and a build without a variant is the same as if the key were absent.
 
 A variant can set these members and no others:
 
 - `idSuffix`, required, follows `app.id`, `host.ios.bundleId` and `host.android.applicationId`, where a hyphen becomes an underscore. Start it with a dot and a letter.
 - `name`, required, replaces `app.name`, `name` and `short_name`.
 - `icons` replaces `icons`, `color_scheme_dark.icons` and `host.ios.icon`.
-- `host.ios.icon` is the variant's own Icon Composer project.
+- `host.ios.icon` is the variant's own Icon Composer project. As in the app itself, it makes `exact check` without a host include iOS.
 - `env` gives values to settings that the app lists in [`env`](#data-build-and-run). They come before `.env.local` and `.env`, and after the process environment.
 
 These follow the id, so the builds do not share them:
@@ -148,9 +148,9 @@ Register what a service knows by id again for the variant: its App ID, App Group
 
 A Rust data source gets the id of the build. If yours returns an id of its own from `app_id`, remove that function. Otherwise a variant is refused, because the two ids differ.
 
-Signed updates also belong to one identity. The app reads `delivery.json`, and the variant `dev` reads `delivery.dev.json`, whose `domain` must be `org.example.notes.dev`. Each build therefore refuses the updates of the other. A variant without this file takes no signed updates.
+Signed updates also belong to one identity. The app reads `delivery.json`, and the variant `dev` reads `delivery.dev.json`, whose `domain` must be `org.example.notes.dev`, the variant's `app.id`, even if a store id differs from it. Each build therefore refuses the updates of the other. A variant without this file takes no signed updates.
 
-`exact build --store-input` refuses a variant, because the approved input fixes the identity.
+`--store-input` and `--from-export` refuse a variant, because the approved input fixes the identity.
 
 ### Draw the app with Exact's renderer
 

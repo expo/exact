@@ -50,7 +50,10 @@ pub(super) fn check(json: &Value, issues: &mut Issues<'_>) {
         .flatten()
         .filter_map(|entry| entry.as_str().or(entry["name"].as_str()))
         .collect();
-    let mut names = vec![json["app"]["name"].as_str().unwrap_or_default().to_owned()];
+    let mut names: Vec<_> = [&json["app"]["name"], &json["name"], &json["short_name"]]
+        .into_iter()
+        .filter_map(|name| name.as_str().map(str::to_owned))
+        .collect();
     let mut suffixes = Vec::new();
     for (key, variant) in variants {
         let at = format!("/variants/{}", segment(key));

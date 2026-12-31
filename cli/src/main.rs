@@ -42,7 +42,9 @@ fn choose_variant() {
     let parsed = std::env::current_dir()
         .ok()
         .and_then(|cwd| exact_cli::parse::parse(&exact_cli::grammar(), &args, &cwd).ok());
-    if let Some(name) = parsed.as_ref().and_then(|(_, r)| r.string("variant")) {
+    // The word can also be the value of another argument of a verb without this one.
+    let variant = parsed.and_then(|(_, request)| request.args.get("variant").cloned().flatten());
+    if let Some(exact_op::Arg::String(name)) = variant {
         std::env::set_var(contract::VARIANT, name);
     }
 }

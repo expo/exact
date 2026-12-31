@@ -106,7 +106,7 @@ fn only_the_listed_members_differ_and_no_two_builds_install_over_each_other() {
         errors.map(|e| e.pointer).collect::<Vec<_>>()
     };
     assert_eq!(refused(|_| {}), [""; 0]);
-    let cases: [(fn(&mut Value), &str); 8] = [
+    let cases: [(fn(&mut Value), &str); 11] = [
         (
             |v| v["variants"]["dev"]["grants"] = json!([]),
             "/variants/dev/grants",
@@ -129,6 +129,26 @@ fn only_the_listed_members_differ_and_no_two_builds_install_over_each_other() {
         ),
         (
             |v| v["variants"]["beta"]["name"] = json!("notes"),
+            "/variants/beta/name",
+        ),
+        (
+            |v| {
+                v["app"]["name"] = json!("Notebook");
+                v["short_name"] = json!("Book");
+                v["variants"]["beta"]["name"] = json!("Notes");
+            },
+            "/variants/beta/name",
+        ),
+        (
+            // The label under an icon on iOS.
+            |v| {
+                v["short_name"] = json!("Book");
+                v["variants"]["beta"]["name"] = json!("Book");
+            },
+            "/variants/beta/name",
+        ),
+        (
+            |v| v["variants"]["beta"]["name"] = json!("\u{FEFF}Beta"),
             "/variants/beta/name",
         ),
         (

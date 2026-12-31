@@ -214,11 +214,18 @@ pub(super) fn check(value: &Value, issues: &mut Issues<'_>) {
             );
         }
     }
-    let name = value.pointer("/app/name").and_then(Value::as_str);
-    if name.is_some_and(|name| name.contains('\u{FEFF}')) {
+    let variants = value["variants"].as_object();
+    let variants = variants.into_iter().flat_map(|names| names.keys());
+    let variants = variants.map(|name| format!("/variants/{}/name", segment(name)));
+    let variants: Vec<_> = variants.collect();
+    for at in ["/app/name".to_owned()].iter().chain(&variants) {
+        let name = value.pointer(at).and_then(Value::as_str);
+        if !name.is_some_and(|name| name.contains('\u{FEFF}')) {
+            continue;
+        }
         issues.add(
             "manifest-value",
-            "/app/name",
+            at,
             "Remove U+FEFF. This byte order mark is invisible, and iOS refuses the signature of an app whose name starts with it.",
         );
     }
@@ -233,9 +240,6 @@ pub(super) fn check(value: &Value, issues: &mut Issues<'_>) {
         "/start_url",
         "/host/ios/localNetworking",
     ];
-    let variants = value["variants"].as_object();
-    let variants = variants.into_iter().flat_map(|names| names.keys());
-    let variants = variants.map(|name| format!("/variants/{}/name", segment(name)));
     for at in texts
         .map(String::from)
         .into_iter()

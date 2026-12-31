@@ -48,11 +48,16 @@ const ICON: &[u8] =
 /// `exact` as a person starts it, which a call of [`run`] cannot show: the process chooses the
 /// variant before it does anything else.
 fn exact(app: &Path, args: &[&str]) -> (bool, Value) {
+    exact_with("", app, args)
+}
+
+/// [`exact`] with `variant` in the environment and an empty standard input.
+fn exact_with(variant: &str, app: &Path, args: &[&str]) -> (bool, Value) {
     let out = Command::new(env!("CARGO_BIN_EXE_exact"))
         .args(args)
         .arg("--json")
         .current_dir(app)
-        .env_remove("EXACT_VARIANT")
+        .env("EXACT_VARIANT", variant)
         .output()
         .unwrap();
     let text = String::from_utf8(out.stdout).unwrap();
@@ -85,15 +90,24 @@ fn identities() {
         "plans": HOSTS.map(|host| plan(host).app_id),
         "staging": HOSTS.map(grants),
         "output": contract::for_variant("macos"),
+        "updates": (["org.example.notes", "org.example.notes.dev"]
+            .map(|domain| contract::check_delivery_domain(app, domain).is_ok())),
     });
     println!("identities {read}");
 }
 
 #[test]
 fn a_variant_is_another_app_on_every_host() {
+    // The domain of an update stream is `app.id`, whatever the stores call the app.
+    let mut app: Value = serde_json::from_slice(&manifest()).unwrap();
+    app["host"] = json!({
+        "ios": { "bundleId": "org.example.notes-ios" },
+        "android": { "applicationId": "org.example.notes_android" }
+    });
+    let app = app.to_string();
     let files: Files = &[
         ("app.contract", SOURCE),
-        ("app.json", &manifest()),
+        ("app.json", app.as_bytes()),
         (".env", b"API_URL=https://notes.example/v1"),
         ("assets/icon.svg", ICON),
     ];
@@ -119,12 +133,13 @@ fn a_variant_is_another_app_on_every_host() {
     let expected = |id: &str, name: &str, scheme: &str, staging: bool, output: &str| {
         json!({
             "macos": [id, name, [scheme]],
-            "ios": [id, name],
-            "android": [id, name],
+            "ios": [id.replace("notes", "notes-ios"), name],
+            "android": [id.replace("notes", "notes_android"), name],
             "linux": [id, name],
             "plans": (vec![id; HOSTS.len()]),
             "staging": (vec![staging; HOSTS.len()]),
             "output": output,
+            "updates": [!staging, true],
         })
     };
     assert_eq!(
@@ -224,6 +239,98 @@ fn a_variant_that_no_one_declared_starts_nothing() {
         assert_eq!(refusal, "app.json declares no variant `dev`", "{verb:?}");
     }
     assert!(!dir.0.join(".exact").exists());
+}
+
+#[test]
+fn the_environment_chooses_a_variant_only_for_commands_about_an_app() {
+    let page: &[u8] = b"component App:\n  view:\n    text \"Hi\"\n";
+    let files: Files = &[
+        ("plain/app.contract", page),
+        (
+            "plain/app.json",
+            br#"{"app":{"id":"org.example.notes","name":"Notes"}}"#,
+        ),
+        ("lone/app.contract", page),
+        ("app/app.contract", page),
+        ("app/app.json", &manifest()),
+    ];
+    let (_, dir) = run("exact version", files);
+    // These verbs have no `--variant`, and `verify` has no host.
+    for args in [&["push"][..], &["verify"], &["open", "/"]] {
+        let (passed, out) = exact_with("dev", &dir.0.join("plain"), args);
+        let refusal = &out["findings"][0]["message"];
+        assert!(!passed, "{args:?}");
+        assert_eq!(refusal, "app.json declares no variant `dev`", "{args:?}");
+    }
+    let (_, out) = exact_with("dev", &dir.0, &["test", "plain"]);
+    let refusal = &out["findings"][0]["message"];
+    assert_eq!(refusal, "app.json declares no variant `dev`");
+    let lone = dir.0.join("lone");
+    for args in [
+        &["check", "--grammar-textmate"][..],
+        &["check", "--grammar-treesitter"],
+        &["check", "app.contract"],
+    ] {
+        let (passed, out) = exact_with("dev", &lone, args);
+        assert!(passed, "{args:?}: {out}");
+    }
+    let (passed, out) = exact_with("dev", &lone, &["build", "web"]);
+    assert!(!passed, "{out}");
+    // Here the word is the text to type.
+    let (_, out) = exact(&lone, &["type", "field", "--text", "--variant"]);
+    assert_eq!(out["verb"], "type");
+    // An editor checks its buffer from the folder above the app.
+    let buffer = ["check", "--stdin", "--stdin-as", "app/app.contract"];
+    let (_, out) = exact(&dir.0, &[&buffer[..], &["--variant", "dev"]].concat());
+    assert!(!out.to_string().contains("declares no variant"), "{out}");
+}
+
+#[test]
+fn a_windows_build_of_a_variant_has_a_folder_of_its_own() {
+    let files: Files = &[
+        (
+            "app.contract",
+            b"component App:\n  view:\n    text \"Hi\"\n",
+        ),
+        ("app.json", &manifest()),
+        ("assets/icon.svg", ICON),
+    ];
+    let (_, dir) = run("exact version", files);
+    let program = |args: &[&str]| {
+        let (passed, out) = exact(&dir.0, &[&["build", "windows", "--plan"], args].concat());
+        assert!(passed, "{out}");
+        let path = PathBuf::from(out["result"]["product_path"].as_str().unwrap());
+        path.strip_prefix(&dir.0).unwrap().to_owned()
+    };
+    let folder = Path::new("target/exact-windows");
+    assert_eq!(program(&[]), folder.join("build/Notes/Notes.exe"));
+    assert_eq!(
+        program(&["--variant", "dev"]),
+        folder.join("build-dev/Notes Dev/Notes Dev.exe")
+    );
+}
+
+#[test]
+fn a_store_package_keeps_the_identity_of_its_approved_input() {
+    let (_, dir) = run("exact version", &[("app.json", &manifest())]);
+    let digest = "a".repeat(64);
+    let approved = ["--store-input", "input", "--expect", &digest];
+    let build = ["build", "ios", "--release", "--profile", "app-store"];
+    let export = ["--from-export", "export", "--eas", "eas.json"];
+    for args in [
+        [&build[..], &approved].concat(),
+        [&["release", "ios"], &approved[..]].concat(),
+        [&["release", "android", "--expect", &digest], &export[..]].concat(),
+    ] {
+        let refused = |variant| {
+            let (passed, out) = exact_with(variant, &dir.0, &args);
+            assert!(!passed, "{args:?}");
+            let message = out["findings"][0]["message"].as_str().unwrap();
+            message.contains("identity of its approved input")
+        };
+        assert!(refused("dev"), "{args:?}");
+        assert!(!refused(""), "{args:?}");
+    }
 }
 
 /// Each build takes updates from a stream of its own, so that neither installs one of the other.
