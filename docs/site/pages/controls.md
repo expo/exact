@@ -391,7 +391,7 @@ A border needs a style. As in CSS, `border-width=1 border-color="-exact-separato
 
 On macOS a field without a `height` is as tall as AppKit draws it, with its border: 24 points at the default size, and more with a larger font. A `textarea` has room for its `rows` inside its border. A `padding` above or below a field shares the room of the border, so a small one changes nothing. With a look of its own, a field is as tall as its line and its padding.
 
-On iOS and macOS an `input` without a `height` keeps the line of its own font whatever it holds, as in a browser, so the page does not move while a person types. Thai vowel and tone marks, stacked Tibetan letters and Arabic with vowel marks can be taller than that line. The field shows them past its line, in the text and in the placeholder. Give it a `padding` to keep them inside its border:
+On iOS and macOS, an `input` without a `height` keeps the height of its own font as you type. Thai vowel and tone marks, stacked Tibetan letters and Arabic vowel marks can extend past that line, in both the text and the placeholder. Give the field enough `padding` to keep them inside its border.
 
 ```contract
 component App:
@@ -501,12 +501,15 @@ In standalone iOS and macOS apps, leave out `line-height` in a plain text area t
 
 ```contract
 component App:
-  state note = "One\nปู่ฎุ๋  بَّْٰٓ\nthree"
+  state name = "بَّْٰٓ"
+  state note = "ปู่ฎุ๋  بَّْٰٓ  Tiếng Việt  🧩"
   view:
-    textarea bind=note aria-label="Note" field-sizing="content" font-size=16
+    column gap=24 padding=24:
+      input bind=name aria-label="Name" font-size=40 padding=24
+      textarea bind=note aria-label="Note" font-size=16 height=24 padding=4
 ```
 
-For a fixed height, allow enough space after padding for the tallest line. If that line won’t fit, the editor keeps its original height and marks can clip. With Poppins loaded, the emoji can make the middle line taller here. The editor scrolls inside its 72 px box.
+A fixed text area scrolls inside its box. Even when the padding leaves less room than one line needs, you can scroll to see its highest and lowest marks. To see them all at once, increase the height or use `field-sizing="content"`. With Poppins loaded, the emoji can make the middle line taller here.
 
 ```contract
 component App:

@@ -47,11 +47,15 @@ fn line_sources(entry: &str) -> [String; 8] {
         ]
         .concat(),
         read("swift/TextStyle.swift"),
-        ["GrowingTextArea", "InsetTextField"]
+        ["GrowingTextArea", "Field", "InsetTextField"]
             .map(|name| {
                 let source = read(&format!("swift/{name}.swift"));
-                let (control, _) = source.split_once("extension SessionView").unwrap();
-                control.to_owned()
+                let end = if name == "Field" {
+                    "/// Fields and text areas"
+                } else {
+                    "extension SessionView"
+                };
+                source.split_once(end).unwrap().0.to_owned()
             })
             .join("\n"),
         [
@@ -322,16 +326,10 @@ fn every_line_has_the_height_that_its_fonts_give() {
             "FAIL: editor ink",
         ),
         (
-            LABELS,
-            "box.above + box.below <= available",
-            "true",
-            "FAIL: fixed text area ignored padding",
-        ),
-        (
             EDITOR,
-            " - textContainerInset.top - textContainerInset.bottom",
-            "",
-            "FAIL: fixed text area ignored padding",
+            "editorFallback(textLayoutManager, fallback)",
+            "editorFallback(textLayoutManager, fallback && hints?.content_sizing == 1)",
+            "FAIL: fixed text area lost a tall line under padding",
         ),
         (
             EDITOR,
@@ -344,12 +342,6 @@ fn every_line_has_the_height_that_its_fonts_give() {
             "hints?.content_sizing == 1 && lineRoom",
             "lineRoom",
             "FAIL: fixed text area overrode authored height",
-        ),
-        (
-            EDITOR,
-            "- adjustedContentInset.top - adjustedContentInset.bottom)",
-            ")",
-            "FAIL: fixed text area ignored scroll insets",
         ),
         (
             EDITOR,
@@ -375,6 +367,12 @@ fn every_line_has_the_height_that_its_fonts_give() {
             "paragraph.field < 2 && ",
             "",
             "FAIL: text area breaks",
+        ),
+        (
+            EDITOR,
+            "height = ceil(ink.maxY) - font.descender",
+            "height = 0",
+            "FAIL: input cuts",
         ),
         (
             EDITOR,

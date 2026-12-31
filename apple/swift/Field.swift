@@ -1,5 +1,62 @@
 import UIKit
 
+/// UITextField clips stacked marks to the backing surface of its line, even when the field
+/// has padding. Give TextKit a taller line and move its top up to keep the same baseline.
+class LineTextField: UITextField {
+  private var rise: CGFloat = 0
+  private var overhang: CGFloat = 0
+
+  override func layoutSubviews() {
+    // Writing the paragraph style during composition would commit the marked text.
+    if markedTextRange == nil, let font {
+      let empty = !hasText
+      let shown = empty ? placeholder : (isSecureTextEntry ? nil : text)
+      fitLine(shown ?? "", font, placeholder: empty)
+    }
+    super.layoutSubviews()
+  }
+
+  private func fitLine(_ value: String, _ font: UIFont, placeholder: Bool) {
+    var height: CGFloat = 0
+    overhang = 0
+    if !value.utf8.allSatisfy({ $0 < 128 }) {
+      let words = NSAttributedString(string: value, attributes: [.font: font])
+      let ink = CTLineGetImageBounds(CTLineCreateWithAttributedString(words), nil)
+      if !ink.isEmpty {
+        overhang = max(0, ceil(ink.maxY - font.ascender), ceil(font.descender - ink.minY))
+        if !placeholder && ink.maxY > font.ascender {
+          height = ceil(ink.maxY) - font.descender
+        }
+      }
+    }
+    guard height > 0 || rise > 0 else { return }
+    let scale = max(1, traitCollection.displayScale)
+    rise = max(0, floor(height * scale) - floor(font.lineHeight * scale)) / scale
+    if rise == 0 { height = 0 }
+    let base = defaultTextAttributes[.paragraphStyle] as? NSParagraphStyle ?? .default
+    guard base.minimumLineHeight != height else { return }
+    let style = base.mutableCopy() as! NSMutableParagraphStyle
+    style.minimumLineHeight = height
+    defaultTextAttributes[.paragraphStyle] = style
+  }
+
+  override func textRect(forBounds bounds: CGRect) -> CGRect {
+    // UIKit centers the taller line in the original field and adds its extra ascent above it.
+    super.textRect(forBounds: bounds.insetBy(dx: 0, dy: -rise / 2).offsetBy(dx: 0, dy: -rise))
+  }
+
+  override func editingRect(forBounds bounds: CGRect) -> CGRect {
+    // The editor also scrolls its caret into view. Leave it room on both sides during typing.
+    let room = max(rise, overhang)
+    return super.editingRect(
+      forBounds: bounds.insetBy(dx: 0, dy: -room).offsetBy(dx: 0, dy: -rise / 2))
+  }
+
+  override func placeholderRect(forBounds bounds: CGRect) -> CGRect {
+    super.placeholderRect(forBounds: bounds).insetBy(dx: 0, dy: -overhang)
+  }
+}
+
 /// Fields and text areas share composition, controlled writes and events (LLP 1245.000 S2).
 @MainActor
 protocol TextInputView: UIView, UITextInput {

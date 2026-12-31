@@ -1,6 +1,4 @@
-@inline(__always) private func resizeEditorLines<T>(
-  _: @autoclosure () -> T, available: @autoclosure () -> CGFloat
-) {}
+@inline(__always) private func resizeEditorLines<T>(_: @autoclosure () -> T) {}
 @inline(__always) private func editorFallback<T>(_: T, _: @autoclosure () -> Bool) {}
 
 class MacGrowingArea: MacGrowingBase {
@@ -11,24 +9,14 @@ class MacGrowingArea: MacGrowingBase {
   var growingHeight: CGFloat? {
     didSet {
       if (oldValue == nil) != (growingHeight == nil) {
-        resizeLinesToViewport()
         enclosingScrollView?.scrollerStyle = NSScroller.preferredScrollerStyle
       }
       if growingHeight != oldValue { refit() }
     }
   }
 
-  override var textContainerInset: NSSize {
-    didSet {
-      if textContainerInset.height != oldValue.height { resizeLinesToViewport() }
-    }
-  }
-
   override var minSize: NSSize {
-    didSet {
-      refit()
-      resizeLinesToViewport()
-    }
+    didSet { refit() }
   }
 
   private func refit() {
@@ -38,14 +26,7 @@ class MacGrowingArea: MacGrowingBase {
 
   override func setFrameSize(_ size: NSSize) {
     super.setFrameSize(fitted(size))
-    resizeLinesToViewport()
-  }
-
-  private func resizeLinesToViewport() {
-    resizeEditorLines(
-      textLayoutManager,
-      available: growsWithText
-        ? .infinity : minSize.height - 2 * textContainerInset.height)
+    resizeEditorLines(textLayoutManager)
   }
 
   private func fitted(_ size: NSSize) -> NSSize {
@@ -86,7 +67,7 @@ class MacGrowingArea: MacGrowingBase {
       height = fixed ?? line?.height ?? 0
     }
     editorFallback(textLayoutManager, fallback)
-    resizeLinesToViewport()
+    resizeEditorLines(textLayoutManager)
     let leadingEnabled = !fallback && !(own != nil && height > 0)
     if textLayoutManager?.usesFontLeading != leadingEnabled {
       textLayoutManager?.usesFontLeading = leadingEnabled
