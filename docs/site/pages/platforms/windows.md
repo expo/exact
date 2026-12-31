@@ -742,6 +742,10 @@ Up to four visible videos have players at once. The others show their `poster` u
 
 On an unmetered connection, `-exact-video-start="best"` asks Windows to start with the largest HLS rendition that fits the box in screen pixels. With `object-fit="cover"`, one dimension can extend beyond the box. If none fits, the player starts with the smallest. Give each rendition a `RESOLUTION` and `BANDWIDTH`. For a master larger than 128 KiB or a metered connection, Windows chooses the start. It can change quality during playback.
 
+The next video with `-exact-video-start="best"` in the same window starts at the largest rendition that both fits its box and needs at most 80% of the best rate of the last four segments, if they came in the last 30 seconds. In the feed above, after a segment that came at 2 Mbit/s, a clip with 360p at 0.9 Mbit/s and 1080p at 6 Mbit/s starts at 360p, also in a large box. If no rendition that fits needs so little, it starts at the cheapest of them. The app compares `AVERAGE-BANDWIDTH` if the playlist has it, and `BANDWIDTH` otherwise. A clip that is already loading keeps its start.
+
+With or without the attribute, and on a metered connection too, the app asks Windows to go no higher than the smallest rendition that fills the box in screen pixels, because a larger one looks no sharper there. The limit follows the box when it changes. With `object-fit="none"` there is no limit, because each rendition shows at its own size. A master larger than 128 KiB has no limit either.
+
 ## Choose a folder
 
 With `webkitdirectory=true` the button opens the system's folder dialog. `change` receives every file in the folder and its subfolders that `accept` takes:
