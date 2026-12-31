@@ -159,7 +159,7 @@ impl Uniform {
     /// A node shows something in a part of the page, which may hide all that is under it.
     pub fn shows(&mut self, id: u32, kind: Kind, seen: Rect, hides: bool) {
         match kind {
-            Kind::Canvas => self.sheets.paint(seen),
+            Kind::Canvas | Kind::Video | Kind::WebView => self.sheets.paint(seen),
             _ if kind.drawn_by_role() => self.sheets.paint(seen),
             _ => self.sheets.show(id, seen, hides),
         }

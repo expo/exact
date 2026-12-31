@@ -79,11 +79,12 @@ fn seeded_a_video_stays_out_of_what_the_player_cannot_follow() {
     let turned = page("row rotate=5:\n        video \"assets/a.mp4\"");
     assert!(refused(&turned, &App::default()).contains("a `video`"));
 
-    let clip = page("video \"assets/a.mp4\"");
+    let clip = page("video \"assets/a.mp4\" poster=\"assets/a.png\" ended=next");
     let mut app = App::default();
-    assert!(admit(&clip, &app).is_ok());
-    app.uniform = true;
-    assert!(refused(&clip, &app).contains("Remove `renderer`"));
+    for uniform in [false, true] {
+        app.uniform = uniform;
+        assert_eq!(admit(&clip, &app).unwrap().name(), "video");
+    }
 }
 
 #[test]
