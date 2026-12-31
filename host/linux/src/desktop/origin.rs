@@ -770,6 +770,13 @@ impl Display {
                     opener: _opener,
                     ..
                 } => {
+                    let kind = self.scene.item(id).map(|item| item.node.kind);
+                    // Only a file input opens while the page does not show it.
+                    if kind != Some(exact_scene::Kind::File as u32)
+                        && !crate::host::displayed(&self.scene, id)
+                    {
+                        continue;
+                    }
                     #[cfg(feature = "tray")]
                     if self.placed.as_ref().is_some_and(|p| p.holds(_opener)) {
                         self.asks.push_back(tray::Ask::Show);

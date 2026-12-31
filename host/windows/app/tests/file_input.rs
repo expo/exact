@@ -523,3 +523,24 @@ fn a_key_opens_a_file_a_colour_or_a_list() {
     let kind = page.host.find("kind");
     assert_eq!(page.host.take_opened(), kind);
 }
+
+#[test]
+fn an_action_that_changes_the_page_opens_a_picker_too() {
+    let mut page = open(
+        r#"component App:
+  state asked = 0
+  action ask(from: string):
+    asked = asked + 1
+    showPicker("docs")
+  view:
+    column keydown=ask:
+      button "Import" press=ask("press") testId="import"
+      text `${asked}`
+      input id="docs" type="file" display="none" aria-label="Document"
+"#,
+    );
+    click(&mut page, "import");
+    assert!(page.host.take_file().is_some());
+    send(&mut page, Input::Typed('o', Held::NONE, false));
+    assert!(page.host.take_file().is_some());
+}

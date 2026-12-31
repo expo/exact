@@ -425,19 +425,42 @@ fn attach(panel: &Panel) {
             let open = |w: &Window| w.title().is_some_and(|t| t == "Document") && w.is_visible();
             let dialog = all.filter(open).find(|w| w.cursor().is_none());
             let shown = dialog.as_ref().and_then(|w| w.transient_for());
-            let _ = tx.send(shown.map(|parent| parent.is_visible()));
+            let _ = tx.send(shown.map(|parent| parent.is_visible() && !minimized(&parent)));
             dialog.filter(|_| close).inspect(|w| w.close());
         });
         rx.recv_timeout(Duration::from_secs(20)).unwrap()
     };
-    panel.put_away();
-    panel.window(false);
-    panel.click("Attach");
-    panel.until("the file dialog", |_| dialog(false).is_some());
-    assert_eq!(dialog(true), Some(true), "the window is back");
-    panel.until("the end of the dialog", |_| dialog(false).is_none());
-    panel.rest();
-    panel.window(true);
+    for minimizes in [false, true] {
+        if minimizes {
+            minimize(panel);
+        } else {
+            panel.put_away();
+            panel.window(false);
+        }
+        panel.click("Attach");
+        panel.until("the file dialog on the window", |_| {
+            dialog(false) == Some(true)
+        });
+        dialog(true);
+        panel.until("the end of the dialog", |_| dialog(false).is_none());
+        panel.rest();
+        panel.window(true);
+    }
+}
+
+fn minimized(window: &Window) -> bool {
+    let surface = window.surface().and_downcast::<gdk::Toplevel>();
+    surface.is_some_and(|s| s.state().contains(gdk::ToplevelState::MINIMIZED))
+}
+
+/// Unmap the window as a window manager does, which these displays lack.
+fn minimize(panel: &Panel) {
+    let title = on_gtk(|w| w.title().unwrap());
+    let status = std::process::Command::new("xdotool")
+        .args(["search", "--onlyvisible", "--name", &title, "windowunmap"])
+        .status();
+    assert!(status.unwrap().success());
+    panel.until("the minimized window", |_| on_gtk(minimized));
 }
 
 fn returns(panel: &mut Panel) {

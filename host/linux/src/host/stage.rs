@@ -754,6 +754,10 @@ impl<
                 ..
             } = command
             {
+                // Only a file input opens while the page does not show it.
+                if self.kind(id) != Some(Kind::File) && !self.displayed(id) {
+                    continue;
+                }
                 // The panel took the front from the window that the picker belongs to.
                 #[cfg(all(feature = "status-item", feature = "kept-window"))]
                 if self.placed.as_ref().is_some_and(|p| p.holds(_opener)) {
@@ -1326,7 +1330,11 @@ impl<
         if let Some(revision) = revision {
             let shown = self.acknowledgement(revision);
             self.engine.acknowledge(shown);
-            #[cfg(any(feature = "commands", feature = "surface-snapshots"))]
+            #[cfg(any(
+                feature = "commands",
+                feature = "surface-snapshots",
+                feature = "toggles"
+            ))]
             {
                 let commands = self.engine.take_acknowledged_host_commands(shown);
                 self.resolved_commands(commands);

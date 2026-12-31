@@ -458,7 +458,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
             // A timer or an answer leaves its commands in the session. One can use the last press.
             #[cfg(exact_show_picker)]
-            if self.window.picker.is_some() {
+            if self.calls_picker() {
                 self.collect_host_commands(None);
             }
             let text = |s: &str| alloc::vec![Value::str(s)];

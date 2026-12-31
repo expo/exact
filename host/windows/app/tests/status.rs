@@ -3,7 +3,7 @@
 mod support;
 use exact_windows::{
     status::{Face, Status},
-    Display,
+    Display, Input,
 };
 use exact_windows_app::Standard;
 use support::*;
@@ -232,4 +232,51 @@ fn a_choice_in_the_notification_area_brings_the_window_to_its_picker() {
     show(&mut display);
     assert_eq!(display.host.take_window(), None);
     assert!(display.host.take_file().is_some());
+}
+
+const HIDDEN: &str = r##"component App:
+  state open = false
+  action unseen:
+    showPicker("tint")
+  action list:
+    open = true
+    showPicker("kind")
+  view:
+    column:
+      button -exact-menu="status" popovertarget="tools" aria-label="Tools":
+        image "symbol:star"
+      column id="tools" popover="auto" role="menu":
+        button "Color" press=unseen popovertarget="tools" popovertargetaction="hide"
+        button "Kind" press=list popovertarget="tools" popovertargetaction="hide"
+      column display=(open ? "flex" : "none"):
+        input id="tint" type="color" value="#336699" aria-label="Tint"
+      if open:
+        select id="kind" value="tea" aria-label="Kind" testId="kind":
+          option "Tea" value="tea"
+"##;
+
+#[test]
+fn a_choice_for_a_picker_that_cannot_open_leaves_the_window_away() {
+    let mut display = open(HIDDEN);
+    display.host.take_window();
+    pick(&mut display, 0, Some(0));
+    assert_eq!(display.host.take_window(), None);
+    assert_eq!(display.host.take_opened(), None);
+}
+
+/// The list opens at the box that the returned window has painted.
+#[test]
+fn a_choice_opens_a_list_that_it_mounts_in_a_minimized_window() {
+    let mut display = open(HIDDEN);
+    display.host.take_window();
+    send(&mut display, Input::Size(0, 0));
+    pick(&mut display, 0, Some(1));
+    assert_eq!(display.host.take_window(), Some(true));
+    send(&mut display, Input::Size(320, 200));
+    let kind = display.host.find("kind").unwrap();
+    let painted = display.host.presented().unwrap();
+    let mut controls = painted.controls.iter();
+    let place = controls.find(|c| c.node == kind).expect("a painted list");
+    assert!(!place.rect.intersect(place.clip).is_empty());
+    assert_eq!(display.host.take_opened(), Some(kind));
 }
