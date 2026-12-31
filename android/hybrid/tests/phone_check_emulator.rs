@@ -92,11 +92,19 @@ impl OwnedEmulator {
             "Android emulator binary missing at {}",
             emu_bin.display()
         );
-        let sys_rel = "system-images/android-36.1/google_apis_playstore/arm64-v8a/";
+        let (target, tag, display, play_store) = if sdk
+            .join("system-images/android-36.1/google_apis_playstore/arm64-v8a")
+            .is_dir()
+        {
+            ("android-36.1", "google_apis_playstore", "Google Play", true)
+        } else {
+            ("android-36", "google_apis", "Google APIs", false)
+        };
+        let sys_rel = format!("system-images/{target}/{tag}/arm64-v8a/");
         assert!(
-            sdk.join(sys_rel).is_dir(),
-            "Android 36.1 arm64 system image missing at {}",
-            sdk.join(sys_rel).display()
+            sdk.join(&sys_rel).is_dir(),
+            "install the Android 36 Google APIs arm64 image at {}",
+            sdk.join(&sys_rel).display()
         );
 
         let home = PathBuf::from(std::env::var_os("HOME").expect("HOME"));
@@ -108,14 +116,14 @@ impl OwnedEmulator {
         fs::create_dir_all(&avd_dir).expect("create temp AVD dir");
 
         let ini_body = format!(
-            "avd.ini.encoding=UTF-8\npath={}\npath.rel=avd/{name}.avd\ntarget=android-36.1\n",
+            "avd.ini.encoding=UTF-8\npath={}\npath.rel=avd/{name}.avd\ntarget={target}\n",
             avd_dir.display()
         );
         fs::write(&avd_ini, ini_body).expect("write AVD .ini");
 
         let config_body = format!(
             "AvdId={name}\n\
-             PlayStore.enabled=true\n\
+             PlayStore.enabled={play_store}\n\
              abi.type=arm64-v8a\n\
              avd.ini.displayname={name}\n\
              avd.ini.encoding=UTF-8\n\
@@ -150,9 +158,9 @@ impl OwnedEmulator {
              skin.dynamic=yes\n\
              skin.name=1080x2400\n\
              skin.path=1080x2400\n\
-             tag.display=Google Play\n\
-             tag.id=google_apis_playstore\n\
-             target=android-36.1\n\
+             tag.display={display}\n\
+             tag.id={tag}\n\
+             target={target}\n\
              vm.heapSize=336\n"
         );
         fs::write(avd_dir.join("config.ini"), config_body).expect("write AVD config.ini");
@@ -541,9 +549,6 @@ fn ensure_apk(root: &Path) -> PathBuf {
         }
     }
     let apk = root.join("target/phone-check/android/app.apk");
-    if apk.is_file() {
-        return apk;
-    }
     let out_dir = apk.parent().unwrap();
     fs::create_dir_all(out_dir).expect("create target/phone-check/android");
     let exact = root.join("target/debug/exact");
