@@ -577,7 +577,7 @@ component App:
 
 ## Signed updates
 
-Place the release operator's [`delivery.json`](../../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates) in the app directory. For the first build, match `domain` to `app.id`, set `target` to `"linux"` and omit `embedded_bundle_id`. Use runtime ABI 1, the current plan format, schema version 1 and empty grants and linked capabilities.
+Place the release operator's [`delivery.json`](../../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates) in the app directory. For the first build, match `domain` to `app.id`, set `target` to `"linux"` and omit `embedded_bundle_id`. Use runtime ABI 1, the current plan format, schema version 1 and empty grants and linked capabilities. A [variant](../../../@main/contract/reference/APP-JSON.md#install-a-development-build-beside-the-app) takes updates only with a file of its own, such as `delivery.dev.json`.
 
 For an ordinary GTK app, run this command from the clone to install the update presenter beside `exact`. The presenter requires `signed-live`, `signed-network` and `orientation` even for next-launch updates, because an update can use more than the first release. The first two enable `signed-updates` automatically.
 

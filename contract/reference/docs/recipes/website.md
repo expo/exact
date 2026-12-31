@@ -51,6 +51,9 @@ Give a JSON-LD script its object as `text`. For analytics requests, add the rece
 origin to `host.web.csp.connect-src`. On server-driven screens, omit `host.web.csp`
 and keep only metadata, discovery links and scripts from `assets/` files in `host.web.head`.
 See [the complete example](../../APP-JSON.md#add-tags-to-every-page).
+To count `utm_source` and the like, send
+`performance.getEntriesByType("navigation")[0].name` as the address of the first page view.
+`location` loses such parameters when the page's router starts.
 
 ## A setting
 
@@ -74,4 +77,6 @@ build makes `exact test`, `exact dev`, and `exact build web` rebuild.
 it `path("planet", id) + "#details"`, or `link href="#details"` on that page;
 `fragment(top(nav))` reads it, and a test opens there with `at "/planet/7#details"`. A query
 follows the path: `` path("home") + `?q=${encodeURIComponent(v)}` `` (raw, `A&B` reads back
-`A`), read with `searchParam(top(nav), "q")`.
+`A`), read with `searchParam(top(nav), "q")`. Or declare it on the route:
+`home "/" ?q: string = ""`. The router takes any other parameter out of the address, so a web
+module does not find it in `location.search`.

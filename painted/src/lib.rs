@@ -198,6 +198,9 @@ pub struct Part<'a> {
     /// The tops of other parts, which this one leaves out with what is in them. The list has
     /// [`APART`] in the place of each.
     pub apart: &'a [u32],
+    /// The tops, in order, of other parts that this one shows in their places itself, turned, scaled or
+    /// moved. The list has [`POSED`] in the place of each, with its own opacity.
+    pub posed: &'a [u32],
     /// Nodes in order, each with its opacity. Only the scene of a native host says this itself.
     pub faded: &'a [(u32, f32)],
     /// Nodes in order whose opacity can change while the page is shown. They count as translucent where
@@ -313,7 +316,14 @@ impl Accum<'_> {
             let around = self.part.around(s, node).next();
             let faded = around.and_then(|around| self.faded(s, around));
             let within = clipper(s, self.part, node);
-            self.display.push(Drawing::apart(node, within, faded));
+            self.display
+                .push(Drawing::apart(node, within, faded, APART));
+            return true;
+        }
+        if self.part.top != Some(node) && self.part.posed.binary_search(&node).is_ok() {
+            let (within, faded) = (clipper(s, self.part, node), self.faded(s, node));
+            self.display
+                .push(Drawing::apart(node, within, faded, POSED));
             return true;
         }
         let list = if layer(s, node) && self.part.top != Some(node) {
@@ -421,7 +431,12 @@ impl Accum<'_> {
 impl Drawing {
     /// Stands in the list where the view of another part is, over what is before it and under what
     /// is after it.
-    fn apart(node: u32, within: Option<u32>, faded: Option<Arc<Faded>>) -> Self {
+    fn apart(
+        node: u32,
+        within: Option<u32>,
+        faded: Option<Arc<Faded>>,
+        what: &'static str,
+    ) -> Self {
         Self {
             node,
             rectangle: (0., 0., 0., 0.),
@@ -435,7 +450,7 @@ impl Drawing {
             colour: None,
             figure: None,
             drawn_by_role: None,
-            unread: Some(APART),
+            unread: Some(what),
             clip: Clip::Unclipped,
             within,
             faded,
@@ -445,6 +460,8 @@ impl Drawing {
 
 /// [`Drawing::unread`] of the top of another part.
 pub const APART: &str = "a part of the page in a view of its own";
+/// [`Drawing::unread`] of the top of another part that this one shows itself.
+pub const POSED: &str = "a box that a transform moves";
 /// [`Drawing::unread`] of what a view of its own shows.
 pub const VIEWS: [&str; 4] = ["a canvas", "a native view", "a web view", "a video"];
 /// [`Drawing::unread`] of a box with a shadow that [`Shadow`] does not hold: that of its text or its

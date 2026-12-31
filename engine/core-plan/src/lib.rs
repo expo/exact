@@ -287,6 +287,10 @@ pub fn input_record(
     data: Option<&str>,
     composing: bool,
 ) -> Value {
+    let (direction, affinity) = match direction {
+        "upstream" | "downstream" => ("none", direction),
+        _ => (direction, "automatic"),
+    };
     Value::record(vec![
         value.clone(),
         Value::Bool(checked),
@@ -297,6 +301,7 @@ pub fn input_record(
         data.map_or(Value::NONE, |s| Value::some(Value::str(s))),
         Value::Bool(false),
         Value::Bool(composing),
+        Value::str(affinity),
     ])
 }
 
