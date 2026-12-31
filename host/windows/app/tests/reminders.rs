@@ -292,3 +292,36 @@ fn seeded_a_click_for_a_removed_page_opens_the_apps_start_url() {
     page.says("Inbox");
     assert_eq!(page.display.host.take_window(), Some(true));
 }
+
+#[test]
+fn badge_calls_reach_the_provider() {
+    let source = r#"use setAppBadge, clearAppBadge from "PACKAGE"
+component App:
+  action unread:
+    setAppBadge(count=12)
+  action read:
+    clearAppBadge()
+  action reset:
+    setAppBadge(count=0)
+  view:
+    column:
+      text "Inbox"
+      button "Unread" id="unread" press=unread
+      button "Read" id="read" press=read
+      button "Reset" id="reset" press=reset
+"#;
+    let (send, calls) = mpsc::channel();
+    let service = badge::Badges(
+        move |count| send.send(count).map_err(|e| e.to_string()),
+        None,
+    );
+    let mut page = open(Box::new(service), "/", source);
+    page.says("Inbox");
+    for (button, expected) in [("unread", 12), ("read", 0), ("unread", 12), ("reset", 0)] {
+        click(&mut page.display, button);
+        assert_eq!(
+            calls.recv_timeout(Duration::from_secs(20)).unwrap(),
+            expected
+        );
+    }
+}

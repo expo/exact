@@ -81,6 +81,8 @@ pub(crate) mod popover;
 pub mod shell;
 #[cfg(feature = "custom-sidebar")]
 pub(super) mod sidebar;
+#[cfg(feature = "taskbar-badge")]
+pub(crate) mod taskbar;
 #[cfg(feature = "system-theme")]
 mod theme;
 #[cfg(feature = "tray")]
@@ -138,8 +140,13 @@ pub(crate) fn high_contrast() -> bool {
 /// The window of `process` that shows its page. Its dialogs have other classes.
 #[cfg(any(feature = "modules", feature = "resident"))]
 fn window_of(process: u32) -> Option<HWND> {
+    windows_of(process).next()
+}
+
+#[cfg(any(feature = "modules", feature = "resident"))]
+fn windows_of(process: u32) -> impl Iterator<Item = HWND> {
     let mut hwnd = null_mut();
-    loop {
+    std::iter::from_fn(move || loop {
         hwnd = unsafe { FindWindowExW(null_mut(), hwnd, w!("ExactWindow"), null()) };
         if hwnd.is_null() {
             return None;
@@ -149,7 +156,7 @@ fn window_of(process: u32) -> Option<HWND> {
         if owner == process {
             return Some(hwnd);
         }
-    }
+    })
 }
 
 fn error(operation: &str) -> String {
@@ -328,6 +335,8 @@ pub unsafe fn client_size(hwnd: HWND) -> Result<(u32, u32), String> {
 pub(super) type Drag = std::sync::Arc<std::sync::Mutex<Option<i32>>>;
 
 struct Port {
+    #[cfg(feature = "taskbar-badge")]
+    taskbar: taskbar::Taskbar,
     #[cfg(feature = "surfaces")]
     ime: Box<ime::Ime>,
     #[cfg(feature = "shell")]
@@ -525,6 +534,8 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     #[cfg(feature = "global-shortcuts")]
     let mut app = app;
     let port = Box::new(Port {
+        #[cfg(feature = "taskbar-badge")]
+        taskbar: taskbar::Taskbar::new()?,
         #[cfg(feature = "surfaces")]
         ime: Default::default(),
         #[cfg(feature = "shell")]
@@ -776,6 +787,10 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     let sender = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Port;
     if sender.is_null() {
         return DefWindowProcW(hwnd, message, wparam, lparam);
+    }
+    #[cfg(feature = "taskbar-badge")]
+    if hwnd == (*sender).hwnd {
+        (*sender).taskbar.handle(hwnd, message, wparam);
     }
     #[cfg(any(
         feature = "clipboard-image",
