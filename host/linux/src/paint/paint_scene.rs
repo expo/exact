@@ -118,8 +118,13 @@ impl Painted {
         let panel = companion.panel(menu.root.node);
         let named = companion.anchor(menu.root.node);
         let named = named.and_then(|id| self.anchors.iter().find(|b| b.0 == id && !b.2.is_empty()));
-        if named.is_some() || panel.is_some_and(|p| p.anchored) {
+        if named.is_some() || panel.is_some() && companion.anchored(menu.root.node) {
             return named.map(|b| b.1);
+        }
+        // The source of an action need not be a control.
+        if menu.command.is_some() {
+            let source = |b: &&(u32, Rect, Rect)| b.0 == menu.opener.node && !b.2.is_empty();
+            return self.anchors.iter().find(source).map(|b| b.1);
         }
         let button = self.controls.iter().find(|c| {
             c.node == menu.opener.node && (panel.is_none() || !c.rect.intersect(c.clip).is_empty())
@@ -208,7 +213,10 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             .flat_map(|m| m.layers())
             .filter(|b| !cfg!(feature = "status-item") || !view.companion.system_menu(b.root.node))
     };
-    let named = menus().filter_map(|m| view.companion.anchor(m.root.node));
+    let named = menus().flat_map(|m| {
+        let source = m.command.map(|_| m.opener.node);
+        view.companion.anchor(m.root.node).into_iter().chain(source)
+    });
     let mut out = Painted::empty(frame);
     out.controls = controls.unwrap_or_default();
     out.anchors = named
@@ -384,7 +392,13 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
             continue;
         };
         let record = item.node;
-        let (x, y) = if let Some(menu) = menu {
+        let (x, y) = if menu.is_some_and(|m| view.companion.centred(m)) {
+            let middle = |all: i32, own: f32| ((all as f32 - own) / 2.).max(0.).round();
+            (
+                middle(bounds.w, record.width),
+                middle(bounds.h, record.height),
+            )
+        } else if let Some(menu) = menu {
             let opener = menu.opener.node;
             let r = match out.menu_anchor(view.companion, menu) {
                 Some(anchor) => anchor,

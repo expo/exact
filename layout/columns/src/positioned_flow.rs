@@ -960,15 +960,7 @@ impl ParentPiece {
         if exact_layout_block::positioned(style) {
             return;
         }
-        let rect = f.overflow_for_parent(style);
-        self.bounds = cut::union(
-            self.bounds,
-            LayoutRect {
-                x: rect.x + child.offset.x,
-                y: rect.y + child.offset.y,
-                ..rect
-            },
-        );
+        self.bounds = super::include_overflow(self.bounds, &f, style, child.offset);
         drop(f);
         self.append(&ctx.arena, parent, child);
     }

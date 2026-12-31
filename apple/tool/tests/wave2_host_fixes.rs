@@ -1097,9 +1097,36 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
         + &fs::read_to_string(repo_root().join("apple/panes/SidebarList.swift")).unwrap()
         + guide;
     let file = tmp.path().join("Lines.swift");
-    let sim = acquire_simulator();
+    let sim = own_simulator::create(Path::new("xcrun"), "iPad");
     for (name, before, after) in [
         ("positive", "", ""),
+        (
+            "rotor-start",
+            "item?.targetElement === (forward ? row : control)",
+            "true",
+        ),
+        ("rotor-target", "forward ? control : row", "row"),
+        (
+            "rotor-edit",
+            "area.isEditable && area.isUserInteractionEnabled",
+            "true",
+        ),
+        ("rotor-picker", "return table.visibleCells", "return []"),
+        (
+            "rotor-hidden",
+            "$0.isHidden || $0.accessibilityElementsHidden",
+            "false",
+        ),
+        (
+            "rotor-detach",
+            "detail?.viewIfLoaded?.accessibilityCustomRotorsBlock = nil",
+            "",
+        ),
+        (
+            "rotor-modal",
+            "primary.presentedViewController == nil, detail.presentedViewController == nil",
+            "true",
+        ),
         (
             "sheet",
             "return GroupedLines.pageColour",

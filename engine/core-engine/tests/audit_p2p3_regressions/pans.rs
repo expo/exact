@@ -25,6 +25,9 @@ fn pan_deltas_preserve_the_scroll_axis_and_release_velocity() {
       view testId="drag" pan=move panrelease=lift pancancel=restore touch-action="pan-y" height=50
       view testId="free" pan=move height=50
       view testId="edge" direction="rtl" pan=move -exact-pan-start="inline-start 20.5px" height=50
+      button "Stop" testId="stop" -exact-pan-start="none"
+      box testId="plain" -exact-pan-start=(dx == 0 ? "auto" : "none") height=50
+      view testId="maybe" -exact-pan-start=(dx == 0 ? "auto" : "none") touch-action="pan-x" height=50
       view testId="blocked" pan=move inert=true height=50
       view testId="scroll" touch-action="pan-x" height=50
 "#,
@@ -47,6 +50,13 @@ fn pan_deltas_preserve_the_scroll_axis_and_release_velocity() {
         [3 | 4 | 8 | 16, 4, 2]
     );
     assert_eq!(policy(edge), (20.5f32.to_bits() << 1) | 64 | 4);
+    // An element without a pan can keep out the pan around it.
+    assert_eq!(policy(find_node(&mut engine, "stop")), 64);
+    let plain = find_node(&mut engine, "plain");
+    // Both states keep the same view, even when no other style needs the row.
+    assert_eq!(policy(plain), 0);
+    let maybe = find_node(&mut engine, "maybe");
+    assert_eq!(policy(maybe), 2);
     let pan = NativeEvent::named("pan").unwrap();
     let mut send = |node, kind, value: &str| {
         let generation = snap.item(node).unwrap().node.generation;
@@ -98,6 +108,10 @@ fn pan_deltas_preserve_the_scroll_axis_and_release_velocity() {
             Some(&exact_plan::Value::Number(expected))
         );
     }
+    let revision = engine.take_revision().unwrap().unwrap();
+    snap.apply(&revision).unwrap();
+    assert_eq!(snap.row::<Transform>(plain).unwrap().0.touch_action, 64);
+    assert_eq!(snap.row::<Transform>(maybe).unwrap().0.touch_action, 2 | 64);
 }
 
 #[cfg(exact_native)]

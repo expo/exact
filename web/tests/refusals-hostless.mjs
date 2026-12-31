@@ -138,7 +138,7 @@ export async function run(p,html,door){
     for(const handler of [...handlers,interception.handler].filter(Boolean))await handler();
   }
   // Nothing has a size here, so every page is outside the flow and none is measured.
-  const context=vm.createContext({document,navigation,MutationObserver,scrollX:0,scrollY:0,requestAnimationFrame(){},scrollTo(){},
+  const context=vm.createContext({navigator:{onLine:true},document,navigation,MutationObserver,scrollX:0,scrollY:0,requestAnimationFrame(){},scrollTo(){},
     getComputedStyle:()=>({visibility:'visible',position:'fixed'}),console,crypto,AbortController,DOMException,structuredClone,performance,
     location,URL,URLSearchParams,history:{state:null,length:1,pushState(state,_,url){this.state=state;this.length++;go(url);},replaceState(state,_,url){this.state=state;go(url);},back(){},forward(){},go(){}},
     addEventListener(name,f){listeners.set(name,f);},

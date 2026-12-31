@@ -968,3 +968,41 @@ fn a_cut_inside_the_margin_after_a_static_position_leaves_only_the_end_edge() {
         }
     }
 }
+
+/// A block across two columns of 50 by 20, with a child that starts 80 in. In the pinned browser the
+/// block's scroll width is 81 where the child is 1 wide, and 50 where the child is 0 wide or 0 high.
+/// A positioned box in the block makes no difference.
+#[test]
+fn an_empty_child_does_not_widen_the_overflow_of_a_piece() {
+    for positioned in [false, true] {
+        for (width, height, right) in [(1., 5., 81), (0., 5., 50), (9., 0., 50)] {
+            let mut tree = SimpleTree::default();
+            let mut columns = container(2, Some(20.), ColumnFill::Auto);
+            columns.size[0] = LengthValue::Px(100.);
+            let root = tree.insert(None, columns);
+            let mut cut = block(None);
+            if positioned {
+                cut.position = Position::Relative;
+            }
+            let cut = tree.insert(Some(root), cut);
+            tree.insert(Some(cut), block(Some(30.)));
+            let mut child = block(Some(height));
+            child.size[0] = LengthValue::Px(width);
+            child.margin[3] = LengthValue::Px(80.);
+            tree.insert(Some(cut), child);
+            if positioned {
+                let mut child = block(Some(2.));
+                child.position = Position::Absolute;
+                child.size[0] = LengthValue::Px(2.);
+                tree.insert(Some(cut), child);
+            }
+            let mut job = LayoutReleases::default().into_job(1, 1, tree, registry());
+            let id = run(&mut job, root).0.unwrap();
+            let last = job.arena().get(id).children.iter().last().unwrap().fragment;
+            let piece = job.arena().get(last);
+            assert_eq!((piece.node, piece.index), (cut, 1));
+            let end = piece.overflow.x + piece.overflow.width;
+            assert_eq!(end.raw(), right * 64, "{width} x {height}, {positioned}");
+        }
+    }
+}

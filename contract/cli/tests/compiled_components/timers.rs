@@ -806,3 +806,114 @@ fn identical_timer_gates_already_share_one_body() {
         .iter()
         .any(|d| plan.str(d.name).starts_with("@gate:")));
 }
+
+#[test]
+fn framed_task_infers_and_delivers_action_prop_captures() {
+    let keyed = r#"component App:
+  state k = "first"
+  view:
+    Child(label=k)
+
+component Child(label: string):
+  state seen = ""
+  action act:
+    seen = label
+  view:
+    column:
+      TimerArm(on=true, ms=50, fire=act) key=0
+      text seen testId="out"
+
+component TimerArm(on: bool, ms: number, fire: action):
+  state frame = 0
+  task arm when on:
+    after(ms, go)
+  action go:
+    fire()
+  view:
+    view display="none"
+"#;
+    let mut r = boot(contract::compile(keyed).unwrap()).unwrap();
+    assert_eq!(texts(&r, ["out"]), [Some("".into())]);
+    r.advance(50.).unwrap();
+    assert_eq!(texts(&r, ["out"]), [Some("first".into())]);
+
+    let for_row = r#"component App:
+  state names = ["a", "b"]
+  state log = ""
+  action record(item: string):
+    log = log + item
+  view:
+    column:
+      text log testId="log"
+      for name in names key=name:
+        Row(onDone=record(name))
+
+component Row(onDone: action):
+  state done = false
+  task arm mount:
+    after(50, go)
+  action go:
+    done = true
+    onDone()
+  view:
+    text (done ? "ok" : "-")
+"#;
+    let mut r = boot(contract::compile(for_row).unwrap()).unwrap();
+    assert_eq!(texts(&r, ["log"]), [Some("".into())]);
+    r.advance(50.).unwrap();
+    assert_eq!(texts(&r, ["log"]), [Some("ab".into())]);
+
+    let incompatible = for_row.replace("record(name)", "record(1)");
+    assert_eq!(
+        contract::compile(&incompatible).unwrap_err().id,
+        "type-argument"
+    );
+}
+
+/// A `match` that holds a `select` is read again once its subject has a type. The task of a row
+/// in it then types its callback, and the callback types the action it calls.
+#[test]
+fn framed_task_takes_a_capture_from_a_match_typed_late() {
+    let src = r#"type Deck = { id: Id<Deck> }
+component App:
+  state deck = parseId<Deck>("a")
+  state picked = none
+  state kept = ""
+  action init(id):
+    picked = some(id)
+  action choose(value):
+    deck = value
+  action keep(id: Id<Deck>):
+    kept = formatId(id)
+  view:
+    column:
+      text kept testId="kept"
+      match picked:
+        some(id):
+          column:
+            select value=id change=choose aria-label="Deck":
+              option "A" value=parseId<Deck>("a")
+            for row in ["one"] key=row:
+              Row(onDone=keep(id))
+      button "Go" press=init(parseId<Deck>("a")) testId="go"
+
+component Row(onDone: action):
+  state done = false
+  task arm mount:
+    after(50, go)
+  action go:
+    done = true
+    onDone()
+  view:
+    text (done ? "ok" : "-")
+"#;
+    let untyped = src.replace("keep(id: Id<Deck>)", "keep(id)");
+    for src in [src, &untyped] {
+        let mut r = boot(contract::compile(src).unwrap()).unwrap();
+        let go = find_by_test_id(&r, "go").unwrap();
+        r.dispatch(go, Event::Press).unwrap();
+        assert_eq!(texts(&r, ["kept"]), [Some("".into())]);
+        r.advance(50.).unwrap();
+        assert_eq!(texts(&r, ["kept"]), [Some("a".into())]);
+    }
+}

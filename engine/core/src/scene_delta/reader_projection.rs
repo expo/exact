@@ -322,8 +322,9 @@ impl ReaderProjection {
             let name = node.properties.string(StringProperty::TestId)?;
             Some((node.id, node.number, name))
         };
-        let named = self.nodes.at(slot, |h| name(&self.nodes.read_row(h)));
-        if named.flatten() != node.as_ref().and_then(name) {
+        let tested = prior.is_some_and(|(_, sets)| sets[Members::Tested as usize]);
+        let named = tested.then(|| self.nodes.at(slot, |h| name(&self.nodes.read_row(h))));
+        if named.flatten().flatten() != node.as_ref().and_then(name) {
             self.names += 1;
         }
         let old_number = prior.map(|(number, _)| number);

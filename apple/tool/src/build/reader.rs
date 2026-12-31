@@ -41,6 +41,17 @@ fn scripted(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
         .any(|b| b.is_prop(PropId::Sandbox) && b.direct_text(plan) == Some("allow-scripts"))
 }
 
+/// Readers that also report steps the document starts by itself.
+pub fn automatic_links(plan: &Plan) -> Vec<usize> {
+    exact_core_plan::native_tables::listeners(plan, EventKind::Navigate)
+        .filter(|(_, node)| {
+            exact_core_link::reader::reports_all(plan, node)
+                && !exact_core_link::reader::web_page(plan, node)
+        })
+        .map(|(id, _)| id.0 as usize + 1)
+        .collect()
+}
+
 /// Only a link from a document that runs scripts needs a native tap.
 pub fn tapped_links(plan: &Plan) -> Vec<usize> {
     exact_core_plan::native_tables::listeners(plan, EventKind::Navigate)
@@ -91,6 +102,7 @@ pub struct Reader {
     pub navigations: Vec<usize>,
     pub pages: Vec<(usize, bool)>,
     pub taps: Vec<usize>,
+    pub automatic: Vec<usize>,
     pub losses: Vec<usize>,
     pub messages: Vec<usize>,
     pub closes: Vec<usize>,
@@ -120,6 +132,7 @@ impl Reader {
             navigations: on(EventKind::Navigate),
             pages: pages(plan),
             taps: tapped_links(plan),
+            automatic: automatic_links(plan),
             losses: on(EventKind::Navigateerror),
             messages: on(EventKind::Message),
             closes: on(EventKind::Close),
@@ -138,6 +151,7 @@ impl Reader {
             navigations,
             pages,
             taps,
+            automatic,
             losses,
             messages,
             closes,
@@ -259,6 +273,7 @@ impl Reader {
         ? ReaderTapGate(localPolicy: policy, height: height)
         : ReaderLinkGate(localPolicy: policy, height: height)
 "#];
+            !automatic.is_empty() => [&format!("      gate.reportsAll = [UInt32]({automatic:?}).contains(doc)\n")];
             local_links => [r#"      gate.report = { send(SceneNativeEvent.navigate, nil, $1, $0) }
       return gate
 "#];
