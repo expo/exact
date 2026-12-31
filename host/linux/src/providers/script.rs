@@ -324,6 +324,8 @@ impl Running {
             return self.finish(answer, reply);
         }
         let key = answer.key();
+        #[cfg(feature = "reminders")]
+        let mut reminders = Vec::new();
         for request in call.take_requests() {
             if matches!(&*request.operation, NEXT | CLOSE) {
                 self.read(key, &request);
@@ -392,9 +394,24 @@ impl Running {
             asked.push(package);
             let admitted = self.gate.admit(export, &args, given, reply);
             drop(live);
-            if let Some((package, job)) = admitted {
+            #[cfg_attr(not(feature = "reminder-clicks"), allow(unused_mut))]
+            if let Some((package, mut job)) = admitted {
+                #[cfg(feature = "reminders")]
+                if package == super::NOTIFICATIONS {
+                    // Answers go to the script. A later click goes to the window that called it.
+                    #[cfg(feature = "reminder-clicks")]
+                    {
+                        job.context.opener = Some(super::Opener(Arc::downgrade(answer.mailbox())));
+                    }
+                    super::reminders::queue(&mut reminders, job);
+                    continue;
+                }
                 self.gate.dispatch(package, job);
             }
+        }
+        #[cfg(feature = "reminders")]
+        for job in reminders {
+            self.gate.dispatch(super::NOTIFICATIONS, job);
         }
         self.calls.insert(key, (answer, call));
     }

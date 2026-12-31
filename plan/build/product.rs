@@ -195,6 +195,7 @@ fn readers(plan: &str) -> Selection {
             visit_visible: general,
             swipe_groups: general,
             action_calls: general,
+            bottom_bar: general,
             dials: general,
         };
         return Selection {

@@ -81,6 +81,24 @@ pub fn origin(url: &str) -> Option<&str> {
     Some(&url[..scheme.len() + 3 + authority.len()])
 }
 
+/// The servers that the app reads, where an address from data can name a picture or a video.
+pub(super) fn origins(plan: &Plan) -> BTreeSet<String> {
+    let urls = plan.fetches.iter().map(|f| plan.str(f.url));
+    let read = urls.filter(|url| read_url(url)).filter_map(origin);
+    read.map(str::to_owned).collect()
+}
+
+const POSTER: &str =
+    "On Linux, a `poster` cannot be a symbol. Name a picture, such as \"assets/cover.jpg\".";
+
+/// Whether `binding` names a picture that shows only for a while: the placeholder of an image or
+/// the poster of a video. An empty one names none.
+pub fn stand_in(binding: &exact_plan::BindingsRow) -> bool {
+    [PropId::ImagePlaceholder, PropId::Poster]
+        .iter()
+        .any(|&prop| exact_core_plan::BindingKey::is_prop(binding, prop))
+}
+
 // Prove the whole domain of a direct row.field over a fixed list. The
 // publication fold emits the same literal records as a Contract derive.
 fn row_images(
@@ -320,6 +338,12 @@ impl Images {
         !self.urls.is_empty() || !self.origins.is_empty()
     }
 
+    /// Whether a picture comes from an `https` address.
+    pub fn secure(&self) -> bool {
+        let mut places = self.urls.iter().chain(&self.origins);
+        places.any(|place| place.starts_with("https://"))
+    }
+
     pub fn permits(&self, url: &str) -> bool {
         read_url(url)
             && (self.urls.contains(url) || origin(url).is_some_and(|o| self.origins.contains(o)))
@@ -353,14 +377,18 @@ impl Images {
         let inline = exact_core_plan::run_images(plan);
         for (index, node) in plan.nodes.iter().enumerate() {
             for item in node.bindings.iter().map(|id| plan.binding(id)) {
-                let stand_in = item.id == PropId::ImagePlaceholder as u16;
-                if item.kind != BindingKind::Prop
-                    || !(stand_in || item.id == PropId::ImageSource as u16)
-                {
+                let stand_in = stand_in(&item);
+                let poster = exact_core_plan::BindingKey::is_prop(&item, PropId::Poster);
+                let drawn = |path: &str| match poster && path.starts_with("symbol:") {
+                    true => Err(POSTER),
+                    false => Ok(()),
+                };
+                if !stand_in && !exact_core_plan::BindingKey::is_prop(&item, PropId::ImageSource) {
                     continue;
                 }
                 if let Some(id) = direct(plan.code(item.expr), Opcode::Str) {
                     let path = plan.str(exact_plan::StrId(id));
+                    drawn(path)?;
                     let resolved = icons::resolve_source(plan, path);
                     let path = resolved.as_deref().unwrap_or(path);
                     if saves && own_file(path) || stand_in && path.is_empty() {
@@ -379,9 +407,8 @@ impl Images {
                 let remote = |keys: &BTreeSet<String>| keys.iter().any(|s| read_url(s));
                 if domain.as_ref().is_none_or(remote) {
                     // Only an authored fetch can authorize a computed URL.
-                    let urls = plan.fetches.iter().map(|f| plan.str(f.url));
-                    for url in urls.filter(|url| read_url(url)) {
-                        images.origins.insert(origin(url).unwrap().to_owned());
+                    if images.origins.is_empty() {
+                        images.origins = origins(plan);
                     }
                     // A module can answer the address of a picture that it saved or read.
                     if images.origins.is_empty() && !((saves || pastes) && domain.is_none()) {
@@ -389,7 +416,12 @@ impl Images {
                         return Err(reason.into());
                     }
                 }
+                if poster && domain.is_none() {
+                    // The icons of the app are no posters.
+                    continue;
+                }
                 for value in packaged_sources(plan, domain) {
+                    drawn(&value)?;
                     if !(saves && own_file(&value) || stand_in && value.is_empty()) {
                         images.require(&value, false, false)?;
                     }

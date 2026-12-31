@@ -1,4 +1,7 @@
 //! The app's Vulkan canvases. Each generation owns its thread and its return channel (LLP 1009).
+pub(crate) mod composition;
+#[cfg(any(windows, test))]
+pub(crate) mod imm;
 use super::{Host, Input, Sources};
 use display::surface_worker as thread;
 use display::{frame::Grid, keymap::Value, Picture};
@@ -8,6 +11,7 @@ use thread::{Inbox, Input as Pass, Key, Output, Point, Said};
 type Wake = Arc<dyn Fn() + Send + Sync>;
 
 enum Reply {
+    Caret([f32; 3]),
     Words(Said),
     Picture(Picture),
 }
@@ -50,8 +54,8 @@ impl Output for Out {
         // The Windows accessibility tree uses the canvas's aria-label.
     }
 
-    fn caret(&self, _place: [f32; 3]) {
-        // The host passes on no drafts, whose list of words would go there.
+    fn caret(&self, place: [f32; 3]) {
+        self.send(Reply::Caret(place));
     }
 }
 
@@ -62,6 +66,7 @@ struct Live {
     args: Vec<u8>,
     inbox: Arc<Inbox>,
     replies: mpsc::Receiver<Reply>,
+    text: Option<Box<composition::Text>>,
     focused: bool,
     shown: bool,
     captured: bool,
@@ -85,6 +90,7 @@ impl Live {
         }
         self.focused = focused;
         if !focused {
+            self.cancel();
             for code in self.keys.drain(..) {
                 self.inbox.push(Pass::Key(Key::up(code, 0)));
             }
@@ -169,6 +175,7 @@ impl Canvases {
             inbox,
             replies,
             pans,
+            text: None,
             focused: false,
             shown: false,
             captured: false,
@@ -213,6 +220,10 @@ impl Canvases {
             }
             while let Ok(said) = live.replies.try_recv() {
                 match said {
+                    Reply::Caret(place) => {
+                        live.text.get_or_insert_with(Default::default).caret = place;
+                        continue;
+                    }
                     Reply::Picture(picture) => {
                         host.surface_picture(node, generation, Some(picture));
                         live.pending = true;
@@ -255,8 +266,9 @@ impl Canvases {
         &mut self,
         host: &mut Host<C>,
         pixels: (u32, u32),
+        client: (u32, u32),
     ) -> Result<(), String> {
-        let shown = host.surface_engine().shown_surfaces();
+        let shown = host.shown_surfaces();
         self.live.retain(|live| {
             let keep = shown
                 .iter()
@@ -320,9 +332,23 @@ impl Canvases {
                 live.shown = visible.is_some();
                 live.inbox.push(Pass::Show(live.shown));
             }
+            let types = host
+                .companion()
+                .nodes
+                .get(&node)
+                .and_then(|m| m.preferences.as_ref())
+                .and_then(|p| p.input_mode.as_deref())
+                .is_some_and(|m| m.eq_ignore_ascii_case("text"));
+            live.accepts_text(types);
             live.focus(live.shown && host.focus() == Some(node));
             if let Some(place) = visible {
                 let rect = grid.rect(place.rect);
+                if let Some(text) = live.text.as_mut().filter(|t| t.enabled) {
+                    // The software frame can be stretched to fit the client.
+                    let client = Grid::new(host.size(), client);
+                    let origin = client.rect(place.rect);
+                    text.place(origin.x, origin.y, client.scale());
+                }
                 if rect.w > 0 && rect.h > 0 {
                     live.inbox
                         .resize(([rect.w as u32, rect.h as u32], grid.scale().0));
@@ -419,6 +445,9 @@ impl Canvases {
             }
             Input::Physical(key) => {
                 if let Some(live) = self.live.iter_mut().find(|l| l.focused) {
+                    if !key.down && live.typing() && !live.keys.contains(&key.code) {
+                        return false;
+                    }
                     live.keys.retain(|&code| code != key.code);
                     if key.down {
                         live.keys.push(key.code);
@@ -603,6 +632,219 @@ mod tests {
     use super::*;
     use crate::{Display, Held};
 
+    fn focused(mode: &str) -> (Display, Vec<Out>) {
+        let (mut page, out) = mount(&format!(
+            "component App:\n  view:\n    canvas surface=term() inputmode=\"{mode}\" width=60 height=20\n"
+        ));
+        send(&mut page, Input::Down(5, 5));
+        send(&mut page, Input::Up(5, 5));
+        page.view.surfaces.live[0].inbox.inputs();
+        (page, out)
+    }
+
+    #[test]
+    fn candidate_tracks_client_pixels_without_a_redraw() {
+        let (mut page, out) = focused("text");
+        let tick = page.targets().capture(Input::Tick);
+        send(&mut page, Input::Resize((150, 150), 144));
+        out[0].caret([8., 4., 10.]);
+        let input = page.receive(tick).unwrap().unwrap();
+        assert!(matches!(input, Input::Tick));
+        page.dispatch(input, |_, _| panic!("unexpected redraw"))
+            .unwrap();
+        assert_eq!(page.view.surfaces.target().unwrap().area, [12, 6, 15]);
+    }
+
+    #[test]
+    fn enabling_text_uses_the_last_reported_cursor() {
+        let (mut page, out) = focused("none");
+        out[0].caret([8., 4., 10.]);
+        send(&mut page, Input::Tick);
+        let canvases = &mut page.view.surfaces;
+        for _ in 0..2 {
+            assert!(canvases.target().is_none());
+            let live = &mut canvases.live[0];
+            live.accepts_text(true);
+            live.text.as_mut().unwrap().place(12, 30, (1.5, 1.5));
+            assert_eq!(canvases.target().unwrap().area, [24, 36, 15]);
+            canvases.live[0].accepts_text(false);
+        }
+    }
+
+    #[test]
+    fn minimizing_retires_the_candidate_target() {
+        let (mut page, out) = focused("text");
+        assert!(page.view.surfaces.target().is_some());
+        send(&mut page, Input::Size(0, 0));
+        out[0].caret([8., 4., 10.]);
+        send(&mut page, Input::Tick);
+        assert!(page.view.surfaces.target().is_none());
+    }
+
+    #[test]
+    fn empty_results_cancel_only_one_open_draft() {
+        use composition::Update;
+        let (mut page, _out) = focused("text");
+        let live = &mut page.view.surfaces.live[0];
+        use windows_sys::Win32::UI::Input::Ime::{GCS_COMPSTR, GCS_RESULTSTR};
+        let empty = || imm::decode(GCS_RESULTSTR, |_, _| 0);
+        live.compose(empty());
+        live.compose(Update {
+            draft: Some("に".into()),
+            ..Default::default()
+        });
+        live.compose(empty());
+        live.compose(imm::decode(GCS_COMPSTR, |_, _| 0));
+        live.compose(empty());
+        let heard = live.inbox.inputs();
+        assert!(
+            matches!(&heard[..], [Pass::Draft(_), Pass::Commit(s)] if s.is_empty()),
+            "{heard:?}"
+        );
+    }
+
+    #[test]
+    fn canvas_composition() {
+        use composition::Update;
+        for mode in ["text", "none"] {
+            let (mut page, _out) = focused(mode);
+            let live = &mut page.view.surfaces.live[0];
+            let inbox = live.inbox.clone();
+            for draft in ["に", "日本"] {
+                live.compose(Update {
+                    draft: Some(draft.into()),
+                    ..Default::default()
+                });
+            }
+            live.compose(Update {
+                result: Some("日本".into()),
+                ..Default::default()
+            });
+            live.compose(Update {
+                end: true,
+                ..Default::default()
+            });
+            send(&mut page, key_down("KeyA"));
+            let heard = inbox.inputs();
+            if mode == "none" {
+                assert!(matches!(&heard[..], [Pass::Key(_)]));
+                continue;
+            }
+            assert!(
+                matches!(&heard[..], [Pass::Draft(a), Pass::Draft(b), Pass::Commit(c), Pass::Key(_)] if a=="に" && b=="日本" && c=="日本"),
+                "{heard:?}"
+            );
+            let live = &mut page.view.surfaces.live[0];
+            live.compose(Update {
+                draft: Some("に".into()),
+                ..Default::default()
+            });
+            live.compose(Update {
+                end: true,
+                ..Default::default()
+            });
+            live.compose(Update {
+                draft: Some("中".into()),
+                ..Default::default()
+            });
+            send(&mut page, Input::BlurCanvas);
+            assert!(
+                matches!(&inbox.inputs()[..], [Pass::Draft(_),Pass::Commit(a),Pass::Draft(_),Pass::Commit(b),Pass::Key(_),Pass::Focus(false)] if a.is_empty() && b.is_empty())
+            );
+        }
+    }
+
+    #[test]
+    fn turning_off_text_cancels_the_draft_and_keeps_keys() {
+        let (mut page, _out) = focused("text");
+        let live = &mut page.view.surfaces.live[0];
+        live.compose(composition::Update {
+            draft: Some("中".into()),
+            ..Default::default()
+        });
+        live.accepts_text(false);
+        assert!(live.focused);
+        assert!(
+            matches!(&live.inbox.inputs()[..], [Pass::Draft(_),Pass::Commit(s)] if s.is_empty())
+        );
+        assert!(page.view.surfaces.target().is_none());
+    }
+
+    #[test]
+    fn clause_and_caret_follow_the_focused_mount() {
+        use composition::Update;
+        let (mut page, out) = focused("text");
+        out[0].caret([8., 4., 10.]);
+        send(&mut page, Input::Expose);
+        let canvases = &mut page.view.surfaces;
+        let inbox = canvases.live[0].inbox.clone();
+        inbox.inputs();
+        let target = canvases.target().unwrap();
+        assert_eq!(target.area, [8, 4, 10]);
+        canvases.live[0]
+            .text
+            .as_mut()
+            .unwrap()
+            .place(12, 30, (1.5, 1.5));
+        assert_eq!(canvases.target().unwrap().area, [24, 36, 15]);
+        canvases.edit(
+            &target.focus,
+            Update {
+                result: Some("日".into()),
+                draft: Some("🗾本".into()),
+                attributes: vec![2, 2, 1],
+                cursor: 2,
+                ..Default::default()
+            },
+        );
+        assert!(
+            matches!(&inbox.inputs()[..], [Pass::Commit(a), Pass::Marked(b,[2,3])] if a=="日" && b=="🗾本")
+        );
+        send(&mut page, Input::BlurCanvas);
+        send(&mut page, Input::Down(5, 5));
+        send(&mut page, Input::Up(5, 5));
+        let canvases = &mut page.view.surfaces;
+        assert!(!Arc::ptr_eq(
+            &target.focus,
+            &canvases.target().unwrap().focus
+        ));
+        inbox.inputs();
+        canvases.edit(
+            &target.focus,
+            Update {
+                result: Some("late".into()),
+                ..Default::default()
+            },
+        );
+        send(&mut page, key_up("KeyN"));
+        for value in [Value::DEAD, Value::Character('é')] {
+            send(
+                &mut page,
+                press(("KeyE", "e"), Some(value), Held::default(), || None),
+            );
+            send(&mut page, key_up("KeyE"));
+        }
+        assert!(
+            matches!(&inbox.inputs()[..],[Pass::Key(dead),Pass::Key(_),Pass::Key(letter),Pass::Key(_)] if dead.key==Value::DEAD && letter.key==Value::Character('é'))
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "opens a window on a private Windows desktop"]
+    fn canvas_window_composition() {
+        let (mut page, _out) = focused("text");
+        let canvases = &mut page.view.surfaces;
+        let text = canvases.live[0].text.as_mut().unwrap();
+        text.caret = [8., 4., 10.];
+        text.place(12, 30, (1.5, 1.5));
+        for (focus, update) in crate::win32::ime::replay(canvases.target().unwrap()) {
+            canvases.edit(&focus, update);
+        }
+        let heard = canvases.live[0].inbox.inputs();
+        assert!(matches!(&heard[..],[..,Pass::Draft(a),Pass::Commit(b)] if a=="に" && b=="日本"));
+    }
+
     fn key_down(code: &'static str) -> Input {
         press(
             (code, "a"),
@@ -709,16 +951,161 @@ mod tests {
     }
 
     fn mount(source: &str) -> (Display, Vec<Out>) {
-        let plan = contract::compile(source).unwrap();
+        mount_plan(contract::compile(source).unwrap())
+    }
+
+    #[test]
+    fn a_canvas_gets_the_colours_of_its_boxes_once_per_change() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("app.forma"),
+            r#"forma t
+
+axes
+  palette = calm | vivid
+
+dials
+  hue: number = 295 in 0..360 step=1 runtime
+
+theme
+  surface.board = light-dark(#fafafa, #1e2f41)
+  stripe = #123456
+    when palette=vivid: #654321
+  board.dot = oklch(0.54 0.11 hue)
+"#,
+        )
+        .unwrap();
+        let entry = root.path().join("app.contract");
+        std::fs::write(&entry, r##"component App:
+  state night = false
+  action change(text: string):
+    night = true
+    setMode("palette", "vivid")
+    setDial("hue", 40)
+  view:
+    column color-scheme=(night ? "dark" : "light") accent-color="#226688":
+      box width=20 height=10 background-color="AccentColor"
+      box width=20 height=10 background-color="surface.board"
+      box width=20 height=10 background-color="stripe"
+      box width=20 height=10 background-color="board.dot"
+      canvas surface=board(ink=color("AccentColor"), background=color("surface.board"), stripe=color("stripe"), dot=color("board.dot"), clear=color("#00000000"), face=color("ButtonFace"), night=night) message=change width=20 height=10
+      canvas surface=plain(on=true) width=20 height=10
+"##).unwrap();
+        let (mut page, outputs) = mount_plan(contract::compile_path(&entry).unwrap());
+        assert_eq!(outputs.len(), 2);
+        let plain = page.host.surface_engine().shown_surfaces();
+        assert_eq!(page.view.surfaces.live[1].args, plain[0].3);
+        page.view.surfaces.live[1].inbox.inputs();
+
+        let check = |page: &Display, night: bool, expected: [u32; 4]| {
+            let frame = &page.host.presented().unwrap().frame;
+            use exact_gpu_surface::{Arg, Args};
+            let inputs = page.view.surfaces.live[0].inbox.inputs();
+            let mut packets = inputs.iter().filter_map(|input| match input {
+                Pass::Args(bytes) => Some(bytes),
+                _ => None,
+            });
+            let names = ["ink", "background", "stripe", "dot"];
+            let mut declared = names.map(Arg::color).to_vec();
+            declared.extend([
+                Arg::color("clear"),
+                Arg::color("face"),
+                Arg::boolean("night"),
+            ]);
+            let args = Args::read("board", &declared, packets.next().unwrap()).unwrap();
+            assert!(packets.next().is_none());
+            assert_eq!(args.boolean("night").unwrap(), night);
+            assert_eq!(args.color("clear").unwrap(), [0; 4]);
+            if let Some(theme) = page.host.palette().contrast() {
+                assert_eq!(args.color("face").unwrap(), theme.window.to_be_bytes());
+            }
+            for (i, name) in names.into_iter().enumerate() {
+                let rgba = frame.pixel(5, 5 + i as i32 * 10).unwrap().rotate_left(8);
+                assert_eq!(rgba, expected[i], "{name}");
+                assert_eq!(args.color(name).unwrap(), rgba.to_be_bytes(), "{name}");
+            }
+        };
+        let dark = [0x226688ff, 0x1e2f41ff, 0x654321ff, 0xa3563bff];
+        check(
+            &page,
+            false,
+            [0x226688ff, 0xfafafaff, 0x123456ff, 0x7460a7ff],
+        );
+        let message = page.view.surfaces.live[0].inbox.message("change".into());
+        outputs[0].say(Said::Message(message));
+        send(&mut page, Input::Tick);
+        check(&page, true, dark);
+        let window = 0x112233ff;
+        page.host.set_contrast(Some(display::paint::Contrast {
+            window,
+            text: 0xffffffff,
+            link: 0xffff00ff,
+            disabled: 0x888888ff,
+            button: 0,
+            button_text: 0,
+            highlight: 0xff00ffff,
+            highlight_text: 0,
+        }));
+        send(&mut page, Input::Expose);
+        send(&mut page, Input::Expose);
+        check(&page, true, [window; 4]);
+        page.host.set_contrast(None);
+        send(&mut page, Input::Expose);
+        check(&page, true, dark);
+        assert!(page.view.surfaces.live[1].inbox.inputs().is_empty());
+    }
+
+    #[test]
+    fn a_local_accent_precedes_the_design_until_auto() {
+        use exact_gpu_surface::{Arg, Args};
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("app.forma"),
+            r#"forma t
+
+axes
+  palette = calm | vivid
+
+theme
+  AccentColor = light-dark(#0055cc, #66aaff)
+  stripe = #123456
+    when palette=vivid: #654321
+"#,
+        )
+        .unwrap();
+        let entry = root.path().join("app.contract");
+        std::fs::write(
+            &entry,
+            r##"component App:
+  view:
+    column accent-color="#226688" -exact-mode="palette=vivid":
+      box width=20 height=10 background-color="AccentColor"
+      canvas surface=board(ink=color("AccentColor"), stripe=color("stripe")) width=20 height=10
+      column accent-color="auto":
+        canvas surface=board(ink=color("AccentColor"), stripe=color("stripe")) width=20 height=10
+"##,
+        )
+        .unwrap();
+        let (mut page, _outputs) = mount_plan(contract::compile_path(&entry).unwrap());
+        for (dark, design) in [(false, 0x0055ccffu32), (true, 0x66aaffff)] {
+            page.host.set_dark(dark);
+            send(&mut page, Input::Expose);
+            let frame = &page.host.presented().unwrap().frame;
+            assert_eq!(frame.pixel(5, 5).unwrap().rotate_left(8), design);
+            for (index, ink) in [0x226688ff, design].into_iter().enumerate() {
+                let bytes = &page.view.surfaces.live[index].args;
+                let args =
+                    Args::read("board", &[Arg::color("ink"), Arg::color("stripe")], bytes).unwrap();
+                assert_eq!(args.color("ink").unwrap(), ink.to_be_bytes());
+                assert_eq!(args.color("stripe").unwrap(), 0x654321ffu32.to_be_bytes());
+            }
+        }
+    }
+
+    fn mount_plan(plan: exact_plan::Plan) -> (Display, Vec<Out>) {
         let mut page = Display::boot(plan, (100, 100), 96).unwrap();
         let mut outputs = Vec::new();
-        for (node, generation, name, args) in page
-            .host
-            .surface_engine()
-            .shown_surfaces()
-            .into_iter()
-            .take(4)
-        {
+        for (node, generation, name, args) in page.host.shown_surfaces().into_iter().take(4) {
             let pans = page
                 .host
                 .surface_engine()

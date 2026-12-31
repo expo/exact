@@ -5,7 +5,7 @@ private struct StudySplit: View {
   var body: some View {
     NavigationSplitView {
       List(selection: .constant("Study")) {
-        Section { Text("Study").tag("Study") }
+        Section { Label("Study", systemImage: "folder").badge(42).tag("Study") }
       }
       .listStyle(.sidebar)
       .navigationSplitViewColumnWidth(320)
@@ -87,6 +87,20 @@ extension ExactMacAppDelegate {
     window.makeKeyAndOrderFront(nil)
     if !window.isKeyWindow { window.becomeKey() }
     expect(host.isWindowKey && matches(), report())
+    let size = UserDefaults.standard.integer(forKey: "NSTableViewDefaultSizeMode")
+    let heights: [Int: CGFloat] = [1: 25, 2: 32, 3: 40]
+    expect(selection(other)?.height == heights[size], "size \(size) " + report())
+    let count = first(host, SceneTextView.self) { $0.label?.text == "42" }
+    expect(count != nil, "missing count")
+    let badge = box(count!)
+    let title = box(main.view("title")!)
+    let symbol = box(main.view("folder")!)
+    let link = box(main.view("open")!)
+    expect(
+      symbol.maxX <= title.minX && title.maxX <= badge.minX && badge.maxX <= link.maxX
+        && abs(badge.midY - link.midY) <= 1 && abs(title.midY - link.midY) <= 1
+        && abs(symbol.midY - link.midY) <= 1,
+      "symbol \(symbol), title \(title), badge \(badge) in \(link)")
     other.makeKeyAndOrderFront(nil)
     if !other.isKeyWindow { window.resignKey() }
     expect(!host.isWindowKey && matches(), report())

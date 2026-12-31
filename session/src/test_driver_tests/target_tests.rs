@@ -86,7 +86,8 @@ fn a_target_chooses_the_file_and_the_page_answer_together() {
     let web = on(&dir, None, &["web"]);
     let why = &web.findings[0].message;
     assert!(why.contains("undeclared app source \"openBrowser\""));
-    let remedy = "The app has this call on macos: add `--target macos`";
+    let remedy = "The app has this call on macos: add `--target macos`, \
+                  or indent this step under `on macos` to skip it on other platforms";
     assert!(why.contains(remedy), "{why}");
     let misspelt = on(
         &app(&MACOS.replace("\"openBrowser\"", "\"openBrwser\""), &[]),
@@ -579,4 +580,64 @@ fn capture_uses_the_hosts_component_and_page_on_each_build() {
         "ios",
         "shared",
     );
+}
+
+/// The web's own way to the same result, without the package call.
+const LOCAL: &str = r#"component ExtLink(url: string):
+  state closed = false
+  action go:
+    closed = true
+  view:
+    column:
+      button "shared" press=go testId="impl"
+      if closed:
+        text "closed" testId="closed"
+"#;
+const SCOPED: &str = r#"on macos
+  answer call "openBrowser" with {"dismissed":true}
+
+test "either":
+  on web
+    size 700x500
+  tap "impl"
+  expect text "closed" == "closed"
+  on macos:
+    expect tree has "macos-arm"
+"#;
+
+/// One test covers a Mac app and a web app that lacks its package call.
+#[test]
+fn a_step_can_belong_to_one_platform() {
+    let dir = app(SCOPED, &[("links.contract", LOCAL)]);
+    let both = on(&dir, None, &["macos", "web"]);
+    assert!(both.findings.is_empty(), "{:?}", both.findings);
+    assert_eq!(
+        both.text,
+        "macos: 1 tests, 0 failed\nweb: 1 tests, 0 failed"
+    );
+    let macos = serde_json::json!(["macos"]);
+    let rows = &both.result["tests"];
+    assert_eq!(
+        rows[0]["skipped"],
+        serde_json::json!([{"line": 6, "on": ["web"]}])
+    );
+    let left_out = [2, 10].map(|line| serde_json::json!({"line": line, "on": macos}));
+    assert_eq!(rows[1]["skipped"], serde_json::json!(left_out));
+    // Without a target the app runs as the web.
+    let plain = on(&dir, None, &[]);
+    assert!(plain.findings.is_empty(), "{:?}", plain.findings);
+    assert_eq!(plain.result["tests"][0]["skipped"], rows[1]["skipped"]);
+
+    // A misspelt call fails on the platform that the block names, and only there.
+    let misspelt = SCOPED.replace("\"openBrowser\"", "\"openBrwser\"");
+    let out = on(
+        &app(&misspelt, &[("links.contract", LOCAL)]),
+        None,
+        &["macos", "web"],
+    );
+    assert_eq!(out.text, "macos: did not run\nweb: 1 tests, 0 failed");
+    let [finding] = &out.findings[..] else {
+        panic!("{:?}", out.findings)
+    };
+    assert!(finding.message.starts_with("macos: ") && finding.message.contains("openBrwser"));
 }
