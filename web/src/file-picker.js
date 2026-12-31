@@ -62,7 +62,8 @@ for (const type of ['change', 'cancel']) r.addEventListener(type, ({target}) => 
     /*}else{*//*}shown*/return handler.call(this, {...data, picked, stopPropagation() {}});
   };
 }
-/*drag{*/function fileDrop(handler) {
+/*shown-embed{*/routeEmbedAc.signal.addEventListener('abort', () => r._picked?.forEach(url => URL.revokeObjectURL(url)));
+/*}else{*//*}shown-embed*//*drag{*/function fileDrop(handler) {
   return async function (event) {
     const data = readDrop(event);
     try {
