@@ -2,11 +2,12 @@ check = '''
 set -e
 cargo test -p exact-linux --lib --features notifications,origin,account,context-menus,tray,clipboard,login-item -- providers::login providers::portal_tests desktop::entry desktop::reminders desktop::origin desktop::account::tests::login
 xvfb-run -a cargo test -p exact-linux --lib --features notifications,origin,account,context-menus,tray,clipboard,login-item -- --ignored --test-threads=1 desktop::start::reminder_click_tests desktop::reminders
-cargo test -p exact-linux --lib --features notifications,account,clipboard-rich,clipboard,event-streams,script -- desktop::account
-xvfb-run -a cargo test -p exact-linux --lib --features notifications,account,clipboard-rich,clipboard,event-streams,script -- --ignored --test-threads=1 desktop::start::reminder_click_tests
+copying=notifications,account,clipboard-rich,clipboard,event-streams,script,tray
+cargo test -p exact-linux --lib --features $copying -- desktop::account
+xvfb-run -a cargo test -p exact-linux --lib --features $copying -- --ignored --test-threads=1 desktop::start::reminder_click_tests
 xvfb-run -a cargo test -p exact-linux --lib --features notifications -- --ignored --test-threads=1 desktop::start::reminder_click_tests
-features=notifications,account,desktop-script-app-code,login-item,tray
-cargo test -p exact-linux --lib --features $features -- desktop::tray desktop::origin::startup
+compiled=notifications,account,desktop-script-app-code,login-item,tray
+cargo test -p exact-linux --lib --features $compiled -- desktop::tray desktop::origin::startup
 dbus-run-session -- xvfb-run -a sh -ec '
 each_alone() {
   features=$1; shift
@@ -16,9 +17,9 @@ each_alone() {
     cargo test -p exact-linux --lib --features $features -- --ignored --exact $test
   done
 }
-each_alone notifications,origin,account,context-menus,tray,clipboard,login-item desktop::tray::tests::seeded_quit
-each_alone $0 desktop::tray desktop::account
-' $features
+each_alone $0 desktop::tray::tests::seeded_quit
+each_alone $1 desktop::tray desktop::account
+' $copying $compiled
 '''
 
 builds = "Build the GTK library tests with notifications, once with the tray and context menus, once with the window's commands, once alone and once with compiled app code."
