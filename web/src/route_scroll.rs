@@ -132,8 +132,10 @@ pub(crate) fn frame(plan: &Plan, code: Code, scope: &Scope) -> Option<u64> {
 
 pub(crate) fn entry_depth(plan: &Plan, code: Code) -> Option<u64> {
     let mut ops = instructions(plan.code(code));
-    let mut next = || ops.next()?.ok();
-    let (entry, id, stringify, end) = (next()?, next()?, next()?, next()?);
+    let entry = ops.next()?.ok()?;
+    let id = ops.next()?.ok()?;
+    let stringify = ops.next()?.ok()?;
+    let end = ops.next()?.ok()?;
     (entry.op == Opcode::LoadItem
         && id.op == Opcode::Field
         && id.args[0] == 0
@@ -184,12 +186,12 @@ function routeScrollResize(publish){
   }
 }/*}else{*//*}split-top*/
 function routeScrollers(/*split-top{*/skip/*capture-inert{*/,capture/*}else{*//*}capture-inert*//*}else{*//*}split-top*/){
-  if(r.inert||r.hidden)return[];
-  /*split-top{*/const pane=n=>CSS.escape(n.dataset.k),blocked='[hidden],[inert]:not([data-route-top=false]/*capture-inert{*/'+
+  /*split-top{*/if(r.inert||r.hidden)return[];
+  const pane=n=>CSS.escape(n.dataset.k),blocked='[hidden],[inert]:not([data-route-top=false]/*capture-inert{*/'+
     (capture?',[data-route-top=true] *':'')+'/*}else{*//*}capture-inert*/),[data-route-top=false]'+
     /*split-decl{*/(routeSplitPanes.length?routeSplitPanes:routeSplitShown&&routeSplitPane?[routeSplitPane]:[]).map(n=>':not([data-k='+pane(n)+'])').join('')/*}else{*/(routeSplitShown?':not([data-k='+pane(routeSplitPane)+'])':'')/*}split-decl*/+
     (skip?.isConnected?', [data-k='+pane(skip)+']':'');
-  /*}else{*//*}split-top*/
+  /*}else{*/if(r.inert||r.hidden)return[];/*}split-top*/
   /*single-scroller{*/const n=r.querySelector(routeScrollQuery);return n?[n]:[];/*}else{*/
   /*svg-scroll{*/const nodes=/*}else{*/return /*}svg-scroll*/r.querySelectorAll(/*split-top{*/':is('+scrollers+'):not('+blocked+',:scope :is('+blocked+') *)'/*}else{*//*retained-scroll{*/':is('+scrollers+'):not([hidden],[inert],:scope :is([hidden],[inert]) *)'/*}else{*/routeScrollQuery/*}retained-scroll*//*}split-top*/);
   /*svg-scroll{*/return Array.from(nodes).filter(node=>{for(;node!==r;node=node.parentElement)if(node instanceof SVGElement&&node.inert/*split-top{*/&&node.dataset.routeTop!=='false'/*}else{*//*}split-top*/)return false;return true;});/*}else{*//*}svg-scroll*/
@@ -256,8 +258,10 @@ pub(crate) fn admit(plan: &Plan, census: &mut crate::census::Census) {
     use crate::projection::props::direct;
     use exact_kernel_style::PropId::ScrollRestoration;
     for site in (0..plan.nodes.len()).filter(|&site| has_prop(plan, site, ScrollRestoration)) {
-        let mode = direct(plan, site, ScrollRestoration);
-        if !matches!(mode, Some("auto" | "manual")) {
+        if !matches!(
+            direct(plan, site, ScrollRestoration),
+            Some("auto" | "manual")
+        ) {
             census.refuse(format!("node:{site}"), "scroll-restoration is \"auto\" (Back and Forward put the box where it was) or \"manual\" (the app places it)");
         }
     }
@@ -319,8 +323,10 @@ pub(crate) fn mounted_path_keys(
 ) -> std::collections::BTreeSet<exact_core_engine::SsrViewId> {
     let mut keys = std::collections::BTreeSet::new();
     for view in crate::routes::split::visible_views(plan, runner) {
-        let site = runner.view_site(view).map(|id| id.0 as usize);
-        if !site.is_some_and(|id| scrollers.binary_search(&id).is_ok()) {
+        let Some(site) = runner.view_site(view) else {
+            continue;
+        };
+        if scrollers.binary_search(&(site.0 as usize)).is_err() {
             continue;
         }
         let path = std::iter::successors(Some(view), |&id| runner.view_node(id)?.parent);

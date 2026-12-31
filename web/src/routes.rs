@@ -190,9 +190,14 @@ pub(crate) fn hint_routes(
     plan: &Plan,
     addresses: BTreeSet<String>,
 ) -> Result<BTreeSet<String>, String> {
-    let fallback = plan.routes.iter().find(|r| r.notfound);
-    let fallback = fallback.map(|r| plan.str(r.name));
-    location_table(plan, |t| Ok(t.match_route_names(&addresses, fallback)))
+    let fallback = plan
+        .routes
+        .iter()
+        .find(|r| r.notfound)
+        .map(|r| plan.str(r.name));
+    location_table(plan, |table| {
+        Ok(table.match_route_names(&addresses, fallback))
+    })
 }
 
 pub(crate) fn is_scheme_relative(trimmed: &str) -> bool {
@@ -277,14 +282,16 @@ fn navigation_helpers(
         ("tx-split", plan.facts.tx_split),
         ("deferred", deferred),
     ];
-    // `closest` also reaches a form, which can have a `target` of its own.
-    let native = NATIVE_LINK
-        .replace("[target]", "a[target]")
-        .replace("[download]", "a[download]");
     let mut js = crate::bindings::hooks(
         select(include_str!("route-links.js"), &choices).trim_end(),
         &[
-            ("/*native-link*/", &native),
+            // `closest` also reaches a form, which can have a `target` of its own.
+            (
+                "/*native-link*/",
+                &NATIVE_LINK
+                    .replace("[target]", "a[target]")
+                    .replace("[download]", "a[download]"),
+            ),
             ("/*external*/", &external_guard(plan, "a?.closest('a')")),
             ("/*undrawn*/", &crate::regions::skip_undrawn(plan)[0]),
             ("/*owner*/", link_owner(authored)),
@@ -708,8 +715,11 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
                 links(false)?
             };
             if census.split_regions {
-                let edit = crate::regions::Edit::at(body.len(), &helpers, links(true)?);
-                page.region_edits.push(edit);
+                page.region_edits.push(crate::regions::Edit::at(
+                    body.len(),
+                    &helpers,
+                    links(true)?,
+                ));
             }
             page.boot.links = helpers.len();
             page.boot.extend_tail(helpers.len());
@@ -725,23 +735,27 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     let [open, fragment, stamp, follow] =
         own.map_or_else(own_location, crate::route_embed::own_address);
     let reads_depth = reached(plan).depth;
-    let reserved = reads_depth && plan.facts.route_options.reserve_literals;
     let choices = [
         ("own", own.is_none()),
-        ("reserved", reserved),
+        (
+            "reserved",
+            reads_depth && plan.facts.route_options.reserve_literals,
+        ),
         ("depth", reads_depth),
         ("tabs", expanded(plan)),
     ];
     let mut js = crate::expr::SCRIPT_START.to_owned();
     js.push_script(&select(include_str!("route-page.js"), &choices));
     // The prelude holds text that the author wrote, so it comes in last.
-    let prelude = prelude(plan, page.covered, split::active(plan, census));
     let mut js = js
         .replace("/*route.ancestor*/", ROUTE_ANCESTOR)
         .replace("/*embed.open*/", &open)
         .replace("/*embed.fragment*/", &fragment)
         .replace("/*embed.stamp*/", &stamp)
-        .replace("/*prelude*/", &prelude);
+        .replace(
+            "/*prelude*/",
+            &prelude(plan, page.covered, split::active(plan, census)),
+        );
     let mut regions = plan.regions.iter();
     let repeats = regions.any(|r| r.kind == exact_plan::RegionKind::Each);
     let helper = choose(repeats, "function each(", "function patch(");

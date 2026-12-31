@@ -628,6 +628,31 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
   }, [], {}, engine);
 }
 
+test('hash history keeps both live columns when the browser traverses', async () => {
+  const {site} = publish('split-hash', shelf, '--embed', '--history', 'hash');
+  const page = await newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    const url = 'https://site.example/';
+    await page.route(url + '**', route => route.request().url().endsWith('index.js')
+      ? route.fulfill({path: join(site, 'index.js')})
+      : route.fulfill({contentType: 'text/html', body: '<!doctype html><div id="host"></div>'}));
+    await page.goto(url + '#/shelf');
+    await page.evaluate(async () => { (await import('/index.js')).mount(document.querySelector('#host')); });
+    await openBook(page, 50, 100);
+    expect(await positions(page, 120, 220, 320)).toEqual([120, 220, 320]);
+    await page.goBack();
+    await frames(page);
+    expect(await positions(page)).toEqual([120, 220]);
+    await positions(page, 140, 240);
+    await page.goForward();
+    await frames(page);
+    expect(await positions(page)).toEqual([140, 240, expect.any(Number)]);
+    expect(errors).toEqual([]);
+  } finally { await page.close(); }
+});
+
 for (const action of ['history', 'waiting', 'replaced', 'hidden', 'fallback', 'fallback-hidden']) {
   const engines = action === 'history' ? ['chromium', 'firefox', 'webkit'] : ['chromium'];
   for (const engine of engines) published(`Back keeps live columns in ${engine} (${action})`, 'split-back', shelf, '/shelf', async page => {

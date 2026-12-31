@@ -68,6 +68,9 @@ component App:
   action dismiss:
     ready = true
     blur()
+  action dismissId(id: string):
+    ready = true
+    blur(id)
   action follow(url: string):
     ready = false
     nav = push(nav, url)
@@ -75,7 +78,9 @@ component App:
     column navigationKey=\`\${top(nav).id}\` navigate=follow:
       button "Load" press=load
       button "Dismiss" press=dismiss
-      button "Wait" press=wait
+      button "Wait" press=wait id="wait"
+      button "Dismiss heading" press=dismissId("loading")
+      button "Dismiss other" press=dismissId("wait")
       for visit in stack(nav) key=visit.id:
         column navigationKey=\`\${visit.id}\` inert=(visit.id != top(nav).id):
           header:
@@ -87,7 +92,7 @@ component App:
             elif waiting:
               text "Waiting"
             else:
-              h1 "Loading"
+              h1 "Loading" id="loading"
           text \`Words of \${visit.name}\`
           button \`Other \${visit.name}\`
 `, cli, false, {client_shell: true});
@@ -144,10 +149,12 @@ component App:
         await load();
         expect(await focused(), 'a second field').toBe('body');
 
-        await visit('Book');
-        await page.evaluate(clickQuietly, 'Dismiss');
-        expect(await page.getByLabel('Reply').isVisible()).toBe(true);
-        expect(await focused(), 'blur in the action that replaces the heading').toBe('body');
+        for (const [button, target] of [['Dismiss', 'body'], ['Dismiss other', 'Reply'], ['Dismiss heading', 'body']]) {
+          await visit('Book');
+          await page.evaluate(clickQuietly, button);
+          expect(await page.getByLabel('Reply').isVisible()).toBe(true);
+          expect(await focused(), button).toBe(target);
+        }
         for (const step of ['blur', 'remove']) {
           await visit('Book');
           await page.evaluate(step => {

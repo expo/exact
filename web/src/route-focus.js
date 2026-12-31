@@ -4,12 +4,15 @@
 /*}else{*//*}late-field*/
 function routeArrive(visit/*split-editor{*/,field/*}else{*//*}split-editor*/){
   /*native-pop{*/entry/*}else{*/const entry/*}native-pop*/=historyEntry();
-  /*late-field{*/const retry=r._routeLanded,fields=retry?.pane.querySelectorAll('[autofocus]:not(:disabled)');
+  /*late-field{*/const retry=r._routeLanded;
+  if(retry)retry.fields=retry.pane.querySelectorAll('[autofocus]:not(:disabled)');
   /*}else{*//*}late-field*//*split-editor{*/const source=field?.closest('[data-exact-visit]');
   const editor=source?.hasAttribute('data-route-list')&&routeVisible(field);
   const below=source?.inert&&nav.stack.at(-2);
-  const transfer=editor||below&&routeSplits[below[1]]&&routeSplitNodes.get(below[0])===source&&
-    routeSplitPair(below,visit)&&r.querySelector('[data-route-col][data-route-top=true] [autofocus]:not(:disabled)');
+  const detail=below&&routeSplitNodes.get(visit[0]);
+  const transfer=editor||detail&&routeSplits[below[1]]&&routeSplitNodes.get(below[0])===source&&
+    routeSplitPair(below,visit)&&detail.matches('[data-route-col][data-route-top=true]')&&
+    [...detail.querySelectorAll('[autofocus]:not(:disabled)')].some(routeVisible);
   (transfer?queueMicrotask:/*}else{*//*}split-editor*/requestAnimationFrame/*split-editor{*/)/*}else{*//*}split-editor*/(()=>{
     /*late-field{*/if(retry){
       if(r._routeLanded!==retry)return;
@@ -22,7 +25,7 @@ function routeArrive(visit/*split-editor{*/,field/*}else{*//*}split-editor*/){
     if(claimed())return/*}else{*//*}arrival-autofocus*/;
     const pane=/*arrival.pane*/;
     /*late-field{*/if(retry&&retry.pane!==pane)return;
-    /*}else{*//*}late-field*//*arrival-autofocus{*//*editor-only{*/if(transfer)/*}else{*//*}editor-only*/for(const el of [.../*late-field{*/fields??/*}else{*//*}late-field*/pane?.querySelectorAll('[autofocus]:not(:disabled)')??[]/*split-editor{*/,...editor?[field]:[]/*}else{*//*}split-editor*/]){
+    /*}else{*//*}late-field*//*arrival-autofocus{*//*editor-only{*/if(transfer)/*}else{*//*}editor-only*/for(const el of [.../*late-field{*/retry?.fields??/*}else{*//*}late-field*/pane?.querySelectorAll('[autofocus]:not(:disabled)')??[]/*split-editor{*/,...editor?[field]:[]/*}else{*//*}split-editor*/]){
       if(/*late-field{*/retry&&(!pane.contains(el)||!el.autofocus)||/*}else{*//*}late-field*//*split-editor{*/!el.autofocus||el===field&&(el.readOnly||!source.contains(el)||!r.contains(el))||/*}else{*//*}split-editor*/!routeVisible(el))continue;
       el.focus({preventScroll:true});
       if(el.matches(':focus')||claimed())return;

@@ -1,6 +1,5 @@
 /*late-field{*/if(moved||traversing===true)r._routeLanded=null;
-else if(r._routeLanded?.node&&!r._routeLanded.node.isConnected){
-  r._routeLanded.node=null;
+else if(r._routeLanded&&!r._routeLanded.fields&&!r._routeLanded.node.isConnected){
   routeArrive(top);
 }
 /*}else{*//*}late-field*/
@@ -109,7 +108,7 @@ else if(changed)routeBlur.restore=null;
       /*private-rows{*/savePaths/*}else{*/writeRecord/*}private-rows*/({focus,focusVisit,focusFrame,scroll});
     }else /*}else{*//*}shell-travel*/stamp(url/*retry-receipt{*/,false,true/*}else{*//*}retry-receipt*/);
   }else/*}else{*//*}native-pop*/{/*native-pop{*/requests.clear();pending=null;/*}else{*//*}native-pop*/
-/*split-scroll-reader{*//*split-decl{*/    if(!navigation.traverseTo)routeSplitCapture(routeScrollers());
+/*split-scroll-reader{*//*split-decl{*/    /*embed{*//*}else{*/if(!navigation.traverseTo)/*}embed*/routeSplitCapture(routeScrollers());
 /*}else{*//*}split-decl*//*}else{*//*}split-scroll-reader*//*continuation{*/    /*route-scroll{*/previous=routeTop();/*}else{*//*}route-scroll*/
 /*}else{*//*}continuation*/    /*slide{*/return routeSlide(()=>{
     /*}else{*//*}slide*//*tx-split{*/const txRaw=routeAddress(),txFrom=current().router;let txAt;try{txAt=routeURL(txRaw,true);}catch{location.reload();return;}const txTarget=txAt.row.name;

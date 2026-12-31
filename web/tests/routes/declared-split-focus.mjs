@@ -37,6 +37,13 @@ export function declaredSplitFocusTests({ regressionTest, engines, fillFilter, f
     assert.ok(await page.getByTestId('sheet').evaluate(node => node === document.activeElement));
   }, engines);
 
+  regressionTest('split-focus', 599, 'waits a frame when only a hidden field requests focus', async (page, url) => {
+    const field = await fillFilter(page, url, 'edit');
+    await page.addStyleTag({content: '[aria-label=Draft] { visibility: hidden }'});
+    assert.equal(await beforeArrival(page, field), 'BODY');
+    assert.ok(await page.getByTestId('detail').evaluate(node => node.matches(':focus')));
+  }, engines);
+
   regressionTest('split-focus', 900, 'respects changes before restoring the filter', async (page, url) => {
     const choices = { focus: 'button', overlay: 'body', navigate: '[data-testid=next]' };
     for (const change of [...Object.keys(choices), 'off', 'readonly', 'outside', 'moved']) {
