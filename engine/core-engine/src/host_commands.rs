@@ -526,6 +526,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
+    /// On Linux and Windows a key opens each picker that a press opens
+    /// (https://html.spec.whatwg.org/multipage/interaction.html#activation-triggering-input-event).
+    pub(super) fn collect_after_key(&mut self, _listener: exact_core::SlotId) {
+        #[cfg(any(exact_show_picker, not(exact_core_product)))]
+        if self.admitted.used().contains_key("command.showPicker") {
+            self.collect_host_commands(Some((_listener, exact_plan::EventKind::Press)));
+        }
+    }
+
     /// Drain host commands in order (LLP 1258.001 D3).
     pub(super) fn collect_host_commands(
         &mut self,

@@ -742,7 +742,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // The answer to an earlier key says nothing about this one.
         let session = self.session.as_mut().expect("a session delivers the key");
         session.drain_named_commands("preventDefault");
-        let cmds_before = session.commands().len();
+        let mut acted = false;
         let font_before = session.root_font_preference();
         let modals_before = session.open_modals().map(<[String]>::to_vec);
         let work_before = session.queued_terminal_work_count();
@@ -757,6 +757,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             let session = self.session.as_mut().expect("a session delivers the key");
             let facts = session.key_facts(target, locks);
+            let before = session.commands().len();
             let turn = session
                 .dispatch_terminal_key(slot, event, key, || {
                     let record = match stroke {
@@ -769,11 +770,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 })
                 .map_err(|e| format!("key dispatch failed: {e:?}"))?;
             changed.extend(turn);
+            acted |= session.commands().len() > before;
+            // A repeat, a release and Escape are no presses.
+            if event != EventKind::Keyup && key != "Escape" && !stroke.is_some_and(|s| s.1) {
+                self.collect_after_key(slot);
+            }
         }
         let session = self.session.as_ref().expect("a session delivered the key");
-        let acted = !changed.is_empty()
+        acted |= !changed.is_empty()
             || session.root_font_preference() != font_before
-            || session.commands().len() > cmds_before
             || session.open_modals().map(<[String]>::to_vec) != modals_before
             || session.queued_terminal_work_count() > work_before;
         if acted {

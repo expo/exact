@@ -198,3 +198,38 @@ fn seeded_a_button_is_placed_unless_the_app_hides_it() {
     assert_eq!(count(""), 1);
     assert_eq!(count(" display=\"none\""), 0);
 }
+
+#[test]
+fn a_choice_in_the_notification_area_brings_the_window_to_its_picker() {
+    let mut display = open(
+        r#"component App:
+  state quiet = false
+  action choose:
+    showPicker("docs")
+  action hush:
+    quiet = true
+  view:
+    column:
+      button "Import" -exact-menu="file" press=choose testId="import"
+      button -exact-menu="status" popovertarget="tools" aria-label="Tools":
+        image "symbol:star"
+      column id="tools" popover="auto" role="menu":
+        button "Add a file" press=choose popovertarget="tools" popovertargetaction="hide"
+        button "Quiet" press=hush disabled=quiet popovertarget="tools" popovertargetaction="hide"
+      input id="docs" type="file" display="none" aria-label="Document"
+"#,
+    );
+    show(&mut display);
+    display.host.take_window();
+    pick(&mut display, 0, Some(1));
+    assert_eq!(display.host.take_window(), None);
+    pick(&mut display, 0, Some(0));
+    assert_eq!(display.host.take_window(), Some(true));
+    assert!(display.host.take_file().is_some());
+    // The window is in front for a choice in its own menu bar.
+    let import = display.host.find("import").unwrap();
+    display.host.press(import).unwrap();
+    show(&mut display);
+    assert_eq!(display.host.take_window(), None);
+    assert!(display.host.take_file().is_some());
+}

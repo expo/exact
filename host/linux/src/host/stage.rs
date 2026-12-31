@@ -716,10 +716,23 @@ impl<
                 continue;
             }
             #[cfg(any(feature = "commands", feature = "toggles"))]
-            if let exact_core_engine::HostCommand::ShowPicker { id, .. } = command {
+            if let exact_core_engine::HostCommand::ShowPicker {
+                id,
+                opener: _opener,
+                ..
+            } = command
+            {
+                // The panel took the front from the window that the picker belongs to.
+                #[cfg(all(feature = "status-item", feature = "kept-window"))]
+                if self.placed.as_ref().is_some_and(|p| p.holds(_opener)) {
+                    self.asked_window = Some(true);
+                }
                 // The window takes it as a press on the input.
                 #[cfg(feature = "toggles")]
-                if self.native_aim.is_none() && self.kind(id) == Some(Kind::File) {
+                if self.native_aim.is_none()
+                    && !self.inert(id)
+                    && matches!(self.kind(id), Some(Kind::File | Kind::Color | Kind::Select))
+                {
                     self.opened = Some(id);
                 }
                 #[cfg(feature = "commands")]

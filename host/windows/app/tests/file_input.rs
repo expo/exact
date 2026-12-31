@@ -486,3 +486,40 @@ fn a_menu_choice_opens_the_dialog() {
     show(&mut page);
     answer(&mut Files::default(), &mut page, |_, _, _| Ok(vec![]));
 }
+
+const KEYS: &str = r##"component App:
+  action hear(k: string):
+    showPicker(k == "c" ? "tint" : k == "k" ? "kind" : "docs")
+  view:
+    column keydown=hear:
+      input id="docs" type="file" display="none" aria-label="Document"
+      input id="tint" type="color" value="#336699" aria-label="Tint"
+      select id="kind" value="tea" aria-label="Kind" testId="kind":
+        option "Tea" value="tea"
+        option "Rice" value="rice"
+"##;
+
+#[test]
+fn a_key_opens_a_file_a_colour_or_a_list() {
+    let mut page = open(KEYS);
+    show(&mut page);
+    let mut files = Files::default();
+    for ignored in [
+        Input::Stroke("Escape", Held::NONE, false),
+        Input::Typed('o', Held::NONE, true),
+    ] {
+        send(&mut page, ignored);
+        assert_eq!(page.host.take_opened(), None);
+    }
+    send(&mut page, Input::Typed('o', Held::NONE, false));
+    answer(&mut files, &mut page, |title, _, _| {
+        assert_eq!(title, "Document");
+        Ok(vec![])
+    });
+    send(&mut page, Input::Typed('c', Held::NONE, false));
+    let (_, colour) = page.host.take_colour().expect("the colour dialog");
+    assert_eq!(colour, "#336699");
+    send(&mut page, Input::Typed('k', Held::NONE, false));
+    let kind = page.host.find("kind");
+    assert_eq!(page.host.take_opened(), kind);
+}

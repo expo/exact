@@ -25,6 +25,8 @@ component App:
     waiting = waiting + 1
   action mute:
     muted = !muted
+  action attach:
+    showPicker("docs")
   view:
     column:
       button -exact-menu="status" aria-label="Sessions" title=`${waiting} waiting` popovertarget="tools" press=show disabled=off testId="item":
@@ -35,6 +37,8 @@ component App:
         button "Mute" press=mute popovertarget="tools" popovertargetaction="hide" aria-checked=muted
         button "More" press=more popovertarget="tools" popovertargetaction="hide" disabled=muted
         button "Other" press=other popovertarget="tools" popovertargetaction="hide"
+        button "Attach" press=attach popovertarget="tools" popovertargetaction="hide"
+      input id="docs" type="file" display="none" aria-label="Document"
       image "assets/dot.png" width=16 height=16
       text `Tried ${tried}`
       text `Back ${page.restores} ${page.visibilityState}`
@@ -350,6 +354,7 @@ fn operate(context: &glib::MainContext) {
     rows(&panel);
     icon(&panel);
     disabled(&panel);
+    attach(&panel);
     returns(&mut panel);
     late_answer(&mut panel);
     second_window(&panel);
@@ -359,7 +364,16 @@ fn operate(context: &glib::MainContext) {
 
 fn rows(panel: &Panel) {
     let labels = panel.menu().into_iter().map(|row| row.1);
-    let written = ["Show __window", "", "Mute", "More", "Other", "", "Quit"];
+    let written = [
+        "Show __window",
+        "",
+        "Mute",
+        "More",
+        "Other",
+        "Attach",
+        "",
+        "Quit",
+    ];
     assert!(labels.eq(written));
     panel.put_away();
     let before = panel.menu();
@@ -398,6 +412,32 @@ fn disabled(panel: &Panel) {
     panel.until("Quit alone", |p| p.menu().len() == 1);
     press("Off");
     panel.until("the rows", |p| p.menu() == rows);
+}
+
+/// A choice in the panel opens the file dialog on the window, which comes back for it.
+fn attach(panel: &Panel) {
+    let dialog = |close: bool| {
+        let (tx, rx) = mpsc::channel();
+        glib::MainContext::default().invoke(move || {
+            let all = Window::list_toplevels().into_iter();
+            let all = all.filter_map(|w| w.downcast::<Window>().ok());
+            // GTK reads the folder until the dialog has no busy cursor.
+            let open = |w: &Window| w.title().is_some_and(|t| t == "Document") && w.is_visible();
+            let dialog = all.filter(open).find(|w| w.cursor().is_none());
+            let shown = dialog.as_ref().and_then(|w| w.transient_for());
+            let _ = tx.send(shown.map(|parent| parent.is_visible()));
+            dialog.filter(|_| close).inspect(|w| w.close());
+        });
+        rx.recv_timeout(Duration::from_secs(20)).unwrap()
+    };
+    panel.put_away();
+    panel.window(false);
+    panel.click("Attach");
+    panel.until("the file dialog", |_| dialog(false).is_some());
+    assert_eq!(dialog(true), Some(true), "the window is back");
+    panel.until("the end of the dialog", |_| dialog(false).is_none());
+    panel.rest();
+    panel.window(true);
 }
 
 fn returns(panel: &mut Panel) {
@@ -745,6 +785,8 @@ component Notebook:
   action blink:
     hideWindow()
     focus()
+  action attach:
+    showPicker("docs")
   action leave:
     close()
   view:
@@ -754,6 +796,8 @@ component Notebook:
       column id="tools" popover="auto" role="menu" position="absolute":
         button "Add" press=add popovertarget="tools" popovertargetaction="hide"
         button "Leave" press=leave popovertarget="tools" popovertargetaction="hide"
+        button "Attach" press=attach popovertarget="tools" popovertargetaction="hide"
+      input id="docs" type="file" display="none" aria-label="Document"
       text (pending(notes) ? "Reading" : `Added ${added}`)
       button "Hide" press=away
       button "Blink" press=blink
@@ -800,6 +844,11 @@ fn seeded_a_collection_has_a_status_item() {
         send(Action::Press(target(&added, "Blink").unwrap()));
         asked(Ask::Hide);
         asked(Ask::Show);
+        send(Action::Status(era, row(2).node, row(2).generation));
+        asked(Ask::Show);
+        let opens = |f: &Frame| f.unshown.iter().any(|input| input.opens);
+        let opened = wait_for(input, pages, opens);
+        send(Action::Presented(opened.receipt.id));
         send(Action::Status(era, row(1).node, row(1).generation));
         wait_for(input, pages, |f| f.closes);
     });
@@ -823,6 +872,7 @@ fn operate_collection(context: &glib::MainContext) {
     panel.window(true);
     panel.until("the note", |_| on_gtk(|w| says(w, "Added 1")));
     panel.open();
+    attach(&panel);
     panel.put_away();
     panel.click("Leave");
 }

@@ -765,7 +765,15 @@ impl Display {
                 HideWindow => self.asks.push_back(tray::Ask::Hide),
                 Fullscreen(full) => self.fill = Some(full),
                 #[cfg(feature = "commands")]
-                ShowPicker { id, .. } => {
+                ShowPicker {
+                    id,
+                    opener: _opener,
+                    ..
+                } => {
+                    #[cfg(feature = "tray")]
+                    if self.placed.as_ref().is_some_and(|p| p.holds(_opener)) {
+                        self.asks.push_back(tray::Ask::Show);
+                    }
                     self.aim.push((id, Aimed::Picker));
                     self.dirty = true;
                 }
