@@ -1,5 +1,6 @@
 // A virtualized list that starts at the right edge (LLP 1070 H5).
 import {expect} from 'bun:test';
+import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {press, publishedPages, text} from './support/published-pages.mjs';
 
 const engine = process.env.EXACT_WINDOW_BROWSER ?? 'chromium';
@@ -12,6 +13,13 @@ const app = (list, item, box = 'direction=(arabic ? "rtl" : "ltr")') => `compone
   state heard = ""
   action turn:
     arabic = !arabic
+  action both:
+    let by = arabic ? 5200 : -5200
+    arabic = !arabic
+    scrollBy("strip", by, 0)
+  action over:
+    arabic = !arabic
+    scrollIntoView("strip", 200, inline="start")
   action early:
     edges = \`\${edges}start \`
   action late:
@@ -38,11 +46,12 @@ const app = (list, item, box = 'direction=(arabic ? "rtl" : "ltr")') => `compone
         for i in range(1000 - from).map(n => n + from) key=i:
           ${item} testId=\`item-\${i}\`:
             input aria-label=\`Field \${i}\` width=30
-      row:
-${['Turn', 'Before', 'Start', 'Center', 'End', 'Nearest', 'Glide', 'Last'].map(name => `        button "${name}" press=${name.toLowerCase()}\n`).join('')}      text edges testId="edges"
+      row flex-wrap="wrap":
+${['Turn', 'Both', 'Over', 'Before', 'Start', 'Center', 'End', 'Nearest', 'Glide', 'Last'].map(name => `        button "${name}" press=${name.toLowerCase()}\n`).join('')}      text edges testId="edges"
       text heard testId="heard"
 `;
 const square = 'view width=96 height=96', unequal = 'view width=(60 + (i * i * 37) % 160) height=96';
+const snapped = 'view width=96 height=96 scroll-snap-align="start"';
 const plain = 'estimated-item-width=96';
 
 /** Waits until the strip rests, and reads it as distances from the edge where it starts. */
@@ -165,7 +174,7 @@ published('a wheel moves a strip from the right by its whole distance', 'leftwar
   near((await rest(page)).items[key][0], from + 200, 'back');
 }, [], {}, engine);
 
-for (const [name, list, item] of [['plain', plain, unequal], ['padded', `${plain} padding-left=40`, unequal], ['snapping', 'scroll-snap-type="x mandatory"', 'view width=96 height=96 scroll-snap-align="start"']])
+for (const [name, list, item] of [['plain', plain, unequal], ['padded', `${plain} padding-left=40`, unequal], ['snapping', 'scroll-snap-type="x mandatory"', snapped], ['snapping-padded', 'scroll-snap-type="x mandatory" padding-left=70', snapped]])
   published(`a change of direction keeps the first item of a ${name} strip`, `leftward-turn-${name}`, app(list, item), '/', async page => {
     await press(page, 'Start');
     near((await rest(page)).items[700][0], 0, 'start');
@@ -244,7 +253,7 @@ published('a key keeps the scroll padding clear at both edges', 'leftward-clear'
   }, [], {}, engine);
 
 published('a snapping strip from the right rests on its items', 'leftward-snap',
-  app('scroll-snap-type="x mandatory"', 'view width=96 height=96 scroll-snap-align="start"'), '/', async page => {
+  app('scroll-snap-type="x mandatory"', snapped), '/', async page => {
     for (const card of [400, 401, 0]) {
       await scroll(page, card && -card * 104 - 20);
       const seen = await rest(page);
@@ -261,4 +270,71 @@ published('a strip from the right opens at its end', 'leftward-end', app(`${plai
   const seen = await rest(page);
   near(seen.items[999][1], 390, 'last');
   fills(seen, 'end');
+}, [], {}, engine);
+
+for (const [name, list, item] of [['plain', `${plain} padding-left=40`, square], ['snapping', 'scroll-snap-type="x mandatory" padding-left=40', snapped]])
+  published(`a change of direction and a scroll in one action reach the item of a ${name} strip`, `leftward-both-${name}`, app(list, item), '/', async page => {
+    await press(page, 'Start');
+    await rest(page);
+    const there = async (item, leftward, why) => {
+      const seen = await rest(page);
+      expect(seen.leftward).toBe(leftward);
+      near(seen.items[item]?.[0], 0, `${why}, leftward ${leftward}, at ${seen.at}`);
+      fills(seen, why);
+    };
+    for (const [i, leftward] of [false, true].entries()) {
+      await press(page, 'Both');
+      await there(750 + 50 * i, leftward, 'scrollBy');
+    }
+    // A script of the page scrolls before the list hears of the turn.
+    for (const leftward of [false, true]) {
+      await page.getByTestId('strip').evaluate(async (node, leftward) => {
+        [...document.querySelectorAll('button')].find(button => button.textContent === 'Turn').click();
+        await Promise.resolve();
+        const pad = parseFloat(getComputedStyle(node).paddingInlineStart);
+        node.scrollTo({left: (leftward ? -1 : 1) * (300 * 104 + pad), behavior: 'instant'});
+      }, leftward);
+      await there(300, leftward, 'scrollTo');
+    }
+    for (const leftward of [false, true]) {
+      await press(page, 'Over');
+      await there(200, leftward, 'scrollIntoView');
+      await press(page, 'Start');
+      await rest(page);
+    }
+  }, [], {}, engine);
+
+published('the arrow keys move a strip from the right by whole steps', 'leftward-keys', app(plain, unequal), '/', async page => {
+  // Only this switch makes a headless Chromium animate a key's step.
+  const smooth = await suiteBrowser(engine, engine === 'chromium' ? {args: ['--enable-smooth-scrolling']} : {});
+  const context = await smooth.newContext();
+  try {
+    const own = await context.newPage();
+    await own.goto(page.url());
+    await rest(own);
+    const run = async (key, times) => {
+      for (let i = 0; i < times; i++) await own.keyboard.down(key);
+      return (await rest(own)).at;
+    };
+    await own.getByTestId('strip').evaluate(node => { node.tabIndex = 0; node.focus(); });
+    const step = await run('ArrowLeft', 1);
+    expect(step).toBeLessThan(0);
+    near(await run('ArrowLeft', 60), 61 * step, 'sixty more');
+  } finally {
+    await context.close();
+  }
+}, [], {}, engine);
+
+published('a strip from the right reaches its end in a browser without scrollend', 'leftward-without-scrollend', app(plain, unequal), '/', async page => {
+  await page.addInitScript(() => {
+    delete HTMLElement.prototype.onscrollend;
+    addEventListener('scrollend', event => event.stopImmediatePropagation(), true);
+  });
+  await page.reload();
+  for (const at of [-3000, -50_000, -1e6]) {
+    await rest(page);
+    await scroll(page, at);
+  }
+  const seen = await rest(page);
+  near(seen.items[999]?.[1], 390, 'last');
 }, [], {}, engine);

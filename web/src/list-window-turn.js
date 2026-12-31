@@ -10,6 +10,7 @@ function windowTurn(state){
   state.a=null;
   state.was=undefined;
   if(state.padded)state.inset=parseFloat(getComputedStyle(node).paddingInlineStart)||0;
+  /*snaps{*/if(state.marks)windowMarks(state,state.offset);/*}else{*//*}snaps*/
   Element.prototype.scrollTo.call(node,{left:turn*(state.offset+(state.inset??0)),behavior:'instant'});
   /*holds-end{*/
   // A reader who stays at the end goes to the end in the new direction.
@@ -24,6 +25,12 @@ function windowTurns(state,signal){
   side.ariaHidden='true';
   side.style.cssText='position:absolute;top:0;height:0;visibility:hidden;inset-inline-start:0;right:0';
   node.append(side);
+  // A script can scroll before that, by an offset in the new direction.
+  for(const name of ['scrollTo','scrollBy']){
+    const scroll=node[name];
+    node[name]=(...to)=>{windowTurn(state);scroll.apply(node,to);};
+    signal.addEventListener('abort',()=>{delete node[name];});
+  }
   const observer=new ResizeObserver(()=>{if(state.rows)windowBand(node,state);});
   observer.observe(side);
   signal.addEventListener('abort',()=>{observer.disconnect();side.remove();});

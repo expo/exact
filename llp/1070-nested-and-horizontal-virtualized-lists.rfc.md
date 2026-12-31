@@ -89,9 +89,10 @@ A page where a strip can start at the right also gets the replacements of
 `LEFTWARD`. They read the list's computed direction and measure from its start
 edge. There [`scrollLeft`](https://drafts.csswg.org/cssom-view/#dom-element-scrollleft)
 counts down from 0. An empty element that has a width in one direction only lets a
-`ResizeObserver` hear a change of direction before the page is painted. Chromium
-moves a running smooth scroll by what the content grows at its left, so the
-content keeps its width until the scroll rests.
+`ResizeObserver` hear a change of direction before the page is painted. A script's
+`scrollTo` or `scrollBy` checks for a change first. Chromium moves a running
+smooth scroll by what the content grows at its left, so the content keeps its
+width until `scrollend`. Browsers without that event let it grow at once.
 
 An item stands in an absolutely positioned slot, which is a flex row of its own.
 Some lists keep all their items in the page, where `content-visibility` skips

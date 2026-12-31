@@ -819,7 +819,7 @@ const ACROSS: &[(&str, &str)] = &[
 const LEFTWARD: &[(&str, &str)] = &[
     ("{at:'scrollTop'", "{turn:1,at:'scrollTop'"),
     ("across:true,at:'scrollLeft'", "across:true,turn:1,at:(Object.defineProperty(node,'_start',{configurable:true,get:()=>state.turn*node.scrollLeft||0,set:x=>{node.scrollLeft=state.turn*x;}}),'_start')"),
-    ("windowLists.set(node,state);", "if(state.across)windowTurns(state,signal);windowLists.set(node,state);"),
+    ("scrollTarget.addEventListener('scroll',", "if(state.across)windowTurns(state,signal);scrollTarget.addEventListener('scroll',"),
     ("const {rail,port,slots,next:rows,rowAt,offsetAt}=state;", "const {rail,port,slots,next:rows,rowAt,offsetAt}=state;if(state.across)windowTurn(state);"),
     ("(port===node?node:window).scrollTo({[state.edge]:", "windowTo(state,port===node?node:window,{at:"),
     ("node.scrollTo({[state.edge]:", "windowTo(state,node,{at:"),
@@ -836,9 +836,8 @@ const LEFTWARD: &[(&str, &str)] = &[
     ("state.to=left+(name==='scrollBy'?node.scrollLeft:0)", "state.to=state.turn*(left+(name==='scrollBy'?node.scrollLeft:0))"),
     ("state.offset=node.scrollLeft-", "state.offset=node[state.at]-"),
     // Chromium moves a running smooth scroll by what the content grows at its left. So the content
-    // keeps its width until the scroll rests.
-    ("if(!force&&total<before&&", "if(!force&&(total<before||state.turn<0)&&(state.turn<0&&state.glide||"),
-    ("(state.scrolling||state.pressed))return;", "(state.scrolling||state.pressed)))return;"),
+    // keeps its width until the scroll rests. A browser without `scrollend` never reports that.
+    ("if(!force&&total<before&&(state.scrolling||state.pressed))return;", "if(!force&&(state.turn<0&&state.glide||(total<before||state.turn<0&&'onscrollend' in node)&&(state.scrolling||state.pressed)))return;"),
     ("if(at<0||still>(left<1?2:9)){", "if(at<0||still>(left<1?2:9)){if(state.turn<0){state.glide=null;state.publish(state.offsetAt(state.next.length),true);if(at>=0&&left<1&&Math.abs(aim()-y)>=1)go('instant');state.queue();}"),
     // A keyed reveal.
     ("const x=port.scrollLeft-(state.inset??0)-port.getBoundingClientRect().left-port.clientLeft;", "const {turn,edge,far}=state,[before,after]=turn<0?['Right','Left']:['Left','Right'],x=port[state.at]-(state.inset??0)-turn*port.getBoundingClientRect()[edge]-(turn<0?port.offsetWidth-port.clientWidth-port.clientLeft:port.clientLeft);"),

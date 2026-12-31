@@ -1102,7 +1102,7 @@ fn a_strip_from_the_right_mirrors_one_from_the_left() {
             .replace(
                 "  view:",
                 &format!(
-                    "  state leftward = {}\n  action turn:\n    leftward = !leftward\n  action last:\n    scrollIntoView(\"strip\", 1500, inline=\"end\")\n  view:",
+                    "  state leftward = {}\n  action turn:\n    leftward = !leftward\n  action both:\n    leftward = !leftward\n    scrollIntoView(\"strip\", 700, inline=\"start\")\n  action last:\n    scrollIntoView(\"strip\", 1500, inline=\"end\")\n  action mark:\n    scrollIntoView(\"mark-1499\", inline=\"start\")\n  action close:\n    scrollIntoView(\"mark-1500\", inline=\"end\")\n  view:",
                     direction == "rtl"
                 ),
             )
@@ -1112,9 +1112,9 @@ fn a_strip_from_the_right_mirrors_one_from_the_left() {
             )
             .replace(
                 "view width=96",
-                &format!("view scroll-margin-{end}=5 width=96"),
+                &format!("view id=`mark-${{i}}` scroll-margin-{end}=5 width=96"),
             )
-            + "      button \"Turn\" press=turn testId=\"turn\"\n      button \"Last\" press=last testId=\"last\"\n";
+            + "      button \"Turn\" press=turn testId=\"turn\"\n      button \"Both\" press=both testId=\"both\"\n      button \"Last\" press=last testId=\"last\"\n      button \"Mark\" press=mark testId=\"mark\"\n      button \"Close\" press=close testId=\"close\"\n";
         let (_dir, mut engine) = open(&source, true);
         let sign = if direction == "rtl" { -1. } else { 1. };
         let mut seen = Vec::new();
@@ -1144,6 +1144,11 @@ fn a_strip_from_the_right_mirrors_one_from_the_left() {
         seen.push(heard.unwrap() * sign);
         press(&mut engine, "last");
         seen.push(f64::from(DEFAULT_VIEWPORT.width) - see(&mut engine, 1500));
+        // The same items by their element's id.
+        press(&mut engine, "mark");
+        seen.push(see(&mut engine, 1499));
+        press(&mut engine, "close");
+        seen.push(f64::from(DEFAULT_VIEWPORT.width) - see(&mut engine, 1500));
         let end = scroll(&mut engine, "strip", ScrollMotion::End);
         seen.push(see(&mut engine, 1999));
         let at = if direction == "rtl" {
@@ -1159,12 +1164,15 @@ fn a_strip_from_the_right_mirrors_one_from_the_left() {
             press(&mut engine, "turn");
             seen.push(see_from(&mut engine, 10, direction));
         }
+        press(&mut engine, "both");
+        seen.push(see_from(&mut engine, 700, turned));
         seen
     };
     let left = places("ltr");
     assert_eq!(left[..5], [0., 104., 0., -42., 48.]);
     assert_eq!(left[6], 96. + 20.);
-    assert_eq!(left[8..], [-10.; 3]);
+    assert_eq!(left[7..9], [0., 96. + 20. + 5.]);
+    assert_eq!(left[10..], [-10., -10., -10., 0.]);
     assert_eq!(places("rtl"), left);
 }
 
