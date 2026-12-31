@@ -97,6 +97,16 @@ pub(super) fn compile_for_build(
         _ => compiler.compile_path_ported_for_target(source, "ios"),
     }
     .map_err(&compiler_error)?;
+    admit_compiled(compiled, source, target, qualify, compiler_error)
+}
+
+pub(super) fn admit_compiled(
+    compiled: PortCompiled,
+    source: &Path,
+    target: Target<'_>,
+    qualify: bool,
+    compiler_error: impl Fn(Vec<CompileError>) -> Failure,
+) -> Result<((Plan, SourceMap), Option<Origin>)> {
     let (plan, map) = match &compiled {
         PortCompiled::Ordinary(plan, map) => (plan, map),
         PortCompiled::Collection(app) => (app.plan.plan(), &app.map),
@@ -110,9 +120,9 @@ pub(super) fn compile_for_build(
     }
     contract::check_plan_target(plan, "ios", Some(map), source).map_err(compiler_error)?;
     match compiled {
-        PortCompiled::Ordinary(plan, map) => {
+        PortCompiled::Ordinary(mut plan, map) => {
             reject_if!(qualify => "origin qualification requires a collection envelope".into());
-            let mut plan = fixed_answers(map.compiled_app_root(), plan)
+            admit_ordinary(&plan)
                 .map_err(|why| Failure::finding(why, &["exact", "check", "ios"]))?;
             crate::admit::select_scroll_views(&mut plan, &map);
             Ok(((plan, map), None))
@@ -122,19 +132,14 @@ pub(super) fn compile_for_build(
     }
 }
 
-/// Resolve the sources an ordinary iOS product can answer before checking or building it.
-pub fn fixed_answers(app: &Path, plan: Plan) -> std::result::Result<Plan, String> {
-    use exact_static_web::rust_snapshot;
-
-    if let Some(source) = plan.account_call() {
-        return Err(format!(
+/// Refuse account calls, which only a collection's origin can answer.
+pub fn admit_ordinary(plan: &Plan) -> std::result::Result<(), String> {
+    match plan.account_call() {
+        Some(source) => Err(format!(
             "On iOS, `{source}()` requires an origin collection with `partition account keep-sealed`. Display its rows in a virtualized list and build the standalone app, or remove the account calls."
-        ));
+        )),
+        None => Ok(()),
     }
-    if let Some(folded) = rust_snapshot::fold_app_code(app, &plan)? {
-        return Ok(folded);
-    }
-    Ok(plan)
 }
 
 pub(super) fn admit_mapped(

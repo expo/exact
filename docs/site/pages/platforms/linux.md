@@ -318,7 +318,7 @@ component App:
 - A page of the web needs an `https://` address. It runs scripts only with `allow-scripts`. Give the `iframe` a `height`.
 - `load` runs once each time the page has loaded. It does not run for a page that the server answers with an error, such as 404.
 - A page of the web stays on its own site, which is the first one that answers, until the app takes it to another one. Its server can send the `iframe` on to another `https://` address, and not to an `http://` one. A link that the person presses and that leads elsewhere opens in their browser, also from a document of the app. With `navigate=` on a document of the app, the action gets the link instead, and [decides what it does](../contract-grammar.md#frames-and-canvases). A page saves no file and reads no file of the computer.
-- `openURL(url)` opens a web, `mailto:` or `tel:` address outside the app. Call it in an action that a press, Enter in a field, a choice or a link with `navigate=` runs. From any other action it does nothing. It also works in an app without an `iframe`, except one with a collection, an account, reminders, live activities, signed updates, server regions or a game. The check refuses it there. Use a link with `href`, which opens the browser. Without an `iframe`, the call needs presenters with the `web-links` feature: add it to the features in the command below, in place of `reader`. An app with a native module or `copyText` needs no other presenter, because `exact build` compiles its window.
+- `openURL(url)` opens a web, `mailto:` or `tel:` address outside the app. Call it in an action that a press, Enter in a field, a choice or a link with `navigate=` runs. From any other action it does nothing. It also works in an app without an `iframe`, except one with a collection, an account, live activities, signed updates, server regions or a game. The check refuses it there. Use a link with `href`, which opens the browser. Without an `iframe`, the call needs presenters with the `web-links` feature: add it to the features in the command below, in place of `reader`. An app with a native module, reminders or `copyText` needs no other presenter, because `exact build` compiles its window.
 - A page of the web sends a form only with `allow-forms` in its `sandbox`, and only to its own site. With `allow-popups`, a link with `target="_blank"` and a `window.open` that the person asked for open in their browser. The page gets no access to that window.
 - All pages of the app share one private session, which ends with the app. To keep the cookies and storage of a web page, add `allow-same-origin` to its `sandbox` and set `app.id` in `app.json`.
 - Tab goes to each link and field of the page and then out of it, also with `sandbox=""`. Enter opens a link. The wheel scrolls the app while the pointer is over a document that shows in full.
@@ -543,9 +543,33 @@ component App:
 ```
 
 - **Other formats.** The decoder also gets a picture from the web, or a chosen file, in a format that Linux does not know, such as JPEG XL. It never gets a PNG, a JPEG or a WebP, even a damaged one. The app's package takes only PNG, JPEG, WebP, SVG, HEIC and AVIF files.
-- **Declared sources.** The decoder does not read the pictures of a [`source` that returns an `Image`](../contract.md#show-a-picture-that-needs-a-header). They need a format that the computer reads.
-- **Limits.** A picture from the web, the package or a chosen file can have 8 MiB, and one that the module saved 32 MiB. A HEIC or AVIF photo can have at most 8 MiB from any source. The original and the decoded picture can each have 16 megapixels and 8192 pixels on a side.
+- **Declared sources.** The decoder also reads the pictures of a [`source` that returns an `Image`](../contract.md#show-a-picture-that-needs-a-header), as in the example below. It gets each one twice: first with a target of 1 by 1, for the `width` and `height` of the resource, and then with the size of the box. A decoder that can make a small picture quickly should do so. If it answers an error, the resource fails with the code `error` and `exact dev linux` prints the reason.
+- **Limits.** A picture from the web, a declared source, the package or a chosen file can have 8 MiB, and one that the module saved 32 MiB. A HEIC or AVIF photo can have at most 8 MiB from any source. The original and the decoded picture can each have 16 megapixels and 8192 pixels on a side.
 - **More than one decoder.** Linux asks the modules in the alphabetical order of their names until one answers something other than `None`. So one module can read HEIC and another JPEG XL. If two read the same format, the first name wins, also when it answers an error.
+
+This page sends a token with its request for the photo. The same decoder reads the answer:
+
+```contract
+use still from "local/snapshots"
+
+source photo(id: string, token: string) -> Image:
+  url "https://photos.example/{id}"
+  header "Authorization" "Bearer {token}"
+
+component App:
+  state token = "demo"
+  resource shot = still(number=1) as shape string else empty()
+  resource lake = photo("IMG_0001.heic", token)
+  view:
+    main:
+      if failed(lake):
+        text "This photo cannot be shown"
+      elif !pending(lake):
+        image lake.src alt="The lake at dawn" width=100 height=100
+        text `${lake.width} by ${lake.height} pixels`
+      if shot != "":
+        image shot alt="Camera still" width=100 height=100
+```
 
 ## Signed updates
 

@@ -170,7 +170,11 @@ class DialogAutofocusTest {
             .setSoftInputVisibilityHandler { keyboard = it }
     }
 
-    private fun show(kind: Int, open: Int, dark: Boolean = false, closedby: Int = 2, action: String? = null, detents: String = "", panelDark: Boolean? = null, fullSize: Boolean = false, grabber: Int = GRABBER_AUTO, radiusWritten: Boolean = false) {
+    private fun show(
+        kind: Int, open: Int, dark: Boolean = false, closedby: Int = 2, action: String? = null,
+        detents: String = "", panelDark: Boolean? = null, fullSize: Boolean = false,
+        grabber: Int = GRABBER_AUTO, backdrop: Boolean = false, radiusWritten: Boolean = false,
+    ) {
         val tail = ByteBuffer.allocate(128).order(ByteOrder.LITTLE_ENDIAN)
         tail.putInt(ExactDialogHost.DIALOG_TAIL_MAGIC).putInt(1).putInt(10).putInt(1)
         val scheme = when (panelDark) {
@@ -182,7 +186,7 @@ class DialogAutofocusTest {
         val edge = if (fullSize) 16 else 0
         val corners = if (radiusWritten) 32 else 0
         tail.put((corners or edge or (scheme shl 2) or grabber).toByte()).putInt(0)
-        tail.put(0) // no backdrop
+        if (backdrop) tail.put(1).putInt(0x99000000.toInt()).putFloat(0f) else tail.put(0)
         for (words in listOf("", detents, "")) tail.putInt(words.length).put(words.toByteArray())
         tail.putInt(if (action == null) 0 else 1)
         if (action != null) tail.putInt(14).putInt(1).put(0).put(1).putInt(action.length).put(action.toByteArray()).putInt(0)
@@ -686,6 +690,19 @@ class DialogAutofocusTest {
         assertEquals("a light sheet at the top", listOf(false, false), light())
         lowerTo(100)
         assertEquals("the dark page above a light sheet", listOf(true, true), light())
+    }
+
+    @Test @Config(shadows = [KeyboardWindow::class]) fun onlyTheBackdropExtendsBehindTheCutout() {
+        val insets = KeyboardWindow.show(0, Insets.of(0, 40, 0, 0))
+        show(1, open = 1, detents = "large", backdrop = true)
+        val sheet = dialogs.presented.getValue(10)
+        sheet.sheetBackdrop!!.dispatchApplyWindowInsets(insets)
+        shadowOf(Looper.getMainLooper()).idle()
+        val fill = if (Build.VERSION.SDK_INT < 30) LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES else LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        assertEquals(fill, sheet.dialog.window!!.attributes.layoutInDisplayCutoutMode)
+        assertEquals("card and page below the camera", listOf(40, 40), edge().take(2))
+        show(1, open = 1, detents = "large")
+        assertEquals(LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT, dialogs.topWindow()!!.attributes.layoutInDisplayCutoutMode)
     }
 
     @Test @Config(shadows = [KeyboardWindow::class]) fun aFullSizeSheetGoesOnBehindACutout() {

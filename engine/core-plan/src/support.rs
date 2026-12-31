@@ -316,7 +316,15 @@ pub(crate) fn lookup_for(
             None
         }
         "command.showPopover" | "command.togglePopover" | "command.hidePopover" if !apple => None,
-        "style.symbol_effect" | "style.symbol_scale" | "style.symbol_value" if !apple => None,
+        "style.symbol_effect"
+        | "style.symbol_scale"
+        | "style.symbol_color_rendering_mode"
+        | "style.symbol_variable_value_mode"
+        | "style.symbol_value"
+            if !apple =>
+        {
+            None
+        }
         "style.resize" if !apple => None,
         "style.overscroll_behavior_y" if !appkit => None,
         "style.content_transition"
@@ -396,8 +404,10 @@ pub(crate) fn moves_no_box(key: &str) -> bool {
 
 /// Contract validates this declaration and the browser reads it. A native plan
 /// keeps the wire binding for indexing, with no admission key or presenter.
+pub(crate) const BROWSER_ONLY: exact_schema::StyleId = exact_schema::StyleId::TouchCallout;
+
 pub(crate) fn browser_only(b: &exact_plan::BindingsRow) -> bool {
-    crate::BindingKey::is_style(b, exact_schema::StyleId::TouchCallout)
+    crate::BindingKey::is_style(b, BROWSER_ONLY)
 }
 
 pub(crate) fn binding(kind: exact_plan::BindingKind, id: u16) -> Option<Lower> {

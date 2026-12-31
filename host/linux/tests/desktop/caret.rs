@@ -47,6 +47,7 @@ fn seeded_sticky_caret_reveals_the_active_line_on_input_only() {
             quiet: None,
             program: None,
             rows: None,
+            end: Default::default(),
             snap: Default::default(),
         });
         let heading = Button::new();
@@ -153,6 +154,7 @@ fn seeded_windowed_caret_tracks_the_displayed_rows_and_ignores_app_writes() {
         quiet: None,
         program: None,
         rows,
+        end: Default::default(),
         snap: Default::default(),
     };
     let outer = scroll::Scroll::new(c.target, tx.clone());
@@ -308,6 +310,7 @@ fn seeded_candidate_location_follows_composing_fields_through_scroll() {
             quiet: None,
             program: None,
             rows: None,
+            end: Default::default(),
             snap: Default::default(),
         });
         let other = Button::new();

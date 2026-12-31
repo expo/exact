@@ -264,6 +264,16 @@ use swift_job::{development_flags, swift_driver, swift_job_flags, write_host_hea
 /// Select the AppKit presenters for a host that links a native session.
 /// Use this target's scene headers. UIKit can omit tables that AppKit reads.
 pub fn embedded_swift(app: &Path, plan: &Plan, out: &Path) -> Result<EmbeddedSwift, String> {
+    embedded_swift_mapped(app, plan, None, out)
+}
+
+/// Supply the app's source map to validate file drag grants.
+pub fn embedded_swift_mapped(
+    app: &Path,
+    plan: &Plan,
+    map: Option<&contract::SourceMap>,
+    out: &Path,
+) -> Result<EmbeddedSwift, String> {
     EmbeddedSwift::check_inputs(app, plan)?;
     let config = MacosAppConfig::load(app)?;
     config.validate_workspace(plan)?;
@@ -277,20 +287,41 @@ pub fn embedded_swift(app: &Path, plan: &Plan, out: &Path) -> Result<EmbeddedSwi
     exact_core_link::dynamic_images(exact_core_plan::StyleColumn::Web)
         .admit_appkit(plan)?
         .require_supported()?;
-    let mut sources = host_sources(&selected, out, false);
-    sources.extend(crate::launch::sources(app, &config.launch)?);
-    fs::create_dir_all(out).map_err(|e| format!("create {}: {e}", out.display()))?;
-    let delegate = sources
-        .iter_mut()
-        .find(|path| path.ends_with("App.swift"))
-        .ok_or("missing AppKit delegate")?;
-    *delegate = exact_apple_tool::build::embedded_delegate(delegate, out)?;
-    write_host_headers(out, &selected, emit_links(&selected), false)?;
-    Ok(EmbeddedSwift {
-        sources,
-        defines: crate::select::swift_conditions(&selected)
-            .map(str::to_owned)
-            .collect(),
+    if app.join("app.ts").is_file() {
+        if exact_core_plan::has_app_sources(plan) {
+            let widgets = exact_apple_tool::mac_widgets::select(app, plan)?;
+            crate::calls::compile_mapped(plan, app, map, &config, false, true, widgets.as_ref())
+                .map_err(|e| e.message)?;
+        }
+    } else if app.join("app.ibc").is_file() {
+        EmbeddedSwift::read_bytecode(&app.join("app.ibc"), plan)?;
+    }
+    let documents = crate::reader::documents(plan, app, false)?;
+    let mut resources = EmbeddedSwift::bundle_resources(plan, map, documents)?;
+    if exact_apple_stamp::vectors::needed(plan) {
+        resources.insert(
+            "vectors.bin".into(),
+            exact_apple_stamp::vectors::bake_appkit(plan).map_err(|e| e.to_string())?,
+        );
+    }
+    EmbeddedSwift::generate(out, |out| {
+        let mut sources = host_sources(&selected, out, false);
+        sources.extend(crate::launch::sources(app, &config.launch)?);
+
+        let delegate = sources
+            .iter_mut()
+            .find(|path| path.ends_with("App.swift"))
+            .ok_or("missing AppKit delegate")?;
+        *delegate = exact_apple_tool::build::embedded_delegate(delegate, out)?;
+        write_host_headers(out, &selected, emit_links(&selected), false)?;
+        Ok(EmbeddedSwift {
+            resources,
+            sources,
+            rustflags: selected.archive_plan.embedded_rustflags(),
+            defines: crate::select::swift_conditions(&selected)
+                .map(str::to_owned)
+                .collect(),
+        })
     })
 }
 

@@ -618,6 +618,7 @@ fn version_inputs(
     navigation: bool,
 ) -> Result<VersionInputs, String> {
     let mut values = BTreeSet::new();
+    let mut fields = BTreeMap::new();
     if kind.is_view() && plan.facts.replies.reads_live_markdown(&codes) {
         values.insert("!!liveReader".to_owned());
     }
@@ -749,9 +750,43 @@ fn version_inputs(
                     None => continue,
                 },
             };
-            values.insert(value);
+            if i.op == Opcode::LoadResource
+                && plan.pagination(exact_plan::ResourcesId(id)).is_none()
+            {
+                let ty = plan.resources[id as usize].ty;
+                let field = ops
+                    .peek()
+                    .filter(|op| op.op == Opcode::Field)
+                    .map(|op| op.args[0] as usize)
+                    .filter(|&key| {
+                        plan.field_type(ty, key).is_some_and(|field| {
+                            plan.type_(field).kind == exact_plan::TypeKind::List
+                        })
+                    });
+                // A visit arm may read one field while the enclosing view reads several.
+                // Mark both as active so the visit guard also keeps the whole resource.
+                if kind == Version::Resource {
+                    values.insert(value.clone());
+                }
+                fields
+                    .entry(value)
+                    .and_modify(|old| {
+                        if *old != field {
+                            *old = None;
+                        }
+                    })
+                    .or_insert(field);
+            } else {
+                values.insert(value);
+            }
         }
     }
+    // Keep one input per resource even on a view that reads many fields.
+    values.extend(fields.into_iter().map(|(value, field)| match field {
+        Some(_) if matches!(kind, Version::Membership(view) if view.contains(&value)) => value,
+        Some(key) => format!("{value}?.[{key}]"),
+        None => value,
+    }));
     if kind == Version::Resource {
         for (input, _) in derives.values().filter(|(_, field)| field.is_some()) {
             values.extend(input.iter().cloned());

@@ -151,6 +151,27 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .map(String::as_str)
     }
 
+    /// No host reports when an action removes an open dialog without calling `close`.
+    /// Keep any dialogs still mounted beneath it in their original order.
+    pub(super) fn forget_removed_dialogs(&mut self) {
+        let mut removed = self.open_modals();
+        if removed.is_empty() {
+            return;
+        }
+        let reader = self.session.as_ref().expect("open test").reader();
+        reader.visit_named(|row| {
+            if let Some(id) = row.properties.string(StringProperty::Id) {
+                removed.retain(|name| {
+                    id != name.as_str() || !self.dialog_target(&row.properties, true)
+                });
+            }
+            !removed.is_empty()
+        });
+        for name in removed {
+            self.close_terminal_modal_silently(&name);
+        }
+    }
+
     fn surface<'a>(&'a self, reader: &'a ReaderProjection, id: SlotId) -> Surface<'a> {
         Surface::at(reader, id, self.top_modal())
     }
@@ -358,7 +379,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         && self.visible_mount(row.id).is_some()
                 });
             let Some(dialog) = dialog else {
-                // An action can remove the open dialog without issuing close.
+                // A mounted dialog can still be hidden or inert.
                 self.close_terminal_modal_silently(&name);
                 continue;
             };
