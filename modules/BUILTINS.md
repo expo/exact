@@ -93,11 +93,12 @@ Android, macOS, Linux and Windows, but a host returns a fixed value for a field
 it does not measure. The tables name the hosts that measure each field. The web
 refuses a field it does not provide.
 
-Some native apps cannot use `exactPage()` at all: an iOS app with a
+[`exactPage()`](#page-fields) has limits in some native apps. An iOS app with a
 [collection](../docs/site/pages/data.md#check-which-hosts-run-it) that works
-without sign-in, and a Linux app with a collection, an account,
-`@exact/notifications`, `host.linux.drawing`, live activities, signed updates,
-server regions or a game.
+without sign-in can read only `platform`. `exact check linux` refuses
+`exactPage()` in an app with a collection, an account, `@exact/notifications`,
+`host.linux.drawing`, live activities, signed updates, server regions or a
+game.
 
 For browser behavior, see [Read the browser clock and color
 scheme](../web/AUTHORING.md#read-the-browser-clock-and-color-scheme).
