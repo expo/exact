@@ -357,9 +357,12 @@ fn seeded_data_actor_admission() {
     assert_eq!(findings(dir, &["check"]), Vec::<String>::new());
     for host in ["ios", "macos"] {
         assert_eq!(findings(dir, &["check", host]), Vec::<String>::new());
-        assert!(findings(dir, &["check", host, "--release"])
-            .iter()
-            .any(|s| s.contains("dataActor")));
+        let errors = findings(dir, &["check", host, "--release"]);
+        if host == "macos" {
+            assert!(errors.is_empty(), "{errors:?}");
+        } else {
+            assert!(errors.iter().any(|s| s.contains("dataActor")), "{errors:?}");
+        }
     }
     exact_js_ts_build::Tools::resolve().expect("install the TypeScript build tools");
     manifest(actor.clone());
@@ -375,10 +378,14 @@ fn seeded_data_actor_admission() {
         ] {
             let check = findings(dir, &[&["check", host][..], mode].concat());
             let build = findings(dir, &[&["build", host, "--plan"][..], mode].concat());
+            if host == "macos" && mode[0] == "--release" {
+                assert!(check.is_empty() && build.is_empty(), "{check:?} {build:?}");
+                continue;
+            }
             assert!(
                 check
                     .iter()
-                    .any(|s| s.contains("Release builds for iOS and macOS refuse it")
+                    .any(|s| s.contains("exact build ios --sdk device --unsigned")
                         && s.contains("exact build ios --sdk simulator")
                         && build.contains(s)),
                 "{check:?} {build:?}"
@@ -577,7 +584,7 @@ fn seeded_data_actor_product_admission() {
             ..Default::default()
         };
         let why = exact_macos::build_app(dir, &options).unwrap_err();
-        assert!(why.contains("dataActor"), "{why}");
+        assert!(why.contains("app.ts"), "{why}");
     }
     fs::write(dir.join("app.ts"), "export function count() { return 1 }").unwrap();
     manifest["worlds"] = json!({"world":"exact-game-vector-swarm"});
@@ -614,4 +621,62 @@ fn seeded_data_actor_product_admission() {
     .unwrap();
     fs::write(dir.join("app.ts"), "export function other() { return 1 }").unwrap();
     refused(dir, "macos", "native provider");
+}
+
+#[test]
+fn seeded_data_actor_delivery() {
+    let root = actor_socket_app("wss");
+    fs::write(root.path().join("delivery.json"), "{}").unwrap();
+    for host in ["ios", "macos"] {
+        refused(root.path(), host, "delivery.json or dataActor");
+    }
+}
+
+fn actor_socket_app(scheme: &str) -> TempDir {
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    fs::write(dir.join("app.contract"), APP).unwrap();
+    fs::write(
+        dir.join("app.json"),
+        json!({
+            "app":{"id":"com.example.counter","name":"Counter"},
+            "dataActor":{"scope":"session-reset","sources":["count"]}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.ts"),
+        format!(
+            r#"export const grants = "net.websocket {scheme}://a.example.test"
+export function count() {{ return new WebSocket("{scheme}://a.example.test").readyState }}"#
+        ),
+    )
+    .unwrap();
+    root
+}
+
+#[test]
+fn seeded_data_actor_socket() {
+    for scheme in ["ws", "wss"] {
+        let root = actor_socket_app(scheme);
+        let dir = root.path();
+        assert!(findings(dir, &["check", "macos"]).is_empty());
+        for args in [
+            &["check", "macos", "--release"][..],
+            &["build", "macos", "--release", "--plan"],
+        ] {
+            let errors = findings(dir, args);
+            if scheme == "ws" {
+                assert!(
+                    errors
+                        .iter()
+                        .any(|s| s.contains("net.websocket") && s.contains("wss://")),
+                    "{errors:?}"
+                );
+            } else {
+                assert!(errors.is_empty(), "{errors:?}");
+            }
+        }
+    }
 }

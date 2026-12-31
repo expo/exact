@@ -241,7 +241,9 @@ pub(super) fn check_standalone(
         }
     }
     if host != "linux" {
-        manifest.admit_data_actor(standalone, !release && direct)?;
+        let mac_release =
+            host == "macos" && release && (direct || profile.eq_ignore_ascii_case("app-store"));
+        manifest.admit_data_actor(standalone, mac_release || !release && direct)?;
     }
     manifest
         .admit_frame_health_host(host == "ios" && direct_source_ios)

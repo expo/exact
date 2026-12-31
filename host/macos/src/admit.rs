@@ -128,7 +128,7 @@ pub(crate) fn collection_product(
     reject_if!(actor && selected.multi_window =>
         "An account dataActor requires a single window. Remove dataActor or the links and actions that open other windows.");
     reject_if!(!actor && (dir.join("app.ts").exists() || has_non_code_source) =>
-        "Declare dataActor in app.json for a single-window macOS account development build or remove app.ts and its calls.");
+        "Declare dataActor in app.json for a single-window macOS account build or remove app.ts and its calls.");
     reject_if!(contract::delivery_file(dir).exists()
         || config.store
         || draws_with_gpu(&manifest, plan) =>

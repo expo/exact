@@ -224,11 +224,15 @@ impl Manifest {
         })
     }
 
-    /// Restrict retained realms to the web, Linux and standalone Apple development hosts
+    /// Restrict retained realms to products with a session worker
     /// (LLP 1192 D1).
-    pub fn admit_data_actor(&self, standalone: bool, development: bool) -> Result<(), String> {
-        if !self.data_actor().is_empty() && !(standalone && development) {
-            return Err("app.json/dataActor requires the web, Linux or a standalone development build. Run `exact build web` or `exact build linux`, or use the source CLI on a Mac with Xcode and run `exact build ios --sdk simulator` or `exact build macos`. Release builds for iOS and macOS refuse it. Remove dataActor for other products.".into());
+    pub fn admit_data_actor(
+        &self,
+        standalone: bool,
+        supported_profile: bool,
+    ) -> Result<(), String> {
+        if !self.data_actor().is_empty() && !(standalone && supported_profile) {
+            return Err("app.json/dataActor requires the web, Linux, standalone macOS or a standalone development build for iOS. Omit host packs. On a Mac with Xcode, run `exact build macos`, `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` for a phone and sign separately. iOS release builds await testing on a physical iPhone. Remove dataActor for other products.".into());
         }
         Ok(())
     }

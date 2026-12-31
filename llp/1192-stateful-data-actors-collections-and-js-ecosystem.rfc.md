@@ -48,8 +48,15 @@ through the Android session and inspect the deltas sent to the view with
 
 #### One Apple actor per session between navigation resets
 
-The beta waiver pending owner ratification covers standalone iOS and macOS
-development apps. In `app.json`, `dataActor` has scope `session-reset` and a
+The owner waiver of 2026-12-23 covers standalone macOS builds, including
+Mac App Store releases, and standalone iOS development builds. An iOS
+release needs a run on a physical iPhone first. Both hosts refuse
+`delivery.json` because updates do not bind the source list or WebSocket
+transport linked into the binary. Mac releases refuse grants that allow
+cleartext WebSockets. Run `cargo test -p exact-cli --test all seeded_data_actor`
+to check these product boundaries.
+
+In `app.json`, `dataActor` has scope `session-reset` and a
 `sources` array naming 1 to 32 distinct Contract app sources exported by `app.ts`.
 The worker selects by source name and runs all of them in one realm, so a
 read sees what a write left in module state. Every other export keeps the
