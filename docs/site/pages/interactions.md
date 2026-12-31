@@ -2989,7 +2989,25 @@ component App:
           text taps.toString()
 ```
 
-On a `row`, `column` or `box`, choose between literal turns and `"none"`. Keep `translate`, `rotate` and `scale` separate. All four properties share the same `transform-origin`. Omit `perspective(800px)` to keep the edges the same height. Keep transitions and keyframes for `transform` off the tilted box.
+To hinge a card at its top edge, set `transform-origin="center top"` and turn it about X. A positive angle brings the bottom edge closer. Press the button where it appears to lay the card flat.
+
+```contract
+component App:
+  state tilted = true
+  action flatten:
+    tilted = false
+  view:
+    column padding=24:
+      column(
+        width=240, height=140, padding=12, justify-content="space-between",
+        background-color="#deefff", color="#183153", transform-origin="center top",
+        transform=(tilted ? "perspective(600px) rotateX(30deg)" : "none")
+      ):
+        text "Postcard"
+        button "Lay flat" press=flatten
+```
+
+On a `row`, `column` or `box`, choose between `"none"` and literal turns. Each turn takes one `rotateX()` or `rotateY()`. Put `perspective()` first to make the near edge look larger. Keep `translate`, `rotate` and `scale` separate. All four properties share the same `transform-origin`. Keep transitions and keyframes for `transform` off the tilted box.
 
 In a list, put the pan and the turn on the card inside the item. Leave room above and below it for the near edge to grow. On iOS, `pan` can share a box with the tilt. If you use `gesture="swipe(both, knee=64)"` or move a box with `transformDragFor`, put the tilt on a child of the moving box.
 

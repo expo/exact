@@ -1019,6 +1019,8 @@ fn a_slot_transform_must_leave_visible_area() {
         ("matrix(1, 2, 2, 4, 0, 0)", true),
         ("perspective(800px) rotateY(6deg)", false),
         ("perspective(0px) rotateY(6deg)", false),
+        ("rotateX(89.99deg)", false),
+        ("perspective(800px) rotateX(90deg)", true),
         ("rotateY(89.99deg)", false),
         ("rotateY(1.5707963rad)", true),
         ("rotateY(-1.5707964rad)", true),
