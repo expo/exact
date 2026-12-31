@@ -335,8 +335,13 @@ export function invoke(op:string,args:unknown) {
 export function exchange(op:string,args:()=>unknown) {
     return invoke(op,args());
 }
-// The build refuses an import of a stream on the web.
-export const stream:any=undefined;
+export function stream(op:string, args:()=>unknown, decode:(value:any)=>unknown):AsyncIterable<any> {
+    const i=op.indexOf("#");
+    return { async *[Symbol.asyncIterator]() {
+        const reader=await __exactNativeCall(op.slice(0,i),"@stream "+op.slice(i+1),args());
+        for await (const item of reader) yield decode(item);
+    } };
+}
 "##;
 
 /// Bind a graph of admitted browser modules to a particular app root.

@@ -629,7 +629,7 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
         // After dropping one row, all its siblings read the same inputs.
         // Use the enclosing key so removal retires the right cache entry.
         if scope.shift() == 0
-            && owner.shift() == 1
+            && offset != 0
             && scope.qualified_keys
             && scope.uses_route_frames(plan)
             && !plan.facts.development
@@ -640,8 +640,8 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
             )
             && !effects(plan, d.body).instance
         {
-            if let Some(row) = scope
-                .frame_region(0)
+            if let Some(row) = owner
+                .shifted_item()
                 .filter(|&r| plan.region(r).kind == exact_plan::RegionKind::Each)
             {
                 plan.facts.parent_keys.borrow_mut().insert(row);

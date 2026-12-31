@@ -13,7 +13,7 @@ Import it in `app.ts` and leave it out of `packages`.
 
 ## Where packages run
 
-On **iOS, Android, macOS and Linux**, Contract can call
+On all six hosts, Contract can call
 `writeText(text=value)` from `@exact/clipboard` as a statement. Check the
 [clipboard limits by host](#clipboard-limits-by-host).
 
@@ -27,11 +27,11 @@ a host that cannot link these providers.
   audio and read the level with [`@exact/media`](#exactmedia). On iOS
   and [Android](#record-video-on-android), these apps can also record
   video with sound.
-- Standalone iOS, macOS and Android apps without collections, and Linux
+- Standalone iOS, macOS and Android apps without collections, and Linux and Windows
   apps, can read the clipboard's text with
   [`readText`](#exactclipboard), copy HTML with `writeHtml`,
   copy addresses with `writeUrl` and report changes with `clipboardKinds`.
-  These apps and Windows apps can copy a picture with `writeImage` and [paste one](#paste-a-picture)
+  These apps can copy a picture with `writeImage` and [paste one](#paste-a-picture)
   with `readImage`. Android can also mark a copy
   as sensitive, and iOS can let one expire.
 - Standalone iOS and Android apps without collections can read the device's
@@ -102,8 +102,9 @@ draws the [map](#exactmaps). Set `config["@exact/maps"].styleUrl` in
 `app.json` on both hosts. On the web, also install the `maplibre-gl` npm
 package.
 
-On **Windows**, a Contract action can [copy a picture](#copy-a-picture-by-its-address)
-with `writeImage`, a button press can [paste one](#paste-a-picture) with `readImage`,
+On **Windows**, a Contract action can [paste text at the selection](#exactclipboard),
+[copy HTML or an address](#copy-html-or-an-address) or [copy a picture](#copy-a-picture-by-its-address)
+with `writeImage`. A button press can [paste one](#paste-a-picture) with `readImage`,
 and apps can [open at login](#exactlogin-item) with `@exact/login-item`.
 `appIcon()` reports that the app keeps its original icon. A call to
 `setAppIcon` fails because Windows keeps the icon fixed.
@@ -210,7 +211,7 @@ one, such as `authenticate`, `openBrowser`, `readText` or `pickMedia`, reports
 `contract-ts-press`. Use a Contract resource for streams and reads such as
 `getSupportedFormats`, `exitReasons` and `hasDefinition`. Importing one in
 `app.ts` reports `contract-module-kind`. Views also stay in Contract. On iOS,
-Android, macOS and Linux, call `writeText` in Contract. On Linux, set the
+Android, macOS, Linux and Windows, call `writeText` in Contract. On Linux, set the
 number on the icon in Contract. On iOS and macOS, start an audio recording
 there. Ask for permission to notify in Contract too: `scheduleLocal` with
 `requestPermission: true` needs a press. `tapUrl`, `at`, `daily`, `actions`,
@@ -942,16 +943,11 @@ a second subscription gets `busy`. See
 
 ### `@exact/clipboard`
 
-The web, iOS, Android, macOS and Linux accept `writeText` as a statement.
-Windows refuses it. Use the [`copyText` built-in](BUILTINS.md#copy-text)
-with the `clipboard.write` grant on Windows.
-
-Every host except Windows supports `readText`. On Windows, let a person
-paste into a text field. To receive what a person pastes into a field, use its
+All six hosts support `readText`, `writeText`, `writeHtml` and `writeUrl`. To receive what
+a person pastes into a field, use its
 [`paste` event](BUILTINS.md#read-the-html-of-a-paste), which needs no grant.
 
-Every host except Windows supports `writeHtml` and `writeUrl`. iOS, macOS,
-Android and Linux support `clipboardKinds`.
+On every host except the web, use `clipboardKinds` to decide when to show Paste.
 All six hosts support `writeImage` and [`readImage`](#paste-a-picture).
 When a call is unavailable, `exact check` suggests an alternative. On iOS and Android, an app with collections can use
 only `writeText`. Omit the options on iOS. On Android, only `localOnly` may
@@ -1005,6 +1001,36 @@ component App:
       button "Paste an address" press=paste
       text (failed(pasted) ? "Could not read the clipboard" : address)
 ```
+
+On Windows, add `@exact/clipboard` to `packages` and `clipboard.read` to
+`grants` in `app.json`. Select a word in the field and press Paste to replace
+it in one edit. If the clipboard changes before the press and has no text,
+the selection stays intact.
+
+```contract
+use readText, ClipboardText, clipboardKinds, ClipboardKinds from "@exact/clipboard"
+
+component App:
+  state note = "Milk"
+  resource kinds = clipboardKinds() as shape ClipboardKinds
+  mutation pasted as shape ClipboardText then insert
+  derive clip = match pasted { case some(c) => c.text ?? "", case none => "" }
+  action paste:
+    send pasted = readText()
+  action insert:
+    if clip != "":
+      setRangeText("note", clip)
+  view:
+    column:
+      textarea id="note" bind=note aria-label="Note"
+      if kinds.text:
+        button "Paste" press=paste
+      if failed(pasted):
+        text "Could not read the clipboard"
+```
+
+Keep the window active until the paste finishes. A busy clipboard or an owner
+that takes longer than five seconds to supply the text gives `UNAVAILABLE`.
 
 A menu command is a press too. On macOS this one works while no field has
 the focus:
@@ -1298,15 +1324,21 @@ out. The HTML keeps `ruby`, `rt` and `rp` without their attributes. Its text
 omits the contents of `rt` and `rp`, so `<ruby>日<rt>ひ</rt></ruby>` pastes
 as `日`.
 
+On Windows, the sanitized HTML must fit in 64 MiB. The plain alternative
+must fit in 8,388,608 UTF-16 code units,
+including both characters of each Windows line break and the final zero.
+A longer copy fails with `PAYLOAD_TOO_LARGE`. An embedded zero fails with
+`INVALID_TEXT`. Either failure leaves the previous copy in place.
+
 `writeUrl` writes an absolute address, such as `https://example.org/a` or
 `mailto:ada@example.org`. A plain-text field gets the address. With a
-`title`, formatted text on Android, Linux and the web gets a link that shows the
+`title`, formatted text on Android, Linux, Windows and the web gets a link that shows the
 title, for `http`, `https` and `mailto` addresses. Android also uses the title
-as the clip label and offers the address as `text/uri-list`. On iOS, macOS and Linux,
+as the clip label and offers the address as `text/uri-list`. On iOS, macOS, Linux and Windows,
 apps that take addresses, such as browsers, also get it as one. On iOS and
 macOS the title goes with that address, as its `public.url-name`. The call
 fails for an address without a scheme, or with a space in it. The code is
-`invalidArgument` on iOS and macOS, and `INVALID_URL` on Android, Linux and the web.
+`invalidArgument` on iOS and macOS, and `INVALID_URL` on Android, Linux, Windows and the web.
 
 On Linux and the web, the writes of a Contract action run in order, and the
 last successful one stays on the clipboard. For example, `writeHtml` then
@@ -1339,7 +1371,11 @@ window.
 
 #### Keep a copy short or private
 
-`writeText` and `writeHtml` take three options.
+On Windows, call `writeText` and `writeHtml` without options. The compiler
+refuses `sensitive`, `localOnly` and `expiresIn`. Only copy content that may
+stay in clipboard history.
+
+On the other hosts, `writeText` and `writeHtml` take three options.
 
 | Option | iOS | macOS | Android | Linux and the web |
 |---|---|---|---|---|
@@ -1427,12 +1463,13 @@ component App:
 The answer is true for text that starts with, or contains, an address, also
 without `https://`, and for a copied link that has no text. A `mailto:`
 address counts too. The clipboard can change before the person chooses to
-paste, so check the text that `readText` returns. On Windows and the web,
-always offer to paste.
+paste, so check the text that `readText` returns. On the web, always offer to paste.
 
-On iOS, macOS, Android and Linux, `clipboardKinds` tells an app what the clipboard
+On iOS, macOS, Android, Linux and Windows, `clipboardKinds` tells an app what the clipboard
 holds without reading its contents or asking for permission. Its four flags
-are `text`, `url`, `html` and `image`. A copied file sets `url` on Linux, iOS
+are `text`, `url`, `html` and `image`. On Windows, an empty string still sets
+`text`, so check the result of `readText` before replacing a selection.
+A copied file sets `url` on Linux, Windows, iOS
 and macOS. On iOS and macOS its name does not count as text, even beside a picture.
 
 Android checks the clip description when the window gains focus and whenever
@@ -1442,7 +1479,7 @@ address copied as plain text sets only `text`. The app receives neither the
 label nor the contents, and Android shows no paste notice.
 
 The values update when the app becomes active. While it is active, they
-follow the clipboard on Linux, and on iOS they follow what the app itself
+follow the clipboard on Linux and Windows, and on iOS they follow what the app itself
 copies. macOS does not report a change, so there they also update when a menu
 opens. When a copy with `expiresIn` runs out while the app stays in front,
 the flags keep their values until the app next becomes active or copies.

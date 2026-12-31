@@ -6,8 +6,9 @@ use core::num::NonZeroU64;
 use core::ops::{Range, RangeInclusive};
 
 /// A layout that measured a box or that the general solver gave it, the run that made it, or 0
-/// where it was found again, and whether that run recorded at once what it asked.
-pub(crate) type MeasuredBy = (FragmentId, u64, bool);
+/// where it was found again, and the box if that run recorded at once what it asked. The layout may
+/// be gone when a resize is recorded.
+pub(crate) type MeasuredBy = (FragmentId, u64, Option<NodeKey>);
 
 /// For each run of a cold pass, which counted on from this serial, the serial it shares with
 /// another run of its box, 0, or [`REPLACED`].
@@ -109,7 +110,7 @@ impl<T: LayoutTree> Asking<'_, T> {
         let mut noted = HashMap::new();
         for &(layout, run, at_once) in measured {
             let known = noted.entry(layout).or_insert((0, false));
-            *known = (run.max(known.0), at_once || known.1);
+            *known = (run.max(known.0), at_once.is_some() || known.1);
         }
         // Where the box around it was laid out twice as well, the box's record from the first time
         // names the run.
@@ -124,8 +125,14 @@ impl<T: LayoutTree> Asking<'_, T> {
         // What these runs asked is written under their own serials, or a later run of the box has taken
         // its place. They can share no other.
         let mut written = Runs::of(runs.clone());
-        for &(_, run, _) in measured.iter().filter(|m| m.2) {
+        // The last run of each box that recorded at once what it asked. What an earlier run of the box
+        // asked is written after that, and would take its place.
+        let mut newest = HashMap::new();
+        let at_once_of = |&(_, run, node): &MeasuredBy| Some((run, node?));
+        for (run, node) in measured.iter().filter_map(at_once_of) {
             written.insert(run);
+            let last = newest.entry(node).or_insert(run);
+            *last = run.max(*last);
         }
         // The serial of each box below one that shares its runs in this pass.
         let mut below = HashMap::new();
@@ -135,7 +142,9 @@ impl<T: LayoutTree> Asking<'_, T> {
         for rec in records.iter().rev() {
             let asking = at(rec.parent_run);
             if let Some(at) = asking.filter(|&at| shared[at] == 0) {
-                if below.contains_key(&rec.parent) {
+                let newer = newest.get(&rec.parent);
+                if below.contains_key(&rec.parent) || newer.is_some_and(|&run| rec.parent_run < run)
+                {
                     shared[at] = REPLACED;
                 }
             }

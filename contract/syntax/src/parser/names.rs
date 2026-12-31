@@ -43,6 +43,9 @@ pub(super) const ON_FAILED: &str = "as in\n  mutation saved as shape Reply\n    
 /// `on failed(e):` under a declaration that is no mutation.
 pub(super) const ON_FAILED_ELSEWHERE: &str = "only a mutation takes `on failed(e):`. A resource's failure is read, not handled: show `failed(r)` or `failure(r)` in the view";
 
+/// What to write for a constant.
+pub(super) const CONSTANT: &str = "write a value that never changes as `data cities: string[] = [\"Rome\", \"Oslo\"]` above the components, and a calculated one as `fn limit() -> number = 3 * 7`. `state` in a component holds a value that an action changes";
+
 /// The section a mistaken section word means, as a refusal's tail
 /// (`prop pct: number` in a child component).
 pub(super) fn section_hint(word: &str) -> String {
@@ -51,6 +54,8 @@ pub(super) fn section_hint(word: &str) -> String {
         "then" | "refreshes" => {
             return format!(": `{word}` is a clause of a mutation, {ON_FAILED}")
         }
+        "const" | "let" | "var" => return format!(": {CONSTANT}"),
+        "data" => return ": `data` goes above the components, outside all of them".into(),
         "prop" => "props",
         "states" => "state",
         "derives" => "derive",
