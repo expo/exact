@@ -57,8 +57,11 @@ The first window uses the same database and reader. Keep signalling in
 the Swift module that requires `device.calls`. Other local providers
 still require a standalone app. If file protection
 prevents the open, the call fails and the app receives no actions from it.
-An account collection cannot use `callEvents` on iOS. Canvas apps still
-need a scene.
+
+On iOS, an account collection restores the login when the scene becomes
+active. It cannot verify the recipient of a call before a window opens,
+so it cannot use `callEvents`. Adding `storage.files` does not enable calls.
+Canvas apps still need a scene.
 
 To keep a local call history, add this declaration above `component App`
 and write the event in `forward`. The [complete example](tests/ios/history.contract)
@@ -91,7 +94,10 @@ Each call event carries `id`, `displayName` and `video`.
 An `incoming` event is followed by `decline` or by `answer` and then `end`.
 A report failure or provider reset can also end a call before answer.
 An invalid UUID, blank name, missing field, nonboolean video value or
-duplicate active call produces a separate failed report and no app event.
+duplicate UUID produces a separate failed report and no app event.
+A UUID stays in use while the call is active or any of its events remain
+unread. For example, if Answer and End arrive while the database opens,
+a retry with the same UUID cannot start a second call.
 
 Only one window can read `callEvents`. Another window or a second
 subscription gets `busy`. After cancellation, the first window can

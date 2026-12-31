@@ -571,6 +571,7 @@ pub(super) fn install(root: &Overlay, groups: Rc<groups::Groups>, tx: Sender<Act
         use glib::Propagation::{Proceed, Stop};
         if !matches!(key, gdk::Key::Tab | gdk::Key::ISO_Left_Tab)
             || mods.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK)
+            || groups.starts()
         {
             return Proceed;
         }

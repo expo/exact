@@ -1157,6 +1157,16 @@ impl Links {
         }
     }
 
+    /// Whether `host` takes the name that an admission key stands for, as in `stdlib.frame` or
+    /// `style.width`. It can still refuse a value or a place.
+    #[cfg(not(exact_core_product))]
+    pub fn answers(self, host: AdmissionHost, key: &str) -> bool {
+        let prop = key.strip_prefix("prop.").and_then(vocab::PropId::from_name);
+        self.target_lookup::<{ u32::MAX }>(host)(key).is_some()
+            || prop.is_some_and(|id| support::carried(id as u16).is_some())
+            || key.strip_prefix("style.") == Some(support::BROWSER_ONLY.name())
+    }
+
     pub fn admit(self, p: &Plan) -> Result<Admission, String> {
         self.admit_with_sites(p, |_, _| {})
     }

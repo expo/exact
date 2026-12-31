@@ -52,6 +52,8 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     let channels: Channels
     var clocks: [Clock]
     let basis: Basis
+    /// The track whose translation a timeline gives the view itself.
+    var moves: Int? = nil
 
     func clear() {
       for key in layer?.animationKeys() ?? [] where key.hasPrefix("exact.keyframe.") {
@@ -96,6 +98,17 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       spec: spec, progress: progress, before: before,
       resting: resting, extract: value,
       lerp: { $0 + ($1 - $0) * $2 })
+  }
+
+  /// A click, VoiceOver and a picture find the view by its frame, which a held animation leaves alone.
+  private func move(_ id: UInt32, _ host: SessionView) {
+    guard let state = states[id], let i = state.moves, let view = host.views[id] else { return }
+    if let scene = host.snapshot { host.place(id, in: scene) }
+    let b = state.basis
+    let x = sample(state, i, 0, Double(b.x)) { $0.translate.map { Double($0.0 + $0.2 * b.w) } }
+    let y = sample(state, i, 0, Double(b.y)) { $0.translate.map { Double($0.1 + $0.3 * b.h) } }
+    guard let x, let y else { return }
+    view.frame = view.frame.offsetBy(dx: x - Double(b.x), dy: y - Double(b.y))
   }
 
   private typealias Pose = (basis: Basis, matrix: CGAffineTransform, correction: CGPoint)
@@ -177,6 +190,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
     guard !states.isEmpty || snapshot.hasTable(.keyframeanim) else { return }
     lazy var reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     for id in updates {
+      if states[id]?.moves != nil { host.place(id, in: snapshot) }
       guard snapshot.row(id, .keyframeanim) as ExactSceneKeyframeAnim? != nil,
         let view = host.views[id], let layer = view.layer, let node = snapshot.node(id)
       else {
@@ -230,7 +244,9 @@ private let scaleAxes: [String: CAValueFunctionName] = [
           }
           return (now - elapsed, spec.paused ? elapsed : nil)
         }
-      let channels = Channels(decoded.enter)
+      var channels = Channels(decoded.enter)
+      let moves = driven ? channels.translate : nil
+      if driven { channels.translate = nil }
       if driven || wasDriven || old?.enter != decoded.enter || previous != basis {
         old?.clear()
         if !driven {
@@ -245,7 +261,7 @@ private let scaleAxes: [String: CAValueFunctionName] = [
       }
       states[id] = State(
         layer: layer, generation: node.generation, wire: wire, enter: decoded.enter,
-        exit: decoded.exit, channels: channels, clocks: clocks, basis: basis)
+        exit: decoded.exit, channels: channels, clocks: clocks, basis: basis, moves: moves)
     }
     timelines.sync(host, snapshot)
   }

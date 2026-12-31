@@ -89,6 +89,46 @@ extension UserDefaults {
     lists.removeAll()
   }
 
+  private func filledCount(_ scene: Snapshot, _ id: UInt32, _ paint: ExactScenePaint?) -> Bool {
+    // A system colour stores its role above a zero alpha byte.
+    guard let paint, paint.background_light | paint.background_dark != 0,
+      let site: ExactSceneSite = scene.row(id, .site)
+    else { return false }
+    return site.grouped_edges & (1 << 11) != 0 && site.grouped_edges & 256 == 0
+  }
+
+  func windowFocusChanged(_ host: SessionView) {
+    updateFocus()
+    guard let scene = host.snapshot else { return }
+    for list in columns.keys { refreshCounts(host, scene, list) }
+  }
+
+  private func refreshCounts(_ host: SessionView, _ scene: Snapshot, _ list: UInt32) {
+    let badges = scene.subtree([list]).filter { id in
+      filledCount(scene, id, scene.row(id, .paint))
+    }
+    if !badges.isEmpty { host.refreshAppearances(in: badges) }
+  }
+
+  func countColours(
+    _ host: SessionView, _ scene: Snapshot, _ id: UInt32, _ ink: inout (UInt32, UInt32)?,
+    _ paint: inout ExactScenePaint?
+  ) {
+    guard !host.isWindowKey, filledCount(scene, id, paint) else { return }
+    var parent = UInt32(exactly: scene.parent(id))
+    while let node = parent {
+      if columns[node] != nil {
+        break
+      }
+      parent = UInt32(exactly: scene.parent(node))
+    }
+    guard parent != nil else { return }
+    // Inactive sidebar badges use secondary digits on a faint neutral fill.
+    ink = (0x0000_0099, 0xFFFF_FF99)
+    paint?.background_light = 0x0000_0010
+    paint?.background_dark = 0xFFFF_FF18
+  }
+
   func updateFocus(_ focused: UInt32? = nil) {
     for (id, column) in columns { column.updateFocus(id == focused) }
   }
@@ -121,12 +161,15 @@ extension UserDefaults {
       else {
         if let column = columns.removeValue(forKey: list) {
           column.clear()
+          if !host.isWindowKey && lists.contains(list) { refreshCounts(host, scene, list) }
           host.keyViewLoopDirty = true
         }
         continue
       }
+      let entering = columns[list] == nil
       let column = columns[list] ?? MacSidebarColumn()
       columns[list] = column
+      if entering && !host.isWindowKey { refreshCounts(host, scene, list) }
       column.display(
         host, scene, page, scroll, detail, full: fillsWindow(host, scene, entry), resized: resized)
     }

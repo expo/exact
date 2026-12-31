@@ -195,6 +195,8 @@ component Library:
 
 If the library uses a local [collection](#keep-records-in-a-collection), pass the row's key to `select`. The window saves the key and the sidebar flag. Read the item from the collection and allow for a row that has since been deleted.
 
+On iOS and Android the stack of screens returns with the window even without `restore`, and an ordinary `state` does not. If a screen reads which item it shows from an ordinary `state`, it returns without the item. [Keep the item in the route](contract.md#keep-the-item-in-the-route), as in `/recipes/:id`, and use `restore` for what has no place in an address.
+
 - **Web.** The browser keeps the value in the tab's `sessionStorage` under `app.id`. A reload or Back from another site shows it in the first frame, and a tab that the browser reopens has it too. A new tab starts with the declared value. A tab that the person duplicates starts with a copy of the values, and the two are separate from then on. Nothing is stored until an action changes the value. A `reset` after that stores the declared value in its place.
 - **Android.** The value is saved with the activity's state. It returns when Android recreates the activity or ends the app in the background. It ends when the person closes the activity. An app with [Exact's sign-in](sign-in.md#sign-in-on-android) saves it for the account that is signed in. A recreated activity starts signed out, and the value returns when the same account signs in. The sign-in of another account deletes it, and so does a `reset` before the sign-in.
 - **Linux.** The value lasts until the window closes.

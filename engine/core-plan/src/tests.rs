@@ -825,6 +825,8 @@ component App:
             "style.symbol_variant",
             "style.symbol_effect",
             "style.symbol_scale",
+            "style.symbol_color_rendering_mode",
+            "style.symbol_variable_value_mode",
             "style.symbol_value",
             "style.allows_tightening",
         ] {
