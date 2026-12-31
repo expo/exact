@@ -87,6 +87,15 @@ ${fields}
 const sources = {
   large: app(),
   small: app({rows: 20}),
+  placed: app({
+    showWidth: false,
+    view: `      input aria-label="Field" scrollTop=132
+      textarea aria-label="Pages" value="${'A page '.repeat(100)}" width=120 height=50 scrollTop=60
+      scroll testId="box" height=80 scrollTop=132:
+        column height=600:
+          text "Pages"
+`,
+  }),
   saved: app({
     state: '  state units = "C" persist\n  action swap:\n    units = "F"\n',
     view: '      button "Swap" press=swap\n      text units testId="units"\n',
@@ -772,6 +781,26 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
   }, {init: `self.requestAnimationFrame = () => 0;${scheduler ? '' : "Object.defineProperty(self, 'scheduler', {value: undefined});"}`}), 60000);
 
   const beforeScript = html => { const at = html.lastIndexOf('<script>'); return [html.slice(0, at), html.slice(at)]; };
+  test(`${engine} a box opens when its children arrive, before the rest of a long page`, () => visit('placed', async (page, {send}) => {
+    await page.getByText('Line 0', {exact: true}).waitFor();
+    const pages = page.getByLabel('Pages');
+    expect(await pages.inputValue()).toBe('A page '.repeat(100));
+    expect(await pages.evaluate(n => n.scrollTop)).toBe(60);
+    expect(await page.getByLabel('Field').getAttribute('data-exact-top')).toBeNull();
+    const box = page.getByTestId('box');
+    expect(await box.evaluate(n => n.scrollTop)).toBe(132);
+    await box.evaluate(n => n.scrollTop = 258);
+    send();
+    await page.waitForLoadState();
+    expect(await waiting(page)).toBe(1);
+    await button(page, 'Add').click();
+    expect(await log(page)).toBe('add ');
+    expect(await box.evaluate(n => n.scrollTop)).toBe(258);
+  }, {parts: html => {
+    const at = html.indexOf('Line 150');
+    return [html.slice(0, at), html.slice(at)];
+  }}), 60000);
+
   test(`${engine} a blurred field with no recorder is delivered before a pause`, () => visit('keys', async (page, {send}) => {
     const name = page.getByLabel('Name');
     await name.fill('Ada');
