@@ -21,7 +21,15 @@ import CoreText
     CTFontGetLeading(font) == 0 ? ceil(CTFontGetDescent(font)) - editorDescent(font) : 0
   }
 
-  private func naturalEditorBox(_ font: CTFont) -> EditorBox { lineBox([font]) }
+  // Match the height of an ASCII line measured by macLineMetrics.
+  func naturalEditorHeight(_ font: CTFont) -> CGFloat {
+    ceil(CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font))
+  }
+
+  private func naturalEditorBox(_ font: CTFont) -> EditorBox {
+    let above = CTFontGetAscent(font).rounded()
+    return (above, naturalEditorHeight(font) - above)
+  }
 #endif
 
 private typealias EditorBox = (above: CGFloat, below: CGFloat)
@@ -46,16 +54,22 @@ private func editorRows(
   let own = lineBox([strut])
   let natural = normalBox(strut) == nil ? naturalEditorBox(strut) : own
   let headroom = editorHeadroom(strut)
+  let string = text.string as NSString
   var start = 0
   while start < text.length {
     let count = CTTypesetterSuggestLineBreak(typesetter, start, limit)
     let row =
       count > 0
       ? NSRange(location: start, length: count)
-      : (text.string as NSString).rangeOfComposedCharacterSequence(at: start)
+      : string.rangeOfComposedCharacterSequence(at: start)
     start = NSMaxRange(row)
     let line = CTTypesetterCreateLine(
       typesetter, CFRange(location: row.location, length: row.length))
+    // TextKit leaves ASCII paragraphs alone, even in a note with taller scripts.
+    if (row.location..<start).allSatisfy({ string.character(at: $0) < 128 }) {
+      visit(row, line, natural)
+      continue
+    }
     let box = lineBox(lineFonts(line).fonts + [strut])
     let ink = CTLineGetImageBounds(line, nil)
     var fitted = box

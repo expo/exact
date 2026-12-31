@@ -403,7 +403,7 @@ class MacGrowingBase: NSTextView {
     return points.map { $0 - first }
   }
   for family: UInt32 in [0, 8] {
-    for size: CGFloat in [12, 16, 40] {
+    for size: CGFloat in [11, 12, 16, 40] {
       let font = face(family, size)
       func measure(_ text: String) -> ExactSceneMetrics {
         let bytes = Array((text.hasSuffix("\n") ? text + "\u{200b}" : text).utf8)
@@ -478,7 +478,12 @@ class MacGrowingBase: NSTextView {
           area.removeFromSuperview()
         }
       }
-      for value in ["café", "One\nปู่ฎุ๋  بَّْٰٓ\nthree", "One\nปู่ฎุ๋\nthree", "ปู่ฎุ๋\n\nthree", "ปู่ฎุ๋\n"] {
+      let plain = measure("cafe").height
+      precondition(measure("café").height == plain, "accent resized an ordinary line at \(size)")
+      for value in [
+        "cafe", "H\nH\nH", "gj|\ncafé", "café", "One\nปู่ฎุ๋  بَّْٰٓ\nthree", "One\nปู่ฎุ๋\nthree",
+        "ปู่ฎุ๋\n\nthree", "ปู่ฎุ๋\n",
+      ] {
         let fit = CGFloat(measure(value).height)
         precondition(fit.isFinite)
         for grows in [true, false] {

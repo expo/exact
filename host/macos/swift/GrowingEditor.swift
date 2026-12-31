@@ -78,12 +78,10 @@ class MacGrowingArea: MacGrowingBase {
     let fixed = leading?.line ?? fixedLine(authored)
     let fallback = formatting == nil && fixed == nil && (grows || authored == nil)
     let line = fallback ? own : nil
-    // With leading disabled, TextKit can add a point to the system font's descent.
-    // Give unraised lines the same rounded box as the measurer.
+    // Keep ordinary lines at the same height when an edit adds a non-ASCII character.
     let height: CGFloat
     if fallback, line == nil, let font = authoredStyle?.font {
-      let box = lineBox([font as CTFont])
-      height = box.above + box.below
+      height = naturalEditorHeight(font as CTFont)
     } else {
       height = fixed ?? line?.height ?? 0
     }

@@ -574,7 +574,13 @@ extension MultilineLineHeightMain {
       area.textInputResetRecycled()
       host.snapshot!.style.line_height_set = 0
       // An app write after styling reapplies the editor attributes when letter spacing is set.
-      for value in ["café", "One\nปู่ฎุ๋  بَّْٰٓ\nthree", "One\nปู่ฎุ๋\nthree", "ปู่ฎุ๋\n\nthree", "ปู่ฎุ๋\n", "🧩"] {
+      for (value, size): (String, CGFloat) in [
+        ("café", 16), ("One\nปู่ฎุ๋  بَّْٰٓ\nthree", 16), ("One\nปู่ฎุ๋\nthree", 16), ("ปู่ฎุ๋\n\nthree", 16),
+        ("ปู่ฎุ๋\n", 16), ("🧩", 16),
+        // The first paragraph reaches past Arial's rounded descent.
+        ("gj|\ncafé", 11),
+      ] {
+        let font = gapFont(family, size)
         host.snapshot!.style.spacing = value == "🧩" ? 2 : 0
         area.textInputApplyStyle(font: font, adjustsFont: false, color: .black, alignment: nil)
         area.text = value
@@ -582,7 +588,7 @@ extension MultilineLineHeightMain {
         let fitted = Float(area.sizeThatFits(offer).height)
         // Layout reserves a caret line after a final newline.
         let text = value.hasSuffix("\n") ? value + "\u{200b}" : value
-        let run = GapRun(text: text, family: family, size: 16)
+        let run = GapRun(text: text, family: family, size: Float(size))
         for worker in [false, true] {
           let m = gapMeasure([run], p, worker: worker, width: Float(offer.width))
           check(
