@@ -430,15 +430,6 @@ pub(crate) fn reminder_refusal(plan: &Plan, target: &str) -> Option<CompileError
 /// The remedy for a call on a host that answers other calls of its package or slice.
 pub(crate) fn call_refusal(package: &str, operation: &str, target: &str) -> Option<String> {
     use local::clipboard::{CHANGES, HAS_WEB_URL, READ_TEXT, WRITE_HTML, WRITE_URL};
-    if (package, operation, target)
-        == (
-            local::media::PACKAGE_ID,
-            local::media::MUTE_VIDEO,
-            "android",
-        )
-    {
-        return Some(format!("`{operation}` from `{package}` is not available on `android` yet. It works on iOS, macOS and the web. On `android`, `startVideoRecording` records with sound from start to end."));
-    }
     if package == local::background::PACKAGE_ID
         && local::background::CALLS.contains(&operation)
         && matches!(target, "macos" | "android" | "linux" | "windows")
