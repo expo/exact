@@ -114,6 +114,27 @@ class SlabAccess private constructor(
         return readLinearBytes(linearBase + offset, length).decodeToString(0, length)
     }
 
+    internal fun copyRangeCheckingAscii(srcOffset: Int, length: Int, dst: ByteArray, dstOffset: Int): Boolean {
+        val b = array
+        var orBits = 0
+        if (b != null) {
+            for (i in 0 until length) {
+                val byte = b[srcOffset + i]
+                dst[dstOffset + i] = byte
+                orBits = orBits or byte.toInt()
+            }
+            return (orBits and 0x80) == 0
+        }
+        var p = Pointer((linearBase + srcOffset).toUInt())
+        for (i in 0 until length) {
+            val byte = p.loadByte()
+            dst[dstOffset + i] = byte
+            orBits = orBits or byte.toInt()
+            p += 1
+        }
+        return (orBits and 0x80) == 0
+    }
+
     fun copyAllBytes(): ByteArray {
         val b = array
         if (b != null) return b.copyOf(byteLength)
@@ -145,7 +166,7 @@ internal class PlatformAutoHold(
     }
 }
 
-internal fun <R : Any> openTypedTableFromRaw(schema: RowSchema<R, *>, raw: RawTable): Table<R> {
+internal fun <R : Any> openTypedTableFromRaw(schema: RowSchema<R>, raw: RawTable): Table<R> {
     raw.validateTurn()
     val bytes = raw.read { it }
     val access = SlabAccess.fromBytes(bytes)
@@ -212,6 +233,15 @@ internal class SharedState(val opening: Long) {
     fun wakeHost() {
         hostWake(opening)
     }
+
+    fun hasQueued(): Boolean = queue.isNotEmpty()
+
+    fun hasDeferredCleanups(): Boolean =
+        cancelledTimers.isNotEmpty() ||
+            endedLifeTasks.isNotEmpty() ||
+            closedPickedLeases.isNotEmpty() ||
+            stoppedWatches.isNotEmpty() ||
+            unsubscribedLifeSubs.isNotEmpty()
 
     fun enqueue(task: () -> Unit) {
         if (closed) return
@@ -680,7 +710,7 @@ object WasmDirect {
         }
     }
 
-    fun <R : Any> readRows(schema: RowSchema<R, *>, argsPtr: Int, index: Int): Rows<R>? {
+    fun <R : Any> readRows(schema: RowSchema<R>, argsPtr: Int, index: Int): Rows<R>? {
         val slot = Pointer((argsPtr + index * 16).toUInt())
         val ptr = (slot + 8).loadInt()
         val len = (slot + 12).loadInt()
@@ -688,7 +718,7 @@ object WasmDirect {
         return Rows.openDirect(schema, SlabAccess.fromLinearMemory(ptr, len))
     }
 
-    fun <R : Any> readTable(schema: RowSchema<R, *>, argsPtr: Int, index: Int): Table<R>? {
+    fun <R : Any> readTable(schema: RowSchema<R>, argsPtr: Int, index: Int): Table<R>? {
         val slot = Pointer((argsPtr + index * 16).toUInt())
         val ptr = (slot + 8).loadInt()
         val len = (slot + 12).loadInt()

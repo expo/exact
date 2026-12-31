@@ -8,6 +8,7 @@ import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.createCoroutine
 import kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED
+import kotlin.coroutines.intrinsics.startCoroutineUninterceptedOrReturn
 import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -484,13 +485,10 @@ internal class Runtime(val shared: SharedState) {
         source: String,
         args: List<Value>,
         tables: List<RawTable>,
+        allowSync: Boolean = false,
     ) {
         val state = CallState(id)
         calls[id] = state
-        val block: suspend () -> Value = {
-            if (state.cancelled || !calls.containsKey(id)) Value.Unit
-            else app.call(source, args, tables)
-        }
         val completion = object : Continuation<Value> {
             override val context: CoroutineContext = callContextFor(id, state)
             override fun resumeWith(result: Result<Value>) {
@@ -498,104 +496,126 @@ internal class Runtime(val shared: SharedState) {
                 if (removed == null || removed.cancelled) return
                 removed.cancel()
                 result.fold(
-                    onSuccess = { value ->
-                        val item = when (value) {
-                            is Value.Table -> WorkItem(
-                                call = id,
-                                request = null,
-                                fields = mutableListOf(
-                                    Value.Number(Abi.WORK_ANSWER_VIEW.toDouble()),
-                                    Value.Number(id.toDouble()),
-                                ),
-                                tableBytes = value.bytes,
-                            )
-                            is Value.TableHandle -> WorkItem(
-                                call = id,
-                                request = null,
-                                fields = mutableListOf(
-                                    Value.Number(Abi.WORK_ANSWER_HANDLE.toDouble()),
-                                    Value.Number(id.toDouble()),
-                                    Value.Number(value.handle.toDouble()),
-                                ),
-                                answerHandle = value.handle,
-                            )
-                            is Value.KeptTable -> WorkItem(
-                                call = id,
-                                request = null,
-                                fields = mutableListOf(
-                                    Value.Number(Abi.WORK_ANSWER_HANDLE.toDouble()),
-                                    Value.Number(id.toDouble()),
-                                    Value.Number(value.kept.handle.toDouble()),
-                                ),
-                                answerHandle = value.kept.handle,
-                                keptTable = value.kept,
-                            )
-                            is Value.AutoHeldTable -> WorkItem(
-                                call = id,
-                                request = null,
-                                fields = mutableListOf(
-                                    Value.Number(Abi.WORK_ANSWER_HANDLE.toDouble()),
-                                    Value.Number(id.toDouble()),
-                                    Value.Number(value.hold.handle.toDouble()),
-                                ),
-                                answerHandle = value.hold.handle,
-                                autoHold = value.hold,
-                            )
-                            else -> WorkItem(
-                                call = id,
-                                request = null,
-                                fields = mutableListOf(
-                                    Value.Number(Abi.WORK_ANSWER.toDouble()),
-                                    Value.Number(id.toDouble()),
-                                    value,
-                                ),
-                            )
-                        }
-                        work.addLast(item)
-                    },
-                    onFailure = { error ->
-                        when (error) {
-                            is ExactError -> {
-                                work.addLast(
-                                    WorkItem(
-                                        call = id,
-                                        request = null,
-                                        fields = mutableListOf(
-                                            Value.Number(Abi.WORK_FAIL.toDouble()),
-                                            Value.Number(id.toDouble()),
-                                            Value.Text(error.code),
-                                            Value.Text(error.message),
-                                        ),
-                                        body = null,
-                                    )
-                                )
-                            }
-                            is CallCancelledException -> {
-                                work.addLast(
-                                    WorkItem(
-                                        call = id,
-                                        request = null,
-                                        fields = mutableListOf(
-                                            Value.Number(Abi.WORK_FAIL.toDouble()),
-                                            Value.Number(id.toDouble()),
-                                            Value.Text("E_CANCELLED"),
-                                            Value.Text("the call was cancelled"),
-                                        ),
-                                        body = null,
-                                    )
-                                )
-                            }
-                            else -> {
-                                // Uncaught exceptions never cross JNI/Wasm; they fail this turn.
-                                turnFailed = true
-                            }
-                        }
-                    },
+                    onSuccess = { value -> recordCallSuccess(id, value) },
+                    onFailure = { error -> recordCallFailure(id, error) },
                 )
             }
         }
+        if (allowSync) {
+            val block: suspend () -> Value = { app.call(source, args, tables) }
+            val outcome = try {
+                block.startCoroutineUninterceptedOrReturn(completion)
+            } catch (t: Throwable) {
+                completion.resumeWith(Result.failure(t))
+                return
+            }
+            if (outcome !== COROUTINE_SUSPENDED) {
+                @Suppress("UNCHECKED_CAST")
+                completion.resumeWith(Result.success(outcome as Value))
+            }
+            return
+        }
+        val block: suspend () -> Value = {
+            if (state.cancelled || !calls.containsKey(id)) Value.Unit
+            else app.call(source, args, tables)
+        }
         // `createCoroutine` intercepts the initial continuation through `LibraryDispatcher`.
         block.createCoroutine(completion).resume(Unit)
+    }
+
+    private fun recordCallSuccess(id: Long, value: Value) {
+        val item = when (value) {
+            is Value.Table -> WorkItem(
+                call = id,
+                request = null,
+                fields = mutableListOf(
+                    Value.Number(Abi.WORK_ANSWER_VIEW.toDouble()),
+                    Value.Number(id.toDouble()),
+                ),
+                tableBytes = value.bytes,
+            )
+            is Value.TableHandle -> WorkItem(
+                call = id,
+                request = null,
+                fields = mutableListOf(
+                    Value.Number(Abi.WORK_ANSWER_HANDLE.toDouble()),
+                    Value.Number(id.toDouble()),
+                    Value.Number(value.handle.toDouble()),
+                ),
+                answerHandle = value.handle,
+            )
+            is Value.KeptTable -> WorkItem(
+                call = id,
+                request = null,
+                fields = mutableListOf(
+                    Value.Number(Abi.WORK_ANSWER_HANDLE.toDouble()),
+                    Value.Number(id.toDouble()),
+                    Value.Number(value.kept.handle.toDouble()),
+                ),
+                answerHandle = value.kept.handle,
+                keptTable = value.kept,
+            )
+            is Value.AutoHeldTable -> WorkItem(
+                call = id,
+                request = null,
+                fields = mutableListOf(
+                    Value.Number(Abi.WORK_ANSWER_HANDLE.toDouble()),
+                    Value.Number(id.toDouble()),
+                    Value.Number(value.hold.handle.toDouble()),
+                ),
+                answerHandle = value.hold.handle,
+                autoHold = value.hold,
+            )
+            else -> WorkItem(
+                call = id,
+                request = null,
+                fields = mutableListOf(
+                    Value.Number(Abi.WORK_ANSWER.toDouble()),
+                    Value.Number(id.toDouble()),
+                    value,
+                ),
+            )
+        }
+        work.addLast(item)
+    }
+
+    private fun recordCallFailure(id: Long, error: Throwable) {
+        when (error) {
+            is ExactError -> {
+                work.addLast(
+                    WorkItem(
+                        call = id,
+                        request = null,
+                        fields = mutableListOf(
+                            Value.Number(Abi.WORK_FAIL.toDouble()),
+                            Value.Number(id.toDouble()),
+                            Value.Text(error.code),
+                            Value.Text(error.message),
+                        ),
+                        body = null,
+                    )
+                )
+            }
+            is CallCancelledException -> {
+                work.addLast(
+                    WorkItem(
+                        call = id,
+                        request = null,
+                        fields = mutableListOf(
+                            Value.Number(Abi.WORK_FAIL.toDouble()),
+                            Value.Number(id.toDouble()),
+                            Value.Text("E_CANCELLED"),
+                            Value.Text("the call was cancelled"),
+                        ),
+                        body = null,
+                    )
+                )
+            }
+            else -> {
+                // Uncaught exceptions never cross JNI/Wasm; they fail this turn.
+                turnFailed = true
+            }
+        }
     }
 
     internal fun dropCall(id: Long) {
@@ -877,18 +897,23 @@ internal class OpenSession(
                 runtime.shared.endTurn()
                 return 2
             }
+            val allowSync = decoded.items.size == 1
             for (record in decoded.items) {
                 val fields = (record as? Value.List)?.items ?: run {
                     runtime.shared.endTurn()
                     return 2
                 }
-                if (!hear(fields, views)) {
+                if (!hear(fields, views, allowSync)) {
                     runtime.shared.endTurn()
                     return 2
                 }
             }
 
-            runtime.lastTurnJobCount = runtime.dispatcher.drain(MAX_WAVES_PER_TURN) { runtime.turnFailed }
+            runtime.lastTurnJobCount = if (runtime.shared.hasQueued()) {
+                runtime.dispatcher.drain(MAX_WAVES_PER_TURN) { runtime.turnFailed }
+            } else {
+                0
+            }
             runtime.shared.reapFinishedThreads()
 
             if (runtime.turnFailed) {
@@ -957,7 +982,7 @@ internal class OpenSession(
         runtime.shared.markClosed()
     }
 
-    private fun hear(fields: List<Value>, views: List<IncomingView>): Boolean {
+    private fun hear(fields: List<Value>, views: List<IncomingView>, allowSync: Boolean): Boolean {
         val kind = fields.firstOrNull()?.wholeInt ?: return false
         return when (kind) {
             Abi.EVENT_OPENED -> {
@@ -994,7 +1019,7 @@ internal class OpenSession(
                         )
                     )
                 }
-                runtime.startCall(id, currentApp, source, args, tables)
+                runtime.startCall(id, currentApp, source, args, tables, allowSync)
                 true
             }
             Abi.EVENT_DROPPED -> {

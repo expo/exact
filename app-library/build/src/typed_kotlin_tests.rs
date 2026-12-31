@@ -212,10 +212,27 @@ fun main() {{
     }}
     if (!nanRejected) fail("NaN accepted", 2)
 
-    // Zero-copy Rows iteration & editor.
+    // Zero-copy List<T> / RandomAccess ergonomics on both Table<T> and Rows<T>.
     val rows = table.rows()
+    if (table !is List<Order> || table !is RandomAccess) fail("Table is not RandomAccess List", 3)
+    if (rows !is List<Order> || rows !is RandomAccess) fail("Rows is not RandomAccess List", 3)
     if (rows.size != 2 || rows[0].price != 12.5 || !rows[0].active || rows[0].name != "hi") fail("row0", 3)
     if (rows[1].price != 4.0 || rows[1].active || rows[1].name != "ok") fail("row1", 4)
+    val (p0, a0, n0) = table[0]
+    if (p0 != 12.5 || !a0 || n0 != "hi") fail("destructuring", 4)
+    if (table[0] != Order(price = 12.5, active = true, name = "hi")) fail("equals owned", 4)
+    if (table[0].hashCode() != Order(price = 12.5, active = true, name = "hi").hashCode()) fail("hashCode", 4)
+    if (table[0].copy(price = 99.0).price != 99.0) fail("copy", 4)
+    val multi = Table.fromList(Order, listOf(
+        Order(price = 20.0, active = true, name = "zeta"),
+        Order(price = 3.0, active = false, name = "skip"),
+        Order(price = 10.0, active = true, name = "caf\u00e9"),
+    ))
+    val filtered = multi.filter {{ it.active && it.price > 5.0 }}.sortedBy {{ it.name }}
+    if (filtered.size != 2 || filtered[0].name != "caf\u00e9" || filtered[1].name != "zeta") fail("filter/sortedBy", 4)
+    // Slab-to-slab Table.fromList without decoding strings (untouched strings copied raw).
+    val rebuilt = Table.fromList(Order, multi.filter {{ it.price >= 10.0 }})
+    if (rebuilt.size != 2 || rebuilt[0].name != "zeta" || rebuilt[1].name != "caf\u00e9") fail("slab-to-slab", 4)
     val ed = table.edit()
     ed.set(1, Order(price = 9.0, active = true, name = "more"))
     val edited = ed.finish()

@@ -241,11 +241,40 @@ struct SwiftDriver {{
       fail("nan accepted", 4)
     }} catch {{}}
 
-    // Zero-copy Rows iteration.
+    // Zero-copy Rows iteration & RandomAccessCollection conformance + escaped RowRef lifetime.
     let rows = table.rows
     if rows.count != 2 {{ fail("rows count", 5) }}
     if rows[0].price != 12.5 || !rows[0].active || rows[0].name != "hi" {{ fail("row0", 6) }}
     if rows[1].price != 4.0 || rows[1].active || rows[1].name != "ok" {{ fail("row1", 7) }}
+    func checkRAC<C: RandomAccessCollection>(_ c: C) -> Int {{
+      c.distance(from: c.startIndex, to: c.endIndex)
+    }}
+    if checkRAC(table) != 2 || checkRAC(rows) != 2 {{ fail("RandomAccessCollection distance", 7) }}
+    // Escaped RowRef from a temporary Table keeps SlabBox alive past Table destruction (zero UAF)
+    // and triggers copy-on-write on `edit()`.
+    let escaped: [Order.RowRef]
+    do {{
+      let tmp = try Table([
+        Order(price: 20.0, active: true, name: "zeta"),
+        Order(price: 3.0, active: false, name: "skip"),
+        Order(price: 10.0, active: true, name: "alpha"),
+      ])
+      escaped = tmp.filter {{ $0.active }}.sorted {{ $0.name < $1.name }}
+    }} catch {{ fail("temp table failed: \(error)", 7) }}
+    if escaped.count != 2 || escaped[0].name != "alpha" || escaped[1].name != "zeta" {{
+      fail("escaped RowRef filter/sort mismatch", 7)
+    }}
+    do {{
+      let cowTable = try Table([Order(price: 1.0, active: true, name: "before")])
+      let heldRow = cowTable[0]
+      var cowEd = (consume cowTable).edit()
+      if cowEd.editedInPlace {{ fail("edit() mutated in place while RowRef held SlabBox", 7) }}
+      try cowEd.set(0, Order(price: 2.0, active: false, name: "after"))
+      let updated = cowEd.finish()
+      if heldRow.name != "before" || updated[0].name != "after" {{
+        fail("COW RowRef isolation failed", 7)
+      }}
+    }} catch {{ fail("cow edit failed: \(error)", 7) }}
 
     // Sole-owner in-place edit() vs shared copy-on-write edit().
     var ed = (consume table).edit()

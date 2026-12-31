@@ -603,7 +603,11 @@ fn emit_record(out: &mut String, r: &RecordIr, ir: &AppIr) {
             init_params.push(format!("{fname}: {fty}"));
         }
     }
-    let _ = writeln!(out, "\n  public init({}) {{", init_params.join(", "));
+    let _ = writeln!(
+        out,
+        "\n  @inlinable\n  public init({}) {{",
+        init_params.join(", ")
+    );
     for f in &r.fields {
         let fname = swift_ident(&f.name);
         let _ = writeln!(out, "    self.{fname} = {fname}");
@@ -773,9 +777,9 @@ fn emit_row_conformance(out: &mut String, r: &RecordIr, tbl: &TableIr) {
         out,
         "extension {ty}: ExactRow {{\n\
          \x20 public static let contractName: String = {}\n\
-         \x20 public static let schemaId: UInt64 = 0x{:016X}\n\
-         \x20 public static let rowStride: Int = {}\n\
-         \x20 public static let hasNullMask: Bool = {}\n",
+         \x20 @inlinable public static var schemaId: UInt64 {{ 0x{:016X} }}\n\
+         \x20 @inlinable public static var rowStride: Int {{ {} }}\n\
+         \x20 @inlinable public static var hasNullMask: Bool {{ {} }}\n",
         swift_str(&r.name),
         tbl.schema_id,
         tbl.stride,
@@ -783,10 +787,19 @@ fn emit_row_conformance(out: &mut String, r: &RecordIr, tbl: &TableIr) {
     );
 
     // Zero-copy stack `RowRef` reading directly from IBSL v1 row + string pool.
+    // Holds `owner` when obtained from a `Table<Row>` so escaped elements (e.g. `table.filter`)
+    // keep the backing slab alive and trigger copy-on-write on `table.edit()`.
     out.push_str(
-        "  public struct RowRef {\n\
-         \x20   internal let rowBase: UnsafeRawPointer\n\
-         \x20   internal let pool: UnsafeRawBufferPointer\n",
+        "  public struct RowRef: @unchecked Sendable {\n\
+         \x20   @usableFromInline internal let rowBase: UnsafeRawPointer\n\
+         \x20   @usableFromInline internal let pool: UnsafeRawBufferPointer\n\
+         \x20   @usableFromInline internal let owner: SlabOwner?\n\
+         \x20   @inlinable @inline(__always)\n\
+         \x20   internal init(rowBase: UnsafeRawPointer, pool: UnsafeRawBufferPointer, owner: SlabOwner?) {\n\
+         \x20     self.rowBase = rowBase\n\
+         \x20     self.pool = pool\n\
+         \x20     self.owner = owner\n\
+         \x20   }\n",
     );
     for col in &tbl.columns {
         let f = &r.fields[col.field_index];
@@ -799,12 +812,12 @@ fn emit_row_conformance(out: &mut String, r: &RecordIr, tbl: &TableIr) {
                 if col.nullable {
                     let _ = writeln!(
                         out,
-                        "    public var {fname}: Double? {{ slabIsNull(rowBase, column: {idx}) ? nil : slabReadDouble(rowBase, offset: {off}) }}"
+                        "    @inlinable @inline(__always) public var {fname}: Double? {{ slabIsNull(rowBase, column: {idx}) ? nil : slabReadDouble(rowBase, offset: {off}) }}"
                     );
                 } else {
                     let _ = writeln!(
                         out,
-                        "    public var {fname}: Double {{ slabReadDouble(rowBase, offset: {off}) }}"
+                        "    @inlinable @inline(__always) public var {fname}: Double {{ slabReadDouble(rowBase, offset: {off}) }}"
                     );
                 }
             }
@@ -812,12 +825,12 @@ fn emit_row_conformance(out: &mut String, r: &RecordIr, tbl: &TableIr) {
                 if col.nullable {
                     let _ = writeln!(
                         out,
-                        "    public var {fname}: Bool? {{ slabIsNull(rowBase, column: {idx}) ? nil : slabReadBool(rowBase, offset: {off}) }}"
+                        "    @inlinable @inline(__always) public var {fname}: Bool? {{ slabIsNull(rowBase, column: {idx}) ? nil : slabReadBool(rowBase, offset: {off}) }}"
                     );
                 } else {
                     let _ = writeln!(
                         out,
-                        "    public var {fname}: Bool {{ slabReadBool(rowBase, offset: {off}) }}"
+                        "    @inlinable @inline(__always) public var {fname}: Bool {{ slabReadBool(rowBase, offset: {off}) }}"
                     );
                 }
             }
@@ -827,32 +840,32 @@ fn emit_row_conformance(out: &mut String, r: &RecordIr, tbl: &TableIr) {
                     if col.nullable {
                         let _ = writeln!(
                             out,
-                            "    public var {fname}: {ety}? {{ slabIsNull(rowBase, column: {idx}) ? nil : ({ety}(rawValue: slabReadString(rowBase, pool: pool, offset: {off})) ?? {ety}.defaultValue) }}"
+                            "    @inlinable @inline(__always) public var {fname}: {ety}? {{ slabIsNull(rowBase, column: {idx}) ? nil : ({ety}(rawValue: slabReadString(rowBase, pool: pool, offset: {off})) ?? {ety}.defaultValue) }}"
                         );
                     } else {
                         let _ = writeln!(
                             out,
-                            "    public var {fname}: {ety} {{ {ety}(rawValue: slabReadString(rowBase, pool: pool, offset: {off})) ?? {ety}.defaultValue }}"
+                            "    @inlinable @inline(__always) public var {fname}: {ety} {{ {ety}(rawValue: slabReadString(rowBase, pool: pool, offset: {off})) ?? {ety}.defaultValue }}"
                         );
                     }
                 } else if col.nullable {
                     let _ = writeln!(
                         out,
-                        "    public var {fname}: {fty} {{ slabIsNull(rowBase, column: {idx}) ? nil : slabReadString(rowBase, pool: pool, offset: {off}) }}"
+                        "    @inlinable @inline(__always) public var {fname}: {fty} {{ slabIsNull(rowBase, column: {idx}) ? nil : slabReadString(rowBase, pool: pool, offset: {off}) }}"
                     );
                     let _ = writeln!(
                         out,
-                        "    public var {}UTF8: UnsafeBufferPointer<UInt8>? {{ slabIsNull(rowBase, column: {idx}) ? nil : slabReadStringBytes(rowBase, pool: pool, offset: {off}) }}",
+                        "    @inlinable @inline(__always) public var {}UTF8: UnsafeBufferPointer<UInt8>? {{ slabIsNull(rowBase, column: {idx}) ? nil : slabReadStringBytes(rowBase, pool: pool, offset: {off}) }}",
                         raw_ident(&f.name)
                     );
                 } else {
                     let _ = writeln!(
                         out,
-                        "    public var {fname}: {fty} {{ slabReadString(rowBase, pool: pool, offset: {off}) }}"
+                        "    @inlinable @inline(__always) public var {fname}: {fty} {{ slabReadString(rowBase, pool: pool, offset: {off}) }}"
                     );
                     let _ = writeln!(
                         out,
-                        "    public var {}UTF8: UnsafeBufferPointer<UInt8> {{ slabReadStringBytes(rowBase, pool: pool, offset: {off}) }}",
+                        "    @inlinable @inline(__always) public var {}UTF8: UnsafeBufferPointer<UInt8> {{ slabReadStringBytes(rowBase, pool: pool, offset: {off}) }}",
                         raw_ident(&f.name)
                     );
                 }
@@ -870,16 +883,17 @@ fn emit_row_conformance(out: &mut String, r: &RecordIr, tbl: &TableIr) {
         .collect();
     let _ = writeln!(
         out,
-        "    public func toOwned() -> {ty} {{ {ty}({}) }}\n  }}\n",
+        "    @inlinable public func toOwned() -> {ty} {{ {ty}({}) }}\n  }}\n",
         to_owned_args.join(", ")
     );
 
     let _ = writeln!(
         out,
-        "  public static func readRow(rowBase: UnsafeRawPointer, pool: UnsafeRawBufferPointer) -> RowRef {{\n\
-         \x20   RowRef(rowBase: rowBase, pool: pool)\n\
+        "  @inlinable @inline(__always)\n\
+         \x20 public static func readRow(rowBase: UnsafeRawPointer, pool: UnsafeRawBufferPointer, owner: SlabOwner?) -> RowRef {{\n\
+         \x20   RowRef(rowBase: rowBase, pool: pool, owner: owner)\n\
          \x20 }}\n\
-         \x20 public static func toOwned(_ row: RowRef) -> {ty} {{ row.toOwned() }}"
+         \x20 @inlinable public static func toOwned(_ row: RowRef) -> {ty} {{ row.toOwned() }}"
     );
 
     // utf8ByteCount
@@ -906,10 +920,13 @@ fn emit_row_conformance(out: &mut String, r: &RecordIr, tbl: &TableIr) {
     } else {
         byte_terms.join(" + ")
     };
-    let _ = writeln!(out, "  public var utf8ByteCount: Int {{ {byte_expr} }}");
+    let _ = writeln!(
+        out,
+        "  @inlinable @inline(__always) public var utf8ByteCount: Int {{ {byte_expr} }}"
+    );
 
     // writeRow
-    out.push_str("  public func writeRow(into writer: inout SlabRowWriter) throws {\n");
+    out.push_str("  @inlinable @inline(__always)\n  public func writeRow(into writer: inout SlabRowWriter) throws {\n");
     for col in &tbl.columns {
         let fname = swift_ident(&r.fields[col.field_index].name);
         let off = col.offset;
@@ -1025,7 +1042,77 @@ fn emit_generated_app(out: &mut String, app_ty: &str, ir: &AppIr) {
             "    default:\n      throw ExactError.code(\"E_UNKNOWN\", \"unknown source: \\(source)\")\n",
         );
     }
-    out.push_str("    }\n  }\n}\n\n");
+    out.push_str("    }\n  }\n");
+    out.push_str(
+        "  func callSync(source: String, args: [Value], tables: [RawTable]) throws -> Value? {\n\
+         \x20   switch source {\n",
+    );
+    for s in ir
+        .sources
+        .iter()
+        .filter(|s| s.exported && s.active && s.params.len() <= 4)
+    {
+        emit_source_sync_arm(out, s);
+    }
+    out.push_str("    default:\n      return nil\n    }\n  }\n}\n\n");
+}
+
+fn emit_source_sync_arm(out: &mut String, s: &SourceIr) {
+    let method = swift_ident(&s.name);
+    let _ = writeln!(out, "    case {}:", swift_str(&s.name));
+    let _ = writeln!(
+        out,
+        "      guard args.count == {}, tables.count == {} else {{\n\
+         \x20       throw ExactError.code(\"E_ARGUMENTS\", \"argument count mismatch for `{}`\")\n\
+         \x20     }}",
+        s.scalar_count, s.table_count, s.name
+    );
+
+    let mut scalar_i = 0usize;
+    let mut table_i = 0usize;
+    let mut arg_closures = Vec::with_capacity(s.params.len());
+    for (idx, p) in s.params.iter().enumerate() {
+        match &p.kind {
+            SourceParamKind::Value(ty) => {
+                let sty = swift_type(ty);
+                arg_closures.push(format!(
+                    "{{ () throws -> {sty} in guard let v = ({sty}).fromExactValue(args[{scalar_i}]) else {{ throw ExactError.code(\"E_ARGUMENTS\", \"invalid argument {idx} for `{}`\") }}; return v }}",
+                    s.name
+                ));
+                scalar_i += 1;
+            }
+            SourceParamKind::Table { record, .. } => {
+                let rty = swift_ident(record);
+                arg_closures.push(format!(
+                    "{{ () throws -> Table<{rty}> in try Table<{rty}>.fromRaw(tables[{table_i}]) }}"
+                ));
+                table_i += 1;
+            }
+        }
+    }
+
+    let encode_closure = if let Some(tbl) = &s.ret_table {
+        let rty = swift_ident(&tbl.name);
+        format!("{{ (r: Table<{rty}>) in r.intoValue() }}")
+    } else if matches!(s.ret, None | Some(TypeRef::Unit)) {
+        "{ (_: Void) in .unit }".to_owned()
+    } else {
+        let rty = swift_type(s.ret.as_ref().unwrap());
+        format!("{{ (r: {rty}) in r.toExactValue() }}")
+    };
+
+    if arg_closures.is_empty() {
+        let _ = writeln!(
+            out,
+            "      return try _exactTrySync(inner.{method}, encode: {encode_closure})"
+        );
+    } else {
+        let _ = writeln!(
+            out,
+            "      return try _exactTrySync(inner.{method}, {}, encode: {encode_closure})",
+            arg_closures.join(", ")
+        );
+    }
 }
 
 fn emit_source_arm(out: &mut String, s: &SourceIr) {

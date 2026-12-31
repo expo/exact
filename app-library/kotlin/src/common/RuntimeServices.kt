@@ -375,6 +375,7 @@ internal class ServiceRuntime(private val rt: Runtime) {
     }
 
     fun flushDeferredCleanups() {
+        if (!rt.shared.hasDeferredCleanups()) return
         for (subId in rt.shared.drainUnsubscribedLifeSubs()) {
             unsubscribeLifeOnTurnThread(subId)
         }

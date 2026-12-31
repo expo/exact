@@ -12,6 +12,7 @@ pub mod codegen_c;
 pub mod codegen_cpp;
 pub mod codegen_kotlin;
 mod codegen_kotlin_jni;
+mod codegen_kotlin_table;
 pub mod codegen_laser;
 mod codegen_schema_c;
 pub mod codegen_swift;

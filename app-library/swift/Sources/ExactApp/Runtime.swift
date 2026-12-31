@@ -475,51 +475,40 @@ internal final class Runtime: @unchecked Sendable {
     calls[id] = task
   }
 
-  internal func runCall(
-    id: UInt64,
-    app: AppBox,
-    source: String,
-    args: [Value],
-    tables: [RawTable]
-  ) async {
-    defer {
-      calls.removeValue(forKey: id)
+  internal func recordCallResult(id: UInt64, value: Value) {
+    let payload: WorkItem.Payload
+    switch value {
+    case .table(let bytes):
+      payload = .answerTable(SlabBox(copying: bytes))
+    case .slabBox(let box):
+      payload = .answerTable(box)
+    case .tableHandle(let handle):
+      payload = .answerHandle(handle, nil, nil)
+    case .keptTable(let kept):
+      payload = .answerHandle(kept.handle, kept, nil)
+    case .exactHold(let hold):
+      payload = .answerHandle(hold.handle, nil, hold)
+    default:
+      payload = .record([
+        .number(Double(EXACT_ANSWER)),
+        .number(Double(id)),
+        value,
+      ])
     }
-    guard calls[id] != nil && !Task.isCancelled else { return }
-    do {
-      let value = try await app.app.call(source: source, args: args, tables: tables)
-      guard calls[id] != nil else { return }
-      let payload: WorkItem.Payload
-      switch value {
-      case .table(let bytes):
-        payload = .answerTable(SlabBox(copying: bytes))
-      case .slabBox(let box):
-        payload = .answerTable(box)
-      case .tableHandle(let handle):
-        payload = .answerHandle(handle, nil, nil)
-      case .keptTable(let kept):
-        payload = .answerHandle(kept.handle, kept, nil)
-      case .exactHold(let hold):
-        payload = .answerHandle(hold.handle, nil, hold)
-      default:
-        payload = .record([
-          .number(Double(EXACT_ANSWER)),
-          .number(Double(id)),
-          value,
-        ])
-      }
-      work.pushBack(
-        WorkItem(
-          call: id,
-          request: nil,
-          payload: payload,
-          body: nil,
-          timeout: nil,
-          viewIndex: nil
-        )
+    work.pushBack(
+      WorkItem(
+        call: id,
+        request: nil,
+        payload: payload,
+        body: nil,
+        timeout: nil,
+        viewIndex: nil
       )
-    } catch let error as ExactError {
-      guard calls[id] != nil else { return }
+    )
+  }
+
+  internal func recordCallFailure(id: UInt64, error: Error) {
+    if let err = error as? ExactError {
       work.pushBack(
         WorkItem(
           call: id,
@@ -527,17 +516,15 @@ internal final class Runtime: @unchecked Sendable {
           payload: .record([
             .number(Double(EXACT_FAIL)),
             .number(Double(id)),
-            .text(error.code),
-            .text(error.message),
+            .text(err.code),
+            .text(err.message),
           ]),
           body: nil,
           timeout: nil,
           viewIndex: nil
         )
       )
-    } catch is CancellationError {
-      // Dropped calls and closing libraries cancel tasks without failing the turn.
-      guard calls[id] != nil else { return }
+    } else if error is CancellationError {
       work.pushBack(
         WorkItem(
           call: id,
@@ -553,10 +540,29 @@ internal final class Runtime: @unchecked Sendable {
           viewIndex: nil
         )
       )
-    } catch {
-      // A Swift trap ends the process, so any non-ExactError ends only this library's turn.
-      guard calls[id] != nil else { return }
+    } else {
       turnFailed = true
+    }
+  }
+
+  internal func runCall(
+    id: UInt64,
+    app: AppBox,
+    source: String,
+    args: [Value],
+    tables: [RawTable]
+  ) async {
+    defer {
+      calls.removeValue(forKey: id)
+    }
+    guard calls[id] != nil && !Task.isCancelled else { return }
+    do {
+      let value = try await app.app.call(source: source, args: args, tables: tables)
+      guard calls[id] != nil else { return }
+      recordCallResult(id: id, value: value)
+    } catch {
+      guard calls[id] != nil else { return }
+      recordCallFailure(id: id, error: error)
     }
   }
 
@@ -630,8 +636,11 @@ internal final class OpenSession {
       return 2
     }
 
+    let allowSync = records.count == 1
     for record in records {
-      guard case .list(let fields) = record, hear(fields: fields, views: views) else {
+      guard case .list(let fields) = record,
+        hear(fields: fields, views: views, allowSync: allowSync)
+      else {
         _ = runtime.shared.endTurn()
         return 2
       }
@@ -723,7 +732,9 @@ internal final class OpenSession {
     runtime.serialActor = nil
   }
 
-  private func hear(fields: [Value], views: UnsafeBufferPointer<exact_view>) -> Bool {
+  private func hear(
+    fields: [Value], views: UnsafeBufferPointer<exact_view>, allowSync: Bool
+  ) -> Bool {
     guard let first = fields.first, let kind = first.whole, let kindCode = Int32(exactly: kind)
     else { return false }
     switch kindCode {
@@ -758,6 +769,22 @@ internal final class OpenSession {
             bytes: view.bytes
           )
         )
+      }
+      if allowSync {
+        do {
+          let syncValue: Value? = try CurrentContext.$runtime.withValue(runtime) {
+            try CurrentContext.$callID.withValue(id) {
+              try app.callSync(source: source, args: args, tables: tables)
+            }
+          }
+          if let value = syncValue {
+            runtime.recordCallResult(id: id, value: value)
+            return true
+          }
+        } catch {
+          runtime.recordCallFailure(id: id, error: error)
+          return true
+        }
       }
       runtime.startCall(
         id: id,
@@ -954,22 +981,20 @@ internal final class OpenSession {
       }
     }
 
-    // Emit `EXACT_KEEP` for any incoming typed `Table<Row>` still alive after this turn's work.
-    let autoKeeps = runtime.shared.takeAutoKeeps()
-    for handle in autoKeeps {
+    // Finish the turn under a single lock: emit `EXACT_KEEP` for any incoming typed `Table<Row>`
+    // still alive after this turn's work, emit `EXACT_RELEASE` for freed holds, and end the turn.
+    let done = runtime.shared.finishTurn()
+    for handle in done.autoKeeps {
       appendControlRecord(UInt8(EXACT_KEEP), handle: handle, to: &recordsScratch)
       count += 1
     }
-
-    let freed = runtime.shared.drainFree(limit: Int.max)
-    for handle in freed {
+    for handle in done.freed {
       appendControlRecord(UInt8(EXACT_RELEASE), handle: handle, to: &recordsScratch)
       count += 1
     }
 
-    let ready = runtime.shared.endTurn()
     let reopen = !more && runtime.reopenRequested
-    if more || ready || reopen {
+    if more || done.hasMoreWork || reopen {
       let tag = reopen ? UInt8(EXACT_REOPEN) : UInt8(EXACT_AGAIN)
       appendControlRecord(tag, handle: nil, to: &recordsScratch)
       count += 1

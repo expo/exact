@@ -9,14 +9,14 @@ public let exactErrInvalid: Int32 = -2
 public let exactErrTable: Int32 = -3
 public let exactErrUTF8: Int32 = -4
 
-internal let slabMagic: UInt32 = 0x4C53_4249  // "IBSL"
-internal let slabVersion: UInt32 = 1
-internal let slabHeaderBytes = 64
-internal let slabDirEntryBytes = 24
-internal let slabFlagASCIIOnly: UInt32 = 1 << 0
-internal let slabFlagStrOffsUTF16: UInt32 = 1 << 1
-internal let slabFlagHasNullMask: UInt32 = 1 << 2
-internal let slabMaxBytes: Int = 0xFFFF_FFF8
+@usableFromInline internal let slabMagic: UInt32 = 0x4C53_4249  // "IBSL"
+@usableFromInline internal let slabVersion: UInt32 = 1
+@usableFromInline internal let slabHeaderBytes = 64
+@usableFromInline internal let slabDirEntryBytes = 24
+@usableFromInline internal let slabFlagASCIIOnly: UInt32 = 1 << 0
+@usableFromInline internal let slabFlagStrOffsUTF16: UInt32 = 1 << 1
+@usableFromInline internal let slabFlagHasNullMask: UInt32 = 1 << 2
+@usableFromInline internal let slabMaxBytes: Int = 0xFFFF_FFF8
 
 /// Validated IBSL v1 header section bounds.
 public struct SlabHeader: Equatable, Sendable {
@@ -25,6 +25,15 @@ public struct SlabHeader: Equatable, Sendable {
   public let poolOffset: Int
   public let poolEnd: Int
   public let flags: UInt32
+
+  @inlinable
+  public init(rowCount: Int, rowsOffset: Int, poolOffset: Int, poolEnd: Int, flags: UInt32) {
+    self.rowCount = rowCount
+    self.rowsOffset = rowsOffset
+    self.poolOffset = poolOffset
+    self.poolEnd = poolEnd
+    self.flags = flags
+  }
 
   public static func open(
     _ bytes: UnsafeRawBufferPointer,
@@ -100,11 +109,39 @@ public struct SlabHeader: Equatable, Sendable {
   }
 }
 
-@inline(__always)
+@inlinable @inline(__always)
 internal func align8(_ n: Int) -> Int {
   (n + 7) & ~7
 }
 
+@inlinable @inline(__always)
+internal func bytesAreASCII(_ base: UnsafePointer<UInt8>, count: Int) -> Bool {
+  var i = 0
+  let raw = UnsafeRawPointer(base)
+  while i + 8 <= count {
+    let word = raw.loadUnaligned(fromByteOffset: i, as: UInt64.self)
+    if (word & 0x8080_8080_8080_8080) != 0 { return false }
+    i &+= 8
+  }
+  while i < count {
+    if base[i] >= 0x80 { return false }
+    i &+= 1
+  }
+  return true
+}
+
+@inlinable @inline(__always)
+internal func writeDirectoryEntries(to base: UnsafeMutableRawPointer, rowCount: Int) {
+  var off = slabHeaderBytes
+  for _ in 0..<rowCount {
+    base.storeBytes(of: UInt64(0), toByteOffset: off, as: UInt64.self)
+    base.storeBytes(of: UInt64(1).littleEndian, toByteOffset: off &+ 8, as: UInt64.self)
+    base.storeBytes(of: UInt64(0), toByteOffset: off &+ 16, as: UInt64.self)
+    off &+= slabDirEntryBytes
+  }
+}
+
+@inlinable @inline(__always)
 internal func writeSlabHeader(
   to base: UnsafeMutableRawPointer,
   schemaId: UInt64,
@@ -134,24 +171,24 @@ internal func writeSlabHeader(
 }
 
 /// Low-level IBSL v1 row column readers used by generated `ExactRow` conformances.
-@inline(__always)
+@inlinable @inline(__always)
 public func slabIsNull(_ rowBase: UnsafeRawPointer, column: Int) -> Bool {
   let mask = UInt64(littleEndian: rowBase.loadUnaligned(fromByteOffset: 0, as: UInt64.self))
   return (mask & (UInt64(1) << UInt64(column))) != 0
 }
 
-@inline(__always)
+@inlinable @inline(__always)
 public func slabReadDouble(_ rowBase: UnsafeRawPointer, offset: Int) -> Double {
   let bits = UInt64(littleEndian: rowBase.loadUnaligned(fromByteOffset: offset, as: UInt64.self))
   return Double(bitPattern: bits)
 }
 
-@inline(__always)
+@inlinable @inline(__always)
 public func slabReadBool(_ rowBase: UnsafeRawPointer, offset: Int) -> Bool {
   UInt32(littleEndian: rowBase.loadUnaligned(fromByteOffset: offset, as: UInt32.self)) != 0
 }
 
-@inline(__always)
+@inlinable @inline(__always)
 public func slabReadStringBytes(
   _ rowBase: UnsafeRawPointer,
   pool: UnsafeRawBufferPointer,
@@ -160,8 +197,8 @@ public func slabReadStringBytes(
   let start = Int(
     UInt32(littleEndian: rowBase.loadUnaligned(fromByteOffset: offset, as: UInt32.self)))
   let length = Int(
-    UInt32(littleEndian: rowBase.loadUnaligned(fromByteOffset: offset + 4, as: UInt32.self)))
-  guard length > 0, start >= 0, start + length <= pool.count, let base = pool.baseAddress else {
+    UInt32(littleEndian: rowBase.loadUnaligned(fromByteOffset: offset &+ 4, as: UInt32.self)))
+  guard length > 0, start >= 0, start &+ length <= pool.count, let base = pool.baseAddress else {
     return UnsafeBufferPointer(start: nil, count: 0)
   }
   return UnsafeBufferPointer(
@@ -170,7 +207,7 @@ public func slabReadStringBytes(
   )
 }
 
-@inline(__always)
+@inlinable @inline(__always)
 public func slabReadString(
   _ rowBase: UnsafeRawPointer,
   pool: UnsafeRawBufferPointer,
@@ -181,8 +218,102 @@ public func slabReadString(
   return String(decoding: bytes, as: UTF8.self)
 }
 
+/// Growable raw byte buffer backing `TableBuilder` without double-zeroing or `Array` closure
+/// overhead per pushed row.
+@usableFromInline
+internal final class SlabBuilderStorage {
+  @usableFromInline internal var rowPtr: UnsafeMutableRawPointer?
+  @usableFromInline internal var rowLen: Int = 0
+  @usableFromInline internal var rowCap: Int = 0
+  @usableFromInline internal var poolPtr: UnsafeMutableRawPointer?
+  @usableFromInline internal var poolLen: Int = 0
+  @usableFromInline internal var poolCap: Int = 0
+
+  @usableFromInline
+  internal init(rowCapacity: Int, poolCapacity: Int) {
+    if rowCapacity > 0 {
+      let cap = max(align8(rowCapacity), 64)
+      rowPtr = UnsafeMutableRawPointer.allocate(byteCount: cap, alignment: 8)
+      rowCap = cap
+    }
+    if poolCapacity > 0 {
+      let cap = max(align8(poolCapacity), 64)
+      poolPtr = UnsafeMutableRawPointer.allocate(byteCount: cap, alignment: 8)
+      poolCap = cap
+    }
+  }
+
+  @usableFromInline
+  internal func copy() -> SlabBuilderStorage {
+    let dup = SlabBuilderStorage(rowCapacity: rowCap, poolCapacity: poolCap)
+    if rowLen > 0, let src = rowPtr, let dst = dup.rowPtr {
+      dst.copyMemory(from: src, byteCount: rowLen)
+      dup.rowLen = rowLen
+    }
+    if poolLen > 0, let src = poolPtr, let dst = dup.poolPtr {
+      dst.copyMemory(from: src, byteCount: poolLen)
+      dup.poolLen = poolLen
+    }
+    return dup
+  }
+
+  @inlinable @inline(__always)
+  internal func ensureRowSpace(_ extra: Int) -> UnsafeMutableRawPointer {
+    let needed = rowLen &+ extra
+    if needed > rowCap {
+      growRows(to: needed)
+    }
+    return rowPtr!.advanced(by: rowLen)
+  }
+
+  @usableFromInline
+  internal func growRows(to needed: Int) {
+    let nextCap = max(align8(needed), max(rowCap &* 2, 256))
+    let next = UnsafeMutableRawPointer.allocate(byteCount: nextCap, alignment: 8)
+    if rowLen > 0, let old = rowPtr {
+      next.copyMemory(from: old, byteCount: rowLen)
+    }
+    rowPtr?.deallocate()
+    rowPtr = next
+    rowCap = nextCap
+  }
+
+  @inlinable @inline(__always)
+  internal func ensurePoolSpace(_ extra: Int) -> UnsafeMutableRawPointer {
+    let needed = poolLen &+ extra
+    if needed > poolCap {
+      growPool(to: needed)
+    }
+    return poolPtr!.advanced(by: poolLen)
+  }
+
+  @usableFromInline
+  internal func growPool(to needed: Int) {
+    let nextCap = max(align8(needed), max(poolCap &* 2, 256))
+    let next = UnsafeMutableRawPointer.allocate(byteCount: nextCap, alignment: 8)
+    if poolLen > 0, let old = poolPtr {
+      next.copyMemory(from: old, byteCount: poolLen)
+    }
+    poolPtr?.deallocate()
+    poolPtr = next
+    poolCap = nextCap
+  }
+
+  @usableFromInline
+  internal func reset() {
+    rowLen = 0
+    poolLen = 0
+  }
+
+  deinit {
+    rowPtr?.deallocate()
+    poolPtr?.deallocate()
+  }
+}
+
 /// Sink passed to `ExactRow.writeRow(into:)` when encoding rows into IBSL v1.
 public struct SlabRowWriter {
+  @usableFromInline
   internal enum PoolTarget {
     case direct(
       base: UnsafeMutableRawPointer,
@@ -190,15 +321,16 @@ public struct SlabRowWriter {
       len: UnsafeMutablePointer<Int>,
       asciiOnly: UnsafeMutablePointer<Bool>
     )
-    case array(
-      bytes: UnsafeMutablePointer<[UInt8]>,
+    case builder(
+      storage: SlabBuilderStorage,
       asciiOnly: UnsafeMutablePointer<Bool>
     )
   }
 
-  private let rowBase: UnsafeMutableRawPointer
-  private let pool: PoolTarget
+  @usableFromInline internal let rowBase: UnsafeMutableRawPointer
+  @usableFromInline internal let pool: PoolTarget
 
+  @inlinable @inline(__always)
   internal init(
     rowBase: UnsafeMutableRawPointer,
     rowStride: Int,
@@ -209,12 +341,14 @@ public struct SlabRowWriter {
     rowBase.initializeMemory(as: UInt8.self, repeating: 0, count: rowStride)
   }
 
+  @inlinable @inline(__always)
   public mutating func setNull(column: Int) {
     let cur = UInt64(littleEndian: rowBase.loadUnaligned(fromByteOffset: 0, as: UInt64.self))
     let next = cur | (UInt64(1) << UInt64(column))
     rowBase.storeBytes(of: next.littleEndian, toByteOffset: 0, as: UInt64.self)
   }
 
+  @inlinable @inline(__always)
   public mutating func writeDouble(_ value: Double, offset: Int) throws {
     guard value.isFinite else {
       throw ExactError.code("E_TABLE", "table number column must be finite")
@@ -222,48 +356,49 @@ public struct SlabRowWriter {
     rowBase.storeBytes(of: value.bitPattern.littleEndian, toByteOffset: offset, as: UInt64.self)
   }
 
+  @inlinable @inline(__always)
   public mutating func writeBool(_ value: Bool, offset: Int) {
     let raw: UInt32 = value ? 1 : 0
     rowBase.storeBytes(of: raw.littleEndian, toByteOffset: offset, as: UInt32.self)
   }
 
+  @inlinable @inline(__always)
   public mutating func writeString(_ value: String, offset: Int) throws {
-    let utf8 = value.utf8
-    let len = utf8.count
-    let start: Int
-    switch pool {
-    case .direct(let base, let capacity, let lenPtr, let asciiPtr):
-      let cur = lenPtr.pointee
-      guard cur + len <= capacity else {
-        throw ExactError.code("E_TABLE", "table string pool overflow")
+    var copy = value
+    let (start, len): (Int, Int) = try copy.withUTF8 { buf in
+      let count = buf.count
+      switch pool {
+      case .direct(let base, let capacity, let lenPtr, let asciiPtr):
+        let cur = lenPtr.pointee
+        guard cur &+ count <= capacity else {
+          throw ExactError.code("E_TABLE", "table string pool overflow")
+        }
+        if count > 0, let src = buf.baseAddress {
+          base.advanced(by: cur).copyMemory(from: src, byteCount: count)
+          if asciiPtr.pointee && !bytesAreASCII(src, count: count) {
+            asciiPtr.pointee = false
+          }
+        }
+        lenPtr.pointee = cur &+ count
+        return (cur, count)
+      case .builder(let storage, let asciiPtr):
+        let cur = storage.poolLen
+        guard UInt32(exactly: cur &+ count) != nil else {
+          throw ExactError.code("E_TABLE", "table string pool exceeds 4 GiB")
+        }
+        if count > 0, let src = buf.baseAddress {
+          let dst = storage.ensurePoolSpace(count)
+          dst.copyMemory(from: src, byteCount: count)
+          if asciiPtr.pointee && !bytesAreASCII(src, count: count) {
+            asciiPtr.pointee = false
+          }
+          storage.poolLen = cur &+ count
+        }
+        return (cur, count)
       }
-      start = cur
-      let dst = base.advanced(by: start).assumingMemoryBound(to: UInt8.self)
-      var i = 0
-      var ascii = asciiPtr.pointee
-      for b in utf8 {
-        if b >= 0x80 { ascii = false }
-        dst[i] = b
-        i += 1
-      }
-      asciiPtr.pointee = ascii
-      lenPtr.pointee = cur + len
-    case .array(let bytesPtr, let asciiPtr):
-      let cur = bytesPtr.pointee.count
-      guard UInt32(exactly: cur + len) != nil else {
-        throw ExactError.code("E_TABLE", "table string pool exceeds 4 GiB")
-      }
-      start = cur
-      var ascii = asciiPtr.pointee
-      bytesPtr.pointee.reserveCapacity(cur + len)
-      for b in utf8 {
-        if b >= 0x80 { ascii = false }
-        bytesPtr.pointee.append(b)
-      }
-      asciiPtr.pointee = ascii
     }
     rowBase.storeBytes(of: UInt32(start).littleEndian, toByteOffset: offset, as: UInt32.self)
-    rowBase.storeBytes(of: UInt32(len).littleEndian, toByteOffset: offset + 4, as: UInt32.self)
+    rowBase.storeBytes(of: UInt32(len).littleEndian, toByteOffset: offset &+ 4, as: UInt32.self)
   }
 }
 
@@ -276,22 +411,28 @@ public protocol ExactRow: Sendable {
   static var rowStride: Int { get }
   static var hasNullMask: Bool { get }
 
-  static func readRow(rowBase: UnsafeRawPointer, pool: UnsafeRawBufferPointer) -> RowRef
+  static func readRow(rowBase: UnsafeRawPointer, pool: UnsafeRawBufferPointer, owner: SlabOwner?)
+    -> RowRef
   static func toOwned(_ row: RowRef) -> Self
   var utf8ByteCount: Int { get }
   func writeRow(into writer: inout SlabRowWriter) throws
 }
 
+/// Common reference-counted owner base class for `SlabBox` and `ExactHoldBox` so `Table<Row>` and
+/// `RowRef` hold a single concrete class reference with no existential boxing.
+public class SlabOwner: @unchecked Sendable {}
+
 /// Reference-counted 8-byte-aligned owned IBSL v1 byte image.
 ///
 /// Handed to Exact with zero copies via `EXACT_ANSWER_VIEW` (or direct return `exact_view`), and
 /// freed from any thread when Exact invokes `exactDropViewCallback`.
-public final class SlabBox: @unchecked Sendable {
-  internal var pointer: UnsafeMutableRawPointer
-  internal var capacity: Int
+public final class SlabBox: SlabOwner, @unchecked Sendable {
+  @usableFromInline internal var pointer: UnsafeMutableRawPointer
+  @usableFromInline internal var capacity: Int
   public internal(set) var length: Int
-  internal var header: SlabHeader
+  @usableFromInline internal var header: SlabHeader
 
+  @usableFromInline
   internal init(capacity: Int, length: Int, header: SlabHeader) {
     let alloc = max(align8(capacity), 8)
     let raw = UnsafeMutableRawPointer.allocate(byteCount: alloc, alignment: 8)
@@ -302,16 +443,31 @@ public final class SlabBox: @unchecked Sendable {
     self.header = header
   }
 
+  /// Allocates an 8-byte-aligned slab without zeroing the full payload; callers initialize all
+  /// header, directory, row, pool, and trailing alignment bytes explicitly.
+  @usableFromInline
+  internal init(uninitializedCapacity capacity: Int, length: Int, header: SlabHeader) {
+    let alloc = max(align8(capacity), 8)
+    let raw = UnsafeMutableRawPointer.allocate(byteCount: alloc, alignment: 8)
+    self.pointer = raw
+    self.capacity = alloc
+    self.length = length
+    self.header = header
+  }
+
   internal init(copying bytes: [UInt8]) {
     let alloc = max(align8(bytes.count), 8)
     let raw = UnsafeMutableRawPointer.allocate(byteCount: alloc, alignment: 8)
-    raw.initializeMemory(as: UInt8.self, repeating: 0, count: alloc)
     if !bytes.isEmpty {
       bytes.withUnsafeBytes { src in
         if let base = src.baseAddress {
           raw.copyMemory(from: base, byteCount: bytes.count)
         }
       }
+    }
+    if alloc > bytes.count {
+      raw.advanced(by: bytes.count).initializeMemory(
+        as: UInt8.self, repeating: 0, count: alloc - bytes.count)
     }
     self.pointer = raw
     self.capacity = alloc
@@ -322,9 +478,12 @@ public final class SlabBox: @unchecked Sendable {
   internal init(copying slice: UnsafeRawBufferPointer, header: SlabHeader) {
     let alloc = max(align8(slice.count), 8)
     let raw = UnsafeMutableRawPointer.allocate(byteCount: alloc, alignment: 8)
-    raw.initializeMemory(as: UInt8.self, repeating: 0, count: alloc)
     if !slice.isEmpty, let base = slice.baseAddress {
       raw.copyMemory(from: base, byteCount: slice.count)
+    }
+    if alloc > slice.count {
+      raw.advanced(by: slice.count).initializeMemory(
+        as: UInt8.self, repeating: 0, count: alloc - slice.count)
     }
     self.pointer = raw
     self.capacity = alloc
@@ -343,10 +502,17 @@ public final class SlabBox: @unchecked Sendable {
     capacity = alloc
   }
 
+  @usableFromInline
+  internal func finishBuild(length: Int, header: SlabHeader) {
+    self.length = length
+    self.header = header
+  }
+
   public var data: UnsafePointer<UInt8> {
     UnsafePointer(pointer.assumingMemoryBound(to: UInt8.self))
   }
 
+  @inlinable
   public var rawBuffer: UnsafeRawBufferPointer {
     UnsafeRawBufferPointer(start: pointer, count: length)
   }
@@ -361,12 +527,12 @@ public final class SlabBox: @unchecked Sendable {
 /// Acquires an auto-keep entry on the library's `SharedState`; if dropped in the same turn, zero
 /// `EXACT_KEEP`/`EXACT_RELEASE` traffic occurs. If still live at turn end, `buildOutput()` emits
 /// `EXACT_KEEP`, and `deinit` schedules `EXACT_RELEASE`.
-public final class ExactHoldBox: @unchecked Sendable {
+public final class ExactHoldBox: SlabOwner, @unchecked Sendable {
   private let shared: SharedState
   internal let handle: UInt64
-  internal let data: UnsafePointer<UInt8>?
-  internal let length: Int
-  internal let header: SlabHeader
+  @usableFromInline internal let data: UnsafePointer<UInt8>?
+  @usableFromInline internal let length: Int
+  @usableFromInline internal let header: SlabHeader
 
   internal init(shared: SharedState, handle: UInt64, bytes: exact_bytes, header: SlabHeader) {
     self.shared = shared
@@ -376,6 +542,7 @@ public final class ExactHoldBox: @unchecked Sendable {
     self.header = header
   }
 
+  @inlinable
   var rawBuffer: UnsafeRawBufferPointer {
     length == 0
       ? UnsafeRawBufferPointer(start: nil, count: 0)
@@ -389,10 +556,11 @@ public final class ExactHoldBox: @unchecked Sendable {
 
 /// Zero-copy read-only random-access view over an IBSL v1 table (used in direct calls and `Table`).
 public struct Rows<Row: ExactRow>: RandomAccessCollection {
-  private let rowsBase: UnsafeRawPointer?
-  private let pool: UnsafeRawBufferPointer
+  @usableFromInline internal let rowsBase: UnsafeRawPointer?
+  @usableFromInline internal let pool: UnsafeRawBufferPointer
   public let count: Int
 
+  @inlinable
   internal init(bytes: UnsafeRawBufferPointer, header: SlabHeader) {
     self.count = header.rowCount
     if header.rowCount > 0, let base = bytes.baseAddress {
@@ -402,10 +570,18 @@ public struct Rows<Row: ExactRow>: RandomAccessCollection {
     }
     let poolLen = header.poolEnd - header.poolOffset
     if poolLen > 0, let base = bytes.baseAddress {
-      self.pool = UnsafeRawBufferPointer(start: base.advanced(by: header.poolOffset), count: poolLen)
+      self.pool = UnsafeRawBufferPointer(
+        start: base.advanced(by: header.poolOffset), count: poolLen)
     } else {
       self.pool = UnsafeRawBufferPointer(start: nil, count: 0)
     }
+  }
+
+  @inlinable
+  internal init(rowsBase: UnsafeRawPointer?, pool: UnsafeRawBufferPointer, count: Int) {
+    self.rowsBase = rowsBase
+    self.pool = pool
+    self.count = count
   }
 
   /// Opens a direct-call `exact_view` in O(1) without copying.
@@ -423,21 +599,24 @@ public struct Rows<Row: ExactRow>: RandomAccessCollection {
     return Rows(bytes: buf, header: header)
   }
 
-  public var startIndex: Int { 0 }
-  public var endIndex: Int { count }
-  public var isEmpty: Bool { count == 0 }
+  @inlinable @inline(__always) public var startIndex: Int { 0 }
+  @inlinable @inline(__always) public var endIndex: Int { count }
+  @inlinable @inline(__always) public var isEmpty: Bool { count == 0 }
 
+  @inlinable @inline(__always)
   public subscript(index: Int) -> Row.RowRef {
     precondition(index >= 0 && index < count, "row index \(index) out of range 0..<\(count)")
-    let rowBase = rowsBase!.advanced(by: index * Row.rowStride)
-    return Row.readRow(rowBase: rowBase, pool: pool)
+    let rowBase = rowsBase!.advanced(by: index &* Row.rowStride)
+    return Row.readRow(rowBase: rowBase, pool: pool, owner: nil)
   }
 
+  @inlinable @inline(__always)
   public func get(_ index: Int) -> Row.RowRef? {
     guard index >= 0 && index < count else { return nil }
     return self[index]
   }
 
+  @inlinable
   public func toArray() -> [Row] {
     var result: [Row] = []
     result.reserveCapacity(count)
@@ -455,20 +634,47 @@ public struct Rows<Row: ExactRow>: RandomAccessCollection {
 /// `await` or threads, edited copy-on-write via `table.edit()`, and returned from sources or direct
 /// functions without copying.
 public struct Table<Row: ExactRow>: @unchecked Sendable, RandomAccessCollection {
-  private var ownedBox: SlabBox?
-  private var exactHold: ExactHoldBox?
+  @usableFromInline internal var storage: SlabOwner
+  @usableFromInline internal let rowsBase: UnsafeRawPointer?
+  @usableFromInline internal let pool: UnsafeRawBufferPointer
+  public let count: Int
 
+  @inlinable
   internal init(slabBox: SlabBox) {
-    self.ownedBox = slabBox
-    self.exactHold = nil
+    self.storage = slabBox
+    let h = slabBox.header
+    self.count = h.rowCount
+    self.rowsBase =
+      h.rowCount > 0 ? UnsafeRawPointer(slabBox.pointer).advanced(by: h.rowsOffset) : nil
+    let poolLen = h.poolEnd - h.poolOffset
+    self.pool =
+      poolLen > 0
+      ? UnsafeRawBufferPointer(
+        start: UnsafeRawPointer(slabBox.pointer).advanced(by: h.poolOffset), count: poolLen)
+      : UnsafeRawBufferPointer(start: nil, count: 0)
   }
 
+  @inlinable
   internal init(exactHold: ExactHoldBox) {
-    self.ownedBox = nil
-    self.exactHold = exactHold
+    self.storage = exactHold
+    let h = exactHold.header
+    self.count = h.rowCount
+    if h.rowCount > 0, let base = exactHold.data {
+      self.rowsBase = UnsafeRawPointer(base).advanced(by: h.rowsOffset)
+    } else {
+      self.rowsBase = nil
+    }
+    let poolLen = h.poolEnd - h.poolOffset
+    if poolLen > 0, let base = exactHold.data {
+      self.pool = UnsafeRawBufferPointer(
+        start: UnsafeRawPointer(base).advanced(by: h.poolOffset), count: poolLen)
+    } else {
+      self.pool = UnsafeRawBufferPointer(start: nil, count: 0)
+    }
   }
 
   /// Creates an empty table with zero rows.
+  @inlinable
   public init() {
     let header = SlabHeader(
       rowCount: 0,
@@ -494,6 +700,7 @@ public struct Table<Row: ExactRow>: @unchecked Sendable, RandomAccessCollection 
   }
 
   /// Builds a table from an array of rows in a single 8-byte-aligned allocation.
+  @inlinable
   public init(_ rows: [Row]) throws {
     if rows.isEmpty {
       self.init()
@@ -535,13 +742,12 @@ public struct Table<Row: ExactRow>: @unchecked Sendable, RandomAccessCollection 
       poolEnd: poolOff,
       flags: 0
     )
-    let box = SlabBox(capacity: total, length: total, header: placeholderHeader)
-    for r in 0..<rowCount {
-      box.pointer.storeBytes(
-        of: UInt64(1).littleEndian,
-        toByteOffset: slabHeaderBytes + r * slabDirEntryBytes + 8,
-        as: UInt64.self
-      )
+    let box = SlabBox(uninitializedCapacity: total, length: total, header: placeholderHeader)
+    writeDirectoryEntries(to: box.pointer, rowCount: rowCount)
+    let rowsEnd = rowsOff &+ rowsBytes
+    if poolOff > rowsEnd {
+      box.pointer.advanced(by: rowsEnd).initializeMemory(
+        as: UInt8.self, repeating: 0, count: poolOff - rowsEnd)
     }
 
     var poolLen = 0
@@ -549,25 +755,34 @@ public struct Table<Row: ExactRow>: @unchecked Sendable, RandomAccessCollection 
     let poolBase = box.pointer.advanced(by: poolOff)
     try withUnsafeMutablePointer(to: &poolLen) { lenPtr in
       try withUnsafeMutablePointer(to: &asciiOnly) { asciiPtr in
-        for (r, row) in rows.enumerated() {
-          let rowPtr = box.pointer.advanced(by: rowsOff + r * Row.rowStride)
+        var rowPtr = box.pointer.advanced(by: rowsOff)
+        let stride = Row.rowStride
+        for row in rows {
           var writer = SlabRowWriter(
             rowBase: rowPtr,
-            rowStride: Row.rowStride,
+            rowStride: stride,
             pool: .direct(base: poolBase, capacity: poolCap, len: lenPtr, asciiOnly: asciiPtr)
           )
           try row.writeRow(into: &writer)
+          rowPtr = rowPtr.advanced(by: stride)
         }
       }
     }
-    let finalTotal = align8(poolOff + poolLen)
-    box.length = finalTotal
-    box.header = SlabHeader(
-      rowCount: rowCount,
-      rowsOffset: rowsOff,
-      poolOffset: poolOff,
-      poolEnd: poolOff + poolLen,
-      flags: (asciiOnly ? slabFlagASCIIOnly : 0) | (Row.hasNullMask ? slabFlagHasNullMask : 0)
+    let poolEnd = poolOff &+ poolLen
+    let finalTotal = align8(poolEnd)
+    if finalTotal > poolEnd {
+      box.pointer.advanced(by: poolEnd).initializeMemory(
+        as: UInt8.self, repeating: 0, count: finalTotal - poolEnd)
+    }
+    box.finishBuild(
+      length: finalTotal,
+      header: SlabHeader(
+        rowCount: rowCount,
+        rowsOffset: rowsOff,
+        poolOffset: poolOff,
+        poolEnd: poolEnd,
+        flags: (asciiOnly ? slabFlagASCIIOnly : 0) | (Row.hasNullMask ? slabFlagHasNullMask : 0)
+      )
     )
     writeSlabHeader(
       to: box.pointer,
@@ -584,10 +799,12 @@ public struct Table<Row: ExactRow>: @unchecked Sendable, RandomAccessCollection 
     self.init(slabBox: box)
   }
 
+  @inlinable
   public static func builder() -> TableBuilder<Row> {
     TableBuilder()
   }
 
+  @inlinable
   public static func withCapacity(_ capacity: Int) -> TableBuilder<Row> {
     TableBuilder(capacity: capacity)
   }
@@ -649,10 +866,10 @@ public struct Table<Row: ExactRow>: @unchecked Sendable, RandomAccessCollection 
   /// Transfers one retained `SlabBox` view to Exact for direct-function return (`drop_view` frees).
   public func intoDirectView() -> exact_view {
     let box: SlabBox
-    if let owned = ownedBox {
+    if let owned = storage as? SlabBox {
       box = owned
     } else {
-      let hold = exactHold!
+      let hold = storage as! ExactHoldBox
       box = SlabBox(copying: hold.rawBuffer, header: hold.header)
     }
     let handle = UInt64(UInt(bitPattern: Unmanaged.passRetained(box).toOpaque()))
@@ -661,40 +878,48 @@ public struct Table<Row: ExactRow>: @unchecked Sendable, RandomAccessCollection 
 
   /// Converts this table into an outgoing source answer value (zero copy for both owned and Exact).
   public func intoValue() -> Value {
-    if let box = ownedBox {
+    if let box = storage as? SlabBox {
       return .slabBox(box)
     }
-    return .exactHold(exactHold!)
+    return .exactHold(storage as! ExactHoldBox)
   }
 
+  @inlinable
   internal var header: SlabHeader {
-    if let box = ownedBox { return box.header }
-    return exactHold!.header
+    if let box = storage as? SlabBox { return box.header }
+    return (storage as! ExactHoldBox).header
   }
 
+  @inlinable
   internal var rawBuffer: UnsafeRawBufferPointer {
-    if let box = ownedBox { return box.rawBuffer }
-    return exactHold!.rawBuffer
+    if let box = storage as? SlabBox { return box.rawBuffer }
+    return (storage as! ExactHoldBox).rawBuffer
   }
 
-  public var startIndex: Int { 0 }
-  public var endIndex: Int { header.rowCount }
-  public var count: Int { header.rowCount }
-  public var isEmpty: Bool { header.rowCount == 0 }
-  public var byteCount: Int { rawBuffer.count }
+  @inlinable @inline(__always) public var startIndex: Int { 0 }
+  @inlinable @inline(__always) public var endIndex: Int { count }
+  @inlinable @inline(__always) public var isEmpty: Bool { count == 0 }
+  @inlinable public var byteCount: Int { rawBuffer.count }
 
+  @inlinable @inline(__always)
   public var rows: Rows<Row> {
-    Rows(bytes: rawBuffer, header: header)
+    Rows(rowsBase: rowsBase, pool: pool, count: count)
   }
 
+  @inlinable @inline(__always)
   public subscript(index: Int) -> Row.RowRef {
-    rows[index]
+    precondition(index >= 0 && index < count, "row index \(index) out of range 0..<\(count)")
+    let rowBase = rowsBase!.advanced(by: index &* Row.rowStride)
+    return Row.readRow(rowBase: rowBase, pool: pool, owner: storage)
   }
 
+  @inlinable @inline(__always)
   public func get(_ index: Int) -> Row.RowRef? {
-    rows.get(index)
+    guard index >= 0 && index < count else { return nil }
+    return self[index]
   }
 
+  @inlinable
   public func toArray() -> [Row] {
     rows.toArray()
   }
@@ -707,9 +932,10 @@ public struct Table<Row: ExactRow>: @unchecked Sendable, RandomAccessCollection 
   /// Returns an editor for mutating rows; edits in place without copying when this `Table` holds
   /// the sole owned reference.
   public consuming func edit() -> TableEditor<Row> {
-    if var owned = ownedBox {
-      ownedBox = nil
-      if isKnownUniquelyReferenced(&owned) {
+    var ref = (consume self).storage
+    let unique = isKnownUniquelyReferenced(&ref)
+    if let owned = ref as? SlabBox {
+      if unique {
         return TableEditor(box: owned, inPlace: true)
       }
       return TableEditor(
@@ -717,7 +943,7 @@ public struct Table<Row: ExactRow>: @unchecked Sendable, RandomAccessCollection 
         inPlace: false
       )
     }
-    let hold = exactHold!
+    let hold = ref as! ExactHoldBox
     return TableEditor(
       box: SlabBox(copying: hold.rawBuffer, header: hold.header),
       inPlace: false
@@ -751,79 +977,85 @@ extension Table: ExactJSONDecodable where Row: ExactJSONDecodable {
 
 /// Incrementally builds a typed IBSL v1 `Table<Row>` on any thread.
 public struct TableBuilder<Row: ExactRow> {
-  private var rowBytes: [UInt8] = []
-  private var poolBytes: [UInt8] = []
-  private var rowCount = 0
-  private var asciiOnly = true
+  @usableFromInline internal var storage: SlabBuilderStorage
+  @usableFromInline internal var rowCount = 0
+  @usableFromInline internal var asciiOnly = true
 
+  @inlinable
   public init(capacity: Int = 0) {
-    if capacity > 0 {
-      rowBytes.reserveCapacity(capacity * Row.rowStride)
-    }
+    let rowCap = capacity > 0 ? capacity * Row.rowStride : 0
+    let poolCap = capacity > 0 ? capacity * 16 : 0
+    self.storage = SlabBuilderStorage(rowCapacity: rowCap, poolCapacity: poolCap)
   }
 
-  public var count: Int { rowCount }
-  public var isEmpty: Bool { rowCount == 0 }
+  @inlinable public var count: Int { rowCount }
+  @inlinable public var isEmpty: Bool { rowCount == 0 }
 
+  @inlinable @inline(__always)
   public mutating func push(_ row: Row) throws {
-    let nextCount = rowCount + 1
+    let nextCount = rowCount &+ 1
     guard UInt32(exactly: nextCount) != nil else {
       throw ExactError.code("E_TABLE", "table exceeds 4 GiB IBSL v1 format limit")
     }
-    let startOffset = rowBytes.count
-    rowBytes.append(contentsOf: repeatElement(UInt8(0), count: Row.rowStride))
+    if !isKnownUniquelyReferenced(&storage) {
+      storage = storage.copy()
+    }
+    let stride = Row.rowStride
+    let savedRowLen = storage.rowLen
+    let savedPoolLen = storage.poolLen
+    let rowPtr = storage.ensureRowSpace(stride)
+    storage.rowLen = savedRowLen &+ stride
     do {
-      try rowBytes.withUnsafeMutableBytes { buf in
-        let rowPtr = buf.baseAddress!.advanced(by: startOffset)
-        try withUnsafeMutablePointer(to: &self.poolBytes) { poolPtr in
-          try withUnsafeMutablePointer(to: &self.asciiOnly) { asciiPtr in
-            var writer = SlabRowWriter(
-              rowBase: rowPtr,
-              rowStride: Row.rowStride,
-              pool: .array(bytes: poolPtr, asciiOnly: asciiPtr)
-            )
-            try row.writeRow(into: &writer)
-          }
-        }
+      try withUnsafeMutablePointer(to: &self.asciiOnly) { asciiPtr in
+        var writer = SlabRowWriter(
+          rowBase: rowPtr,
+          rowStride: stride,
+          pool: .builder(storage: storage, asciiOnly: asciiPtr)
+        )
+        try row.writeRow(into: &writer)
       }
     } catch {
-      rowBytes.removeSubrange(startOffset..<rowBytes.count)
+      storage.rowLen = savedRowLen
+      storage.poolLen = savedPoolLen
       throw error
     }
     rowCount = nextCount
   }
 
+  @inlinable
   public mutating func finish() -> Table<Row> {
     if rowCount == 0 {
       return Table<Row>()
     }
+    let rowsLen = storage.rowLen
+    let poolLen = storage.poolLen
     let rowsOff = align8(slabHeaderBytes + rowCount * slabDirEntryBytes)
-    let poolOff = align8(rowsOff + rowBytes.count)
-    let total = align8(poolOff + poolBytes.count)
+    let poolOff = align8(rowsOff + rowsLen)
+    let poolEnd = poolOff + poolLen
+    let total = align8(poolEnd)
     let header = SlabHeader(
       rowCount: rowCount,
       rowsOffset: rowsOff,
       poolOffset: poolOff,
-      poolEnd: poolOff + poolBytes.count,
+      poolEnd: poolEnd,
       flags: (asciiOnly ? slabFlagASCIIOnly : 0) | (Row.hasNullMask ? slabFlagHasNullMask : 0)
     )
-    let box = SlabBox(capacity: total, length: total, header: header)
-    for r in 0..<rowCount {
-      box.pointer.storeBytes(
-        of: UInt64(1).littleEndian,
-        toByteOffset: slabHeaderBytes + r * slabDirEntryBytes + 8,
-        as: UInt64.self
-      )
+    let box = SlabBox(uninitializedCapacity: total, length: total, header: header)
+    writeDirectoryEntries(to: box.pointer, rowCount: rowCount)
+    if rowsLen > 0, let src = storage.rowPtr {
+      box.pointer.advanced(by: rowsOff).copyMemory(from: src, byteCount: rowsLen)
     }
-    rowBytes.withUnsafeBytes { src in
-      if let base = src.baseAddress, !rowBytes.isEmpty {
-        box.pointer.advanced(by: rowsOff).copyMemory(from: base, byteCount: rowBytes.count)
-      }
+    let rowsEnd = rowsOff + rowsLen
+    if poolOff > rowsEnd {
+      box.pointer.advanced(by: rowsEnd).initializeMemory(
+        as: UInt8.self, repeating: 0, count: poolOff - rowsEnd)
     }
-    poolBytes.withUnsafeBytes { src in
-      if let base = src.baseAddress, !poolBytes.isEmpty {
-        box.pointer.advanced(by: poolOff).copyMemory(from: base, byteCount: poolBytes.count)
-      }
+    if poolLen > 0, let src = storage.poolPtr {
+      box.pointer.advanced(by: poolOff).copyMemory(from: src, byteCount: poolLen)
+    }
+    if total > poolEnd {
+      box.pointer.advanced(by: poolEnd).initializeMemory(
+        as: UInt8.self, repeating: 0, count: total - poolEnd)
     }
     writeSlabHeader(
       to: box.pointer,
@@ -834,11 +1066,10 @@ public struct TableBuilder<Row: ExactRow> {
       asciiOnly: asciiOnly,
       rowsOffset: UInt32(rowsOff),
       poolOffset: UInt32(poolOff),
-      poolLen: UInt32(poolBytes.count),
+      poolLen: UInt32(poolLen),
       totalBytes: UInt64(total)
     )
-    rowBytes.removeAll(keepingCapacity: false)
-    poolBytes.removeAll(keepingCapacity: false)
+    storage.reset()
     rowCount = 0
     asciiOnly = true
     return Table(slabBox: box)

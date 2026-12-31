@@ -43,6 +43,8 @@ internal final class SharedState: @unchecked Sendable {
   private var held: [UInt64: Int] = [:]
   /// Live auto-kept `Table<Row>` references per handle.
   private var autoHeld: [UInt64: AutoHoldEntry] = [:]
+  /// Newly acquired auto-kept handles during the current turn (O(1) drain at turn end).
+  private var newAutoKeeps: [UInt64] = []
   /// Auto-kept handles whose `EXACT_KEEP` was sent and awaiting `EXACT_KEPT`.
   private var pendingAutoKeeps: Set<UInt64> = []
   /// Handles whose last hold dropped after `EXACT_KEEP`, waiting for `EXACT_RELEASE`.
@@ -145,6 +147,7 @@ internal final class SharedState: @unchecked Sendable {
       autoHeld[handle] = existing
     } else {
       autoHeld[handle] = AutoHoldEntry(count: 1, pendingKeep: true, keptSent: false)
+      newAutoKeeps.append(handle)
     }
     pthread_mutex_unlock(&mutex)
   }
@@ -177,16 +180,56 @@ internal final class SharedState: @unchecked Sendable {
   /// Collects handles that arrived in this turn and are still live as typed `Table<Row>` values.
   func takeAutoKeeps() -> [UInt64] {
     pthread_mutex_lock(&mutex)
-    var out: [UInt64] = []
-    for (handle, var entry) in autoHeld where entry.pendingKeep {
-      entry.pendingKeep = false
-      entry.keptSent = true
-      autoHeld[handle] = entry
-      pendingAutoKeeps.insert(handle)
-      out.append(handle)
+    guard !newAutoKeeps.isEmpty else {
+      pthread_mutex_unlock(&mutex)
+      return []
     }
+    var out: [UInt64] = []
+    for handle in newAutoKeeps {
+      if var entry = autoHeld[handle], entry.pendingKeep {
+        entry.pendingKeep = false
+        entry.keptSent = true
+        autoHeld[handle] = entry
+        pendingAutoKeeps.insert(handle)
+        out.append(handle)
+      }
+    }
+    newAutoKeeps.removeAll(keepingCapacity: true)
     pthread_mutex_unlock(&mutex)
     return out
+  }
+
+  /// Finishes the turn under a single mutex acquisition, collecting any pending auto-keeps,
+  /// released handles, and whether another turn is needed.
+  func finishTurn() -> (autoKeeps: [UInt64], freed: [UInt64], hasMoreWork: Bool) {
+    pthread_mutex_lock(&mutex)
+    var autoKeeps: [UInt64] = []
+    if !newAutoKeeps.isEmpty {
+      for handle in newAutoKeeps {
+        if var entry = autoHeld[handle], entry.pendingKeep {
+          entry.pendingKeep = false
+          entry.keptSent = true
+          autoHeld[handle] = entry
+          pendingAutoKeeps.insert(handle)
+          autoKeeps.append(handle)
+        }
+      }
+      newAutoKeeps.removeAll(keepingCapacity: true)
+    }
+    let freed: [UInt64]
+    if free.isEmpty {
+      freed = []
+    } else {
+      freed = free
+      free.removeAll(keepingCapacity: true)
+    }
+    turning = false
+    activeTid = 0
+    let hasMoreWork =
+      !queue.isEmpty || !free.isEmpty || !cancelledTimers.isEmpty || !endedLifeTasks.isEmpty
+      || !closedPickedLeases.isEmpty || !stoppedWatches.isEmpty
+    pthread_mutex_unlock(&mutex)
+    return (autoKeeps, freed, hasMoreWork)
   }
 
   /// Consumes one `EXACT_KEPT` acknowledgment for an auto-kept typed `Table<Row>`.

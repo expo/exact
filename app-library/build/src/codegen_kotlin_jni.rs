@@ -202,8 +202,8 @@ fn emit_hostless_jvm_bootstrap(out: &mut String, jars: &[PathBuf], libjvm: &Path
          \x20   JavaVM *vm = NULL;\n\
          \x20   jsize count = 0;\n\
          \x20   if (get_vms(&vm, 1, &count) != JNI_OK || count == 0 || vm == NULL) {{\n\
-         \x20       JavaVMOption opts[2] = {{ {{ \"-XX:TieredStopAtLevel=1\", NULL }}, {{ \"-Xmx512m\", NULL }} }};\n\
-         \x20       JavaVMInitArgs args = {{ JNI_VERSION_1_6, 2, opts, JNI_TRUE }};\n\
+         \x20       JavaVMOption opts[1] = {{ {{ \"-Xmx512m\", NULL }} }};\n\
+         \x20       JavaVMInitArgs args = {{ JNI_VERSION_1_6, 1, opts, JNI_TRUE }};\n\
          \x20       void *env_raw = NULL;\n\
          \x20       if (create_vm(&vm, &env_raw, &args) != JNI_OK || vm == NULL) {{\n\
          \x20           if (get_vms(&vm, 1, &count) != JNI_OK || count == 0 || vm == NULL) return false;\n\
