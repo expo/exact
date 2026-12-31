@@ -30,6 +30,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let start = core::mem::replace(read, journal.len());
         journal.get(start..).unwrap_or(journal).to_vec()
     }
+    /// A fixed hint size in logical pixels, absent when the editor sets the size.
+    pub fn placeholder_size(&self, node: u32) -> Option<u8> {
+        let properties = self.properties(node)?;
+        let set = properties.carried()?;
+        column_text(set.as_ref(), PropId::Dataset)?
+            .with_str(exact_core_plan::native_tables::placeholder_size)
+    }
+
     pub(super) fn properties(&self, node: u32) -> Option<exact_core::scene_delta::Properties> {
         let reader = self.session.as_ref()?.reader();
         let id = self

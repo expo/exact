@@ -619,8 +619,8 @@ pub(crate) fn admit(
             "a module event",
         ),
         (
-            !plan.faces.is_empty() && (census.fragment.is_some() || census.embed.is_some()),
-            "an external font in an embedded document",
+            !plan.faces.is_empty() && census.fragment.is_some(),
+            "a standalone document or an --embed module for its fonts",
         ),
         (
             !plan.keyframes.is_empty() && census.fragment.is_some(),

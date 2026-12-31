@@ -62,6 +62,7 @@ FrameFormsStubKt.class
 FullSizeSheetsStubKt.class
 GrowingFieldStubKt.class
 HapticsStubKt.class
+HintSizeStubKt.class
 HitSlopStubKt.class
 HoverLookStubKt.class
 ImageBlurStubKt.class

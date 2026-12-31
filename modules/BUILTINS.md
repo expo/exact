@@ -1478,10 +1478,10 @@ if the start is negative or the resulting part is empty.
   part is set by then, the video first pauses on the last frame. It goes
   on when you set a new part.
 
-On Android and in standalone iOS and macOS apps, use `-exact-video-cuts` when you know
-the cuts before playback starts. The player prepares picture and sound
-together, so it can skip a section without stopping to seek. This preview
-plays seconds 1–5 and 7–10 of a local file.
+If you know the cuts before playback starts, use `-exact-video-cuts`
+on Android or Linux or in a standalone iOS or macOS app.
+The player prepares picture and sound together, so it can skip a section
+without stopping to seek. This preview plays seconds 1–5 and 7–10 of a local file.
 
 ```contract
 component App:
@@ -1499,7 +1499,10 @@ B-frames. For this example, put keyframes at 1 and 7 seconds. The player
 copies the selected samples before playback, so allow cache space for
 the preview. Changing the list keeps the current second of the file if
 it is still in a cut. Otherwise playback moves to the next cut or the
-end. On iOS and macOS a new list starts a new preview.
+end.
+
+On Linux, iOS and macOS a new list starts at `currentTime` if you set
+it. Otherwise it starts at the first cut.
 
 Each cut sends `ended`. A join needs no new `playing` or `seeked`.
 `timeupdate`, `playing`, `currentTime` and `fastSeek` use seconds in the

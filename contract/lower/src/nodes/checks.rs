@@ -73,12 +73,12 @@ impl Lowerer<'_> {
         if tag != "video"
             || !matches!(
                 self.cx.shortcut_platform,
-                None | Some("ios" | "macos" | "android")
+                None | Some("ios" | "macos" | "android" | "linux")
             )
         {
             return err(
                 "lower-attr-tag",
-                "Remove `-exact-video-cuts` or use it on a video on Android or in a standalone iOS or macOS app.",
+                "Remove `-exact-video-cuts` or use it on a video on Android or Linux or in a standalone iOS or macOS app.",
                 a.span,
             );
         }

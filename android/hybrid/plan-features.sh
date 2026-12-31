@@ -56,6 +56,7 @@ read_plan_features() {
         has_full_size_sheets:--has-full-size-sheets \
         has_gradients:--has-gradients \
         has_haptics:--has-haptic-commands \
+        has_hint_size:--has-hint-size \
         has_head:--has-head \
         has_hit_slop:--has-hit-slop \
         has_hover_look:--has-hover-look \
