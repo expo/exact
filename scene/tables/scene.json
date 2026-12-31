@@ -5830,6 +5830,7 @@
       "touch_callout",
       "content_visibility",
       "contain_intrinsic_height",
+      "view_that_fits",
       "direction",
       "mode"
     ],

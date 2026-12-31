@@ -1161,14 +1161,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 None,
             );
         }
-        if let Some(action) = name.strip_prefix(exact_plan::MOTION_THEN) {
+        if name.starts_with(exact_plan::MOTION_THEN) {
             report.moves = true;
-            if app.uniform {
-                report.refuse(
-                    format!("Remove `motion(…, then={action})` from the Windows entry. The uniform renderer plays no transition there, so each change already shows at once: do what `{action}` does in this action."),
-                    None,
-                );
-            }
         } else if name.starts_with(exact_plan::SELECTION_THEN) {
             report.refuse("Remove `then=` from `setSelectionRange` on Windows. The field cannot report the result.".into(), None);
         } else if let Some(action) = exact_plan::command_result(name) {

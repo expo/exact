@@ -24,9 +24,9 @@ a host that cannot link these providers.
 - Standalone iOS, Android and macOS apps without collections can call
   [`openBrowser`](#exactin-app-browser) from a button press.
 - Standalone iOS, macOS and Android apps without collections can record
-  audio and read the level with [`@exact/media`](#exactmedia). On iOS
-  and [Android](#record-video-on-android), these apps can also record
-  video with sound.
+  audio and read the level with [`@exact/media`](#exactmedia). On iOS,
+  macOS and [Android](#record-video-on-android), these apps can also
+  record video with sound.
 - Standalone iOS, macOS and Android apps without collections, and Linux and Windows
   apps, can read the clipboard's text with
   [`readText`](#exactclipboard), copy HTML with `writeHtml`,
@@ -71,8 +71,8 @@ a host that cannot link these providers.
   faces in still pictures with [`@exact/vision`](#exactvision). Standalone
   Android apps without collections can find faces with `detectFaces`. On iOS,
   macOS, Android and the web you can [upload a crop](#accept-only-a-photo-of-a-whole-face).
-- Standalone iOS and Android apps without collections, and web apps, can read
-  the [level of a playing sound](#show-the-level-of-a-playing-sound).
+- Standalone iOS, macOS and Android apps without collections, and web apps,
+  can read the [level of a playing sound](#show-the-level-of-a-playing-sound).
   On iOS, the player requires an app without Canvas drawers or
   `worlds`.
 - Standalone iOS, macOS and Android apps without collections, and web apps,
@@ -105,7 +105,7 @@ package.
 On **Windows**, a Contract action can [paste text at the selection](#exactclipboard),
 [copy HTML or an address](#copy-html-or-an-address) or [copy a picture](#copy-a-picture-by-its-address)
 with `writeImage`. A button press can [paste one](#paste-a-picture) with `readImage`,
-and apps can [open at login](#exactlogin-item) with `@exact/login-item`.
+and standalone apps without collections can [open at login](#exactlogin-item) with `@exact/login-item`.
 `appIcon()` reports that the app keeps its original icon. A call to
 `setAppIcon` fails because Windows keeps the icon fixed.
 `scheduleLocal` and `cancelLocal` [show and remove a reminder](../docs/site/pages/platforms/windows.md#show-a-reminder)
@@ -5210,8 +5210,10 @@ from `a.zip` and ignores their late replies.
 - The reader asks for pictures when the chapter opens. In a frame with a
   height, add `loading="lazy"` to an `<img>` further down to ask for it when
   the person scrolls near it.
-- A picture embedded as a `data:` address does not show in the macOS reader.
-  Serve it through the provider too.
+- A PNG, JPEG, WebP or GIF embedded as a `data:` address also shows, without
+  a call to the provider.
+- An SVG shows neither from the provider nor from a `data:` address. Save it
+  as a PNG.
 
 Android, Linux, Windows and the web refuse `fetch=` on an `iframe`. In an
 app that also runs there, put this `iframe` under

@@ -653,11 +653,13 @@ pub fn inline_paragraphs(plan: &Plan) -> bool {
     container_nodes(plan).any(|parent| plan.node(parent).node_type == NodeType::Text as u8)
 }
 
-/// A leaf's authored state is already applied by the accessibility presenter.
+/// A leaf's authored state is already applied by the accessibility presenter. A box of versions
+/// hides those that layout does not choose.
 pub(crate) fn accessibility_hidden(plan: &Plan) -> bool {
     container_nodes(plan).any(|id| {
         node_bindings(plan, &plan.node(id)).any(|b| {
             b.is_prop(PropId::AccessibilityElementsHidden)
+                || b.is_style(StyleId::ViewThatFits)
                 || b.is_style(StyleId::Display) && may_return_word(plan, &b, "none")
         })
     })

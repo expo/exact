@@ -8,6 +8,7 @@ pub(crate) struct ChaChaRng {
     counter: u64,
     buf: [u8; 64],
     pos: usize,
+    seeded: bool,
 }
 
 impl Default for ChaChaRng {
@@ -17,6 +18,7 @@ impl Default for ChaChaRng {
             counter: 0,
             buf: [0u8; 64],
             pos: 64,
+            seeded: false,
         }
     }
 }
@@ -30,9 +32,12 @@ impl ChaChaRng {
         }
         self.counter = self.counter.wrapping_add(1);
         self.pos = 64;
+        self.seeded = true;
     }
 
+    /// Fails the call instead of answering bytes that anybody could predict.
     pub(crate) fn fill(&mut self, dest: &mut [u8]) {
+        assert!(self.seeded, "Exact gave this app no random seed: name exact_app::random_bytes or random_array in the app's own code");
         let mut out = dest;
         while !out.is_empty() {
             if self.pos >= 64 {
@@ -110,4 +115,31 @@ pub fn random_array<const N: usize>() -> [u8; N] {
     let mut out = [0u8; N];
     runtime::current(|rt| rt.fill_random(&mut out));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ChaChaRng;
+
+    /// `app-library/build/src/random_tests.rs` holds Swift and Kotlin to the same bytes.
+    #[test]
+    fn a_seed_gives_the_bytes_that_every_language_gives() {
+        let mut rng = ChaChaRng::default();
+        rng.reseed([1, 2, 3, 4, 5, 6, 7, 0xffff_fff8]);
+        let mut first = [0u8; 70];
+        rng.fill(&mut first);
+        rng.reseed([9; 8]);
+        let mut second = [0u8; 8];
+        rng.fill(&mut second);
+        let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        assert_eq!(hex(&first[..8]), "c35f4de527d85fc6");
+        assert_eq!(hex(&first[62..]), "ae02d170a18ff551");
+        assert_eq!(hex(&second), "c048cfc4b2d6c92e");
+    }
+
+    #[test]
+    #[should_panic(expected = "no random seed")]
+    fn bytes_without_a_seed_are_refused() {
+        ChaChaRng::default().fill(&mut [0u8; 4]);
+    }
 }

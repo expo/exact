@@ -606,6 +606,11 @@ component Card:
                 6,
                 "does not cut a box",
             ),
+            (
+                "view -exact-view-that-fits=\"horizontal\"\n  text title\n  text \"b\"",
+                6,
+                "`-exact-view-that-fits`: remove this row",
+            ),
         ] {
             let found = refusals(view);
             assert!(
