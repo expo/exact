@@ -30,6 +30,8 @@ pub(crate) struct AppModule {
     /// Local names backed by app.ts, app.rs or a typed package operation.
     pub(crate) exports: BTreeSet<String>,
     pub(super) assets: BTreeMap<String, Vec<u8>>,
+    /// The standalone entry includes app.ts.
+    pub(crate) typescript: bool,
     pub(crate) local_imports: bool,
     pub(crate) owned_sources: bool,
     pub(crate) client: Option<Client>,
@@ -468,6 +470,7 @@ pub(crate) fn prepare_with_direct(
         inputs,
         AppModule {
             asset_path: path(0),
+            typescript: true,
             local_imports: local,
             client,
             exports: required_exports.iter().cloned().collect(),

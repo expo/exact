@@ -521,7 +521,7 @@ pub(super) fn split_drafts(
             let map = if let Some(url) = url_module.as_deref() {
                 let mut paths = vec![url, kernel.as_str(), template.as_str()];
                 paths.extend(press.map(|(_, module)| module));
-                local_map = cold::Map::new(cold::integrity(paths), Some(url));
+                local_map = cold::Map::new(cold::integrity(paths), Some(("regions/url", url)));
                 &local_map
             } else {
                 full_map.as_ref().unwrap()

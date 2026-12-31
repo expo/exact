@@ -238,6 +238,18 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     },
     AppleOnly {
         hosts: IOS,
+        used: exact_core_plan::drag_points,
+        site: |sites| sites.drag_points,
+        message: "cannot name drag points for VoiceOver. Remove `-exact-accessibility-drag-points`",
+    },
+    AppleOnly {
+        hosts: IOS,
+        used: exact_core_plan::drop_points,
+        site: |sites| sites.drop_points,
+        message: "cannot name drop points for VoiceOver. Remove `-exact-accessibility-drop-points`",
+    },
+    AppleOnly {
+        hosts: IOS,
         used: exact_core_plan::activation_point,
         site: |sites| sites.activation_point,
         message: "has no touch of VoiceOver to place. Remove `-exact-accessibility-activation-point`",

@@ -1566,12 +1566,22 @@ of a slot in a loop starts with mounted expressions and follows derives
 and component arguments. It visits unentered arms and handler arguments
 last. A failed check stops at the first disqualifying expression. The
 first check in a forest allocates a cache of answers by loop and slot.
-Each read of a changed slot must compare it for equality or inequality
-with the loop's key, an item, field path or index. Both operands must
+Each read of a changed slot must compare it with the loop's key.
+Equality and inequality can use an item, field path or index. Both operands must
 load in one basic block at the right lexical depth. A caller slot outlet,
 canvas surface or unknown read rules out narrowing.
 
-Only the old and new keys can change the answer. Kept rows look them
+For a loop keyed by the item in a literal `range(n)`, a comparison
+`i >= shown - 1` changes only for keys between the two lower bounds,
+including the smaller bound. For `i <= shown + 1` the interval includes
+the larger bound instead. Either comparison can add or subtract a
+constant. Fractional bounds, bounds outside signed 32-bit arithmetic
+and expansions past 64 candidate keys use ordinary invalidation.
+Moving from page 10 to 11 with content within one page and placeholders
+within six runs 37 bindings at both 24 and 240 pages
+(`a_page_turn_changes_only_the_edges_of_each_band`).
+
+For equality and inequality only the old and new keys can change the answer. Kept rows look them
 up by typed identity, which compares both signs of zero alike. Windows
 and siblings check identities during their existing passes. A repeated
 key disables narrowing for the whole kept loop or window. Among
@@ -1642,7 +1652,11 @@ the same number of bindings at 24 and 240 rows
 (`one_change_on_a_page_costs_the_same_beside_a_list_of_any_length`).
 A product whose only loops render pages omits the code that keeps
 lists beside other content (`a_router_without_a_list_uses_only_sites`).
-Each page can keep its own list. In a stack alone or a stack in each
+Each page can keep its own list. When a row changes shape, the list
+renders once to give its rows separate sites. Moving the selection again
+renders four nodes in a stack and three at the root at both 70 and 2,400
+rows (`a_root_list_whose_rows_change_shape_is_no_longer_kept`).
+In a stack alone or a stack in each
 of two tabs, a reply that changes one of 100 titles visits one row per
 mounted copy (`a_route_keeps_the_fetched_list_in_each_page`).
 In a direct loop over `stack(nav)`, Back can reuse the surviving visits

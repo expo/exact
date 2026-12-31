@@ -183,8 +183,12 @@ impl Session {
             super::KIND_VIDEO
         } else {
             match n.kind {
-                // Picture capture needs the scene's surface even when no texture mounted.
-                #[cfg(all(exact_native, exact_android_surfaces, exact_android_share_pictures))]
+                // Picture capture and the uniform renderer need to know it even when no texture mounted.
+                #[cfg(all(
+                    exact_native,
+                    exact_android_surfaces,
+                    any(exact_android_share_pictures, feature = "uniform")
+                ))]
                 k if k == Kind::Canvas as u32
                     && self.engine.surface_name(id, n.generation).is_some() =>
                 {

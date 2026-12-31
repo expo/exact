@@ -317,7 +317,7 @@ fn notification_reads_and_requests_require_a_provider_on_the_target() {
     send answer = requestNotificationPermission()
   view:
     button current.state press=ask"#,
-            &["ios", "macos", "android", "web"][..],
+            &["ios", "macos", "android", "linux", "web", "windows"][..],
         ),
         (
             "pushSubscription, PushSubscription",

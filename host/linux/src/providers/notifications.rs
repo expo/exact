@@ -90,18 +90,67 @@ fn dock(ctx: &Context, count: u32) -> Result<(), String> {
         .map_err(failure)
 }
 
+/// The desktop file that starts this program.
+fn desktop_file(dir: &Path) -> Option<gio::DesktopAppInfo> {
+    let id = dir.file_name()?.to_str()?;
+    let app = gio::DesktopAppInfo::new(&format!("{id}.desktop"))?;
+    let exe = std::env::current_exe().and_then(fs::canonicalize).ok()?;
+    (fs::canonicalize(app.executable()).ok()? == exe).then_some(app)
+}
+
 pub(crate) fn installed(dir: &Path) -> bool {
-    let Some(id) = dir.file_name().and_then(|id| id.to_str()) else {
-        return false;
+    desktop_file(dir).is_some_and(|app| app.boolean("DBusActivatable"))
+}
+
+/// Whether this desktop shows the app's reminders. `None` without a portal or a server.
+/// The portal keeps a permission only for sandboxed apps, so it has none to read here.
+pub fn allowed(ctx: &Context) -> Option<bool> {
+    let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).ok()?;
+    // The first call can start the service, which takes longer than a post to a running one.
+    let ask = |name, path, interface, method, args: Option<&glib::Variant>| {
+        let flags = gio::DBusCallFlags::NONE;
+        let stop = gio::Cancellable::NONE;
+        bus.call_sync(
+            Some(name),
+            path,
+            interface,
+            method,
+            args,
+            None,
+            flags,
+            10_000,
+            stop,
+        )
+        .ok()
     };
-    gio::DesktopAppInfo::new(&format!("{id}.desktop")).is_some_and(|app| {
-        app.boolean("DBusActivatable")
-            && std::env::current_exe()
-                .and_then(fs::canonicalize)
-                .is_ok_and(|exe| {
-                    fs::canonicalize(app.executable()).is_ok_and(|launcher| launcher == exe)
-                })
-    })
+    let version = (INTERFACE, "version").to_variant();
+    let properties = "org.freedesktop.DBus.Properties";
+    ask(DESKTOP, PATH, properties, "Get", Some(&version))?;
+    let name = "org.freedesktop.Notifications";
+    let path = "/org/freedesktop/Notifications";
+    let server = ask(name, path, name, "GetServerInformation", None)?;
+    let gnome = server.try_child_value(0)?.str() == Some("gnome-shell");
+    Some(!gnome || !gnome_silences(ctx))
+}
+
+/// GNOME drops the posts of an app that the person switched off in Settings, without an error.
+/// It lists an app under its id with single dashes in place of the dots.
+/// <https://gitlab.gnome.org/GNOME/gnome-shell/-/blob/main/js/ui/messageTray.js>
+fn gnome_silences(ctx: &Context) -> bool {
+    let read = || {
+        let dir = ctx.data_dir().ok()?;
+        desktop_file(dir)?;
+        let mut key = dir.file_name()?.to_str()?.replace('.', "-");
+        while key.contains("--") {
+            key = key.replace("--", "-");
+        }
+        let list = "org.gnome.desktop.notifications.application";
+        let schema = gio::SettingsSchemaSource::default()?.lookup(list, true)?;
+        let app = format!("/{}/{}/", list.replace('.', "/"), key);
+        let settings = gio::Settings::new_full(&schema, gio::SettingsBackend::NONE, Some(&app));
+        schema.has_key("enable").then(|| settings.boolean("enable"))
+    };
+    read() == Some(false)
 }
 
 pub(crate) fn tickets(dir: &Path) -> PathBuf {
