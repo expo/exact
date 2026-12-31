@@ -169,6 +169,54 @@ describe(engine, () => {
     await page.mouse.up();
   };
 
+  test('a blank keeps its place under shared ruby and exposes only its placeholder', async () => {
+    const source = readFileSync(join(root, 'modules/reading-text/web/index.mjs'), 'base64');
+    await page.evaluate(async source => {
+      const {roster} = await import('data:text/javascript;base64,' + source);
+      const element = document.createElement('div');
+      element.style.cssText = 'width:40px;font-size:20px';
+      document.body.replaceChildren(element);
+      const props = {revealed: ['today'], scale: 0.9, placeholder: '空欄', runs: [
+        {id: 'today', base: '今日', reading: 'きょう', spans: [
+          {id: 'first', start: 0, end: 1}, {id: 'second', start: 1, end: 2},
+        ]},
+        {id: 'read', base: '読む', spans: [{id: 'verb', start: 0, end: 1}]},
+        {id: 'other', base: '明', spans: [{id: 'other', start: 0, end: 1}]},
+      ]};
+      const events = {emit: (_, id) => { window.picked = id; }};
+      const view = new roster['reading-text'].view({element, props, events});
+      window.hide = hiddenSpans => view.setProps({...props, hiddenSpans});
+    }, source);
+    const boxes = () => page.locator('[role=button], rt').evaluateAll(nodes =>
+      nodes.map(node => node.getBoundingClientRect().toJSON()));
+    const shown = await boxes();
+    for (const [ids, expected] of [
+      [['first', 'second', 'verb'], '空欄空欄空欄む明'],
+      [['second', 'verb'], '今空欄空欄む明'],
+      [[], '今日読む明'],
+    ]) {
+      await page.evaluate(ids => hide(ids), ids);
+      expect(await boxes()).toEqual(shown);
+      expect(await page.locator('rt').innerText()).toBe('きょう');
+      if (ids.length) {
+        const spoken = await page.locator('p').ariaSnapshot();
+        expect(spoken).not.toMatch(/[日読]/);
+        expect(spoken).toContain('空欄');
+      }
+      if (ids.includes('first')) {
+        await part('空欄').first().tap();
+        expect(await page.evaluate(() => window.picked)).toBe('first');
+      }
+      await page.locator('p').evaluate(node => getSelection().selectAllChildren(node));
+      await page.keyboard.press('ControlOrMeta+c');
+      await page.evaluate(() => document.body.append(document.createElement('textarea')));
+      await page.locator('textarea').focus();
+      await page.keyboard.press('ControlOrMeta+v');
+      expect(await page.locator('textarea').inputValue()).toBe(expected);
+      await page.locator('textarea').evaluate(field => field.remove());
+    }
+  });
+
   test('a one-line label leaves activation and the full name to its button', async () => {
     await press('Show label');
     const row = part('明日は東京に行きます。');

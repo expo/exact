@@ -3,6 +3,16 @@ import UIKit
 final class ReadingTextView: UITextView {
   weak var sentence: Sentence?
 
+  override var accessibilityValue: String? {
+    get { sentence?.accessibleText ?? super.accessibilityValue }
+    set { super.accessibilityValue = newValue }
+  }
+
+  override func copy(_ sender: Any?) {
+    guard let label = sentence?.copyText(selectedRange) else { return super.copy(sender) }
+    UIPasteboard.general.string = label
+  }
+
   override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
     get {
       let actions = super.accessibilityCustomActions

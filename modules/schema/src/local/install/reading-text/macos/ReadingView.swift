@@ -5,6 +5,19 @@ final class ReadingTextView: NSTextView {
   private var selectedDuringClick = false
   private weak var pending: Timer?
 
+  override func accessibilityValue() -> String? {
+    sentence?.accessibleText ?? super.accessibilityValue()
+  }
+
+  override func writeSelection(to board: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool
+  {
+    guard let label = sentence?.copyText(selectedRange()) else {
+      return super.writeSelection(to: board, types: types)
+    }
+    board.declareTypes([.string], owner: nil)
+    return board.setString(label, forType: .string)
+  }
+
   override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
     let actions = super.accessibilityCustomActions()
     guard let sentence else { return actions }
