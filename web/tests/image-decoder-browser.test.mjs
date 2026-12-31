@@ -307,6 +307,8 @@ test.each(['its own origin', 'another origin'])('apps embedded from versioned fo
   page.on('console', message => message.type() === 'error' && errors.push(message.text()));
   page.on('pageerror', error => errors.push(error.message));
   try {
+    // Then WebKit reads the address of a worker after the page has gone on.
+    await page.route('https://elsewhere.example/**', route => route.abort());
     await page.goto(host.url.href + 'shop/item');
     await page.evaluate(async base => {
       const hosts = document.querySelectorAll('main');

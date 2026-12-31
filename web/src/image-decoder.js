@@ -6,14 +6,15 @@ const root=/*root*/null,shared=new Map(),jobs=new WeakMap(),swapped=new WeakSet(
 const reason=error=>String(error?.message??error);
 // A decoder has a worker of its own, which reads one picture at a time.
 const decoders=/*decoders*/[].map(address=>{
-  let worker,turn=Promise.resolve();
+  let worker,/*embed{*/own,/*}else{*//*}embed*/turn=Promise.resolve();
   const end=()=>{worker?.terminate();worker=null;};
   function start(){
     /*embed{*/const url=new URL(address,import.meta.url);
     if(url.origin!==location.origin){
       // A browser starts no worker from another origin, but a worker of the page can import one.
-      const own=URL.createObjectURL(new Blob(['import '+JSON.stringify(url.href)],{type:'text/javascript'}));
-      try{return new Worker(own,{type:'module'});}finally{URL.revokeObjectURL(own);}
+      // WebKit can read this address after the constructor returns, so it stays.
+      own??=URL.createObjectURL(new Blob(['import '+JSON.stringify(url.href)],{type:'text/javascript'}));
+      return new Worker(own,{type:'module'});
     }
     /*}else{*/const url=new URL(address,document.baseURI);
     /*}embed*/return new Worker(url,{type:'module'});
