@@ -248,6 +248,17 @@ Name extra C sources, include directories, static archives, frameworks, system l
 }
 ```
 
+## Services, sockets, packages, and streams
+
+`exact_types.h` pulls in `exact_services.h` and `exact_net.h` — the single C11 interface shared by `app.c`, `app.cpp`, `app.zig`, `app.lsr`, and `app.blood` — and `#include "exact_packages.h"` adds typed functions for only the device packages your code calls:
+
+- **Timers, clock, and randomness:** `exact_timer_set`, `exact_timer_clear`, `exact_now_ms`, `exact_mono_ns`, and `exact_random_bytes` follow `clock +N` in `exact test` and `exact test web`.
+- **App life:** `exact_life_state`, `exact_life_on_event`, `exact_life_begin_task`, and `exact_life_end_task`.
+- **Secrets and hardware keys:** `exact_secret_send` and `exact_secret_opts_write` (read, write, delete, P-256 hardware keys) require `secret.keep <key>` in `grants` and are refused on the web.
+- **Files and background work:** `exact_file_send`, `exact_file_decode_dirs`, `exact_file_on_change`, `exact_bg_send`, `exact_bg_register`, `exact_bg_request`, and `exact_bg_decode_availability`.
+- **Streaming HTTP, transfers, and WebSockets:** `exact_http_open`, `exact_http_read`, `exact_http_body_chunk`, `exact_http_cancel`, `exact_transfer_{start_download, start_upload, list, status, cancel, forget_cb, on_event, decode_info, decode_opt_info}`, and `exact_ws_{connect, send, read, close, drop}`.
+- **Packages, platform handles, streams, and refresh:** `#include "exact_packages.h"` for `exact_pkg_<slug>_<op>` calls and `exact_pkg_resolve_bytes`, `exact_platform_main_thread` for borrowed `exact_platform_handles`, `exact_stream_{open, emit, emit_table, emit_bytes, end}` for streaming resources, and `exact_refresh` / `exact_refresh_all` to wake resources.
+
 ## Where it runs
 
 | Host | `app.c` |
