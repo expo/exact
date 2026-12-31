@@ -287,6 +287,39 @@ fn seeded_a_drag_ends_when_the_page_takes_its_element() {
     }
 }
 
+/// The move that would begin or continue a drag first runs `pointermove`, whose action can take
+/// the element.
+#[test]
+fn seeded_a_move_that_takes_the_element_drags_nothing() {
+    let button = "button \"Go\" disabled=off pan=pan";
+    let choice = "button \"Go\" pan=(off ? none : pan)";
+    let hidden = "button \"Go\" display=(off ? \"none\" : \"flex\") pan=pan";
+    let covered = "button \"Go\" pan=pan";
+    for (body, act) in [
+        (button, "off = true"),
+        (choice, "off = true"),
+        (hidden, "off = true"),
+        (covered, "showModal(\"ask\")"),
+    ] {
+        // The second move takes the element, or the first.
+        for (limit, before, end) in [(1, "", ""), (2, "pan 10,0 ", "stop")] {
+            let body = format!(
+                "      {body} pointermove=take panrelease=drop pancancel=stop width=100 height=40\n      dialog id=\"ask\" width=80 height=60:\n        text \"Sure?\""
+            );
+            let source = page(&body).replace(
+                "  action stop:",
+                &format!(
+                    "  state moves = 0\n  action take(e: PointerEvent):\n    let next = moves + 1\n    moves = next\n    if next >= {limit}:\n      {act}\n  action stop:"
+                ),
+            );
+            let mut display = open_at(&source, 96);
+            send(&mut display, [down(30, 20), drag(40, 20), drag(50, 20)]);
+            send(&mut display, [MouseUp(50, 20, NONE)]);
+            assert_eq!(heard(&display), format!("{before}{end}").trim(), "{body}");
+        }
+    }
+}
+
 /// The action of `pointerdown` can remove the element or turn its `pan` off.
 #[test]
 fn seeded_a_drag_stays_with_the_element_of_its_press() {

@@ -183,7 +183,6 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         button: Button,
     ) -> Result<(), String> {
         self.end_lost()?;
-        self.end_lost_pan()?;
         self.move_over(
             (x, y),
             exact_engine_api::Crossing {

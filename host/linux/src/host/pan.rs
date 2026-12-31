@@ -63,6 +63,8 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
 
     /// The first move beyond [`DRAG`] decides whether this is a pan, and takes the press.
     pub(super) fn move_pan(&mut self, at: (f32, f32), dragged: bool) -> Result<(), String> {
+        // An action of the same move or release can take the element first.
+        self.end_lost_pan()?;
         let Some(mut pan) = self.mouse.pan.as_deref().copied() else {
             return Ok(());
         };
@@ -93,7 +95,6 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
     /// The press ended at a place or, without one, by an interruption.
     pub(super) fn end_pan(&mut self, end: Option<(f32, f32)>) -> Result<(), String> {
         if let Some(at) = end {
-            self.end_lost_pan()?;
             self.move_pan(at, false)?;
             // The last action can cover or disable its own element.
             self.end_lost_pan()?;
