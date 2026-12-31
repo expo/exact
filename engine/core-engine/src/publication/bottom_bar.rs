@@ -68,8 +68,8 @@ pub(super) fn reserve(
     }
 }
 
-/// A bar can change without moving its port. Reproject only the matching
-/// sibling and any former recipient whose parent lost a child.
+/// A mounted bar can change targets without moving either port. A former
+/// target still has a policy in the last scene, even if it has no margins.
 pub(crate) fn refresh(
     reader: &ReaderProjection,
     numbers: &NodeNumbers,
@@ -80,8 +80,12 @@ pub(crate) fn refresh(
     let mut include = |row: &TextNode| {
         bar(row, |target, _| {
             for id in siblings(reader, row) {
-                if last.rows.index(id).is_some()
-                    && reader.with_row(id, |sibling| {
+                let Some(at) = last.rows.index(id) else {
+                    continue;
+                };
+                let node = last.tables.items[at].node.node;
+                if last.tables.sides.scroll_policies.contains_key(&node.into())
+                    || reader.with_row(id, |sibling| {
                         sibling
                             .properties
                             .string(StringProperty::Id)

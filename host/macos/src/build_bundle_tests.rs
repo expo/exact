@@ -52,6 +52,8 @@ fn delivery_records_the_host_features_a_plan_selects() {
     config.lang = "ja".to_owned();
     config.window.hidden_title = true;
     config.window.auto_hide_toolbar = true;
+    config.window.ideal_width = Some(900.);
+    config.window.ideal_height = Some(700.);
     config.window.background = Some([0xf8fafc, 0x0f172a]);
     let features = |source: &str, config: &crate::build::MacosAppConfig| {
         let plan = contract::compile(source).unwrap();
@@ -67,8 +69,9 @@ fn delivery_records_the_host_features_a_plan_selects() {
     for setting in [
         "menu_titles",
         "hidden_title",
-        "auto_hide_toolbar",
         "window_background",
+        "ideal_window_size",
+        "auto_hide_toolbar",
     ] {
         assert!(!has(&text, setting), "{setting}");
     }
