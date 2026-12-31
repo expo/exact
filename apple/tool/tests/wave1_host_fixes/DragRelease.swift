@@ -17,6 +17,15 @@ private final class PagePress: UIPress {
   override var gestureRecognizers: [UIGestureRecognizer]? { gestures }
 }
 private final class IndirectPan: UIPanGestureRecognizer {
+  weak var listener: NSObject?
+  var action: Selector?
+  override func addTarget(_ target: Any, action: Selector) {
+    listener = target as? NSObject
+    self.action = action
+  }
+  override func removeTarget(_ target: Any?, action: Selector?) {
+    if listener === target as? NSObject, self.action == action { listener = nil }
+  }
   var phase: UIGestureRecognizer.State = .began
   override var state: UIGestureRecognizer.State {
     get { phase }
@@ -245,6 +254,7 @@ extension SessionView {
 
     // A wheel can release before the first in-range sample.
     host.scrollViewWillBeginDragging(scroll)
+    projectScrollDrag(host, scroll, CGPoint(x: 0, y: 1.5), CGPoint(x: 0, y: 275))
     scroll.coasting = true
     host.scrollViewDidEndDragging(scroll, willDecelerate: true)
     scroll.contentOffset.y = 60
@@ -252,7 +262,16 @@ extension SessionView {
     scroll.coasting = false
     host.scrollViewDidEndDecelerating(scroll)
     precondition(scroll.starts == 4 && scroll.releases.count == 4, "wheel coast")
-    precondition(scroll.releases.last == [0, 0, 0, 60, 1])
+    precondition(scroll.releases.last == [0, 1.5, 0, 275, 1], "wheel projection")
+
+    // A new pan takes over before the wheel has moved in range.
+    host.scrollViewWillBeginDragging(scroll)
+    projectScrollDrag(host, scroll, CGPoint(x: 0, y: 1.5), CGPoint(x: 0, y: 275))
+    host.scrollViewDidEndDragging(scroll, willDecelerate: true)
+    scroll.wheel = nil
+    host.scrollViewWillBeginDragging(scroll)
+    host.scrollViewDidEndDragging(scroll, willDecelerate: false)
+    precondition(scroll.releases.last == [0, 0, 0, 80, 0], "stale wheel projection")
   }
 
   @MainActor static func keyboardCompletion() {
@@ -322,6 +341,30 @@ extension SessionView {
     precondition(!scroll.revealing && scroll.starts == 4, "keyboard took over a smooth reveal")
     scroll.pressesCancelled([first], with: nil)
     precondition(scroll.releases.count == 4)
+    scroll.animating = false
+    scroll.pressesBegan([first], with: nil)
+    scroll.contentOffset.y = 150
+    gesture.phase = .ended
+    _ = gesture.listener?.perform(gesture.action!, with: gesture)
+    precondition(
+      scroll.releases.last == [0, 0, 0, 150, 0] && host.reports.settleWork[1] != nil,
+      "recognizer release")
+    nextSample()
+    precondition(host.ends.last == 150)
+    gesture.phase = .began
+    scroll.accepts = false
+    scroll.pressesBegan([first], with: nil)
+    scroll.contentOffset.y = 160
+    scroll.pressesEnded([first], with: nil)
+    precondition(
+      !keyScrollActive(scroll, ending: false) && host.reports.settleWork[1] == nil, "rejected key")
+    precondition(scroll.releases.count == 5)
+    host.addSubview(scroll)
+    scroll.pressesBegan([first], with: nil)
+    host.views[1] = nil
+    host.reports.retire(1)
+    scroll.removeFromSuperview()
+    precondition(gesture.listener == nil, "retired key target")
     host.reports.cancel()
   }
 }

@@ -172,7 +172,6 @@ extension SessionView: UIScrollViewDelegate {
     scroll.delegate = nil
     (scroll as? ReportingScroll)?.reportAxis = 0
     resetDragInput(scroll)
-    setScrollDrag(view, id, nil)
     resetPagePan(scroll)
     discardRevealTravel(scroll)
     #if SCROLL && VIEWPORT
@@ -519,7 +518,6 @@ private func checkRowRasterPendingScroll(_: some UIView, _: UIScrollView) {}
 private func startNearbyImagesHook(_: some UIView, _: UIScrollView, _: Double) {}
 private func rebalanceImagePriorities(_: some UIView) {}
 private func scrollTimelineMotionHook(_: some UIView, _: UInt32, _: UIScrollView) {}
-private func setScrollDrag(_: some UIView, _: UInt32, _: UInt32?) {}
 private func tracksScrollDrag(_: some UIScrollView) -> Bool { false }
 private func markScrollDragMoved(_: some UIScrollView) {}
 private func resetDragInput(_: some UIScrollView) {}

@@ -226,6 +226,38 @@ fn scroll_drag_listeners_select_the_delegate_and_shown_input() {
 }
 
 #[test]
+fn drag_start_tracks_app_animations_without_a_scrollend_listener() {
+    for (action, offset) in [
+        (r#"scrollIntoView("last", behavior="smooth")"#, ""),
+        ("", r#"scrollTop=10 scroll-behavior="smooth""#),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state moving = false
+  action grab:
+    moving = true
+    {action}
+  view:
+    scroll height=120 scrolldragstart=grab {offset}:
+      text id="last" (moving ? "Moving" : "Today")
+"#
+        ))
+        .unwrap();
+        crate::admit::admit_ios_plan(&plan, &crate::root(), false).unwrap();
+        let mut links = String::new();
+        SwiftHooks {
+            scroll: true,
+            native_hints: crate::selection::native_hints(&plan),
+            row_recycle: crate::selection::reports(&plan),
+            owner: crate::build::swift_hooks::owner_policy(&plan),
+            ..Default::default()
+        }
+        .emit(&mut links);
+        assert!(links.contains("typealias PlatformScroll = CompletionScroll"));
+    }
+}
+
+#[test]
 fn scroll_edge_hooks_are_emitted_only_when_selected() {
     let mut plain = String::new();
     SwiftHooks::default().emit(&mut plain);

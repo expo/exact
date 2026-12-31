@@ -8,6 +8,13 @@ class DragInputScroll: DragInputScrollBase {
   fileprivate var wheelCoasting = false
   fileprivate var key: (press: ObjectIdentifier, gesture: UIGestureRecognizer)?
 
+  override func didMoveToSuperview() {
+    super.didMoveToSuperview()
+    if superview == nil, (delegate as? SessionView)?.views[UInt32(clamping: tag)] !== self {
+      resetDragInput(self)
+    }
+  }
+
   override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
     defer { super.pressesBegan(presses, with: event) }
     guard !isDragging else { return }
@@ -20,7 +27,7 @@ class DragInputScroll: DragInputScrollBase {
       releaseKey(true)
       let axis = mainAxis(self)
       guard axis.valid else { return }
-      wheelCoasting = false
+      endWheelPan(self, coasting: false)
       key = (ObjectIdentifier(press), gesture)
       origin = axis.origins
       // Focus can move the responder chain away before the key comes up.
@@ -73,6 +80,7 @@ class DragInputScroll: DragInputScrollBase {
 @MainActor func resetDragInput(_ scroll: UIScrollView) {
   guard let port = scroll as? DragInputScroll else { return }
   port.clearKey()
+  setScrollDrag(port, UInt32(clamping: port.tag), nil)
   port.keyMotion = false
   port.wheelCoasting = false
 }
@@ -80,7 +88,10 @@ class DragInputScroll: DragInputScrollBase {
 @MainActor func endWheelPan(_ scroll: UIScrollView, coasting: Bool) {
   guard let port = scroll as? DragInputScroll, port.key == nil else { return }
   port.wheelCoasting = coasting && port.origin != nil
-  if !coasting { port.origin = nil }
+  if !coasting, port.origin != nil {
+    port.origin = nil
+    setScrollDrag(port, UInt32(clamping: port.tag), nil)
+  }
 }
 
 @MainActor func keyScrollActive(_ scroll: UIScrollView, ending: Bool) -> Bool {
@@ -97,7 +108,10 @@ class DragInputScroll: DragInputScrollBase {
   let pan = scroll.panGestureRecognizer
   if pan.numberOfTouches == 0 && (pan.state == .began || pan.state == .changed) {
     let axis = mainAxis(scroll)
-    if axis.valid { scroll.origin = axis.origins }
+    if axis.valid {
+      scroll.origin = axis.origins
+      setScrollDrag(scroll, id, view.snapshot?.node(id)?.generation, pending: true)
+    }
     return
   }
   postDragStart(view, id, scroll)
@@ -152,9 +166,12 @@ class DragInputScroll: DragInputScrollBase {
   }
   // Posting the start can synchronously replace the scroller.
   setScrollDrag(scroll, id, target.target.generation)
-  if !view.nativeInput(target, .scrolldragstart) { setScrollDrag(scroll, id, nil) }
+  if !view.nativeInput(target, .scrolldragstart) {
+    scroll.keyMotion = false
+    setScrollDrag(scroll, id, nil)
+  }
 }
 
-private func setScrollDrag(_: some UIView, _: UInt32, _: UInt32?) {}
+private func setScrollDrag(_: some UIView, _: UInt32, _: UInt32?, pending: Bool = false) {}
 private func scrollDragEndHook(_: some UIView, _: UIScrollView, _: UInt32, _: Bool, _: Bool) {}
 private func markScrollDragMoved(_: some UIScrollView) {}
