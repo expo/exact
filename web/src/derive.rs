@@ -753,6 +753,14 @@ pub(crate) fn flush_pending_in_js(plan: &Plan, pending: &Pending, js: &str) -> R
     Ok(())
 }
 
+pub(crate) fn row_predicate(plan: &Plan, id: usize, remaining: &mut usize) -> bool {
+    let child = &plan.derives[id];
+    child.owner.is_some()
+        && plan.type_(child.ty).kind == TypeKind::Bool
+        && !effects(plan, child.body).instance
+        && row_scalar(plan, child.body, remaining)
+}
+
 // A short scalar expression can cost less than comparing its enclosing list.
 // An ordering can read two long strings unless one operand is numeric.
 fn row_scalar(plan: &Plan, body: Code, remaining: &mut usize) -> bool {
