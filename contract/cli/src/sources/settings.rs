@@ -173,7 +173,8 @@ pub(crate) fn resolve_test_addresses(file: &mut File, root: &Path) -> Result<(),
     let steps = file.tests.iter_mut().flat_map(|test| &mut test.steps);
     let mut addresses = Vec::new();
     let mut reads = BTreeMap::new();
-    for step in file.launch.iter_mut().chain(steps) {
+    let lines = file.launch.iter_mut().chain(steps);
+    for step in lines.flat_map(contract_syntax::Step::flat_mut) {
         let span = step.span();
         let Some(address) = step.address_mut().filter(|a| a.contains("{env:")) else {
             continue;

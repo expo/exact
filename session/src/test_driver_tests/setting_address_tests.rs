@@ -99,7 +99,7 @@ fn a_setting_the_app_would_refuse_is_refused_in_a_test_address() {
             format!("expect request POST \"{url}\""),
         ] {
             let source = format!("test \"refused\":\n  {step}\n");
-            let error = contract::app_tests(&source, &entry).unwrap_err();
+            let error = contract::app_tests(&source, &entry, "web").unwrap_err();
             assert_eq!((&error.id, &error.message), (&app.id, &app.message));
             assert_eq!(error.span.line, 2, "{step}");
         }
