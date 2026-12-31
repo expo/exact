@@ -470,6 +470,8 @@ private final class Lens: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
       else { return }
       session.beginConfiguration()
       defer { session.commitConfiguration() }
+      // Under any other preset the session resets the rate when only the rate changes.
+      session.sessionPreset = .inputPriority
       // If the device refuses the lock, keep reporting its actual settings.
       guard (try? device.lockForConfiguration()) != nil else { return }
       defer { device.unlockForConfiguration() }

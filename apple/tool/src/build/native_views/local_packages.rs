@@ -58,10 +58,8 @@ pub(super) fn resolve_packages(
             exact_pkg_photos::schema,
             exact_pkg_background::schema,
         );
-        let provider = local::apple_provider(app, target, plan, id, &root(), schemas)?;
-        #[cfg(test)]
-        let mut provider = provider;
-        let mut schema = provider.schema;
+        let mut provider = local::apple_provider(app, target, plan, id, &root(), schemas)?;
+        let mut schema = provider.schema.clone();
         if schema.package_id == local::media::PACKAGE_ID {
             for view in &mut schema.views {
                 let tag = local::view_tag(id, &view.name);
@@ -75,6 +73,19 @@ pub(super) fn resolve_packages(
                     .retain(|event| result.preview_report || event.name != "settingschange");
                 view.props
                     .retain(|prop| result.preview_rate || prop.name != "frameRate");
+            }
+            // The record keeps the whole view and pins each compiled option apart, so an
+            // update can drop one but cannot add it.
+            for (linked, name) in [
+                (result.preview_report, "settingschange"),
+                (result.preview_rate, "frameRate"),
+            ] {
+                if linked {
+                    provider.implementations.insert(
+                        format!("{id}/{name}"),
+                        exact_module_schema::digest::sha256_hex(name.as_bytes()),
+                    );
+                }
             }
         }
         // A standard schema was checked as it was linked.
@@ -362,7 +373,7 @@ pub(super) fn resolve_packages(
             bindings,
         });
         if !provider.implementations.is_empty() {
-            calls.push((schema, provider.implementations));
+            calls.push((provider.schema, provider.implementations));
         }
     }
     if result.has_module("ExactCalls") {
