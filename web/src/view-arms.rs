@@ -390,7 +390,7 @@ pub(super) fn emit(
             let simple = super::range_rows::simple_key(&key_expr, value);
             // A single list outside a component has no other key function to share.
             let share = !census.development
-                && (joined || scope.component_def.is_some() || multiple_lists(plan));
+                && (joined || scope.component_def.is_some() || list_count(plan) > 1);
             let key = if share && index == Some(key_expr.as_str()) {
                 if direct {
                     census.view_functions.declare("v,s,i", "return i")
@@ -430,9 +430,19 @@ pub(super) fn emit(
                 {
                     format!("'[[{id},'+JSON.stringify(key)+']]'")
                 } else if plan.facts.tx_split || plan.facts.release_single_session {
-                    format!(
-                        "(parentKey?parentKey.slice(0,-1)+',':'[')+'[{id},'+JSON.stringify(key)+']]'"
-                    )
+                    // Three sites save only 28 raw bytes and can cost more
+                    // after compression. Share the helper on larger pages.
+                    if list_count(plan) > 3 {
+                        let append = census.view_functions.declare(
+                            "parentKey,region,key",
+                            "return (parentKey?parentKey.slice(0,-1)+',':'[')+region+JSON.stringify(key)+']]'",
+                        );
+                        format!("{append}(parentKey,'[{id},',key)")
+                    } else {
+                        format!(
+                            "(parentKey?parentKey.slice(0,-1)+',':'[')+'[{id},'+JSON.stringify(key)+']]'"
+                        )
+                    }
                 } else {
                     format!("JSON.stringify([...JSON.parse(parentKey||'[]'),[{id},key]])")
                 }
@@ -525,13 +535,13 @@ pub(super) fn emit(
     Ok(format!("...{got}"))
 }
 
-fn multiple_lists(plan: &Plan) -> bool {
-    *plan.facts.multiple_lists.get_or_init(|| {
+fn list_count(plan: &Plan) -> u8 {
+    *plan.facts.list_count.get_or_init(|| {
         plan.regions
             .iter()
             .filter(|r| r.kind == RegionKind::Each)
-            .nth(1)
-            .is_some()
+            .take(4)
+            .count() as u8
     })
 }
 
@@ -845,7 +855,7 @@ fn leave(
                     let key = format!("{param}=>{open}{}{close}", key()?);
                     if scope.qualified_keys {
                         let comma = choose(joined, ",", "");
-                        let instance = if multiple_lists(plan) {
+                        let instance = if list_count(plan) > 1 {
                             let extend = census.view_functions.declare(
                                 "p,r,k",
                                 "return JSON.stringify([...JSON.parse(p||'[]'),[r,k]])",

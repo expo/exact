@@ -358,7 +358,7 @@ pub(crate) struct Facts {
     pub(crate) outer_item_reads: RefCell<BTreeMap<(RegionsId, RegionsId), BTreeSet<Option<u64>>>>,
     pub(crate) route_inputs: BTreeSet<usize>,
     pub(crate) view_each: Cell<bool>,
-    pub(crate) multiple_lists: OnceCell<bool>,
+    pub(crate) list_count: OnceCell<u8>,
     pub(crate) inline_arms: OnceCell<bool>,
     /// Whether `each` takes the start of the row key as its first argument, in every call of a view.
     pub(crate) each_prefix: Cell<bool>,
