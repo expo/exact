@@ -545,6 +545,24 @@ pub(super) fn ratio_transfer(
     r.transfer(from - re[1 - to], to == 0) + re[to]
 }
 
+/// The height that the ratio of an item of a row gives it at its width in the line.
+#[cold]
+pub(super) fn height_from_width(it: &SimpleItem, s: &BoxStyle) -> Option<U> {
+    let r = AspectRatio::preferred(s.aspect_ratio).ok()??;
+    Some(it.clamp(
+        1,
+        ratio_transfer(r, s, it.edges, 1, it.target + it.edges[0]),
+    ))
+}
+
+/// Whether an item with content has both its sizes once a line gives it one, as its ratio gives the
+/// other and no automatic minimum reads the content.
+pub(super) fn sized_by_ratio(s: &BoxStyle) -> bool {
+    s.display == Display::Flex
+        && s.uses_ratio()
+        && !(0..2).any(|axis| s.automatic_content_minimum(axis))
+}
+
 /// The automatic minimum content size on `a` of a box with a preferred ratio: its size
 /// transferred through the ratio, held to its own bounds.
 #[inline(never)]
@@ -1046,7 +1064,7 @@ fn item_is_simple(
     if info.style.position == Position::Absolute {
         abs_child_is_simple(tree, ch, info, allowed)
     } else {
-        !parent.uses_ratio() && child_is_simple::<false>(tree, parent, a, ch, info, allowed)
+        child_is_simple::<false>(tree, parent, a, ch, info, allowed)
     }
 }
 
@@ -1117,7 +1135,7 @@ fn child_is_simple<const TEXT: bool>(
             && cs.max_size[1].is_auto()
             && block_has_only_abs_children(tree, cinfo);
         if cinfo.has_leaf
-            || (cs.uses_ratio() && !abs_ratio_ok)
+            || (cs.uses_ratio() && !abs_ratio_ok && !sized_by_ratio(cs))
             || !(if matches!(cs.display, Display::Flex | Display::Block) {
                 cs.has_no_gutter()
             } else {

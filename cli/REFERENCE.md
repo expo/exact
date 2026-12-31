@@ -1195,7 +1195,7 @@ Its result, when it passes:
 ```text
 exact dev: Reload the app on save.
 
-Usage: exact dev [host] [--variant <string>] [--port <integer>] [--data-dir <string>] [--preview <string>] [--sim <string>] [--device <string>] [--sign-identity <string>] [--provisioning-profile <string>]... [--bundle-id <string>] [--pick] [--phone] [--no-interactive] [--once] [--agent-input] [--lan]
+Usage: exact dev [host] [--variant <string>] [--port <integer>] [--data-dir <string>] [--preview <string>] [--sim <string>] [--device <string>] [--sign-identity <string>] [--provisioning-profile <string>]... [--bundle-id <string>] [--pick] [--phone] [--no-interactive] [--once] [--agent-input] [--lan] [--release]
 
 w web, i Simulator, I pick, m Mac, r rebuild, l logs, a input, q quit.
 Linux and Windows relaunch on save.
@@ -1220,6 +1220,7 @@ Flags:
   --once            Build only.
   --agent-input     Allow Apple input.
   --lan             Share web on trusted LAN.
+  --release         Serve the web release build.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns, device.
 Progress: events. Cancellation: instant.

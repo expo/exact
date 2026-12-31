@@ -13,7 +13,7 @@ use alloc::{
     rc::Rc,
 };
 use core::cell::{Cell, RefCell};
-use exact_core::layout_seam::driver::{ViewRegions, ViewReport};
+use exact_core::layout_seam::driver::{PlacedRuns, ViewRegions, ViewReport};
 use exact_core::{
     layout_seam::{
         font_size, Constraints, DriverStats, LayoutDelta, LayoutDriver, LayoutFlush,
@@ -1275,6 +1275,14 @@ impl LayoutDriver for CoreLayoutDriver {
 
     fn glyph_lines_styled(&self, id: SlotId, default_decorations: u8) -> Option<String> {
         (self.inline.as_ref()?.glyph_lines)(self, id, default_decorations)
+    }
+
+    fn run_fragments(
+        &self,
+        paragraph: SlotId,
+        runs: &[(SlotId, core::ops::Range<usize>)],
+    ) -> Option<PlacedRuns> {
+        (self.inline.as_ref()?.run_fragments)(self, paragraph, runs)
     }
 
     #[cfg(any(not(exact_core_product), exact_geometry_observers))]

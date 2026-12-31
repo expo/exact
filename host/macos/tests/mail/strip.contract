@@ -23,6 +23,9 @@ component App:
         for i in cards key=i:
           view width=w height="100%":
             input width=w testId=`card-${i}` aria-label=`Card ${i}`
-      list testId="fitted" virtualized=true display="flex" width=pane height=96 scrollbar-width="none" gap=10 estimated-item-width="fit(3)":
+      list testId="fitted" virtualized=true display="flex" width=pane height=96 overflow-y="hidden" gap=10 estimated-item-width="fit(3)":
         for i in range(500) key=i:
           view width="100%" height="100%" testId=`fit-${i}` background-color="-exact-fill"
+      list testId="hidden" virtualized=true display="flex" width=pane height=96 overflow-y="hidden" scrollbar-width="none" gap=10 estimated-item-width="fit(3)":
+        for i in range(500) key=i:
+          view width="100%" height="100%" background-color="-exact-fill"
