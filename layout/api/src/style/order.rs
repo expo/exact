@@ -180,7 +180,16 @@ impl SimpleTree {
         self.edit_bitmap(parent, BitmapOperation::Remove(i, end - 1), undo);
         if i == 0 {
             self.node_mut(parent).first_child += 1;
-            self.number_group(parent, 0..group.end - 1);
+            // A short leading group limits the work of the next removal.
+            // A new interior group must still be at least half full.
+            const FRONT: usize = GROUP / 8;
+            let stop = group.end - 1;
+            if stop > FRONT && (group.end == end || stop >= GROUP / 2 + FRONT) {
+                self.number_group(parent, 0..FRONT);
+                self.number_group(parent, FRONT..stop);
+            } else {
+                self.number_group(parent, 0..stop);
+            }
             return;
         }
         let next = if group.len() <= GROUP / 2 && group.end < end {
@@ -416,6 +425,32 @@ mod tests {
         assert_eq!(tree.remove_one_local(parent, &mut Vec::new()), [last]);
         assert_eq!(tree.parent(last), None);
         assert!(tree.contains(other));
+    }
+
+    #[test]
+    fn removing_the_first_group_leaves_the_next_group_in_place() {
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(None, BoxStyle::default());
+        let mut children: Vec<_> = (0..2 * GROUP)
+            .map(|_| tree.insert(Some(root), BoxStyle::default()))
+            .collect();
+        let second = tree.children(root)[GROUP..].as_ptr();
+        let before = tree.ordinal_writes;
+        for child in children.drain(..GROUP) {
+            tree.remove_one_local(child, &mut Vec::new());
+        }
+        assert!(tree.ordinal_writes - before <= GROUP * GROUP / 4);
+        assert_eq!(tree.children(root).as_ptr(), second);
+        // One more removal makes the retired prefix large enough to compact.
+        tree.remove(children.remove(0));
+        for _ in 0..=GROUP {
+            children.push(tree.insert(Some(root), BoxStyle::default()));
+        }
+        assert_eq!(tree.children(root), children);
+        assert!(children
+            .iter()
+            .enumerate()
+            .all(|(i, &child)| tree.child_index(child) == Some(i)));
     }
 
     #[test]
