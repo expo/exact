@@ -790,8 +790,10 @@ release window and a virtualized list on the worker.
 #### Session time
 
 When a window reads `exactTime()`, sample the wall clock when it opens and
-again on system wake, clock correction and time zone change. Commit the Unix
-epoch at session zero, offset and zone together on the session owner. Keep
+again at midnight, on system wake, on clock correction and on a time zone
+change. An account window drains pending input on its current mount before
+reading elapsed and wall time together. Commit the Unix epoch at session
+zero, offset and zone together on the session owner. Keep
 the elapsed clock and pending deadlines intact (LLP 1172.005 E13). A window
 that only reads the zone needs the notifications without a timer.
 
@@ -2415,7 +2417,7 @@ When a build must publish a plist, check both paths even if the plist is absent.
 
 **Account collections (LLP 1172.026.006 §8).** The account declaration selects one archive with the account door and `exact-apple-auth`. The builder registers the callback scheme and generates the sign-in hooks only for that product. AppKit and UIKit share authorization, Keychain access, transport and account view entries. AppKit anchors the system sheet to the window that asked and retires every view before mounting a different login. The windows of one app share the door and the collection (LLP 1172.009.001 §5). The door places rows under `Accounts/<key>/Origin` in the app’s Application Support directory. Activation prompts a fresh read after unlock.
 
-A local collection uses the styled text measurer and links the AppKit control measurements it calls. The account host measures plain text. For a translated account app, the session clock reads the preferred languages and regional settings at each mount (LLP 1060 §2). The local collection alone uses the collection clock observer.
+A local collection uses the styled text measurer and links the AppKit control measurements it calls. The account host measures plain text. For a translated account app, the session clock reads the preferred languages and regional settings at each mount (LLP 1060 §2). Both kinds of collection use the window’s clock observer when they read the clock or regional settings.
 
 The checker refuses document windows and unsupported inputs at the collection declaration. The host checks the running signature against `anchor apple generic` and requires the app’s own identifier as its only Keychain group. An account build with `--sign-identity` requires a matching provisioning profile. An ad hoc build displays the signing remedy before opening the door. A missing item cannot establish access. A data protection Keychain read on the test Mac returned `-25300` and an add returned `-34018`.
 

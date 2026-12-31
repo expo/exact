@@ -935,7 +935,7 @@ impl App {{
         minimum: "17.0",
         plan: None,
     };
-    let objects = code.objects(true).map_err(Failure::check)?;
+    let (objects, flags) = code.objects_with_flags(true).map_err(Failure::check)?;
     let probe_src = work.join("Probe.swift");
     fs::write(
         &probe_src,
@@ -980,6 +980,7 @@ impl App {{
     args.push(probe_src.display().to_string());
     args.push(session(true, false, true, true)?.display().to_string());
     args.extend(objects.iter().map(|path| path.display().to_string()));
+    args.extend(flags);
     args.extend(strings(&[
         "-emit-executable",
         "-Xlinker",
@@ -1045,6 +1046,223 @@ component Reading:
         assert!(
             ledger::live_symbols(&map)?.contains(&writer.as_bytes()),
             "{name} lacks {writer}"
+        );
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "links and executes iOS widget refresh probes for C, C++, Zig, Laser S, and Blood on an iOS simulator"]
+fn ios_widget_links_and_runs_c_cpp_zig_laser_and_blood() -> Result<()> {
+    let app_contract = r#"type DemoWidgetProps = { heading: string, subtitle: string }
+type DemoWidgetEntry = { date: number, props: DemoWidgetProps }
+
+component App:
+  resource feed = demoWidget(1000) as shape DemoWidgetEntry[]
+  view:
+    text "App"
+
+component DemoWidget:
+  props:
+    heading: string
+    subtitle: string
+  view:
+    column:
+      text heading
+      text subtitle
+"#;
+    let manifest_text = json!({
+        "app": {"id": "org.example.ioswidgetlangs", "name": "WidgetLangs"},
+        "host": {"ios": {"minimumOS": "17.0"}},
+        "widgets": [{
+            "kind": "demo-widget",
+            "title": "Demo Widget",
+            "families": ["systemSmall"],
+            "component": "DemoWidget",
+            "props": "DemoWidgetProps",
+            "refresh": "demoWidget",
+            "preview": {"heading": "Preview", "subtitle": "wait"}
+        }]
+    })
+    .to_string();
+    let langs: [(&str, &str, &str); 5] = [
+        (
+            "c",
+            "app.c",
+            r#"#include "exact_types.h"
+typedef struct { int u; } App;
+static void demoWidget(App *a, exact_call *call, double now) {
+    (void)a;
+    DemoWidgetEntry e = { now, { exact_str_lit("ios-widget-c"), exact_str_lit("ok") } };
+    DemoWidgetEntryList l = { &e, 1u };
+    exact_answer_demoWidget(call, l);
+}
+EXACT_EXPORT(App, demoWidget);
+"#,
+        ),
+        (
+            "cpp",
+            "app.cpp",
+            r#"#include "exact_types.hpp"
+struct App {
+    exact::Task<std::vector<DemoWidgetEntry>> demoWidget(double now) {
+        co_return std::vector<DemoWidgetEntry>{
+            DemoWidgetEntry{ now, DemoWidgetProps{ "ios-widget-cpp", "ok" } }
+        };
+    }
+};
+EXACT_EXPORT(App, demoWidget);
+"#,
+        ),
+        (
+            "zig",
+            "app.zig",
+            r#"const exact = @import("exact_app");
+const types = @import("exact_types");
+pub const exact_sources = .{"demoWidget"};
+pub const App = struct {
+    pub fn demoWidget(_: *App, call: *exact.Call, now: f64) void {
+        const entries = [_]types.DemoWidgetEntry{.{
+            .date = now,
+            .props = .{ .heading = "ios-widget-zig", .subtitle = "ok" },
+        }};
+        const slice: []const types.DemoWidgetEntry = &entries;
+        call.answer(slice);
+    }
+};
+"#,
+        ),
+        (
+            "laser",
+            "app.lsr",
+            "use exact_app\nuse exact_types\nconst EXACT_SOURCES = \"demoWidget\"\nrecord App:\n\t_u: u32\nfn demoWidget(edit app: App, call: u64, now: f64):\n\tvar entries: DemoWidgetEntry[+]\n\tentries.add(DemoWidgetEntry(date: now, props: DemoWidgetProps(heading: str(\"ios-widget-laser\"), subtitle: str(\"ok\"))))\n\tanswer_demoWidget(call, entries)\n",
+        ),
+        (
+            "blood",
+            "app.blood",
+            r#"namespace app
+pub const EXACT_SOURCES: str = "demoWidget"
+pub struct App { pub u: u32 }
+pub fn app_init() -> App { App { u: 0 } }
+pub fn demoWidget(mut app: App, call: exact.Call, now: f64) needs { exact.Host } {
+    exact_types.answer_demoWidget(call, [exact_types.DemoWidgetEntry {
+        date: now,
+        props: exact_types.DemoWidgetProps { heading: "ios-widget-blood", subtitle: "ok" },
+    }])
+}
+"#,
+        ),
+    ];
+
+    let sdk = crate::run(
+        "xcrun",
+        &strings(&["--sdk", "iphonesimulator", "--show-sdk-path"]),
+    )?;
+    let triple = "arm64-apple-ios17.0-simulator";
+    let widget_archive = session(true, false, true, false)?;
+    let simulator = crate::simulator::Simulator::named_for_automation("ios-widget-5langs")?;
+
+    for (lang, file, source) in langs {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
+        fs::write(dir.join("app.json"), &manifest_text)?;
+        fs::write(dir.join("app.contract"), app_contract)?;
+        fs::write(dir.join(file), source)?;
+
+        let manifest = contract::Manifest::read(dir)?;
+        let entries = entries(dir, &manifest)?;
+        let refreshes = library_refreshes(dir, &entries, app_code::Host::Ios)?;
+        assert_eq!(refreshes, ["demo-widget"], "{lang}");
+
+        let work = dir.join("out");
+        write_plans(&work, &entries)?;
+        write_refreshes(&work, &entries, &refreshes)?;
+        let (mut args, _) = module(
+            &work,
+            &entries,
+            &[],
+            "iphonesimulator",
+            sdk.trim(),
+            triple,
+            false,
+            RefreshLink::Library { http: false },
+        )?;
+        let declared = work.join("Declared.swift");
+        fs::write(
+            &declared,
+            fs::read_to_string(&declared)?.replace("@main ", ""),
+        )?;
+        let code = app_code::Build {
+            app: dir,
+            manifest: &manifest.json,
+            work: work.join("app-code"),
+            target: catalogue::target(true),
+            minimum: "17.0",
+            plan: None,
+        };
+        let (objects, flags) = code.objects_with_flags(true).map_err(Failure::check)?;
+        let probe_src = work.join("Probe.swift");
+        fs::write(
+            &probe_src,
+            format!(
+                r#"import Foundation
+@main struct Probe {{
+  static func main() throws {{
+    let refresh = try Data(contentsOf: URL(fileURLWithPath: {:?}))
+    let plan = try Data(contentsOf: URL(fileURLWithPath: {:?}))
+    var output: String?
+    let ok = refresh.withUnsafeBytes {{ buf in
+      let base = buf.bindMemory(to: UInt8.self).baseAddress
+      let write: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int) -> Void = {{
+        ctx, ptr, len in
+        guard let ctx else {{ return }}
+        let text = if let ptr, len > 0 {{
+          String(decoding: UnsafeBufferPointer(start: ptr, count: len), as: UTF8.self)
+        }} else {{ "" }}
+        ctx.assumingMemoryBound(to: String?.self).pointee = text
+      }}
+      return withUnsafeMutablePointer(to: &output) {{ out in
+        exact_widget_library_refresh(base, buf.count, exact_app_libraries(), 1_787_915_400_000, out, write)
+      }}
+    }}
+    precondition(ok)
+    let line = output!.split(separator: "\n").first!
+    let props = String(line.split(separator: " ", maxSplits: 1)[1])
+    let items = try widgetFrame(
+      plan: plan, props: props, size: CGSize(width: 158, height: 158), body: 17, date: Date())
+    let texts = items.compactMap {{ $0.paragraph?.text }}
+    print("IOS_WIDGET_OK:" + texts.joined(separator: "|"))
+  }}
+}}
+"#,
+                work.join("demo-widget.refresh").display().to_string(),
+                work.join("demo-widget.plan").display().to_string()
+            ),
+        )?;
+        let probe = work.join("Probe");
+        args.push(probe_src.display().to_string());
+        args.push(widget_archive.display().to_string());
+        args.extend(objects.iter().map(|p| p.display().to_string()));
+        args.extend(flags);
+        args.extend(strings(&[
+            "-emit-executable",
+            "-Xlinker",
+            "-dead_strip",
+            "-o",
+        ]));
+        args.push(probe.display().to_string());
+        crate::run_swift(&args, &work)?;
+
+        let syms = crate::run("xcrun", &["nm".into(), probe.display().to_string()])?;
+        assert!(syms.contains("exact_widget_library_refresh"), "{lang}");
+        assert!(!syms.contains("exact_ibex_carrier"), "{lang} pulled Ibex");
+
+        let output = simulator.run_probe(&probe)?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.contains(&format!("IOS_WIDGET_OK:ios-widget-{lang}|ok")),
+            "{lang}: {output:?}"
         );
     }
     Ok(())

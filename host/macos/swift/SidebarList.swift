@@ -1,7 +1,43 @@
 import AppKit
 
+// AppKit caches the default row size. Observe its preference so an open window
+// receives the new value even before another table is created.
+extension UserDefaults {
+  @objc fileprivate dynamic var NSTableViewDefaultSizeMode: Int {
+    integer(forKey: "NSTableViewDefaultSizeMode")
+  }
+}
+
+@MainActor private func sampleSidebarSize(_ view: NSView, _ reading: inout SchemeReading) {
+  guard let host = view as? SessionView else { return }
+  reading.display |= host.sidebarLists.sizeBits(host)
+}
+
 /// Each expanded split selects the link to the first page of its detail stack.
 @MainActor final class MacSidebarLists {
+  private var sizeObservation: NSKeyValueObservation?
+  private(set) var sampledSize: UInt32 = 0
+  /// The size of the rows in the scene. A worker can still publish scenes at an older size.
+  private var shownSize: UInt32 = 0
+
+  fileprivate func sizeBits(_ host: SessionView) -> UInt32 {
+    let defaults = UserDefaults.standard
+    if sizeObservation == nil {
+      sizeObservation = defaults.observe(\.NSTableViewDefaultSizeMode) { [weak host] _, _ in
+        DispatchQueue.main.async {
+          guard let host, !host.retired else { return }
+          host.needsLayout = true
+        }
+      }
+    }
+    switch NSTableView.RowSizeStyle(rawValue: defaults.NSTableViewDefaultSizeMode) {
+    case .small: sampledSize = 1 << 27
+    case .large: sampledSize = 1 << 29
+    default: sampledSize = 0
+    }
+    return sampledSize
+  }
+
   private var lists: Set<UInt32> = []
   private var columns: [UInt32: MacSidebarColumn] = [:]
 
@@ -46,6 +82,7 @@ import AppKit
   }
 
   func clear() {
+    sizeObservation = nil
     untrack()
     for column in columns.values { column.clear() }
     columns.removeAll()
@@ -66,6 +103,9 @@ import AppKit
     for site in revision.sites where site.grouped_edges & (1 << 13) != 0 {
       lists.insert(site.node)
     }
+    let size = macSidebarSceneSize(host)
+    let resized = size != shownSize
+    shownSize = size
     guard !lists.isEmpty || !columns.isEmpty else { return }
     let tables = [SceneTable.entry, .href, .chrome].reduce(UInt64(0)) { $0 | 1 << $1.rawValue }
     let changed =
@@ -87,7 +127,8 @@ import AppKit
       }
       let column = columns[list] ?? MacSidebarColumn()
       columns[list] = column
-      column.display(host, scene, page, scroll, detail, full: fillsWindow(host, scene, entry))
+      column.display(
+        host, scene, page, scroll, detail, full: fillsWindow(host, scene, entry), resized: resized)
     }
     guard let edges else { return }
     let full = columns.values.contains { $0.inWindow }
@@ -152,7 +193,7 @@ import AppKit
 
   fileprivate func display(
     _ host: SessionView, _ scene: Snapshot, _ page: NSView, _ scroll: SceneScrollView,
-    _ detail: ExactSceneEntry, full: Bool
+    _ detail: ExactSceneEntry, full: Bool, resized: Bool
   ) {
     let colour =
       (page as? SceneBoxView)?.paint.map { $0.background_light | $0.background_dark } ?? 0
@@ -192,7 +233,17 @@ import AppKit
     let next = selection.selected
     if next != selected { pressed = nil }
     selected = next
-    mark(next.flatMap { host.views[$0] as? SceneControlView }, scroll)
+    let row = next.flatMap { host.views[$0] as? SceneControlView }
+    // A fixed-height row can move when earlier rows or sections grow.
+    if resized, let row, plate.row === row {
+      DispatchQueue.main.async { [weak self, weak scroll, weak row] in
+        guard let scroll, let row, self?.plate.row === row,
+          let target = scroll.sidebarTarget(row)
+        else { return }
+        scroll.revealPosition(target)
+      }
+    }
+    mark(row, scroll)
   }
 
   private func mark(_ row: SceneControlView?, _ scroll: SceneScrollView?) {

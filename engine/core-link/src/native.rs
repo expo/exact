@@ -357,6 +357,7 @@ pub fn enable_plan_updates(links: &mut String) {
     for marker in [
         FAMILY_HEADINGS,
         SWIPE_GROUPS,
+        BOTTOM_BAR,
         INLINE_SIDES,
         GRID_ROWS,
         ITEM_ORDER,
@@ -785,6 +786,12 @@ pub(super) fn admit_product(
         sites
             .calculations
             .extend(crate::appkit::uikit_vertical_refusals(plan));
+    }
+    if !collection
+        && matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
+        && super::canvas_visibility(plan)
+    {
+        links.columns = Some(super::apple_columns(host == AdmissionHost::AppKit));
     }
     let providers = provider_mask(host, plan);
     links.property_mask |= providers;

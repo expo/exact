@@ -4,13 +4,12 @@ use crate::paint::{field, PaintField};
 use crate::style::paint_values::{
     active_text, has_scroll_container, has_style_value, literal_none, TRANSLATIONS,
 };
-use exact_core_plan::{binding_literal_value, enclosing_row, node_bindings, BindingKey};
+use exact_core_plan::{any_word, binding_literal_value, enclosing_row, node_bindings, BindingKey};
 use exact_kernel_style::{
     generated::{NodeType, PropId},
     StyleId,
 };
 use exact_plan::{BindingsRow, NodesId, NodesRow, Opcode, Plan, Value};
-use std::collections::BTreeMap;
 
 /// The vector catalogue owns the transforms of SVG shapes.
 pub(crate) fn box_lists(p: &Plan) -> impl Iterator<Item = usize> + '_ {
@@ -184,68 +183,16 @@ pub fn native_tabs(p: &Plan, photos: bool) -> NativeTabs {
 
 /// Follows the engine's projection. A bound value counts for every word it can take.
 pub fn select_tab_bars(p: &Plan, photos: bool, include: impl Fn(NodesId) -> bool) -> NativeTabs {
-    use exact_core_plan::native_tables::{bundled_tab_icon, remote_tab_icon};
     let mut found = NativeTabs::default();
-    if p.routes.iter().filter(|r| r.tab).nth(1).is_none() {
-        return found;
-    }
-    let role = |n: &NodesRow, word: &str| {
-        node_bindings(p, n).any(|b| {
-            // The compiler admits tabPlacement only on a search tab, including fallback roles.
-            word == "tab" && b.is_prop(PropId::TabPlacement)
-                || b.is_prop(PropId::AccessibilityRole)
-                    && b.direct_text(p).is_none_or(|r| r == word)
-        })
-    };
-    let drawn = |n: &NodesRow| {
-        node_bindings(p, n).any(|b| {
-            b.direct_text(p).is_some_and(|word| {
-                b.is_style(StyleId::Appearance) && word == "none"
-                    || b.is_prop(PropId::AccessibilityOrientation)
-                        && word.eq_ignore_ascii_case("vertical")
-            })
-        })
-    };
-    let mut bars = BTreeMap::new();
-    let images = NodeType::Image as u8;
-    for image in p.nodes.iter().filter(|n| n.node_type == images) {
-        // A for inside an if has no direct node parent until the enclosing arm.
-        let row = |n: &NodesRow| enclosing_row(p, n).map(|id| (id, p.node(id)));
-        let Some((id, tab)) = row(&image).filter(|(_, tab)| role(tab, "tab")) else {
-            continue;
-        };
-        let Some((bar, _)) =
-            row(&tab).filter(|(id, bar)| include(*id) && role(bar, "tablist") && !drawn(bar))
-        else {
-            continue;
-        };
-        for b in node_bindings(p, &image).filter(|b| b.is_prop(PropId::ImageSource)) {
-            let local = any_word(p, &b, |s| s.starts_with("symbol:") || bundled_tab_icon(s));
-            let remote = photos && any_word(p, &b, remote_tab_icon);
-            if !local && !remote {
-                continue;
-            }
-            let (first, many, photo) = bars.entry(bar).or_insert((id, false, false));
-            *many |= id != *first || tab.parent.is_none() && tab.arm.is_some();
-            *photo |= remote;
-            found.bar |= *many;
-            found.remote_icons |= *many && *photo;
-        }
-    }
+    exact_core_plan::visit_native_tab_bars(p, photos, include, |_, remote| {
+        found.bar = true;
+        found.remote_icons |= remote;
+    });
     found
 }
 
 fn word_binding_active(p: &Plan, b: &BindingsRow, pred: fn(&str) -> bool) -> bool {
     !literal_none(p, b) && any_word(p, b, pred)
-}
-
-fn any_word(p: &Plan, b: &BindingsRow, pred: impl Fn(&str) -> bool) -> bool {
-    if let Some(val) = exact_core_plan::literal_value(p, b) {
-        return val.as_str().is_some_and(pred);
-    }
-    let mut active = false;
-    let closed = exact_core_plan::closed_words(p, b, |w| active |= pred(w));
-    !closed || active
 }
 
 /// Whether `p` declares any active `backgroundMaterial`, `glassGroup`, `glassInteractive`,

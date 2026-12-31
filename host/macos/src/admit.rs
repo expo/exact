@@ -82,10 +82,11 @@ pub(crate) fn collection_product(
     compiled: &contract::CompiledCollection,
 ) -> Result<Option<account_origin::Account>, String> {
     let dir = compiled.map.compiled_app_root();
-    if let Some((lang, _)) = exact_apple_tool::build::app_code::detect_for(
+    let langs = exact_apple_tool::build::app_code::detect_all_for(
         dir,
         exact_apple_tool::build::app_code::Host::Macos,
-    )? {
+    )?;
+    if let Some((lang, _)) = langs.first() {
         return Err(format!(
             "Use {} in a standalone app without collections.",
             lang.file_name()

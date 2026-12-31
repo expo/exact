@@ -89,7 +89,7 @@ component Search:
         text "Search" role="heading" aria-level=1
 ```
 
-The screens of a stack share the `outlet`. Here the outermost element of each one has `position="absolute"` and `inset=0`, so it fills the box around the `outlet`. A screen without them starts where the screen below it started, and is as tall as its content.
+The screens of a stack share the `outlet`. Write `outlet` on its own. Put attributes such as `padding=20` on the box around it and place other content beside it. Here the outermost element of each one has `position="absolute"` and `inset=0`, so it fills the box around the `outlet`. A screen without them starts where the screen below it started, and is as tall as its content.
 
 The `column` around the `outlet` leaves room for the tab bar. On Android `Compose` opens in that column, with the tabs below it; `modal detents="large"` opens it as a sheet over them. In an app without tabs, put the `outlet` directly in `main` with `position="relative"` on `main`, as the example under [Grow a screen out of what was pressed](#grow-a-screen-out-of-what-was-pressed) does. `exact check` refuses a box between them (`lower-route-place`).
 
@@ -326,7 +326,13 @@ The row must be the last child of the route's outer element, and the screen need
 
 ### Put controls beside the search field
 
-On iOS and macOS, one control can stand with the search field and choose what it searches. Write it next to the `input`, with `toolbarPlacement="search"` and the field's `id` in `aria-controls`. A `select` becomes a row of scopes. On both platforms, [`select multiple`](controls.md#choose-several-values-on-the-web) puts a removable token in the field for each selected option. A `button` with `aria-pressed` turns one scope on and off, and shows its image if it has one.
+On iOS and macOS, a search field can have both scopes and removable tokens. Put the controls beside the `input` in a header or on the page. Give each one `toolbarPlacement="search"` and set its `aria-controls` to the field's `id`.
+
+A single `select` supplies the scopes. A [`select multiple`](controls.md#choose-several-values-on-the-web) puts a token in the field for each selected option. Use either select or both, in either order. Changing scope keeps the query, the insertion point and the tokens. Removing a token sends the remaining values to the multiple select's `change` action and leaves the scope alone.
+
+For a single on/off filter, use a `button` with `aria-pressed` in place of the selects. The button shows its image if it has one.
+
+This iOS example starts with a Due token. To use it on macOS, omit `toggle`, `searchScopeActivation` and the Done button and its action.
 
 ```contract
 routes nav:
@@ -335,13 +341,18 @@ routes nav:
 component App:
   state query = ""
   state scope = "book"
+  state due = true
   state pad = false
   action search(value: string):
     query = value
   action choose(value: string):
     scope = value
+  action filters(ids: string[]):
+    due = ids.length > 0
   action searching(event: ToggleEvent):
     pad = event.newState == "open"
+  action showDue:
+    due = true
   action done:
     close("words")
   view:
@@ -355,7 +366,11 @@ component App:
               select value=scope change=choose aria-controls="words" aria-label="Search in" toolbarPlacement="search" searchScopeActivation="text-entry":
                 option "This Book" value="book"
                 option "Library" value="library"
+              select multiple change=filters aria-controls="words" toolbarPlacement="search":
+                option "Due" value="due" selected=due
           text `${query} in ${scope}`
+          if !due:
+            button "Show due words" press=showDue
           if pad:
             button "Done" press=done
 ```
@@ -833,7 +848,7 @@ component Compose:
 - On macOS 26 or later, when the split fills the window, the system draws the sidebar behind the window controls and down to the bottom edge. Leave the primary page’s background clear. To use your own colour, set `background-color` on the `column` with `navigationScroll`. Give it `height="100%"` to fill the pane even with one row.
 - On a Mac, click a destination to give the list the keyboard. Type the start of a title to open the first matching link and scroll it into view. For example, type `tre` to reach Trees past Travel. Section headings and counts do not take part. When a search field has focus, typing edits the search.
 - Up and Down open the link above or below. Option-Up and Option-Down go to the first and last links. Tab stops once for the destinations. Use a `button` for a sheet so that it has its own Tab stop and the arrow keys skip it.
-- On a Mac the list can also be the middle column of a nested split. The rows have the medium size, whatever “Sidebar icon size” says in System Settings.
+- On a Mac the list can also be the middle column of a nested split. Rows, symbols and labels follow “Sidebar icon size” in System Settings. Changing the size keeps the selected row in view.
 - While the window shows one screen at a time, no row is selected and the links push. An iPhone and a narrow iPad window then show inset cards.
 - The sidebar appearance on iPad requires iOS 26 or later and an app that [links the whole of Exact](platforms/ios.md#link-the-whole-app-from-a-checkout).
 - The web, Android, Linux and Windows refuse `"sidebar"`. Use `"inset-grouped"` there, and [choose the file by platform](contract.md#use-another-file-on-one-platform).
@@ -893,6 +908,15 @@ Write `modal` on the route to open a sheet on the web, iOS, macOS and Android. G
 
 ```text
 settings "/settings" modal detents="medium,large" Settings
+```
+
+On the web, declare a separate route for each sheet you want to stack. For example, push `"/note"` from Home, then `"/note/next"` from Note. Home and Note stay visible behind Next and keep their scroll positions. Only Next takes input. Back returns focus to Note.
+
+```text
+routes nav:
+  home "/" Home render=build:
+    note "/note" modal detents="large" Note render=build:
+      next "/note/next" modal detents="medium" Next render=build
 ```
 
 On iOS, a solid `background-color` on the route's outer element fills the whole sheet, also behind the bar and the home indicator. The bar's title turns light or dark where the system's colour would be hard to read on it. Before iOS 26 it does so only while the page is at its top, unless the bar is `clear` or `opaque`. An element that is translucent, rounded, faded or inset colours only its own box, and the sheet keeps its own background around it. Without a `background-color`, the sheet's look depends on the iOS version:
