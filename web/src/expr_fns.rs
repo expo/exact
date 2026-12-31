@@ -47,7 +47,10 @@ pub(crate) struct Bodies {
 pub(crate) type Printed = BTreeMap<String, Function>;
 
 pub(crate) struct Function {
+    #[cfg(not(test))]
     pub(super) definition: String,
+    #[cfg(test)]
+    pub(super) definition: super::shared_fn_tests::Definition,
     effects: Effects,
 }
 
@@ -60,7 +63,7 @@ struct Effects {
 
 fn literal(definition: String) -> Function {
     Function {
-        definition,
+        definition: definition.into(),
         effects: Effects::default(),
     }
 }
@@ -482,7 +485,7 @@ fn function(
         refuses,
     };
     let function = Function {
-        definition,
+        definition: definition.into(),
         effects,
     };
     let mut printed = plan.facts.printed_fns.borrow_mut();
@@ -1036,7 +1039,7 @@ pub(super) fn intern_const_table(plan: &Plan, literal_js: &str) -> String {
         };
         let def = format!("const {name}={literal_js};");
         match printed.get(&name) {
-            Some(existing) if !existing.definition.is_empty() && existing.definition == def => {
+            Some(existing) if existing.definition.as_str() == def => {
                 return name;
             }
             Some(_) => continue,
@@ -1450,7 +1453,7 @@ fn materialized_const_local_is_not_hoisted_into_const_table() {
             assert!(
                 is_closed_const_literal(rhs),
                 "const table {name} captured non-closed expression: {}",
-                func.definition
+                func.definition.as_str()
             );
         }
     }
@@ -1476,24 +1479,4 @@ fn nested_singletons_leave_no_declarations() {
     }
     definitions(&plan, &mut script, |_| {});
     assert!(!script.contains("$ct_"), "{script}");
-}
-
-#[test]
-fn shared_strings_in_view_and_action_are_counted_together() {
-    let compiled = contract::compile("component App\n  view\n    text \"x\"\n").unwrap();
-    let plan = Plan::new(&compiled);
-    let once = intern_const_table(&plan, r#""a long string only used once in an action""#);
-    let both = intern_const_table(
-        &plan,
-        r#""a long string shared by the action and the view that pays for a binding""#,
-    );
-    let mut script =
-        format!("const view=()=>render({both});function action(){{write({once},{both},{both})}}");
-    let defs = definitions(&plan, &mut script, |_| {});
-    assert!(
-        defs.starts_with("const $k0=\"a long string shared"),
-        "{defs}"
-    );
-    assert!(!defs.contains("only used once"), "{defs}");
-    assert!(script.contains("only used once"));
 }
