@@ -949,21 +949,21 @@ pub(super) fn lower_ops(
                                 alternatives::concat(&args[0], &args[1]),
                             );
                         }
-                        if ordered
-                            && value
-                                .text_bound
-                                .is_none_or(|b| b > exact_plan::strings::MAX_STRING)
-                        {
+                        let limit = exact_plan::strings::MAX_STRING;
+                        if ordered && value.text_bound.is_none_or(|b| b > limit) {
                             Helper::CheckedConcat.require(plan);
                             *traps = true;
                             value.value = None;
                             value.js = checked_concat(&args[0].js, &args[1].js);
                             value.const_literal = false;
-                            // An immediate store evaluates its input once, at this point in the turn.
-                            if !ops
-                                .get(at + 1)
-                                .is_some_and(|next| next.op == Opcode::StoreSlot)
-                            {
+                            if !consumes_concat(
+                                &ops[at + 1..],
+                                &args,
+                                scope,
+                                calls.first().map(|c| c.start),
+                                joins.last().map(|j| j.end),
+                                callbacks.last().map(|c| c.0),
+                            ) {
                                 checked(&mut value, &mut statements);
                             }
                         }

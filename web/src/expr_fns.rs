@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 /// A body in the place where a call left it.
 #[derive(Clone)]
 pub(crate) struct Call {
-    start: usize,
+    pub(super) start: usize,
     pub(super) end: usize,
     /// The local or action parameter that holds each argument.
     args: Vec<(Opcode, u64)>,
