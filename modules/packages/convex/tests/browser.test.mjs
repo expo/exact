@@ -5,10 +5,10 @@ import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { webPublisher } from './support/browser.mjs';
-import { suiteBrowser } from '../../tools/browser/launch.mjs';
+import { webPublisher } from '../../../../web/tests/support/browser.mjs';
+import { suiteBrowser } from '../../../../tools/browser/launch.mjs';
 
-const guide = readFileSync(join(import.meta.dir, '../../docs/site/pages/typescript.md'), 'utf8');
+const guide = readFileSync(join(import.meta.dir, '../../../../docs/site/pages/typescript.md'), 'utf8');
 const between = (text, from, to) => {
   const start = text.indexOf(from);
   if (start < 0) throw Error('The guide has no ' + from);
