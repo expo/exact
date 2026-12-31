@@ -31,6 +31,9 @@ pub fn local_effect(plan: &exact_plan::Plan, name: &str) -> Option<exact_plan::M
     Some(exact_plan::MutationsId(index as u32))
 }
 
+/// The prefix of the locals that hold the fields of merged updates.
+const FIELD: &str = "@field";
+
 /// Combine self-updates after analysis has proved their fields disjoint (LLP 1249 D3).
 /// Both the Plan and Lean consume this block.
 pub fn merge_updates<'a>(
@@ -94,7 +97,7 @@ pub fn merge_updates<'a>(
                 let Expr::NamedArg(key, value, site) = arg else {
                     unreachable!()
                 };
-                let name = format!("@field{i}_{}", at.len());
+                let name = format!("{FIELD}{i}_{}", at.len());
                 at.push(Stmt::Let {
                     name: name.clone(),
                     expr: *value.clone(),
@@ -167,11 +170,15 @@ impl Lowerer<'_> {
         if let Some(sites) = &mut self.sites {
             sites.current_action = Some(action);
         }
-        let result = self.block(action, &mut asm, body, scope, &mut 0, None);
+        self.held = Default::default();
+        let result = self.sharing_general(|l| l.block(action, &mut asm, body, scope, &mut 0, None));
         if let Some(sites) = &mut self.sites {
             sites.current_action = None;
         }
         result?;
+        if !self.held.fits() && calls::has_call(body) {
+            return Err(self.oversized(action));
+        }
         let code = self.b.code(asm);
         if let Some(sites) = &mut self.sites {
             // The runtime identifies a write by its action and instruction offset.
@@ -208,19 +215,34 @@ impl Lowerer<'_> {
         call_params: Option<usize>,
     ) -> Result<(), LowerError> {
         // The enclosing block already considered every expanded call.
+        let source = stmts;
         let stmts = match call_params {
             Some(_) => Cow::Borrowed(stmts),
             None => merge_updates(stmts, &self.types.shapes, |name| {
                 matches!(scope.lookup(name), Some((Ref::Slot(_), _)))
             }),
         };
+        let params = call_params.unwrap_or(0);
+        self.held.bindings += calls::authored(&stmts[..params]);
+        self.held.statements += stmts.len() - params;
+        if let Cow::Owned(merged) = &stmts {
+            // A merge opens calls, whose parameters stay bindings, adds locals for fields and
+            // turns a branch that chooses a field into an expression.
+            let bindings = calls::straight_bindings(source) - calls::straight_bindings(merged);
+            let field = |s: &&Stmt| matches!(s, Stmt::Let { name, .. } if name.starts_with(FIELD));
+            let added = |s: &&Stmt| field(s) || calls::binds_capture(s);
+            let (before, after) = (calls::arms(source), calls::arms(merged));
+            self.held.bindings += bindings + before.bindings - after.bindings;
+            self.held.statements += before.statements - after.statements;
+            self.held.statements -= bindings + merged.iter().filter(added).count();
+        }
         let mut scope = scope.clone();
         let mut bound = 0;
         for (i, stmt) in stmts.iter().enumerate() {
             if let Stmt::Let { name, expr, .. } = stmt {
                 // Expanded calls start with a let for each capture and argument.
                 // Collection write sites address those locals outside the plan.
-                if i < call_params.unwrap_or(0) && self.origin.is_none() {
+                if i < params && self.origin.is_none() {
                     if let Some((source, ty)) = expr::immutable_binding(self, expr, &scope, *locals)
                     {
                         scope.push(vec![(name.clone(), source, ty.clone())]);
@@ -310,7 +332,14 @@ impl Lowerer<'_> {
         if let Some(sites) = &mut self.sites {
             sites.pane_choice.get_or_insert_with(|| (call.into(), span));
         }
-        // The system's own controls hide any list, so one call gives every split its choice.
+        self.declare_pane_slots(span)?;
+        let mut slots = self.b.plan().pane_slots();
+        let slot = slots.find(|(row, _)| *row == index).unwrap().1;
+        Ok(slot)
+    }
+
+    /// A system sidebar control can hide the list in any split.
+    pub(super) fn declare_pane_slots(&mut self, span: Span) -> Result<(), LowerError> {
         if self.b.plan().pane_slots().next().is_none() {
             let boolean = self.ty_id(&Ty::Bool)?;
             let shown = self.b.constant(&exact_plan::Value::Bool(false));
@@ -327,9 +356,7 @@ impl Lowerer<'_> {
                 }
             }
         }
-        let mut slots = self.b.plan().pane_slots();
-        let slot = slots.find(|(row, _)| *row == index).unwrap().1;
-        Ok(slot)
+        Ok(())
     }
 
     /// The panes that an action shows or hides are among its writes.
@@ -475,7 +502,228 @@ impl Lowerer<'_> {
         self.emit_command(asm, action, &command, held.len() + usize::from(moves), span)
     }
 
+    /// Each kind that holds statements has a function of its own, so that a level of nesting
+    /// takes only that kind's stack frame.
     fn stmt(
+        &mut self,
+        action: ActionsId,
+        asm: &mut Asm,
+        stmt: &Stmt,
+        scope: &Scope,
+        locals: &mut u16,
+    ) -> Result<(), LowerError> {
+        match stmt {
+            Stmt::Call { .. } => self.call(action, asm, stmt, scope, locals),
+            Stmt::If { .. } => self.if_else(action, asm, stmt, scope, locals),
+            Stmt::Match { .. } => self.match_option(action, asm, stmt, scope, locals),
+            Stmt::MatchArms { .. } => self.match_arms(action, asm, stmt, scope, locals),
+            _ => self.step(action, asm, stmt, scope, locals),
+        }
+    }
+
+    #[inline(never)]
+    fn call(
+        &mut self,
+        action: ActionsId,
+        asm: &mut Asm,
+        stmt: &Stmt,
+        scope: &Scope,
+        locals: &mut u16,
+    ) -> Result<(), LowerError> {
+        let Stmt::Call {
+            action: callee,
+            args,
+            body,
+            span,
+            ..
+        } = stmt
+        else {
+            unreachable!()
+        };
+        if let Some(i) = self.shared(action, stmt) {
+            self.held.bindings += args.len();
+            let params = &self.types.components[self.components.active_component].actions[i];
+            for (arg, want) in args.iter().zip(params) {
+                let have = expr::compile(self, asm, arg, scope, locals)?;
+                crate::tagged_enums::coerce_id(asm, &have, want);
+            }
+            asm.call_action_prop(self.actions[i], arguments(args.len(), *span)?);
+            return Ok(());
+        }
+        let index = self.action_names.get(callee.as_str()).copied();
+        let outer = self.sites.as_mut().map(|sites| {
+            let own = index.and_then(|i| sites.actions.get(i)).map(|a| a.instance);
+            std::mem::replace(&mut sites.callee, own)
+        });
+        let result = self.block(action, asm, body, scope, locals, Some(args.len()));
+        if let Some(sites) = &mut self.sites {
+            sites.callee = outer.flatten();
+        }
+        result
+    }
+
+    #[inline(never)]
+    fn if_else(
+        &mut self,
+        action: ActionsId,
+        asm: &mut Asm,
+        stmt: &Stmt,
+        scope: &Scope,
+        locals: &mut u16,
+    ) -> Result<(), LowerError> {
+        let Stmt::If {
+            cond,
+            then,
+            otherwise,
+            ..
+        } = stmt
+        else {
+            unreachable!()
+        };
+        expr::compile(self, asm, cond, scope, locals)?;
+        let els = asm.label();
+        let end = asm.label();
+        asm.jump_if_false(els);
+        self.block(action, asm, then, scope, locals, None)?;
+        asm.jump(end);
+        asm.place(els);
+        self.block(action, asm, otherwise, scope, locals, None)?;
+        asm.place(end);
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn match_option(
+        &mut self,
+        action: ActionsId,
+        asm: &mut Asm,
+        stmt: &Stmt,
+        scope: &Scope,
+        locals: &mut u16,
+    ) -> Result<(), LowerError> {
+        let Stmt::Match {
+            subject,
+            some,
+            none,
+            ..
+        } = stmt
+        else {
+            unreachable!()
+        };
+        let bound_ty = match expr::compile(self, asm, subject, scope, locals)? {
+            Ty::Option(t) => *t,
+            _ => Ty::Unknown,
+        };
+        let is_none = asm.label();
+        let end = asm.label();
+        asm.jump_if_none(is_none);
+        asm.simple(Opcode::Unwrap);
+        asm.bind_local();
+        let index = crate::next_local(locals, subject.span())?;
+        let mut inner = scope.clone();
+        inner.push(vec![(
+            some.0.clone(),
+            Ref::Local(u32::from(index)),
+            bound_ty,
+        )]);
+        self.block(action, asm, &some.1, &inner, locals, None)?;
+        *locals -= 1;
+        asm.drop_local();
+        asm.jump(end);
+        asm.place(is_none);
+        asm.simple(Opcode::Pop);
+        self.block(action, asm, none, scope, locals, None)?;
+        asm.place(end);
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn match_arms(
+        &mut self,
+        action: ActionsId,
+        asm: &mut Asm,
+        stmt: &Stmt,
+        scope: &Scope,
+        locals: &mut u16,
+    ) -> Result<(), LowerError> {
+        let Stmt::MatchArms {
+            subject,
+            outcome,
+            arms,
+            span,
+        } = stmt
+        else {
+            unreachable!()
+        };
+        let kind =
+            crate::match_view::classify_subject(self, subject, outcome.as_deref(), scope, *span)?;
+        let subj_local = if outcome.is_none() {
+            expr::compile(self, asm, subject, scope, locals)?;
+            asm.bind_local();
+            Some(crate::next_local(locals, subject.span())?)
+        } else {
+            None
+        };
+        let mut load_subject = crate::match_view::subject_loader(subject, subj_local);
+        let end = asm.label();
+        for (idx, arm) in arms.iter().enumerate() {
+            let is_last = idx + 1 == arms.len();
+            let next = asm.label();
+            if !is_last {
+                crate::match_view::emit_pattern_cond(
+                    self,
+                    asm,
+                    &kind,
+                    &arm.pattern,
+                    scope,
+                    locals,
+                    &mut load_subject,
+                )?;
+                asm.jump_if_false(next);
+            }
+            let bindings =
+                crate::match_view::resolve_arm_bindings(self, &kind, &arm.pattern, arm.span)?;
+            let mut inner = scope.clone();
+            let mut bound_count = 0u16;
+            let mut bound_entries = Vec::new();
+            for (bname, bty, source) in bindings {
+                crate::match_view::emit_arm_binding_value(
+                    self,
+                    asm,
+                    &source,
+                    &bty,
+                    scope,
+                    locals,
+                    &mut load_subject,
+                )?;
+                asm.bind_local();
+                let slot_idx = crate::next_local(locals, arm.span)?;
+                bound_count += 1;
+                bound_entries.push((bname, Ref::Local(u32::from(slot_idx)), bty));
+            }
+            if !bound_entries.is_empty() {
+                inner.push(bound_entries);
+            }
+            self.block(action, asm, &arm.body, &inner, locals, None)?;
+            for _ in 0..bound_count {
+                *locals -= 1;
+                asm.drop_local();
+            }
+            if !is_last {
+                asm.jump(end);
+                asm.place(next);
+            }
+        }
+        asm.place(end);
+        if subj_local.is_some() {
+            *locals -= 1;
+            asm.drop_local();
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn step(
         &mut self,
         action: ActionsId,
         asm: &mut Asm,
@@ -486,6 +734,9 @@ impl Lowerer<'_> {
         let root = self.root;
         match stmt {
             Stmt::Let { .. } => unreachable!("bound by the block"),
+            Stmt::Call { .. } | Stmt::If { .. } | Stmt::Match { .. } | Stmt::MatchArms { .. } => {
+                unreachable!("compiled by `stmt`")
+            }
             Stmt::Assign { target, expr, span } => {
                 let have = expr::compile(self, asm, expr, scope, locals)?;
                 if let Some(Ok(si)) = self.slot_names.get(target.as_str()).copied() {
@@ -495,8 +746,10 @@ impl Lowerer<'_> {
                     }
                 }
                 if let Some(sites) = &mut self.sites {
-                    if crate::sites::carries("FocusEvent", &have, &self.types.shapes) {
-                        sites.focus_stores.insert(action);
+                    for event in ["FocusEvent", "PointerEvent"] {
+                        if crate::sites::carries(event, &have, &self.types.shapes) {
+                            sites.event_stores.entry(event).or_default().insert(action);
+                        }
                     }
                     sites.writes.push((u64::from(asm.position()), *span));
                 }
@@ -523,6 +776,7 @@ impl Lowerer<'_> {
                     "startActivity" | "updateActivity" | "endActivity"
                 );
                 let declared_params = self.source_params.get(source.as_str()).cloned();
+                let motion = source == exact_plan::PERMISSION_SEND;
                 let shares = source == exact_plan::SHARE_SEND;
                 let args = if shares {
                     expr::command_args(source, args)
@@ -575,6 +829,15 @@ impl Lowerer<'_> {
                 if shares {
                     self.record_share_files(action, asm, args[3]);
                 }
+                if motion {
+                    if let (Some(sites), [_, Some(Expr::Str(canvas, _))]) =
+                        (&mut self.sites, args.as_slice())
+                    {
+                        sites
+                            .motion_canvases
+                            .insert((action, asm.position() as usize), canvas.clone());
+                    }
+                }
                 asm.send(m, source, arguments(count, *span)?);
             }
             Stmt::Refresh { target, .. }
@@ -602,25 +865,6 @@ impl Lowerer<'_> {
                     };
                     asm.op(op, &[exact_plan::asm::Arg::Idx(r.0)]);
                 }
-            }
-            // A statically bound call expands to a block whose locals drop
-            // before the next statement (LLP 1089 D8).
-            Stmt::Call {
-                action: callee,
-                args,
-                body,
-                ..
-            } => {
-                let index = self.action_names.get(callee.as_str()).copied();
-                let outer = self.sites.as_mut().map(|sites| {
-                    let own = index.and_then(|i| sites.actions.get(i)).map(|a| a.instance);
-                    std::mem::replace(&mut sites.callee, own)
-                });
-                let result = self.block(action, asm, body, scope, locals, Some(args.len()));
-                if let Some(sites) = &mut self.sites {
-                    sites.callee = outer.flatten();
-                }
-                result?
             }
             // Hosts receive records positionally, so the field names are sent
             // as arguments: `observe(name, Shape(a=x), sev)` becomes
@@ -773,133 +1017,6 @@ impl Lowerer<'_> {
                 }
                 if let Some(then) = then {
                     self.command_then(name, action, asm, then, scope, locals)?;
-                }
-            }
-            Stmt::If {
-                cond,
-                then,
-                otherwise,
-                ..
-            } => {
-                expr::compile(self, asm, cond, scope, locals)?;
-                let els = asm.label();
-                let end = asm.label();
-                asm.jump_if_false(els);
-                self.block(action, asm, then, scope, locals, None)?;
-                asm.jump(end);
-                asm.place(els);
-                self.block(action, asm, otherwise, scope, locals, None)?;
-                asm.place(end);
-            }
-            Stmt::Match {
-                subject,
-                some,
-                none,
-                ..
-            } => {
-                let bound_ty = match expr::compile(self, asm, subject, scope, locals)? {
-                    Ty::Option(t) => *t,
-                    _ => Ty::Unknown,
-                };
-                let is_none = asm.label();
-                let end = asm.label();
-                asm.jump_if_none(is_none);
-                asm.simple(Opcode::Unwrap);
-                asm.bind_local();
-                let index = crate::next_local(locals, subject.span())?;
-                let mut inner = scope.clone();
-                inner.push(vec![(
-                    some.0.clone(),
-                    Ref::Local(u32::from(index)),
-                    bound_ty,
-                )]);
-                self.block(action, asm, &some.1, &inner, locals, None)?;
-                *locals -= 1;
-                asm.drop_local();
-                asm.jump(end);
-                asm.place(is_none);
-                asm.simple(Opcode::Pop);
-                self.block(action, asm, none, scope, locals, None)?;
-                asm.place(end);
-            }
-            Stmt::MatchArms {
-                subject,
-                outcome,
-                arms,
-                span,
-            } => {
-                let kind = crate::match_view::classify_subject(
-                    self,
-                    subject,
-                    outcome.as_deref(),
-                    scope,
-                    *span,
-                )?;
-                let subj_local = if outcome.is_none() {
-                    expr::compile(self, asm, subject, scope, locals)?;
-                    asm.bind_local();
-                    Some(crate::next_local(locals, subject.span())?)
-                } else {
-                    None
-                };
-                let mut load_subject = crate::match_view::subject_loader(subject, subj_local);
-                let end = asm.label();
-                for (idx, arm) in arms.iter().enumerate() {
-                    let is_last = idx + 1 == arms.len();
-                    let next = asm.label();
-                    if !is_last {
-                        crate::match_view::emit_pattern_cond(
-                            self,
-                            asm,
-                            &kind,
-                            &arm.pattern,
-                            scope,
-                            locals,
-                            &mut load_subject,
-                        )?;
-                        asm.jump_if_false(next);
-                    }
-                    let bindings = crate::match_view::resolve_arm_bindings(
-                        self,
-                        &kind,
-                        &arm.pattern,
-                        arm.span,
-                    )?;
-                    let mut inner = scope.clone();
-                    let mut bound_count = 0u16;
-                    let mut bound_entries = Vec::new();
-                    for (bname, bty, source) in bindings {
-                        crate::match_view::emit_arm_binding_value(
-                            self,
-                            asm,
-                            &source,
-                            &bty,
-                            scope,
-                            locals,
-                            &mut load_subject,
-                        )?;
-                        asm.bind_local();
-                        let slot_idx = crate::next_local(locals, arm.span)?;
-                        bound_count += 1;
-                        bound_entries.push((bname, Ref::Local(u32::from(slot_idx)), bty));
-                    }
-                    if !bound_entries.is_empty() {
-                        inner.push(bound_entries);
-                    }
-                    self.block(action, asm, &arm.body, &inner, locals, None)?;
-                    for _ in 0..bound_count {
-                        *locals -= 1;
-                        asm.drop_local();
-                    }
-                    if !is_last {
-                        asm.jump(end);
-                        asm.place(next);
-                    }
-                }
-                asm.place(end);
-                if subj_local.is_some() {
-                    *locals -= 1;
-                    asm.drop_local();
                 }
             }
         }
@@ -1086,4 +1203,111 @@ fn arguments(count: usize, span: Span) -> Result<u16, LowerError> {
     crate::operand(count, span, |most| {
         format!("this passes {count} arguments, past the {most} one instruction carries: pass a record or a list instead")
     })
+}
+
+const OPTIONAL_EVENTS: [&str; 4] = ["FocusEvent", "KeyboardEvent", "MouseEvent", "PointerEvent"];
+
+impl Lowerer<'_> {
+    /// The index of the action whose stored body the call `stmt` in `caller` runs, or `None` if
+    /// the caller holds a copy.
+    fn shared(&self, caller: ActionsId, stmt: &Stmt) -> Option<usize> {
+        let Stmt::Call {
+            action, args, body, ..
+        } = stmt
+        else {
+            return None;
+        };
+        let index = *self.action_names.get(action.as_str())?;
+        (self.shares_actions()
+            && self.actions[index] != caller
+            && self.b.plan().action(self.actions[index]).params.len as usize == args.len()
+            && calls::size(body) >= 16
+            && self.shareable(index, body))
+        .then_some(index)
+    }
+
+    /// A component compiled once and the plan of a collection expand every call.
+    fn shares_actions(&self) -> bool {
+        self.components.active_def.is_none() && self.origin.is_none()
+    }
+
+    /// The refusal of `action`, whose lowered body holds `self.held`.
+    fn oversized(&self, action: ActionsId) -> LowerError {
+        let index = self.actions.iter().position(|&id| id == action);
+        let index = index.expect("a lowered action is declared");
+        let once = self.components.active_def;
+        let mut defs = self.components.defs.values();
+        let actions = match defs.find(|def| Some(def.id) == once) {
+            Some(def) => &def.component.actions,
+            None => &self.root.actions,
+        };
+        let shared = |stmt: &Stmt| self.shared(action, stmt).is_some();
+        let (mut message, span) = match calls::oversized(actions, index, shared) {
+            Some(refusal) => (refusal.message, refusal.span),
+            // The updates of one record merge into the caller, with the calls that make them.
+            None => (
+                format!(
+                    "`{}` holds {} statements and {} argument bindings. The limit is {} of each. It holds a copy of each called action that updates a record it also updates elsewhere. Update the record in one place.",
+                    calls::shown(&actions[index].name),
+                    self.held.statements,
+                    self.held.bindings,
+                    calls::LIMIT
+                ),
+                actions[index].span,
+            ),
+        };
+        message += if self.origin.is_some() {
+            " An app with a synced collection holds a copy of each called action."
+        } else if once.is_some() {
+            " A component that keeps its own frame, as one with `key=` or with a task in a repeated row does, holds a copy of each action that it calls."
+        } else {
+            " A call to an action of at least 16 statements and parameters counts as one if that action only writes state. It is still copied if it leads a chain of more than eight actions, or if a parameter of it or a state can hold a keyboard, mouse, pointer or focus event."
+        };
+        LowerError {
+            id: "syntax-call-size",
+            message,
+            span,
+        }
+    }
+
+    /// Whether the body of the root action at `index` can run apart from its callers. A host
+    /// finds the commands, requests and event reads of a handler in the handler's own body.
+    fn shareable(&self, index: usize, body: &[Stmt]) -> bool {
+        let root = &self.types.components[self.components.active_component];
+        let carries = |types: &[Ty]| {
+            types.iter().any(|ty| {
+                let shapes = &self.types.shapes;
+                OPTIONAL_EVENTS
+                    .iter()
+                    .any(|event| crate::sites::carries(event, ty, shapes))
+            })
+        };
+        !carries(&root.actions[index])
+            && !*self.saves_events.get_or_init(|| carries(&root.slots))
+            && self.writes_only(body, 8)
+    }
+
+    // Expand the outer links of long chains so direct calls fit the engine's frame limit even
+    // when reached through a component callback.
+    fn writes_only(&self, body: &[Stmt], depth: usize) -> bool {
+        let branch = |body: &[Stmt]| self.writes_only(body, depth);
+        body.iter().all(|stmt| match stmt {
+            Stmt::Let { .. } => true,
+            // A write to a mutation belongs to its send.
+            Stmt::Assign { target, .. } => {
+                !matches!(self.slot_names.get(target.as_str()), Some(Err(_)))
+            }
+            Stmt::Call { body, .. } => depth > 1 && self.writes_only(body, depth - 1),
+            Stmt::If {
+                then, otherwise, ..
+            } => branch(then) && branch(otherwise),
+            Stmt::Match { some, none, .. } => branch(&some.1) && branch(none),
+            Stmt::MatchArms { arms, .. } => arms.iter().all(|a| branch(&a.body)),
+            Stmt::Command { .. }
+            | Stmt::Send { .. }
+            | Stmt::Refresh { .. }
+            | Stmt::More { .. }
+            | Stmt::Retry { .. } => false,
+        })
+    }
 }

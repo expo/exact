@@ -223,6 +223,7 @@ impl Session {
             let (space, _) = font::ParagraphFacts::wrapping(meta);
             if let Some(c) = font::ParagraphFacts::lines(label, space).find_map(|line| {
                 line.chars()
+                    .filter(|&c| !font::invisible(c))
                     .find(|&c| font::FIRST + font::glyph_index(c) as u32 != c as u32)
             }) {
                 return Err(format!(

@@ -9,6 +9,7 @@ use exact_game_core::Game;
 use exact_game_native::{Display, Gpu, Shown, Start, VIEW};
 use exact_gpu_device::Frame;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A PNG of `rgba` pixels, its rows unfiltered in stored deflate blocks.
 pub fn png(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
@@ -52,7 +53,9 @@ pub fn pixels(w: u32, h: u32) -> Vec<u8> {
 
 /// A fresh directory of the test's own under the system's temporary one.
 pub fn temp(tag: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("easel-{}-{tag}", std::process::id()));
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let next = NEXT.fetch_add(1, Ordering::Relaxed);
+    let root = std::env::temp_dir().join(format!("easel-{}-{next}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("a directory");
     root

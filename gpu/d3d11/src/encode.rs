@@ -219,6 +219,13 @@ fn command(
         }
         SetScissor(rect) => cx.scissor(edges(rect)),
         Draw(vertices, instances) => cx.draw(vertices.end - vertices.start, instances.clone()),
+        Present { target } => {
+            let PresentTarget::Surface { surface, texture } = target else {
+                unreachable!("preflight has a surface")
+            };
+            let shown = device.present(*surface, texture.index);
+            shown.map_err(|e| ("present", e))?;
+        }
         Destroy(..) => {}
         made => debug_assert!(create_key(made).is_some(), "preflight refuses {made:?}"),
     }

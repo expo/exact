@@ -8,6 +8,24 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const BLUETOOTH_SCAN: &str = "android.permission.BLUETOOTH_SCAN";
 pub const READ_EXTERNAL_STORAGE: &str = "android.permission.READ_EXTERNAL_STORAGE";
 
+/// What a `<meta-data>` element holds: a literal value or the name of an XML file.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Metadata {
+    Value(String),
+    File { resource: String },
+}
+
+impl Metadata {
+    fn xml(&self, name: &str) -> String {
+        let (attribute, value) = match self {
+            Self::Value(value) => ("value", value),
+            Self::File { resource } => ("resource", resource),
+        };
+        format!(r#"<meta-data android:name="{name}" android:{attribute}="{value}"/>"#)
+    }
+}
+
 /// A validated library component. Filters contain only the canonical XML of
 /// admitted actions, categories and URI data.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -15,31 +33,32 @@ pub struct Component {
     pub element: String,
     pub name: String,
     pub attributes: BTreeMap<String, String>,
-    pub metadata: BTreeMap<String, String>,
+    pub metadata: BTreeMap<String, Metadata>,
     /// `<property>` elements, whose values are free text.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub properties: BTreeMap<String, String>,
     pub filters: Vec<String>,
 }
 
+fn escaped(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
 impl Component {
     pub fn xml(&self) -> String {
         let mut xml = format!(r#"<{} android:name="{}""#, self.element, self.name);
         for (key, value) in &self.attributes {
-            xml.push_str(&format!(r#" android:{key}="{value}""#));
+            xml.push_str(&format!(r#" android:{key}="{}""#, escaped(value)));
         }
         xml.push('>');
         for (key, value) in &self.metadata {
-            xml.push_str(&format!(
-                r#"<meta-data android:name="{key}" android:value="{value}"/>"#
-            ));
+            xml.push_str(&value.xml(key));
         }
         for (key, value) in &self.properties {
-            let value = value
-                .replace('&', "&amp;")
-                .replace('<', "&lt;")
-                .replace('>', "&gt;")
-                .replace('"', "&quot;");
+            let value = escaped(value);
             xml.push_str(&format!(
                 r#"<property android:name="{key}" android:value="{value}"/>"#
             ));
@@ -112,9 +131,7 @@ pub fn assemble_with_legacy_permissions<'a>(
                 queries.push_str(&format!(r#" android:authorities="{authorities}"/>"#));
             }
             BundleContribution::AndroidMetadata { name, value } => {
-                components.push_str(&format!(
-                    r#"<meta-data android:name="{name}" android:value="{value}"/>"#
-                ));
+                components.push_str(&value.xml(name));
             }
             BundleContribution::AndroidApplication { attribute, value } => {
                 application.push_str(&format!(r#" android:{attribute}="{value}""#));

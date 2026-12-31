@@ -68,12 +68,12 @@ extension ExactMacAppDelegate {
       checkMinimum(restore: false)
       let covered = window.frame
       // The next layout pass can repair a short frame. Check the frame as soon as fit returns.
-      _ = sidebar.fit(window, cover: false)
+      _ = keepsMacTitleBar(window, false)
       let raised = window.frame
       expect(
         raised.height == window.minSize.height && raised.maxY == covered.maxY,
         "fit left \(raised) at a minimum of \(window.minSize)")
-      _ = sidebar.fit(window, cover: true)
+      _ = keepsMacTitleBar(window, true)
       checkMinimum(restore: false)
       test.press("fit")
       expect(

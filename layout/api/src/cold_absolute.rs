@@ -312,6 +312,7 @@ impl ColdContext<'_> {
             out.bfc_block_offset,
             out.proof,
         );
+        self.show_lines(ctx, (node, info), id, &mut out.overflow);
         Some((id, self.alloc_serial(), out))
     }
 

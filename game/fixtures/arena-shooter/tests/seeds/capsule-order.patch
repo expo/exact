@@ -1,4 +1,4 @@
-# test: --test hitscan nearer_capsule_answers_from_either_end_of_the_line
+# test: --test all hitscan::nearer_capsule_answers_from_either_end_of_the_line
 --- a/game/fixtures/arena-shooter/src/weapons.rs
 +++ b/game/fixtures/arena-shooter/src/weapons.rs
 @@ -90,4 +90,26 @@

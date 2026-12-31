@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 const MIB: usize = 1 << 20;
+#[cfg(feature = "video")]
+const VIDEO_LIMIT: usize = 64 * MIB;
 
 /// Encoded pictures by source, and compiled drawings by symbol name or by node.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -20,6 +22,9 @@ pub struct Art {
     pub documents: BTreeMap<u32, Vec<u8>>,
     /// The declared font files by source.
     pub fonts: BTreeMap<String, Vec<u8>>,
+    #[cfg(feature = "video")]
+    /// The one video the app names, read only at build time.
+    pub video: Vec<u8>,
 }
 
 /// The length of each part, in the order that the bytes follow the plan.
@@ -32,6 +37,14 @@ pub(crate) struct Index {
     documents: Vec<(u32, usize)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     fonts: Vec<(String, usize)>,
+    #[cfg(feature = "video")]
+    #[serde(default, skip_serializing_if = "empty")]
+    video: usize,
+}
+
+#[cfg(feature = "video")]
+fn empty(length: &usize) -> bool {
+    *length == 0
 }
 
 fn lengths<K: Clone>(parts: &BTreeMap<K, Vec<u8>>) -> Vec<(K, usize)> {
@@ -48,6 +61,18 @@ fn split<K: Ord>(index: Vec<(K, usize)>, body: &mut &[u8]) -> Option<BTreeMap<K,
 }
 
 impl Art {
+    #[cfg(feature = "video")]
+    pub(crate) fn check_video(&self, runner: crate::Runner) -> Result<(), String> {
+        let valid = match runner {
+            crate::Runner::Video => (1..=VIDEO_LIMIT).contains(&self.video.len()),
+            _ => self.video.is_empty(),
+        };
+        if !valid {
+            return Err("The packaged video does not match the plan. Build the app again.".into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn index(&self) -> Index {
         Index {
             pictures: lengths(&self.pictures),
@@ -55,6 +80,8 @@ impl Art {
             vectors: lengths(&self.vectors),
             documents: lengths(&self.documents),
             fonts: lengths(&self.fonts),
+            #[cfg(feature = "video")]
+            video: self.video.len(),
         }
     }
 
@@ -64,6 +91,8 @@ impl Art {
         for bytes in pictures.chain(drawings).chain(self.fonts.values()) {
             out.extend_from_slice(bytes);
         }
+        #[cfg(feature = "video")]
+        out.extend_from_slice(&self.video);
     }
 
     pub(crate) fn read(index: Index, mut body: &[u8]) -> Option<Self> {
@@ -73,8 +102,15 @@ impl Art {
             vectors: split(index.vectors, &mut body)?,
             documents: split(index.documents, &mut body)?,
             fonts: split(index.fonts, &mut body)?,
+            #[cfg(feature = "video")]
+            video: (body.len() == index.video && index.video <= VIDEO_LIMIT)
+                .then(|| body.to_vec())?,
         };
-        body.is_empty().then_some(art)
+        #[cfg(not(feature = "video"))]
+        if !body.is_empty() {
+            return None;
+        }
+        Some(art)
     }
 
     /// Read every file and compile every drawing the plan names, or say what is wrong and where.
@@ -177,6 +213,13 @@ impl Art {
             }
             Err(message) => refusals.push(message.into()),
         }
+        #[cfg(feature = "video")]
+        if let Ok(Some(path)) = crate::video_source(plan) {
+            match video(root, path) {
+                Ok(bytes) => art.video = bytes,
+                Err(message) => refusals.push(format!("`{path}`: {message}").into()),
+            }
+        }
         for face in &plan.faces {
             let source = plan.str(face.source);
             if !art.fonts.contains_key(source) {
@@ -223,9 +266,15 @@ impl Art {
     }
 }
 
+#[cfg(any(feature = "modules", feature = "video"))]
+pub(crate) fn is_clipboard(plan: &Plan, module: &exact_plan::ModulesRow, names: &[&str]) -> bool {
+    use exact_core_plan::clipboard_identity::PACKAGE_ID;
+    plan.str(module.package).strip_prefix("local/") == Some(PACKAGE_ID)
+        && names.contains(&plan.str(module.declared))
+}
+
 #[cfg(feature = "modules")]
 fn copy_sources(plan: &Plan) -> std::collections::BTreeSet<&str> {
-    use exact_core_plan::clipboard_identity::{PACKAGE_ID, WRITE_IMAGE};
     use exact_plan::bytecode::stack::{Detail, Input, StackTypes};
     use exact_plan::Opcode;
     use std::collections::BTreeSet;
@@ -233,8 +282,11 @@ fn copy_sources(plan: &Plan) -> std::collections::BTreeSet<&str> {
         .modules
         .iter()
         .filter(|row| {
-            plan.str(row.package).strip_prefix("local/") == Some(PACKAGE_ID)
-                && plan.str(row.declared) == WRITE_IMAGE
+            is_clipboard(
+                plan,
+                row,
+                &[exact_core_plan::clipboard_identity::WRITE_IMAGE],
+            )
         })
         .map(|row| plan.sources[row.source.0 as usize].name.0 as u64)
         .collect();
@@ -257,15 +309,16 @@ fn copy_sources(plan: &Plan) -> std::collections::BTreeSet<&str> {
                 }
                 exact_core_link::loaded_input(plan, None, step)
             },
-            |step, stack| {
-                if step.op == Opcode::Send && names.contains(&step.args[1]) {
-                    sources.extend(record);
+            |step, stack| match (step.op, stack) {
+                // The key evaluates above the argument record and may build records of its own.
+                (Opcode::Record, [(_, source)]) => record = Some(*source),
+                (Opcode::Send, _) => {
+                    if names.contains(&step.args[1]) {
+                        sources.extend(record);
+                    }
+                    record = None;
                 }
-                record = if step.op == Opcode::Record {
-                    stack.last().map(|(_, detail)| *detail)
-                } else {
-                    None
-                };
+                _ => {}
             },
         );
         let mut seen = BTreeSet::new();
@@ -312,6 +365,23 @@ fn picture_file(root: &Path, source: &str, remaining: usize) -> Result<Option<Ve
         );
     }
     Ok(Some(bytes))
+}
+
+#[cfg(feature = "video")]
+// Player keeps at most 64 MiB of media as a snapshot.
+fn video(root: &Path, path: &str) -> Result<Vec<u8>, String> {
+    let failed = |e| format!("cannot read this video: {e}");
+    let root = root.canonicalize().map_err(failed)?;
+    let file = root.join(path);
+    let real = file.canonicalize().map_err(failed)?;
+    if real != file || !real.starts_with(&root) {
+        return Err("Use the exact path of a video under assets/ without a link.".into());
+    }
+    let info = std::fs::metadata(&real).map_err(failed)?;
+    if !info.is_file() || !(1..=VIDEO_LIMIT as u64).contains(&info.len()) {
+        return Err("Use a nonempty MP4 of at most 64 MiB.".into());
+    }
+    std::fs::read(real).map_err(failed)
 }
 
 /// Resolve the path again when packing. A link can change after compilation.

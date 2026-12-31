@@ -18,17 +18,17 @@ pub const MAX_ARTIFACT_EVENT_BYTES: usize = 4_096;
 pub const MAX_VIEWPORT_HEIGHT_FRACTION: f32 = 0.60;
 pub const MIN_RESIZE_INTERVAL_MS: u64 = 100;
 
-/// Strict CSP shared by the Web sandbox origin and the iOS and Android sheets, which add a sandbox.
-/// Explicitly omits `data:image/svg+xml` from `img-src`.
-pub const ARTIFACT_SANDBOX_CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:image/png data:image/jpeg data:image/webp data:image/gif; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+/// The sandbox policy shared by the web and native documents (LLP 1020 §2).
+pub const ARTIFACT_SANDBOX_CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 
 /// Only images from this document may bypass the network block (LLP 1253.002 D10).
-pub const READER_IMAGE_POLICY: &str = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:image/png data:image/jpeg data:image/webp data:image/gif exact-reader://DOCUMENT; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
-pub const READER_IMAGE_RULES: &str = r#"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}},{"trigger":{"url-filter":"^exact-reader://DOCUMENT/","resource-type":["image"]},"action":{"type":"ignore-previous-rules"}}]"#;
+pub const READER_IMAGE_POLICY: &str = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data: exact-reader://DOCUMENT; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 
-/// Compiled `WKContentRuleList` JSON blocking every outbound network load on iOS.
-pub const IOS_WK_BLOCK_ALL_RULE_LIST_JSON: &str =
+/// WebKit applies these rules to network requests. The CSP governs `data:` pictures.
+pub const WEBKIT_DOCUMENT_RULES: &str =
     r#"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}}]"#;
+pub const READER_IMAGE_RULES: &str = r#"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}},
+{"trigger":{"url-filter":"^exact-reader://DOCUMENT/","resource-type":["image"]},"action":{"type":"ignore-previous-rules"}}]"#;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SheetDetent {
@@ -135,7 +135,7 @@ impl IosWkWebViewJail {
             non_persistent_data_store: true,
             document_url: "exact:document".into(),
             csp: format!("{ARTIFACT_SANDBOX_CSP}; sandbox allow-scripts allow-forms"),
-            content_rule_list_json: IOS_WK_BLOCK_ALL_RULE_LIST_JSON.into(),
+            content_rule_list_json: WEBKIT_DOCUMENT_RULES.into(),
             js_can_open_windows: false,
             allows_link_preview: false,
             inline_media_enabled: false,
@@ -160,7 +160,11 @@ impl IosWkWebViewJail {
         if self.quarantined {
             return Err(ArtifactJailError::QuarantinedAfterCrash);
         }
-        if is_allowed_raster_data_uri(url) {
+        if url
+            .get(.."data:image/".len())
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:image/"))
+            && url.contains(',')
+        {
             return Ok(());
         }
         Err(ArtifactJailError::NetworkEgressBlocked(url.to_owned()))
@@ -468,10 +472,6 @@ fn parse_canonical_https_origin(raw: &str) -> Option<(String, String, u16)> {
 }
 
 fn validate_zero_egress_csp(csp: &str) -> Result<(), ArtifactJailError> {
-    let lower = csp.to_ascii_lowercase();
-    if lower.contains("svg+xml") {
-        return Err(ArtifactJailError::NetworkEgressBlocked("weak csp".into()));
-    }
     let mut directives: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for raw_dir in csp.split(';') {
         let mut parts = raw_dir.split_whitespace();
@@ -489,7 +489,10 @@ fn validate_zero_egress_csp(csp: &str) -> Result<(), ArtifactJailError> {
             .get(name)
             .is_some_and(|vals| vals.len() == 1 && vals[0] == "'none'")
     };
-    if !is_none("default-src")
+    if directives
+        .get("img-src")
+        .is_some_and(|sources| sources != &["data:"] && sources != &["'none'"])
+        || !is_none("default-src")
         || !is_none("connect-src")
         || !is_none("frame-src")
         || !is_none("object-src")
@@ -499,12 +502,4 @@ fn validate_zero_egress_csp(csp: &str) -> Result<(), ArtifactJailError> {
         return Err(ArtifactJailError::NetworkEgressBlocked("weak csp".into()));
     }
     Ok(())
-}
-
-fn is_allowed_raster_data_uri(url: &str) -> bool {
-    let lower = url.to_ascii_lowercase();
-    lower.starts_with("data:image/png;base64,")
-        || lower.starts_with("data:image/jpeg;base64,")
-        || lower.starts_with("data:image/webp;base64,")
-        || lower.starts_with("data:image/gif;base64,")
 }

@@ -154,7 +154,7 @@ internal fun resolveGrowingHintUpdate(
  * Layout owns the frame; this view aligns padding, line height, and internal scroll handoff
  * without ever writing bounds back into layout (`LLP 1245.001` D2–D3).
  */
-internal class GrowingEditText(context: Context) : ExactFieldHost.ExactEditText(context) {
+internal class GrowingEditText(context: Context) : MarkdownEditText(context) {
     var contentSized: Boolean = false
     var allowVerticalScroll: Boolean = false
     var appliedLineHeight: Float = -1f

@@ -203,7 +203,7 @@ Use a Contract `keyframes` declaration and the `animation` shorthand on a standa
 | `feSpecularLighting`, `feSpotLight`, `feTile`, `feTurbulence`, `filter`, `foreignObject`, `g`, `line`, `linearGradient`, `marker`, `mask`, `path` | SVG element of the same name |
 | `pattern`, `polygon`, `polyline`, `radialGradient`, `rect`, `stop`, `svg`, `symbol`, `tspan`, `use` | SVG element of the same name |
 | `link` | `<a>` |
-| `blockquote`, `box`, `column`, `list`, `p`, `row`, `scroll`, `text`, `view`, `widget-surface` | `<div>` |
+| `blockquote`, `box`, `column`, `list`, `p`, `row`, `scroll`, `template`, `text`, `view`, `widget-surface` | `<div>` |
 | `remote-surface` | `<exact-slot>` |
 | `image` | `<img>` |
 | `input type="checkbox"`, `input type="date"`, `input type="datetime-local"`, `input type="file"`, `input type="range"`, `input type="time"` | `<input>` |

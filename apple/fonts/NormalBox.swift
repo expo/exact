@@ -57,10 +57,14 @@ func normalBox(_ line: CTLine) -> (above: CGFloat, below: CGFloat)? {
   return strut || fonts.contains(where: needsLineBox) ? lineBox(fonts) : nil
 }
 
+@inline(__always) func lineAdvances(_ text: some NSAttributedString, within _: CGFloat)
+  -> NSAttributedString
+{ text }
+
 /// The fonts of all of `text`. Only text beyond ASCII can need others than its own.
 func lineFonts(_ text: NSAttributedString) -> [CTFont] {
   if !text.string.utf8.allSatisfy({ $0 < 128 }) {
-    return lineFonts(CTLineCreateWithAttributedString(text)).fonts
+    return lineFonts(CTLineCreateWithAttributedString(lineAdvances(text, within: .infinity))).fonts
   }
   var fonts: [CTFont] = []
   text.enumerateAttribute(.font, in: NSRange(location: 0, length: text.length)) { font, _, _ in
@@ -86,7 +90,7 @@ func editorWraps(_ text: NSAttributedString, _ width: CGFloat) -> Bool {
   return CTTypesetterSuggestLineBreak(typesetter, 0, width) < text.length
 }
 
-/// Give a paragraph with CSS line boxes its strut. An atom keeps the platform’s lines.
+/// A pill has the font of its label and takes part in the same line box.
 /// A single-line input keeps the height of its own font.
 func strutted(
   _ text: NSAttributedString, _ strut: CTFont, field: Bool = false, editorWidth: Float? = nil
@@ -94,9 +98,7 @@ func strutted(
   -> NSAttributedString
 {
   let fonts = field ? [strut] : lineFonts(text) + [strut]
-  guard text.length > 0, fonts.contains(where: needsLineBox),
-    field || !text.string.utf16.contains(0xFFFC)
-  else { return text }
+  guard text.length > 0, fonts.contains(where: needsLineBox) else { return text }
   let result = NSMutableAttributedString(attributedString: text)
   result.addAttribute(
     field ? editorStrut : lineStrut, value: strut, range: NSRange(location: 0, length: text.length))

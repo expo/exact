@@ -30,6 +30,7 @@ pub(super) struct SessionArchive {
     pub pinch: bool,
     pub ibex_carrier: bool,
     pub app_code: bool,
+    pub app_direct: bool,
     pub update_script: bool,
     pub app_http: bool,
     pub app_upload: bool,
@@ -48,14 +49,17 @@ pub(super) struct SessionArchive {
     pub switch_control: bool,
     pub grouped_rows: bool,
     pub key_routes: bool,
+    pub hover_pointer: bool,
     pub pointer_events: bool,
     pub pointer_samples: bool,
+    pub touch_facts: bool,
     pub context_events: bool,
     pub shortcuts: bool,
     pub button_hints: bool,
     pub pointer_titles: bool,
     pub access_options: bool,
     pub list_rotors: bool,
+    pub window_rotors: bool,
     pub route_motion: bool,
     pub accessibility_actions: bool,
     pub access_focus: bool,
@@ -68,10 +72,12 @@ pub(super) struct SessionArchive {
     pub popover_anchor: bool,
     pub popover_rect: bool,
     pub box_transforms: bool,
+    pub list_transitions: bool,
     pub background_layers: bool,
     pub box_edges: bool,
     pub scroll_clip: bool,
     pub hover_look: bool,
+    pub focus_look: bool,
     pub scroll_zoom: bool,
     pub image_fade: bool,
     pub localized: bool,
@@ -115,6 +121,7 @@ impl SessionArchive {
         app_code: bool,
         development_app: Option<&Path>,
     ) -> Option<Self> {
+        let box_transforms = exact_core_link::plan_uses_box_lists(plan);
         let archive = Self {
             // An update can introduce the first read of the installed build flavor.
             development: development_app.is_some_and(|app| {
@@ -146,6 +153,7 @@ impl SessionArchive {
             motion_transaction: exact_core_plan::uses_motion_transaction(plan),
             ibex_carrier,
             app_code,
+            app_direct: false,
             update_script: false,
             app_http: false,
             app_upload: false,
@@ -164,14 +172,17 @@ impl SessionArchive {
             switch_control: crate::selection::switch_control(plan, false, false),
             grouped_rows: exact_core_plan::presentation::has_grouped_rows(plan),
             key_routes: crate::selection::window_keys(plan),
+            hover_pointer: super::hover_look::pointer(plan),
             pointer_events: exact_core_plan::pointer_events(plan),
             pointer_samples: plan.names_samples(),
+            touch_facts: plan.reads_touch_facts(),
             context_events: crate::selection::context_events(plan),
             shortcuts: crate::selection::shortcuts(plan),
             button_hints: crate::selection::control_hints(plan),
             pointer_titles: crate::selection::pointer_titles(plan),
             access_options: exact_core_plan::access_options(plan),
             list_rotors: exact_core_plan::list_rotors(plan),
+            window_rotors: exact_core_plan::window_rotors(plan),
             route_motion: exact_core_plan::page_motion::has_page_motion(plan),
             accessibility_actions: exact_core_plan::accessibility_actions(plan),
             access_focus: crate::selection::accessibility_focus(plan),
@@ -183,11 +194,14 @@ impl SessionArchive {
             popover_side: crate::selection::popover_side(plan),
             popover_anchor: crate::selection::popover_anchor(plan),
             popover_rect: crate::selection::popover_rect(plan),
-            box_transforms: exact_core_link::plan_uses_box_lists(plan),
+            box_transforms,
+            list_transitions: box_transforms
+                && exact_core_plan::presentation::uses_list_transition(plan),
             background_layers: crate::selection::background_layers(plan),
             box_edges: crate::selection::box_edges(plan),
             scroll_clip: exact_core_plan::scroll_clip_margin(plan),
             hover_look: exact_core_plan::hover_looks(plan),
+            focus_look: crate::selection::focus_look(plan),
             scroll_zoom: exact_core_plan::max_zoom(plan),
             image_fade: exact_core_plan::image_fade(plan),
             markdown_runs: crate::selection::markdown_labels(plan),
@@ -226,7 +240,10 @@ impl SessionArchive {
 
         let share = catalogue == "rust-share";
         if share {
-            features.push("share-handler".into());
+            features.push(format!("{prefix}share-handler"));
+            if piece == "account_origin" {
+                dir.push_str("-account");
+            }
         }
 
         let mut flags = super::session_readers([
@@ -311,6 +328,7 @@ impl SessionArchive {
             (self.pointer_titles, "-titles", "exact_pointer_titles"),
             (self.access_options, "-access", "exact_access_options"),
             (self.list_rotors, "-list-rotors", "exact_list_rotors"),
+            (self.window_rotors, "-window-rotors", "exact_window_rotors"),
             (self.route_motion, "-route-motion", "exact_route_motion"),
             (
                 self.accessibility_actions,
@@ -344,6 +362,11 @@ impl SessionArchive {
                 "exact_box_transforms",
             ),
             (
+                self.list_transitions,
+                "-list-transitions",
+                "exact_list_transitions",
+            ),
+            (
                 self.background_layers,
                 "-background-layers",
                 "exact_background_layers",
@@ -351,15 +374,19 @@ impl SessionArchive {
             (catalogue.ends_with("-images"), "", "exact_vector_images"),
             (self.update_script, "-update-script", "exact_update_script"),
             (self.app_code, "-app-code", "exact_app_library"),
+            (self.app_direct, "-app-direct", "exact_app_direct"),
             (self.app_http, "-http", "exact_app_http"),
             (self.app_upload, "-upload", "exact_app_upload"),
             (self.app_download, "-download", "exact_app_download"),
             (self.app_secrets, "-secrets", "exact_app_secrets"),
             (self.markdown_runs, "-markdown", "exact_apple_markdown"),
             (self.development, "-development", super::IOS_DEVELOPMENT),
+            (self.development, "", "exact_preview_clock"),
             (self.key_routes, "-keys", "exact_key_routes"),
+            (self.hover_pointer, "-hover-pointer", "exact_hover_pointer"),
             (self.pointer_events, "-pointer", "exact_pointer_events"),
             (self.pointer_samples, "-samples", "exact_pointer_samples"),
+            (self.touch_facts, "-touch-facts", "exact_touch_facts"),
             (self.context_events, "-context", "exact_context_events"),
             (self.select_control, "-select", "exact_select_control"),
             (self.search_tokens, "-tokens", "exact_search_tokens"),
@@ -374,6 +401,7 @@ impl SessionArchive {
             (self.box_edges, "-box-edges", "exact_box_edges"),
             (self.scroll_clip, "-scroll-clip", "exact_scroll_clip"),
             (self.hover_look, "-hover-look", "exact_hover_look"),
+            (self.focus_look, "-focus-look", "exact_focus_look"),
             (self.scroll_zoom, "-scroll-zoom", "exact_scroll_zoom"),
             (self.image_fade, "-image-fade", "exact_image_fade"),
             (self.inset_clip, "-inset-clip", "exact_inset_clip"),

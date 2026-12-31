@@ -10,7 +10,7 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
     let out = tempfile::tempdir().unwrap();
     for (scheme, paper) in [("light", 255), ("dark", 0)] {
         let window = Control::start(&host.executable, &["--exact-appearance", scheme]);
-        window.send(r#"{"op":"resize","width":300,"height":240}"#);
+        window.send(r#"{"op":"resize","width":320,"height":240}"#);
         let (paper, ink) = ([paper; 3], [255 - paper; 3]);
         let shows = |what: &str, at: &[((usize, usize), [u8; 3])]| {
             let png = out.path().join("page.png");
@@ -20,7 +20,11 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
                 let picture = Picture::read(&png);
                 // The screen's profile moves a colour a little.
                 let full = |channel: u8| if channel > 127 { 255 } else { 0 };
-                let points = at.iter().map(|((x, y), _)| picture.pixel(*x, *y).map(full));
+                let scale = picture.width / 320;
+                assert_eq!((picture.width, picture.height), (320 * scale, 240 * scale));
+                let points = at
+                    .iter()
+                    .map(|((x, y), _)| picture.pixel(x * scale, y * scale).map(full));
                 points.collect::<Vec<_>>()
             };
             let wanted: Vec<_> = at.iter().map(|(_, colour)| *colour).collect();
@@ -69,7 +73,8 @@ fn the_uniform_renderer_draws_the_page_beneath_its_views() {
         shows("pressed", &page(paper, ink));
         // A dialog opens and closes without a new scene.
         window.send(r#"{"op":"press","testId":"open"}"#);
-        shows("a dialog", &[((100, 30), green)]);
+        // The dialog is centered over the page. Its top 60 points are green.
+        shows("a dialog", &[((160, 100), green)]);
         window.send(r#"{"op":"press","testId":"close"}"#);
         shows("closed", &page(paper, ink));
         // A field is the platform's own.
@@ -147,8 +152,20 @@ fn list_rotor_reads_drawn_headings() {
 }
 
 #[test]
-#[ignore = "builds a release app and asks its window for what a reader and a press need"]
+#[ignore = "reads an AppKit window through accessibility on an unlocked Mac"]
 fn the_uniform_renderer_gives_a_text_a_view_when_one_is_asked_for() {
+    let session = std::process::Command::new("/usr/sbin/ioreg")
+        .args(["-n", "Root", "-d1"])
+        .output()
+        .unwrap();
+    assert!(session.status.success(), "{session:?}");
+    let session = String::from_utf8_lossy(&session.stdout);
+    if !session.contains(r#""kCGSSessionOnConsoleKey"=Yes"#)
+        || session.contains(r#""CGSSessionScreenIsLocked"=Yes"#)
+    {
+        eprintln!("skipped: log in and unlock the Mac to read the window through accessibility");
+        return;
+    }
     let page = r#"component Page:
   state on = false
   action flip:
@@ -171,7 +188,7 @@ fn the_uniform_renderer_gives_a_text_a_view_when_one_is_asked_for() {
     let manifest = json!({"name": "Texts", "app": id, "renderer": "uniform"});
     std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
     std::fs::write(app.path().join("app.contract"), page).unwrap();
-    let out = workspace_root().join("target/macos-drawn-texts");
+    let out = snapshot_target().join("macos-drawn-texts");
     let exercise = include_str!("UniformTexts.swift");
     crate::exercise_window(app.path(), &out, "Texts", exercise, false);
 }
@@ -184,6 +201,10 @@ fn the_uniform_renderer_shows_an_elements_states() {
   color="#000000"
   :hover:
     background-color="#0000ff"
+  :focus-visible:
+    background-color="#000000"
+    opacity=0.5
+    scale=0.9
   :active:
     background-color="#ff0000"
     scale=0.5
@@ -197,10 +218,19 @@ component Page:
     on = !on
   view:
     column width="100%" height="100%" background-color="#ffffff":
-      button testId="key" press=flip appearance="none" padding=0 width=100 height=80 style=key:
+      button tabindex=0 testId="key" press=flip appearance="none" padding=0 width=100 height=80 style=key:
         text "█" font-size=40 line-height=1 font-family="monospace"
       row testId="shy" width=100 height=100 margin-top=20 style=shy:
         box width=100 height=100 background-color="#00ff00"
+      view testId="tile" tabindex=0 inert=on width=100 height=40 background-color="#ffffff":
+        :focus-visible:
+          background-color="#000000"
+          opacity=0.5
+      box width=100 height=40 background-color="#000000" opacity=0.5
+      box position="absolute" left=150 top=0 width=40 height=40 background-color="light-dark(#0000ff, #00ff00)"
+      button "Panel" testId="open" popovertarget="panel"
+      column id="panel" popover="manual" width=180 height=80:
+        button "Mute" testId="mute" press=flip
 "##;
     let app = tempfile::tempdir().unwrap();
     let id = json!({"id": "com.example.states", "name": "States"});

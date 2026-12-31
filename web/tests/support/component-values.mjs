@@ -194,6 +194,37 @@ component App:
     });
   });
 
+  test('only a document that can show a template retries its image', () => {
+    const pages = (name, follow) => markApp(build, name, `routes nav:
+  home "/" render=build
+  more "/more" render=build
+component App:
+  state n = 0
+  action count:
+    n = n + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column${follow}:
+      link "More" href="/more"
+      if top(nav).name == "home":
+        ${literal}
+      else:
+        image "stamp" alt="Stamp"
+      button n.toString() press=count
+`, [], '', {
+      'app.json': JSON.stringify({app:{id:'dev.exact.badges', name:'Badges'}, web_image_templates:{stamp:'assets/stamp.svg'}}),
+      'assets/stamp.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16"><circle cx="4" cy="8" r="3"/></svg>',
+    });
+    const app = pages('separate-icon', '');
+    expect(app.read('index.html')).toContain('retryMasks');
+    expect(app.read('index.html')).not.toContain('removeAttributeNode');
+    expect(app.read('more/index.html')).toContain('removeAttributeNode');
+    // Following the link mounts the template in the first document.
+    const shared = pages('shared-icon', ' navigationKey="main" navigate=follow');
+    expect(shared.read('index.html')).toContain('removeAttributeNode');
+  });
+
   test('inline symbols in split views need no file retry listener', () => {
     const paths = literal.replace('"symbol:icon.mark"', '(on ? "symbol:add" : "symbol:refresh")');
     const source = routed.replace(literal, paths)
@@ -358,8 +389,9 @@ async function symbolRoles(publish, visit) {
   });
 }
 
-function markApp(build, name, source, flags = [], design = '') {
+function markApp(build, name, source, flags = [], design = '', files = {}) {
   const {result, out} = build(name, source, false, {
+    ...files,
     "app.forma": `forma chart
 ${design}icons
   icon.mark = icon(svg "icons/mark.svg")
@@ -653,20 +685,74 @@ icons
   view:
     column:
       image (other ? "seal" : "stamp") width=32 height=16 alt="Badge"
+      image "stamp" width=32 height=16 -exact-tint-color="#ff00ff" alt="Tinted"
       button "Choose" press=choose
 `, false, files);
   expect(choice.result.exitCode, choice.result.stdout.toString()).toBe(0);
+  let offline = true;
+  const stamp = /\/assets\/stamp\.[a-f0-9]{12}\.svg$/;
   await visit(readFileSync(join(choice.out, 'index.html'), 'utf8'), async (page, url) => {
     await page.goto(url.href);
-    const shown = () => page.getByRole('img', {name: 'Badge'}).locator('image').getAttribute('href');
-    expect(await shown()).toMatch(/stamp/);
-    await page.getByRole('button', {name: 'Choose'}).click();
-    expect(await shown()).toMatch(/seal/);
-  }, path => file(choice.out, path));
+    const original = page.getByRole('img', {name: 'Badge'}).locator('image');
+    expect(await original.getAttribute('href')).toMatch(stamp);
+    expect(await original.evaluate(image => image.decode().then(() => true, () => false))).toBe(false);
+    offline = false;
+    const retry = page.waitForEvent('requestfinished', {
+      predicate: request => stamp.test(request.url()), timeout: 3000
+    });
+    await page.evaluate(() => dispatchEvent(new Event('online')));
+    await retry;
+    await original.evaluate(image => image.decode());
+    // The original can decode while the mask still paints nothing.
+    for (const [name, color] of [['Badge', [255, 0, 0]], ['Tinted', [255, 0, 255]]]) {
+      const {data, width} = decodePng(await page.getByRole('img', {name}).screenshot());
+      const inside = 4 * (8 * width + 3);
+      expect(Array.from(data.subarray(inside, inside + 3))).toEqual(color);
+    }
+    const choose = page.getByRole('button', {name: 'Choose'});
+    await choose.click();
+    expect(await original.getAttribute('href')).toMatch(/seal/);
+    await choose.click();
+    expect(await original.getAttribute('href')).toMatch(stamp);
+  }, path => offline && stamp.test(path) ? new Response(null, {status: 503}) : file(choice.out, path));
 }
 
 export function templateImageTests(build, visit, suiteBrowser) {
   for (const engine of ['chromium', 'webkit', 'firefox']) {
+    test(`a repeated missing symbol clears the drawing in ${engine}`, async () => {
+      const app = markApp(build, 'repeated-icon-' + engine, `type Window = { width: number }
+component App:
+  resource viewport = exactViewport() as shape Window
+  state name = "moon"
+  state loaded = false
+  action load:
+    loaded = true
+  action toggle:
+    name = name == "moon" ? "missing" : "moon"
+  view:
+    column width=viewport.width:
+      button "Load" press=load
+      for label in ["Preview", "Copy"] key=label:
+        image (loaded ? "symbol:icon." + name : "/preview.png") alt=label
+      button "Toggle icon" press=toggle
+`);
+      const host = await suiteBrowser(engine);
+      try {
+        await visit(app.read('index.html'), async (page, url) => {
+          await page.goto(url.href);
+          await page.getByRole('button', {name:'Load'}).click();
+          const preview = await page.getByRole('img', {name:'Preview'}).elementHandle();
+          const paths = () => preview.evaluate(n => n.isConnected && n.querySelectorAll('path').length);
+          expect(await paths()).toBe(1);
+          for (const count of [0, 1, 0]) {
+            await page.getByRole('button', {name:'Toggle icon'}).click();
+            expect(await paths()).toBe(count);
+          }
+        }, undefined, host);
+      } finally {
+        await host.close();
+      }
+    });
     test(`local template images keep their alpha and original colors in ${engine}`, async () => {
       const host = await suiteBrowser(engine);
       try {

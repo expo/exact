@@ -43,7 +43,8 @@ pub(crate) fn web_page(src: &str) -> bool {
 pub(crate) fn check(tag: &str, positional: &[Expr], attrs: &[Attr]) -> Result<(), LowerError> {
     if tag != "iframe" {
         let frame_only = |a: &&Attr| {
-            FRAME_ONLY.contains(&a.name.as_str()) && !(tag == "canvas" && a.name == "capture")
+            crate::style_names::contains!(FRAME_ONLY, a.name.as_str())
+                && !(tag == "canvas" && a.name == "capture")
         };
         return match attrs.iter().find(frame_only) {
             Some(a) => err(
@@ -164,17 +165,16 @@ pub(crate) fn is_frame_command(name: &str, args: &[Expr]) -> bool {
     ) || name == "reload" && !args.is_empty()
 }
 
-/// Whether `path` names a file under one of the app's own roots, which a
-/// capture writes (@ref LLP 1069.002 D7): `app:/data/…`, `app:/cache/…`
-/// or `app:/tmp/…`, with no `.` or `..` part.
-fn app_file(path: &str) -> bool {
-    let Some(rest) = path.strip_prefix("app:/") else {
+/// Whether `path` names a file under one of the app's own roots (@ref LLP 1069.002 D7), in the
+/// form that the running app reads and writes. The native hosts check computed paths too.
+pub fn app_file(path: &str) -> bool {
+    let parts: Vec<_> = path.split('/').collect();
+    let ["app:", "data" | "cache" | "tmp", names @ ..] = &parts[..] else {
         return false;
     };
-    let mut parts = rest.split('/');
-    matches!(parts.next(), Some("data" | "cache" | "tmp"))
-        && rest.contains('/')
-        && parts.all(|p| !p.is_empty() && p != "." && p != "..")
+    !names.is_empty()
+        && !path.contains(['\0', '\\', '%'])
+        && !names.iter().any(|name| matches!(*name, "" | "." | ".."))
 }
 
 /// A literal id a frame command names must be an iframe's, or a canvas's for
@@ -189,7 +189,7 @@ pub(crate) fn check_command(
             if !app_file(path) {
                 return err(
                     "lower-frame-capture-path",
-                    format!("`captureScreenshot` writes the app's own files: an `app:/data/…`, `app:/cache/…` or `app:/tmp/…` path, not {path:?}"),
+                    format!("`captureScreenshot` writes the app's own files: an `app:/data/…`, `app:/cache/…` or `app:/tmp/…` path without `%`, `\\` or an empty, `.` or `..` part, not {path:?}"),
                     *at,
                 );
             }

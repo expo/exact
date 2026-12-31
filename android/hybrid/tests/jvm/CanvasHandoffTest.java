@@ -1025,7 +1025,7 @@ final class CanvasHandoffTest extends CanvasDragTest {
                     && edit.getScaleX() == 2 && edit.getScaleY() == 2, "editor missed the frame");
             test.expect(lp.gravity == (Gravity.LEFT | Gravity.TOP), "a right-to-left window mirrors the editor's place");
             var draw = new android.graphics.Canvas();
-            root.drawFields(draw, 3);
+            root.drawFields(draw, 3, 0, 0);
             test.expect(draw.ops.stream().anyMatch(op -> op.op.equals("scale") && op.l == .5f && op.t == .5f),
                     "viewport applied scale twice");
             edit.setPositionForTest(lp.leftMargin, lp.topMargin);
@@ -1143,7 +1143,7 @@ final class CanvasHandoffTest extends CanvasDragTest {
         expect(Native.received.equals(List.of("3:-1:1.0", "0:-1:0.0", "2:-1:5.0")), "missing initial style values");
         Native.received.clear();
         box.setOpacity(0);
-        box.setMotion$main(new CanvasMotion(0, 0, 0, 20, 10, 1, null, timing, timing, 50, 25, 0, timing, 375, 1, null));
+        box.setMotion$main(VideoCanvasTestKt.playbackMotion(timing));
         list.setKind(KIND_BOX);
         list.setFlags(0);
         list.setBgColor(0x40ff0000);

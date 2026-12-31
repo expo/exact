@@ -66,7 +66,7 @@ extension SessionView {
   private func restoreCursor(_ event: NSEvent?) {
     guard dragCursor != nil, let event else { return }
     dragCursor = nil
-    sessionView?.updatePointerTarget(windowPoint: event.locationInWindow)
+    sessionView?.updatePointerTarget(windowPoint: event.locationInWindow, entry: event)
   }
 
   override func revalidate(_ host: SessionView) {

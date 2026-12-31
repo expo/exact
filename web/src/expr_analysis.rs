@@ -66,6 +66,32 @@ pub(super) struct Navigation<'a> {
     pub(super) forwards: Option<bool>,
 }
 
+impl Navigation<'_> {
+    /// Follows the address into `target`. `plain` is false where the call may not run.
+    pub(super) fn call(
+        &mut self,
+        plan: &Plan,
+        target: exact_plan::ActionsId,
+        args: &[Entry],
+        plain: bool,
+    ) {
+        let body = plan.action(target).body;
+        let router = plan.router.map(|slot| u64::from(slot.0));
+        if !plan.any_instruction(vec![body], |op| {
+            op.op == Opcode::StoreSlot && Some(op.args[0]) == router
+        }) {
+            return;
+        }
+        let carried = args.iter().position(|arg| arg.carried);
+        let carried = carried.map_or(u32::MAX, |at| at as u32);
+        for arg in args {
+            hint_values(arg, self.hints);
+        }
+        let forwards = navigation_hints(plan, body, carried, self.hints);
+        self.forwards = Some(self.forwards.is_none() && plain && forwards);
+    }
+}
+
 pub(crate) fn navigation_hints(
     plan: &Plan,
     code: Code,
@@ -236,6 +262,9 @@ pub(crate) fn constant_guards<'a>(plan: &'a Plan) -> &'a [(u32, usize)] {
 impl Scope {
     pub(crate) fn proof_scan() -> Self {
         Self {
+            // The proof discards the script. Naming rows locally avoids
+            // deciding whether the page joins routes just to name a row.
+            named_frames: true,
             proofs: Some(Default::default()),
             ..Self::default()
         }
@@ -383,7 +412,7 @@ impl Scope {
         }
     }
 
-    pub(super) fn record_outer_item_read(&self, plan: &Plan, depth: u64, field: Option<u64>) {
+    pub(crate) fn record_outer_item_read(&self, plan: &Plan, depth: u64, field: Option<u64>) {
         if !plan.facts.flat_view.get() {
             return;
         }

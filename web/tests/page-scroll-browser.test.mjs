@@ -454,6 +454,97 @@ published('a wheel on one copy of the children of a component leaves the other t
     expect(await lists.first().evaluate(node => node.scrollTop)).toBe(0);
   });
 
+// Four lists that hold the `children` of their calls. `apart` gives each call a component of its
+// own, which no other call shares.
+const windows = apart => {
+  const ids = ['a', 'b', 'c', 'd'], name = id => `Window${apart ? id.toUpperCase() : ''}`;
+  const body = id => `component ${name(id)}:
+  props:
+    id: string
+    fromEnd: bool
+    loadMore: action
+  slot
+  action seen(e: IntersectionObserverEntry):
+    if e.isIntersecting:
+      loadMore()
+  view:
+    if fromEnd:
+      list id=id height=120 testId=id:
+        view height=1 flex-shrink=0 intersect=seen
+        children
+    else:
+      list id=id height=120 testId=id:
+        children
+        view height=1 flex-shrink=0 intersect=seen
+`;
+  return `component App:
+  state end = false
+  state rows = 20
+  state log = ""
+  action flip:
+    end = !end
+  action add:
+    rows = rows + 5
+  action more(id: string):
+    log = \`\${log}\${id}\`
+  action pick(id: string, row: number):
+    log = \`\${log} \${id}\${row} \`
+  view:
+    column:
+      text log testId="log"
+      button "Flip" press=flip
+      button "Add" press=add
+${ids.map(id => `      ${name(id)}(id="${id}", fromEnd=${{a: 'end', d: '!end'}[id] ?? 'false'}, loadMore=more("${id}")):
+        for i in range(rows) key=i:
+          button \`\${i}\` press=pick("${id}", i) height=40 testId=\`${id}\${i}\`
+`).join('')}${(apart ? ids : ['a']).map(body).join('')}`;
+};
+
+// What a reader of the page finds after each step. Both forms of the page fill one record a mode.
+const found = {};
+for (const apart of [false, true]) published(
+  `lists of ${apart ? 'components of their own' : 'one shared component'} keep their children, scroll and focus`,
+  apart ? 'children-apart' : 'children-shared', windows(apart), '/', async (page, mode) => {
+    const steps = [];
+    const read = async () => {
+      await frames(page);
+      steps.push(await page.evaluate(() => ({
+        lists: ['a', 'b', 'c', 'd'].map(id => {
+          const list = document.querySelector(`[data-testid=${id}]`), top = list.getBoundingClientRect().top;
+          return [list.scrollTop, list.scrollHeight, [...list.children].map(node =>
+            [node.textContent, node.getBoundingClientRect().top - top, node.getBoundingClientRect().height])];
+        }),
+        focus: document.activeElement.dataset.testid ?? '',
+        log: document.querySelector('[data-testid=log]').textContent,
+      })));
+      return steps.at(-1);
+    };
+    const first = await read();
+    expect(first.lists[0][2].length).toBe(21);
+    expect(first.log).toBe('d');
+    await scrollTo(page, 'a', 200);
+    await scrollTo(page, 'b', 90);
+    await page.getByTestId('b3').focus();
+    const moved = await read();
+    expect(moved.lists.map(([top]) => top)).toEqual([200, 90, 0, 0]);
+    await page.getByRole('button', {name: 'Add', exact: true}).evaluate(node => node.click());
+    const added = await read();
+    expect([added.lists[0][0], added.lists[1][0], added.focus]).toEqual([200, 90, 'b3']);
+    expect(added.lists[1][2].length).toBe(26);
+    await page.keyboard.press('Enter');
+    expect((await read()).log).toBe('d b3 ');
+    await scrollTo(page, 'b', 1e9);
+    await page.waitForFunction(() => document.querySelector('[data-testid=log]').textContent.endsWith('b3 b'));
+    await page.getByRole('button', {name: 'Flip', exact: true}).evaluate(node => node.click());
+    // `b` keeps its arm, so its scroll position and focus stay.
+    const flipped = await read();
+    expect([flipped.focus, flipped.lists[1][0] > 800]).toEqual(['b3', true]);
+    await page.getByTestId('c2').click();
+    expect((await read()).log).toContain(' c2 ');
+    found[mode] ??= steps;
+    expect(steps).toEqual(found[mode]);
+  });
+
 published('a saved router captures focus and scroll before deferred commands', 'saved-router', `routes nav:
   tab home "/" render=build
   tab about "/about" render=build

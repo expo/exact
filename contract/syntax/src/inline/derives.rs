@@ -112,7 +112,7 @@ pub(super) fn expr_mentions_free(expr: &Expr, names: &BTreeSet<&str>) -> bool {
     match expr {
         Expr::Ident(n, _) => names.contains(n.as_str()),
         _ => expr.scoped_operands().any(|(child, binds)| {
-            if binds.iter().any(|b| names.contains(b)) {
+            if !binds.is_empty() && binds.iter().any(|b| names.contains(b)) {
                 let remaining: BTreeSet<&str> = names
                     .iter()
                     .copied()
@@ -226,7 +226,7 @@ fn visit(
 
 /// Skip placement only when no binder needs freshening, no prop needs a
 /// shared value and the original expression fits both placement budgets.
-fn share_props_trivial(e: &Expr, names: &BTreeSet<String>) -> bool {
+pub(super) fn share_props_trivial(e: &Expr, names: &BTreeSet<String>) -> bool {
     fn walk<'a>(
         e: &'a Expr,
         names: &BTreeSet<String>,
@@ -509,6 +509,9 @@ impl<'a> Cx<'a> {
         let next_depth = depth + lets.len() + 1;
         let body = self.place_parts(e, bound, next_depth, nodes);
         bound.truncate(bound.len() - lets.len());
+        if lets.is_empty() {
+            return body;
+        }
         self.wrap_lets(lets, body?, site.unwrap_or_else(|| e.span()))
     }
 

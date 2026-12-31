@@ -638,7 +638,7 @@ fn prebuilt_hosts_link_the_live_hosts_readers_without_simulator_checks() {
         hooks.development = options.development;
         hooks.select_plan_readers(&plan, &own, own.simulator_checks(options));
         hooks.select_image_readers(&plan, live || dynamic);
-        hooks.select_fixtures(name, options, live);
+        hooks.select_fixtures(name, options, live, &mut Vec::new());
         hooks.select_gestures(&plan, &own, resident.as_ref());
         hooks.owner = swift_hooks::owner_policy(&plan);
         hooks.viewport = hooks.owner.select_geometry(&plan, live, dynamic, false);
@@ -732,4 +732,39 @@ fn prebuilt_hosts_link_the_live_hosts_readers_without_simulator_checks() {
         }
     }
     assert!(missing.is_empty(), "{missing:?}");
+}
+
+#[test]
+fn simulator_kits_verify_each_host_object_they_carry() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("apple/modules");
+    fs::create_dir_all(&dir).unwrap();
+    let host = HostPackManifest::default_for(SdkTarget::Simulator);
+    for file in FILES {
+        fs::write(dir.join(file), file).unwrap();
+    }
+    let preview = dir.join(PREVIEW_HOST);
+    fs::write(&preview, "preview").unwrap();
+    for published in [true, false] {
+        if !published {
+            fs::remove_file(dir.join("ExactHost.o")).unwrap();
+        }
+        let index = Index::read(&dir, &host).unwrap();
+        assert_eq!(index.files.contains_key("ExactHost.o"), published);
+        assert_eq!(index.host_object(true).unwrap(), PREVIEW_HOST);
+        if published {
+            assert_eq!(index.host_object(false).unwrap(), "ExactHost.o");
+        } else {
+            let error = index.host_object(false).unwrap_err().to_string();
+            assert!(
+                error.contains("ExactHost.o") && error.contains("install"),
+                "{error}"
+            );
+        }
+        fs::write(dir.join("index.json"), serde_json::to_vec(&index).unwrap()).unwrap();
+        checked_dir(temp.path(), &host).unwrap();
+        fs::write(&preview, "changed").unwrap();
+        assert!(checked_dir(temp.path(), &host).is_err());
+        fs::write(&preview, "preview").unwrap();
+    }
 }

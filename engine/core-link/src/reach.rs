@@ -10,8 +10,7 @@ pub enum Reach {
     Plan,
     /// The plan's evaluator and a check of the kinds a signed update needs.
     Updates,
-    /// The whole evaluator. A signed update can then use an expression that the
-    /// build's plan lacks. Everything else stays selected by the plan.
+    /// The whole evaluator and the compact reader for box lengths in signed updates.
     Expressions,
     /// The whole evaluator and the style parser, for a plan edited in development.
     Development,
@@ -23,12 +22,8 @@ impl Reach {
     /// decoder refuses that table.
     pub fn instructions(plan: &Plan) -> Vec<String> {
         let paged = !plan.resource_pages.is_empty();
-        let components = plan.uses_components_format();
-        let linked = |&op: &Opcode| {
-            exact_core_eval::supported_opcode(op)
-                && (paged || !op.requires_pages())
-                && (components || op != Opcode::CallActionProp)
-        };
+        let linked =
+            |&op: &Opcode| exact_core_eval::supported_opcode(op) && (paged || !op.requires_pages());
         let mut names: Vec<_> = Opcode::ALL
             .iter()
             .copied()

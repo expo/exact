@@ -176,17 +176,21 @@ pub(super) fn hit(widget: &Widget, event: &gdk::Event) -> Option<Widget> {
     native.pick(x - dx, y - dy, gtk4::PickFlags::DEFAULT)
 }
 
+/// Whether a widget is a control that keeps its own press.
+pub(super) fn is_control(widget: &Widget) -> bool {
+    widget.is::<gtk4::Editable>()
+        || widget.is::<gtk4::TextView>()
+        || widget.is::<gtk4::Range>()
+        || widget.is::<gtk4::DropDown>()
+        || widget.is::<gtk4::CheckButton>()
+        || widget.is::<gtk4::Switch>()
+}
+
 pub(super) fn gesture_target(widget: &Widget, event: &gdk::Event) -> Option<Widget> {
     let hit = hit(widget, event)?;
     let mut child = hit.clone();
     while child != *widget {
-        if child.is::<gtk4::Editable>()
-            || child.is::<gtk4::TextView>()
-            || child.is::<gtk4::Range>()
-            || child.is::<gtk4::DropDown>()
-            || child.is::<gtk4::CheckButton>()
-            || child.is::<gtk4::Switch>()
-        {
+        if is_control(&child) {
             return None;
         }
         child = child.parent()?;
@@ -287,8 +291,7 @@ pub(super) fn attach(
         }
         runtime.measure(key, rest_position.get().width());
         let height = runtime
-            .height_program_nodes()
-            .contains(&key)
+            .has_height_program(key)
             .then(|| widget.height_request());
         let (property, start) = if let Some(h) = height {
             (

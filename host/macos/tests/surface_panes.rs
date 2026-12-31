@@ -216,7 +216,8 @@ fn canvas_png_keeps_alpha_and_answers_in_command_order() {
 #[test]
 #[ignore = "links four standalone Apple apps with Xcode"]
 fn surface_colour_without_scopes() {
-    let dir = tempfile::tempdir().unwrap();
+    // The hourly guard refuses a compiler wrapper outside the checkout's target directory.
+    let dir = tempfile::tempdir_in(exact_apple_tool::root().join("target")).unwrap();
     let app = dir.path();
     fs::write(
         app.join("app.json"),

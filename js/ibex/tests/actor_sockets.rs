@@ -303,16 +303,18 @@ fn a_socket_has_limits() {
 fn the_convex_client_reconnects() {
     let bytes = std::fs::read(std::env::var_os("CONVEX_ACTOR").unwrap()).unwrap();
     assert!(bytes.starts_with(exact_js_api::CompiledModule::ACTOR_PROFILE));
-    for answered in [false, true] {
-        replay_write(bytes.clone(), answered);
+    for (answered, shown) in [(false, true), (true, true), (true, false)] {
+        replay_write(bytes.clone(), answered, shown);
     }
 }
 
-fn replay_write(bytes: Vec<u8>, answered: bool) {
+/// `answered`: the write has its answer before the drop. `shown`: the list has one before the write.
+fn replay_write(bytes: Vec<u8>, answered: bool, shown: bool) {
     let mut plan = PlanBuilder::new(0, 0);
     let string = plan.primitive(TypeKind::String);
     plan.source("watch", &[], string);
     plan.source("send", &[], string);
+    plan.source("act", &[], string);
     let app = Carrier::from_plan(plan.finish().unwrap(), bytes, EngineConfig::default()).unwrap();
     let mut h = Host::of(app);
     let frames = |h: &mut Host| {
@@ -330,6 +332,7 @@ fn replay_write(bytes: Vec<u8>, answered: bool) {
     let mut first = None;
     let mut now = 0.;
     let mut waits = Vec::new();
+    let mut open = 0;
     assert_eq!(h.call("watch"), "nothing");
     for (attempt, value) in ["7", "7", "7", "9"].into_iter().enumerate() {
         let from = now;
@@ -350,6 +353,7 @@ fn replay_write(bytes: Vec<u8>, answered: bool) {
             continue;
         }
         h.0.hear_socket(id, SocketEvent::Open(String::new()));
+        open = id;
         let sent = frames(&mut h);
         assert_eq!(sent[0]["type"], "Connect");
         assert_eq!(sent[1]["modifications"][0]["udfPath"], "widgets:list");
@@ -364,18 +368,33 @@ fn replay_write(bytes: Vec<u8>, answered: bool) {
         } else {
             "AgAAAAAAAAA="
         };
+        let mut start = "AAAAAAAAAAA=";
+        if attempt != 0 {
+            // A deployment confirms a token this way, before it has run the queries.
+            let confirmed = serde_json::json!({
+                "type": "Transition",
+                "startVersion": {"querySet":0,"ts":start,"identity":0},
+                "endVersion": {"querySet":0,"ts":ts,"identity":0},
+                "modifications": []
+            });
+            h.0.hear_socket(id, message(text(&confirmed.to_string())));
+            assert!(h.0.take_replies().is_empty(), "answered = {answered}");
+            start = ts;
+        }
         let reply = serde_json::json!({
             "type": "Transition",
-            "startVersion": {"querySet":0,"ts":"AAAAAAAAAAA=","identity":0},
+            "startVersion": {"querySet":0,"ts":start,"identity":0},
             "endVersion": {"querySet":1,"ts":ts,"identity":0},
             "modifications": [{"type":"QueryUpdated","queryId":0,"value":[value],"logLines":[],"journal":null}]
         });
-        h.0.hear_socket(id, message(text(&reply.to_string())));
+        if attempt != 0 || shown {
+            h.0.hear_socket(id, message(text(&reply.to_string())));
+        }
         now += 1.;
         h.0.drive_timers(now);
         while h.0.run_timer().is_some() {}
         if attempt == 0 {
-            assert_eq!(h.call("watch"), value);
+            assert_eq!(h.call("watch"), if shown { value } else { "nothing" });
             h.start("send");
             let [write] = frames(&mut h).try_into().unwrap();
             assert_eq!(write["udfPath"], "widgets:add");
@@ -387,10 +406,19 @@ fn replay_write(bytes: Vec<u8>, answered: bool) {
             assert!(h.0.take_replies().is_empty());
             h.0.hear_socket(id, SocketEvent::Failed("dropped".into()));
         } else {
-            assert_eq!(h.answer(), value);
+            assert_eq!(h.answer(), format!("{value},{value}"));
             assert_eq!(h.call("watch"), value);
         }
     }
+    h.start("act");
+    let [asked] = frames(&mut h).try_into().unwrap();
+    assert_eq!(
+        (&asked["type"], &asked["udfPath"]),
+        (&"Action".into(), &"widgets:act".into())
+    );
+    let done = serde_json::json!({"type":"ActionResponse","requestId":asked["requestId"],"success":true,"result":"done","logLines":[]});
+    h.0.hear_socket(open, message(text(&done.to_string())));
+    assert_eq!(h.answer(), "done");
     println!("waits before each connection, in ms: {waits:?}");
     // The client doubles a second for each retry and moves it by at most half.
     for (retry, wait) in waits[1..].iter().enumerate() {

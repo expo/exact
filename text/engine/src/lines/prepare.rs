@@ -272,9 +272,7 @@ impl Prepared {
         if one_base {
             bases = Vec::new();
         }
-        let cluster_starts =
-            crate::grapheme::boundary_steps_compact(&flow.text, cells, Some(flow.is_ascii()), work)
-                .await;
+        let cluster_starts = crate::grapheme::GraphemeBounds::for_flow(&flow, work).await;
         let mut itemization =
             itemize::itemize_steps(&flow, styles, &merged, &cluster_starts, shaper, work).await?;
         // Emergency wrapping can emit a break at every grapheme. Reserve
@@ -398,6 +396,9 @@ impl Prepared {
             values: Vec::with_capacity(run_count),
             releases: work.releases.clone(),
         };
+        // A nonzero f32 advance of at least half a pixel is a multiple of
+        // 2^-24. Below 2^28 px the sum and any layout-unit indent fit in f64.
+        let mut exact_advances = true;
         let mut run_payload_bytes: usize = 0;
         let mut prefix = crate::work::filled(work, 0., cells + 1).await;
         let primary = shaper.primary(&styles[0].font);
@@ -490,6 +491,7 @@ impl Prepared {
             for chunk in shaped.glyphs.chunks(256) {
                 charge_chunk!(work, chunk.len());
                 for glyph in chunk {
+                    exact_advances &= glyph.advance == 0. || glyph.advance >= 0.5;
                     prefix[flow.index(glyph.cluster as usize) + 1] += f64::from(glyph.advance);
                 }
             }
@@ -506,10 +508,7 @@ impl Prepared {
             run_payload_bytes = run_payload_bytes
                 .saturating_add(cached.glyphs.len() * core::mem::size_of::<Glyph>())
                 .saturating_add(cached.clusters.as_ref().map_or(0, |c| c.len() * 4))
-                .saturating_add(match &cached.safe {
-                    shaping::SafeBits::Heap(w) => w.len() * 8,
-                    _ => 0,
-                });
+                .saturating_add(cached.safe.heap_bytes() + cached.cuts.heap_bytes());
             runs.push(cached);
         }
         if has_letter_spacing {
@@ -580,12 +579,10 @@ impl Prepared {
             cells <= 1024 && !has_edges && !flow.has_place && !flow.has_paint_positions;
         let mut trim_end = prefix_table::<u32>(cells, !inline_trims);
         let mut trim_end_identity = true;
-        let mut all_text_no_shy = true;
         let mut all_at_base = resolved_default_base <= 1;
         let mut follows_space = false;
         for (i, &c) in flow.cells.iter().enumerate() {
             charge!(work);
-            all_text_no_shy &= c.is_text() && c.ch() != '\u{ad}';
             all_at_base &= resolved_default_base == 0 || merged.level(i) == Some(1);
             let c_style = flow.style(i);
             let ew = if has_edges { edge_width[i] } else { (0., 0.) };
@@ -746,9 +743,8 @@ impl Prepared {
             && !flow.has_place;
         let simple_header = flow.cells.is_empty()
             || (shaper_caps.unsafe_to_break
-                && shaper_caps.unsafe_to_concat
                 && owned_styles.len() == 1
-                && all_text_no_shy
+                && !flow.has_non_text
                 && all_at_base
                 && bases.is_empty()
                 && plain_measure
@@ -854,6 +850,7 @@ impl Prepared {
             direction: settings.direction,
             joining: settings.joining,
             shaper_caps,
+            exact_advances: exact_advances && prefix[cells] < f64::from(1u32 << 28),
             all_breaks_prefix_exact,
             soft_breaks_prefix_exact,
             plain_prefix_header: simple_header,

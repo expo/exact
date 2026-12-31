@@ -1,17 +1,17 @@
 //! Colour pictures are resampled and filtered in linear light before storage.
 
-use crate::{compress, png, Fault, Seeds};
-use exact_game_asset::model_picture::{self, Encoding, CLASSES};
+use crate::{compress, Fault, Seeds};
+use exact_game_asset::model_picture::{self, Encoding, USUAL};
 use exact_game_asset::AssetBundle;
-use exact_game_core::math;
+use exact_game_glb::picture::{build_rgba_chain, first_level, picture_fault, resample};
 
-/// Decodes a PNG once, refusing its dimensions before allocating its pixels,
+/// Decodes a PNG or JPEG once, refusing its dimensions before allocating its pixels,
 /// and emits a version-1 uncompressed RGBA8 mip chain.
 pub fn bake(bytes: &[u8], srgb: bool, seeds: Seeds) -> Result<Vec<u8>, Fault> {
     bake_encoded(bytes, srgb, Encoding::Rgba8, seeds)
 }
 
-/// Decodes a PNG (or validates a bounded pre-encoded KTX2 matching `encoding`)
+/// Decodes a PNG or JPEG (or validates a bounded pre-encoded KTX2 matching `encoding`)
 /// and emits a validated `EXAR` v1 (RGBA8) or v2 (ASTC 4×4, ASTC 8×8, BC7) mip chain.
 pub fn bake_encoded(
     bytes: &[u8],
@@ -20,127 +20,41 @@ pub fn bake_encoded(
     seeds: Seeds,
 ) -> Result<Vec<u8>, Fault> {
     if bytes.starts_with(&compress::KTX2_MAGIC) {
-        let (found, record) = compress::ingest_ktx2(bytes, srgb)?;
-        if found != encoding {
-            return Err(Fault::new(
-                "A-model-picture",
-                format!("KTX2 encoding `{found:?}` does not match requested `{encoding:?}`"),
-                "supply a KTX2 matching the requested encoding, or encode from PNG",
-            ));
-        }
-        return Ok(record);
+        return bake_ktx2_as(bytes, srgb, encoding, USUAL);
     }
-    let (size, all) = build_rgba_chain(bytes, srgb, seeds)?;
+    let (size, all) = build_rgba_chain(bytes, srgb, USUAL, seeds)?;
     compress::encode_chain(&all, size, srgb, encoding)
+}
+
+/// The record of a KTX2 file, which must hold `encoding` at no more than
+/// `largest` pixels a side.
+pub(crate) fn bake_ktx2_as(
+    bytes: &[u8],
+    srgb: bool,
+    encoding: Encoding,
+    largest: u32,
+) -> Result<Vec<u8>, Fault> {
+    let (found, record) = compress::ingest_ktx2(bytes, srgb, largest)?;
+    if found != encoding {
+        return Err(Fault::new(
+            "A-model-picture",
+            format!("KTX2 encoding `{found:?}` does not match requested `{encoding:?}`"),
+            "supply a KTX2 matching the requested encoding, or encode from PNG",
+        ));
+    }
+    Ok(record)
 }
 
 /// Validates and converts an uncompressed, top-left, complete-mip KTX2 file
 /// (`ASTC 4×4`, `ASTC 8×8`, or `BC7`) into an `EXAR` v2 model-picture record.
 pub fn bake_ktx2(bytes: &[u8], srgb: bool) -> Result<Vec<u8>, Fault> {
-    compress::ingest_ktx2(bytes, srgb).map(|(_, record)| record)
+    compress::ingest_ktx2(bytes, srgb, USUAL).map(|(_, record)| record)
 }
 
-/// Decodes a PNG and resamples its complete RGBA8 mip chain (exact IEEE `f32`,
-/// no FMA, `exact_game_core::math::powf`) so multiple encodings share one decode.
-pub(crate) fn build_rgba_chain(
-    bytes: &[u8],
-    srgb: bool,
-    seeds: Seeds,
-) -> Result<(u32, Vec<u8>), Fault> {
-    let (size, mut all, linear) = first_level(bytes, srgb, seeds)?;
-    all.reserve_exact(Encoding::Rgba8.chain_bytes(size) - all.len());
-    let mut start = 0;
-    let mut side = size;
-    while side > 1 {
-        let next = resample(&all[start..], [side, side], side / 2, &linear);
-        start = all.len();
-        all.extend(next);
-        side /= 2;
-    }
-    Ok((size, all))
-}
-
-fn picture_fault(why: String) -> Fault {
-    Fault::new(
-        "A-model-picture",
-        why,
-        "export a PNG of at most 1024 pixels on either side",
-    )
-}
-
-fn first_level(
-    bytes: &[u8],
-    srgb: bool,
-    seeds: Seeds,
-) -> Result<(u32, Vec<u8>, [f32; 256]), Fault> {
-    let [width, height] = png::size(bytes, seeds).map_err(picture_fault)?;
-    let size = CLASSES
-        .into_iter()
-        .find(|n| width.max(height) <= *n)
-        .ok_or_else(|| picture_fault("picture exceeds the largest size class".into()))?;
-    let img = png::decode(bytes, seeds).map_err(picture_fault)?;
-    let linear: [f32; 256] = std::array::from_fn(|i| {
-        let s = i as f32 / 255.0;
-        if !srgb {
-            s
-        } else if s <= 0.04045 {
-            s / 12.92
-        } else {
-            math::powf((s + 0.055) / 1.055, 2.4)
-        }
-    });
-    let level = if [width, height] == [size; 2] {
-        img.rgba
-    } else {
-        resample(&img.rgba, [width, height], size, &linear)
-    };
-    Ok((size, level, linear))
-}
-
-fn resample(pixels: &[u8], source: [u32; 2], size: u32, linear: &[f32; 256]) -> Vec<u8> {
-    let encode = |f: f32| {
-        let hi = linear.partition_point(|v| *v < f).clamp(1, 255);
-        if f - linear[hi - 1] < linear[hi] - f {
-            (hi - 1) as u8
-        } else {
-            hi as u8
-        }
-    };
-    let axis = |extent: u32| {
-        (0..size).map(move |i| {
-            let at = (i as f32 + 0.5) * extent as f32 / size as f32 - 0.5;
-            let base = math::floor(at) as i32;
-            let f = at - base as f32;
-            let index = |x: i32| x.clamp(0, extent as i32 - 1) as usize;
-            [(index(base), 1.0 - f), (index(base + 1), f)]
-        })
-    };
-    let columns: Vec<_> = axis(source[0]).collect();
-    let mut out = Vec::with_capacity((size * size * 4) as usize);
-    for rows in axis(source[1]) {
-        for &column in &columns {
-            let mut value = [0.0f32; 4];
-            for (y, wy) in rows {
-                for (x, wx) in column {
-                    let p = &pixels[(y * source[0] as usize + x) * 4..][..4];
-                    let weight = wx * wy;
-                    for k in 0..3 {
-                        value[k] += weight * linear[p[k] as usize];
-                    }
-                    value[3] += weight * (p[3] as f32 / 255.0);
-                }
-            }
-            out.extend(value[..3].iter().map(|v| encode(*v)));
-            out.push((value[3] * 255.0 + 0.5) as u8);
-        }
-    }
-    out
-}
-
-/// Decodes a PNG once, generates a linear-light mip chain, and encodes every mip
+/// Decodes a PNG or JPEG once, generates a linear-light mip chain, and encodes every mip
 /// level as deterministic pure-integer ASTC 4x4 LDR (`Encoding::Astc4x4`, LLP 1226.001 D2).
 pub fn bake_astc4x4(bytes: &[u8], srgb: bool, seeds: Seeds) -> Result<Vec<u8>, Fault> {
-    let (size, mut level, linear) = first_level(bytes, srgb, seeds)?;
+    let (size, mut level, linear) = first_level(bytes, srgb, USUAL, seeds)?;
     let mut all_blocks = Vec::with_capacity(model_picture::Encoding::Astc4x4.chain_bytes(size));
     let mut side = size;
     loop {
@@ -148,7 +62,7 @@ pub fn bake_astc4x4(bytes: &[u8], srgb: bool, seeds: Seeds) -> Result<Vec<u8>, F
         if side == 1 {
             break;
         }
-        level = resample(&level, [side, side], side / 2, &linear);
+        level = resample(&level, [side; 2], [side / 2; 2], &linear);
         side /= 2;
     }
     model_picture::write_encoded(size, srgb, model_picture::Encoding::Astc4x4, &all_blocks)

@@ -3,18 +3,12 @@
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
-use crate::*;
+use crate::{walk::input_read, *};
+use alloc::borrow::Cow;
 use exact_sort::SmallSort;
 
 /// Each scroller's live offset, which the platform owns while it scrolls.
 pub type Offset<'a> = &'a dyn Fn(u32) -> (f32, f32);
-
-pub(crate) fn input_read<T>(facts: Option<&Facts>, read: impl FnOnce() -> T) -> T {
-    if let Some(facts) = facts {
-        facts.count_input();
-    }
-    read()
-}
 
 // A modal ends authored inheritance after its own flag.
 pub(crate) fn inert_at(blocked: bool, modal: impl FnOnce() -> bool) -> Option<bool> {
@@ -214,22 +208,34 @@ impl Snapshot {
     /// The accessible name: the authored label, else, for a role named by its content, its
     /// text in reading order. Paragraphs are separated by spaces, inline runs carry their own.
     pub fn name(&self, node: u32) -> Option<String> {
-        self.name_in(node, true)
+        self.name_in(node, true, &mut String::new()).map(Cow::into_owned)
+    }
+
+    /// Borrow a label or single caption from this revision. Only a name
+    /// assembled from several parts needs the caller's buffer.
+    pub fn name_with<'a>(&'a self, node: u32, buffer: &'a mut String) -> Option<&'a str> {
+        match self.name_in(node, true, buffer)? {
+            Cow::Borrowed(s) => Some(s),
+            Cow::Owned(s) => {
+                *buffer = s;
+                Some(buffer)
+            }
+        }
     }
 
     /// The content name for inspection, including covered entry roots and descendants.
     pub fn content_name(&self, node: u32) -> Option<String> {
-        self.name_in(node, false)
+        self.name_in(node, false, &mut String::new()).map(Cow::into_owned)
     }
 
-    fn name_in(&self, node: u32, live: bool) -> Option<String> {
+    fn name_in(&self, node: u32, live: bool, name: &mut String) -> Option<Cow<'_, str>> {
         if let Some((_, label)) = self.row::<Label>(node) {
-            return Some(label.clone());
+            return Some(Cow::Borrowed(label));
         }
         let mut first_part: Option<&str> = None;
-        let mut name = String::new();
+        name.clear();
         if !self.role(node)?.from_content() {
-            return Some(name);
+            return Some(Cow::Borrowed(""));
         }
         let mut in_paragraph = false;
         self.walk_preorder(node, live, &mut |_| {}, &mut |item| {
@@ -247,7 +253,8 @@ impl Snapshot {
                     .parent(id)
                     .and_then(|p| self.item(p))
                     .is_some_and(|parent| parent.node.kind == Kind::Text as u32);
-            let label = self.row::<Label>(id).map(|(_, s)| s.as_str());
+            let label =
+                if id == node { None } else { self.row::<Label>(id).map(|(_, s)| s.as_str()) };
             if let Some(part) = label
                 .or_else(|| self.row::<Text>(id).map(|(_, s)| s.as_str()))
                 .filter(|s| !s.is_empty())
@@ -268,10 +275,10 @@ impl Snapshot {
             }
             label.is_none()
         });
-        if let Some(first) = first_part {
-            return Some(String::from(first));
-        }
-        Some(name)
+        Some(match first_part {
+            Some(first) => Cow::Borrowed(first),
+            None => Cow::Owned(core::mem::take(name)),
+        })
     }
 
     /// Whether authored inertness or a covered entry prevents input and accessibility.
@@ -581,8 +588,20 @@ impl Snapshot {
                     input_read(facts, || self.row::<crate::Chrome>(item.route))
                 {
                     let bar_visible = if item.flags & (1 << 6) != 0 {
+                        let parent = |node| input_read(facts, || self.parent(node));
+                        let page = parent(item.header);
+                        // A split owns the bar on its column. Only the page with the
+                        // projected header may also supply its bottom toolbar.
+                        let owns = page == Some(item.route)
+                            || cfg!(any(exact_split_detail_bar, not(exact_core_product)))
+                                && chrome.header != 0
+                                && chrome.header != item.header
+                                && page.is_some_and(|id| {
+                                    parent(id) == Some(item.route)
+                                        && parent(chrome.header) == Some(id)
+                                });
                         item.flags & (1 << 7) == 0
-                            && input_read(facts, || self.parent(item.header)) == Some(item.route)
+                            && owns
                             && input_read(facts, || self.role(item.header)) == Some(Role::Toolbar)
                     } else {
                         chrome.bar != 2 && chrome.header == item.header

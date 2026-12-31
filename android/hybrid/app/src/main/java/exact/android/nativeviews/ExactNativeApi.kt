@@ -165,6 +165,23 @@ class ExactCallFailure(val code: String, val reason: String, cause: Throwable? =
     }
 }
 
+/** Session service shared by live capture and speech recognition. */
+class ExactMicrophone : AutoCloseable {
+    private var owner: Any? = null
+
+    @Synchronized fun acquire(request: Any): Boolean {
+        if (owner != null && owner !== request) return false
+        owner = request
+        return true
+    }
+
+    @Synchronized fun release(request: Any) {
+        if (owner === request) owner = null
+    }
+
+    @Synchronized override fun close() { owner = null }
+}
+
 /**
  * Session-scoped timing and scheduling surface passed to [ExactModule] (`P12`: zero
  * process-wide mutable state). Safe to invoke `frames()`, `after()`, and `ExactTicket.stop()`

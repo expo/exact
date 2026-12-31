@@ -4,6 +4,24 @@ use exact_core_engine::TerminalCompanion;
 use exact_scene::{fixed::Fixed, PaintOrder, Snapshot};
 use std::collections::BTreeSet;
 
+/// Whether `path` is a page of the app.
+#[cfg(any(feature = "desktop", feature = "reminders"))]
+pub(crate) fn check_path(plan: &exact_plan::Plan, path: &str) -> Result<(), String> {
+    if plan.router.is_none() {
+        return if path == "/" {
+            Ok(())
+        } else {
+            Err("Use / for an application without routes.".into())
+        };
+    }
+    let (routes, _) = (exact_core_plan::ROUTES.launch)(plan, path)?;
+    // The launch table records some refusals alongside a fallback root.
+    if routes.launch_refusal().is_some() || routes.canonical_url(path).is_err() {
+        return Err("Use a path and query declared by this application.".into());
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 pub(crate) struct Navigation {
     pub hidden: BTreeSet<u32>,
@@ -39,22 +57,21 @@ impl Navigation {
         // An inactive panel can still cover the editor before any of its
         // routes mount. Multiple tabs can also share one visible panel.
         if active.is_some() {
-            let mut panels = std::collections::BTreeMap::<&str, bool>::new();
-            for (&node, meta) in &companion.nodes {
-                let Some(name) = meta.controls.as_deref() else {
-                    continue;
-                };
-                if scene.role(node) == Some(exact_scene::Role::Tab) {
-                    let active = scene
-                        .row::<exact_scene::Authored>(node)
-                        .is_some_and(|(a, _)| a.state & exact_scene::state::SELECTED != 0);
-                    *panels.entry(name).or_default() |= active;
+            use exact_scene::{state, Authored, Role};
+            let mut tabs = std::collections::BTreeMap::<&str, bool>::new();
+            let mut panels = Vec::new();
+            for (row, _) in scene.rows::<Authored>().values() {
+                if row.role == Role::Tab as u32 {
+                    if let Some(id) = companion.node(row.node).and_then(|m| m.controls.as_deref()) {
+                        *tabs.entry(id).or_default() |= row.state & state::SELECTED != 0;
+                    }
+                } else if row.role == Role::Tabpanel as u32 {
+                    panels.push(row.node);
                 }
             }
-            for (&node, meta) in &companion.nodes {
-                if meta.id.as_deref().and_then(|id| panels.get(id)) == Some(&false)
-                    && scene.role(node) == Some(exact_scene::Role::Tabpanel)
-                {
+            for node in panels {
+                let id = companion.node(node).and_then(|m| m.id.as_deref());
+                if id.and_then(|id| tabs.get(id)) == Some(&false) {
                     result.hidden.insert(node);
                 }
             }
@@ -120,10 +137,11 @@ impl Navigation {
             {
                 continue;
             }
-            let local = palette.at(scene, companion, Some(node));
-            let Some(p) = local.box_paint(scene, node) else {
+            let Some((paint, _)) = scene.row::<exact_scene::Paint>(node) else {
                 continue;
             };
+            let local = palette.at(scene, companion, Some(node));
+            let p = local.resolve(scene, node, *paint);
             if p.background_light & 255 != 255
                 || p.top_left_x > 0.
                 || p.top_right_x > 0.

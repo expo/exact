@@ -114,6 +114,8 @@ pub struct World {
     pub(crate) unanswered: BTreeSet<String>,
     /// Sources that native code answers. `answers` runs only the app's own functions.
     pub(crate) module_sources: BTreeSet<String>,
+    /// Answers calls that Contract makes to native code.
+    pub(crate) direct: Option<exact_session::test_driver::DirectAnswers>,
     pub(crate) accounts: std::collections::HashMap<String, Reply>,
     answers: Option<Box<dyn Answers>>,
     /// By source, arguments and, where the reply depends on it, target.
@@ -141,7 +143,7 @@ pub struct CallReleases<C> {
     pub cancelled: BTreeSet<u64>,
     pub cancelled_at_release: BTreeSet<u64>,
     pub held: BTreeSet<u64>,
-    /// Calls that wait for HTTP.
+    /// Calls that wait for HTTP or for native code.
     withheld: BTreeSet<u64>,
     pub earlier: BTreeMap<u64, u64>,
     last_by_target: BTreeMap<String, u64>,
@@ -311,8 +313,7 @@ impl World {
                                     work.calls.answered += 1;
                                 }
                             }
-                            Ok(None) => drop(work.calls.withheld.insert(ticket)),
-                            Err(_) => {}
+                            Ok(None) | Err(_) => drop(work.calls.withheld.insert(ticket)),
                         }
                     }
                 }
@@ -344,6 +345,10 @@ impl World {
         let cache_stateful = false;
         if let Some(reply) = self.accounts.get(&call.source) {
             return Ok(Some(reply.clone()));
+        }
+        let direct = self.direct.as_ref().and_then(|answer| answer(&call.source, &call.args));
+        if direct.is_some() {
+            return Ok(direct);
         }
         let Some(answers) =
             self.answers.as_mut().filter(|_| !self.module_sources.contains(&call.source))

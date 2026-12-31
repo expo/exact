@@ -20,7 +20,11 @@ pub(super) fn compile_positional_prop(
     locals: u16,
 ) -> Result<exact_plan::Code, LowerError> {
     let (mut asm, mut depth) = (Asm::new(), locals);
-    let ty = expr::compile(l, &mut asm, expr, scope, &mut depth)?;
+    let ty = if prop == exact_kernel_style::PropId::Text {
+        l.sharing_general(|l| expr::compile(l, &mut asm, expr, scope, &mut depth))?
+    } else {
+        expr::compile(l, &mut asm, expr, scope, &mut depth)?
+    };
     values::check_prop_value(&l.cx, tag, expr, expr.span(), prop, &ty)?;
     if prop == exact_kernel_style::PropId::Text && ty == Ty::Number {
         asm.call(exact_plan::Stdlib::ToString);
@@ -423,9 +427,9 @@ impl Lowerer<'_> {
                 return Ok(());
             }
             "decorations" => return self.bind_decorations(tag, a, scope, locals, bindings),
+            // `none` is the default, so no host reads it.
             "markup"
-                if tag == "textarea"
-                    && siblings.iter().any(|a| a.name == "atoms")
+                if (tags::paragraph(tag) || tag == "textarea")
                     && matches!(&a.value, Expr::Str(m, _) if m == "none") =>
             {
                 return Ok(())
@@ -658,8 +662,8 @@ impl Lowerer<'_> {
             );
         }
         // @ref LLP 1048.003 D1 — a document's metadata, and nothing else.
-        let head_field =
-            tags::HEAD_FIELDS.contains(&a.name.as_str()) && !(a.name == "title" && tag != "head");
+        let head_field = crate::style_names::contains!(tags::HEAD_FIELDS, a.name.as_str())
+            && !(a.name == "title" && tag != "head");
         if head_field != (tag == "head") {
             return err(
                 "lower-attr-tag",
@@ -945,7 +949,7 @@ impl Lowerer<'_> {
                         _ => value,
                     };
                     let (code, ty) = self.typed_value(value, scope, locals, motion)?;
-                    self.check_style(a, rows, &ty, font, scope)?;
+                    self.check_style_binding(a, rows, &ty, font, scope)?;
                     if *rows == [StyleId::Scale] {
                         self.check_factors(a, &ty, siblings, scope)?;
                     }
@@ -1121,6 +1125,19 @@ impl Lowerer<'_> {
                 if prop == PropId::ListRotor {
                     if let Some(sites) = &mut self.sites {
                         sites.list_rotors.get_or_insert(a.span);
+                    }
+                    if let Expr::Call(_, fields, _) = &a.value {
+                        let (mut asm, mut depth) = (Asm::new(), locals);
+                        expr::compile(self, &mut asm, &fields[0], scope, &mut depth)?;
+                        asm.call(exact_plan::Stdlib::EncodeURIComponent);
+                        asm.str(self.b.str("\n"));
+                        asm.simple(exact_plan::Opcode::Concat);
+                        expr::compile(self, &mut asm, &fields[1], scope, &mut depth)?;
+                        self.encode_list(&mut asm, a.span, &mut depth)?;
+                        asm.simple(exact_plan::Opcode::Concat);
+                        // The list owns this declaration. A membership test on a row is inherited.
+                        bindings.push(prop_row(prop, self.b.code(asm), true));
+                        return Ok(());
                     }
                 }
                 if prop == PropId::AccessibilityInputLabels {

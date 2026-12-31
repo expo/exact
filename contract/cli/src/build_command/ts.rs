@@ -83,6 +83,16 @@ fn decode_hex(hex: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+fn encode_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
 pub(super) fn build(
     options: &Options<'_>,
     plan: &exact_plan::Plan,
@@ -119,7 +129,22 @@ pub(super) fn build(
     } else {
         None
     };
-    let request = json!({
+    let direct_hex = if stateless_native
+        && options.target == Some("android")
+        && exact_library_build::file(parent(module)).is_some()
+    {
+        let inspected = exact_library_build::direct::inspect(parent(module))
+            .map_err(|why| error("contract-app-code", why, module.to_str()))?;
+        let trailer = exact_js_api::direct::DirectTrailer {
+            tables: inspected.tables,
+            functions: inspected.functions,
+        };
+        Some(encode_hex(&trailer.encode()))
+    } else {
+        None
+    };
+    let direct = direct_hex.is_some();
+    let mut request = json!({
         "stateless_native": stateless_native,
         "actor": actor,
         "actor_native": actor_native,
@@ -137,7 +162,13 @@ pub(super) fn build(
         "skip_typecheck": options.skip_typecheck,
         "source_map": options.map.is_some(),
         "reserved": reserved,
+        "direct_hex": direct_hex,
     });
+    // The program refuses a field that it does not know, so it gets only those that this app needs.
+    request
+        .as_object_mut()
+        .unwrap()
+        .retain(|_, value| !value.is_null());
     let io_error = |message| error("contract-ts-driver", message, module.to_str());
     let request = serde_json::to_vec(&request).map_err(|e| io_error(e.to_string()))?;
     let mut child = Command::new(driver)
@@ -151,12 +182,25 @@ pub(super) fn build(
         .wait_with_output()
         .map_err(|e| io_error(e.to_string()))?;
     if !response.status.success() {
-        return Err(io_error(String::from_utf8_lossy(&response.stderr).into()));
+        let message = String::from_utf8_lossy(&response.stderr);
+        return Err(io_error(if message.contains("unknown field") {
+            crate::ts_driver::outdated()
+        } else {
+            message.into()
+        }));
     }
     written.map_err(|e| io_error(e.to_string()))?;
     let response: Result<Vec<Option<String>>, Value> = serde_json::from_slice(&response.stdout)
         .map_err(|e| io_error(format!("invalid TypeScript driver result: {e}")))?;
     let parts = response.map_err(|refusal| {
+        // A program from before `exact:app` ignores the declarations that it was sent.
+        if direct
+            && refusal["message"]
+                .as_str()
+                .is_some_and(|why| why.contains("Cannot find module 'exact:app'"))
+        {
+            return io_error(crate::ts_driver::outdated());
+        }
         let mut diagnostic = error(
             refusal["code"].as_str().unwrap_or("contract-ts-driver"),
             refusal["message"]

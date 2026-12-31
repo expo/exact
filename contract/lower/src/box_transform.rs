@@ -61,8 +61,7 @@ pub(crate) fn lower(
             message: format!("{}; here {clause}", crate::vocab::BOX_TRANSFORM_REFUSAL),
             span: transform.span,
         })?;
-        let moves = transitions(attrs, TransitionProperty::Transform)
-            || transitions(attrs, TransitionProperty::All);
+        let moves = transitions(attrs, TransitionProperty::All);
         lists.retain(|l| !l.0.is_empty());
         if moves && lists.iter().any(|l| !l.matches(&lists[0])) {
             return err(
@@ -114,23 +113,29 @@ impl Lowerer<'_> {
             Ok(())
         })
         .expect("the visit refuses nothing");
-        self.note_lists(&lists);
+        self.note_lists(&lists, false);
     }
 
-    /// Record a `transform` that only the web draws: the first of the app with
-    /// a function that has no row, or else its first list.
-    pub(crate) fn note_lists(&mut self, lists: &[(String, Span)]) {
-        let named = |found: &Option<(Span, Option<String>)>| matches!(found, Some((_, Some(_))));
-        let Some(sites) = self.sites.as_mut().filter(|s| !named(&s.transform)) else {
+    /// Prefer a list with a function the diagnostic can name.
+    pub(crate) fn note_lists(&mut self, lists: &[(String, Span)], animated: bool) {
+        let Some(sites) = self.sites.as_mut() else {
             return;
         };
+        let site = if animated {
+            &mut sites.animated_transform
+        } else {
+            &mut sites.transform
+        };
+        if matches!(site, Some((_, Some(_)))) {
+            return;
+        }
         let odd = lists.iter().find_map(|(text, span)| {
             let mut names = text.split([' ', '(']);
             let name = names.find(|n| n.starts_with("skew") || *n == "matrix")?;
             Some((*span, Some(name.to_owned())))
         });
         let first = lists.first().map(|(_, span)| (*span, None));
-        sites.transform = odd.or(sites.transform.take()).or(first);
+        *site = odd.or(site.take()).or(first);
     }
 }
 
@@ -384,7 +389,7 @@ fn each(text: &str, mut visit: impl FnMut(&str, &str) -> Result<(), String>) -> 
         let Some(open) = rest.find('(') else {
             return Err(format!("`{rest}` is not a transform function"));
         };
-        let name = rest[..open].trim();
+        let name = &rest[..open];
         let mut depth = 0i32;
         let close = rest[open..].find(|c| {
             depth += i32::from(c == '(') - i32::from(c == ')');

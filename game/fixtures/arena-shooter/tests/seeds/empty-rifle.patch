@@ -1,5 +1,5 @@
-# test: --test scenarios recording_replays_every_kill_across_rounds
-# test: --test bots on_target_bot_with_an_empty_rifle_holds_fire
+# test: --test all scenarios::recording_replays_every_kill_across_rounds
+# test: --test all bots::on_target_bot_with_an_empty_rifle_holds_fire
 --- a/game/fixtures/arena-shooter/src/bots.rs
 +++ b/game/fixtures/arena-shooter/src/bots.rs
 @@ -151,4 +151,3 @@

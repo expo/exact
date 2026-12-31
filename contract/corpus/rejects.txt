@@ -3773,6 +3773,17 @@ component App:
 component App:
   derive outer = pending(saved) ? 1 : 0
 ---
+== type-placeholder-fn
+type Radio = {
+  on: bool,
+  title: string,
+}
+fn silent() -> Radio = Radio(on=false, title="Off")
+component App:
+  resource radio = radioOf() as shape Radio else silent()
+  view:
+    text radio.title
+---
 == type-placeholder-shape
 type Todo = {
   title: string,

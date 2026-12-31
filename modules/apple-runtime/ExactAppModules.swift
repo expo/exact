@@ -5,6 +5,11 @@ import QuartzCore
   import AppKit
   public typealias ExactNativeView = NSView
 
+  /// Ask the enclosing host whether Tab visits buttons in this window.
+  @MainActor public protocol ExactButtonNavigation: AnyObject {
+    var visitsButtons: Bool { get }
+  }
+
   @MainActor public protocol ExactRouteHost: AnyObject {
     func mountRoute(_ path: String?, in container: NSView, for context: ExactModuleContext) throws
     func unmountRoutes(for context: ExactModuleContext)
@@ -26,7 +31,7 @@ import QuartzCore
     func markText(_ range: NSRange)
   }
 
-  /// Offer a context menu or selection popup to a loaded module in this window.
+  /// Offer a context menu, a page button's menu or a selection popup to a loaded module in this window.
   /// Return false to leave tracking to AppKit. On acceptance, finish once
   /// with an original leaf item or nil on dismissal. Leave the menu intact.
   @MainActor
@@ -135,19 +140,25 @@ public struct ExactFrameTick {
 @MainActor
 public final class ExactModuleContext {
   weak var services: AnyObject?
+
+  /// The preview's private folder or the directory chosen with `exact dev macos --data-dir`.
+  public var developmentDataDirectory: URL? {
+    #if EXACT_MAC_DEVELOPMENT
+      ProcessInfo.processInfo.environment["EXACT_MAC_DEVELOPMENT_DATA"].map {
+        URL(fileURLWithPath: $0, isDirectory: true)
+      }
+    #elseif EXACT_SIMULATOR_DEVELOPMENT
+      guard let index = CommandLine.arguments.firstIndex(of: "--preview-data"),
+        index + 1 < CommandLine.arguments.count
+      else { return nil }
+      return URL(fileURLWithPath: CommandLine.arguments[index + 1], isDirectory: true)
+    #else
+      nil
+    #endif
+  }
+
   #if os(macOS)
     public weak var displayView: NSView?
-
-    /// The folder selected by `exact dev macos --data-dir`. Providers opt in before opening files.
-    public var developmentDataDirectory: URL? {
-      #if EXACT_MAC_DEVELOPMENT
-        ProcessInfo.processInfo.environment["EXACT_MAC_DEVELOPMENT_DATA"].map {
-          URL(fileURLWithPath: $0, isDirectory: true)
-        }
-      #else
-        nil
-      #endif
-    }
 
     /// Mount one rooted route in an empty provider view. Passing nil releases it.
     public func setRoute(_ path: String?, in container: ExactNativeView) throws {
@@ -437,6 +448,12 @@ open class ExactNativeInstance {
     /// The mounted view or its descendant to visit on Tab. Return nil to skip this instance.
     /// The host reads this again on traversal, so a module can replace its document in place.
     open var keyView: NSView? { nil }
+
+    /// Reply once with an image of the view's bounds for a page capture.
+    /// Reply with nil to use AppKit drawing. The host ignores late replies.
+    open func snapshot(_ reply: @escaping @MainActor (NSImage?) -> Void) {
+      reply(nil)
+    }
   #else
     /// The scroll view that drives the navigation bar when this widget fills a page.
     /// Return the root or a descendant, such as a web view’s scroll view.

@@ -1,10 +1,11 @@
 //! The session actor of `app.ts` (LLP 1192 D1) in a test. It keeps its module between calls, on
 //! the thread that also runs the other functions, so one of those keeps it waiting as on a
 //! device. A request belongs to the actor and outlives the call that made it.
-use super::{open, Faults, HttpRequest, HttpTransport, Local, Reply, Step, Transport};
+use super::{open, thrown, Faults, HttpRequest, HttpTransport, Local, Reply, Step, Transport};
 use exact_js_api::{EngineConfig, ExecutionMode};
 use exact_js_ibex::actor::http::{Fetch, FetchReply};
 use exact_js_ibex::actor::sockets::{SocketEvent, SocketRequest};
+use exact_js_ibex::actor::{ActorRead, ActorTicket};
 use exact_js_ibex::{actor::ActorOperation, IbexActorRuntime, IbexAppCarrier, LocalRequest};
 use std::collections::BTreeMap;
 use std::sync::mpsc::{channel, Receiver, SyncSender};
@@ -16,6 +17,8 @@ pub(super) enum Input {
         source: String,
         args: Vec<u8>,
     },
+    Read(u64, ActorTicket),
+    Cancel(ActorTicket),
     Fetched(FetchReply),
     /// Answer an operation of a module.
     Operation(ActorOperation, LocalRequest),
@@ -31,7 +34,10 @@ pub(super) enum Input {
 #[derive(Default)]
 pub(super) struct Turn {
     /// The answers, by the keys of their calls.
+    pub reads: Vec<(u64, ActorTicket, ActorRead)>,
     pub replies: Vec<(u64, Reply)>,
+    /// The calls that ended in this turn, and what they threw. Their answers can come later.
+    pub settled: Vec<(u64, Option<String>)>,
     pub fetches: Vec<Fetch>,
     pub operations: Vec<(ActorOperation, LocalRequest)>,
     pub sockets: Vec<(u64, SocketRequest)>,
@@ -70,15 +76,22 @@ impl Actor {
         let mut turn = Turn::default();
         self.vm.drive_timers(now_ms);
         let instance = self.vm.instance();
+        let waited = self.vm.replies().len();
         match input {
             Input::Call { key, source, args } => {
                 match (self.vm).start_local_call(&instance, app, &source, &args) {
                     Ok(ticket) => drop(self.calls.insert(ticket.id, key)),
                     Err(fault) => {
                         let reply = Reply::Called(Err(fault.to_call_failure(&source)));
+                        turn.settled.push((key, thrown(&reply).map(str::to_owned)));
                         turn.replies.push((key, reply));
                     }
                 }
+            }
+            Input::Read(_, ticket) => self.vm.resume_read(&ticket, false),
+            Input::Cancel(ticket) => {
+                self.vm.resume_read(&ticket, true);
+                self.calls.remove(&ticket.id);
             }
             Input::Fetched(reply) => self.vm.complete_fetch(reply),
             Input::Operation(operation, request) => {
@@ -94,12 +107,32 @@ impl Actor {
         turn.operations = self.vm.take_requests();
         turn.fetches = std::iter::from_fn(|| self.vm.take_fetch()).collect();
         turn.ended = self.vm.instance() != instance;
+        for (ticket, read) in self.vm.take_reads() {
+            if let Some(&key) = self.calls.get(&ticket.id) {
+                if matches!(read, ActorRead::End) {
+                    self.calls.remove(&ticket.id);
+                }
+                turn.reads.push((key, ticket, read));
+            }
+        }
+        let settled = self.vm.replies()[waited..].iter();
+        let settled = settled.filter_map(|(ticket, reply)| {
+            let key = *self.calls.get(&ticket.id)?;
+            Some((key, thrown(reply).map(str::to_owned)))
+        });
+        turn.settled.extend(settled);
         let answered = self.vm.take_replies().into_iter();
         let answered = answered.filter_map(|(t, reply)| Some((self.calls.remove(&t.id)?, reply)));
         turn.replies.extend(answered);
         let faults = self.vm.take_diagnostics().into_iter();
         turn.faults = faults.map(|(_, fault)| fault.to_string()).collect();
         turn
+    }
+}
+
+impl Drop for Actor {
+    fn drop(&mut self) {
+        self.vm.begin_shutdown();
     }
 }
 

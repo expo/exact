@@ -5,11 +5,24 @@ use super::*;
 #[cfg(any(not(exact_core_product), feature = "app-modules"))]
 pub(super) fn check_emissions(p: &Plan, host: AdmissionHost) -> Result<(), String> {
     for row in &p.module_events {
-        if p.str(row.raised) != "emit" {
-            continue;
-        }
+        let raised = p.str(row.raised);
         let package = p.str(row.package);
         let name = p.str(row.declared);
+        let push = package == catalog::NOTIFICATIONS_PACKAGE && name == "pushmessage";
+        if push || raised == "wake" {
+            if !push
+                || raised != "wake"
+                || row.hold != 1
+                || row.budget != 25_000
+                || !matches!(host, AdmissionHost::UIKit | AdmissionHost::Portable)
+            {
+                return Err(format!("Unsupported `{package}` event `{name}`. Remove the binding or rebuild with pushmessage as a 25-second wake for standalone iOS."));
+            }
+            continue;
+        }
+        if raised != "emit" {
+            continue;
+        }
         let supported = catalog::EMITTED
             .iter()
             .any(|&(provider, event, hold, ios, mac)| {
@@ -51,13 +64,23 @@ pub(super) fn inspect<const SELECT: u32>(
     for event in &p.module_events {
         let raised = p.str(event.raised);
         let supported = raised == "activation"
-            || cfg!(any(not(exact_core_product), feature = "app-modules")) && raised == "emit";
-        if !matches!(
-            host,
-            AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Portable
-        ) || !supported
-            || p.action(event.action).params.len > 1
-        {
+            || cfg!(any(not(exact_core_product), feature = "app-modules"))
+                && matches!(raised, "emit" | "wake");
+        let reminder_click = raised == "activation"
+            && p.str(event.package) == catalog::NOTIFICATIONS_PACKAGE
+            && p.str(event.declared) == "notificationclick";
+        let delivers = match host.presenter() {
+            AdmissionHost::AndroidCanvas => {
+                cfg!(any(not(exact_core_product), exact_reminder_clicks)) && reminder_click
+            }
+            AdmissionHost::Gtk => {
+                cfg!(any(not(exact_core_product), feature = "app-modules")) && reminder_click
+            }
+            AdmissionHost::UIKit | AdmissionHost::AppKit | AdmissionHost::Portable => supported,
+            #[cfg(any(not(exact_core_product), exact_android_placement))]
+            AdmissionHost::AndroidHybrid => false,
+        };
+        if !delivers || p.action(event.action).params.len > 1 {
             record("completion.module_events", 1);
         }
     }

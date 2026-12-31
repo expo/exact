@@ -262,7 +262,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 &core.view.sites.roots,
             )?;
         prepared.sites.back_guards = core.view.sites.back_guards;
-        prepared.sites.drawn_bars = core.view.sites.drawn_bars;
+        prepared.sites.set_drawn_bars(core.view.sites.drawn_bars());
         #[cfg(exact_canvas_images)]
         {
             prepared.sites.portable_symbols = core.view.sites.portable_symbols;
@@ -483,6 +483,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Ok(result)
     }
 
+    /// The core's receipt for the canvas on the screen, which has a revision of its own.
+    pub fn core_receipt(&self, shown: Acknowledgement) -> Acknowledgement {
+        let revision = self.shown.map_or(shown.revision, |s| s.inner);
+        Acknowledgement { revision, ..shown }
+    }
+
     fn current_stamp(&self) -> Option<CoreStamp> {
         let session = self.core.session.as_ref()?;
         let core = session.core();
@@ -563,6 +569,30 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub fn accepts_reply(&self, capability: &DrawingCapability) -> bool {
         matches!(&capability.0, Door::Ordinary(cap, stamp)
             if stamp == self.incarnation.stamp() && self.core.check_reply_admitted(cap).is_ok())
+    }
+
+    /// The decoded plan this drawing session runs.
+    pub fn plan(&self) -> &exact_plan::Plan {
+        self.core.plan()
+    }
+
+    /// Synchronize with sibling auth fences before dequeuing input or landing async replies.
+    pub fn sync_auth_fence(&mut self) -> bool {
+        self.core.sync_auth_fence()
+    }
+
+    /// A reset is local unless the app broadcasts an authentication fence.
+    #[cfg(all(
+        not(exact_core_no_std),
+        any(exact_data_actor, exact_app_library, not(exact_core_product))
+    ))]
+    pub fn navigation_epoch(&self) -> u64 {
+        self.core.navigation_epoch()
+    }
+
+    /// Return the active 32-hex-digit header seal when account mode is enabled.
+    pub fn account_seal(&self) -> Option<&str> {
+        self.core.account_seal()
     }
 
     fn committed_inputs(&mut self) {
@@ -783,7 +813,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let inputs = Self::drawing_inputs_for(&self.core, key, self.platform_accent);
         self.draws.check_layout(key, inputs)?;
         #[cfg(exact_app_calls)]
-        self.draws.check_resources(key, &self.resources)?;
+        {
+            if let Some(session) = &self.core.session {
+                self.resources.observe(session);
+            }
+            self.draws.check_resources(key, &self.resources)?;
+        }
         Ok(())
     }
 
@@ -836,6 +871,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         bands: exact_core_plan::NativeReport<'_>,
     ) -> Verdict {
         self.update_viewport(|core| core.resize_native(sample, gap, bands))
+    }
+
+    pub fn set_window_corners(&mut self, frame: [f32; 4], radii: [f32; 4]) -> Verdict {
+        self.update_viewport(|core| core.set_window_corners(frame, radii))
     }
 
     pub fn set_display_corner(&mut self, radius: Option<f32>) -> Verdict {
@@ -1201,6 +1240,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     for CoreDrawing<DATA, EDITS, ROUTES, SELECT>
 {
     fn take_draws(&mut self) -> Result<Vec<DrawRequest<Self::Capability>>, String> {
+        #[cfg(exact_app_calls)]
+        if let Some(session) = &self.core.session {
+            self.resources.observe(session);
+        }
         self.refresh();
         let Some(session) = &self.core.session else {
             return Ok(vec![]);

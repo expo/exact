@@ -395,7 +395,7 @@ fn exact_build_web_writes_site_and_artifacts_and_refuses_missing_app() {
         "{parsed}"
     );
 
-    // `exact build web --plan` checks host readiness without writing files.
+    // `exact build web --plan` accepts the app without writing files.
     let plan_out = temp.path().join("plan-out");
     let planned = Command::new(env!("CARGO_BIN_EXE_exact"))
         .current_dir(&app)
@@ -418,6 +418,41 @@ fn exact_build_web_writes_site_and_artifacts_and_refuses_missing_app() {
         .output()
         .unwrap();
     assert_ne!(refused.status.code(), Some(0), "missing app must refuse");
+}
+
+#[test]
+fn a_web_build_plan_refuses_the_source_that_the_build_refuses() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(app.path())
+            .args(["build", "web", "--json"])
+            .args(args)
+            .output()
+            .unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        (output.status.code(), report["findings"].clone())
+    };
+    let source = |text: &str| format!("component App:\n  view:\n    column:\n      text {text}\n");
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.example.planned","name":"Planned"}}"#,
+    );
+    write("app.contract", &source("missing"));
+    for flavor in [&[][..], &["--release"]] {
+        let (code, findings) = run(&[flavor, &["--plan"]].concat());
+        assert_eq!(code, Some(1), "{findings}");
+        assert_eq!(findings[0]["range"]["file"], "app.contract", "{findings}");
+        assert_eq!(findings[0]["range"]["line"], 4, "{findings}");
+        assert_eq!((code, findings), run(flavor));
+    }
+    write("app.contract", &source("\"Hi\""));
+    assert_eq!(run(&["--plan"]), (Some(0), serde_json::json!([])));
+    write("app.json", "{");
+    let (code, findings) = run(&["--plan"]);
+    assert_eq!(code, Some(1), "{findings}");
+    assert_eq!((code, findings), run(&[]));
 }
 
 #[test]

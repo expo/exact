@@ -6,6 +6,20 @@ use exact_core::{
 };
 use exact_layout::{LayoutUnit, LeafFailure, LeafMetrics, MeasureLeaf};
 
+/// Whether every byte is an ASCII letter, digit, sign or space.
+fn is_printable_ascii(text: &[u8]) -> bool {
+    const ONE: u64 = u64::from_ne_bytes([1; 8]);
+    const TOP: u64 = ONE << 7;
+    // Of a byte below 0x80, adding 0x60 sets the top bit from 0x20 up, adding 1 only at 0x7f. No
+    // sum of such a byte carries into the next one.
+    let eight = |bytes: &[u8; 8]| {
+        let x = u64::from_ne_bytes(*bytes);
+        (x | x.wrapping_add(ONE)) & TOP == 0 && x.wrapping_add(0x60 * ONE) & TOP == TOP
+    };
+    let (blocks, rest) = text.as_chunks::<8>();
+    blocks.iter().all(eight) && rest.iter().all(|b| (b' '..=b'~').contains(b))
+}
+
 impl CoreLeaf {
     pub(super) fn width_invariant_floor(
         &self,
@@ -71,9 +85,20 @@ impl CoreLeaf {
         (one && (leading.is_some() || self.font.face.family < 8)
             && self.font.white_space() + self.font.text_overflow() == 0
             && typo.is_none_or(plain)
-            && self.text.trim() == &*self.text
-            && self.text.chars().all(expected))
+            // The only white space in letters that are all expected is a space.
+            && !(self.text.starts_with(' ') || self.text.ends_with(' '))
+            && (is_printable_ascii(self.text.as_bytes()) || self.text.chars().all(expected)))
         .then_some(m.width)
+    }
+
+    /// Whether a host gives text on one line the same height with and without a width. Pango cuts
+    /// lines from a clamped text only at a width. Its widest line leaves out a letter spacing that
+    /// it counts where it breaks lines. It can break a line that fits at a soft hyphen, to make room
+    /// for the hyphen.
+    pub(super) fn line_holds(&self, typo: Option<&TypographyRows>) -> bool {
+        !self.font.is_markdown()
+            && typo.is_none_or(|t| t.clamp == 0 && t.spacing == 0)
+            && !self.text.contains('\u{ad}')
     }
 
     /// Whether the text is as narrow as it is wide because no line of it wraps: it is one word, or
@@ -151,6 +176,9 @@ impl MeasureLeaf for TypographicLeaf {
     fn text_can_overflow(&self) -> bool {
         self.base.text_can_overflow()
     }
+    fn is_one_line_wherever_it_fits(&self) -> bool {
+        self.runs.is_none() && self.base.line_holds(self.typography.as_ref())
+    }
     fn first_line(&self) -> i32 {
         self.base.first_line()
     }
@@ -179,5 +207,25 @@ impl MeasureLeaf for TypographicLeaf {
     #[cfg(any(not(exact_core_product), exact_geometry_observers))]
     fn cuts_text(&self, room: [LayoutUnit; 2], ellipsis: bool) -> Result<bool, LeafFailure> {
         super::cut::cuts(self, room, ellipsis)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_text_is_plain_if_each_of_its_bytes_is() {
+    assert!(is_printable_ascii(b""));
+    for len in 1..=17 {
+        for at in 0..len {
+            for byte in 0..=u8::MAX {
+                let mut text = [b' ', b'~'].repeat(9);
+                text[at] = byte;
+                let plain = byte == b' ' || byte.is_ascii_graphic();
+                assert_eq!(
+                    is_printable_ascii(&text[..len]),
+                    plain,
+                    "{byte:#x} {at}/{len}"
+                );
+            }
+        }
     }
 }

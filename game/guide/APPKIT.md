@@ -50,6 +50,66 @@ to publish the opening frame, and advance it with `Session::live`, which takes
 the time in nanoseconds from a clock that never goes back. Call `Session::stop`
 when the view loses focus or becomes inactive.
 
+**Share a transparent picture on macOS or iOS.** Enable `metal` on
+`exact-game-surface`. On the frame thread, pass a fresh boxed `World` with its baked
+Metal shaders to `exact_game_surface::SharedWorld::new(world, view, 3, caps)`. The
+third argument sizes the pool. Match the capabilities used to bake the shaders,
+normally `Capabilities::BASE_INSTANCE` on hardware and `Capabilities::default()` in
+the iOS Simulator. Use a full-size view and draw directly into its final colour
+attachment. A sky or a post effect that writes opaque pixels will still cover the
+background.
+
+Call `frame(clock, [0.0; 4])` to clear to transparent black before drawing. For a
+tinted background, multiply each RGB component by alpha. Supply all four values in
+the range 0 to 1. Any other colour is refused before the world advances. If the pool
+or the GPU submission queue is full, `frame` returns `Ok(None)` without advancing the
+world. Use the frame answer to pace the next turn. Poll until every submitted picture
+arrives, even when the world rests. Each `poll()` returns at most one completed
+`SharedFrame`, in order. A turn without a picture produces none. Start a new world and
+pool on resize or any other failure.
+
+Deliver input, lifecycle events and pressure to the `SharedWorld` itself. Heat lowers the
+rate in the frame answer and leaves the picture at full size, because the pool has one
+size. A world's own pressure hook therefore receives heat as memory pressure.
+
+In your app's Rust bridge, keep each frame under its `submission.0` in a table owned
+by that pool. Keep the table alive until Swift returns every frame. Pass the pool
+handle, the submission number and `std::ptr::from_ref(frame.surface()).cast()` to the
+module. This Swift function opens the same BGRA8 pixels for Metal and Core Video. Use
+whichever view the consumer needs. To read pixels with the CPU, lock the pixel buffer
+or the surface, which waits for any copy back from the graphics memory. On a Mac with
+discrete graphics the texture is managed, and its `getBytes` needs a blit with
+`synchronize(resource:)` first.
+
+```swift
+import CoreVideo
+import IOSurface
+import Metal
+
+func picture(_ address: UnsafeRawPointer, device: MTLDevice) -> (MTLTexture, CVPixelBuffer)? {
+    let surface = Unmanaged<IOSurface>.fromOpaque(address).takeUnretainedValue()
+    let desc = MTLTextureDescriptor.texture2DDescriptor(
+        pixelFormat: .bgra8Unorm, width: surface.width, height: surface.height, mipmapped: false)
+    desc.usage = .shaderRead
+    #if os(macOS)
+        desc.storageMode = device.hasUnifiedMemory ? .shared : .managed
+    #else
+        desc.storageMode = .shared
+    #endif
+    guard let texture = device.makeTexture(descriptor: desc, iosurface: surface, plane: 0)
+    else { return nil }
+    var buffer: Unmanaged<CVPixelBuffer>?
+    let status = CVPixelBufferCreateWithIOSurface(nil, surface, nil, &buffer)
+    guard status == kCVReturnSuccess, let buffer else { return nil }
+    return (texture, buffer.takeRetainedValue())
+}
+```
+
+Return the number to the same pool on failure or after the reader's GPU work or
+encoding completes. Drop the saved frame there. Retaining the texture or pixel buffer
+alone does not reserve the slot. A consumer that accepts the surface directly needs
+neither wrapper.
+
 ## Keep sessions on the main actor
 
 The view owns both handles. Make every call, and drop both sessions, on

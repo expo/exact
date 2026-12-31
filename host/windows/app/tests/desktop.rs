@@ -22,11 +22,17 @@ mod fonts;
 #[cfg(feature = "standard")]
 #[path = "support/hints.rs"]
 mod hints;
+#[path = "support/installed.rs"]
+mod installed;
+use installed::*;
 #[path = "../../tests/desktop/isolated.rs"]
 mod isolated;
 #[cfg(feature = "standard")]
 #[path = "support/keyboard.rs"]
 mod keyboard_events;
+#[cfg(feature = "standard")]
+#[path = "support/menus.rs"]
+mod menus;
 #[cfg(feature = "standard")]
 #[path = "support/pointers.rs"]
 mod pointers;
@@ -41,6 +47,9 @@ mod taskbar;
 #[cfg(feature = "standard")]
 #[path = "support/textarea.rs"]
 mod textarea;
+#[cfg(feature = "standard")]
+#[path = "support/toolbar.rs"]
+mod toolbar;
 #[cfg(feature = "web")]
 #[path = "support/web.rs"]
 mod web;
@@ -84,7 +93,7 @@ impl Window {
     unsafe fn open_dev(desktop: &HSTRING, program: &Path) -> Result<Self> {
         assert!(isolated::private(desktop)?, "not on the private desktop");
         let (process, pid, input) = process::start_dev(desktop, program.to_str().unwrap())?;
-        let mut window = Self::found(process, pid)?;
+        let mut window = Self::found(process, pid, true)?;
         window._input = Some(input);
         Ok(window)
     }
@@ -97,10 +106,10 @@ impl Window {
         assert!(isolated::private(desktop)?, "not on the private desktop");
         let program = program.to_str().unwrap();
         let (process, pid) = process::start_with(desktop, program, "", variables)?;
-        Self::found(process, pid)
+        Self::found(process, pid, true)
     }
 
-    unsafe fn found(process: process::Process, pid: u32) -> Result<Self> {
+    unsafe fn found(process: process::Process, pid: u32, visible: bool) -> Result<Self> {
         let hwnd = until("the app's window", || {
             let mut hwnd = None;
             loop {
@@ -108,7 +117,7 @@ impl Window {
                 hwnd = Some(FindWindowExW(None, hwnd, class, None).ok()?);
                 let mut owner = 0;
                 GetWindowThreadProcessId(hwnd.unwrap(), Some(&mut owner));
-                if owner == pid && IsWindowVisible(hwnd.unwrap()).as_bool() {
+                if owner == pid && IsWindowVisible(hwnd.unwrap()).as_bool() == visible {
                     return hwnd;
                 }
             }
@@ -230,101 +239,36 @@ unsafe fn blank(hwnd: HWND) -> bool {
     same
 }
 
-/// Copy `program` beside a package of `source`, and run `check` against it.
-fn packaged(
-    program: &str,
-    source: &str,
-    check: unsafe fn(&HSTRING, &Path) -> Result<()>,
-) -> Result<()> {
-    installed(program, source, Default::default(), check)
-}
-
-fn installed(
-    program: &str,
-    source: &str,
-    window: exact_windows_api::Window,
-    check: unsafe fn(&HSTRING, &Path) -> Result<()>,
-) -> Result<()> {
-    let root = tempfile::tempdir().unwrap();
-    installed_from(root.path(), program, source, window, check)
-}
-
-fn installed_from(
-    root: &Path,
-    program: &str,
-    source: &str,
-    window: exact_windows_api::Window,
-    check: unsafe fn(&HSTRING, &Path) -> Result<()>,
-) -> Result<()> {
-    let plan = contract::compile(source).unwrap();
-    installed_plan(root, program, source, plan, window, check)
-}
-
-fn installed_plan(
-    root: &Path,
-    program: &str,
-    source: &str,
-    plan: exact_plan::Plan,
-    window: exact_windows_api::Window,
-    check: unsafe fn(&HSTRING, &Path) -> Result<()>,
-) -> Result<()> {
-    let folder = tempfile::tempdir().unwrap();
-    let mut app = App {
-        id: format!("test.exact.desktop{}", std::process::id()),
-        window,
-        ..describe(root, false).unwrap()
-    };
-    let copies = source.contains("copyText(");
-    app.grants = copies
-        .then(|| "clipboard.write".into())
-        .into_iter()
-        .collect();
-    let runner = admit(&plan, &app).unwrap();
-    assert!(program.contains(&runner.program()), "{runner:?}");
-    let art = Art::collect(root, &plan).unwrap();
-    let copy = folder.path().join("App.exe");
-    std::fs::copy(program, &copy).unwrap();
-    let bytes = encode(&app, &plan, &art).unwrap();
-    std::fs::write(folder.path().join("app.exact"), bytes).unwrap();
-    operated(&copy, &app.id, check)
-}
-
-/// The folder of an app that these tests run.
-fn kept(id: &str) -> std::path::PathBuf {
-    let data = std::env::var_os("LOCALAPPDATA").unwrap();
-    Path::new(&data).join("Exact").join("apps").join(id)
-}
-
-/// Clears that folder when the test ends, also when it fails.
-struct Kept(std::path::PathBuf);
-
-impl Drop for Kept {
-    fn drop(&mut self) {
-        // A process that was just ended frees its files a little later.
-        let gone = soon(|| {
-            let _ = std::fs::remove_dir_all(&self.0);
-            (!self.0.exists()).then_some(())
-        });
-        if gone.is_none() {
-            eprintln!("left behind: {}", self.0.display());
-        }
+#[cfg(feature = "video")]
+#[test]
+#[ignore = "requires a private Windows desktop and the H.264 decoder"]
+fn seeded_ended_starts_the_next_part_in_the_packaged_program() -> Result<()> {
+    const PAGE: &str = r#"component App:
+  state start = 0
+  state stop = 2.5
+  state count = 0
+  action next:
+    count = count + 1
+    start = 2.5
+    stop = 4
+  view:
+    column:
+      video "assets/numbers.mp4" muted=true autoplay=true startTime=start endTime=stop ended=next width=128 height=32
+      text `Played ${count}`
+"#;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let window = Window::open_dev(desktop, program)?;
+        window.shows("Played 2");
+        window.close()
     }
-}
-
-/// Run `check` against `program` on a desktop of its own, and forget what the app keeps.
-fn operated(
-    program: &Path,
-    id: &str,
-    check: unsafe fn(&HSTRING, &Path) -> Result<()>,
-) -> Result<()> {
-    let _kept = Kept(kept(id));
-    let desktop = isolated::enter()?;
-    unsafe {
-        CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
-        let result = check(desktop.as_ref(), program);
-        CoUninitialize();
-        result
-    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../web/tests/fixtures/video-part");
+    installed_from(
+        &root,
+        env!("CARGO_BIN_EXE_exact-windows-video"),
+        PAGE,
+        Default::default(),
+        check,
+    )
 }
 
 #[test]
@@ -548,13 +492,36 @@ component App:
         text "Quit"
 "#;
     unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        assert!(isolated::private(desktop)?, "not on the private desktop");
+        let exe = program.to_str().unwrap();
+        let again = || process::start(desktop, exe, "");
+        let hidden = || -> Result<Window> {
+            let (process, pid) = process::launch(desktop, exe, "", None, None, Some(SW_HIDE))?;
+            let window = Window::found(process, pid, false)?;
+            window.shows("Went on true");
+            assert!(!IsWindowVisible(window.hwnd).as_bool());
+            window.shows("Returns 0");
+            assert!(!IsZoomed(window.hwnd).as_bool());
+            Ok(window)
+        };
+        let reopen = |window: Window, maximized: bool| -> Result<()> {
+            ended(&again()?.0)?;
+            window.wait_visible(true);
+            window.shows("Returns 1");
+            assert_eq!(IsZoomed(window.hwnd).as_bool(), maximized);
+            window.press("Quit")?;
+            ended(&window.process)
+        };
+        // The launcher can hide the first window, with or without saved bounds.
+        reopen(hidden()?, false)?;
+        reopen(hidden()?, false)?;
+
         let window = Window::open(desktop, program)?;
         window.shows("Went on false");
         PostMessageW(Some(window.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))?;
         window.wait_visible(false);
         window.shows("Went on true");
 
-        let again = || process::start(desktop, program.to_str().unwrap(), "");
         ended(&again()?.0)?;
         window.wait_visible(true);
         window.shows("Returns 1");
@@ -575,6 +542,47 @@ component App:
         iconic(false);
         window.shows("Returns 2");
 
+        let bounds = |hwnd| -> Result<RECT> {
+            let mut place = WINDOWPLACEMENT {
+                length: size_of::<WINDOWPLACEMENT>() as u32,
+                ..Default::default()
+            };
+            GetWindowPlacement(hwnd, &mut place)?;
+            Ok(place.rcNormalPosition)
+        };
+        SetWindowPos(
+            window.hwnd,
+            None,
+            30,
+            40,
+            640,
+            480,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        )?;
+        let saved = bounds(window.hwnd)?;
+        ShowWindowAsync(window.hwnd, SW_MAXIMIZE).ok()?;
+        until("the window to maximize", || {
+            IsZoomed(window.hwnd).as_bool().then_some(())
+        });
+        window.press("Quit")?;
+        ended(&window.process)?;
+        // Quitting before the first open must preserve the maximized placement.
+        let window = hidden()?;
+        assert_eq!(bounds(window.hwnd)?, saved);
+        window.press("Quit")?;
+        ended(&window.process)?;
+        let window = hidden()?;
+        assert_eq!(bounds(window.hwnd)?, saved);
+        reopen(window, true)?;
+
+        // Request the window as soon as it can answer, before waiting for a frame.
+        let (process, pid) = process::launch(desktop, exe, "", None, None, Some(SW_HIDE))?;
+        until("the first accepted open", || {
+            exact_windows::raise(pid).then_some(())
+        });
+        let window = Window::found(process, pid, true)?;
+        window.shows("Returns 1");
+        assert!(IsZoomed(window.hwnd).as_bool());
         window.press("Quit")?;
         ended(&window.process)?;
 
@@ -729,8 +737,19 @@ fn seeded_an_icon_opens_its_menu_and_brings_the_window_back() -> Result<()> {
 "##;
     unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
         use taskbar::{Taskbar, CLICK, MENU};
+        assert!(isolated::private(desktop)?);
         let taskbar = Taskbar::open(desktop);
-        let window = Window::open(desktop, program)?;
+        // No icon on the first frame, so the window must open.
+        let (process, pid) = process::launch(
+            desktop,
+            program.to_str().unwrap(),
+            "",
+            None,
+            None,
+            Some(SW_HIDE),
+        )?;
+        let window = Window::found(process, pid, true)?;
+        assert!(taskbar.icon().is_none());
         // The action that places the icon may hide the window too.
         window.press("Start")?;
         window.wait_visible(false);
@@ -1397,3 +1416,7 @@ unsafe fn shortcut(desktop: &HSTRING, program: &Path) -> Result<()> {
     TerminateProcess(*window.process.0, 0)?;
     ended(&window.process)
 }
+
+#[cfg(feature = "modules")]
+#[path = "support/queries.rs"]
+mod queries;

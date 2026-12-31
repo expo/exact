@@ -153,6 +153,18 @@ error: fatalError
          modules/dial/ios/Dial.swift:9:1: error: missing return\n\
          /sdk/UIKit.swiftinterface:4:2: note: 'tint' declared here"
     );
+    let absent = |name: &str| {
+        let line =
+            format!("{far}:4:9: error: value of type 'ExactModuleContext' has no member '{name}'");
+        swift_errors(line, &lock)
+    };
+    let said = absent("withFile");
+    assert!(
+        said.starts_with("modules/dial/ios/Dial.swift:4:9: error: ")
+            && said.contains("'withFile'. Declare `requires fs.read` in module.contract"),
+        "{said}"
+    );
+    assert!(absent("other").ends_with("no member 'other'"));
     let crash = "compile Swift package LocalDial: xcrun swiftc refused (signal: 11):\n";
     assert_eq!(swift_errors(crash.into(), &lock), crash);
 }

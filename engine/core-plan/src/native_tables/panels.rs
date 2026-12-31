@@ -2,7 +2,7 @@
 use super::is_popover_hide_action;
 use crate::sites::{node_bindings, BindingKey};
 use exact_plan::{BindingsRow, NodesRow, Opcode, Plan, StrId};
-use exact_schema::PropId;
+use exact_schema::{NodeType, PropId};
 
 /// Whether a popover stands beside a box that `position-anchor` names.
 pub fn popover_anchor(plan: &Plan) -> bool {
@@ -71,6 +71,13 @@ fn button_opens_anchored(plan: &Plan) -> bool {
                         .is_none_or(|target| word(&menu, PropId::Id) == Some(target))
             })
     })
+}
+
+/// The boxes a panel can be. One that scrolls is a `ScrollView` or a `List`.
+pub fn uikit_panel_box(node: &NodesRow) -> bool {
+    [NodeType::View, NodeType::ScrollView, NodeType::List]
+        .iter()
+        .any(|&kind| node.node_type == kind as u8)
 }
 
 pub fn uikit_panel_role(role: &str) -> bool {

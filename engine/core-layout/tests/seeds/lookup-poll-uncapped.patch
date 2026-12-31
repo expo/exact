@@ -1,4 +1,4 @@
-# test: exact-layout line_records a_poll_of_a_lookup_takes_one_charge_whatever_its_budget
+# test: exact-layout all line_records::a_poll_of_a_lookup_takes_one_charge_whatever_its_budget
 # expect: assertion `left == right` failed
 --- a/layout/api/src/lines.rs
 +++ b/layout/api/src/lines.rs

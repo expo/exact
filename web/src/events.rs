@@ -347,6 +347,25 @@ pub(crate) fn on_node(
     mut row: Lowered,
 ) -> Result<Lowered, String> {
     let node = plan.node(id);
+    if kind == EventKind::Hover
+        && node
+            .handlers
+            .iter()
+            .any(|id| plan.hover_pointer(plan.handler(id)))
+    {
+        row.carried = if node.node_type == exact_kernel_style::NodeType::Text as u8
+            && plan.names_character()
+        {
+            Carried::Fixed(&["e.type==='pointerenter'", "pointerPayload(e,true)"])
+        } else {
+            Carried::Fixed(&["e.type==='pointerenter'", "pointerPayload(e)"])
+        };
+    }
+    if matches!(kind, EventKind::Copy | EventKind::Cut | EventKind::Paste)
+        && exact_core_plan::paste_items_required(plan)
+    {
+        return Err("The web cannot read session-private `ClipboardEvent.items`. Read the public text with `e.text`.".into());
+    }
     let html = || exact_core_plan::paste_html_required(plan);
     if kind == EventKind::Paste {
         row.carried = Carried::Paste(html());
@@ -604,10 +623,13 @@ pub(crate) fn node_field(plan: &Plan, id: NodesId, kind: EventKind) -> String {
 }
 
 fn attached_field(row: Lowered) -> String {
-    format!(
-        ",event:{}",
-        serde_json::json!([row.dom, format!("{:?}", row.attachment)])
-    )
+    // An ordinary listener needs only its DOM name. A capture of the same event
+    // keeps its own entry in the element's handler table.
+    let event = match row.attachment {
+        Attachment::Listener => serde_json::json!([row.dom]),
+        mode => serde_json::json!([row.dom, format!("{mode:?}")]),
+    };
+    format!(",event:{event}")
 }
 #[path = "drops.rs"]
 pub(crate) mod drops;
@@ -675,6 +697,14 @@ pub(crate) fn direct_form_runtime() -> String {
         &RowHooks::plain(),
     )
 }
+/// Where the page stands, and what that asks of the ids in its events.
+#[derive(Default)]
+pub(crate) struct Mount {
+    pub(crate) hosted: bool,
+    pub(crate) embedded: bool,
+    pub(crate) pointer_fields: String,
+}
+
 pub(crate) fn runtime_for_plan(
     plan: &Plan,
     multi: bool,
@@ -684,6 +714,7 @@ pub(crate) fn runtime_for_plan(
     fieldset: bool,
     popover_toggles: bool,
     inert: Inert,
+    mount: Mount,
 ) -> String {
     runtime_for(
         &kinds(plan),
@@ -705,6 +736,8 @@ pub(crate) fn runtime_for_plan(
             pan_switch: pan_switch(plan),
             fieldset,
             source_selection: selects_source(plan),
+            hosted: mount.hosted,
+            embedded: mount.embedded,
             formats: selects_formats(plan),
             choices: chooses_several(plan),
             field_press: presses_field(plan),
@@ -713,11 +746,12 @@ pub(crate) fn runtime_for_plan(
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
             character: plan.names_character(),
             primary: plan.names_primary(),
-            pointer_fields: optional_fields(plan, "PointerEvent"),
+            pointer_fields: mount.pointer_fields,
             every_pointer: plan.handlers.iter().any(|h| plan.reads_primary(h)),
             paste_outside: pastes_outside(plan),
             drag_record: drag_record(plan),
             drop_tokens: DropTokens::of(plan),
+            hover_pointer: plan.handlers.iter().any(|h| plan.hover_pointer(h)),
             hover_record: hover_record(plan),
             paste_html: exact_core_plan::paste_html_required(plan),
             early_media: early,
@@ -774,12 +808,17 @@ fn runtime_for(
         let intersect = select_template(intersect, "windows", hooks.window_rows);
         removal.push_str(&compact_script(&intersect));
     }
-    if pointers || (hooks.menu_pointer && kinds.contains(&EventKind::Contextmenu)) {
+    if pointers
+        || (hover && hooks.hover_pointer)
+        || (hooks.menu_pointer && kinds.contains(&EventKind::Contextmenu))
+    {
         let owner = pick(pointers, "pointerOwner??");
         let payload = include_str!("pointer-payload.js").replace("/*pointer.owner*/", owner);
+        let payload = payload.replace("/*optional*/", &hooks.pointer_fields);
+        let payload = select_template(&payload, "hover", hover && hooks.hover_pointer);
         let payload = select_template(&payload, "character", hooks.character);
         let payload = select_template(&payload, "primary", hooks.primary);
-        removal.push_str(&payload.replace("/*optional*/", &hooks.pointer_fields));
+        removal.push_str(&payload);
         removal.push_if(hooks.character, include_str!("character-range.js"));
     }
     if pointers {
@@ -846,7 +885,14 @@ fn runtime_for(
             ownership && picture_lifecycle(kinds),
             "if(node.localName==='video')node._pictureOwner=retireOwner();",
         );
-        removal.push_str(&format!("function retireEvents(node){{node._retired=true;{clear_end}{picture}{focus}{release}{pointer}{unobserve}{uncut}{unseen}{unlisten}for(const child of node.children??node._slots.values())retireEvents(child);}}"));
+        // Walk siblings directly so even a leaf needs no live collection.
+        // A virtual range keeps its children in slot order.
+        removal.push_str(&format!(
+            "function retireEvents(node){{node._retired=true;{clear_end}{picture}{focus}\
+             {release}{pointer}{unobserve}{uncut}{unseen}{unlisten}\
+             if(!node.nodeType)return node._slots.forEach(retireEvents);\
+             for(let c=node.firstElementChild;c;c=c.nextElementSibling)retireEvents(c);}}"
+        ));
     }
     if attachments.is_empty() {
         return removal;
@@ -868,11 +914,23 @@ fn runtime_for(
         hooks.text_input,
         "if(n._control&&row.event[0]==='input')return;",
     );
-    out.push_str(if multi {
-        "const id=row.event.join(':');(n._events??={})[id]=row.press;"
+    // A window scroll callback belongs to the list state the continuation replaces.
+    // Its own key leaves the continuation to install its callback.
+    let handoff = owned && hooks.window_scroll;
+    if multi {
+        out.push_str("const t=row.event,");
+        out.push_if(
+            handoff,
+            "own=t[1]==='Frame'&&windowLists.get(n)?.scrollRecord,",
+        );
+        out.push_str("id=");
+        out.push_if(handoff, "own?'window':");
+        out.push_str(
+            "t[1]?t.join(':'):t[0],seen=Object.hasOwn(n._events??={},id);n._events[id]=row.press;",
+        );
     } else {
-        "n._eventRun=row.press;"
-    });
+        out.push_str("n._eventRun=row.press;");
+    }
     let live = if retire { "!n._retired&&" } else { "" };
     if has(Attachment::Form) {
         let form_live = if retire { "&&!n._retired" } else { "" };
@@ -916,16 +974,11 @@ fn runtime_for(
         out.push_if(multi, "n._eventRun=row.press;");
         out.push_str("listEdge(n,row);return;}");
     }
-    let attach = choose(
-        multi,
-        "if((n._eventAttached??=new Set()).has(id))return;n._eventAttached.add(id);",
-        "if(n._eventAttached)return;n._eventAttached=true;",
-    );
-    // A window scroll callback belongs to the list state the continuation replaces.
-    let attach = if owned && hooks.window_scroll {
-        format!("if(row.event[1]!=='Frame'||!windowLists.get(n)?.scrollRecord){{{attach}}}")
-    } else {
-        attach.to_owned()
+    let attach = match (multi, handoff) {
+        (true, true) => "if(seen&&!own)return;",
+        (true, false) => "if(seen)return;",
+        (false, true) => "if(row.event[1]!=='Frame'||!windowLists.get(n)?.scrollRecord){if(n._eventAttached)return;n._eventAttached=true;}",
+        (false, false) => "if(n._eventAttached)return;n._eventAttached=true;",
     };
     let call = choose(multi, "n._events[id]", "n._eventRun");
     let mut guard = String::new();
@@ -1068,13 +1121,17 @@ fn runtime_for(
     }
     let selects = kinds.contains(&EventKind::Selectionchange) || kinds.contains(&EventKind::Select);
     if selects {
-        removal.push_if(hooks.source_selection, include_str!("source-selection.js"));
+        if hooks.source_selection {
+            let source = include_str!("source-selection.js");
+            removal.push_str(&select_template(source, "hosted", hooks.hosted));
+        }
         let selection = select_template(
             include_str!("selection.js"),
             "source",
             hooks.source_selection,
         );
         let selection = select_template(&selection, "range", hooks.ranges);
+        let selection = select_template(&selection, "hosted", hooks.hosted);
         removal.push_str(&select_template(&selection, "formats", hooks.formats));
         out.push_str("if(row.event[0]==='selectionchange'||row.event[0]==='select'){attachSelection(n,row.event[0],run);return;}");
     }
@@ -1118,9 +1175,9 @@ fn runtime_for(
         out.push_str("});return;}");
     }
     if kinds.contains(&EventKind::Scrollsnapchange) {
-        let script = include_str!("snap-change.js");
+        let script = select_template(include_str!("snap-change.js"), "embedded", hooks.embedded);
         removal.push_str(&compact_script(&select_template(
-            script,
+            &script,
             "marks",
             hooks.window_snaps,
         )));
@@ -1358,6 +1415,7 @@ pub(crate) fn wire(
     fieldset: bool,
     popover_toggles: bool,
     inert: Inert,
+    mount: Mount,
 ) -> Result<String, String> {
     let helper = runtime_for_plan(
         plan,
@@ -1368,6 +1426,7 @@ pub(crate) fn wire(
         fieldset,
         popover_toggles,
         inert,
+        mount,
     );
     if helper.is_empty() {
         return Ok(runtime.into());

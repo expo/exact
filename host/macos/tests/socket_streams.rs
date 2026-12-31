@@ -267,9 +267,17 @@ fn an_actor_waits_for_the_peers_close_frame() {
             let mut peer = listener.accept().unwrap().0;
             let request = Request::read(&mut peer).unwrap();
             assert_eq!(request.path, format!("/{path}"));
+            assert_eq!(
+                request.header("Authorization"),
+                (path == "echo").then_some("Bearer account-test")
+            );
             request
                 .accept(&mut peer, "Sec-WebSocket-Protocol: v2\r\n")
                 .unwrap();
+            if path == "echo" {
+                send(&mut peer, 2, b"answer: account-test").unwrap();
+                return;
+            }
             if path == "reply" {
                 send(&mut peer, TEXT, &vec![b'x'; 1 << 20]).unwrap();
                 send(&mut peer, 2, &vec![255; 1 << 20]).unwrap();
@@ -301,6 +309,7 @@ fn an_actor_waits_for_the_peers_close_frame() {
         String::from_utf8(output.stdout).unwrap()
     };
     assert_eq!(run("drop"), "open v2\nfailed\nreleased\n");
+    assert_eq!(run("echo"), "open v2\nfailed\nreleased\n");
     assert_eq!(
         run("reply"),
         "open v2\nmessage 1 1048576 120\nmessage 2 1048576 255\nclose 4999 end\nreleased\n"

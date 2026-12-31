@@ -29,11 +29,16 @@ private func publishCheck(
 @MainActor
 func markDeliveryFirstPixel(_ view: SessionView) {
   guard let host = DeliveryHost.attached(to: view) else { return }
+  observeDeliveryChecks(view, host)
+  host.notifyFirstPixelAndScheduleHealth()
+}
+
+@MainActor
+func observeDeliveryChecks(_ view: SessionView, _ host: DeliveryHost) {
   host.observeChecks(view) { [weak view, weak host] status, sequence, staged in
     guard let view, let host, DeliveryHost.attached(to: view) === host else { return }
     publishCheck(view, status, sequence, staged)
   }
-  host.notifyFirstPixelAndScheduleHealth()
 }
 
 @MainActor

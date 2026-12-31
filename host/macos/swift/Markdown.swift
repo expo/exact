@@ -24,29 +24,11 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
   view.selectedRanges.map(\.rangeValue)
 }
 
-/// `line` holds a command, a newline and its argument. Nil leaves the focus where it is.
-@MainActor func macMarkdownFormat(_ field: NSView, _ line: String) -> (() -> Void)? {
-  let words = line.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
-  guard let area = (field as? SceneTextAreaScroll)?.textArea, words.count == 2,
-    area.isEditable, !area.hasMarkedText(),
-    let editor = area.formatting as? MacMarkdownEditor, let storage = area.textStorage
-  else { return nil }
-  let (command, argument) = (String(words[0]), String(words[1]))
-  // A block moves only in the editor that already has the focus.
-  if argument.isEmpty, let move = editor.moveBlock(command) {
-    return area.window?.firstResponder === area ? move : nil
-  }
-  guard let edit = markdownEdit(storage, macRanges(area), command, argument),
-    fitsLength(area, edit.text, edit.span)
-  else { return nil }
-  return { _ = editor.edit(command, argument) }
-}
-
 @inline(__always) private func markAtoms<T>(_: T) {}
 
 @MainActor final class MacMarkdownEditor: NSObject, SceneAreaFormatting {
   // BlockMoves.swift takes this over for a plan that moves blocks.
-  @inline(__always) fileprivate func moveBlock<T>(_: T) -> (() -> Void)? { nil }
+  @inline(__always) func moveBlock<T>(_: T) -> (() -> Bool)? { nil }
   @inline(__always) private func offerMoves<T>(_ menu: T) {}
   // BlockHandle.swift takes this over for a plan that shows handles.
   @inline(__always) private func showHandle<T>(_: T) {}
@@ -233,7 +215,7 @@ func macEditsMarkdown(_ editor: NSTextView?) -> Bool {
     return area
   }
 
-  fileprivate func edit(_ command: String, _ argument: String? = nil) -> Bool {
+  func edit(_ command: String, _ argument: String? = nil) -> Bool {
     guard let area = editable, let storage = area.textStorage,
       let edit = markdownEdit(storage, macRanges(area), command, argument)
     else { return false }

@@ -761,12 +761,13 @@ impl Lowerer<'_> {
             }
             if a.name == EDITOR_FIND {
                 if self.profile == crate::Profile::Terminal
-                    || !matches!(self.cx.shortcut_platform, None | Some("macos"))
+                    || !matches!(self.cx.shortcut_platform, None | Some("ios" | "macos"))
                 {
                     self.errors.push(LowerError {
                         id: "lower-attr-tag",
-                        message: "Remove `-exact-find` or target macOS for Find in a text area."
-                            .into(),
+                        message:
+                            "Remove `-exact-find` or target iOS or macOS for Find in a text area."
+                                .into(),
                         span: a.span,
                     });
                 } else if tag != "textarea" || !matches!(a.value, Expr::Bool(..)) {

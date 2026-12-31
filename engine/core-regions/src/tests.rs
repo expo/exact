@@ -3,6 +3,7 @@ use alloc::rc::Rc;
 use exact_core::layout_seam::LayoutKind;
 use exact_plan::{asm::Asm, builder::PlanBuilder, RegionKind, SlotsId, TypeKind};
 
+#[derive(Default)]
 struct ListScope {
     list: Value,
 }
@@ -37,19 +38,23 @@ fn keyed_region_plan(field: Option<u16>) -> (Plan, u32) {
     (b.finish().unwrap(), region.0)
 }
 
-#[test]
-fn direct_item_key_fast_path_evaluates_fields_errors_and_budget() {
-    let (p, region) = keyed_region_plan(Some(1));
-    let forest = template::Template::declared(
-        &p,
-        Vec::new(),
+fn lower(p: &Plan) -> template::Forest {
+    template::Template::declared(
+        p,
+        vec![],
         None,
         |_, _| Some(LayoutKind::Container),
         |_, _| Ok(None),
     )
     .unwrap()
-    .lower_forest(&p, exact_core_eval::lower)
-    .unwrap();
+    .lower_forest(p, exact_core_eval::lower)
+    .unwrap()
+}
+
+#[test]
+fn direct_item_key_fast_path_evaluates_fields_errors_and_budget() {
+    let (p, region) = keyed_region_plan(Some(1));
+    let forest = lower(&p);
     let reg = forest.region_exec(&p, region).unwrap();
     assert_eq!(reg.key.as_ref().unwrap().direct_item0(), Some(Some(1)));
 
@@ -65,7 +70,7 @@ fn direct_item_key_fast_path_evaluates_fields_errors_and_budget() {
     let occ = forest
         .occurrences(region, &p, &mut scope, &template::Fresh(0))
         .unwrap();
-    let ids: Vec<&str> = occ.keyed.iter().map(|(_, r)| r.identity.as_str()).collect();
+    let ids: Vec<&str> = occ.keyed.iter().map(|(_, r)| &*r.identity).collect();
     assert_eq!(ids, vec!["s:alpha", "d1:s:alpha", "s:beta"]);
     assert!(occ.keyed.iter().all(|(_, r)| r.own));
 
@@ -117,16 +122,7 @@ fn direct_item_key_fast_path_evaluates_fields_errors_and_budget() {
 
     // Bare `key=item` (field=None) also takes the direct item-0 path and preserves duplicate numbering.
     let (p_bare, region_bare) = keyed_region_plan(None);
-    let forest_bare = template::Template::declared(
-        &p_bare,
-        Vec::new(),
-        None,
-        |_, _| Some(LayoutKind::Container),
-        |_, _| Ok(None),
-    )
-    .unwrap()
-    .lower_forest(&p_bare, exact_core_eval::lower)
-    .unwrap();
+    let forest_bare = lower(&p_bare);
     let reg_bare = forest_bare.region_exec(&p_bare, region_bare).unwrap();
     assert_eq!(reg_bare.key.as_ref().unwrap().direct_item0(), Some(None));
     let mut bare_scope = ListScope {
@@ -135,11 +131,7 @@ fn direct_item_key_fast_path_evaluates_fields_errors_and_budget() {
     let bare_occ = forest_bare
         .occurrences(region_bare, &p_bare, &mut bare_scope, &template::Fresh(0))
         .unwrap();
-    let bare_ids: Vec<&str> = bare_occ
-        .keyed
-        .iter()
-        .map(|(_, r)| r.identity.as_str())
-        .collect();
+    let bare_ids: Vec<&str> = bare_occ.keyed.iter().map(|(_, r)| &*r.identity).collect();
     assert_eq!(bare_ids, vec!["s:z", "d1:s:z", "n:7"]);
 }
 
@@ -185,6 +177,16 @@ fn a_forest_knows_from_its_plan_which_rows_can_pass_on_their_children() {
         rows.push((arms[0], passes));
     }
     let p = b.finish().unwrap();
+    let forest = lower(&p);
+    for (arm, passes) in rows {
+        assert_eq!(forest.forwards(arm), passes, "arm {}", arm.0);
+        assert!(!forest.scoped(arm.0 as usize), "arm {}", arm.0);
+    }
+}
+
+#[test]
+fn monotonic_and_signed_zero_numeric_keys_number_duplicates_accurately() {
+    let (p, region) = keyed_region_plan(None);
     let forest = template::Template::declared(
         &p,
         Vec::new(),
@@ -195,8 +197,77 @@ fn a_forest_knows_from_its_plan_which_rows_can_pass_on_their_children() {
     .unwrap()
     .lower_forest(&p, exact_core_eval::lower)
     .unwrap();
-    for (arm, passes) in rows {
-        assert_eq!(forest.forwards(arm), passes, "arm {}", arm.0);
-        assert!(!forest.scoped(arm.0 as usize), "arm {}", arm.0);
+
+    // Strictly ascending and strictly descending numeric keys skip duplicate hashing cleanly.
+    for nums in [vec![1., 2., 3., 4.], vec![10., 5., 0., -3.]] {
+        let mut scope = ListScope {
+            list: Value::list(nums.iter().copied().map(Value::Number).collect()),
+        };
+        let occ = forest
+            .occurrences(region, &p, &mut scope, &template::Fresh(0))
+            .unwrap();
+        let ids: Vec<&str> = occ.keyed.iter().map(|(_, r)| &*r.identity).collect();
+        let expected: Vec<String> = nums.iter().map(|n| format!("n:{n}")).collect();
+        assert_eq!(ids, expected.iter().map(String::as_str).collect::<Vec<_>>());
     }
+
+    // -0.0 and +0.0 format identically and must fall back to duplicate numbering.
+    let mut zeros = ListScope {
+        list: Value::list(vec![
+            Value::Number(-0.0),
+            Value::Number(0.0),
+            Value::Number(1.0),
+        ]),
+    };
+    let occ = forest
+        .occurrences(region, &p, &mut zeros, &template::Fresh(0))
+        .unwrap();
+    let ids: Vec<&str> = occ.keyed.iter().map(|(_, r)| &*r.identity).collect();
+    assert_eq!(ids, vec!["n:0", "d1:n:0", "n:1"]);
+}
+
+#[test]
+fn each_site_looks_up_its_siblings_only_at_start_and_finish() {
+    use exact_core::keyed::tree::Siblings;
+
+    #[derive(Default)]
+    struct Tracked {
+        inner: ListScope,
+        parts: Siblings<Value>,
+        reads: BTreeSet<usize>,
+        visits: usize,
+    }
+    impl Scope for Tracked {
+        exact_core_eval::forward_scope!(inner; slot, executable, cut);
+        fn siblings(&mut self) -> Option<(&mut Siblings<Value>, &mut BTreeSet<usize>)> {
+            self.visits += 1;
+            Some((&mut self.parts, &mut self.reads))
+        }
+    }
+
+    let mut b = PlanBuilder::new(1, 1);
+    let root = b.node(0, None, None, 0, &[], &[], None);
+    let yes = b.constant(&Value::Bool(true));
+    let (_, arms) = b.region(RegionKind::When, Some(root), None, 0, yes, yes, 2);
+    for at in 0..4 {
+        b.node(0, None, Some(arms[0]), at, &[], &[], None);
+    }
+    let plan = b.finish().unwrap();
+    let forest = lower(&plan);
+    let mut scope = Tracked::default();
+    let (live, writes) = (Default::default(), Default::default());
+    let render = |s: &mut Tracked| {
+        forest
+            .render(&plan, s, &live, &writes, &mut None)
+            .unwrap()
+            .0
+    };
+    assert_eq!(render(&mut scope).len(), 4);
+    // One lookup per group and at most two per child, to start and finish.
+    assert!(
+        scope.visits <= 2 + 2 * 5,
+        "{} sibling lookups",
+        scope.visits
+    );
+    assert!(render(&mut scope).is_empty());
 }

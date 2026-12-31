@@ -200,7 +200,7 @@ impl CoreLayoutDriver {
                 // A compact section takes its share of the opening gap first.
                 // The list supplies the rest, even when the controller clears both.
                 padding[edge] = self.grouped_length(value, false, |[_, _, top]| {
-                    if kind == LayoutKind::Scroll {
+                    if kind.is_scroll() {
                         (top - (exact_core::layout_seam::OwnerBlock::GROUPED_GAP - part)).max(0)
                     } else {
                         top.min(part)
@@ -241,7 +241,7 @@ impl CoreLayoutDriver {
                 left: border_side(3)?,
             }
         };
-        if kind == LayoutKind::Scroll && style.flex_direction.reversed() {
+        if kind.is_scroll() && style.flex_direction.reversed() {
             return Err(CoreFault::LayoutRefused(
                 exact_core::layout_seam::LayoutRefusalKey::ReverseScroll,
             ));
@@ -252,7 +252,7 @@ impl CoreLayoutDriver {
         if style.typography().clamp > 0 && ov == [0, 0] {
             ov = [1, 1];
         }
-        if kind == LayoutKind::Scroll && !style.written(StylePropId::OVERFLOW_Y) {
+        if kind.is_scroll() && !style.written(StylePropId::OVERFLOW_Y) {
             ov[1] = 3;
         }
         let display = match style.display {
@@ -451,7 +451,7 @@ impl CoreLayoutDriver {
         if let Some([s, e]) = style.grid_row() {
             out.grid_item.placement[1] = [decode_grid_line(s), decode_grid_line(e)];
         }
-        if kind == LayoutKind::ButtonBox && self.buttons.is_some() {
+        if kind == LayoutKind::ButtonBox {
             exact_layout_block::configure_button_content(&mut out)
                 .map_err(|_| CoreFault::MalformedStyle)?;
         }
@@ -497,13 +497,10 @@ impl CoreLayoutDriver {
             }
         }
         if kind.is_form_control() {
-            let native = style.appearance != 1;
             match kind.control_kind() {
                 LayoutKind::Checkbox | LayoutKind::Switch => {
                     out.box_sizing = BoxSizing::BorderBox;
-                    if native {
-                        out.padding = [LengthValue::Px(0.); 4];
-                    }
+                    out.padding = [LengthValue::Px(0.); 4];
                 }
                 LayoutKind::Select
                 | LayoutKind::Time
@@ -511,7 +508,7 @@ impl CoreLayoutDriver {
                 | LayoutKind::Dates
                 | LayoutKind::DateTimeLocal
                 | LayoutKind::Color
-                    if native && !style.written(StylePropId::BOX_SIZING) =>
+                    if !style.written(StylePropId::BOX_SIZING) =>
                 {
                     out.box_sizing = BoxSizing::BorderBox;
                 }

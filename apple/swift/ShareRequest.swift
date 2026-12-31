@@ -8,6 +8,7 @@ struct AppleShareDecoder {
     var text = ""
     var url = ""
     var pictures: [UInt32] = []
+    var files = ShareFiles()
     var excerpt = ShareExcerpt()
     var preview = SharePreview()
     func initialItems() -> [Any]? {
@@ -51,6 +52,8 @@ struct AppleShareDecoder {
       }
     case 14:
       request?.pictures.append(arg)
+    case 132, 133:
+      if request?.files.read(kind, arg) != true { request = nil }
     case 15:
       let next = request
       request = nil

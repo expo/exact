@@ -21,6 +21,10 @@ function noFileReadiness(reading) {
   assert(!reading.functions.some(f => f.name.includes('arrival::Waits>::scopes')), 'constant atlas frames retain a wait accessor');
   assert(!reading.functions.some(f => /arrival::sync_pending|arrival::Shelves/.test(f.name)), 'constant atlas frames retain file readiness');
 }
+function noPixelPlacement(reading) {
+  assert(!reading.functions.some(f => f.name.includes('exact_game_2d::pixel::place_one')), 'ordinary particle report retains pixel placement');
+}
+assert.throws(() => noPixelPlacement({ functions: [{ name: 'exact_game_2d::pixel::place_one' }] }), /retains pixel placement/);
 function borrowedWaits(reading) {
   const accessors = reading.functions.filter(f => f.name.includes('arrival::Waits>::scopes'));
   assert(accessors.length > 0, 'file-picture fixture retains no wait accessor');
@@ -58,8 +62,9 @@ if (process.argv.includes('--read')) {
 } else {
   await mkdir(dir, { recursive: true });
   async function build(name, cfg) {
-    const module = await cargoArtifact(['build', '--release', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-2d', '--example', 'particles_wasm', '--target', 'wasm32-unknown-unknown'], { name: 'particles_wasm', kind: 'example', extension: 'wasm' }, {
-      env: { CARGO_BUILD_JOBS: '4', CARGO_PROFILE_DEV_DEBUG: '0', CARGO_INCREMENTAL: '0', CARGO_ENCODED_RUSTFLAGS: [...pathFlags, '--cfg', 'exact_particles_small', ...cfg.split(' ').filter(Boolean)].join('\x1f') },
+    // Only the example reads these flags. Reuse the same dependencies for every variant.
+    const module = await cargoArtifact(['rustc', '--release', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-2d', '--example', 'particles_wasm', '--target', 'wasm32-unknown-unknown', '--', '--cfg', 'exact_particles_small', ...cfg.split(' ').filter(Boolean)], { name: 'particles_wasm', kind: 'example', extension: 'wasm' }, {
+      env: { CARGO_BUILD_JOBS: '4', CARGO_PROFILE_DEV_DEBUG: '0', CARGO_INCREMENTAL: '0', CARGO_ENCODED_RUSTFLAGS: pathFlags.join('\x1f') },
     });
     const bytes = await optimizeWasm(module, false);
     const reading = ledger(bytes), shipped = stripNames(bytes);
@@ -85,6 +90,7 @@ if (process.argv.includes('--read')) {
   noFileReadiness(regions.reading);
   assert(Buffer.from(await readFile(`${dir}/regions.wasm`)).includes(Buffer.from('fx_word(record.word0, 35u)')), 'framed table omitted region shader');
   const report = await build('report', '--cfg exact_particles_report');
+  noPixelPlacement(report.reading);
   assert.throws(() => noReport(report.reading), /unused particle report retained/);
   const { instance } = await WebAssembly.instantiate(await readFile(`${dir}/report.wasm`), {});
   assert.equal(instance.exports.particle_report_count(), 24);

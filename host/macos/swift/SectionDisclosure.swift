@@ -6,8 +6,14 @@ private final class SectionIndicator: NSButton {
   override var acceptsFirstResponder: Bool { false }
 }
 
+@MainActor private func sectionContent(_ view: NSView) -> NSView {
+  (view as? SceneBoxView)?.childContainer ?? view
+}
+
 @MainActor func layoutSectionIndicator(_ view: NSView) {
-  guard let arrow = view.subviews.first(where: { $0 is SectionIndicator }) else { return }
+  guard let arrow = sectionContent(view).subviews.first(where: { $0 is SectionIndicator }) else {
+    return
+  }
   let x =
     arrow.userInterfaceLayoutDirection == .rightToLeft ? 0 : view.bounds.width - arrow.frame.width
   arrow.setFrameOrigin(NSPoint(x: x, y: (view.bounds.height - arrow.frame.height) / 2))
@@ -23,7 +29,7 @@ private final class SectionIndicator: NSButton {
     return
   }
   let indicator =
-    view.subviews.first { $0 is SectionIndicator } as? SectionIndicator
+    sectionContent(view).subviews.first { $0 is SectionIndicator } as? SectionIndicator
     ?? SectionIndicator()
   let rtl = (snapshot.node(view.nodeId)?.flags ?? 0) & SceneFlag.layoutRtl != 0
   let direction: NSUserInterfaceLayoutDirection = rtl ? .rightToLeft : .leftToRight
@@ -37,12 +43,12 @@ private final class SectionIndicator: NSButton {
     indicator.bezelStyle = .disclosure
     indicator.setAccessibilityElement(false)
     indicator.sizeToFit()
-    view.addSubview(indicator)
+    sectionContent(view).addSubview(indicator)
     view.needsLayout = true
   }
   indicator.state = expanded ? .on : .off
 }
 
 @MainActor func clearSectionIndicator(_ view: NSView) {
-  view.subviews.first { $0 is SectionIndicator }?.removeFromSuperview()
+  sectionContent(view).subviews.first { $0 is SectionIndicator }?.removeFromSuperview()
 }

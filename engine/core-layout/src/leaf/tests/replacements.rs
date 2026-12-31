@@ -6,7 +6,7 @@ use super::*;
 fn text_replacements_save_only_the_old_label_until_another_property_changes() {
     let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
     registry.register_measured_leaves();
-    let mut driver = crate::CoreLayoutDriver::new(registry, None);
+    let mut driver = crate::CoreLayoutDriver::new(registry);
     let id = SlotId::initial(0);
     driver.begin();
     assert!(driver
@@ -212,7 +212,7 @@ fn a_second_width_an_intrinsic_answer_or_a_line_past_the_box_disqualifies_a_text
 fn text_offers_cannot_alias_saved_rows_across_flushes() {
     let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
     registry.register_measured_leaves();
-    let mut driver = crate::CoreLayoutDriver::new(registry, None);
+    let mut driver = crate::CoreLayoutDriver::new(registry);
     let [root, a, b] = [0, 1, 2].map(SlotId::initial);
     let source = TextSource::default();
     driver.begin();

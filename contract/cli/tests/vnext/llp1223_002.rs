@@ -4,6 +4,7 @@
 //! - D4: Sealed lowering (`lower_with_collection_port` hole gate), single 89-event `HANDLERS` table,
 //!   and complete `app ... uses [...]` capability closure.
 
+use crate::folder::Folder;
 use std::path::Path;
 
 /// `1223.002/canonical-core-eval-asserts` (D1):
@@ -637,10 +638,7 @@ component App:
         .unwrap_or_else(|e| panic!("granted midi command must compile: {e}"));
 
     // 5. Non-root imported file declaring `app Child uses []` rejected with `analyze-app-not-root`.
-    let dir =
-        std::env::temp_dir().join(format!("exact_llp1223_app_not_root_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Folder::new();
     std::fs::write(
         dir.join("child.contract"),
         "app Child uses []\ncomponent Child:\n  view:\n    text(\"c\")\n",
@@ -654,7 +652,6 @@ component App:
     .unwrap();
     let multi_err = contract::compile_path(&app_path)
         .expect_err("imported file declaring `app` header must fail");
-    let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(multi_err.id, "analyze-app-not-root", "{multi_err}");
 
     // 6. `apps/hello` stays strictly at 257 B on Format-7 (`P9`).

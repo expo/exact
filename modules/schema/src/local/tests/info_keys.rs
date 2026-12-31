@@ -266,6 +266,7 @@ fn seeded_a_key_that_exact_decides_is_refused_with_a_route() {
                 "NSAppTransportSecurity",
                 format!("host.{host}.appTransportSecurity"),
             ),
+            ("LSApplicationQueriesSchemes", "open_url.schemes".into()),
             ("NSMotionUsageDescription", "device.motion".into()),
             ("NSExtension", "no effect".into()),
             ("NSAppClip", "no effect".into()),
@@ -274,11 +275,7 @@ fn seeded_a_key_that_exact_decides_is_refused_with_a_route() {
             assert!(error.contains(&name), "{error}");
         }
     }
-    for key in [
-        "UIBackgroundModes",
-        "BGTaskSchedulerPermittedIdentifiers",
-        "LSApplicationQueriesSchemes",
-    ] {
+    for key in ["UIBackgroundModes", "BGTaskSchedulerPermittedIdentifiers"] {
         let error = keys("macos", serde_json::json!({(key):["x"]})).unwrap_err();
         assert!(
             error.contains("no effect") && error.contains("macOS"),

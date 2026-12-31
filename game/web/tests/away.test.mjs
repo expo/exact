@@ -49,5 +49,5 @@ async function pausedFrames(worker = source) {
 }
 test('visible paused frames attend to time without a tick', () => pausedFrames());
 test('dropping the paused attention callback is refused', async () => {
-  await assert.rejects(pausedFrames(source.replace('(away || !held || repaint)', '(!held || repaint)')), /keeps a frame scheduled/);
+  await assert.rejects(pausedFrames(source.replace('(away || !held || repaint', '(!held || repaint')), /keeps a frame scheduled/);
 });

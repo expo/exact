@@ -68,6 +68,8 @@ mod unsettled;
 pub use code_pool::CodeSlice;
 pub use entry::entry_identifier;
 pub use family_name::is_css_family_name;
+#[cfg(exact_functions)]
+pub use functions::{reads_only_arguments, FunctionForm, MAX_FUNCTION_DEPTH};
 pub use refusal::{CodeError, PlanError, MAX_SITE_DEPTH};
 pub use units::Units;
 pub use unsettled::is_literal;
@@ -168,6 +170,27 @@ pub const COMMIT_TEXT_RANGE: &str = "commitTextRange";
 /// The source of `send outcome = share(url=link)` (LLP 1069.003). An app can have a source of
 /// its own named `share`, and authored names exclude `@`.
 pub const SHARE_SEND: &str = "@share";
+
+/// The source of `send answer = requestPermission("accelerometer", "world")` (LLP 1183.000 F5).
+/// An app can have a source of its own named `requestPermission`.
+pub const PERMISSION_SEND: &str = "@requestPermission";
+
+/// The source of `send shown = loadModel("world", "stage", url)` (LLP 1183.007 L6), which puts a
+/// model into a place that the game of the canvas `world` reserves.
+pub const LOAD_MODEL_SEND: &str = "@loadModel";
+/// The source of `send shown = unloadModel("world", "stage")`, which empties the place.
+pub const UNLOAD_MODEL_SEND: &str = "@unloadModel";
+
+/// The sends that a mounted game answers.
+pub const GAME_SENDS: [&str; 3] = [PERMISSION_SEND, LOAD_MODEL_SEND, UNLOAD_MODEL_SEND];
+
+/// The sends that the host answers under a name of their own, each with the name an author writes.
+pub const NAMED_SENDS: [(&str, &str); 4] = [
+    ("share", SHARE_SEND),
+    ("requestPermission", PERMISSION_SEND),
+    ("loadModel", LOAD_MODEL_SEND),
+    ("unloadModel", UNLOAD_MODEL_SEND),
+];
 
 /// The command that ends a `forget` statement, with the state's name (LLP 1172.009 E7). The
 /// turn that makes it stored the initial value first, and removes the kept value when it commits.

@@ -487,83 +487,16 @@ macro_rules! host_entries {
                 Err(error) => s.record(Err(error)),
             }
         }
-        /// # Safety
-        /// Call on the owning thread with a live, exclusive session of this constructor family
-        /// and a readable, aligned target record outside the session's storage. Answers a
-        /// list's placement request, or with sequence 0 reports a gesture's input epoch.
         #[cfg(exact_native)]
-        #[export_name = concat!($prefix, "placed")]
-        pub unsafe extern "C" fn placed(
-            raw: *mut c_void,
-            session: u64,
-            publication_generation: u32,
-            target: *const Target,
-            sequence: u32,
-            epoch: u32,
-            run: u32,
-            applied: f64,
-            offset: f64,
-            cancelled: bool,
-        ) -> bool {
-            let s = &mut *raw.cast::<Session<$e>>();
-            let (record, value) = exact_engine_api::placement_observation(
-                session, publication_generation, *target, [sequence, epoch, run], applied, offset, cancelled,
-            );
+        exact_apple_session::list_entries!($prefix, Session<$e>, |s, record, value| {
             match drain(s, &mut false) {
                 Ok(()) => s.post(Event::Observed { record, value }) && s.run(),
                 Err(error) => s.record(Err(error)),
             }
-        }
-        /// # Safety
-        /// Session is live and exclusive. The host applies list placement requests;
-        /// `pixel` is its points per physical pixel, or zero when unknown.
-        #[cfg(exact_native)]
-        #[export_name = concat!($prefix, "place_lists")]
-        pub unsafe extern "C" fn place_lists(raw: *mut c_void, pixel: f64) {
-            if let Ok(e) = (&mut *raw.cast::<Session<$e>>()).engine() {
-                e.engine.set_list_placement(true, pixel);
-            }
-        }
-        /// # Safety
-        /// Supply the live, exclusive session. A list keeps its window after
-        /// the host acknowledges its last placement request.
-        #[cfg(exact_native)]
-        #[export_name = concat!($prefix, "windowed_list")]
-        pub unsafe extern "C" fn windowed_list(raw: *mut c_void, node: u32) -> bool {
-            let s = &mut *raw.cast::<Session<$e>>();
-            s.engine().is_ok_and(|e| e.engine.holds_window(node))
-        }
-        /// # Safety
-        /// Supply the live, exclusive session and two writable, disjoint bounds.
-        #[cfg(exact_native)]
-        #[export_name = concat!($prefix, "list_coast")]
-        pub unsafe extern "C" fn list_coast(
-            raw: *mut c_void, node: u32, lo: *mut f64, hi: *mut f64,
-        ) -> bool {
-            let s = &mut *raw.cast::<Session<$e>>();
-            let Some(bounds) = s.engine().ok().and_then(|e| e.engine.scroll_coast_interval(node)) else {
-                return false;
-            };
-            (*lo, *hi) = bounds;
-            true
-        }
+        });
         crate::entries::scroll_entries!(
             $prefix, Session<$e>, all(), scroll_quiet, scroll_interactive, take_renewed
         );
-        /// # Safety
-        /// Supply the live, exclusive session for this constructor family
-        /// and a null or writable end tolerance.
-        #[cfg(exact_host_appkit)]
-        #[export_name = concat!($prefix, "list_rows")]
-        pub unsafe extern "C" fn list_rows(raw: *mut c_void, node: u32, end_slack: *mut f64) -> usize {
-            let s = &mut *raw.cast::<Session<$e>>();
-            let rows = s.engine().ok().and_then(|e| e.engine.list_rows(node)).unwrap_or_default();
-            if !end_slack.is_null() {
-                *end_slack = rows.end_slack;
-            }
-            rows.count
-        }
-
         /// A one-based document id authorizes the shown frame's initial local load. Zero cancels.
         /// # Safety
         /// Session is exclusive and target points to a readable scene target.
@@ -1036,4 +969,32 @@ pub unsafe extern "C" fn exact_clock_shown_field_verdict(
     *accepted = verdict == Verdict::Accepted;
     session.finish_reading_turns();
     true
+}
+
+/// # Safety
+/// The caller owns the direct clock and shown-input session exclusively.
+/// Both buffers are readable for the given lengths outside the session. An empty one can be null.
+#[cfg(exact_phone_saves)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_phone_save(
+    raw: *mut c_void,
+    plan: *const u8,
+    len: usize,
+    sites: *const u8,
+    count: usize,
+) -> bool {
+    let read = |bytes: *const u8, len| match bytes.is_null() {
+        true => &[][..],
+        false => slice::from_raw_parts(bytes, len),
+    };
+    let host = &mut *raw.cast::<ShownSession>();
+    let result = drain(host, &mut false).and_then(|()| {
+        let engine = &mut host.engine()?.engine;
+        engine.replace_presentation(read(plan, len))?;
+        if let Err(why) = engine.development_sites(read(sites, count)) {
+            eprintln!("the save has no source table: {why}");
+        }
+        Ok(())
+    });
+    host.record(result)
 }

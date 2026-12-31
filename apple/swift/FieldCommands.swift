@@ -28,11 +28,13 @@ extension SessionView {
     return applyFieldCommands(owner, commands) || blur != nil
   }
 
-  func applyFocusCommand(_ kind: UInt32, _ argument: UInt32) {
+  @discardableResult func applyFocusCommand(_ kind: UInt32, _ argument: UInt32) -> Bool {
     applyEditorCommand(kind, argument)
     applySurfaceCommand(self, kind, argument)
+    if kind == 2 { return focusControlCommand(self, argument) }
     // An explicit blur ends the visit even if another command immediately takes focus.
     if kind == 3 { settleFocusLoss(self) }
+    return true
   }
 
   @discardableResult
@@ -78,11 +80,11 @@ extension SessionView {
       case 122...129: canvasCommand(self, kind, argument)
       case 1: applyWindowScheme(argument)
       case 2, 3, 60:
-        explicit = true
-        applyFocusCommand(kind, argument)
+        explicit = applyFocusCommand(kind, argument) || explicit
       case 16...47, 56, 101, Float.leastNormalMagnitude.bitPattern...:
         if !followReveal(batch) { revealElement(batch) }
       case 65: explicit = replaceTextCommand(batch) || explicit
+      case 66: clearDocumentSelection(self)
       case 73: selectRange(batch, unsettled)
       case 48...52, 54, 55, 57, 58, 61...64, 67...72, 80, 81, 90...97, 100, 102: continue
       case 59: openURLCommand(batch)
@@ -104,11 +106,15 @@ extension SessionView {
   }
 }
 
+@inline(__always) private func clearDocumentSelection(_: some UIView) {}
+
 @inline(__always) private func unsettledFields(_: some UIView) -> Set<UInt32> { [] }
 
 @inline(__always) private func settleFocusLoss<T>(_: T) {}
 
 @inline(__always) private func applySurfaceCommand(_: some UIView, _: UInt32, _: UInt32) {}
+
+@inline(__always) private func focusControlCommand(_: some UIView, _: UInt32) -> Bool { true }
 
 @inline(__always) private func flashIndicators<T>(_: T, _: UInt32) {}
 

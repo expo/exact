@@ -6,12 +6,15 @@
 
 use exact_android::app_library::{abi, AppLibraries};
 use exact_android::{FixedMeasure, Session};
-use exact_app::{http, Answering, App, Error, Table, Value};
+use exact_app::__private::{Answer, Answering, App, RawTable as Table, Value};
+use exact_app::{http, Error};
 use exact_engine_api::{SafeAreaInsets, Viewport};
 use std::cell::{Cell, RefCell};
 use std::future::poll_fn;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+#[cfg(all(exact_app_direct, exact_local_calls, feature = "ibex-carrier"))]
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, OnceLock};
 use std::task::{Poll, Waker};
 use std::time::Duration;
@@ -29,17 +32,13 @@ struct Probe {
 }
 
 impl App for Probe {
-    fn open(_: bool) -> Self {
-        Self::default()
-    }
-
     fn call(self: Rc<Self>, source: &str, args: Vec<Value>, _: Vec<Table>) -> Answering {
         let source = source.to_owned();
         Box::pin(async move {
             match (source.as_str(), &args[..]) {
                 ("count", [_]) => {
                     self.asked.set(self.asked.get() + 1);
-                    Ok(Value::Number(self.asked.get().into()))
+                    Ok(Answer::Value(Value::Number(self.asked.get().into())))
                 }
                 ("held", [gate]) => {
                     let turn = |context: &mut std::task::Context<'_>| {
@@ -50,23 +49,40 @@ impl App for Probe {
                         Poll::Pending
                     };
                     poll_fn(turn).await;
-                    Ok(gate.clone())
+                    Ok(Answer::Value(gate.clone()))
                 }
                 ("release", []) => {
                     self.open.set(true);
                     self.waiting.take().into_iter().for_each(Waker::wake);
-                    Ok(Value::Bool(true))
+                    Ok(Answer::Value(Value::Bool(true)))
                 }
                 ("add", [Value::Text(url)]) => {
-                    let reply = http::post(url.as_str(), "milk").send().await?;
+                    let reply = http::post(url.as_str()).body("milk").send().await?;
                     let text = std::str::from_utf8(&reply.body).unwrap_or("");
-                    Ok(Value::Text(format!("{} {text}", reply.status)))
+                    Ok(Answer::Value(Value::Text(format!(
+                        "{} {text}",
+                        reply.status
+                    ))))
+                }
+                ("burst", [Value::Text(url), Value::Number(n)]) => {
+                    let count = *n as usize;
+                    let results = exact_app::join_all(
+                        (0..count).map(|i| http::get(format!("{url}/{i}")).send()),
+                    )
+                    .await;
+                    let mut ok = 0usize;
+                    for r in results {
+                        if r?.status == 200 {
+                            ok += 1;
+                        }
+                    }
+                    Ok(Answer::Value(Value::Number(ok as f64)))
                 }
                 ("crashAfterWrite", [Value::Text(url)]) => {
-                    let _ = http::post(url.as_str(), "milk").send().await?;
+                    let _ = http::post(url.as_str()).body("milk").send().await?;
                     panic!("lost between write and reply");
                 }
-                ("fromRust", []) => Ok(Value::Text("rust-side".into())),
+                ("fromRust", []) => Ok(Answer::Value(Value::Text("rust-side".into()))),
                 _ => Err(Error::code("E_ARGUMENTS", source)),
             }
         })
@@ -76,12 +92,13 @@ impl App for Probe {
 unsafe extern "C" fn probe_entry(_: *const abi::Platform) -> *const abi::Library {
     static LIBRARY: OnceLock<abi::Library> = OnceLock::new();
     LIBRARY.get_or_init(|| {
-        exact_app::library::<Probe>(
-            exact_app::exports(&[
+        exact_app::__private::library::<Probe>(
+            exact_app::__private::exports(&[
                 "count",
                 "held",
                 "release",
                 "add",
+                "burst",
                 "crashAfterWrite",
                 "fromRust",
             ]),
@@ -286,14 +303,14 @@ export { fromTs };"#;
 #[cfg(exact_app_http)]
 mod network {
     use super::*;
-    use exact_android::app_http::Step;
-    use exact_android::encode_http_headers;
+    use exact_service_http::{AsyncHttpClient, HopReply, HopRequest, OnHopDone};
+    use std::collections::BTreeMap;
     use std::sync::{Condvar, Mutex};
 
     fn boot_http(
         source: &str,
         grants: &'static str,
-        client: impl Fn(Step, u64, &[u8]) -> Option<Vec<u8>> + Send + Sync + 'static,
+        make: impl Fn() -> Result<Arc<dyn AsyncHttpClient>, String> + Send + Sync + 'static,
     ) -> Window {
         let plan = contract::compile(source).unwrap().encode();
         let mut session = Session::boot_with_kept_and_ibc(
@@ -315,7 +332,7 @@ mod network {
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
             let _ = tx.lock().unwrap().send(());
         });
-        session.install_app_http(Arc::new(client), wake.clone());
+        session.install_library_http(Arc::new(make));
         let entries: &'static [abi::Entry] = &[probe_entry as abi::Entry];
         let app = AppLibraries::linked(entries, grants);
         // SAFETY: `entries` and `Platform::NONE` live for `'static`.
@@ -335,11 +352,19 @@ mod network {
         }
     }
 
+    struct FnClient<F: Fn(u64, HopRequest, OnHopDone) + Send + Sync>(F);
+
+    impl<F: Fn(u64, HopRequest, OnHopDone) + Send + Sync> AsyncHttpClient for FnClient<F> {
+        fn start(&self, id: u64, req: HopRequest, done: OnHopDone) {
+            (self.0)(id, req, done);
+        }
+        fn cancel(&self, _: u64) {}
+    }
+
     #[test]
     fn a_source_sends_a_write_and_waits_for_the_reply() {
         let written = Arc::new(Mutex::new(Vec::<u8>::new()));
         let sink = written.clone();
-        let read = AtomicBool::new(false);
         let mut window = boot_http(
             r#"component App:
   mutation saved as shape string
@@ -351,28 +376,86 @@ mod network {
       text `${saved ?? "idle"}`
 "#,
             "net.fetch http://127.0.0.1:4799",
-            move |step, _id, data| match step {
-                Step::Open | Step::Close => None,
-                Step::Write => {
-                    sink.lock().unwrap().extend_from_slice(data);
-                    Some(Vec::new())
-                }
-                Step::Head => {
-                    Some(encode_http_headers(&[(":status".into(), "201".into())]).unwrap())
-                }
-                Step::Read => {
-                    if read.swap(true, Ordering::AcqRel) {
-                        Some(Vec::new())
-                    } else {
-                        Some(b"saved".to_vec())
-                    }
-                }
-                _ => None,
+            move || {
+                let sink = sink.clone();
+                Ok(Arc::new(FnClient(move |_, req, done| {
+                    assert!(req.writes);
+                    sink.lock().unwrap().extend_from_slice(&req.body);
+                    done(Ok(HopReply {
+                        status: 201,
+                        headers: Vec::new(),
+                        body: b"saved".to_vec(),
+                    }));
+                })))
             },
         );
         window.press("add");
         window.wait_text("201 saved");
         assert_eq!(written.lock().unwrap().as_slice(), b"milk");
+    }
+
+    #[test]
+    fn two_hundred_concurrent_requests_run_on_one_pooled_client_and_close_with_session() {
+        #[derive(Default)]
+        struct Pool {
+            created: AtomicUsize,
+            dropped: AtomicUsize,
+            in_flight: Mutex<BTreeMap<u64, OnHopDone>>,
+        }
+        struct Client(Arc<Pool>);
+        impl Drop for Client {
+            fn drop(&mut self) {
+                self.0.dropped.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        impl AsyncHttpClient for Client {
+            fn start(&self, id: u64, _: HopRequest, done: OnHopDone) {
+                self.0.in_flight.lock().unwrap().insert(id, done);
+            }
+            fn cancel(&self, id: u64) {
+                self.0.in_flight.lock().unwrap().remove(&id);
+            }
+        }
+
+        let pool = Arc::<Pool>::default();
+        let p = pool.clone();
+        let mut window = boot_http(
+            r#"component App:
+  resource total = burst("http://127.0.0.1:4799/item", 200) as shape number
+  view:
+    text `ok=${total}`
+"#,
+            "net.fetch http://127.0.0.1:4799",
+            move || {
+                p.created.fetch_add(1, Ordering::SeqCst);
+                Ok(Arc::new(Client(p.clone())))
+            },
+        );
+        let deadline = std::time::Instant::now() + LIMIT;
+        while pool.in_flight.lock().unwrap().len() < 200 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "only {} of 200 requests in flight",
+                pool.in_flight.lock().unwrap().len()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(pool.created.load(Ordering::SeqCst), 1);
+        let pending = std::mem::take(&mut *pool.in_flight.lock().unwrap());
+        for (_, done) in pending {
+            done(Ok(HopReply {
+                status: 200,
+                headers: Vec::new(),
+                body: b"ok".to_vec(),
+            }));
+        }
+        window.wait_text("ok=200");
+        drop(window);
+        let deadline = std::time::Instant::now() + LIMIT;
+        while pool.dropped.load(Ordering::SeqCst) < 1 {
+            assert!(std::time::Instant::now() < deadline, "pool not dropped");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[test]
@@ -387,11 +470,12 @@ mod network {
     text code
 "#,
             "net.fetch https://example.com",
-            move |step, _, _| {
-                if step == Step::Open {
+            move || {
+                let seen = seen.clone();
+                Ok(Arc::new(FnClient(move |_, _, done| {
                     seen.fetch_add(1, Ordering::SeqCst);
-                }
-                None
+                    done(Err("unexpected".into()));
+                })))
             },
         );
         window.wait_text("E_NETWORK");
@@ -400,7 +484,6 @@ mod network {
 
     #[test]
     fn a_dropped_call_and_a_closed_session_cancel_in_flight_requests() {
-        /// A server that never answers. Its request ends only as the host closes it.
         #[derive(Default)]
         struct Server {
             seen: Mutex<(usize, usize)>,
@@ -412,26 +495,22 @@ mod network {
                 let waited = self.changed.wait_timeout_while(seen, LIMIT, |s| !done(s));
                 !waited.unwrap().1.timed_out()
             }
-
-            fn step(&self, step: Step) -> Option<Vec<u8>> {
-                match step {
-                    Step::Open => self.seen.lock().unwrap().0 += 1,
-                    Step::Close => self.seen.lock().unwrap().1 += 1,
-                    Step::Head => {
-                        // Not a failure of the request, which would also close it.
-                        assert!(self.wait(|s| s.1 > 0), "nothing closed the request");
-                        return None;
-                    }
-                    _ => return Some(Vec::new()),
+        }
+        struct Hanging(Arc<Server>, Mutex<BTreeMap<u64, OnHopDone>>);
+        impl AsyncHttpClient for Hanging {
+            fn start(&self, id: u64, _: HopRequest, done: OnHopDone) {
+                self.1.lock().unwrap().insert(id, done);
+                self.0.seen.lock().unwrap().0 += 1;
+                self.0.changed.notify_all();
+            }
+            fn cancel(&self, id: u64) {
+                if self.1.lock().unwrap().remove(&id).is_some() {
+                    self.0.seen.lock().unwrap().1 += 1;
+                    self.0.changed.notify_all();
                 }
-                self.changed.notify_all();
-                None
             }
         }
-        let client = |server: &Arc<Server>| {
-            let server = server.clone();
-            move |step: Step, _: u64, _: &[u8]| server.step(step)
-        };
+
         let app = r#"component App:
   state shown = true
   resource added = add("http://127.0.0.1:4799/notes") when shown as shape string
@@ -444,8 +523,14 @@ mod network {
 "#;
         let grants = "net.fetch http://127.0.0.1:4799";
         let (hidden, closed) = (Arc::<Server>::default(), Arc::<Server>::default());
-        let mut hides = boot_http(app, grants, client(&hidden));
-        let closes = boot_http(app, grants, client(&closed));
+        let h = hidden.clone();
+        let c = closed.clone();
+        let mut hides = boot_http(app, grants, move || {
+            Ok(Arc::new(Hanging(h.clone(), Mutex::default())))
+        });
+        let closes = boot_http(app, grants, move || {
+            Ok(Arc::new(Hanging(c.clone(), Mutex::default())))
+        });
         assert!(hidden.wait(|s| s.0 == 1) && closed.wait(|s| s.0 == 1));
         hides.press("hide");
         assert!(hidden.wait(|s| s.1 == 1), "the dropped call");
@@ -454,11 +539,177 @@ mod network {
     }
 
     #[test]
+    fn an_account_change_while_a_compiled_call_waits_closes_the_library_and_cancels_its_request() {
+        #[derive(Default)]
+        struct Server {
+            seen: Mutex<(usize, usize)>,
+            changed: Condvar,
+        }
+        impl Server {
+            fn wait(&self, done: impl Fn(&(usize, usize)) -> bool) -> bool {
+                let seen = self.seen.lock().unwrap();
+                let waited = self.changed.wait_timeout_while(seen, LIMIT, |s| !done(s));
+                !waited.unwrap().1.timed_out()
+            }
+        }
+        struct Hanging(Arc<Server>, Mutex<BTreeMap<u64, OnHopDone>>);
+        impl AsyncHttpClient for Hanging {
+            fn start(&self, id: u64, _: HopRequest, done: OnHopDone) {
+                self.1.lock().unwrap().insert(id, done);
+                self.0.seen.lock().unwrap().0 += 1;
+                self.0.changed.notify_all();
+            }
+            fn cancel(&self, id: u64) {
+                if self.1.lock().unwrap().remove(&id).is_some() {
+                    self.0.seen.lock().unwrap().1 += 1;
+                    self.0.changed.notify_all();
+                }
+            }
+        }
+
+        let source = r#"routes nav
+  home "/" Home
+    secret "/secret" Home window=reuse
+      when signedIn else redirect login
+  login "/login" Login
+  notfound Login
+
+component App
+  state signedIn = true
+  action signOut
+    signedIn = false
+    nav = reset(nav, "/login")
+  provide
+    signOut = signOut
+  view
+    main width="100%" height="100%"
+      outlet
+
+component Home
+  inject
+    signOut: action
+  state run = 0
+  state ask = false
+  resource seen = count(run) when run > 0 as shape number
+  resource added = add("http://127.0.0.1:4799/notes") when ask as shape string
+  action start
+    ask = true
+  action again
+    run = run + 1
+  view
+    column
+      text `seen=${seen}`
+      text `${added}`
+      button "Start" press=start testId="start"
+      button "Again" press=again testId="again"
+      button "Sign out" press=signOut testId="sign-out"
+
+component Login
+  state ready = false
+  resource after = count(99) when ready as shape number
+  action check
+    ready = true
+  view
+    column
+      button "Check" press=check testId="check"
+      text `after=${after}`
+"#;
+        let plan = contract::compile(source).unwrap().encode();
+        let app = exact_android::window::AndroidApp::from_bytes(&plan).unwrap();
+        let vp = Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        };
+        let mut primary = Session::new_in_app(
+            &app,
+            1,
+            true,
+            false,
+            "/",
+            None,
+            vp,
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            || {},
+        )
+        .unwrap();
+        let mut secondary = Session::new_in_app(
+            &app,
+            2,
+            false,
+            true,
+            "/",
+            None,
+            vp,
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            || {},
+        )
+        .unwrap();
+        let (tx, wakes) = mpsc::channel::<()>();
+        let tx = Mutex::new(tx);
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            let _ = tx.lock().unwrap().send(());
+        });
+        let server = Arc::<Server>::default();
+        let srv = server.clone();
+        secondary.install_library_http(Arc::new(move || {
+            Ok(Arc::new(Hanging(srv.clone(), Mutex::default())))
+        }));
+        let entries: &'static [abi::Entry] = &[probe_entry as abi::Entry];
+        let libs = AppLibraries::linked(entries, "net.fetch http://127.0.0.1:4799");
+        // SAFETY: `entries` and `Platform::NONE` live for `'static`.
+        unsafe {
+            secondary
+                .install_app_libraries(&libs, &abi::Platform::NONE, wake, 0)
+                .unwrap();
+        }
+        primary.install_no_app_libraries(0);
+        let mut primary_mirror = Mirror::default();
+        if let Some(delta) = primary.take_and_acknowledge_delta() {
+            primary_mirror.apply(&delta);
+        }
+        let mut sec_mirror = Mirror::default();
+        if let Some(delta) = secondary.take_and_acknowledge_delta() {
+            sec_mirror.apply(&delta);
+        }
+        let mut window = Window {
+            session: secondary,
+            mirror: sec_mirror,
+            wakes,
+        };
+        window.press("again");
+        window.wait_text("seen=1");
+        window.press("again");
+        window.wait_text("seen=2");
+
+        // Start a compiled HTTP call that blocks on the server, then sign out from the sibling.
+        window.press("start");
+        assert!(server.wait(|s| s.0 == 1), "request did not start");
+
+        let sign_out = primary_mirror.by_test_id("sign-out").unwrap();
+        let sign_out_gen = primary_mirror.nodes[&sign_out].generation;
+        assert!(primary.press(primary_mirror.revision, sign_out, sign_out_gen, 10));
+        assert_eq!(app.auth_epoch(), 1);
+
+        assert!(window.session.sync_auth_fence_at(20));
+        if let Some(delta) = window.session.take_and_acknowledge_delta() {
+            window.mirror.apply(&delta);
+        }
+        assert!(
+            server.wait(|s| s.1 == 1),
+            "account change did not cancel the in-flight compiled HTTP request"
+        );
+        // The library closed and reopened fresh: `count` starts from 1 again, not 3.
+        window.press("check");
+        window.wait_text("after=1");
+    }
+
+    #[test]
     fn panic_between_write_and_reply_gives_e_unknown_one_write_and_working_next_call() {
         let writes = Arc::new(AtomicUsize::new(0));
-        let reads = Arc::new(Mutex::new(std::collections::BTreeSet::<u64>::new()));
         let w = writes.clone();
-        let r = reads.clone();
         let mut window = boot_http(
             r#"component App:
   mutation failedWrite as shape string
@@ -478,23 +729,16 @@ mod network {
       text second
 "#,
             "net.fetch http://127.0.0.1:4799",
-            move |step, id, _data| match step {
-                Step::Open | Step::Close => None,
-                Step::Write => {
+            move || {
+                let w = w.clone();
+                Ok(Arc::new(FnClient(move |_, _, done| {
                     w.fetch_add(1, Ordering::SeqCst);
-                    Some(Vec::new())
-                }
-                Step::Head => {
-                    Some(encode_http_headers(&[(":status".into(), "201".into())]).unwrap())
-                }
-                Step::Read => {
-                    if r.lock().unwrap().insert(id) {
-                        Some(b"ok".to_vec())
-                    } else {
-                        Some(Vec::new())
-                    }
-                }
-                _ => None,
+                    done(Ok(HopReply {
+                        status: 201,
+                        headers: Vec::new(),
+                        body: b"ok".to_vec(),
+                    }));
+                })))
             },
         );
         window.press("crash");
@@ -505,5 +749,137 @@ mod network {
         window.press("next");
         window.wait_text("201 ok");
         assert_eq!(writes.load(Ordering::SeqCst), 2);
+    }
+
+    #[cfg(all(exact_app_direct, exact_local_calls, feature = "ibex-carrier"))]
+    #[test]
+    fn ts_mutation_uses_both_exact_http_and_exact_app_direct() {
+        use exact_android::app_http::Step;
+        use exact_android::encode_http_headers;
+        use exact_js_api::direct::{DirectFunction, DirectParam, DirectReturn, DirectTrailer};
+
+        unsafe extern "C" fn scale_fn(
+            args: *const abi::DirectArg,
+            out: *mut std::ffi::c_void,
+        ) -> i32 {
+            out.cast::<f64>().write((*args).number * 3.0);
+            0
+        }
+
+        fn scale_spec() -> DirectFunction {
+            DirectFunction {
+                name: "scale".into(),
+                params: vec![DirectParam::Number],
+                ret: DirectReturn::Number,
+            }
+        }
+
+        unsafe extern "C" fn direct_entry(_: *const abi::Platform) -> *const abi::Library {
+            static LIBRARY: OnceLock<abi::Library> = OnceLock::new();
+            LIBRARY.get_or_init(|| {
+                let digest = scale_spec().digest();
+                exact_app::library::<Probe>(
+                    exact_app::exports_with_functions(&[], &[("scale", digest.as_str())]),
+                    &[exact_app::Function(scale_fn as *const std::ffi::c_void)],
+                )
+            })
+        }
+
+        let source = r#"import { fetch } from "exact:http";
+import { scale } from "exact:app";
+function save(url) {
+    const reply = fetch(url, { method: "POST", body: "ok" });
+    return reply.status + ":" + scale(7);
+}
+export { save };"#;
+        let range = source.rfind("export {").unwrap()..source.len();
+        let bindings = vec![("save".to_owned(), "save".to_owned())];
+        let input = exact_js_ibex_compile::BundleInput::admit(source, range.clone(), &bindings)
+            .unwrap()
+            .with_http()
+            .with_direct_app();
+        let trailer = DirectTrailer {
+            tables: Vec::new(),
+            functions: vec![scale_spec()],
+        };
+        let ibc = exact_js_ibex_compile::compile_bundle("app.bundle.mjs", &input, Some(range))
+            .unwrap()
+            .with_fetch_grants(&["net.fetch https://127.0.0.1:4433".into()])
+            .with_direct_trailer(&trailer)
+            .bytes;
+
+        let plan = contract::compile(
+            r#"component App:
+  mutation saved as shape string
+  action go:
+    send saved = save("https://127.0.0.1:4433/items")
+  view:
+    column:
+      button "Save" press=go testId="save"
+      text `${saved ?? "idle"}`
+"#,
+        )
+        .unwrap()
+        .encode();
+        let mut session = Session::boot_with_kept_and_ibc(
+            &plan,
+            1,
+            Viewport {
+                width: 390.0,
+                height: 844.0,
+                font: 16.0,
+            },
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            None,
+            Some(ibc),
+        )
+        .unwrap();
+        let (tx, wakes) = mpsc::channel::<()>();
+        let tx = Mutex::new(tx);
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            let _ = tx.lock().unwrap().send(());
+        });
+        let read = AtomicBool::new(false);
+        session.install_app_http(
+            Arc::new(move |step, _id, _data| match step {
+                Step::Open | Step::Close => None,
+                Step::Write => Some(Vec::new()),
+                Step::Head => {
+                    Some(encode_http_headers(&[(":status".into(), "201".into())]).unwrap())
+                }
+                Step::Read => Some(if read.swap(true, Ordering::AcqRel) {
+                    Vec::new()
+                } else {
+                    b"ok".to_vec()
+                }),
+                _ => None,
+            }),
+            wake.clone(),
+        );
+        let entries: &'static [abi::Entry] = &[direct_entry as abi::Entry];
+        let app = AppLibraries::linked(entries, "");
+        // SAFETY: `entries` and `Platform::NONE` live for `'static`.
+        unsafe {
+            session
+                .install_app_libraries(&app, &abi::Platform::NONE, wake, 0)
+                .unwrap();
+        }
+        let mut mirror = Mirror::default();
+        if let Some(delta) = session.take_and_acknowledge_delta() {
+            mirror.apply(&delta);
+        }
+        let node = mirror.by_test_id("save").unwrap();
+        let gen = mirror.nodes[&node].generation;
+        assert!(session.press(mirror.revision, node, gen, 1));
+        wakes.recv_timeout(LIMIT).unwrap();
+        assert!(session.wake_app_http(2));
+        let delta = session.take_and_acknowledge_delta().unwrap();
+        mirror.apply(&delta);
+        let texts = mirror.texts_under(mirror.roots[0]);
+        assert!(
+            texts.iter().any(|t| t == "201:21"),
+            "expected exact:http + exact:app direct reply 201:21, got {texts:?}"
+        );
     }
 }

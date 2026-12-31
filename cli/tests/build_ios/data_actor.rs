@@ -44,31 +44,6 @@ fn windows_actor() -> TempDir {
 
 #[cfg(windows)]
 #[test]
-fn windows_standalone_refusal_redacts_signing_inputs() {
-    let root = windows_actor();
-    let dir = root.path();
-    fs::write(dir.join("app.ts"), "export function count() { return 1 }").unwrap();
-    let out = mobile(
-        dir,
-        "build ios --sdk device --sign-identity private-id \
-         --provisioning-profile private.mobileprovision --device private-device",
-        false,
-    );
-    let json = out.to_string();
-    for value in ["private-id", "private.mobileprovision", "private-device"] {
-        assert!(!json.contains(value), "{out}");
-    }
-    let finding = &out["findings"][0];
-    assert_eq!(finding["id"], "check.finding", "{out}");
-    assert_eq!(
-        finding["fixes"][0]["action"]["argv"],
-        out["receipt"]["argv"]
-    );
-    assert_eq!(out["next"][0]["argv"], out["receipt"]["argv"]);
-}
-
-#[cfg(windows)]
-#[test]
 fn windows_data_actor_refuses_before_compiling_typescript() {
     let root = windows_actor();
     let dir = root.path();
@@ -374,7 +349,15 @@ fn seeded_data_actor_admission() {
             "  resource a = count() as shape number else empty()\n  resource account",
         ),
     );
-    refused(dir, "ios", "standalone");
+    refused(dir, "macos", "bundled `app.ibc`");
+    fs::remove_file(dir.join("app.ibc")).unwrap();
+    assert_eq!(findings(dir, &["check"]), Vec::<String>::new());
+    for host in ["ios", "macos"] {
+        assert_eq!(findings(dir, &["check", host]), Vec::<String>::new());
+        assert!(findings(dir, &["check", host, "--release"])
+            .iter()
+            .any(|s| s.contains("dataActor")));
+    }
     exact_js_ts_build::Tools::resolve().expect("install the TypeScript build tools");
     manifest(actor.clone());
     write("app.contract", APP);
@@ -384,7 +367,7 @@ fn seeded_data_actor_admission() {
         for mode in [
             &["--release"][..],
             &["--host-pack", "pack"],
-            &["--profile", "app-store"],
+            &["--release", "--profile", "app-store"],
             &["--profile", "app-drop"],
         ] {
             let check = findings(dir, &[&["check", host][..], mode].concat());

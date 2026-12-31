@@ -35,12 +35,18 @@ impl Lowerer<'_> {
             let mut inner = scope.clone();
             if let Some(each) = &r.each {
                 if exact_plan::runner_owned_source(&r.source) {
+                    let (source, name) = (&r.source, r.name.split('#').next().unwrap_or_default());
+                    // A route's screen asks once for each visit, over a list the author did not write.
+                    let message = if !each.item.starts_with('@') {
+                        format!("`{source}` is the runner's, one answer for the app: a resource over a list asks a data source for each element")
+                    } else if contract_syntax::inline::DEVICE_FACTS.contains(&&**source) {
+                        format!("`{source}` is shared by every visit to this screen. Remove `when` from `{name}` and test the condition in the view.")
+                    } else {
+                        format!("`{source}` has one answer for the app, and a screen of a route asks again for each visit. Declare `{name}` in the root, and `provide` its value for the screen to `inject`.")
+                    };
                     return Err(LowerError {
                         id: "lower-resource-for-source",
-                        message: format!(
-                            "`{}` is the runner's, one answer for the app: a resource over a list asks a data source for each element",
-                            r.source
-                        ),
+                        message,
                         span: r.span,
                     });
                 }

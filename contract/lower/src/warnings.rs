@@ -69,7 +69,8 @@ mod width;
 use required_header::Spot;
 pub(crate) use width::horizontal_flex;
 
-/// At most this many warnings from one compile, and then a line that counts the rest. A blank
+/// At most this many warnings from one compile, and then a line that counts the rest. The places
+/// of one id and message count as one, though each is a warning of its own. A blank
 /// SF Symbol's uses, `forma-unreachable` and colours that stay one scheme follow, each site
 /// briefly: a repair of the first twenty would only show the next.
 pub const MAX_WARNINGS: usize = 20;
@@ -155,6 +156,7 @@ pub(crate) fn with_text_styles(
                 positional,
                 attrs,
                 children,
+                instance,
                 ..
             } => {
                 // A component used twice is inlined twice: one line for its source.
@@ -170,7 +172,10 @@ pub(crate) fn with_text_styles(
                 let variant = image.and_then(|source| crate::symbols::variant(source, attrs));
                 out.extend(variant.filter(|_| fresh));
                 out.extend(roles::dialog_role(tag, attrs, span).filter(|_| fresh));
-                out.extend(roles::level_without_heading(tag, attrs).filter(|_| fresh));
+                // The same text component can be a grouped title in one use and body text in another.
+                out.extend(roles::level_without_heading(tag, attrs).filter(|_| {
+                    !matches!(lowered.get(&(span, *instance, tag.clone())), Some(Some(style)) if style.implicit_heading)
+                }));
                 out.extend(roles::keys(attrs, children, span, &controlled).filter(|_| fresh));
                 if fresh {
                     line_height::multiplier(attrs, &mut out);

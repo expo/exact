@@ -43,6 +43,16 @@ struct Render {
   }
 
   static func main() throws {
+    #if os(iOS)
+      for (name, allowed) in [
+        ("playback", true), ("playback-mix", true), ("ambient", false), ("unknown", false),
+      ] {
+        let playback = bundledSoundSession(name).playback
+        precondition(sequenceBackgroundAudio(playback: playback, modes: ["audio"]) == allowed)
+        precondition(!sequenceBackgroundAudio(playback: playback, modes: nil))
+        precondition(!sequenceBackgroundAudio(playback: playback, modes: ["fetch"]))
+      }
+    #endif
     let dir = URL(fileURLWithPath: CommandLine.arguments[1])
     try wav("click.wav", 0.02, in: dir) { _ in 0.5 }
     try wav("hum.wav", 2, in: dir) { 0.5 * sin(2 * .pi * 500 * $0) }

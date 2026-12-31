@@ -8,9 +8,7 @@
 //! Seeded: an exporter that reads its containing block's direction and
 //! padding from the tree and keeps what it read in its fragment. The law
 //! refuses it under each of the three edits.
-mod common;
-
-use common::*;
+use crate::common::*;
 use exact_layout::*;
 use exact_layout_grid::GridFrame;
 

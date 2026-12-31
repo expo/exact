@@ -77,6 +77,8 @@ pub(crate) fn measure_points<const SELECT: u32>(
                 LayoutKind::Button => ControlSample::Button,
                 LayoutKind::Field => ControlSample::Field,
                 LayoutKind::Select => ControlSample::Select,
+                LayoutKind::Switch => ControlSample::Switch,
+                LayoutKind::Checkbox => ControlSample::Checkbox,
                 _ => return [0.; 3],
             };
             return platform.control_metrics(sample, size);

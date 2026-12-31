@@ -112,7 +112,11 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
                 Some("links.rs"),
             );
             assert!(!args.iter().any(|a| a.contains(DYNAMIC)), "{args:?}");
-            for cfg in [IOS_DEVELOPMENT, "exact_core_development"] {
+            for cfg in [
+                IOS_DEVELOPMENT,
+                "exact_core_development",
+                "exact_preview_clock",
+            ] {
                 assert_eq!(args.iter().any(|a| a.contains(cfg)), development, "{cfg}");
             }
         }
@@ -128,13 +132,24 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         SELECTS,
         DYNAMIC,
         IOS_DEVELOPMENT,
+        "exact_preview_clock",
         "exact_typography",
         "exact_pointer_samples",
+        "exact_split_detail_bar",
         "exact_update_refusals",
         "exact_layout_pan",
     ] {
         assert!(dev.iter().any(|a| a.contains(cfg)), "{cfg} in {dev:?}");
     }
+    let phone = ios_dynamic_recipe(
+        "out",
+        "aarch64-apple-ios",
+        ("rust-typography", "inputs"),
+        &Selected::of(&BuildAction::PhoneHost),
+    );
+    let saves = |arg: &String| arg.contains("exact_phone_saves");
+    assert!(phone.iter().any(saves));
+    assert!(!dev.iter().any(saves));
     assert!(!dev.iter().any(|a| a.contains(NO_STD)), "{dev:?}");
     assert!(dev.iter().any(|a| a == "exact-apple-inputs"), "{dev:?}");
     host.config.images = true;
@@ -172,6 +187,8 @@ fn dynamic_recipe_is_isolated_from_per_app_core_products() {
         "exact_suggestions",
         "exact_arrangement",
         "exact_date_input",
+        "exact_date_metrics",
+        "exact_button_metrics",
         "exact_multiple_dates",
         "exact_search_tokens",
         "exact_color_input",
@@ -854,6 +871,46 @@ fn a_separator_that_stops_a_key_selects_the_route_at_runtime() {
 }
 
 #[test]
+fn only_a_split_with_a_detail_header_links_its_bar_and_sidebar_button() {
+    use crate::build::prebuilt_reader_tests::split_header;
+    let title = "header:\n  h2 \"All Decks\"";
+    for (detail, body, linked) in [
+        ("", title, false),
+        ("empty=Decks", "text \"Pick a deck\"", false),
+        ("default=all", title, true),
+        ("empty=Decks", title, true),
+        (
+            "empty=Decks",
+            "header appearance=\"none\":\n  h2 \"Inline\"",
+            false,
+        ),
+        (
+            "default=all",
+            "column:\n  header:\n    h2 \"Nested\"",
+            false,
+        ),
+        (
+            "default=all",
+            "text \"First\"\nheader:\n  h2 \"Later\"",
+            false,
+        ),
+        (
+            "default=all",
+            "head title=\"Library\"\nheader:\n  h2 \"All Decks\"",
+            true,
+        ),
+    ] {
+        let plan = contract::compile(&split_header(detail, body)).unwrap();
+        let args = native_archive_args(&plan, false);
+        let bar = args
+            .iter()
+            .any(|arg| arg.contains("exact_split_detail_bar"));
+        let sidebar = swift_hooks::owner_policy(&plan).split_detail_bar;
+        assert_eq!((bar, sidebar), (linked, linked), "{detail} {body}");
+    }
+}
+
+#[test]
 fn bar_menu_reader_only_enters_selected_products() {
     let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
     for enabled in [false, true] {
@@ -951,183 +1008,8 @@ fn only_a_field_with_a_list_links_suggestions() {
     }
 }
 
-#[test]
-fn date_metrics_capture_each_language_that_a_date_can_have() {
-    let file = root().join("semantics/corpus/localized/texts.contract");
-    let source = "component App:\n  view:\n    column -exact-max-text-size=\"large\" lang=\"zh-Hant-x-long-tag\":\n      text t(\"plain\")\n      input type=\"date\" aria-label=\"Day\"\n";
-    let app = contract::compile_path_source(&file, source).unwrap();
-    let mut links = String::new();
-    button_metrics::content(&app).emit(false, &mut Vec::new(), &mut String::new(), &mut links);
-    let mut tags = vec!["", "zh-Hant"];
-    tags.extend(app.locales.iter().map(|table| app.str(table.name)));
-    tags.sort_unstable();
-    assert!(tags.len() > 2);
-    let expected = format!("let dateLanguages = {tags:?}\n");
-    assert!(links.contains(&expected), "{links}");
-    assert!(
-        links.contains("let admittedButtonLimits: [UInt32] = [4]"),
-        "{links}"
-    );
-}
-
-#[test]
-fn menus_capture_option_titles_in_each_language() {
-    let file = root().join("semantics/corpus/localized/texts.contract");
-    let source = r#"component App:
-  view:
-    select aria-label="Choice":
-      option t("plain") value="a"
-"#;
-    let plan = contract::compile_path_source(&file, source).unwrap();
-    let mut links = String::new();
-    button_metrics::content(&plan).emit(false, &mut Vec::new(), &mut String::new(), &mut links);
-    for table in &plan.locales {
-        let title = plan.localized(plan.str(table.name), "plain").unwrap();
-        assert!(links.contains(title), "missing {title} in {links}");
-    }
-}
-
-#[test]
-fn only_limits_above_measured_controls_get_snapshots() {
-    let plan = contract::compile(
-        r#"component App:
-  view:
-    column:
-      text "Aside" -exact-max-text-size="small"
-      input type="date" aria-label="Day"
-      input type="checkbox" aria-label="Done"
-      select aria-label="Choice":
-        option "Alpha"
-"#,
-    )
-    .unwrap();
-    let mut links = String::new();
-    button_metrics::content(&plan).emit(false, &mut Vec::new(), &mut String::new(), &mut links);
-    assert!(
-        links.contains("typealias SessionButtonSnapshot = FormMetrics"),
-        "{links}"
-    );
-}
-
-#[test]
-fn date_picker_selects_the_scene_reader_only_in_products_that_present_dates() {
-    let dir = tempfile::tempdir().unwrap();
-    for (element, day, time, date_time) in [
-        ("input type=\"date\" aria-label=\"Due\"", true, false, false),
-        ("input type=\"date\" multiple=true aria-label=\"Days\"", false, false, false),
-        (
-            "column:\n      input type=\"date\" aria-label=\"Day\"\n      input type=\"date\" multiple=true aria-label=\"Days\"",
-            true,
-            false,
-            false,
-        ),
-        ("input type=\"time\" aria-label=\"Start\"", false, true, false),
-        ("input type=\"datetime-local\" aria-label=\"At\"", false, false, true),
-        (
-            "column:\n      input type=\"date\" aria-label=\"Day\"\n      input type=\"time\" aria-label=\"Start\"",
-            true,
-            true,
-            false,
-        ),
-        ("input aria-label=\"Title\"", false, false, false),
-        (
-            "select aria-label=\"Sort\":\n      option \"First\"",
-            false,
-            false,
-            false,
-        ),
-    ] {
-        let button = day || time || date_time;
-        let multiple = element.contains("multiple=true");
-        let expected = button || multiple;
-        let app = contract::compile(&format!("component App:\n  view:\n    {element}\n")).unwrap();
-        let mut sources = Vec::new();
-        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
-        own.select_app_providers(&app, &serde_json::Value::Null, true).unwrap();
-        assert_eq!(own.config.uikit.date_metrics, day, "{element}");
-        let popup = element.starts_with("select");
-        assert_eq!(own.config.uikit.button_metrics, day || popup, "{element}");
-        if day {
-            let mut links = String::new();
-            button_metrics::content(&app).emit(false, &mut sources, &mut String::new(), &mut links);
-            assert!(links.contains("typealias SessionButtonSnapshot = DateMetrics"));
-            assert!(links.contains("let admittedButtons: [ButtonFace: [String]] = [:]"));
-        }
-        let hosts = swift_link::select_opt_in_hosts(
-            &app,
-            dir.path(),
-            false,
-            false,
-            false,
-            &mut sources,
-            &own,
-        )
-        .unwrap();
-        for (file, linked) in [
-            ("DatePicker.swift", day),
-            ("DateMetrics.swift", day),
-            ("TextSizeCategory.swift", day || popup),
-            ("MultipleDates.swift", multiple),
-            ("PickerButton.swift", button),
-            ("TimePicker.swift", time || date_time),
-            ("DateTimePicker.swift", date_time),
-            ("PickerValue.swift", expected),
-        ] {
-            assert_eq!(
-                sources.iter().any(|p| p.ends_with(file)),
-                linked,
-                "{element} {file}"
-            );
-        }
-        own.config.select_controls(&hosts);
-        let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
-        // A macOS module pack has no links file.
-        for links in [Some("links.rs"), None] {
-            let args = core_archive_recipe("out", &plan, links).unwrap().join(" ");
-            assert_eq!(args.contains("exact_date_input"), expected, "{element} {links:?}");
-            assert_eq!(args.contains("exact_multiple_dates"), multiple);
-        }
-    }
-}
-
-#[test]
-fn a_color_well_links_only_with_a_color_input() {
-    let dir = tempfile::tempdir().unwrap();
-    for (kind, reloadable, expected) in [
-        ("color", false, true),
-        ("email", false, false),
-        ("email", true, true),
-    ] {
-        let source =
-            format!("component App:\n  view:\n    input type=\"{kind}\" aria-label=\"Tint\"\n");
-        let app = contract::compile(&source).unwrap();
-        let mut sources = Vec::new();
-        let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
-        let hosts = swift_link::select_opt_in_hosts(
-            &app,
-            dir.path(),
-            false,
-            reloadable,
-            false,
-            &mut sources,
-            &own,
-        )
-        .unwrap();
-        for file in ["ColorWell.swift", "ColorChoice.swift", "PickerButton.swift"] {
-            let linked = sources.iter().any(|p| p.ends_with(file));
-            assert_eq!(linked, expected, "{kind} {file}");
-        }
-        assert_eq!(crate::selection::native(&app, "Field"), kind == "email");
-        own.config.color_well = hosts.color_well;
-        let plan = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "session"), true);
-        let args = core_archive_recipe("out", &plan, Some("links.rs")).unwrap();
-        assert_eq!(
-            args.join(" ").contains("exact_color_input"),
-            expected,
-            "{kind}"
-        );
-    }
-}
+#[path = "control_metrics_tests.rs"]
+mod control_metrics;
 
 #[test]
 fn standalone_wall_clock_selects_the_regional_settings_with_catalogs_or_a_read_of_them() {
@@ -1185,6 +1067,8 @@ component App:
         let host = canvas::Host::Standalone {
             declares_activities: false,
             ibex_carrier: false,
+            app_code: false,
+            app_direct: false,
             app_http: false,
             app_upload: false,
             app_download: false,
@@ -1464,7 +1348,9 @@ fn canvas_queries_use_the_drawers_archive() {
         panic!("expected an ordinary plan");
     };
     let mut product = Selected::of(&BuildAction::Link);
-    product.config.queries = queries::ios(&app, &manifest, &plan, false).unwrap();
+    let data = tempfile::tempdir().unwrap();
+    canvas::tests::write_query_crate(data.path());
+    product.config.queries = queries::ios(data.path(), &manifest, &plan, false).unwrap();
     assert!(product.config.queries.is_some());
     product
         .configure_plan_providers(&plan, &manifest.json, (true, false, false))
@@ -1472,13 +1358,103 @@ fn canvas_queries_use_the_drawers_archive() {
     assert_eq!(product.own, None);
 }
 
+#[cfg(target_os = "macos")]
 #[test]
-fn quick_look_requires_a_preview() {
-    let mut product = Selected::of(&BuildAction::Link);
-    for show in [false, true] {
-        product.config.uikit.show_file = show;
-        let mut args = Vec::new();
-        product.link_frameworks(false, true, &mut args);
-        assert_eq!(args.iter().any(|arg| arg == "QuickLook"), show);
-    }
+fn looking_up_a_delivered_plan_leaves_the_bundle_unloaded() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("probe");
+    let main = dir.path().join("main.swift");
+    let links = dir.path().join("Links.swift");
+    std::fs::write(&links, BUNDLED_PLAN).unwrap();
+    let applier = dir.path().join("Applier.swift");
+    let applier_source = std::fs::read_to_string(root().join("apple/swift/Applier.swift")).unwrap();
+    let loader = applier_source
+        .split_once("import UIKit")
+        .unwrap()
+        .1
+        .split_once("func clampBaseline")
+        .unwrap()
+        .0;
+    std::fs::write(&applier, format!("import Foundation\n{loader}")).unwrap();
+
+    // Compile the product matcher without the unit-test cfg that also enables it.
+    let lib = std::fs::read_to_string(root().join("apple/src/lib.rs")).unwrap();
+    let matcher = lib
+        .split_once("pub fn bundled_plan")
+        .unwrap()
+        .1
+        .split_once("\n}")
+        .unwrap()
+        .0;
+    let source = dir.path().join("bundle.rs");
+    let object = dir.path().join("bundle.o");
+    std::fs::write(
+        &source,
+        format!(
+            r#"#![no_std]
+use core::slice;
+pub fn bundled_plan{matcher}
+}}
+#[no_mangle]
+pub unsafe extern "C" fn borrows(p: *const u8, n: usize) -> bool {{
+    bundled_plan(slice::from_raw_parts(p, n)).is_some()
+}}
+"#
+        ),
+    )
+    .unwrap();
+    assert!(std::process::Command::new("rustc")
+        .args(["--edition=2021", "--crate-type=lib", "--emit=obj", "-O"])
+        .args(["--cfg", "exact_core_product", "--cfg", "exact_core_no_std"])
+        .args(["--cfg", "exact_bundled_plan"])
+        .arg(source)
+        .arg("-o")
+        .arg(&object)
+        .status()
+        .unwrap()
+        .success());
+    std::fs::write(dir.path().join("hello.plan"), [42u8; 4096]).unwrap();
+    std::fs::write(
+        &main,
+        r#"import Foundation
+var count = -1
+precondition(exactBundledPlan(&count) == nil && count == 0)
+@_silgen_name("borrows") func borrows(_ bytes: UnsafeRawPointer, _ count: Int) -> Bool
+let data = try loadBundledPlan()
+let base = exactBundledPlan(&count)
+precondition(count == 4096, "loader did not publish the bundle")
+data.withUnsafeBytes {
+  precondition($0.baseAddress == base)
+  precondition(borrows($0.baseAddress!, $0.count), "product did not borrow the bundle")
+  precondition(!borrows($0.baseAddress!, $0.count - 1))
+}
+try loadBundledPlan().withUnsafeBytes { precondition($0.baseAddress == base) }
+"#,
+    )
+    .unwrap();
+    assert!(std::process::Command::new("xcrun")
+        .args(["--sdk", "macosx", "swiftc", "-target"])
+        .arg(format!(
+            "{}-apple-macos13.0",
+            std::env::consts::ARCH.replace("aarch64", "arm64")
+        ))
+        .args([
+            "-Osize",
+            "-whole-module-optimization",
+            "-Xfrontend",
+            "-internalize-at-link"
+        ])
+        .arg(object)
+        .arg(applier)
+        .arg(links)
+        .arg(main)
+        .arg("-o")
+        .arg(&program)
+        .status()
+        .unwrap()
+        .success());
+    assert!(std::process::Command::new(program)
+        .status()
+        .unwrap()
+        .success());
 }

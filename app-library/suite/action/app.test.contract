@@ -1,0 +1,27 @@
+test "answers an action mutation":
+  tap "save-tea"
+  expect text "saved" == "saved:tea"
+  expect no failures
+
+test "refuses a bad action with its code":
+  tap "save-bad"
+  expect tree has "save-failed"
+  expect text "err-code" == "E_REFUSED"
+
+test "cancels a pending action when its component unmounts":
+  defer call "saveItem"
+  tap "save-tea"
+  expect text "saved" == "none"
+  tap "toggle"
+  tap "toggle"
+  expect text "saved" == "none"
+
+test "closes a waiting action when the account changes":
+  answer call "exactSignIn" with { "ok": true }
+  tap "sign-in"
+  expect text "acct" == "signed-in"
+  defer call "saveItem"
+  tap "save-tea"
+  tap "sign-out"
+  expect text "acct" == "signed-out"
+  expect text "saved" == "none"

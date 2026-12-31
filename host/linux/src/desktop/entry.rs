@@ -92,19 +92,7 @@ impl LaunchUrl {
         let Some(path) = self.path.as_deref() else {
             return Ok(());
         };
-        if plan.router.is_none() {
-            return if path == "/" {
-                Ok(())
-            } else {
-                Err("Use / for an application without routes.".into())
-            };
-        }
-        let (routes, _) = (exact_core_plan::ROUTES.launch)(plan, path)?;
-        // The launch table records some refusals alongside a fallback root.
-        if routes.launch_refusal().is_some() || routes.canonical_url(path).is_err() {
-            return Err("Use a path and query declared by this application.".into());
-        }
-        Ok(())
+        crate::navigation::check_path(plan, path)
     }
 }
 
@@ -198,7 +186,10 @@ pub(super) fn print_protocol(provider: api::Provider) {
 fn protocol(provider: api::Provider) -> String {
     let tray = cfg!(feature = "tray").then_some(api::TRAY);
     let reader = cfg!(feature = "reader").then_some(api::READER);
+    let links = cfg!(feature = "web-links").then_some(api::LINKS);
+    let turns = cfg!(feature = "orientation").then_some(api::ORIENTATION);
     let surface = cfg!(feature = "surfaces").then_some(api::surfaces::PART);
+    let video = cfg!(feature = "videos").then_some(api::videos::PART);
     let streams = cfg!(feature = "event-streams").then_some(api::STREAMS);
     let sockets = cfg!(feature = "socket-streams").then_some(api::SOCKETS);
     let clock = cfg!(feature = "wall-clock").then_some(api::CLOCK);
@@ -211,8 +202,13 @@ fn protocol(provider: api::Provider) -> String {
     let files = Some(api::live::FILES);
     #[cfg(not(feature = "query-files"))]
     let files = None::<&str>;
+    let sidebar = cfg!(feature = "custom-sidebar").then_some(api::SIDEBAR);
     let parts = tray.into_iter().chain(reader).chain(surface).chain(context);
     let linked: String = parts
+        .chain(sidebar)
+        .chain(links)
+        .chain(turns)
+        .chain(video)
         .chain(streams)
         .chain(sockets)
         .chain(clock)
@@ -252,13 +248,23 @@ pub(super) fn package_for<const MOTION: bool>(
             check_surfaces(&api::live::decode(&bytes, &file, provider)?.0)
         };
         match provider {
+            #[cfg(feature = "desktop-app-code")]
+            api::Provider::AppCode | api::Provider::AppCodeHttp => {
+                return Ok(Some((Package(bytes), false, entry)));
+            }
+            #[cfg(feature = "desktop-script-app-code")]
+            api::Provider::ScriptAppCode | api::Provider::ScriptAppCodeHttp => {
+                return Ok(Some((Package(bytes), false, entry)));
+            }
             #[cfg(feature = "script-http")]
             p if p.app_http() => return Ok(Some((Package(bytes), false, entry))),
             #[cfg(feature = "origin")]
             p if p.base() == api::Provider::Origin => {
                 check_surfaces(&super::origin::decode(&bytes, p)?.0)?
             }
-            #[cfg(feature = "activities")]
+            #[cfg(all(feature = "activities", feature = "app-code"))]
+            api::Provider::Activities => return Ok(Some((Package(bytes), false, entry))),
+            #[cfg(all(feature = "activities", not(feature = "app-code")))]
             api::Provider::Activities => api::activity::decode(&bytes).map(drop)?,
             #[cfg(feature = "activity-queries")]
             api::Provider::ActivityQueries => {
@@ -270,7 +276,11 @@ pub(super) fn package_for<const MOTION: bool>(
             #[cfg(feature = "queries")]
             api::Provider::Queries => queries()?,
             #[cfg(feature = "query-clock")]
-            api::Provider::TimedQueries => queries()?,
+            api::Provider::TimedQueries | api::Provider::QueryCommands => queries()?,
+            #[cfg(all(feature = "documents-host", feature = "app-code"))]
+            p if p.base() == api::Provider::Documents => {
+                return Ok(Some((Package(bytes), false, entry)));
+            }
             #[cfg(feature = "script")]
             p if matches!(p.base(), api::Provider::Script | api::Provider::Documents) => {
                 let (app, _) = api::script::decode_window::<MOTION>(&bytes, p)?;

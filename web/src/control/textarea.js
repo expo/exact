@@ -15,8 +15,15 @@ function writeTextarea(n,t,s=n.value){
   // A caret at either edge cannot split a grapheme. Both ends of a range share one segmentation.
   let g;
   for(const p of [a,b])if(p&&t[p]&&Intl.Segmenter){
-    const c=(g??=new Intl.Segmenter().segment(t)).containing(p);
-    if(c.index<p)a=b=c.index+c.segment.length
+    let c=(g??=new Intl.Segmenter().segment(t)).containing(p);
+    if(c.index<p){
+      a=b=c.index+c.segment.length;
+      // The new text can extend the character before the caret and go on after it.
+      if(a>i&&k>p){
+        c=g.containing(k-1);
+        a=b=c.index+c.segment.length
+      }
+    }
   }
 /*atoms{*/  if(n._styled)return n._styled.rewrite(t,a,b);
 /*}else{*//*}atoms*/  n.setRangeText(k>i?t.slice(i,k):'',i,j);

@@ -192,9 +192,11 @@ pub(crate) fn settle_hidden(plan: &Plan, census: &mut Census) {
     let mut fixed = plan.unselected();
     fixed.facts.route_arms =
         Some(crate::expr::constant_guards(plan).iter().copied().collect()).into();
-    for node in heads(plan) {
-        if !crate::regions::included(&fixed, node.parent, node.arm) {
-            census.unshown(&node);
+    for (idx, node) in plan.nodes.iter().enumerate() {
+        if node.node_type == NodeType::Head as u8
+            && !crate::regions::included(&fixed, node.parent, node.arm)
+        {
+            census.unshown(exact_plan::NodesId(idx as u32), &node);
         }
     }
 }
@@ -299,6 +301,7 @@ pub(crate) fn simple_patch(plan: &Plan, template: &str, census: &Census) -> Resu
         let guard = "if(node.getAttribute(name)!==String(value))";
         patch.before(guard, &crate::sdui::publish::style_write(plan))?;
     }
+    crate::leaving::preserve_moves(plan, &mut patch);
     Ok(patch)
 }
 

@@ -79,12 +79,18 @@ What to know:
   `state selection = "" restore` and `state collapsed = false restore` to
   keep the values with their window. On the web they survive a reload and
   Back in the same tab. On Android they return when the system recreates the
-  activity. In an app with Exact's sign-in they return when the same account
-  signs in again. On iOS and iPadOS, a standalone app without Exact's sign-in
-  or a `collection` gets the values back when the system restores that scene.
-  A launch link takes precedence. With sign-in or a collection on iOS and
-  iPadOS, and on Linux and macOS, the values last until the window closes.
-  Windows refuses `restore`. A fresh window starts with the declared
+  activity or the same account signs in again. On iOS and iPadOS, a standalone
+  app gets the values back when the system restores that scene.
+  On the Mac, AppKit can restore the main window and every unnamed window,
+  however it opened. For example, open the same library twice with
+  `link "New" href="/" target="_blank"`. Select A and collapse the sidebar in
+  one window, then select B in the other. If macOS reopens both windows
+  after a quit, only the window showing A has its sidebar collapsed.
+  A launch link takes precedence in its window. On Apple devices, an app with
+  a local collection can restore its one window. With Exact's sign-in, the
+  selection and sidebar return only if the same account is still signed in.
+  Signing out clears both windows. On Linux the values last until the window
+  closes. Windows refuses `restore`. A fresh window starts with the declared
   values. See [the size limits](../../../../docs/site/pages/data.md#keep-a-value-with-its-window).
 - **Closing.** Closing a window ends its session. `main` holds the app: under
   `keepRunning` or with a status item placed, closing it hides it, and a Dock

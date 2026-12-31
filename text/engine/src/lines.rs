@@ -56,7 +56,7 @@ fn safe_line_edge(cache: &CachedRun, byte: usize) -> bool {
     if shaping::joining_run(&cache.run) {
         byte == cache.run.bytes.start || byte == cache.run.bytes.end
     } else {
-        cache.safe_at(byte)
+        cache.cuts_at(byte)
     }
 }
 
@@ -1225,34 +1225,35 @@ impl LineJob {
         bands: Option<&Exclusions<'_>>,
         budget: &mut Budget,
     ) -> Poll<Option<Line>> {
+        if self.start == p.flow.cells.len() {
+            return Poll::Ready(None);
+        }
         loop {
-            let candidate = self.candidate(p, shaper, bands, budget);
-            let Poll::Ready(Some(line)) = candidate else {
-                return candidate;
-            };
+            core::task::ready!(self.scan_line(p, bands, budget));
+            let line = core::task::ready!(self.render(p, shaper, budget));
             if bands.is_some() && line.height > self.probe_height {
                 self.probe_height = line.height;
                 continue;
             }
             self.probe_height = LayoutUnit::ZERO;
-            self.start = p.flow.index(line.bytes.end);
-            self.block = self.block.add(line.height);
-            self.continuation = true;
+            self.advance(p.flow.index(line.bytes.end), line.height);
             return Poll::Ready(Some(line));
         }
     }
-    fn candidate(
+    fn advance(&mut self, end: usize, height: LayoutUnit) {
+        self.start = end;
+        self.block = self.block.add(height);
+        self.continuation = true;
+    }
+
+    fn scan_line(
         &mut self,
         p: PreparedRef<'_>,
-        shaper: &mut dyn Shaper,
         bands: Option<&Exclusions<'_>>,
         budget: &mut Budget,
-    ) -> Poll<Option<Line>> {
-        if self.start == p.flow.cells.len() {
-            return Poll::Ready(None);
-        }
+    ) -> Poll<()> {
         if self.render.is_some() {
-            return self.render(p, shaper, budget);
+            return Poll::Ready(());
         }
         while self.scan.is_none() {
             if !budget.charge(1) {
@@ -1340,7 +1341,7 @@ impl LineJob {
                             width,
                             ..Default::default()
                         });
-                        return self.render(p, shaper, budget);
+                        return Poll::Ready(());
                     }
                     self.block = self.block.add(h);
                     self.break_cursor = next;
@@ -1386,7 +1387,7 @@ impl LineJob {
             width: scan.width,
             ..Default::default()
         });
-        self.render(p, shaper, budget)
+        Poll::Ready(())
     }
 
     fn render(
@@ -1394,7 +1395,7 @@ impl LineJob {
         p: PreparedRef<'_>,
         shaper: &mut dyn Shaper,
         budget: &mut Budget,
-    ) -> Poll<Option<Line>> {
+    ) -> Poll<Line> {
         let render = self.render.as_mut().unwrap();
         let [choices, earlier] = &mut self.choices;
         let line = loop {
@@ -1451,7 +1452,7 @@ impl LineJob {
         };
         self.render = None;
         self.choices.iter_mut().for_each(Vec::clear);
-        Poll::Ready(Some(line))
+        Poll::Ready(line)
     }
 }
 

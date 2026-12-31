@@ -1155,3 +1155,78 @@ fn interactive_save_repaints_conditional_text_without_changing_the_program() {
     press(&mut engine, "one");
     check(&mut engine, "Top rated", "1 rating");
 }
+
+/// The programs are the same after this save, but the progress value has moved to the
+/// bytes of the other width.
+#[test]
+fn interactive_save_refuses_styles_that_move_retained_code() {
+    let source = r#"component App:
+  view:
+    column:
+      box width=5 height=9
+      box width=6 height=9
+      progress value=6 max=9 aria-label="Done"
+"#;
+    let (_dir, mut engine) = open(source, true);
+    let save = |first: u8, second: u8| {
+        let saved = source
+            .replace("width=5", &format!("width={first}"))
+            .replace("width=6 height", &format!("width={second} height"));
+        contract::compile(&saved).unwrap().encode()
+    };
+    let error = engine.replace_presentation(&save(6, 5)).unwrap_err();
+    assert!(error.contains("code addresses changed"), "{error}");
+    engine.replace_presentation(&save(5, 6)).unwrap();
+}
+
+#[test]
+fn report_axis_for_an_authored_drag_follows_the_strip() {
+    let (_dir, mut engine) = open(
+        r#"component App:
+  state last = 0
+  state tall = false
+  action resize:
+    tall = !tall
+  action moved(x: number, y: number, e: ScrollEvent):
+    last = e.scrollLeft
+  view:
+    column:
+      scroll width=200 height=50 overflow="auto" scroll=moved testId="strip":
+        view width=320 height=(tall ? 150 : 50) flex-shrink=0
+      button "Resize" press=resize testId="resize"
+"#,
+        true,
+    );
+    let strip = node(&mut engine, "strip");
+    let maximum = scroll(&mut engine, "strip", ScrollMotion::By(50.));
+    assert_eq!(
+        (maximum, travelled(&mut engine, "strip")),
+        (120., [50., 0.])
+    );
+    assert_eq!(engine.test_scroll_horizontal(strip), Some(true));
+    assert!(engine.reports_scroll_x(strip));
+    assert_eq!(engine.state(&["last".into()]).unwrap(), ["50"]);
+    press(&mut engine, "resize");
+    assert_eq!(engine.test_scroll_horizontal(strip), Some(false));
+    assert_eq!(travelled(&mut engine, "strip"), [50., 0.]);
+}
+
+#[test]
+fn report_axis_keeps_authored_offsets_on_resize() {
+    let (_dir, mut engine) = open(
+        r#"component App:
+  state tall = false
+  action resize:
+    tall = !tall
+  view:
+    column:
+      scroll width=200 height=50 overflow="auto" scrollLeft=40 testId="strip":
+        view width=320 height=(tall ? 150 : 50) flex-shrink=0
+      button "Resize" press=resize testId="resize"
+"#,
+        true,
+    );
+    assert_eq!(travelled(&mut engine, "strip"), [40., 0.]);
+    press(&mut engine, "resize");
+    assert_eq!(travelled(&mut engine, "strip"), [40., 0.]);
+}

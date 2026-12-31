@@ -118,6 +118,7 @@ final class SessionView: UIView {
     body()
   }
   var immediate = false
+  var reply: (() -> Void)?
   var animated = false
   func runPosted(shown: Bool = false, activation: Bool = false, immediately: Bool = false) {
     immediate = immediately
@@ -128,6 +129,7 @@ final class SessionView: UIView {
     else { preconditionFailure("missing or stale field post") }
     pending = nil
     posts.append((target, value, kind))
+    reply?()
   }
   func platformFont(_ id: UInt32) -> UIFont {
     UIFont.systemFont(ofSize: CGFloat(snapshot?.font(id) ?? 16))
@@ -723,7 +725,14 @@ struct TextAreaProbeMain {
       "recycled secure field retained its text or pending input")
     single.isSecureTextEntry = false
 
+    s.hints[3]!.editor_events |= 128
+    changeArea.textInputApplyEnabled(true, editable: true, readonly: false)
+    check(changeArea.isFindInteractionEnabled, "the mounted note did not offer Find")
     host.resetRecycledInput(3, changeArea)
+    check(!changeArea.isFindInteractionEnabled, "the recycled editor kept Find")
+    s.hints[3]!.editor_events = 0
+    changeArea.textInputApplyEnabled(true, editable: true, readonly: false)
+    check(!changeArea.isFindInteractionEnabled, "the plain editor inherited Find")
     check(changeArea.text == "", "resetRecycledInput must clear SceneTextArea text")
     check(
       host.fieldValues[3] == nil && host.dirtyFields[3] == nil,
@@ -895,6 +904,7 @@ struct TextAreaProbeMain {
       input.textInputRetireDelegate()
     }
     check(single.delegate == nil && area.delegate == nil, "an editor kept its delegate")
+    checkCaret(host)
     _ = window
     checkInputSelection()
     checkNormalizationEvents()

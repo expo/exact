@@ -5,6 +5,8 @@ use std::fs;
 mod collection;
 #[path = "module/compiler.rs"]
 mod compiler;
+#[path = "module/desktop.rs"]
+mod desktop;
 #[path = "module/groups.rs"]
 mod groups;
 #[path = "module/installed.rs"]
@@ -1080,7 +1082,10 @@ component App:
   action readValue:
     send answer = read()
   view:
-    button "Read" press=readValue
+    column:
+      button "Read" press=readValue
+      if failed(answer):
+        text "Could not read" testId="failure"
 "#,
     )
     .unwrap();
