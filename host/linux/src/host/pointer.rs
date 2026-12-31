@@ -505,7 +505,7 @@ impl<
                     && p.covers(x, y)
                     && frame.shows(Target::Pointer(i), x, y)
                     && !self.inside(p.node, node)
-                    && self.handlers(p.node).takes_pointer()
+                    && self.handlers(p.node).any()
             })
         });
         hit.map(|(at, _)| frame.controls[at].node)

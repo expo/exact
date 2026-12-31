@@ -648,6 +648,14 @@ pub(crate) fn placement_refusal(target: &str, span: Span) -> Option<CompileError
     })
 }
 
+pub(crate) fn inspector_width_refusal(target: &str, span: Span) -> Option<CompileError> {
+    (!matches!(target, "ios" | "macos")).then(|| name_error(
+        "route-sizing",
+        format!("`{target}` presents an inspector as a sheet. Remove `width`, `minPane` and `maxPane` from the inspector route."),
+        span,
+    ))
+}
+
 pub(crate) fn form_width_refusal(target: &str, span: Span) -> Option<CompileError> {
     (!matches!(target, "ios" | "macos" | "web")).then(|| name_error(
         "route-sizing",

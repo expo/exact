@@ -5966,6 +5966,7 @@ Omit `-exact-sheet-placement` on … to use the platform placement.
 ```text
 Use a positive number literal for form `width` or omit it.
 `…` cannot set a form sheet’s preferred width. Omit `width` to use the platform size.
+`…` presents an inspector as a sheet. Remove `width`, `minPane` and `maxPane` from the inspector route.
 use one `sizing="form"` or `sizing="page"` on a modal or modal-on-compact route (route `…`)
 ```
 
