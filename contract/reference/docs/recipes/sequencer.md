@@ -19,8 +19,8 @@ It runs on the web, macOS, and standalone iOS and Android. No host runs the
 built-in `sequence`, `exactTransport()` or `exactMIDI()`.
 
 A syntax rewrite can succeed and `exact check app.contract` can pass even
-when the app cannot run. Check a copy with `exact check web`, `exact check ios`
-or `exact check android` for each platform you ship.
+when the app cannot run. Check a copy with `exact check web`, `exact check ios`,
+`exact check android` or `exact check macos` for each platform you ship.
 
 To score notes against the take, [read a MIDI keyboard](../../../../modules/AUTHORING.md#read-notes-from-a-midi-keyboard)
 on the same clock. To score a voice or an acoustic instrument on standalone iOS, macOS, Android

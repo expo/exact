@@ -1002,7 +1002,16 @@ The host
 inside the PushKit callback. In a standalone app, the first valid call starts a
 session at `/` if no window has opened. The first window takes over that
 session and its subscription. If the session fails to open, the host logs the
-failure and ends the call as failed once CallKit accepts it.
+failure and ends the call as failed once CallKit accepts it. Canvas apps still
+need a scene.
+
+Before the first scene, use a Contract action that calls the Swift module
+directly, as in the example above. Make any network request in that module.
+The carriers for `app.ts`, app Rust queries and Contract HTTP requests start
+with the scene. Wait for CallKit to activate audio before starting the
+microphone, and
+[forward activation and deactivation](AUTHORING.md#bring-a-call-transport-to-ios)
+to the media engine.
 
 #### Keep a local call history
 
@@ -1016,8 +1025,7 @@ actions from it.
 
 On iOS, an account collection restores the login when the scene becomes active.
 It cannot verify the recipient of a call before a window opens, so it cannot
-use `callEvents`. Adding `storage.files` does not enable calls. Canvas apps
-still need a scene.
+use `callEvents`. Adding `storage.files` does not enable calls.
 
 To keep a local call history, add this declaration above `component App` and
 write the event in `forward`. The
@@ -1039,13 +1047,6 @@ collection history: Entry key id origin:
     write history.add(Entry(kind=event.kind))
     signalCall(id=event.id, kind=event.kind)
 ```
-
-Before the first scene, use a Contract action that calls the Swift module
-directly, as above. Make any network request in that module. The carriers for
-`app.ts`, app Rust queries and Contract HTTP requests start with the scene.
-Wait for CallKit to activate audio before starting the microphone, and
-[forward activation and deactivation](AUTHORING.md#bring-a-call-transport-to-ios)
-to the media engine.
 
 #### Event order, single reader and queue limits
 
