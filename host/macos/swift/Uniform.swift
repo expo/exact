@@ -12,13 +12,45 @@ let uniformDepth = -CGFloat(1 << 34)
 let uniformLinkIsSteady = false
 /// For how many refreshes after a change AppKit still moves what is in a window.
 let uniformSettling = 2
-/// What says that a window shows other colours or pixels, as on another display.
-let uniformDisplayChange: Notification.Name? = NSWindow.didChangeBackingPropertiesNotification
+/// What says that a window shows other colours or pixels, as on another display or with another accent.
+let uniformDisplayChanges = [
+  NSWindow.didChangeBackingPropertiesNotification, NSColor.systemColorsDidChangeNotification,
+]
 
 extension UniformPages {
   /// A Mac app draws whether its windows are covered or not.
   func watch() {}
+
+  /// Has the page drawn with the system's colours as they are now.
+  func readColours() {
+    #if MAC_SYSTEM_BACKGROUNDS || VECTOR_SYSTEM_COLOURS
+      // Its name also says whether the contrast is raised.
+      let appearance = NSApp.effectiveAppearance.name.rawValue
+      guard coloured != appearance else { return }
+      coloured = appearance
+      exact_uniform_colours(view, uniformSystemColour)
+    #endif
+  }
 }
+
+#if MAC_SYSTEM_BACKGROUNDS || VECTOR_SYSTEM_COLOURS
+  private let uniformSystemColour: @convention(c) (UInt32, Bool) -> UInt32 = { role, dark in
+    MainActor.assumeIsolated {
+      var appearance = NSApp.effectiveAppearance
+      if macAppearanceIsDark(appearance) != dark {
+        appearance = NSAppearance(named: dark ? .darkAqua : .aqua)!
+      }
+      var rgba: UInt32 = 0
+      appearance.performAsCurrentDrawingAppearance {
+        guard let colour = systemColour(role)?.usingColorSpace(.sRGB) else { return }
+        let opaque = uniformColour(
+          colour.redComponent, colour.greenComponent, colour.blueComponent)
+        rgba = opaque & ~255 | UInt32((colour.alphaComponent * 255).rounded())
+      }
+      return rgba
+    }
+  }
+#endif
 
 @MainActor func uniformIsOpen(_ host: SessionView) -> Bool { !host.retired && host.layer != nil }
 
@@ -28,6 +60,11 @@ extension UniformPages {
 let uniformFont: UniformFont = { session, face, size in
   session.flatMap { macTier2FontRef($0, face, size) }
 }
+
+/// The font of a face in the lines of a text that the renderer draws, for the text's own view.
+@MainActor func drawnMacFont(_ host: SessionView?, _ face: UInt32, _ size: UInt32)
+  -> UnsafeRawPointer?
+{ host.flatMap(UniformPages.of)?.font(face, size) }
 
 @MainActor func uniformLink(_ host: SessionView, _ target: Any, _ step: Selector)
   -> CADisplayLink

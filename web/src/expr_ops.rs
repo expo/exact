@@ -871,7 +871,10 @@ pub(super) fn lower_ops(
                     let Some((Some(name), _, failure, _)) = frame else {
                         return Err(unlowered());
                     };
-                    let js = if (scope.flat || scope.shift > 0 || id > 0)
+                    let js = if (scope.flat
+                        || scope.shift > 0
+                        || id > 0
+                        || scope.derive_callees.is_some())
                         && scope.uses_route_frames(plan)
                     {
                         format!("items[{}]", scope.frame_offset(plan, i.args[0]))

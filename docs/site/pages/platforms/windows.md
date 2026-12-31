@@ -45,7 +45,7 @@ cargo install --locked --path host/windows/app --bin exact-windows-sockets --fea
 cargo install --locked --path host/windows/app --bin exact-windows-video --features video
 ```
 
-`exact-windows-web` shows an [`iframe`](#show-an-html-document), and `exact-windows-streams` also [follows a declared stream](../../../@main/web/DATA.md#follow-a-declared-stream). `exact-windows-sockets` also [opens a WebSocket](../../../@main/contract/reference/docs/recipes/socket-ticket.md). `exact-windows-video` also [plays a bundled video](#play-part-of-a-video). All four run `app.ts`, as `exact-windows-script` does. These five need LLVM’s `clang-cl` and the [TypeScript tools](../start.md#typescript-tools). Before building them, set `CC_aarch64_pc_windows_msvc=clang-cl` on Arm or `CC_x86_64_pc_windows_msvc=clang-cl` on x64. Skip them if your apps have no `app.ts`, no `iframe`, no declared stream, no WebSocket and no video: `exact setup` then names them as missing, and other apps still build.
+`exact-windows-web` shows an [`iframe`](#show-an-html-document), and `exact-windows-streams` also [follows a declared stream](../../../@main/web/DATA.md#follow-a-declared-stream). `exact-windows-sockets` also [opens a WebSocket](../../../@main/contract/reference/docs/recipes/socket-ticket.md). `exact-windows-video` also [plays video](#play-part-of-a-video). All four run `app.ts`, as `exact-windows-script` does. These five need LLVM’s `clang-cl` and the [TypeScript tools](../start.md#typescript-tools). Before building them, set `CC_aarch64_pc_windows_msvc=clang-cl` on Arm or `CC_x86_64_pc_windows_msvc=clang-cl` on x64. Skip them if your apps have no `app.ts`, no `iframe`, no declared stream, no WebSocket and no video: `exact setup` then names them as missing, and other apps still build.
 
 Building most apps copies one of these programs and compiles nothing in C++ or Rust. These apps compile a program of their own on your computer:
 
@@ -370,6 +370,8 @@ Windows asks for no permission. If the person turns the app's notifications off 
 
 The build compiles the program on your computer, so it needs the tools that [an app's own module](#call-win32) needs.
 
+For a count of unread notes, import `setAppBadge` and `clearAppBadge` from the same package in Contract. Call `setAppBadge(count=12)` to [show the number on the taskbar button](../../../@main/modules/PACKAGES.md#show-a-number-on-the-apps-icon). A count of zero or `clearAppBadge()` removes it. These calls use the same grant and need no toast or sender registration.
+
 ## Hear a shortcut in any program
 
 A shortcut in `aria-keyshortcuts` works while the app's window has the focus. The `global-shortcuts` module hears one while the person works in another program. Install it from the app's folder:
@@ -584,14 +586,14 @@ $to.Dispose(); $copy.Dispose()
 
 | Area | Runs | Refused by the check |
 | --- | --- | --- |
-| Text | Headings, paragraphs with mixed styles, inline links, `press` and `hover`, lists, `sans-serif`, `serif` and `monospace`, [bundled fonts](../styles.md#bundled-fonts), spacing, underline, line limits and `text-transform` | A `font-family` that starts with a font the app does not bundle |
+| Text | Headings, paragraphs with mixed styles, inline links, `press` and `hover`, lists, `sans-serif`, `serif` and `monospace`, [bundled fonts](../styles.md#bundled-fonts), spacing, underline, line limits, [`truncationchange`](../styles.md#offer-the-full-text-when-a-label-is-cut) and `text-transform` | A `font-family` that starts with a font the app does not bundle |
 | Layout | Columns, rows, grids, `scroll`, long lists with `reachstart` and `reachend`, sticky headers and scroll snapping | A scrolling `overflow` that changes with state, and `scroll-snap-stop` |
 | Fields | Text, search, email, telephone, URL, number and password fields and `textarea` with optional `rows`, any number of them | `markup` and `field-sizing="content"` in a `textarea`, and date and time inputs |
 | Files | `input type="file"` with `accept`, `multiple` and `webkitdirectory`, and [`showPicker`](../controls.md#which-control-each-host-draws) with the `id` of a file input | `showPicker` with the `id` of another control |
 | Controls | Buttons, checkboxes, radio buttons, switches, sliders, `select`, `input type="color"`, progress bars, and `details` with a `summary`, `open` and `toggle` | `details` missing `open` or `toggle` |
 | Pointer | `press` (use `stopPropagation()` to keep a press or key from reaching an enclosing control), [`hover` with a boolean and an optional `PointerEvent` or `HoverEvent`](../interactions.md#place-a-card-beside-the-hovered-element), and [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](../interactions.md#track-one-hold) from the mouse | `wheel`, `pan`, `dblclick`, `longpress` and the swipes |
 | Pictures | Packaged PNG, JPEG and static WebP, other packaged formats with a Rust decoder, pictures over HTTP, [JPEG photos up to 64 megapixels](#show-large-photos), [HEIC and AVIF photos](#show-heic-and-avif-photos), `symbol:` icons, and SVG whose [shapes follow data](../motion.md#animate-a-drawing) | Animated vectors |
-| Video | [One bundled MP4](#play-part-of-a-video), playback of a part, loops, `fastSeek`, and the events `play`, `playing`, `pause`, `seeked`, `ended`, `error`, `timeupdate`, `durationchange` and `ratechange` | Remote video, built-in controls and a separate `audio` element |
+| Video | [MP4 and HLS](#play-part-of-a-video), posters, playback of a part, loops, `fastSeek`, and the events `play`, `playing`, `pause`, `seeked`, `ended`, `error`, `timeupdate`, `durationchange` and `ratechange` | Built-in controls and a separate `audio` element |
 | Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, `navigate`, `traverseHistory`, `stopLoading`, the [events of a web page](../contract-grammar.md#frames-and-canvases), and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | The events of a web page on a document of the app, except `navigate` with `sandbox=""` |
 | Motion | `translate`, `rotate`, [`scale`](../motion.md#animate-a-change-with-transition), a 2D `transform` list and `transform-origin`. [`transition` and `keyframes`](#move-an-awning) play these, `opacity` and `background-color`. | Transitions and `keyframes` of other properties, `-exact-exit-animation`, 3D transforms, `box-shadow`, `text-shadow` and `filter` |
 | Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)`, [hints](#show-a-hint), [panels, menus and submenus](#open-a-menu-from-a-button), and menus of [icons](#put-an-icon-in-the-notification-area) | Submenus of an icon, and fields, pictures and links inside a system menu |
@@ -599,7 +601,7 @@ $to.Dispose(); $copy.Dispose()
 | Facts | `exactTime()`, `exactViewport()`, `exactPage()` (whose `platform` is `"windows"`), `exactFrames()` (`updates` and `late` are both `0`), `exactGeometry()` for `scroll.visibleKeys` alone, and `exactSurface()` in an app with a Rust `canvas` | `exactDelivery()`, `exactCanvasPerformance()`, `exactSurface()` without a Rust `canvas`, other `exactGeometry()` fields, and `prefersReducedResourceUsage` in `exactViewport()` |
 | Keys | [`keydown`](../interactions.md#keyboard), `aria-keyshortcuts`, [`tabindex`](../accessibility.md#focus), and the arrows in [toolbars and grids](../controls.md#toolbars-and-grids) | `keyup`, `keycapture` |
 | Canvas | A `canvas` whose Rust drawer is listed under [`surfaces`](../../../@main/contract/reference/APP-JSON.md#packages-and-modules) in `app.json`, with `color(…)` arguments, `postMessage`, `message`, `error`, `exactSurface()`, literal `touch-action` (`auto`, `none`, `pan-x` or `pan-y`), `inputmode` (`"text"` or `"none"`), and [saving a PNG](../contract-grammar.md#save-a-picture-of-a-canvas) with `captureScreenshot` and `capture` | A bare `canvas`, a game under `worlds`, `@exact/shader`, a `canvas` in a transformed box or in an app with `"renderer": "uniform"` or `host.windows.pictureCache`, and `captureScreenshot` or `capture` without a Rust surface |
-| Logic | Actions, routes, [TypeScript functions](../typescript.md), which can [send a request](../typescript.md#what-a-function-can-use) in a mutation, and the app's [own Rust](#call-win32), including [GPU canvases](../../../@main/contract/reference/docs/recipes/gpu-module.md). From standard packages, a Contract action can [copy text, HTML or a link](../../../@main/modules/PACKAGES.md#copy-html-or-an-address), [paste text at the selection](../../../@main/modules/PACKAGES.md#exactclipboard) with `readText` and `setRangeText`, follow `clipboardKinds` or call [`writeImage`](../../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address), a button press can call [`readImage`](../../../@main/modules/PACKAGES.md#paste-a-picture), [`scheduleLocal` and `cancelLocal`](#show-a-reminder) show and remove a reminder, and apps can use [`@exact/login-item`](../../../@main/modules/PACKAGES.md#exactlogin-item) and [`@exact/app-icon`](../../../@main/modules/PACKAGES.md#exactapp-icon), whose `setAppIcon` passes the check but always fails. | Native views and other `@exact/` package operations |
+| Logic | Actions, routes, [TypeScript functions](../typescript.md), which can [send a request](../typescript.md#what-a-function-can-use) in a mutation, and the app's [own Rust](#call-win32), including [GPU canvases](../../../@main/contract/reference/docs/recipes/gpu-module.md). From standard packages, a Contract action can [copy text, HTML or a link](../../../@main/modules/PACKAGES.md#copy-html-or-an-address), [paste text at the selection](../../../@main/modules/PACKAGES.md#exactclipboard) with `readText` and `setRangeText`, follow `clipboardKinds` or call [`writeImage`](../../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address), a button press can call [`readImage`](../../../@main/modules/PACKAGES.md#paste-a-picture), [`scheduleLocal` and `cancelLocal`](#show-a-reminder) show and remove a reminder, and Contract actions can set and clear the taskbar count with `setAppBadge` and `clearAppBadge`. Apps can use [`@exact/login-item`](../../../@main/modules/PACKAGES.md#exactlogin-item) and [`@exact/app-icon`](../../../@main/modules/PACKAGES.md#exactapp-icon), whose `setAppIcon` passes the check but always fails. | Native views and other `@exact/` package operations |
 
 ### Move an awning
 
@@ -688,7 +690,7 @@ Show the returned path in an `image`. Here `7` identifies the account. Give each
 
 ## Play part of a video
 
-Put one MP4 file of at most 64 MiB in `assets/`. Windows needs a decoder for the file. For example, use H.264. Write the path directly on one `video` in the main view. Give it a width and height. You can show a bundled `image` or an `svg` beside the video. Leave `readImage` and `writeImage` out of this app. A box with a transform cannot hold the video, and an app with `"renderer": "uniform"` or `pictureCache` cannot play one.
+You can bundle one MP4 file of at most 64 MiB in `assets/`. Windows needs a decoder for the file. For example, use H.264. Write the path on the `video`. Give it a width and height. You can show a bundled `image` or an `svg` beside the video. Leave `readImage` and `writeImage` out of this app. A box with a transform cannot hold the video, and an app with `"renderer": "uniform"` or `pictureCache` cannot play one.
 
 ```contract
 component App:
@@ -713,6 +715,28 @@ component App:
 Put a PNG named `badge.png` beside the movie. The player sends `play` when it starts or resumes. Once a frame arrives, `playing` gives the position in seconds. Use `pause` to update your controls when playback stops and `seeked` to clear a seek indicator. A loop or a move to the next part sends no `seeked`.
 
 The first 2.5 seconds repeat until you press Wave. The current pass finishes, then the next part plays from 2.5 seconds up to, but excluding, 4 seconds. It repeats until you choose another part. The app receives `ended` when a part finishes without repeating. To change parts immediately, give the video an `id` and call `fastSeek` with that id and a time inside the new part.
+
+For a feed, give each video an HTTPS address for an MP4 or an HLS playlist ending in `.m3u8`. Write it directly, keep it in state or read it from data. Here the feed, videos and covers share a server. Replace the feed address with one that returns an array of clips.
+
+```contract
+type Clip = { id: string, url: string, cover: string }
+
+source feed() -> Clip[]:
+  url "https://example.com/feed.json"
+
+component App:
+  resource clips = feed()
+  view:
+    list virtualized=true height=720 estimated-item-height=360:
+      for clip in clips key=clip.id:
+        video clip.url poster=clip.cover -exact-video-start="best" autoplay=true muted=true playsinline=true width=640 height=360 object-fit="cover"
+```
+
+If the videos come from another server, put a grant such as `"net.fetch https://cdn.example.com"` in the `grants` array in `app.json`. The check applies to the address you give the player. Windows follows redirects and resolves the entries in a playlist. A video address from data that lacks permission sends `error`, as does a movie the player cannot open.
+
+Up to four visible videos have players at once. The others show their `poster` until a player is available. If the page has several videos, one that scrolls out of view or becomes fully transparent stops, and it starts from the beginning when it returns. A video that is alone on the page plays on out of view. Changing `src` cancels the old load. While `src` is empty, nothing plays and no `error` runs. Use `durationchange` for the length in seconds and `timeupdate` for the current position.
+
+On an unmetered connection, `-exact-video-start="best"` asks Windows to start with the largest HLS rendition that fits the box in screen pixels. With `object-fit="cover"`, one dimension can extend beyond the box. If none fits, the player starts with the smallest. Give each rendition a `RESOLUTION` and `BANDWIDTH`. For a master larger than 128 KiB or a metered connection, Windows chooses the start. It can change quality during playback.
 
 ## Choose a folder
 

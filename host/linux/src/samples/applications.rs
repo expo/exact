@@ -53,7 +53,7 @@ pub fn installed() -> Result<(), String> {
         .transpose()?;
     match arg {
         Some("--protocol") => {
-            println!("{}", api::Provider::Regions.protocol());
+            println!("{}", exact_linux::desktop::regions::protocol());
             return Ok(());
         }
         Some("--frames") => return frames::serve().map_err(error),

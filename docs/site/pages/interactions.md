@@ -2105,6 +2105,19 @@ component App:
 
 A row with a title and a value, each a direct `text` child, gets the platform's layout. The value stands at the far edge. When the two do not fit on one line, it moves below the title. On iOS it is always there at the accessibility text sizes. macOS keeps the two side by side.
 
+The first `text` in the row is the title. It takes the free width, and a later `text` is drawn as a value, in the secondary colour. To put a number before the title, give the number a fixed `flex`, and give the title the free width and the label colour:
+
+```contract
+component App:
+  view:
+    list listStyle="inset-grouped":
+      section:
+        row:
+          text "1" flex="0 0 1.5rem"
+          text "Lighthouse Waltz" flex=1 color="-exact-label"
+          text "3:40"
+```
+
 A symbol or a view of your own without text, such as an icon tile, can stand before the title. Give it a `width`, which it then keeps at every text size:
 
 ```contract

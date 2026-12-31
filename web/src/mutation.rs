@@ -712,7 +712,7 @@ pub(crate) fn script(
         String::new()
     } else if variable_address {
         let body = optional(!adopt_site.is_empty(), || {
-            let flatten = pick(viewport_lists, "rows=viewportFlatten(rows);");
+            let flatten = pick(viewport_lists, "rows=rowLeaves(rows);");
             format!("{flatten}const old=new Map(Array.from(parent.children,n=>[n.dataset.k,n]));for(const row of rows){{const node=old.get(row.key);if(!node)continue;{adopt_site}if(row.children{descend})adopt(node,row.children);}}")
         });
         format!("function adopt(parent,rows){{{body}}}")

@@ -294,6 +294,74 @@ public final class PixelGridTest {
         }
     }
 
+    /** A geometry-only change pins the mounted group without changing its layout. */
+    private static void sticky(Page page, boolean pinned) {
+        var scene = page.scene;
+        var group = scene.getNodes().get(GROUP);
+        var outer = scene.getNodes().get(OUTER);
+        outer.setRenderDirty(false);
+        int version = scene.getTransforms$main().getVersion$main();
+        int layout = scene.getNativeViewLayoutSeq();
+        var delta = ByteBuffer.allocate(128).order(ByteOrder.LITTLE_ENDIAN);
+        delta.putLong(scene.getRevision() + 1).putInt(scene.getGeneration()).put((byte) 0);
+        delta.putInt(1).putInt(PAGE).putInt(0).putInt(0).putInt(1);
+        delta.putInt(GROUP).put((byte) SceneKt.MASK_GEOM).putInt(group.getGeneration());
+        delta.put((byte) group.getKind()).put((byte) 0).putInt(group.getFlags()).putInt(OUTER);
+        delta.putFloat(group.getX()).putFloat(group.getY()).putFloat(group.getWidth()).putFloat(group.getHeight());
+        delta.put((byte) (pinned ? 128 : 0));
+        for (int i = 0; i < 4; i++) delta.putInt(0);
+        scene.applyDelta(java.util.Arrays.copyOf(delta.array(), delta.position()));
+        if (!outer.getRenderDirty() || !scene.getAxTopologyChanged() || scene.getNativeViewLayoutSeq() == layout
+                || scene.getTransforms$main().getVersion$main() == version) {
+            throw new AssertionError("stale parent or accessibility bounds after sticky=" + pinned);
+        }
+    }
+
+    private static void pinnedGroup(float density) throws ReflectiveOperationException {
+        var page = new Page(density, 0);
+        var scene = page.scene;
+        var port = scene.getNodes().get(PAGE);
+        port.setContentHeight(3000);
+        port.setScrollY(100);
+        var group = scene.getNodes().get(GROUP);
+        group.setFlags(SceneKt.FLAG_PRESSABLE);
+        group.setLabel("Header");
+        scene.enableAccessibilityTracking();
+        scene.setTrackNativeViews(true);
+        sticky(page, true);
+        var bounds = new android.graphics.Rect();
+        page.view.getAccessibilityNodeProvider().createAccessibilityNodeInfo(GROUP).getBoundsInScreen(bounds);
+        near(0, bounds.top, "the pinned accessibility frame");
+        var uniform = scene.getUniform$main();
+        var moves = uniform.moves$main(page.view);
+        if (moves.length != 4 || moves[0] != GROUP) throw new AssertionError("missing uniform header");
+        near(round(port.getScrollY() * density) - 24, moves[2], "uniform displacement");
+        var held = page.draw(false);
+        near(round(6.5f * density), only(held, "drawBitmap").t, "the pinned picture");
+        for (float offset : new float[]{100.25f, 100.49f, 100.51f, 100.75f}) {
+            port.setScrollY(offset / density);
+            same(held, page.draw(false), "steady across a fractional scroll");
+        }
+        var handle = UniformPage.class.getDeclaredField("view");
+        handle.setAccessible(true);
+        for (int step = 1; step <= 8; step++) {
+            CanvasTouchMathKt.moveScroll(port, 0, (100.75f + step * 0.375f) / density);
+            same(held, page.draw(true), "steady during a drag after placement");
+            // Uniform places the parent at a whole pixel before the canvas draws the moving group.
+            handle.setLong(uniform, 1);
+            float dy = scene.getTransforms$main().dy(group, density, page.view) * density;
+            handle.setLong(uniform, 0);
+            near(uniform.moves$main(page.view)[2], dy, "uniform and its canvas agree during a drag");
+        }
+        sticky(page, false);
+        near(0, scene.getTransforms$main().dy(group), "unpin the mounted box");
+        sticky(page, true);
+        group.setGestureSpec("drag()");
+        scene.getGestureNodeIds().add(GROUP);
+        page.view.syncGesturesFromScene$main();
+        same(held, page.draw(false), "sampling a resting gesture preserves the pin");
+    }
+
     private static Page photo(float density, float height) {
         var page = new Page(density, 0);
         var nodes = page.scene.getNodes();
@@ -460,7 +528,7 @@ public final class PixelGridTest {
         same(List.of(before), List.of(only(page.draw(true), "drawBitmap")), "held prepend");
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws ReflectiveOperationException {
         flingRecording();
         scrollOrigin(false);
         scrollOrigin(true);
@@ -480,6 +548,7 @@ public final class PixelGridTest {
         for (float density : new float[]{1, 2.625f}) {
             keepsHeldHeightOfEmptied(density);
             followsTranslation(density);
+            pinnedGroup(density);
             keepsClipOfEmptied(density);
             for (float fraction : new float[]{0, 0.25f, 0.5f, 0.75f}) {
                 String at = fraction + " of a pixel at " + density;
