@@ -211,6 +211,57 @@ component Feed:
 }
 
 #[test]
+fn route_resource_status_calls_resolve_inside_a_slot_fill() {
+    let file = crate::parse(
+        r#"routes nav:
+  home "/" Home
+
+component App:
+  view:
+    main:
+      outlet
+
+component Frame:
+  slot
+  view:
+    column:
+      children
+
+component Home:
+  resource r = load() as shape string else empty()
+  view:
+    Frame():
+      if pending(r):
+        text "loading"
+      if failed(r):
+        text "error"
+      text r
+"#,
+    )
+    .unwrap();
+    let (expanded, errors) = super::expand_typed(&file);
+    assert!(errors.is_empty(), "{errors:?}");
+    let lifted = &expanded.root.resources[0].name;
+    let mut calls = Vec::new();
+    for node in crate::Node::walk(&expanded.root.view) {
+        match node {
+            crate::Node::When {
+                cond: Expr::Call(name, args, _),
+                ..
+            } if matches!(name.as_str(), "pending" | "failed") => {
+                assert!(
+                    matches!(&args[..], [Expr::Ident(id, _)] if id == lifted),
+                    "{args:?}"
+                );
+                calls.push(name.as_str());
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(calls, ["pending", "failed"]);
+}
+
+#[test]
 fn a_refused_visit_request_keeps_no_partial_inputs() {
     let file = crate::parse(
         r#"routes nav:

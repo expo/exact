@@ -19,6 +19,7 @@ import { registerMountedControls } from './support/list-window-controls.mjs';
 import { registerRoots, rootSelections, rootSource } from './support/list-window-roots.mjs';
 import { registerListImages } from './support/list-window-images.mjs';
 import { registerGlides } from './support/list-window-glides.mjs';
+import { registerListsBesidePages } from './support/list-window-beside.mjs';
 import { registerSplitLists } from './support/list-window-split.mjs';
 import { registerVisibleKeys } from './support/list-window-visible-keys.mjs';
 import { registerVisibleReports } from './support/list-window-reports.mjs';
@@ -373,6 +374,7 @@ registerListImages({ cli, engine });
 registerGlides({ cli, engine });
 registerVisibleKeys({ cli, engine });
 registerSplitLists({ cli, root, frames, browser: () => browser });
+registerListsBesidePages({ cli, root, frames, browser: () => browser });
 async function layoutsDuringCrossing(page, port) {
   const cdp = await page.context().newCDPSession(page);
   const framesAndLayouts = [];

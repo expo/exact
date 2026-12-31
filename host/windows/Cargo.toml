@@ -197,6 +197,8 @@ place = ["display/place", "windows/Globalization", "windows/Foundation_Collectio
 storage = ["reads", "display/web-writes", "display/saved-state"]
 # What an app hands to the rest of the computer (LLP 1271.005 D3).
 outside = ["dep:exact-fs", "dep:tempfile", "windows/System", "windows/Storage_Streams", "windows/Win32_System_WinRT", "shell", "text-export", "display/web-links", "windows-sys/Win32_System_Registry", "windows-sys/Win32_UI_Shell"]
+# The system's share panel, in the program of an app that shares (LLP 1069.003).
+share = ["outside", "display/share", "dep:windows-collections", "windows/ApplicationModel_DataTransfer", "windows/Foundation_Collections", "windows/Win32_UI_Shell"]
 artwork = ["web-pictures", "system-codecs", "display/artwork", "dep:exact-vector", "dep:exact-windows-raster", "exact-core-link/desktop"]
 dialog-blur = ["shell", "appearance", "dep:image", "windows-sys/Win32_System_Power", "windows-sys/Win32_System_SystemServices"]
 # Text scale, high contrast and the window's state (LLP 1271.005 D4).
@@ -429,6 +431,7 @@ windows = { version = "0.62.2", optional = true, features = ["Win32_Graphics_Dir
 base64 = "0.23"
 
 [target.'cfg(windows)'.dependencies]
+windows-collections = { version = "0.3.2", optional = true }
 windows-future = { version = "0.3.2", optional = true }
 exact-pkg-screen-capture = { path = "../../modules/packages/screen-capture", optional = true }
 webview2-com = { version = "0.39.1", optional = true }

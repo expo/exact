@@ -939,6 +939,7 @@ extension MacTextBox {
     init(_ s: [UInt32: UInt32], _ m: [UInt32: String]) { slots = s; map = m }
   }
   let box = Box(slots, out)
+  (slots, out) = ([:], [:])
   let ptr = Unmanaged.passUnretained(box).toOpaque()
   cursor = exact_session_identifiers(session, cursor, ptr) { ctx, slot, node, bytes, len in
     guard let ctx else { return }

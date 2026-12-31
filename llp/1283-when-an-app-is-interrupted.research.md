@@ -35,14 +35,14 @@ This document collects what standards, platforms, research and working code say,
 |---|---|---|---|
 | Connection drops | Five kinds of failure. `exact verify` fails each request, and delivers replies late, twice and out of order | A durable operation with the outcome `unknown` (LLP 1172.000 E13) | Which failures prove that a request was not sent |
 | The system ends the app | `persist`. On Android, a write waits until `persist` values are on disk. Screens return on iOS and Android | An outbox, outcomes that survive a relaunch, and tests that end the app suddenly (LLP 1172.009 E15, LLP 1209.000 D1 and §3) | A case in `exact verify` that ends the app in the middle of a write |
-| Update, then rollback | Return to the last good release after two failed launches. A refusal to publish a changed collection while an older release may need it | Migrations; the same check for `persist` state (LLP 1172.014 E4) | — |
+| Update, then rollback | Return to the last good release after two failed launches. Publishing checks collections and shared `persist` states in both directions | Migrations (LLP 1172.014 E4) | — |
 | Sign-out | Late replies are dropped. Collections and, in some apps, `persist` values are kept per account | Waiting writes are kept, and counted for the person before sign-out (LLP 1209.000 D1) | — |
 | Low memory | Image caches shrink on a warning. `exitReasons` reports the kill | Memory readings from phones in use (LLP 1172.006 E13) | A test that ends an app for memory, and a scheduled run on a physical phone |
 
 Two facts in the code matter most:
 
 - `FailureKind` in `engine/api/src/lib.rs` has `Network`, `Timeout`, `Refused`, `Status` and `Decode`. `Network` covers both a name that did not resolve and a reset after the server had the request.
-- A `persist` value whose record type changes starts again from its declared value ([Data](../docs/site/pages/data.md)). `EvolutionManifest` in `delivery/src/evolution.rs` lists collections, the byte store and game saves, but not `persist` state. A cart kept with `persist` is therefore lost at the update, and nothing refuses to publish it.
+- A `persist` record reads fields by name, including nested records. New fields take defaults, `none` or `[]`; an unreadable value starts from the declared value ([Data](../docs/site/pages/data.md)). Preparation compares both plans and refuses a shared state that either release cannot read. An installed host built before this rule still needs an equal shape.
 
 ## Not sent, or unknown
 
@@ -179,7 +179,7 @@ For a cart, a copy put back can lose an order's reference, and a refusal leaves 
 - **Never reuse a field's number** ([editions guide](https://protobuf.dev/programming-guides/editions/)).
 - **Queued operations have a shape too.** Durable execution engines pin each running job to the version that started it, or mark each change in the code ([Temporal](https://docs.temporal.io/production-deployment/worker-deployments/worker-versioning), [DBOS](https://docs.dbos.dev/typescript/tutorials/upgrading-workflows)). An order saved by one version and sent by the next needs its bytes to stay as they were.
 
-LLP 1172.014 E4 and LLP 1209.000 D3 already state this rule for Exact. Two parts are missing: migrations, and `persist` state in the check.
+LLP 1172.014 E4 and LLP 1209.000 D3 already state this rule for Exact. Migrations remain unbuilt. Preparation checks `persist` state from both plans.
 
 **Finding a bad release early.** Chromium falls back to its last known good settings after three crashes in a row, and to none after four ([`safe_seed_manager.h`](https://github.com/chromium/chromium/blob/fd974def10e5a1f9e535294afbd949de2be03316/components/variations/service/safe_seed_manager.h)). Neither step deletes the person's data.
 
@@ -280,7 +280,7 @@ In order of value for effort:
 
 1. **Never let a transport repeat a write.** Android's transports [no longer do](#the-transport-repeats-writes). `URLSession` may still repeat a `PUT` or a `DELETE`, and a browser may repeat a write. Test the other hosts with the same server, which closes a kept connection after reading the request.
 2. **Split `Network` into "not sent" and "unknown"**, using the table above. Report "unknown" whenever a host cannot tell. Each later step depends on this.
-3. **Keep `persist` state through an update.** Add it to the evolution manifest, so that publishing refuses a change that would strand it. Then add migrations.
+3. **Keep `persist` state through an update.** Named reads and the plan comparison cover compatible record changes. Migrations remain unbuilt.
 4. **Build the durable operation** of LLP 1172.000 E13 as a word that an author can write. The author declares the write, how to ask what became of it, how long its key lasts, and whether success may be shown early. Exact makes the key, saves the record, sends, asks again after a relaunch, and exposes the states in the table under [What the person sees](#what-the-person-sees).
 5. **Add the grid to `exact verify`**, then run the same grid on hosts that end real processes, including a physical phone with little memory.
 6. **Join the evidence.** One reference should lead from the person's screen to the attempts, the outcome and `exitReasons`.

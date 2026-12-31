@@ -467,15 +467,17 @@ impl NodeCache {
         };
         self.insert_slot(kind, solver, &key, id);
     }
-    /// Keeps the layout `id`, and `observed` as the box's first record, which holds `id` twice.
-    pub(crate) fn store_first(
+    /// Keeps the layout `id`, and records it as all that `caller` asked. False, and nothing is
+    /// done, where the box's record does not start over.
+    pub(crate) fn store_only(
         &mut self,
-        solver: crate::Solver,
+        caller: &crate::incremental::Caller,
+        (solver, run): (crate::Solver, u64),
         id: FragmentId,
-        observed: crate::incremental::ObservedNode,
-    ) {
-        debug_assert!(self.observed.is_none());
-        self.observed = Some(Box::new(observed));
+    ) -> bool {
+        if (self.observed.as_deref()).is_some_and(|old| !old.starts_over(caller)) {
+            return false;
+        }
         let key = {
             let mut store = self.arena.store.borrow_mut();
             let (f, refs) = store.fragments.get_mut(&id).expect("unknown fragment");
@@ -484,9 +486,19 @@ impl NodeCache {
             *refs += 2 + u32::from(kept);
             kept.then_some(f.key)
         };
+        match &mut self.observed {
+            Some(old) => old.hold_only(&self.arena, caller, (solver, run), id),
+            none => {
+                // Made here and then boxed: nothing of an empty record has to be asked.
+                let mut first = crate::incremental::ObservedNode::default();
+                first.hold_only(&self.arena, caller, (solver, run), id);
+                *none = Some(Box::new(first));
+            }
+        }
         if let Some(key) = key {
             self.insert_slot(CacheKind::Layout, solver, &key, id);
         }
+        true
     }
     /// Verify `(space, epoch)`, read `(proof, provisional)`, retain for the cache when
     /// non-provisional, and release the frame's `space` reference under one arena borrow.

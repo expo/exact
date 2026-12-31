@@ -103,7 +103,7 @@ component App:
             "words.ts",
             &format!(
                 r#"function read(table: Record<string, string>, key: string): string {{
-  return key in table ? table[key] : {empty}
+  return key in table ? table[key] + Date.now() : {empty}
 }}
 export function words(key: string): string {{
   return read(JSON.parse("{{}}"), key)
@@ -146,7 +146,7 @@ test "two":
     let said = run();
     for reason in [
         "app.ts:3:1: declare grants",
-        "`[<dynamic>]` in app at words.ts:2:",
+        "`Date.now` in app at words.ts:2:",
         "`new Function` in app at app.ts:5:",
     ] {
         assert!(said[0].contains(reason), "{reason}: {}", said[0]);
@@ -154,6 +154,7 @@ test "two":
     }
     // Only the page calls `shareFiles`.
     assert!(!said[0].contains("navigator"), "{}", said[0]);
+    assert!(!said[0].contains("[<dynamic>]"), "{}", said[0]);
     let last = "The tests of this app need the browser run, `exact test web`";
     assert!(
         said[0].lines().last().unwrap().starts_with(last),
@@ -176,6 +177,19 @@ test "two":
     let plain = run();
     assert!(plain[0].contains("new Function"), "{plain:?}");
     assert!(!plain[0].contains("browser run"), "{plain:?}");
+
+    // The full build can run an entry that the standalone compiler cannot admit.
+    write(
+        "app.ts",
+        r#"const labels: Record<string, string> = { en: "Hello1" };
+function label(code: string) {
+  if (typeof window === "undefined") return labels[code] ?? code;
+  return window.location.origin;
+}
+export function readSaid() { return { words: ["en"].map(label)[0] } }"#,
+    );
+    let tested = exact_cli::run(&["test".into()], tmp.path());
+    assert_eq!(tested.verdict, Verdict::Pass, "{:?}", tested.findings);
 
     // The hint must use the Contract that produced the refusal, even after an edit.
     write(

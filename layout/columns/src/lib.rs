@@ -257,6 +257,23 @@ struct Columns {
     root: Option<FragmentId>,
 }
 
+/// `bounds` with the overflow of `child` at `offset`. An empty rectangle adds nothing (CSS Overflow 3
+/// §2.2), such as that of a space that hangs at the end of a line.
+fn include_overflow(
+    bounds: LayoutRect,
+    child: &Fragment,
+    style: &BoxStyle,
+    offset: LayoutPoint,
+) -> LayoutRect {
+    let mut rect = child.overflow_for_parent(style);
+    if !has_scrollable_area(rect) {
+        return bounds;
+    }
+    rect.x = rect.x + offset.x;
+    rect.y = rect.y + offset.y;
+    cut::union(bounds, rect)
+}
+
 fn include_baselines(group: &mut Baselines, child: &Fragment, style: &BoxStyle, y: U) {
     if style.float == FloatSide::None && !exact_layout_block::positioned(style) {
         if group.first.is_none() {

@@ -33,7 +33,7 @@ pub type ActorBody = std::sync::mpsc::Sender<(std::sync::mpsc::Receiver<Vec<u8>>
 #[cfg(feature = "account-actor")]
 #[derive(Clone, Debug)]
 pub struct ActorFetch {
-    pub peer: std::net::SocketAddr,
+    pub peers: std::sync::Arc<[std::net::SocketAddr]>,
     pub stream: Option<ActorBody>,
     pub answer: std::sync::mpsc::Sender<Reply>,
     /// Held by the realm while it can still resume a shared promise.
@@ -55,8 +55,11 @@ impl DoorWork {
         self.capability.fetch.as_ref()?.stream.clone()
     }
     #[cfg(feature = "account-actor")]
-    pub fn actor_address(&self) -> Option<std::net::SocketAddr> {
-        self.capability.fetch.as_ref().map(|fetch| fetch.peer)
+    pub fn actor_addresses(&self) -> Option<std::sync::Arc<[std::net::SocketAddr]>> {
+        self.capability
+            .fetch
+            .as_ref()
+            .map(|fetch| fetch.peers.clone())
     }
     #[cfg(feature = "account-actor")]
     pub fn actor_owner(&self) -> Option<(u64, std::sync::Weak<()>)> {

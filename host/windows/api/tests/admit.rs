@@ -18,6 +18,8 @@ mod menus;
 mod motion;
 #[path = "admit/panes.rs"]
 mod panes;
+#[path = "admit/share.rs"]
+mod share;
 
 fn plan(source: &str) -> Plan {
     contract::compile(source).unwrap_or_else(|e| panic!("{e}\n{source}"))
@@ -454,10 +456,6 @@ fn seeded_what_the_window_does_not_perform_is_refused() {
         (
             r#"image "symbol:star" -exact-symbol-scale="small""#,
             "Remove `-exact-symbol-scale`",
-        ),
-        (
-            "box -exact-animation-start-time=500",
-            "Remove `-exact-animation-start-time`",
         ),
         (
             r#"image "symbol:star" -exact-symbol-variable-value-mode="draw""#,

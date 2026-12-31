@@ -82,6 +82,17 @@ impl Window {
         self.measured && (self.patch_items || self.section_gap.is_some())
     }
 
+    /// The window of the list `node`, whose length can come from the call of a shared component.
+    pub fn of(self, node: exact_core_engine::SsrNode<'_>) -> Self {
+        let size = if self.across {
+            StyleId::Width
+        } else {
+            StyleId::Height
+        };
+        let port = self.port.or_else(|| points(node.style.get(size)));
+        Self { port, ..self }
+    }
+
     // Both the viewport and the snapshot limit the number of rows in the HTML.
     pub fn cold_count(self, list: &SsrCollection) -> usize {
         list.rows.len().min(cold_rows(self.port, self.pitch))
@@ -203,10 +214,12 @@ fn fixed_pixels(value: Value) -> Option<f64> {
     style
         .set_dynamic(StyleId::Height, &StyleValue::Text(text.into()))
         .ok()?;
-    match style.get(StyleId::Height) {
-        RowValue::Dimension(Dimension::Points(height)) if height.is_finite() && height > 0. => {
-            Some(f64::from(height))
-        }
+    points(style.get(StyleId::Height))
+}
+
+fn points(value: RowValue) -> Option<f64> {
+    match value {
+        RowValue::Dimension(Dimension::Points(n)) if n.is_finite() && n > 0. => Some(f64::from(n)),
         _ => None,
     }
 }
@@ -1001,7 +1014,7 @@ pub(crate) fn unfinished(plan: &Plan, runner: &DevStyleSnapshot, view: u32, live
     let site = runner.view_site(view).unwrap();
     let list = runner.collection(view);
     match pitch(plan, site) {
-        Some(window) => !window.complete(list),
+        Some(window) => !window.of(runner.view_node(view).unwrap()).complete(list),
         None => list.is_some_and(|list| {
             let blank = live
                 && list.count > 0

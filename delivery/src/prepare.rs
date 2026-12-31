@@ -13,7 +13,9 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod macos;
-pub use macos::{mac_build, mac_manifest, publish_mac, MAC_TARGET};
+pub use macos::{
+    mac_build, mac_embedded_plan, mac_manifest, mac_saved_states, publish_mac, MAC_TARGET,
+};
 
 #[cfg(unix)]
 mod sets;
@@ -29,6 +31,7 @@ pub struct Comparison {
     pub manifest_bytes: u64,
     pub comparison: String,
     pub files: Vec<(PathBuf, Blob)>,
+    pub saved_states: bool,
 }
 
 /// The record digest binds the operator's approval to the build whose
@@ -43,46 +46,95 @@ pub trait PlanCheck {
     ) -> std::result::Result<(), String>;
 }
 
-/// Check the manifest against the recovery plan, the candidate plan and the candidate's
-/// optional app.ibc. Read each asset by its signed digest before passing it to the checker.
-pub type PlanNeeds =
-    fn(&BundleManifest, &[u8], &[u8], Option<&[u8]>) -> std::result::Result<(), String>;
+/// Checks supplied by the toolchain that reads the plans. Installed host admission uses
+/// the embedded plan; persisted-state admission also compares every rollback candidate.
+#[derive(Clone, Copy)]
+pub struct PlanNeeds {
+    /// The candidate, the installed plan, its own plan, its bytecode, and the newest release's plan.
+    pub installed: fn(
+        &BundleManifest,
+        &[u8],
+        &[u8],
+        Option<&[u8]>,
+        Option<&[u8]>,
+    ) -> std::result::Result<(), String>,
+    pub persisted: fn(&[u8], &[u8], Option<&[u8]>) -> std::result::Result<bool, String>,
+}
+
+fn check_saved_states(
+    prior: (&Directory, &BundleManifest),
+    next: (&Directory, &BundleManifest),
+    newest: Option<(&Directory, &BundleManifest)>,
+    needs: PlanNeeds,
+) -> Result<bool> {
+    let mut checked = true;
+    let mut found = false;
+    for name in crate::plan_asset_names(next.1).filter(|name| prior.1.assets.contains_key(*name)) {
+        found = true;
+        let latest = newest
+            .filter(|(_, m)| m.assets.contains_key(name))
+            .map(|(dir, m)| asset(dir, m, name))
+            .transpose()?;
+        checked = (needs.persisted)(
+            &asset(prior.0, prior.1, name)?,
+            &asset(next.0, next.1, name)?,
+            latest.as_deref(),
+        )
+        .map_err(invalid)?
+            && checked;
+    }
+    Ok(found && checked)
+}
 
 fn check_plan_needs(
-    app: &DeliveryBootstrap,
     prior: (&Directory, &BundleManifest),
     next: (&Directory, &BundleManifest),
     needs: PlanNeeds,
     build: Option<(&dyn PlanCheck, &str)>,
-) -> Result<()> {
-    if app.target != "ios-arm64" {
-        return Ok(());
-    }
-    // An app with an origin collection launches from the envelope around its plan.
-    let plan = |(dir, manifest): (&Directory, &BundleManifest)| {
-        let mut names = ["hello.plan", "origin.plan"].into_iter();
-        let name = names.find(|name| manifest.assets.contains_key(*name));
-        name.map(|name| asset(dir, manifest, name)).transpose()
-    };
-    let (prior, plan) = (plan(prior)?, plan(next)?);
+    newest: Option<(&Directory, &BundleManifest)>,
+) -> Result<bool> {
     let ibc = next
         .1
         .assets
         .contains_key("app.ibc")
         .then(|| asset(next.0, next.1, "app.ibc"))
         .transpose()?;
-    let prior = prior.unwrap_or_default();
     if let Some((build, base)) = build {
-        let candidate = plan
-            .as_deref()
-            .filter(|_| next.1.assets.contains_key("hello.plan"))
-            .ok_or_else(|| Error::MissingAsset("hello.plan".into()))?;
-        build.verify(base, &prior, candidate).map_err(invalid)?;
+        let old = prior
+            .1
+            .assets
+            .contains_key("hello.plan")
+            .then(|| asset(prior.0, prior.1, "hello.plan"))
+            .transpose()?
+            .unwrap_or_default();
+        build
+            .verify(base, &old, &asset(next.0, next.1, "hello.plan")?)
+            .map_err(invalid)?;
     }
-    if plan.is_none() && ibc.is_none() {
-        return Ok(());
+    if let Some(name) = crate::plan_asset_names(next.1).next() {
+        let old = prior
+            .1
+            .assets
+            .contains_key(name)
+            .then(|| asset(prior.0, prior.1, name))
+            .transpose()?
+            .unwrap_or_default();
+        let latest = newest
+            .filter(|(_, m)| m.assets.contains_key(name))
+            .map(|(dir, m)| asset(dir, m, name))
+            .transpose()?;
+        (needs.installed)(
+            next.1,
+            &old,
+            &asset(next.0, next.1, name)?,
+            ibc.as_deref(),
+            latest.as_deref(),
+        )
+        .map_err(invalid)?;
+    } else if ibc.is_some() {
+        (needs.installed)(next.1, &[], &[], ibc.as_deref(), None).map_err(invalid)?;
     }
-    needs(next.1, &prior, &plan.unwrap_or_default(), ibc.as_deref()).map_err(invalid)
+    check_saved_states(prior, next, newest, needs)
 }
 
 fn invalid(message: impl Into<String>) -> Error {
@@ -270,7 +322,10 @@ pub fn compare(
     stage: Option<(&str, PathBuf)>,
 ) -> Result<Comparison> {
     let linux = "Use a publisher with Linux support.";
-    let needs: PlanNeeds = |_, _, _, _| Ok(());
+    let needs = PlanNeeds {
+        installed: |_, _, _, _, _| Ok(()),
+        persisted: |_, _, _| Ok(false),
+    };
     compare_with(
         bootstrap,
         recovery,
@@ -375,14 +430,14 @@ pub fn compare_with(
             &evolution(&source, &old)?,
             &evolution(&src, &new)?,
         )?;
-        check_plan_needs(
-            &app,
-            (&source, &old),
-            (&src, &new),
-            needs,
-            ios.map(|build| (build, bootstrap_sha256.as_str())),
-        )?;
     }
+    let saved_states = check_plan_needs(
+        (&source, &old),
+        (&src, &new),
+        needs,
+        ios.map(|build| (build, bootstrap_sha256.as_str())),
+        None,
+    )?;
 
     let digest = sha256_bytes(manifest_bytes);
     let mut comp = base.to_vec();
@@ -435,6 +490,7 @@ pub fn compare_with(
         content(&src, &new, None)?;
     }
     Ok(Comparison {
+        saved_states,
         target: app.target,
         recovery: id,
         release,

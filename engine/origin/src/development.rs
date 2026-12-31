@@ -209,11 +209,11 @@ impl Collecting {
     pub fn video_event(
         &mut self,
         key: (u32, u32),
-        source: &str,
+        played: (&str, Option<&str>),
         event: exact_plan::EventKind,
         time: Option<f64>,
     ) -> Result<(), String> {
-        self.dispatch(|engine| engine.video_event(key, source, event, time))
+        self.dispatch(|engine| engine.video_event(key, played, event, time))
     }
 
     pub fn set_modal_bounds(&mut self, group: u32, width: f32, height: f32) -> Verdict {

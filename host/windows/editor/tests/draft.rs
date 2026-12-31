@@ -1,6 +1,6 @@
 //! Typing and app writes meet in one field (LLP 1271.002 D3).
 use exact_windows_editor::draft::{Draft, Ledger, Published, Sent};
-use exact_windows_editor::{Document, Field};
+use exact_windows_editor::{Document, Edit, Field};
 
 const FIELD: Field = Field {
     session: 1,
@@ -19,6 +19,17 @@ impl Editor {
     fn append(&mut self, inserted: &str) -> Sent {
         let end = self.0.text().encode_utf16().count();
         self.0.edit(end..end, inserted)
+    }
+
+    fn paste(&mut self, replaced: std::ops::Range<usize>, inserted: &str) -> Sent {
+        self.0.paste(Edit {
+            field: FIELD,
+            displayed: 0,
+            revision: 0,
+            replaced,
+            inserted: inserted.into(),
+            composing: false,
+        })
     }
 
     fn receive(&mut self, published: &Published) -> Option<Sent> {
@@ -191,4 +202,234 @@ fn seeded_a_write_of_the_apps_own_answers_no_edit() {
     assert!(!editor.0.waits());
     editor.receive(&ledger.publish());
     assert_eq!(editor.0.text(), "B");
+}
+
+#[test]
+fn a_refused_paste_leaves_the_text_and_the_selection() {
+    let mut ledger = Ledger::new(Some("a🦊bc"));
+    let mut editor = Editor::open(&ledger);
+    for _ in 0..3 {
+        let sent = editor.paste(1..3, "pasted");
+        ledger.refuse(&sent);
+        assert!(!ledger.take(&sent));
+        let written = editor.0.receive(&ledger.publish(), 100).unwrap();
+        assert_eq!(written.text, "a🦊bc");
+        assert_eq!(written.restored, Some(1..3));
+        assert!(written.sent.is_none() && !editor.0.waits());
+        assert_eq!(ledger.publish().refused.len(), 1);
+    }
+    // The action can write the field itself. Its text wins, with the caret at the end.
+    let sent = editor.paste(1..3, "pasted");
+    ledger.refuse(&sent);
+    ledger.observe(Some("PASTED"));
+    let written = editor.0.receive(&ledger.publish(), 100).unwrap();
+    assert_eq!((written.text.as_str(), written.caret), ("PASTED", 6));
+    assert!(written.restored.is_none());
+}
+
+#[test]
+fn edits_around_a_refused_paste_are_made_again_without_it() {
+    // Each edit replaces a letter that the paste left alone.
+    let edits = [("a", "xa"), ("a", ""), ("c", "yc"), ("c", ""), ("d", "dz")];
+    let edit = |draft: &mut Draft, (letter, new): (&str, &str)| {
+        if let Some(at) = draft.text().find(letter) {
+            draft.edit(at..at + 1, new);
+        }
+    };
+    for first in edits {
+        for second in edits {
+            let mut ledger = Ledger::new(Some("abcd"));
+            let mut plain = Editor::open(&ledger);
+            let mut editor = Editor::open(&ledger);
+            let paste = editor.paste(1..2, "12345");
+            for next in [first, second] {
+                edit(&mut plain.0, next);
+                edit(&mut editor.0, next);
+            }
+            ledger.refuse(&paste);
+            let sent = editor.receive(&ledger.publish()).unwrap();
+            assert_eq!(sent.text, plain.0.text(), "{first:?}, {second:?}");
+            assert!(ledger.take(&sent));
+        }
+    }
+}
+
+#[test]
+fn deleting_into_a_refused_paste_spares_the_text_beside_it() {
+    // Backspace twice, then a letter, and a selection over the end of the paste.
+    for (edits, expected) in [
+        (&[(3..4, ""), (2..3, ""), (2..2, "!")][..], "ab!cd"),
+        (&[(3..5, "?")], "ab?d"),
+        (&[(1..3, "")], "acd"),
+    ] {
+        let mut ledger = Ledger::new(Some("abcd"));
+        let mut editor = Editor::open(&ledger);
+        let paste = editor.paste(2..2, "12");
+        for (range, text) in edits {
+            editor.0.edit(range.clone(), text);
+        }
+        ledger.refuse(&paste);
+        let sent = editor.receive(&ledger.publish()).unwrap();
+        assert_eq!(sent.text, expected, "{edits:?}");
+    }
+}
+
+#[test]
+fn later_edits_leave_what_a_refused_paste_replaced() {
+    // "12" goes in place of "cd", so the person sees "ab12ef".
+    let edits: &[(&[(std::ops::Range<usize>, &str)], &str)] = &[
+        (&[(1..4, "")], "acdef"),
+        (&[(1..3, "")], "acdef"),
+        (&[(1..3, "?")], "a?cdef"),
+        (&[(2..5, "")], "abcdf"),
+        (&[(3..5, "?")], "abcd?f"),
+        (&[(2..4, "?")], "abcd?ef"),
+        (&[(2..3, ""), (1..2, "")], "acdef"),
+        (&[(3..4, ""), (2..3, ""), (1..2, "")], "acdef"),
+        (&[(2..4, ""), (2..3, "")], "abcdf"),
+        // Typed inside the paste, then taken out again or kept.
+        (&[(3..3, "?"), (3..4, "")], "abcdef"),
+        (&[(3..3, "?"), (2..3, "")], "abcd?ef"),
+        (&[(3..3, "?"), (4..5, ""), (4..4, "!")], "abcd?!ef"),
+        (&[(1..4, "?"), (0..1, ""), (2..3, "")], "?cde"),
+        // An edit from one side to the other takes what stood between.
+        (&[(1..5, "?")], "a?f"),
+        (&[(1..5, "?"), (0..1, ""), (1..2, "!")], "?!"),
+    ];
+    for (edits, expected) in edits {
+        let mut ledger = Ledger::new(Some("abcdef"));
+        let mut editor = Editor::open(&ledger);
+        let paste = editor.paste(2..4, "12");
+        for (range, text) in *edits {
+            editor.0.edit(range.clone(), text);
+        }
+        ledger.refuse(&paste);
+        let sent = editor.receive(&ledger.publish()).unwrap();
+        assert_eq!(sent.text, *expected, "{edits:?}");
+    }
+}
+
+#[test]
+fn any_two_edits_after_a_refused_paste_keep_what_they_did_to_the_rest() {
+    let without = |text: &str, gone: [char; 2]| text.replace(gone, "");
+    for (low, high, second, third) in (0..=6).flat_map(|low| {
+        (low..=6).flat_map(move |high| {
+            (0..=7).flat_map(move |at| (at..=7).map(move |end| (low, high, at, end)))
+        })
+    }) {
+        let mut ledger = Ledger::new(Some("abcdef"));
+        let mut editor = Editor::open(&ledger);
+        let paste = editor.paste(2..4, "12");
+        editor.0.edit(low..high, "?");
+        let units = editor.0.text().len();
+        editor.0.edit(second.min(units)..third.min(units), "!");
+        let shown = editor.0.text();
+        ledger.refuse(&paste);
+        let sent = editor.receive(&ledger.publish()).unwrap().text;
+        let edits = [low..high, second..third];
+        let rest = without(&sent, ['c', 'd']);
+        assert_eq!(rest, without(&shown, ['1', '2']), "{edits:?}");
+        assert!(sent.contains("cd") || sent.len() == rest.len(), "{edits:?}");
+    }
+}
+
+#[test]
+fn refusals_do_not_pile_up_when_the_action_writes_the_field() {
+    let mut ledger = Ledger::new(Some(""));
+    let mut editor = Editor::open(&ledger);
+    for own in ["42", "4242", "424242"] {
+        let sent = editor.paste(0..0, "4 2");
+        ledger.observe(Some(own));
+        ledger.refuse(&sent);
+        editor.receive(&ledger.publish());
+        assert_eq!(editor.0.text(), own);
+        assert_eq!(ledger.publish().refused, [sent.revision]);
+    }
+    // The editor has seen neither answer yet, so both stay.
+    let first = editor.paste(0..0, "1");
+    let second = editor.paste(1..1, "2");
+    ledger.refuse(&first);
+    ledger.refuse(&second);
+    let refused = ledger.publish().refused;
+    assert_eq!(refused, [first.revision, second.revision]);
+    assert!(editor.receive(&ledger.publish()).is_none());
+    assert_eq!(editor.0.text(), "424242");
+}
+
+#[test]
+fn a_paste_can_be_refused_after_the_editor_moved_it_onto_a_new_text() {
+    let mut ledger = Ledger::new(Some("old"));
+    let mut editor = Editor::open(&ledger);
+    let paste = editor.paste(3..3, "pasted");
+    ledger.observe(Some("new"));
+    // The editor makes the paste again before the app hears of the first one.
+    let again = editor.receive(&ledger.publish()).unwrap();
+    assert_eq!(again.text, "newpasted");
+    ledger.refuse(&paste);
+    assert!(!ledger.take(&again));
+    assert!(editor.receive(&ledger.publish()).is_none());
+    assert_eq!((editor.0.text().as_str(), ledger.text()), ("new", "new"));
+}
+
+#[test]
+fn a_paste_that_the_app_takes_is_an_ordinary_edit() {
+    let mut ledger = Ledger::new(Some("ab"));
+    let mut editor = Editor::open(&ledger);
+    let sent = editor.paste(1..1, "12");
+    assert!(ledger.take(&sent));
+    ledger.observe(Some("a12b"));
+    assert!(editor.receive(&ledger.publish()).is_none());
+    assert_eq!(editor.0.text(), "a12b");
+    // The action wrote the field first, and the paste lands in that text.
+    let sent = editor.paste(4..4, "!");
+    ledger.observe(Some("new"));
+    assert!(!ledger.take(&sent));
+    let sent = editor.receive(&ledger.publish()).unwrap();
+    assert!(ledger.take(&sent));
+    assert_eq!(ledger.text(), "new!");
+}
+
+#[test]
+fn enter_after_a_refused_paste_names_an_edit_that_the_app_has() {
+    for late in [false, true] {
+        let mut ledger = Ledger::new(Some("ab"));
+        let mut editor = Editor::open(&ledger);
+        let typed = editor.append("c");
+        assert!(ledger.take(&typed));
+        let sent = editor.paste(3..3, "xyz");
+        if !late {
+            assert_eq!(editor.0.submit(), sent.revision);
+        }
+        ledger.refuse(&sent);
+        let written = editor.0.receive(&ledger.publish(), 100).unwrap();
+        assert_eq!(written.submit, !late, "Enter goes again");
+        assert_eq!(editor.0.submit(), ledger.applied());
+        // The clear that follows does not submit a second time.
+        ledger.observe(Some(""));
+        assert!(!editor.0.receive(&ledger.publish(), 100).unwrap().submit);
+        let next = editor.append("d");
+        assert!(ledger.take(&next));
+        assert_eq!(editor.0.submit(), ledger.applied());
+    }
+}
+
+#[test]
+fn only_a_refused_paste_alone_leaves_the_field_its_place() {
+    let paste = || {
+        let ledger = Ledger::new(Some("ab"));
+        let mut editor = Editor::open(&ledger);
+        let sent = editor.paste(1..2, "xyz");
+        (ledger, editor, sent)
+    };
+    let (mut ledger, editor, sent) = paste();
+    assert!(!editor.0.restores(&ledger.publish()));
+    ledger.refuse(&sent);
+    assert!(editor.0.restores(&ledger.publish()));
+    // The app writes its own text, or the person types on.
+    ledger.observe(Some("own"));
+    assert!(!editor.0.restores(&ledger.publish()));
+    let (mut ledger, mut editor, sent) = paste();
+    editor.append("c");
+    ledger.refuse(&sent);
+    assert!(!editor.0.restores(&ledger.publish()));
 }

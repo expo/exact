@@ -170,8 +170,12 @@ fn plain_http_needs_the_grant_a_local_name_and_a_local_address() {
 fn a_local_name_reaches_its_device_by_the_address_that_works() {
     // The address of the link comes first and cannot be used without its interface.
     let device = || names(&[("speaker.local", &[LINK, OUTSIDE, HOME])]);
-    let sent = send(LOCAL, device(), "http://speaker.local/").0;
+    let (sent, network) = send(LOCAL, device(), "http://speaker.local/");
     assert_eq!(sent, ips(&[HOME]));
+    let sent = network.sent.lock().unwrap();
+    let (request, first) = &sent[0];
+    let candidates: Vec<_> = request.peers(*first).map(|a| a.ip()).collect();
+    assert_eq!(candidates, ips(&[HOME, LINK]).unwrap());
     // TLS knows the device by its certificate, at any address.
     let sent = send(LOCAL, device(), "https://speaker.local/").0;
     assert_eq!(sent, ips(&[OUTSIDE]));
