@@ -259,10 +259,17 @@ pub type RaisedPair = unsafe extern "C" fn(*mut c_void, *mut [u32; 2]);
 /// The system's colours, which are UIKit's if the host does not give them.
 #[derive(Default)]
 struct System {
+    #[cfg(exact_platform_paint)]
+    named: Option<Box<HashMap<(u32, bool), [u32; 2]>>>,
     ask: Option<SystemColour>,
     raise: Option<(*mut c_void, RaisedPair)>,
     /// Both forms of those that a page has asked for, in an idle window or not.
     known: RefCell<HashMap<(u32, bool), [u32; 2]>>,
+}
+
+enum PaintPass {
+    Resting { idle: bool },
+    Feedback,
 }
 
 impl System {
@@ -304,13 +311,26 @@ impl System {
     fn of<'a>(
         &'a self,
         scene: &'a Snapshot,
-        idle: bool,
+        pass: PaintPass,
     ) -> (
         impl Fn(u32, Use, u32, [u32; 2]) -> Option<[u32; 2]> + 'a,
         bool,
     ) {
+        let idle = matches!(pass, PaintPass::Resting { idle: true });
+        #[cfg(exact_platform_paint)]
+        let named = match pass {
+            PaintPass::Resting { .. } => self.named.as_deref(),
+            PaintPass::Feedback => None,
+        };
         let (of, all) = in_scene(scene, move |_, role| self.colour(role, idle));
         let of = move |node, what, role, own| {
+            #[cfg(exact_platform_paint)]
+            if let Some(named) = named
+                && matches!(what, Use::Ink | Use::Ground)
+                && let Some(&pair) = named.get(&(node, what == Use::Ink))
+            {
+                return of(node, what, 0, pair);
+            }
             // The system has no colour that is only the app's.
             let both = if what == Use::Own {
                 own
@@ -319,6 +339,8 @@ impl System {
             };
             of(node, what, role, both)
         };
+        #[cfg(exact_platform_paint)]
+        let all = all || named.is_some();
         (of, all || self.raise.is_some())
     }
 }
@@ -348,7 +370,7 @@ fn lines(scene: &Snapshot, system: &System) -> Vec<RowLine> {
 /// What states change in a scene, in the order of the nodes. The host says of each node with a press of
 /// its own whether that shows, also where another control is pressed.
 fn looks(scene: &Snapshot, system: &System) -> Vec<Look> {
-    let (of, all) = system.of(scene, false);
+    let (of, all) = system.of(scene, PaintPass::Feedback);
     let colours = Colours { of: &of, all };
     let ground = |node, own| colours.pair(node, Use::Ground, 0, own).unwrap_or(own);
     let rest = |node| scene.row::<Effect>(node).map_or(1., |it| it.0.opacity);
@@ -785,9 +807,38 @@ impl View {
         }
     }
 
+    /// Only the resolved pairs cross to a drawing thread. The system can change
+    /// them without a revision, including when the window changes contrast.
+    #[cfg(exact_platform_paint)]
+    pub fn platform_paint(&mut self, pair: impl Fn(u32, bool) -> Option<[u32; 2]>) {
+        let mut next = HashMap::new();
+        let mut read = |node, ink| {
+            if let Some(both) = pair(node, ink) {
+                next.insert((node, ink), both);
+            }
+        };
+        for (row, _) in self.scene.rows::<exact_scene::PlatformInk>().values() {
+            read(row.node, true);
+        }
+        for (row, _) in self
+            .scene
+            .rows::<exact_scene::PlatformBackground>()
+            .values()
+        {
+            read(row.node, false);
+        }
+        let named = (!next.is_empty()).then_some(&next);
+        if named != self.system.named.as_deref() {
+            self.system.named = (!next.is_empty()).then(|| Box::new(next));
+            self.again();
+        }
+    }
+
     /// Asks `ask` for the system's colours, also for those that the page has already.
     pub fn colours(&mut self, ask: SystemColour) {
         self.system = System {
+            #[cfg(exact_platform_paint)]
+            named: self.system.named.take(),
             ask: Some(ask),
             ..Default::default()
         };
@@ -798,6 +849,8 @@ impl View {
     /// Shows the colours as `raise` changes them.
     pub fn contrast(&mut self, raise: Option<(*mut c_void, RaisedPair)>) {
         self.system = System {
+            #[cfg(exact_platform_paint)]
+            named: self.system.named.take(),
             raise,
             ..Default::default()
         };
@@ -1194,7 +1247,7 @@ impl View {
                 height + top + bottom,
             );
         }
-        let (of, all) = self.system.of(&self.scene, idle);
+        let (of, all) = self.system.of(&self.scene, PaintPass::Resting { idle });
         let outlined = self.bordered.then(|| {
             let bits = |node| grouped(&self.scene, node);
             // AppKit's drawing has these.

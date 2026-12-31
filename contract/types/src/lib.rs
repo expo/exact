@@ -1128,6 +1128,10 @@ fn check_with_sites(
     for e in refused {
         sink.push(TypeError::new(e.id, e.message, e.span));
     }
+    // The checks would visit every copy, and some walk the fills again without a limit.
+    if contract_syntax::inline::Refusal::names(&sink.errors, contract_syntax::inline::COPIES) {
+        return (Err(sink.errors), sink.holes);
+    }
     owned::host_rows_by_placement(&called, &types, &expanded, &mut sink);
     if let Some(collections) = &types.shapes.collections {
         if let Err(e) = collections::check_placements(collections, &expanded, file) {

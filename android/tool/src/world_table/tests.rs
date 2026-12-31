@@ -117,3 +117,92 @@ fn generated_plant_life_world_table_links_only_plant_life_without_drift_greybox_
             .is_none()
     );
 }
+
+#[test]
+fn only_android_model_sends_link_the_preview_worker() {
+    let ws = root();
+    let app = tempfile::tempdir().unwrap();
+    let out = app.path().join("table");
+    let declare = |game: &str, gles: bool| {
+        fs::write(
+            app.path().join("app.json"),
+            serde_json::json!({
+                "worlds": {"world": format!("exact-game-{game}")},
+                "host": {"android": {"glesFallback": gles}}
+            })
+            .to_string(),
+        )
+        .unwrap();
+    };
+    let source = r#"type Page = { platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  mutation shown as shape bool
+  action choose:
+    send shown = loadModel("world", "stage", "https://example.org/cup.model")
+  view:
+    column:
+      canvas surface=world() width=80 height=48
+      button "Choose" press=choose
+"#;
+    for (body, enabled, gles) in [
+        (source.to_owned(), true, false),
+        (
+            source.replace(
+                "loadModel(\"world\", \"stage\", \"https://example.org/cup.model\")",
+                "unloadModel(\"world\", \"stage\")",
+            ),
+            true,
+            true,
+        ),
+        (
+            source.replace("    send ", "    if page.platform == \"web\":\n      send "),
+            false,
+            false,
+        ),
+    ] {
+        declare("model-preview", gles);
+        let plan = contract::compile(&body).unwrap();
+        let verify = |classes: &[&str]| {
+            let dex = classes.iter().map(|s| s.to_string()).collect();
+            crate::hybrid_verify::jni::surfaces(false, &plan, &dex, "")
+        };
+        let worker = "dev.exact.shell.WorldModels";
+        let downloads = "dev.exact.shell.ModelDownloads";
+        if enabled {
+            verify(&[worker]).unwrap();
+            verify(&[worker, downloads]).unwrap();
+            assert!(verify(&[downloads]).unwrap_err().contains(worker));
+        } else {
+            verify(&[]).unwrap();
+            for class in [worker, downloads] {
+                assert!(verify(&[class]).unwrap_err().contains(class));
+            }
+        }
+        let generated = generate(&ws, app.path(), &out, sends_models(&plan))
+            .unwrap()
+            .unwrap();
+        let cargo = fs::read_to_string(generated.manifest).unwrap();
+        let lib = fs::read_to_string(out.join("src/lib.rs")).unwrap();
+        let dependency = cargo
+            .lines()
+            .find(|line| line.starts_with("exact-game-android = "))
+            .unwrap();
+        assert_eq!(dependency.contains("\"models\""), enabled);
+        assert_eq!(dependency.contains("\"gles-fallback\""), gles);
+        assert_eq!(lib.contains("const GLES:"), gles);
+        assert_eq!(lib.contains("const PLACES:"), enabled);
+        assert_eq!(
+            lib.contains("Some(exact_game_model_preview::places)"),
+            enabled
+        );
+        assert!(lib.contains("Some(exact_game_model_preview::hosted_world_with_assets)"));
+    }
+    declare("plant-life", false);
+    let plan = contract::compile(source).unwrap();
+    let why = generate(&ws, app.path(), &out, sends_models(&plan)).unwrap_err();
+    assert!(
+        why.contains("exact-game-plant-life") && why.contains("models"),
+        "{why}"
+    );
+}

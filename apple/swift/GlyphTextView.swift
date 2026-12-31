@@ -102,7 +102,8 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate, UIGestureRecognizerD
             .init(bytes: bytes, light: pair.0, dark: pair.1))
         }
         if let ink: ExactSceneTextColour = snapshot.row(child, .textcolour) {
-          let pair = systemPair(host, ink.light, ink.dark)
+          let pair =
+            platformPair(host, snapshot, child, true) ?? systemPair(host, ink.light, ink.dark)
           inks.add(bytes, pair.0, pair.1)
         }
       }
