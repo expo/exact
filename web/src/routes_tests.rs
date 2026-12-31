@@ -835,7 +835,7 @@ component App:
         .replace("group.id + 1", "group.rows")
         .replace("change(i)", "change(item)");
     assert_eq!(omitted(&alias), Some(0));
-    let projected = "v.map((x,j)=>j===0?x:undefined)";
+    let projected = "?v.slice(0,1):v)";
     assert!(emit(&source.replace("change(i)", "change(group.id)")).contains(projected));
     assert!(emit(&filtered.replace("change(i)", "change(group.id)")).contains(projected));
     // A range that counts to a field reads no list of the group.
@@ -893,6 +893,11 @@ component App:
         .replace("\"Choose\"", "`${group.id}`");
     assert!(emit(&pair).contains("v.map((x,j)=>j===0||j===2?x:undefined)"));
     assert!(emit(&independent.replace("change(i)", "change(group.id)")).contains(projected));
+    let prefix = pair.replace(
+        "rows: number[], size: number",
+        "size: number, rows: number[]",
+    );
+    assert!(emit(&prefix).contains("?v.slice(0,2):v)"));
     for read in ["group.rows.length", "group.id + group.rows.length", "label"] {
         for input in [source, &independent, &filtered] {
             let js = emit(&input.replace("change(i)", &format!("change({read})")));

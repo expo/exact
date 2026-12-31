@@ -182,6 +182,11 @@ fn group_inputs(plan: &Plan, scope: &Scope, row: RegionsId) -> Option<String> {
     let value = match plan.facts.outer_item_reads.borrow().get(&(group, row)) {
         None => "undefined".into(),
         Some(fields) if fields.contains(&None) => return None,
+        // Every child compares this record. Omit trailing unread fields
+        // when the fields it needs already occupy the first positions.
+        Some(fields) if (0..).zip(fields).all(|(i, &field)| field == Some(i)) => {
+            format!("v.slice(0,{})", fields.len())
+        }
         Some(fields) => {
             let used = fields
                 .iter()
