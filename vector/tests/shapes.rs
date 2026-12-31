@@ -11,6 +11,8 @@ use exact_vector::{
 };
 use std::sync::Arc;
 
+// Its other readers format this file with their settings.
+#[rustfmt::skip]
 #[path = "loops/desktop.rs"]
 mod chart;
 

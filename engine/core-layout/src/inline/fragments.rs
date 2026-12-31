@@ -23,10 +23,17 @@ impl CoreLayoutDriver {
         let ends: Vec<_> = ends.collect();
         let ([inset, _], width) = line_box(meta);
         // `moved` has the letters that are drawn elsewhere: where the paragraph has them, and how far.
-        let (shown, cut, moved) = self.job.with_lines(lines, |lines| {
+        // `last` has the top of the last line, and how far the ellipsis after it moves its letters.
+        let (shown, cut, moved, last) = self.job.with_lines(lines, |lines| {
             let (shown, end) = (lines.last()?.source.end, *ends.last()?);
             let drawn = moved_lines(&meta.style, lines, end, width);
-            let line = &drawn.as_deref().unwrap_or(lines)[0];
+            let drawn_lines = drawn.as_deref().unwrap_or(lines);
+            let line = &drawn_lines[0];
+            let rtl = meta.style.direction == Direction::Rtl;
+            let marker = self.ellipsis_of(meta, drawn_lines, end);
+            let line_end = drawn_lines.last()?;
+            let by = marker.map_or(0., |marker| beside_ellipsis(line_end, &marker, rtl).2);
+            let last = (line_end.origin.y, LayoutUnit::from_raw((by * 64.) as i32));
             let wide = cuts_one_line(&meta.style) && line.used.raw() > width;
             let moved: Vec<_> = lines
                 .iter()
@@ -41,11 +48,21 @@ impl CoreLayoutDriver {
                     from.into_iter().zip(to).map(|(from, to)| (from, to - from))
                 })
                 .collect();
-            Some((shown, lines.len() == 1 && (wide || shown < end), moved))
+            Some((
+                shown,
+                lines.len() == 1 && (wide || shown < end),
+                moved,
+                last,
+            ))
         })?;
-        let place = |x: LayoutUnit| {
+        let place = |x: LayoutUnit, baseline: LayoutUnit| {
             let nearest = moved.iter().min_by_key(|(from, _)| (from - x.raw()).abs());
-            LayoutUnit::from_raw(x.raw() + nearest.map_or(0, |(_, by)| *by))
+            let x = LayoutUnit::from_raw(x.raw() + nearest.map_or(0, |(_, by)| *by));
+            if baseline >= last.0 {
+                x + last.1
+            } else {
+                x
+            }
         };
         // An ellipsis in the middle of a line moves the words after it.
         if meta.style.typography().overflow == 2 && (cut || !inline.shows_every_text) {
@@ -82,7 +99,8 @@ impl CoreLayoutDriver {
             if let Some(&(number, top)) = texts.get(&part.node) {
                 let left = placed.offset.x + part.overflow.x;
                 let right = left + part.overflow.width;
-                let (mut left, mut right) = (place(left), place(right));
+                let y = placed.offset.y - top;
+                let (mut left, mut right) = (place(left, y), place(right, y));
                 if cut {
                     let edges = [inset, inset + width].map(LayoutUnit::from_raw);
                     if left < edges[0] || right > edges[1] {
@@ -91,7 +109,7 @@ impl CoreLayoutDriver {
                     (left, right) = (left.max(edges[0]), right.min(edges[1]));
                 }
                 if left < right {
-                    parts.push((placed.offset.y - top, left, right, number));
+                    parts.push((y, left, right, number));
                 }
             }
         }
