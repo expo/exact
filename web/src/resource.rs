@@ -962,7 +962,7 @@ impl<'a> NodeContext<'a> {
                 }
                 let transactional = census.development || transactional(plan);
                 let focus = matches!(h.event, EventKind::Focusin | EventKind::Focusout);
-                if let Some(test) = events::within_test(plan, &h) {
+                if let Some(test) = plan.within_test(&h) {
                     within = format!(",within:{test}");
                 }
                 let stop = if focus && plan.focus_paths().contains(&id) {

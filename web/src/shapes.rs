@@ -102,7 +102,7 @@ impl ViewFunctions {
                     // A later node can still need its own refusal. A listener that
                     // carries a `within` test keeps its own record.
                     if crate::events::admit_for(event, true).is_err()
-                        || crate::events::within_test(plan, &h).is_some()
+                        || plan.within_test(&h).is_some()
                     {
                         continue;
                     }

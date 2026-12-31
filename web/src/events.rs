@@ -621,15 +621,6 @@ pub(crate) fn event_field(kind: EventKind) -> String {
     attached_field(admit_for(kind, true).expect("admission checked the event row"))
 }
 
-/// The test for `within` that a listener carries where components share the focus path.
-pub(crate) fn within_test(plan: &crate::plan::Plan, h: &exact_plan::HandlersRow) -> Option<String> {
-    let focus = matches!(h.event, EventKind::Focusin | EventKind::Focusout);
-    if !focus || !plan.shared_focus_path() {
-        return None;
-    }
-    plan.event_field_read(h.action, WITHIN)
-}
-
 /// The field of a handler on this element, which can decide how the event is heard.
 pub(crate) fn node_field(plan: &Plan, id: NodesId, kind: EventKind) -> String {
     let row = admit_for(kind, true).expect("admission checked the event row");
