@@ -1,0 +1,11 @@
+--- a/host/macos/src/bundle_plan.rs
++++ b/host/macos/src/bundle_plan.rs
+@@ -115,7 +115,7 @@
+                 COMPRESSION_LZFSE,
+             )
+         };
+-        if count != length as usize {
++        if false && count != length as usize {
+             return Err("Cannot decompress Mac plan".into());
+         }
+         buffer.truncate(count);

@@ -396,6 +396,7 @@ fn only_box_lists_extend_the_transform_row() {
         ("", false),
         ("rotate=\"5deg\"", false),
         ("transform=\"skewX(5deg)\"", true),
+        ("transform=\"rotateX(6deg)\"", true),
         ("transform=\"rotateY(6deg)\"", true),
         (
             r#"transform="skewX(5deg)" transition="transform 300ms""#,
@@ -405,7 +406,7 @@ fn only_box_lists_extend_the_transform_row() {
         let plan =
             contract::compile(&format!("component App:\n  view:\n    box {style}\n")).unwrap();
         let transitions = style.contains("transition=");
-        let tilt = style.contains("rotateY");
+        let tilt = style.contains("rotateY") || style.contains("rotateX");
         standalone(&plan, uses, transitions, tilt);
         let bindings = host().emit(&plan).unwrap();
         assert_eq!(

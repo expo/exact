@@ -807,7 +807,7 @@
   },
   {
    "property": "videoCuts",
-   "reason": "Remove `-exact-video-cuts` or build a standalone iOS or macOS app."
+   "reason": "Remove `-exact-video-cuts` or build a standalone iOS or macOS app or a Linux app."
   }
  ],
  "View": {

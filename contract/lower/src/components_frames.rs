@@ -150,7 +150,7 @@ pub(crate) fn copyable(
             }
             if is_scroller(tag) && !in_svg {
                 scrolls = true;
-                if framed_scroller(attrs).is_err() {
+                if framed_scroller(attrs, styles).is_err() {
                     return false;
                 }
             }
@@ -270,7 +270,7 @@ pub(crate) fn framed_candidate<'a>(
                 // (e.g. ButtonCore, CardSurface, FieldLabel) to share a frame.
                 saw_framed_feature |= matches!(tag.as_str(), "button" | "link" | "input");
                 if is_scroller(tag) && !in_svg {
-                    framed_scroller(attrs)?;
+                    framed_scroller(attrs, styles)?;
                     if crate::collection::is_virtual_list(tag, attrs) && holds() {
                         return Err("placed-scroller");
                     }
@@ -337,20 +337,44 @@ pub(crate) fn framed_candidate<'a>(
     Ok((saw_framed_feature || scrolls || placed_views, untyped))
 }
 
-/// Refuse a `list` or a `scroll` that reads its place or its call: a window sized by its
-/// parent, a grouped list, or the page's own scroll.
-fn framed_scroller(attrs: &[Attr]) -> Result<(), &'static str> {
+/// Refuse a `list` or a `scroll` that reads its place or its call: a window that may have no end
+/// of its own, a grouped list, or the page's own scroll.
+fn framed_scroller(attrs: &[Attr], styles: &BTreeMap<&str, &[Attr]>) -> Result<(), &'static str> {
     let reads = |a: &Attr| match a.name.as_str() {
         "listStyle" => !matches!(&a.value, Expr::Str(style, _) if style == "none"),
-        "virtualized" if matches!(a.value, Expr::Bool(true, _)) => !attrs
-            .iter()
-            .any(|a| a.name == "height" && matches!(a.value, Expr::Number(n, _) if n > 0.)),
+        "virtualized" if matches!(a.value, Expr::Bool(true, _)) => !ends(attrs, styles),
         "virtualized" | "document" => !matches!(a.value, Expr::Bool(false, _)),
         "appearance" | "bind" | "refresh" => true,
         name => name.starts_with("reorder"),
     };
     let placed = attrs.iter().any(reads);
     (!placed).then_some(()).ok_or("placed-scroller")
+}
+
+/// Whether a virtualized list is a scrollport of its own wherever a call puts it. The parent can
+/// give it its size, which only layout reads. [`StyleCheckKind::ScrollLimit`] checks the heights
+/// that the calls supply.
+///
+/// [`StyleCheckKind::ScrollLimit`]: crate::components_inputs::StyleCheckKind::ScrollLimit
+fn ends(attrs: &[Attr], styles: &BTreeMap<&str, &[Attr]>) -> bool {
+    use crate::scroll_bounds::{flex_bounds, has_height_limit, limits_height};
+    let Ok(class) = crate::class::rows(attrs, &|name| styles.get(name).copied(), &[]) else {
+        return false;
+    };
+    let mut rows = class.map_or_else(Vec::new, |(_, rows)| rows);
+    rows.extend_from_slice(attrs);
+    let attrs = rows.as_slice();
+    let height = attrs.iter().rfind(|a| a.name == "height").map(|a| &a.value);
+    if crate::collection::row_list(attrs) {
+        return matches!(height, Some(Expr::Number(n, _)) if *n > 0.);
+    }
+    let literal = |a: &Attr| matches!(a.value, Expr::Str(..) | Expr::Number(..));
+    let sizes = |a: &&Attr| {
+        a.name.starts_with("flex") || matches!(a.name.as_str(), "max-height" | "min-height")
+    };
+    height.is_some_and(limits_height)
+        || attrs.iter().filter(sizes).all(literal)
+            && (flex_bounds(attrs) || has_height_limit(attrs.iter()))
 }
 
 /// Whether a scroller lowers alike whatever it holds. A zoom, a swipe and a clip margin read the
