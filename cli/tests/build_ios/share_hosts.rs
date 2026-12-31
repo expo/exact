@@ -34,7 +34,7 @@ component App:
         target
     };
     let ios_only = [with("claim", "acknowledged"), with("handle", "submit")];
-    for host in ["android", "macos", "windows", "linux"] {
+    for host in ["macos", "windows", "linux"] {
         for target in [&text, &ios_only[0], &ios_only[1]] {
             let out = run(&format!("check {host}"), target.clone());
             let said = format!("`share_target` in app.json has no effect on {host}.");
@@ -50,4 +50,12 @@ component App:
             plan.findings
         );
     }
+    let out = run("check android", text.clone());
+    assert!(out.findings.is_empty(), "{:?}", out.findings);
+    let out = run("check android", ios_only[1].clone());
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    assert!(out.findings[0].message.contains("share_target.handle"));
+    let out = run("check android", ios_only[0].clone());
+    assert_eq!(out.exit_code, 1, "{:?}", out.findings);
+    assert!(out.findings[0].message.contains("share_target.claim"));
 }

@@ -20,7 +20,7 @@ mod share;
 mod slot;
 pub(crate) use packages::implementation_imports;
 pub use packages::{bound, plan_packages, rust_packages, write_desktop_packages, Bound};
-pub use share::unused_share_target;
+pub use share::{android_share_target, unused_share_target};
 pub use slot::{native_slot, NativeSelection, NativeSlot};
 
 /// Resolve the URL a native host would deliver for each navigation scheme.

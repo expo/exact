@@ -44,7 +44,7 @@ printf dex > "$stage/dex/classes.dex"
 if host_product dex load; then exit 1; fi
 host_product dex save
 host_product dex load
-profile=host-dev has_native_views=0 has_local_calls=0 has_frame_tabs=0 has_share_pictures=0 has_show_file=0 kotlin_compiler_jar=
+profile=host-dev has_native_views=0 has_local_calls=0 has_frame_tabs=0 has_share_pictures=0 has_show_file=0 has_share_target=0 kotlin_compiler_jar=
 host_dex load
 mkdir "$nv_stage/src"
 printf launcher > "$nv_stage/src/LauncherIcons.kt"

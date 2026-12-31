@@ -540,7 +540,7 @@ fn app_modules_compile_each_route_once_and_name_only_jars_that_exist() {
     };
     let host = part("module_inputs=", "\nprintf");
     let modules = part(
-        "    if [ \"$module_inputs\" != \"00000\" ]; then",
+        "    if [ \"$module_inputs\" != \"000000\" ]; then",
         "\n    set -- \"$stage/app-classes.jar\"",
     );
     let probe = format!(
@@ -561,6 +561,7 @@ compile_kotlin() {{
         exit 1
     }}
 }}
+for has_share_target in 0 1; do
 for has_show_file in 0 1; do
 for choices in 0000 0001 0010 0011 0100 0101 0110 0111 1000 1001 1010 1011 1100 1101 1110 1111; do
     used=${{choices%?}}
@@ -573,6 +574,8 @@ for choices in 0000 0001 0010 0011 0100 0101 0110 0111 1000 1001 1010 1011 1100 
     has_frame_tabs=${{used#??}}
     rm -f "$nv_stage/src/ShownFiles.kt"
     [ "$has_show_file" = 0 ] || touch "$nv_stage/src/ShownFiles.kt"
+    rm -f "$nv_stage/src/ShareTarget.kt"
+    [ "$has_share_target" = 0 ] || touch "$nv_stage/src/ShareTarget.kt"
     : > "$stage/compiled"
     set --
 {host}
@@ -580,14 +583,16 @@ for choices in 0000 0001 0010 0011 0100 0101 0110 0111 1000 1001 1010 1011 1100 
 {modules}
     if [ "$(grep -cxF "$nv_stage/src/SharedPngs.kt" "$stage/compiled")" != "$has_share_pictures" ] ||
         [ "$(grep -cxF "$nv_stage/src/ShownFiles.kt" "$stage/compiled")" != "$has_show_file" ] ||
+        [ "$(grep -cxF "$nv_stage/src/ShareTarget.kt" "$stage/compiled")" != "$has_share_target" ] ||
         [ "$(grep -cxF "$nv_stage/src/ExactProtocol.kt" "$stage/compiled")" != 1 ] ||
         [ "$(grep -cxF "$nv_stage/src/CarMessagingService.kt" "$stage/compiled")" != 1 ] ||
         [ "$(grep -cxF "$nv_stage/src/LauncherIcons.kt" "$stage/compiled")" != 1 ] ||
         grep -q exact-native-api.jar "$stage/compiled"; then
-        echo "views, calls, tabs, pictures $choices, shown $has_show_file:" >&2
+        echo "views, calls, tabs, pictures $choices, shown $has_show_file, target $has_share_target:" >&2
         cat "$stage/compiled" >&2
         exit 1
     fi
+done
 done
 done
 "#
