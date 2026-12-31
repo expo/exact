@@ -604,7 +604,11 @@ impl Navigation {
             } else {
                 None
             };
-            let title_mode = if let Some(mode) = style {
+            let customization = tree.customization_id(header);
+            // UIKit draws the editor title itself. Keep the ordinary inline title on iPhone.
+            let title_mode = if customization.is_some() {
+                0
+            } else if let Some(mode) = style {
                 mode
             } else if large {
                 1
@@ -689,7 +693,7 @@ impl Navigation {
                             {
                                 continue;
                             }
-                            if let Some((mut item, spec)) =
+                            if let Some((mut item, mut spec)) =
                                 tree.bar_item(sides, id, r.node, header, ordinal, flags)
                             {
                                 if cfg!(any(not(exact_core_product), exact_header_default))
@@ -699,6 +703,14 @@ impl Navigation {
                                         .is_some_and(|row| is_return_default(&row.properties))
                                 {
                                     item.flags |= 1 << 12;
+                                }
+                                if let Some(scope) = customization {
+                                    add_customization(
+                                        &mut item,
+                                        &mut spec,
+                                        scope,
+                                        &self.nodes[&id],
+                                    );
                                 }
                                 insert(sides, item, spec);
                             }
@@ -814,6 +826,24 @@ impl Navigation {
 }
 
 impl RouteTree<'_> {
+    fn customization_id(&self, header: u32) -> Option<&str> {
+        if !cfg!(any(
+            test,
+            exact_bar_customization,
+            all(target_os = "ios", not(exact_core_product))
+        )) {
+            return None;
+        }
+        let name = self.nav.nodes.get(&header)?.name.as_deref()?;
+        let BarRows {
+            reader, numbers, ..
+        } = self.rows;
+        let row = reader.get(numbers.resolve(reader, header)?)?;
+        let columns = row.properties.carried()?;
+        let placement = crate::carried::column_text(columns.as_ref(), PropId::ToolbarPlacement)?;
+        (*placement == "customizable").then_some(name)
+    }
+
     // An unresolved relation still declares placement. Its controller may
     // already be active when the app first mounts the result list.
     fn search_item(&self, field: u32, route: u32, header: u32) -> (u32, u32, Option<String>) {
@@ -908,6 +938,18 @@ impl RouteTree<'_> {
             }
         }
         (texts.join(" "), symbol, label)
+    }
+}
+
+fn add_customization(item: &mut ChromeItem, spec: &mut String, scope: &str, node: &NavProps) {
+    use core::fmt::Write;
+    // Pinned and overflow commands stay outside the set UIKit can rearrange.
+    if item.flags & (3 << 23) != 0 {
+        return;
+    }
+    if let Some(key) = &node.name {
+        item.flags |= 1 << 29;
+        write!(spec, "{}:{scope}{}:{key}", scope.len(), key.len()).unwrap();
     }
 }
 

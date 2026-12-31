@@ -21,6 +21,8 @@ struct Sheet {
 
 /// One storey of a window after a walk.
 pub(super) struct Storey {
+    /// By how many device pixels it blurs all that is under it, or 0.
+    pub blur: f32,
     /// The boxes below the sheet, each with the place of its left top corner. The page has none.
     pub boxes: Boxes,
     pub changes: Vec<Patch>,
@@ -67,11 +69,18 @@ impl Sheets {
         };
         frame.drawn = Drawn::new(size.0, size.1);
         self.storeys.push(Storey {
+            blur: 0.,
             boxes: boxes.to_vec(),
             changes: Vec::new(),
             raised: Vec::new(),
         });
         self.painted.clear();
+    }
+
+    /// Give the frame a clear sheet over all that was drawn before, which is blurred by so many device pixels.
+    pub fn blur(&mut self, frame: &mut Frame, by: f32) {
+        self.lift(frame, &[]);
+        self.storeys.last_mut().expect("the new one").blur = by;
     }
 
     /// The host paints something in a part of the sheet.
