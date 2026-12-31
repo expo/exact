@@ -1060,6 +1060,14 @@ fn list_menu_binds_the_opening_separately_from_selection() {
         )
         .replace(button, &format!("  {edit}"))
     };
+    let opener = |attrs: &str| {
+        source.replace(
+            "      list id=",
+            &format!("      button \"More\" {attrs} -exact-menu=\"view\"\n      list id="),
+        )
+    };
+    contract::compile(&opener(r#"commandfor="actions" command="hide-popover""#)).unwrap();
+    contract::compile(&opener(r#"popovertarget=(on ? "sort" : "view")"#)).unwrap();
     let swipe = bind(&shared_swipe()).replace("disabled=on", "disabled=(targets.length > 1)");
     let (list, actions) = source.split_once("      column bind=").unwrap();
     let panel = list
@@ -1083,6 +1091,16 @@ fn list_menu_binds_the_opening_separately_from_selection() {
         (gated.replace(button, &format!("if count > 0:\n          {edit}")), "-exact-menu"),
         (indirect.replace(button, &format!("{edit} disabled=(count == 0)")), "-exact-menu"),
         (source.replace("      list id=", "      button \"More\" popovertarget=\"actions\" -exact-menu=\"view\"\n      list id="), "popovertarget"),
+        (opener(r#"commandfor="actions" command="show-popover""#), "commandfor"),
+        (opener(r#"commandfor="actions" command="toggle-popover""#), "commandfor"),
+        (opener(r#"commandfor=(on ? "actions" : "sort") command="show-popover""#), "commandfor"),
+        (opener(r#"popovertarget=(on ? "sort" : "actions")"#), "popovertarget"),
+        (opener("popovertarget=saved"), "popovertarget"),
+        (opener(r#"commandfor="actions" command=(on ? "hide-popover" : "show-popover")"#), "commandfor"),
+        (opener(r#"popovertarget="actions" popovertargetaction=(on ? "hide" : "show")"#), "popovertarget"),
+        (wrapped(r#"column display=(targets.length > 0 ? "flex" : "none")"#), "-exact-menu"),
+        (wrapped("column aria-hidden=(targets.length == 0)"), "-exact-menu"),
+        (wrapped("column inert=(targets.length == 0)"), "-exact-menu"),
         (wrapped("fieldset disabled=(targets.length == 0)"), "-exact-menu"),
         (wrapped("if targets.length == 1"), "-exact-menu"),
         (swipe, "SwipeActions"),

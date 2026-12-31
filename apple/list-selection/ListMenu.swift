@@ -89,6 +89,13 @@ typealias ListElement = NSObject
       current.header.generation == revision.generation,
       current.node(button)?.generation == generation, let target = current.nativeTarget(button)
     else { return false }
+    // Another input in the capture turn can withdraw the action before
+    // UIKit presents its dialog.
+    if current.header.revision != revision.revision {
+      guard let part: ExactSceneDialogPart = current.row(button, .dialogpart),
+        listButtons(host, current, part.owner).contains(where: { $0.0.node == button })
+      else { return false }
+    }
     if host.dialogues.activate(button, from: row) {
       // A refused presentation can leave both the scene and the dialog stack unchanged.
       listDialogChanged(host)
@@ -113,7 +120,11 @@ typealias ListElement = NSObject
   return accepted
 }
 
-@MainActor func settleListAction(_ host: SessionView) {
+@MainActor func settleListAction(_ host: SessionView, _ accepted: Bool = true) {
+  guard accepted else {
+    ListActionRows.held(host)?.cancel()
+    return
+  }
   guard host.acknowledgement == nil, host.postedRuns == 0, !host.dialogues.hasPendingShow else {
     return
   }

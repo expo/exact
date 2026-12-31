@@ -171,6 +171,8 @@ extension ExactMacAppDelegate {
 
     // The menu bar can show a list's menu as a submenu.
     let more = NSApp.mainMenu!.items.compactMap { $0.submenu?.item(withTitle: "More") }[0].submenu!
+    let sort = NSApp.mainMenu!.items.compactMap { $0.submenu?.item(withTitle: "Sort By") }.first
+    check(sort?.submenu?.items.map(\.title) == ["Date"], "another component’s menu")
     let below = more.item(withTitle: "Remove")!
     more.delegate!.menuWillOpen!(more)
     check(!below.isEnabled, "a submenu without its list")

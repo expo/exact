@@ -54,3 +54,11 @@ component App:
         list virtualized=true bind=sheeted contextPopover="sheet-menu" width=300 height=90 estimated-item-height=30 testId="sheet-list":
           for id in ["M", "N"] key=id:
             button id height=30 testId=id
+      Sorting()
+
+component Sorting:
+  view:
+    column:
+      button "Sort By" popovertarget="card-menu" -exact-menu="view"
+      column id="card-menu" role="menu" popover="auto":
+        button "Date" popovertarget="card-menu" popovertargetaction="hide"

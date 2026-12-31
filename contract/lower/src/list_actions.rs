@@ -9,7 +9,7 @@ use exact_plan::{
     asm::Asm, ActionsId, ArmsId, BindingsRow, Code, MutationsId, Opcode, SlotsId, Stdlib, TypesId,
     Value,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const PENDING: &str = "@listPending";
 
@@ -374,7 +374,7 @@ impl<'a> MenuScope<'a> {
                 if !matches!(node, Node::Let { .. } | Node::WithStyle { .. }) {
                     inner.depth += 1;
                 }
-                if gated || !matches!(node, Node::Element { .. }) {
+                if gated || !fieldset {
                     inner.enclosing.push(node);
                 }
                 inner.gated |= gated;
@@ -403,7 +403,7 @@ impl<'a> MenuScope<'a> {
         if let Some(&span) = opener {
             return err(
                 "lower-attr-value",
-                "A menu that reads its `bind` keys opens on its list. Remove the other `popovertarget` opener or give it its own menu.",
+                "A menu that reads its `bind` keys opens on its list. Give any other `popovertarget` or `commandfor` opener a separate menu and name it with a literal id.",
                 span,
             );
         }
@@ -530,15 +530,64 @@ impl Lowerer<'_> {
         Ok(Some(target))
     }
 
+    // A unique menu id can be used across components. When another element
+    // shares its id, give the bound menu and its references a local name on
+    // both hosts, just as we do for accessibility actions.
+    fn local_list_menus<'a>(&mut self, view: &'a [Node]) -> BTreeSet<(&'a str, u32)> {
+        let elements = || {
+            Node::walk(view).filter_map(|n| match n {
+                Node::Element {
+                    attrs, instance, ..
+                } => Some((attrs, *instance)),
+                _ => None,
+            })
+        };
+        let mut local = BTreeSet::new();
+        for (attrs, instance) in elements() {
+            if attrs.iter().any(|a| a.name == "bind")
+                && crate::menus::literal(attrs, "role") == Some("menu")
+            {
+                self.hint_ids.declare(view);
+                if let Some(id) =
+                    crate::menus::literal(attrs, "id").filter(|id| self.hint_ids.repeated(id))
+                {
+                    local.insert((id, instance));
+                }
+            }
+        }
+        if !local.is_empty() {
+            for (attrs, instance) in elements() {
+                for a in attrs
+                    .iter()
+                    .filter(|a| a.name == "contextPopover" || crate::menu_rows::names_ids(&a.name))
+                {
+                    let Expr::Str(value, _) = &a.value else {
+                        continue;
+                    };
+                    for id in value
+                        .split_ascii_whitespace()
+                        .filter(|id| local.contains(&(*id, instance)))
+                    {
+                        self.hint_ids.qualify(a.span, id, false);
+                    }
+                }
+            }
+        }
+        local
+    }
+
     // Resolve the popover before lowering either sibling. The menu can precede its list.
     pub(super) fn list_menus(&mut self, view: &[Node], scope: &Scope) -> Result<(), LowerError> {
         if self.list_actions.actions.is_empty() {
             return Ok(());
         }
+        let local = self.local_list_menus(view);
+        let owner = |id, instance| local.contains(&(id, instance)).then_some(instance);
         let mut nodes: Vec<_> = view.iter().map(|n| (n, MenuScope::default())).collect();
         let mut menus = BTreeMap::new();
         let mut lists = Vec::new();
         let mut openers = BTreeMap::new();
+        let mut unknown_opener = None;
         while let Some((node, outer)) = nodes.pop() {
             outer.descend(node, &mut nodes);
             let Node::Element {
@@ -553,10 +602,15 @@ impl Lowerer<'_> {
                 continue;
             };
             let literal = |name| crate::menus::literal(attrs, name);
-            if let Some(menu) = literal("popovertarget") {
-                if literal("popovertargetaction") != Some("hide") {
-                    openers.insert(menu, *span);
-                }
+            if let Some(target) = crate::menu_rows::opener(attrs, true) {
+                crate::roles::literals(target, &mut |id, at| {
+                    if let Some(id) = id {
+                        openers.insert((id, owner(id, *instance)), at);
+                    } else {
+                        unknown_opener = Some(at);
+                    }
+                    Ok::<_, LowerError>(())
+                })?;
             }
             if tag == "list" && attrs.iter().any(|a| a.name == "bind") {
                 if let Some(menu) = literal("contextPopover") {
@@ -564,13 +618,17 @@ impl Lowerer<'_> {
                 }
             } else if literal("role") == Some("menu") {
                 if let Some(id) = literal("id") {
-                    menus.insert(id, (node, attrs, outer));
+                    let key = (id, owner(id, *instance));
+                    if menus.insert(key, (node, attrs, outer)).is_some() && key.1.is_some() {
+                        return err("lower-attr-value", format!("Two menus in this component use `{id}`. Give the menu with `bind` a unique id and use it in `contextPopover`."), *span);
+                    }
                 }
             }
         }
         for (name, attrs, children, site) in lists {
             let span = site.0;
-            let Some((menu, menu_attrs, outer)) = menus.get(name) else {
+            let key = (name, owner(name, site.1));
+            let Some((menu, menu_attrs, outer)) = menus.get(&key) else {
                 continue;
             };
             let [Node::Each { body, .. }] = children.as_slice() else {
@@ -598,19 +656,19 @@ impl Lowerer<'_> {
             let mut items = Vec::new();
             let mut outer = outer.clone();
             if binding.is_some() {
-                // A fieldset or condition can surround the whole menu.
-                outer.context_only = outer
-                    .enclosing
+                let reads = |e: &Expr| reads_targets(&outer, e);
+                outer.context_only = outer.enclosing.iter().any(|node| match node {
+                    Node::Let { .. } => false,
+                    Node::Element { attrs, .. } => attrs.iter().any(|a| {
+                        matches!(
+                            a.name.as_str(),
+                            "disabled" | "display" | "aria-hidden" | "inert" | "visibility"
+                        ) && reads(&a.value)
+                    }),
+                    _ => node.exprs().any(reads),
+                }) || menu_attrs
                     .iter()
-                    .filter(|n| !matches!(n, Node::Let { .. }))
-                    .flat_map(|n| n.exprs())
-                    .chain(
-                        menu_attrs
-                            .iter()
-                            .filter(|a| a.name != "bind")
-                            .map(|a| &a.value),
-                    )
-                    .any(|e| reads_targets(&outer, e));
+                    .any(|a| a.name != "bind" && reads(&a.value));
             }
             outer.descend(menu, &mut items);
             while let Some((node, mut context)) = items.pop() {
@@ -630,7 +688,10 @@ impl Lowerer<'_> {
                             context.context_only |= Node::walk(content)
                                 .flat_map(Node::exprs)
                                 .any(|e| reads_targets(&context, e));
-                            context.check_placement(attrs, openers.get(name))?;
+                            context.check_placement(
+                                attrs,
+                                openers.get(&key).or(unknown_opener.as_ref()),
+                            )?;
                         }
                         if let Some((press, _)) = self.invocation(attrs) {
                             buttons.push(((press.span, *instance), context.context_only));
