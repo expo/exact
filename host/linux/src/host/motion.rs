@@ -488,8 +488,7 @@ impl Motion {
                 let read = || host.engine.exit_address(id, generation);
                 if let Some(address) = exits.address(key, same, read) {
                     if new {
-                        let plan = host.engine.plan();
-                        self.turn(&host.snapshot, plan, key, &address, previous);
+                        self.turn(&host.snapshot, key, &address, previous);
                     }
                     addresses.insert(key, address);
                 }

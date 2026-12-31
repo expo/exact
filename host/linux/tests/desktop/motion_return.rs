@@ -110,6 +110,58 @@ fn seeded_quick_double_toggle_never_shows_two() {
 
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
+fn seeded_quick_double_toggle_goes_on_with_the_entrance() {
+    let source = PAGE
+        .replace("  to opacity=0 ", "  from opacity=0.8\n  to opacity=0 ")
+        .replace(
+            "component App",
+            "keyframes appear:\n  from opacity=0\n\ncomponent App",
+        )
+        .replace("leave 1s linear", "leave 1s linear -200ms")
+        .replace("STYLE", r#"animation="appear 1s linear both","#);
+    let mut stage = Stage::open(&source, "card", 2, true);
+    stage.at(10.);
+    stage.at(10.5);
+    // The window leaves out the frame between two presses.
+    stage.frames.next();
+    stage.turn();
+    for (now, opacity) in [(10.75, 0.75), (11., 1.)] {
+        stage.at(now);
+        assert!((stage.seen().0 - opacity).abs() < 0.01);
+    }
+    assert_eq!(stage.player.step(12.), None);
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_transform_list_returns_to_an_element_with_another_exit() {
+    let source = PAGE
+        .replace(
+            r#"translate="100px 50%" scale=0.5 rotate="90deg""#,
+            r#"transform="translateX(100px) skewX(20deg)""#,
+        )
+        .replace(
+            "component App",
+            "keyframes fade:\n  to opacity=0\n\ncomponent App",
+        )
+        .replace("STYLE", "")
+        .replace(
+            r#""leave 1s linear both""#,
+            r#"(step < 2 ? "leave 1s linear both" : "fade 1s linear both")"#,
+        );
+    let mut stage = Stage::open(&source, "card", 2, true);
+    stage.next();
+    stage.at(10.);
+    stage.at(10.4);
+    stage.expect((0.6, [90., 60.], 100., 0xff0000ff));
+    stage.turn();
+    stage.at(11.);
+    stage.at(11.2);
+    stage.expect((0.8, [70., 60.], 100., 0xff0000ff));
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
 fn seeded_entrance_starts_at_the_look_of_the_exit() {
     let source = PAGE
         .replace(

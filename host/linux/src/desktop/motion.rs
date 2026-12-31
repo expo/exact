@@ -166,8 +166,9 @@ impl Motion {
             TransformList::parse(&text)
                 .ok_or_else(|| format!("Linux cannot read the transform {text:?}"))
         });
-        let mut played = animations.0.iter().chain(&exit.0);
-        let moved = played.any(|a| a.keyframes.transforms().next().is_some());
+        let mut played = animations.0.iter();
+        // The element can come back from another exit, which moved it.
+        let moved = !exit.0.is_empty() || played.any(|a| a.keyframes.transforms().next().is_some());
         Ok(Box::new(Self {
             list: listed.transpose()?.or(moved.then(TransformList::default)),
             origin: style.origin,
@@ -1347,6 +1348,7 @@ impl Play for Rc<Player> {
         let mut state = self.state.borrow_mut();
         let target = key(target);
         let played = state.tracks(target);
+        let back = state.back(target);
         let State { engine, boxes, .. } = &mut *state;
         let Some(moved) = boxes.get_mut(&target) else {
             return;
@@ -1354,7 +1356,9 @@ impl Play for Rc<Player> {
         let Some(parent) = root.parent().and_downcast::<Fixed>() else {
             return;
         };
-        let _ = engine.play_exit(target, &moved.exit);
+        if back.is_none() {
+            let _ = engine.play_exit(target, &moved.exit);
+        }
         // GTK measures a container up to the far corner of each child, so it counts for nothing
         // out there. `restack` puts the siblings that stay before it, so it is drawn over them.
         let place = parent.child_transform(&root).unwrap_or_default();
@@ -1364,7 +1368,7 @@ impl Play for Rc<Player> {
         root.update_state(&[gtk4::accessible::State::Hidden(true)]);
         moved.leaving = Some(Box::new(Leaving { parts, root, place }));
         state.changed(target, played);
-        let gone = state.replaced(target);
+        let gone = back.map_or_else(Vec::new, |key| state.stay(target, key));
         drop(state);
         discard(gone);
     }

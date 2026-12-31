@@ -9,7 +9,7 @@
 //! start and end together.
 
 use super::turn::topmost;
-use super::{AnimationPlay, Engine};
+use super::Engine;
 use crate::property::Property;
 use crate::transition::{Curve, Running, Transition, TransitionProperty};
 use exact_svg_parse::TransformList;
@@ -125,10 +125,10 @@ impl TransformTrack {
             return own;
         }
         let plays = engine.animation_plays(node);
-        let sample = |play: &AnimationPlay, own: &TransformList| {
-            play.animation.transform(play.local(now), own)
-        };
-        topmost(plays, &own, &sample).unwrap_or(own)
+        let shown = topmost(plays, None, now, &own, |play, at, own| {
+            play.animation.transform(at, own)
+        });
+        shown.unwrap_or(own)
     }
 
     /// When the list can change next, as [`Engine::next_change`] says for the

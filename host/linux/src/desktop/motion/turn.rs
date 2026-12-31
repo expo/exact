@@ -27,20 +27,23 @@ impl State {
             .map_or_else(Vec::new, |gone| self.turn(gone, key))
     }
 
-    /// As [`Self::come_back`], for a box that went and came back in one frame. The frame has
-    /// placed its new mount before this exit starts.
-    pub(super) fn replaced(&mut self, gone: u64) -> Vec<Moved> {
-        let old = &self.boxes[&gone];
+    /// The new mount of a box that went and came back in one frame. The frame has placed it
+    /// before this one leaves.
+    pub(super) fn back(&self, gone: u64) -> Option<u64> {
+        let old = self.boxes.get(&gone)?;
         let mut boxes = self.boxes.iter();
-        let new = boxes.find(|(_, m)| m.new && m.leaving.is_none() && m.stands_with(old));
-        let Some(key) = new.map(|(key, _)| *key).filter(|key| *key != gone) else {
-            return Vec::new();
-        };
+        let new = boxes
+            .find(|(key, m)| **key != gone && m.new && m.leaving.is_none() && m.stands_with(old));
+        new.map(|(key, _)| *key)
+    }
+
+    /// The new mount goes on as if the box had stayed. Returns what has gone.
+    pub(super) fn stay(&mut self, gone: u64, key: u64) -> Vec<Moved> {
         let played = self.tracks(key);
-        let gone = self.turn(gone, key);
+        self.engine.stay(gone, key);
         self.changed(key, played);
         self.show(key);
-        gone
+        self.drop_exit(gone)
     }
 
     fn turn(&mut self, gone: u64, key: u64) -> Vec<Moved> {
@@ -48,6 +51,10 @@ impl State {
         let list = old.list.as_ref().map(|l| l.sample(&self.engine, gone));
         let count = old.exit.0.len();
         self.engine.turn_exit(gone, count, key, list.as_ref());
+        self.drop_exit(gone)
+    }
+
+    fn drop_exit(&mut self, gone: u64) -> Vec<Moved> {
         if let Some(ends) = &mut self.ends {
             ends.1.cut(gone);
         }

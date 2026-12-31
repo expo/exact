@@ -75,25 +75,28 @@ impl Exits {
         self.ready.push((key, ready));
     }
 
-    /// Take the exit that the mount `key` with this address and parent interrupts: the box, and
-    /// how many animations it plays. `previous` counts the boxes of the last frame.
+    /// Take the box that the mount with this address and parent brings back, and how many
+    /// animations its exit plays: `None` when the last frame showed it at its place. `previous`
+    /// counts the boxes of that frame.
     fn turn(
         &mut self,
         scene: &Snapshot,
         address: &[u8],
         parent: u32,
         previous: usize,
-    ) -> Option<Turned> {
+        now: f64,
+    ) -> Option<(u64, Option<usize>)> {
         let generation = |s: &Snapshot, id| s.item(id).map(|i| i.node.generation);
         let same = |old: &Snapshot, id| generation(scene, id) == generation(old, id);
         let found = self.leaving.iter().position(|l| {
-            l.parent == parent
+            l.end > now
+                && l.parent == parent
                 && l.address.as_deref() == Some(address)
                 && same(&l.picture.scene, parent)
         });
         if let Some(at) = found {
             let l = self.leaving.remove(at);
-            return Some(Turned::Leaving(l.key, l.count));
+            return Some((l.key, Some(l.count)));
         }
         // It went and came back between two frames.
         let old = &self.picture.as_ref()?.scene;
@@ -106,7 +109,7 @@ impl Exits {
                 && !same(old, id)
         })?;
         ready.returned = true;
-        Some(Turned::Shown(*key))
+        Some((*key, None))
     }
 
     /// Where the box stands. Only a new revision can change that.
@@ -159,13 +162,6 @@ impl Exits {
     pub(super) fn next(&self) -> Option<f64> {
         self.leaving.iter().map(|l| l.end).reduce(f64::min)
     }
-}
-
-enum Turned {
-    /// It plays its exit.
-    Leaving(u64, usize),
-    /// The last frame showed it at its place.
-    Shown(u64),
 }
 
 impl Picture {
@@ -232,36 +228,17 @@ impl Motion {
     }
 
     /// Start a new mount from what its last one shows in its exit, and end that exit.
-    pub(super) fn turn(
-        &mut self,
-        scene: &Snapshot,
-        plan: &Plan,
-        key: u64,
-        address: &[u8],
-        previous: usize,
-    ) {
+    pub(super) fn turn(&mut self, scene: &Snapshot, key: u64, address: &[u8], previous: usize) {
         let parent = scene.parent(key as u32);
-        let exits = self.exits.as_mut();
-        let Some(turned) = parent.and_then(|parent| exits?.turn(scene, address, parent, previous))
-        else {
-            return;
-        };
-        let (gone, count) = match turned {
-            Turned::Leaving(gone, count) => (gone, count),
-            Turned::Shown(gone) => {
-                let picture = self.exits.as_ref().and_then(|e| e.picture.as_ref());
-                let animation = picture
-                    .and_then(|old| name(&old.companion, gone as u32))
-                    .and_then(|text| exact_core_plan::named_animations(plan, text));
-                let Some(animation) = animation else { return };
-                if self.engine.play_exit(gone, &animation).is_err() {
-                    return;
-                }
-                (gone, animation.0.len())
-            }
-        };
-        let list = self.lists.get(&gone).map(|l| l.sample(&self.engine, gone));
-        self.engine.turn_exit(gone, count, key, list.as_ref());
+        let (exits, now) = (self.exits.as_mut(), self.engine.now());
+        let turned = parent.and_then(|parent| exits?.turn(scene, address, parent, previous, now));
+        let Some((gone, count)) = turned else { return };
+        if let Some(count) = count {
+            let list = self.lists.get(&gone).map(|l| l.sample(&self.engine, gone));
+            self.engine.turn_exit(gone, count, key, list.as_ref());
+        } else {
+            self.engine.stay(gone, key);
+        }
         self.engine.remove(gone);
         self.lists.remove(&gone);
         if let Some(ends) = &mut self.ends {

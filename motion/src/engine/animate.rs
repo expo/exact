@@ -42,6 +42,9 @@ pub struct AnimationPlay {
     /// Show the end while motion is off, keeping even a negative paused time for its return.
     pub(super) at_end: bool,
     pub(super) turn: Turn,
+    /// Its local time when an exit began. It plays on, and a property that the exit animates
+    /// starts from its value then.
+    pub(super) left: Option<f64>,
 }
 
 impl AnimationPlay {
@@ -120,7 +123,7 @@ impl Engine {
         Ok(())
     }
 
-    fn install_animations<const TIMED: bool>(
+    pub(super) fn install_animations<const TIMED: bool>(
         &mut self,
         node: u64,
         animations: &Animations,
@@ -236,6 +239,7 @@ impl Engine {
                             hold,
                             dark: prior.dark,
                             turn: prior.turn,
+                            left: None,
                             clock_wait: prior.clock_wait && pending.is_some(),
                             pending,
                         }
@@ -252,6 +256,7 @@ impl Engine {
                             hold: a.paused.then_some(if TIMED { elapsed } else { 0. }),
                             dark: self.dark_of(node),
                             turn: Turn::No,
+                            left: None,
                             pending: pend.filter(|_| !TIMED && !a.paused && !bound && !on_clock),
                             clock_wait: false,
                         }
@@ -409,17 +414,17 @@ impl Engine {
         property: Property,
         underlying: Value,
     ) -> Option<Value> {
-        let now = self.sample_time();
-        topmost(self.animations.get(&node)?, &underlying, &|play, own| {
-            play.animation
-                .sample_in(play.local(now), property, *own, play.dark)
+        let (plays, now) = (self.animations.get(&node)?, self.sample_time());
+        topmost(plays, Some(property), now, &underlying, |play, at, own| {
+            play.animation.sample_in(at, property, *own, play.dark)
         })
     }
 
     /// Play a node's `-exact-exit-animation` as it leaves (LLP 1063), from the
     /// current clock, after the animations it already plays: as a browser
     /// appends the exit to the element's `animation` list, those keep
-    /// running and the exit composites over them. An exit naming keyframes
+    /// running and the exit composites over them. It starts from what those
+    /// that end show now; an endless one gives it no start. An exit naming keyframes
     /// the node already plays starts again, as a second entry of that name
     /// does. Returns the clock time the last exit animation ends.
     pub fn play_exit(&mut self, node: u64, exit: &Animations) -> Result<f64, EngineError> {
@@ -441,7 +446,10 @@ impl Engine {
             .fold(0u32, |m, a| m | a.keyframes.property_mask());
         self.dirty_mask(node, mask);
         let plays = self.animations.entry(node).or_default();
-        Self::hold_shown(plays, exit, now);
+        for play in plays.iter_mut() {
+            let ends = play.animation.end_time().is_finite();
+            play.left = ends.then(|| play.local(now));
+        }
         plays.extend(exit.0.iter().map(|animation| AnimationPlay {
             animation: animation.clone(),
             at_end: false,
@@ -450,7 +458,8 @@ impl Engine {
             dark,
             pending,
             clock_wait: false,
-            turn: Turn::No,
+            turn: Turn::Exit,
+            left: None,
         }));
         self.animating.insert(node);
         Ok(now + exit.end_time())

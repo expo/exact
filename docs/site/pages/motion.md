@@ -1033,7 +1033,7 @@ component App:
         text "Hint" animation="appear 300ms ease-out both" -exact-exit-animation="leave 2s linear both"
 ```
 
-- An entrance that plays once in the normal direction picks up the current value of each property the exit animates. On iOS these are opacity, background color, `translate`, `scale` and `rotate`. A `transform` list and an entrance driven by a timeline start from their first keyframe there. On Linux and Windows an entrance with an `-exact-animation-start-time` that has passed, or one that follows a drag, keeps its own keyframes. Other properties, such as a background color that only the entrance changes, keep their authored keyframes.
+- An entrance that plays once in the normal direction picks up the current value of each property the exit animates. On iOS these are opacity, background color, `translate`, `scale` and `rotate`. A `transform` list and an entrance driven by a timeline start from their first keyframe there. On Linux and Windows an entrance that has an `-exact-animation-start-time` or follows a drag keeps its own keyframes. Other properties, such as a background color that only the entrance changes, keep their authored keyframes.
 - Each property the entrance leaves alone returns with its exit's easing, over the time that animation has played, up to one iteration. A delay counts if the exit holds an explicit first frame of that property during it. Remove `animation` in the example and a hint that faded for one second takes one second to come back.
 - The returning element is new. State inside it, such as typed text, starts again.
 

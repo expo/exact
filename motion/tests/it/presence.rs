@@ -261,7 +261,8 @@ fn rows(row: &str) -> Animations {
     const RULES: &str = "@keyframes leave{to{opacity:0;translate:100px}}\
         @keyframes fade{to{opacity:0}}@keyframes slide{to{translate:100px}}\
         @keyframes held{from{opacity:0.8}to{opacity:0}}\
-        @keyframes appear{from{opacity:0}}@keyframes late{50%{opacity:0.2}}";
+        @keyframes appear{from{opacity:0}}@keyframes late{50%{opacity:0.2}}\
+        @keyframes enter{from{opacity:0;translate:100px}}";
     match row {
         "" => Animations::NONE,
         row => keyframed(&format!("{row} {RULES}")).unwrap(),
@@ -338,7 +339,9 @@ fn a_second_exit_starts_on_the_way_back_and_adds_what_was_left_of_it() {
     mount(&mut engine, NODE, "");
     turn(&mut engine, [NODE, BACK], "leave 1s linear both", 0.4, "");
     engine.advance(0.6).unwrap();
-    turn(&mut engine, [BACK, NODE], "leave 1s linear both", 0., "");
+    mount(&mut engine, NODE, "");
+    engine.stay(BACK, NODE);
+    engine.remove(BACK);
     course(
         &mut engine,
         NODE,
@@ -353,6 +356,56 @@ fn an_exit_during_the_first_entrance_starts_from_what_it_shows() {
     engine.advance(0.5).unwrap();
     engine.play_exit(NODE, &rows("fade 1s linear")).unwrap();
     course(&mut engine, NODE, [(0., [0.5, 0.]), (0.5, [0.25, 0.])]);
+}
+
+#[test]
+fn an_exit_leaves_the_rest_of_an_entrance_moving() {
+    let mut engine = Engine::new();
+    mount(&mut engine, NODE, "enter 1s linear");
+    engine.advance(0.5).unwrap();
+    engine.play_exit(NODE, &rows("fade 1s linear")).unwrap();
+    course(
+        &mut engine,
+        NODE,
+        [(0., [0.5, 50.]), (0.25, [0.375, 25.]), (0.5, [0.25, 0.])],
+    );
+}
+
+#[test]
+fn an_animation_that_starts_during_a_return_shows_over_it() {
+    let mut engine = Engine::new();
+    mount(&mut engine, NODE, "");
+    turn(&mut engine, [NODE, BACK], "leave 1s linear both", 0.4, "");
+    engine.advance(0.6).unwrap();
+    engine
+        .set_animations(BACK, &rows("held 1s linear"))
+        .unwrap();
+    course(&mut engine, BACK, [(0., [0.8, 20.]), (0.1, [0.72, 10.])]);
+}
+
+#[test]
+fn an_animation_over_a_turned_entrance_starts_at_the_value_of_the_element() {
+    let mut engine = Engine::new();
+    mount(&mut engine, NODE, "");
+    let row = "appear 1s linear, late 1s linear 500ms infinite";
+    turn(&mut engine, [NODE, BACK], "leave 1s linear both", 0.4, row);
+    course(&mut engine, BACK, [(0.25, [0.7, 15.]), (0.75, [0.6, 0.])]);
+}
+
+#[test]
+fn the_wait_for_an_entrance_adds_nothing_to_the_next_return() {
+    let exit = "leave 1s linear both";
+    let mut engine = Engine::new();
+    mount(&mut engine, NODE, "");
+    let row = "appear 1s linear 200ms";
+    turn(&mut engine, [NODE, BACK], exit, 0.4, row);
+    engine.advance(0.5).unwrap();
+    turn(&mut engine, [BACK, NODE], exit, 0.3, "");
+    course(
+        &mut engine,
+        NODE,
+        [(0., [0.42, 51.]), (0.15, [0.71, 38.25]), (0.3, [1., 25.5])],
+    );
 }
 
 #[test]

@@ -6,19 +6,29 @@ use crate::easing::{Easing, StepPosition};
 use crate::property::{Property, Value};
 use exact_svg_parse::TransformList;
 
-/// What an interrupted exit has made of a play of the element that came back.
+/// What a play has to do with an exit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Turn {
     /// Nothing. The play is as its row has it.
     No,
-    /// An entrance that starts at what the exit showed, or that a later exit starts from.
+    /// An entrance that starts at what the interrupted exit showed.
     Entrance,
     /// Beside the row: a value on its way back.
     Track,
+    /// Beside the row: a value that waits for the entrance to start.
+    Wait,
+    /// An exit of the element that leaves.
+    Exit,
+}
+
+impl Turn {
+    fn beside(self) -> bool {
+        matches!(self, Turn::Track | Turn::Wait)
+    }
 }
 
 /// A property that keyframes set. `None` is the `transform` list.
-type Set = Option<Property>;
+pub(super) type Set = Option<Property>;
 
 /// What the leaving element shows of one property.
 enum Shown {
@@ -115,23 +125,45 @@ fn track(shown: &Shown, duration: f64, easing: Easing) -> Animation {
     }
 }
 
-/// The value of the last play that applies. An exit starts from what the entrance or the return
-/// that it interrupts showed, and any other play from `own`.
+/// The value of the last play that applies to `set`. `sample` reads a play at a local time.
+///
+/// An exit starts from what the entrance or the return that it interrupts showed, and any other
+/// play from `own`. A value on its way back is below the row, so an animation that the row starts
+/// later covers it.
 pub(super) fn topmost<V>(
     plays: &[AnimationPlay],
+    set: Set,
+    now: f64,
     own: &V,
-    sample: &impl Fn(&AnimationPlay, &V) -> Option<V>,
+    sample: impl Fn(&AnimationPlay, f64, &V) -> Option<V>,
 ) -> Option<V> {
-    plays.iter().enumerate().rev().find_map(|(i, play)| {
-        let below = &plays[..i];
-        let below = below.iter().any(|p| p.turn != Turn::No).then_some(below);
-        let shown = below.and_then(|below| topmost(below, own, sample));
-        sample(play, shown.as_ref().unwrap_or(own))
-    })
+    let exits = |p: &AnimationPlay| p.turn == Turn::Exit && animates(&p.animation, set);
+    let leaves = plays.iter().any(exits);
+    let last = |layer: fn(Turn) -> bool, own: &V| {
+        let mut plays = plays.iter().rev().filter(|p| layer(p.turn));
+        plays.find_map(|p| {
+            let left = p.left.filter(|_| leaves);
+            sample(p, left.unwrap_or_else(|| p.local(now)), own)
+        })
+    };
+    let below = last(|turn| matches!(turn, Turn::No | Turn::Entrance), own)
+        .or_else(|| last(Turn::beside, own));
+    if !leaves {
+        return below;
+    }
+    let interrupts = plays.iter().any(|p| p.left.is_some());
+    let from = below.as_ref().filter(|_| interrupts).unwrap_or(own);
+    last(|turn| turn == Turn::Exit, from).or(below)
 }
 
 impl AnimationPlay {
-    fn beside(animation: Animation, now: f64, pending: Option<f64>, dark: bool) -> Self {
+    fn beside(
+        turn: Turn,
+        animation: Animation,
+        now: f64,
+        pending: Option<f64>,
+        dark: bool,
+    ) -> Self {
         Self {
             animation,
             start: now,
@@ -140,7 +172,8 @@ impl AnimationPlay {
             pending,
             clock_wait: false,
             at_end: false,
-            turn: Turn::Track,
+            turn,
+            left: None,
         }
     }
 
@@ -214,7 +247,7 @@ impl Engine {
                             position: StepPosition::JumpEnd,
                         };
                         let held = track(&shown, wait, held);
-                        plays.push(AnimationPlay::beside(held, now, pending, dark));
+                        plays.push(AnimationPlay::beside(Turn::Wait, held, now, pending, dark));
                     }
                 }
                 continue;
@@ -230,13 +263,13 @@ impl Engine {
             let remains = before
                 .iter()
                 .filter(|play| play.turn == Turn::Track && animates(&play.animation, set))
-                .map(|play| play.animation.duration - play.local(now))
+                .map(|play| play.animation.duration - play.left.unwrap_or(play.local(now)))
                 .fold(0., f64::max);
             let duration = ((play.local(now) - begun).max(0.) + remains).min(row.duration);
             if duration > 0. {
                 let easing = opening.and_then(|f| f.easing.as_ref());
                 let back = track(&shown, duration, easing.unwrap_or(&row.easing).clone());
-                plays.push(AnimationPlay::beside(back, now, pending, dark));
+                plays.push(AnimationPlay::beside(Turn::Track, back, now, pending, dark));
             }
         }
         if plays.is_empty() {
@@ -247,26 +280,26 @@ impl Engine {
         self.schedule_animations(node);
     }
 
-    /// An exit that begins during an entrance, or on the way back, goes on from there. An endless
-    /// animation plays on below it.
-    pub(super) fn hold_shown(plays: &mut [AnimationPlay], exit: &Animations, now: f64) {
-        for play in plays {
-            let row = &play.animation;
-            let mask = row.keyframes.property_mask();
-            let meets = exit.0.iter().any(|exit| {
-                exit.keyframes.property_mask() & mask != 0
-                    || animates(exit, None) && animates(row, None)
-            });
-            if play.turn == Turn::No {
-                if !meets || !row.end_time().is_finite() {
-                    continue;
-                }
-                play.turn = Turn::Entrance;
+    /// Bring an element back as `node` before a frame has shown that `gone` left: its animations
+    /// go on as if it had stayed. Call it once `node` has its `animation` row, and before removing
+    /// `gone`, which has not started its exit.
+    pub fn stay(&mut self, gone: u64, node: u64) {
+        let old = self.animations.get(&gone).filter(|_| !self.still);
+        let Some(old) = old.cloned() else { return };
+        let plays = self.animation_plays(node);
+        // A row with a time of the session is there already.
+        let elapsed = (plays.first()).map_or(0., |play| play.local(self.sample_time()));
+        let timed = elapsed != 0. && !self.timeline_bound(node);
+        let row = Animations(plays.iter().map(|play| play.animation.clone()).collect());
+        self.dirty_mask(node, super::animate::plays_mask(&old, false));
+        self.animations.insert(node, old);
+        self.keep_turned(node, &row, |engine, row| {
+            if timed {
+                engine.install_animations::<true>(node, row, elapsed, false);
+            } else {
+                engine.install_animations::<false>(node, row, 0., false);
             }
-            play.hold
-                .get_or_insert(play.pending.unwrap_or(now) - play.start);
-            play.pending = None;
-        }
+        });
     }
 
     /// Take a new `animation` row and keep what an exit has turned around: a restated row
@@ -277,13 +310,14 @@ impl Engine {
         animations: &Animations,
         install: impl FnOnce(&mut Self, &Animations),
     ) {
-        let turned = |plays: &Vec<AnimationPlay>| plays.iter().any(|p| p.turn != Turn::No);
+        let turned = |play: &AnimationPlay| play.turn == Turn::Entrance || play.turn.beside();
+        let turned = |plays: &Vec<AnimationPlay>| plays.iter().any(turned);
         if !self.animations.get(&node).is_some_and(turned) {
             return install(self, animations);
         }
         let (now, still) = (self.sample_time(), self.still);
         let plays = self.animations.get_mut(&node).expect("a turned play");
-        let mut tracks: Vec<_> = plays.extract_if(.., |p| p.turn == Turn::Track).collect();
+        let mut tracks: Vec<_> = plays.extract_if(.., |p| p.turn.beside()).collect();
         let mut row = animations.clone();
         // As the row is paired: from its end, each name with the last play of that name.
         let mut unpaired: Vec<_> = plays.iter().filter(|_| !still).collect();
