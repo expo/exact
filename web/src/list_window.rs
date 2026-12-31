@@ -1279,6 +1279,8 @@ window_flags! {
     estimated => window.measured,
     measured_document => window.measured && window.document,
     measured_element => window.measured && !window.document,
+    // Home and End scroll no strip.
+    end_keys => window.measured && !window.document && !window.across,
     padded => window.padded,
     pub across => window.across,
     pub leftward => window.leftward,

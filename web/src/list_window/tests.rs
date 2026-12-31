@@ -406,6 +406,7 @@ fn the_script_of_a_strip_replaces_every_vertical_word() {
         proven: true,
         estimated: true,
         measured_element: true,
+        end_keys: true,
         across: true,
         padded: true,
         resize_pitch: true,
@@ -441,6 +442,30 @@ fn the_script_of_a_strip_replaces_every_vertical_word() {
         "rail.style.height",
     ] {
         assert!(!turned.contains(word), "{word}");
+    }
+}
+
+#[test]
+fn a_page_whose_measured_lists_are_strips_carries_no_code_for_end_and_home() {
+    let strip = r#"height=90 display="flex" overflow-x="scroll" overflow-y="hidden" estimated-item-width=90"#;
+    for (list, item, keys) in [
+        ("height=400 estimated-item-height=40", "min-height=40", true),
+        (strip, "width=(90 + i % 5 * 30) flex-shrink=0", false),
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    list virtualized=true {list}:\n      for i in range(99) key=i:\n        view {item}:\n          text `${{i}}`\n"
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let plan = Plan::new(&compiled);
+        let window = *windows(&plan).values().next().unwrap();
+        assert!(window.measured, "{list}");
+        let mut selection = Selection::default();
+        selection.include_flags(window);
+        assert_eq!(
+            release(true, selection).contains("'keydown'"),
+            keys,
+            "{list}"
+        );
     }
 }
 

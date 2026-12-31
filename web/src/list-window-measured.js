@@ -199,16 +199,20 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
       rows=next;pending.clear();dirty.clear();invalid=true;
     }/*}else{*//*}window-kept*/
     /*window-element{*/
-    /*glides{*/if(state.glide)travel=null;/*}else{*//*}glides*/if(travel){
-      if(rows!==next||invalid||anchor||state.pressed)travel=null;
-      else travel.y=actual;
+    /*end-keys{*//*glides{*/if(state.glide)travel=null;/*}else{*//*}glides*/if(travel){
+      if(rows!==next||invalid||anchor||state.pressed||travel.event.defaultPrevented||performance.now()>travel.late)travel=null;
+      else{
+        if(node.scrollTop!==travel.from)travel.late=1/0;
+        travel.y=actual;
+      }
     }
+    /*}else{*//*}end-keys*/
     // Preserve a jump to the old end only for the tail's first measurement.
     // A change of rows, geometry or scroll position cancels the landing.
     if(state.jump||pending.size){
       const atEnd=actual>0&&Math.abs(state.total+foot()-actual-state.height)<1;
       // A browser that snaps has moved to an item by the time the tail is measured.
-      if(travel||port!==node||rows!==next||invalid||anchor||state.pressed||!atEnd/*loose{*/&&!(state.jump&&state.marks)/*}else{*//*}loose*/)state.jump=0;
+      if(/*end-keys{*/travel||/*}else{*//*}end-keys*/port!==node||rows!==next||invalid||anchor||state.pressed||!atEnd/*loose{*/&&!(state.jump&&state.marks)/*}else{*//*}loose*/)state.jump=0;
       else{
         const last=rows.at(-1)?.key;
         if(pending.has(last)&&!state.measured(last))state.jump=actual;
@@ -290,13 +294,14 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   state.restore=(offset,d,placing)=>{
     /*work{*/node.windowRowWork.resetChecks=(node.windowRowWork.resetChecks??0)+1;/*}else{*//*}work*/
     /*window-element{*/
-    if(travel){
+    /*end-keys{*/if(travel){
       // A correction during the browser's animation can stop it mid-list.
       if(placing||!travel.done)return travel.y;
       const end=travel.event.key==='End';
       travel=null;
-      return /*loose{*/state.jump=/*}else{*//*}loose*/end?Math.max(0,Math.ceil(state.offsetAt(rows.length)+foot()-state.height)):/*padded{*/-(state.inset??0)/*}else{*/0/*}padded*/;
+      return end?/*loose{*/state.jump=/*}else{*//*}loose*/Math.max(0,Math.ceil(state.offsetAt(rows.length)+foot()-state.height)):/*padded{*/-(state.inset??0)/*}else{*/0/*}padded*/;
     }
+    /*}else{*//*}end-keys*/
     if(state.jump){
       // Placement moves the slots. Only the frame can extend the rail.
       const y=state.jump,end=state.offsetAt(rows.length)+foot()-state.height;
@@ -327,28 +332,33 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   /*scroll-keys{*/// A key that would scroll the list does something else in these.
   const fields='input:not([type=checkbox]),select,textarea,audio,video,[contenteditable]:not([contenteditable=false])';
   /*}else{*//*}scroll-keys*//*window-element{*/
-  let travel,typed;
   const foot=()=>parseFloat(getComputedStyle(node).paddingBottom)||0;
+  /*}else{*//*}window-element*//*end-keys{*/
+  let travel,pressed=[];
   if(port===node&&'onscrollend' in node){
-    const cancel=()=>{travel=typed=null;/*loose{*/if(state.marks)state.jump=0;/*}else{*//*}loose*/};
+    const cancel=()=>{travel=null;/*loose{*/if(state.marks)state.jump=0;/*}else{*//*}loose*/};
+    const early={...options,capture:true};
+    // After a press in a row that takes no focus, the key goes to the page or another element
+    // around the list, and the browser still moves this list.
+    addEventListener('pointerdown',event=>{pressed=event.composedPath();},early);
     addEventListener('keydown',event=>{
-      if(!event.isTrusted||travel?.event.key===event.key)return;
+      if(!event.isTrusted)return;
       cancel();
-      if(/^(Home|End)$/.test(event.key)&&!event.composedPath()[0].closest(fields))typed={event,from:node.scrollTop};
-    },{...options,capture:true});
-    // Only the scroll tells which scroller the key moves: one in a row, this one or one around it.
-    // One that starts much later has another cause.
-    node.addEventListener('scroll',({target,timeStamp})=>{
-      if(!typed)return;
-      const {event,from}=typed,by=node.scrollTop-from;
-      if(target===node&&!event.defaultPrevented&&timeStamp-event.timeStamp<500&&(event.key==='End'?by>0:by<0))travel=typed;
-      typed=null;
-    },{...options,capture:true});
+      let path=event.composedPath();
+      const {key}=event,from=node.scrollTop;
+      if(event.metaKey||event.ctrlKey||event.altKey||event.shiftKey||path[0].closest(fields))return;
+      if(!path.includes(node)&&pressed.includes(path[0]))path=pressed;
+      const at=path.indexOf(node);
+      // A scroller in the row takes the key.
+      if(at<0||path.slice(0,at).some(e=>e.scrollHeight>e.clientHeight&&/auto|scroll/.test(getComputedStyle(e).overflowY)))return;
+      // A list that has not moved by then does not have the key, and its next scroll has another cause.
+      if(key==='End'?from+state.height+1<state.total:key==='Home'&&from>0)travel={event,from,late:event.timeStamp+500};
+    },early);
     for(const name of ['blur','wheel','pointerdown','touchstart'])node.addEventListener(name,cancel,options);
   }
-  /*}else{*//*}window-element*/
+  /*}else{*//*}end-keys*/
   scrollTarget.addEventListener('scrollend',()=>{
-    /*window-element{*/if(travel)travel.done=true;/*}else{*//*}window-element*/
+    /*end-keys{*/if(travel)travel.done=true;/*}else{*//*}end-keys*/
     state.scrolling=false;/*loose{*/
     if(state.marks&&!state.exact)windowSettle(state);/*}else{*//*}loose*/
     queue();
