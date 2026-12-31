@@ -26,7 +26,6 @@ use styles::{ANY, ONLY, UNFRAMED, VALUES};
 pub enum Runner {
     Plain,
     Standard,
-    /// Everything in `Standard`, and the store of `pictureCache` (LLP 1162.003 D3).
     #[cfg(feature = "picture-cache")]
     PictureCache,
     #[cfg(feature = "app-code")]

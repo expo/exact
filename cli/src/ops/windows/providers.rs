@@ -605,9 +605,9 @@ pub(super) fn link(
         super::image::check_libraries(folder)?;
     }
     let uniform = uniform(root)?;
-    let app_code = app.app_code.as_ref().map(|code| (app.script, code.http));
+    let app_code = app.app_code.as_ref().map(|code| code.http);
     let (mut stage, manifest) = program_for(
-        (stage, uniform, embedded.is_some(), app_code),
+        (stage, uniform, embedded.is_some(), app.script, app_code),
         &source,
         runner,
         app.providers.as_deref().unwrap_or_default(),
@@ -731,7 +731,7 @@ fn program(
     surface: Option<([u8; 32], bool)>,
 ) -> Result<(Stage, String), String> {
     program_for(
-        (stage, uniform, portable, None),
+        (stage, uniform, portable, false, None),
         source,
         runner,
         identity,
@@ -741,14 +741,13 @@ fn program(
 }
 
 fn program_for(
-    (stage, uniform, portable, app_code): (&Stage, bool, bool, Option<(bool, bool)>),
+    (stage, uniform, portable, script, app_code): (&Stage, bool, bool, bool, Option<bool>),
     source: &Path,
     runner: api::Runner,
     identity: &str,
     libraries: &[(String, [u8; 32], Option<&str>)],
     surface: Option<([u8; 32], bool)>,
 ) -> Result<(Stage, String), String> {
-    let standalone_app_code = app_code.is_some_and(|(script, _)| !script);
     let (feature, variant) = match runner {
         api::Runner::Plain => ("standard", "Plain"),
         api::Runner::AppCode => ("app-code", "AppCode"),
@@ -756,11 +755,11 @@ fn program_for(
         api::Runner::Script => ("script", "Script"),
         api::Runner::ScriptAppCode => ("script-app-code", "ScriptAppCode"),
         api::Runner::ScriptAppCodeHttp => ("script-app-code-http", "ScriptAppCodeHttp"),
-        api::Runner::Web if standalone_app_code => ("web-only", "Web"),
+        api::Runner::Web if !script => ("web-only", "Web"),
         api::Runner::Web => ("web", "Web"),
-        api::Runner::Streams if standalone_app_code => ("streams-only", "Streams"),
+        api::Runner::Streams if !script => ("streams-only", "Streams"),
         api::Runner::Streams => ("streams", "Streams"),
-        api::Runner::Sockets if standalone_app_code => ("sockets-only", "Sockets"),
+        api::Runner::Sockets if !script => ("sockets-only", "Sockets"),
         api::Runner::Sockets => ("sockets", "Sockets"),
         api::Runner::Video => ("video", "Video"),
         api::Runner::Standard => ("standard", "Standard"),
@@ -777,7 +776,7 @@ fn program_for(
     if stage.keeps_pictures && runner != api::Runner::PictureCache {
         feature.push_str(r#", "picture-cache""#);
     }
-    if let Some((script, http)) = app_code {
+    if let Some(http) = app_code {
         if !matches!(
             runner,
             api::Runner::AppCode

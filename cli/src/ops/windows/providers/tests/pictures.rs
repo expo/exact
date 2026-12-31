@@ -1,6 +1,6 @@
 //! The programs of apps with `host.windows.pictureCache` (LLP 1162.003 D3).
 use super::super::super::compile;
-use super::super::{api, program_for};
+use super::super::{api, needs_clang, program_for};
 use api::Runner;
 use std::fs;
 
@@ -97,7 +97,8 @@ fn an_app_that_keeps_pictures_links_the_store_only_when_no_installed_program_has
                     stage,
                     false,
                     false,
-                    package.app.app_code.as_ref().map(|c| (false, c.http)),
+                    package.app.script,
+                    package.app.app_code.as_ref().map(|c| c.http),
                 ),
                 &contract::root::checkout(),
                 runner,
@@ -107,6 +108,15 @@ fn an_app_that_keeps_pictures_links_the_store_only_when_no_installed_program_has
             )
             .unwrap();
             assert!(manifest.contains("\"picture-cache\""), "{manifest}");
+            // The tools that the build asks for are those its features compile with.
+            let engine = ["script", "web", "streams", "sockets", "video"]
+                .iter()
+                .any(|feature| manifest.contains(&format!("{feature:?}")));
+            assert_eq!(
+                engine,
+                needs_clang(runner, package.app.script),
+                "{manifest}"
+            );
         }
         // Without the setting the app has a program without the store.
         fs::write(root.join("app.json"), app("")).unwrap();
