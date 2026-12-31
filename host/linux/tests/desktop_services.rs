@@ -412,7 +412,15 @@ fn linux_five_services_rust_c_and_benchmarks() {
     }
 
     let (mut rust_life_built, mut rust_bg_built) = (None, None);
-    for lang in ["rust", "c"] {
+    let mut langs = vec!["rust", "c"];
+    match exact_library_build::find_alien(&[]) {
+        Ok(_) => langs.push("alien"),
+        Err(why) if std::env::var("EXACT_REQUIRE_ALL_LANGS").as_deref() == Ok("1") => {
+            panic!("{why}")
+        }
+        Err(why) => eprintln!("without app.aln: {why}"),
+    }
+    for lang in langs {
         verify_timers_row(&build_suite_row(
             "timers",
             lang,
@@ -449,7 +457,7 @@ fn linux_five_services_rust_c_and_benchmarks() {
         let secrets = if lang == "rust" {
             &secrets_rs
         } else {
-            secrets_c = build_suite_row("secrets", "c", BuildHost::Linux, "linux", release);
+            secrets_c = build_suite_row("secrets", lang, BuildHost::Linux, "linux", release);
             &secrets_c
         };
         verify_secrets_roundtrip(secrets, linux_tpm::probe_tpm().is_ok(), || {
