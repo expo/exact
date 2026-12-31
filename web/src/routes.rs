@@ -190,14 +190,9 @@ pub(crate) fn hint_routes(
     plan: &Plan,
     addresses: BTreeSet<String>,
 ) -> Result<BTreeSet<String>, String> {
-    let fallback = plan
-        .routes
-        .iter()
-        .find(|r| r.notfound)
-        .map(|r| plan.str(r.name));
-    location_table(plan, |table| {
-        Ok(table.match_route_names(&addresses, fallback))
-    })
+    let fallback = plan.routes.iter().find(|r| r.notfound);
+    let fallback = fallback.map(|r| plan.str(r.name));
+    location_table(plan, |t| Ok(t.match_route_names(&addresses, fallback)))
 }
 
 pub(crate) fn is_scheme_relative(trimmed: &str) -> bool {
@@ -282,16 +277,14 @@ fn navigation_helpers(
         ("tx-split", plan.facts.tx_split),
         ("deferred", deferred),
     ];
+    // `closest` also reaches a form, which can have a `target` of its own.
+    let native = NATIVE_LINK
+        .replace("[target]", "a[target]")
+        .replace("[download]", "a[download]");
     let mut js = crate::bindings::hooks(
         select(include_str!("route-links.js"), &choices).trim_end(),
         &[
-            // `closest` also reaches a form, which can have a `target` of its own.
-            (
-                "/*native-link*/",
-                &NATIVE_LINK
-                    .replace("[target]", "a[target]")
-                    .replace("[download]", "a[download]"),
-            ),
+            ("/*native-link*/", &native),
             ("/*external*/", &external_guard(plan, "a?.closest('a')")),
             ("/*undrawn*/", &crate::regions::skip_undrawn(plan)[0]),
             ("/*owner*/", link_owner(authored)),

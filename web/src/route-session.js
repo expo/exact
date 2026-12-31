@@ -268,7 +268,8 @@ function writeRecord(fields/*retry-stamp{*/,arrived/*}else{*//*}retry-stamp*//*c
   if(arrival?.retry)return;/*}else{*//*}commit-blur*/
   /*embed{*/const a=doc.activeElement;if(!a||!r.contains(a))return;/*}else{*/const a=document.activeElement;/*}embed*/
   /*split-ime{*/if(a?.composing&&a.autofocus&&!traversing/*split-blur{*/&&!routeBlur.retry/*}else{*//*}split-blur*/&&routeSplitKeepsField(a))return;
-  /*}else{*//*}split-ime*/routeBlur.field=a;
+  /*}else{*//*}split-ime*//*split-editor{*/const field=a?.matches('input[autofocus],textarea[autofocus]')?a:null;
+  /*}else{*//*}split-editor*/routeBlur.field=a;
   try{/*split-blur{*/
     const retry=routeBlur.retry;
     routeBlur.retry=null;
@@ -278,7 +279,7 @@ function writeRecord(fields/*retry-stamp{*/,arrived/*}else{*//*}retry-stamp*//*c
     if(routeBlur.pending)throw routeBlur.pending;/*}else{*//*}split-blur*/
   }finally{routeBlur.field=/*split-blur{*/routeBlur.steps=routeBlur.pending=/*}else{*//*}split-blur*/null}/*commit-blur{*/
   if(arrival)arrival.redirected=nav!==before;/*}else{*//*}commit-blur*/
-  /*split-editor{*/return a;/*}else{*//*}split-editor*/
+  /*split-editor{*/return field;/*}else{*//*}split-editor*/
 /*}else{*//*embed{*/const a=doc.activeElement;if(a&&r.contains(a))a.blur();/*}else{*/document.activeElement?.blur();/*}embed*//*}field-blur*/}/*}else{*//*}blur-handler*/
 /*route.path*/
 function routeNode(path/*frame-record{*/,visit,frame/*}else{*//*}frame-record*//*split-scroll-reader{*/,skipHidden/*}else{*//*}split-scroll-reader*//*scroll-index{*/,index/*}else{*//*}scroll-index*/){let node=r;for(let key of path||[]){/*visit-frame{*/if(frame!=null&&visit!==routeTop()[0]&&typeof key==='string'){
