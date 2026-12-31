@@ -671,7 +671,10 @@ fn c_and_cpp_zero_copy_tables_pass_under_asan_and_werror() {
 
 #[test]
 fn zig_zero_copy_tables_pass_under_asan() {
-    let zig = find_zig(&[]).expect("Zig 0.15.2 required for Zig ASan test");
+    if !exact_library_build::test_compiler(Language::Zig) {
+        return;
+    }
+    let zig = find_zig(&[]).unwrap();
     let root = repo_root();
     let plans = test_plans();
     let dir = tempfile::tempdir().unwrap();
@@ -792,7 +795,8 @@ fn laser_and_blood_zero_copy_tables_drop_and_trap_without_leaks() {
     let target = host_target();
 
     // 1. Laser S compiled with Clang AddressSanitizer (including dropped call + runtime trap!).
-    if let Ok(laser_py) = find_laser(&[]) {
+    if exact_library_build::test_compiler(Language::Laser) {
+        let laser_py = find_laser(&[]).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let app = stage_app(dir.path(), "app.lsr", APP_LASER);
         let work = dir.path().join("work");
@@ -850,7 +854,7 @@ fn laser_and_blood_zero_copy_tables_drop_and_trap_without_leaks() {
     }
 
     // 2. Blood 0.0.28 full zero-copy table lifecycle + drop + trap barrier.
-    if find_blood(&[]).is_ok() {
+    if exact_library_build::test_compiler(Language::Blood) {
         let dir = tempfile::tempdir().unwrap();
         let app = stage_app(dir.path(), "app.blood", APP_BLOOD);
         let work = dir.path().join("work");

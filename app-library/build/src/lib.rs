@@ -89,6 +89,25 @@ struct ExportForm {
     quoted: bool,
 }
 
+/// Whether a test can use the compiler of `language`. A machine without it says so and skips the
+/// test, unless `EXACT_REQUIRE_ALL_LANGS=1`.
+#[doc(hidden)]
+pub fn test_compiler(language: Language) -> bool {
+    let found = match language {
+        Language::Zig => find_zig(&[]),
+        Language::Laser => find_laser(&[]),
+        Language::Blood => find_blood(&[]),
+        _ => return true,
+    };
+    let Err(why) = found else { return true };
+    assert!(
+        std::env::var_os("EXACT_REQUIRE_ALL_LANGS").is_none_or(|v| v != "1"),
+        "EXACT_REQUIRE_ALL_LANGS=1: {why}"
+    );
+    eprintln!("skipped: {why}");
+    false
+}
+
 impl Language {
     pub const ALL: [Self; 8] = [
         Self::Rust,

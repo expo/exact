@@ -737,6 +737,9 @@ EXACT_EXPORT(App, greeting);
 
     #[test]
     fn builds_app_zig_shared_library_for_android_exporting_only_exact_app_libraries() {
+        if !exact_library_build::test_compiler(Language::Zig) {
+            return;
+        }
         let Ok(bin) = ndk_bin() else {
             return;
         };
@@ -788,6 +791,9 @@ pub const App = struct {
 
     #[test]
     fn builds_app_laser_shared_library_for_android_exporting_only_exact_app_libraries() {
+        if !exact_library_build::test_compiler(Language::Laser) {
+            return;
+        }
         let Ok(bin) = ndk_bin() else {
             return;
         };

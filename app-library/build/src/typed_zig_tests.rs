@@ -56,6 +56,9 @@ fn build_zig_test_plans() -> ContractPlans {
 
 #[test]
 fn zig_table_builder_matches_golden_bytes_json_paths_and_direct_entry() {
+    if !crate::test_compiler(Language::Zig) {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app");
     fs::create_dir_all(&app).unwrap();
@@ -371,6 +374,9 @@ int main(void) {{
 
 #[test]
 fn zig_code_config_named_module_sibling_and_check_all() {
+    if !crate::test_compiler(Language::Zig) {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app");
     fs::create_dir_all(app.join("vendor")).unwrap();

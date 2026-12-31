@@ -84,6 +84,9 @@ const TRIPS_TEST: &str = r#"test "Adds a trip and refuses an empty name":
 #[test]
 #[ignore = "compiles Zig and Rust for hostless and web exact test; scheduled by app-library-suite"]
 fn zig_guide_example_and_mixed_rust_zig_ts_pass_hostless_and_web() {
+    if !exact_library_build::test_compiler(exact_library_build::Language::Zig) {
+        return;
+    }
     // 1. Checked example from `docs/site/pages/zig.md` (Trips app with IBSL Table<Trip>).
     let guide = tempfile::tempdir().unwrap();
     fs::write(
@@ -276,6 +279,9 @@ export function combined(least: number): string {
 #[test]
 #[ignore = "compiles Laser S and Rust for hostless and web exact test; scheduled by app-library-suite"]
 fn laser_guide_example_and_mixed_rust_laser_ts_pass_hostless_and_web() {
+    if !exact_library_build::test_compiler(exact_library_build::Language::Laser) {
+        return;
+    }
     // 1. Checked example from `docs/site/pages/laser-s.md` (Trips app with IBSL TripTable).
     let guide = tempfile::tempdir().unwrap();
     fs::write(
@@ -437,6 +443,9 @@ export function combined(least: number): string {
 #[test]
 #[ignore = "compiles Blood 0.0.28 + Rust + TS on hostless and web; scheduled by app-library-suite"]
 fn blood_guide_example_and_mixed_rust_blood_ts_pass_hostless_and_web() {
+    if !exact_library_build::test_compiler(exact_library_build::Language::Blood) {
+        return;
+    }
     // 1. Checked example from `docs/site/pages/blood.md` (Trips app with IBSL TripTable).
     let guide = tempfile::tempdir().unwrap();
     fs::write(

@@ -230,12 +230,24 @@ fn unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails() {
         .collect();
     assert!(!suite_hosts.is_empty());
 
+    let languages: Vec<&str> = SUITE_LANGUAGES
+        .iter()
+        .copied()
+        .filter(|&lang| {
+            let file = lang_file(lang);
+            exact_library_build::Language::ALL
+                .into_iter()
+                .find(|l| l.file_name() == file)
+                .is_none_or(exact_library_build::test_compiler)
+        })
+        .collect();
+
     let mut works_ran = 0usize;
     let mut gaps_checked = 0usize;
     let mut refused_checked = 0usize;
 
     for cap in capabilities::CAPABILITIES.iter().filter(|c| c.suite) {
-        for &lang in SUITE_LANGUAGES {
+        for &lang in &languages {
             let staged = stage_cell(cap.id, lang);
             for &host in &suite_hosts {
                 let runner = host.suite_runner().unwrap();
@@ -270,7 +282,7 @@ fn unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails() {
         .filter(|c| c.suite)
         .flat_map(|c| c.cells.iter())
         .filter(|cell| {
-            SUITE_LANGUAGES.contains(&cell.language)
+            languages.contains(&cell.language)
                 && cell.host.suite_runner().is_some()
                 && matches!(cell.status, capabilities::CellStatus::Works)
         })
@@ -280,7 +292,7 @@ fn unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails() {
         .filter(|c| c.suite)
         .flat_map(|c| c.cells.iter())
         .filter(|cell| {
-            SUITE_LANGUAGES.contains(&cell.language)
+            languages.contains(&cell.language)
                 && cell.host.suite_runner().is_some()
                 && matches!(cell.status, capabilities::CellStatus::Gap { .. })
         })
@@ -290,7 +302,7 @@ fn unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails() {
         .filter(|c| c.suite)
         .flat_map(|c| c.cells.iter())
         .filter(|cell| {
-            SUITE_LANGUAGES.contains(&cell.language)
+            languages.contains(&cell.language)
                 && cell.host.suite_runner().is_some()
                 && matches!(cell.status, capabilities::CellStatus::Refused { .. })
         })

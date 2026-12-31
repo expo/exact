@@ -58,8 +58,8 @@ fn build_blood_test_plans() -> ContractPlans {
 
 #[test]
 fn blood_table_builder_matches_golden_bytes_json_paths_direct_and_trap_barrier() {
-    if find_blood(&[]).is_err() {
-        panic!("EXACT_BLOOD must be set to Blood {REQUIRED_BLOOD_VERSION} to run Blood tests");
+    if !crate::test_compiler(Language::Blood) {
+        return;
     }
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app");
@@ -426,8 +426,8 @@ int main(void) {{
 
 #[test]
 fn blood_code_config_sibling_check_all_and_android_refusal() {
-    if find_blood(&[]).is_err() {
-        panic!("EXACT_BLOOD must be set to Blood {REQUIRED_BLOOD_VERSION}");
+    if !crate::test_compiler(Language::Blood) {
+        return;
     }
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app");

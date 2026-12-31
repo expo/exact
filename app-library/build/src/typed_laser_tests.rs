@@ -58,8 +58,8 @@ fn build_laser_test_plans() -> ContractPlans {
 
 #[test]
 fn laser_table_builder_matches_golden_bytes_json_paths_direct_and_trap_barrier() {
-    if find_laser(&[]).is_err() {
-        panic!("EXACT_LASER_S must be set to Laser S at commit {REQUIRED_LASER_SHORT} to run Laser S tests");
+    if !crate::test_compiler(Language::Laser) {
+        return;
     }
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app");
@@ -399,8 +399,8 @@ int main(void) {{
 
 #[test]
 fn laser_code_config_sibling_and_check_all() {
-    if find_laser(&[]).is_err() {
-        panic!("EXACT_LASER_S must be set to Laser S at commit {REQUIRED_LASER_SHORT}");
+    if !crate::test_compiler(Language::Laser) {
+        return;
     }
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app");

@@ -13,6 +13,13 @@ import { webPublisher } from './support/browser.mjs';
 const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const EXACT_BIN = webPublisher(process.env.EXACT_BIN);
 
+// A machine without a language's compiler skips its test, unless EXACT_REQUIRE_ALL_LANGS=1.
+function missing(name, found) {
+  if (found || process.env.EXACT_REQUIRE_ALL_LANGS === '1') return false;
+  console.error(`skipped: ${name} is not on this machine`);
+  return true;
+}
+
 const NOTES_CONTRACT = `type Added = { status: number, body: string }
 
 component App:
@@ -897,6 +904,7 @@ pub const App = struct {
 }
 
 test('app.zig works on the web in dev, release, coexistence with app.ts, and live edit/error recovery', async () => {
+  if (missing('Zig', process.env.EXACT_ZIG || Bun.which('zig'))) return;
   await runLanguageWebLifecycle(
     'app.zig',
     notesAppZig,
@@ -939,6 +947,7 @@ fn on_http(edit app: App, call: u64, tag: u64, ctx: u64, reply: HttpReply):
 }
 
 test('app.lsr works on the web in dev, release, coexistence with app.ts, and live edit/error recovery', async () => {
+  if (missing('Laser S', process.env.EXACT_LASER_S)) return;
   await runLanguageWebLifecycle(
     'app.lsr',
     notesAppLaser,
@@ -994,6 +1003,7 @@ pub fn on_http(mut app: App, call: exact.Call, tag: u64, ctx: u64, reply: exact.
 }
 
 test('app.blood works on the web in dev, release, coexistence with app.ts, and live edit/error recovery', async () => {
+  if (missing('Blood', process.env.EXACT_BLOOD || Bun.which('blood'))) return;
   await runLanguageWebLifecycle(
     'app.blood',
     notesAppBlood,
