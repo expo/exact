@@ -963,7 +963,7 @@ component App:
         text "Tooltip" -exact-exit-animation="leave 2s linear both"
 ```
 
-On macOS, use this pattern without an entrance for a fade. An entrance that sets opacity starts at its own first frame. Transforms also keep their authored start.
+On macOS, keep the parent mounted and keep `-exact-exit-animation` on the returning element. For a fade, leave opacity out of the entrance. If you hide Tooltip again while it fades back in, the next return includes the time left on the interrupted fade, up to two seconds in this example. An entrance that sets opacity starts at its own first frame. Transforms also keep their authored start.
 
 On the web, you can set a separate entrance duration. The same `if` brings the hint back. If it had faded to half opacity, it starts there and takes 300 ms to reach full opacity. A row that returns with the same key works the same way.
 

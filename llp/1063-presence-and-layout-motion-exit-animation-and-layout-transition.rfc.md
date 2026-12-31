@@ -19,4 +19,4 @@ An exit that nothing interrupts is unchanged. The web host implements the full r
 
 A native exit has an address made from its declaration and the enclosing occurrence path, including typed keys and their duplicate numbers. A presenter compares the bytes only within one session and under the same surviving parent. A node number can be reused for a different element. The engine writes the address after the exit tracks in EXKA. A host that reads the engine directly can ask for the address while the mount is live. An app without exits keeps no address table.
 
-On macOS the returning view replaces the picture under its parent. A fade without an entrance opacity track resumes from the picture's displayed opacity. Entrance tracks and transforms still start at their authored values.
+On macOS the returning view replaces the picture when it still declares an exit under the same surviving parent. A fade without an entrance opacity track resumes from the picture's displayed opacity. Entrance tracks and transforms still start at their authored values.

@@ -1,5 +1,8 @@
 keyframes leave:
   to opacity=0
+keyframes stepped:
+  from opacity=1 animation-timing-function="steps(4, end)"
+  to opacity=0
 keyframes grow:
   from scale=0.5
 keyframes turn:
@@ -10,7 +13,10 @@ keyframes swing:
 component App:
   state shown = true
   action toggle:
-    shown = !shown
+    let next = !shown
+    shown = next
+    if !next:
+      motion("tip", then=done("unexpected"))
   state log = ""
   state count = 0
   state moved = ""
@@ -41,9 +47,11 @@ component App:
   view:
     column:
       button "Toggle" testId="toggle" press=toggle
-      box testId="holder" width=100 height=30 overflow="hidden" border-radius=4:
+      box testId="holder" width=100 height=60 overflow="hidden" border-radius=4:
         if shown:
-          text "Tooltip" testId="tip" -exact-exit-animation="leave 2s linear both"
+          text "Tooltip" id="tip" testId="tip" width=(wide ? 90 : 70) -exact-exit-animation="leave 2s linear both"
+          text "Steps" testId="stairs" width=45 -exact-exit-animation="stepped 2s linear both"
+          text "Discrete" testId="discrete" width=50 -exact-exit-animation="leave 2s steps(4, end) both"
       for name in ["scale", "turn", "steps", "swing", "fill", "round", "edge", "fade", "spin", "repaint", "partial", "fresh", "gone", "resume"] key=name:
         button name testId=`go-${name}` press=start(name)
       button "Pause" testId="pause" press=pause
