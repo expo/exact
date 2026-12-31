@@ -1567,7 +1567,7 @@ component Album:
 
 On macOS, a scrollbar that always shows takes its width from the squares. A height that can only be a number may be computed. Put a longer calculation in a `derive`, and write a number from a record as `photo.height + 0`. On iOS, macOS and Android, an element inside a `row` can take a percentage as its height only if that `row` has a height.
 
-On the web, iOS, macOS, Linux and Windows, `keep-mounted` on a virtualized list keeps the rows with the given keys mounted outside the visible area. The row keeps its state, and a focused field keeps its text and focus. This example uses the field’s focus to choose the row on the web, iOS, macOS and Linux. The web keeps the row that has focus even without the attribute.
+On the web, iOS, macOS, Android, Linux and Windows, `keep-mounted` on a virtualized list keeps the rows with the given keys mounted outside the visible area. The row keeps its state, and a focused field keeps its text and focus. This example uses the field’s focus to choose the row on the web, iOS, macOS, Android and Linux. The web keeps the row that has focus even without the attribute.
 
 ```contract
 component App:
@@ -1584,12 +1584,13 @@ component App:
           input focus=begin(id) blur=done aria-label=`Field ${id + 1}` placeholder="Note"
 ```
 
-- Repeated keys, missing rows and `none` add no rows. On iOS, macOS, Linux and Windows, a request for more than 64 distinct keys fails.
+- Repeated keys, missing rows and `none` add no rows. On iOS, macOS, Android, Linux and Windows, a request for more than 64 distinct keys fails.
 - Put the `input` inside a `row`, as here. On the web, a list with a bare `input` as each row mounts every row.
 - On iOS, the field keeps its marked text and selection while the row is offscreen. If the app inserts a row above it, both are still there when you scroll back. The macOS test verifies the same behavior in an offscreen window.
 - On macOS, set `retainFocus=true` on a button or its container to keep the marked text and caret when someone clicks it. For example, `button "Show Hint" retainFocus=true press=toggleHint` can show a reference during conversion. A click without this setting or a keyboard shortcut confirms the marked text first.
 - On iOS and macOS, deleting the edited row ends the edit without transferring focus or text to another field. Clear `editing` in the action that deletes the row, since the removed input receives no `blur`.
 - On iOS, run `exact dev ios` with a CLI built from an Exact checkout, which [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout), or build a [standalone app](platforms/ios.md#build-a-standalone-simulator-app). iOS refuses the attribute in an app with a Canvas drawer, `surfaces` or `worlds`.
+- On Android, use a stable key so the editor follows its row when another row arrives above it. A video player can still stop when it scrolls completely out of view.
 - On Linux, the caret stays in place when the row scrolls out of view. Typing into the field scrolls it back into view.
 - Windows refuses `focus` and `blur` on an element. Name the row from `input` there, which keeps it from the first edit on:
 
@@ -1604,8 +1605,6 @@ component App:
           row height=40:
             input input=write(id) aria-label=`Field ${id + 1}` placeholder="Note"
   ```
-
-- `exact check` refuses the attribute for Android. For a short list there, put the keyed `for` in a `scroll`, which keeps every row mounted.
 
 In a native app, a row of a virtualized list whose outermost element has no horizontal padding gets the inset of a system list row, 16 points on each side. The web adds none. To get the same rows everywhere, write the padding on the row's outermost element, where `padding=0` makes a row as wide as the list, or write `listStyle="none"` on the list.
 

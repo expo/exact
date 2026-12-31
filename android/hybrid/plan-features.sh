@@ -78,6 +78,7 @@ read_plan_features() {
         has_link_role:--has-link-role \
         has_load_sizes:--has-load-sizes \
         has_pinch:--has-pinch \
+        has_list_pins:--has-list-pins \
         has_placement:--has-list-placement \
         has_list_reveals:--has-list-reveals \
         has_list_strip:--has-list-strip \

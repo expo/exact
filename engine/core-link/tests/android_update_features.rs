@@ -201,3 +201,14 @@ fn only_an_inline_frame_with_navigation_needs_the_form_observer() {
         );
     }
 }
+
+#[test]
+fn only_a_list_that_keeps_keys_needs_pins() {
+    let list = "list virtualized=true height=40:\n        for i in range(90) key=i:\n          box height=40";
+    let plain = features(list);
+    let mut kept = features(&list.replace("height=40:", "height=40 keep-mounted=[80]:"));
+    assert!(!plain.iter().any(|q| q == "--has-list-pins"));
+    assert!(kept.iter().any(|q| q == "--has-list-pins"));
+    kept.retain(|q| q != "--has-list-pins");
+    assert_eq!(kept, plain);
+}
