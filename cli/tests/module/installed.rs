@@ -1479,7 +1479,7 @@ async function listen() {
 }"#;
     fs::write(&ts, call).unwrap();
     check("ios", None);
-    check("web", Some("pass `null` in TypeScript"));
+    check("web", Some("Omit `audioSession` in Contract or TypeScript"));
     fs::write(&ts, call.replace(r#""voicePrompt""#, "null")).unwrap();
     check("web", None);
 }
