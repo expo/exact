@@ -40,6 +40,7 @@ pub(super) fn stage(
     permissions: &[String],
     dir: &Path,
     reports: bool,
+    rate: bool,
 ) -> Result<Staged> {
     let mut staged = Staged::default();
     let mut add = |name: &str, text: &str| {
@@ -71,6 +72,14 @@ pub(super) fn stage(
         add(name, text)?;
         let package = "exact.modules.exact_media.photo";
         let mut binding = bindings(&photo, package, None)?.ok_or("Missing photo operation")?;
+        let preview = if rate {
+            let (name, text) = source!("PreviewRate.kt");
+            add(name, text)?;
+            binding.push_str(&format!("\ninternal typealias BasePreview = {preview}\n"));
+            "RatedPreview"
+        } else {
+            preview
+        };
         if reports {
             let (name, text) = source!("CameraReport.kt");
             add(name, text)?;

@@ -90,7 +90,10 @@ class Viewfinder {
     this.setProps(props);
   }
 
-  setProps({ active, src, facingMode, 'object-fit': fit, zoom }) {
+  setProps({ active, src, facingMode, 'object-fit': fit, zoom /*rate{*/, frameRate /*}else{*//*}rate*/ }) {
+    /*rate{*/
+    this.rate = Number(frameRate) || undefined;
+    /*}else{*//*}rate*/
     this.active = active !== 'false' && active !== false;
     this.facing = facingMode ?? 'environment';
     this.video.style.objectFit = this.fit = fit ?? 'cover';
@@ -115,6 +118,9 @@ class Viewfinder {
     }
     this.draw();
     this.sync();
+    /*rate{*/
+    this.run?.updateRate?.();
+    /*}else{*//*}rate*/
   }
 
   discard() {
@@ -202,7 +208,12 @@ class Viewfinder {
       }
       await pressed(this.document, this.press);
       if (signal.aborted) return;
-      const stream = await navigator.mediaDevices.getUserMedia({ video: picture(this.facing) });
+      const video = picture(this.facing);
+      /*rate{*/
+      const run = this.run;
+      if (this.rate) video.frameRate = this.rate;
+      /*}else{*//*}rate*/
+      const stream = await navigator.mediaDevices.getUserMedia({ video });
       const end = () => stream.getTracks().forEach((track) => track.stop());
       if (signal.aborted) return end();
       signal.addEventListener('abort', end);
@@ -218,8 +229,24 @@ class Viewfinder {
         this.video.addEventListener('resize', done, { once: true });
         signal.addEventListener('abort', done);
       });
-      /*reports{*/
       if (signal.aborted) return;
+      /*rate{*/
+      // A change during the permission prompt belongs to this track too.
+      run.updateRate = async (restore = false) => {
+        if (signal.aborted || run.recording || (!restore && video.frameRate === this.rate)) return;
+        if (this.rate) video.frameRate = this.rate;
+        else delete video.frameRate;
+        try {
+          await track.applyConstraints({...video});
+        } catch {
+          // A camera that cannot switch live keeps its current settings.
+        }
+        if (!signal.aborted && !run.recording) run.report?.();
+      };
+      await run.updateRate();
+      if (signal.aborted) return;
+      /*}else{*//*}rate*/
+      /*reports{*/
       const report = () => {
         const {width, height, frameRate, facingMode} = track.getSettings?.() ?? {};
         const {videoWidth, videoHeight} = this.video;
@@ -237,6 +264,9 @@ class Viewfinder {
           capabilities: {frameRate: complete ? range : undefined, formats: []},
         });
       };
+      /*rate{*/
+      run.report = report;
+      /*}else{*//*}rate*/
       this.video.addEventListener('resize', report, {signal});
       report();
       /*}else{*//*}reports*/

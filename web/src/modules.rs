@@ -243,6 +243,8 @@ impl Modules {
             .iter()
             .find(|v| plan.str(v.package) == MEDIA_PROVIDER);
         let finder = camera.is_some();
+        let rate = camera
+            .is_some_and(|view| contract::uses_view_prop(plan, plan.str(view.tag), "frameRate"));
         let local = packages.keys().any(|id| id.starts_with("local/"));
 
         // Standard streams share the typed resource path. Keeping them off the
@@ -373,6 +375,7 @@ impl Modules {
                         }
                         let source = std::str::from_utf8(bytes).unwrap();
                         let source = select_template(source, "levels", live(media::LEVEL));
+                        let source = select_template(&source, "rate", rate);
                         let source = select_template(&source, "finder", finder);
                         // A choice inside another one is made first.
                         [
@@ -422,6 +425,7 @@ impl Modules {
                 }
                 if let Some(camera) = camera.filter(|_| pkg == media::PACKAGE_ID) {
                     let view = include_str!("../../modules/packages/media/web/viewfinder.mjs");
+                    let view = select_template(view, "rate", rate);
                     let reports = exact_core_plan::native_tables::handles_view_event(
                         plan,
                         plan.str(camera.tag),
@@ -429,7 +433,7 @@ impl Modules {
                     );
                     assets.insert(
                         path("viewfinder"),
-                        select_template(view, "reports", reports).into_bytes(),
+                        select_template(&view, "reports", reports).into_bytes(),
                     );
                 }
                 loaders.insert(ext.to_owned(), path(files[0].0));

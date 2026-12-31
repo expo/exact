@@ -340,7 +340,8 @@ pub(crate) fn check_target(
     })
 }
 
-fn uses_view_prop(plan: &Plan, tag: &str, prop: &str) -> bool {
+/// Whether a native view with this tag receives the named property.
+pub fn uses_view_prop(plan: &Plan, tag: &str, prop: &str) -> bool {
     use exact_core_plan::BindingKey;
     use exact_plan::bytecode::stack::{Detail, StackTypes};
     plan.nodes.iter().any(|node| {

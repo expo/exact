@@ -104,11 +104,23 @@ export function createVideoMediaSession(context = {}, { finders = new Set(), bus
       mine.video = finder.video;
       [mine.camera] = finder.video.srcObject.getVideoTracks();
       finder.run.signal.addEventListener('abort', end, { signal });
+      /*rate{*/
+      const run = finder.run;
+      run.recording = true;
+      mine.restore = () => {
+        run.recording = false;
+        return run.updateRate(true);
+      };
+      /*}else{*/
       const before = mine.camera.getConstraints();
       // The view may have closed the camera.
       mine.restore = () => mine.camera.applyConstraints(before).catch(() => {});
+      /*}rate*/
       // A camera that cannot change while it runs keeps its mode.
       await mine.camera.applyConstraints(wish).catch(() => {});
+      /*rate{*/
+      if (!signal.aborted) run.report?.();
+      /*}else{*//*}rate*/
     } else {
       sound = await ask({ audio: true, video: { facingMode, ...wish } });
       [mine.camera] = sound.getVideoTracks();

@@ -69,6 +69,8 @@ const preview = `      box position="relative" width=320 height=320:
           camera-view active=on facingMode=(front ? "user" : "environment") width="100%" height="100%" testId="finder"
         box position="absolute" inset="20% 10%" background-color="#ff00ff"`;
 const sources = {
+  rated: recorder('Viewfinder as camera-view, ', preview.replace('active=on', 'active=on frameRate=rate') +
+    '\n      button "Slower" press=slower\n      text `Rate ${rate}`', '  state rate = 10\n  action slower:\n    rate = 5'),
   coach: recorder('Viewfinder as camera-view, ', preview),
   plain: recorder('', ''),
   booth: recorder('startAudioRecording, stopAudioRecording, ', '      button "Voice" press=voice\n      button "Quiet" press=quiet\n      text (failure(note)?.code ?? "") testId="note"\n      match sound:\n        case some(take):\n          audio take.path ?? "" testId="sound"\n        case none:\n          text "No sound yet"',
@@ -244,6 +246,27 @@ test.each(Object.keys(engines))('%s: a clip of the live view has its picture and
     expect(errors).toEqual([]);
   } finally { await page.close(); }
 }, 60000);
+
+test('a live rate change waits for the recorder to release the camera', async () => {
+  const {page, press, preview, record, stop} = await open('rated');
+  try {
+    await press('Toggle');
+    await preview(1920);
+    const rate = () => page.evaluate(() => media.tracks[0].getSettings().frameRate);
+    expect(await rate()).toBe(10);
+    await record();
+    const recording = await rate();
+    expect(recording).toBeGreaterThan(5);
+    await press('Slower');
+    await page.getByText('Rate 5').waitFor();
+    await page.locator('[data-testid=finder] video').evaluate(video =>
+      new Promise(done => video.requestVideoFrameCallback(() => done())));
+    expect(await rate()).toBe(recording);
+    await stop();
+    await preview(1920);
+    expect(await rate()).toBe(5);
+  } finally { await page.close(); }
+}, 30000);
 
 test('a recording ends by itself after maxDuration and waits to be collected', async () => {
   const {page, press, says, live, preview, record, stop, play} = await open('coach');
