@@ -569,7 +569,11 @@ pub(crate) fn script(
         head.replace_range(write_span, "");
     }
     let runtime = if cold {
-        include_str!("region-turn.js").to_owned()
+        crate::routes::select_template(
+            include_str!("region-turn.js"),
+            "batch",
+            !plan.mutations.is_empty(),
+        )
     } else {
         let mut template = host::page_request_template(
             plan,
@@ -792,11 +796,20 @@ pub(crate) fn script(
         census.split_regions && !cold,
         transport.after_history,
     )?;
-    if (f.binding_graph.get() || f.replies.atoms || delivery && transport.keyed)
+    if (f.binding_graph.get()
+        || f.replies.atoms
+        || f.worlds.reads_records()
+        || delivery && transport.keyed)
         && (!delivery || plan.resource_pages.is_empty())
     {
         if flat && f.binding_graph.get() {
-            js.push_str("const cacheEqual=(a,b)=>Object.is(a,b)||(Array.isArray(a)&&Array.isArray(b)&&shapeSameInputs(a,b));");
+            // Surface replies decode fresh arrays. Share each comparison across
+            // retained rows without keeping either immutable input alive.
+            js.push_script(&crate::control_emission::select_template(
+                include_str!("cache-lists.js"),
+                "lists",
+                f.worlds.reads_records() && crate::bindings::compares_surface_lists(plan),
+            ));
         } else {
             js.push_str(crate::bindings::EQUALITY);
         }
@@ -849,8 +862,7 @@ pub(crate) fn script(
             ),
         )?;
     }
-    let has_derives = !plan.facts.derive_functions.borrow().is_empty()
-        || (plan.facts.tx_split && !plan.derives.is_empty());
+    let has_derives = crate::derive::needed(plan);
     // A derive can run before the transaction body. Define its helpers beside it.
     // The first values and guards run before that body, so they need it with the first definitions.
     let equality = pick(
@@ -980,6 +992,9 @@ pub(crate) fn script(
         }
         js.push_str(&selection);
         dom = crate::resource::range_rows::dom(dom)?;
+    } else if viewport_lists && row_hooks.mount.is_empty() {
+        // Scroll mounts use the same guard to register passive elements once.
+        dom.patch("if(!node._door){node._door=", "if(row.press){node._door??=")?;
     }
     let unbound = !cold_patch && !deferred_local && !sheet && !retire;
     if unbound && !census.list_windows.enabled() {
@@ -1001,7 +1016,7 @@ pub(crate) fn script(
             "previewText(node._text,value);",
         )?;
     }
-    if routed && crate::routes::split::compact_sheets(plan) {
+    if routed && crate::routes::split::changes_pages(plan) {
         crate::routes::split::change_pages(&mut dom)?;
     }
     // The guard covers the whole patch, including placing and starting exits.
@@ -1013,6 +1028,7 @@ pub(crate) fn script(
         let held = plan.facts.leaving.get();
         crate::leaving::wire(&mut dom, &row_hooks, lists, compares, held)?;
     }
+    crate::leaving::preserve_moves(cap_plan, &mut dom);
     if patch_guard {
         dom = events::guard_patch(&dom)?;
     }
@@ -1098,13 +1114,7 @@ pub(crate) fn script(
     }
     let mut edit_tables = None;
     if development {
-        edit_tables = stages::host_session(
-            plan,
-            census,
-            &mut js,
-            &reached,
-            (routed, root_only, reply_cause),
-        )?;
+        edit_tables = stages::host_session(plan, census, &mut js, &reached, (routed, reply_cause))?;
     }
     crate::routes::covered::wire(plan, &mut js)?;
     crate::routes::split::watch_asks(plan, &mut js);

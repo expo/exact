@@ -1,5 +1,5 @@
 use super::{has_prop, Plan, PropId};
-use crate::control_emission::pick;
+use crate::control_emission::{pick, select_template};
 use crate::expr::{self, Scope};
 use crate::projection::escape;
 use crate::resource::quote;
@@ -311,7 +311,14 @@ impl SymbolControl {
 pub(crate) struct Symbol {
     view_box: String,
     pub content: String,
-    pub mask: Option<String>,
+    mask: Option<(Retry, String)>,
+}
+
+/// A template needs both the mask and the original image retried.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Retry {
+    Mask,
+    Template,
 }
 
 pub(crate) fn hide_when_empty(plan: &Plan, site: usize) -> bool {
@@ -320,6 +327,10 @@ pub(crate) fn hide_when_empty(plan: &Plan, site: usize) -> bool {
 }
 
 impl Symbol {
+    pub(crate) fn note_retry(&self, retry: &mut Option<Retry>) {
+        *retry = (*retry).max(self.mask.as_ref().map(|(kind, _)| *kind));
+    }
+
     pub(crate) fn attributes(
         &self,
         plan: &Plan,
@@ -342,7 +353,7 @@ impl Symbol {
         let mask = self
             .mask
             .as_ref()
-            .map(|m| super::html_attribute("mask", m))
+            .map(|(_, m)| super::html_attribute("mask", m))
             .unwrap_or_default();
         format!(
             " viewBox=\"{}\" width=\"1em\" height=\"1em\"{mask}{}{}{mark}",
@@ -370,7 +381,7 @@ pub(super) fn live(
             value
         }
     };
-    plan.facts.live_rows.borrow_mut().file_mask |= art.mask.is_some();
+    art.note_retry(&mut plan.facts.live_rows.borrow_mut().file_mask);
     let hidden = symbol_control(plan, NodesId(site as u32)).live(plan, scope)?;
     let role = match hidden.as_deref() {
         Some("true") => ",'aria-hidden':true".into(),
@@ -386,7 +397,7 @@ pub(super) fn live(
     let mask = art
         .mask
         .as_ref()
-        .map(|m| format!(",mask:{}", literal(m)))
+        .map(|(_, m)| format!(",mask:{}", literal(m)))
         .unwrap_or_default();
     Ok(format!(
         "viewBox:{},width:'1em',height:'1em'{role},'data-symbol':{}{mask}{mark}",
@@ -395,8 +406,18 @@ pub(super) fn live(
     ))
 }
 
+/// WebKit can join the two writes of the mask, so the script reads the style between them.
+/// Firefox loads the same address again only after the attribute was detached.
+pub(crate) fn mask_retry(retry: Retry) -> String {
+    select_template(
+        include_str!("retry-masks.js"),
+        "templates",
+        retry == Retry::Template,
+    )
+}
+
 // The image can fail before the first input starts the session.
-pub(crate) fn emit_mask_retry(html: &mut Vec<u8>, fragment: Option<&str>) {
+pub(crate) fn emit_mask_retry(retry: Retry, html: &mut Vec<u8>, fragment: Option<&str>) {
     html.extend_from_slice(b"<script>(()=>{");
     if let Some(id) = fragment {
         let root = crate::embed_build::fragment_root(id);
@@ -405,7 +426,7 @@ pub(crate) fn emit_mask_retry(html: &mut Vec<u8>, fragment: Option<&str>) {
         html.extend_from_slice(b"const r=document.body;");
     }
     html.extend_from_slice(b"document.currentScript?.remove();");
-    html.extend_from_slice(include_bytes!("retry-masks.js"));
+    html.extend_from_slice(mask_retry(retry).as_bytes());
     html.extend_from_slice(b"})();</script>");
 }
 
@@ -427,7 +448,7 @@ fn file_symbol(plan: &Plan, file: &str, view_box: &str) -> Result<Symbol, String
     Ok(Symbol {
         view_box: format!("0 0 {size}"),
         content: r#"<rect width="100%" height="100%" fill="currentColor"></rect>"#.into(),
-        mask: Some(format!("url(/{url}) center/contain no-repeat")),
+        mask: Some((Retry::Mask, format!("url(/{url}) center/contain no-repeat"))),
     })
 }
 
@@ -436,11 +457,12 @@ fn file_symbol(plan: &Plan, file: &str, view_box: &str) -> Result<Symbol, String
 pub(crate) fn template(url: &str, (width, height): (u32, u32)) -> Symbol {
     Symbol {
         view_box: format!("0 0 {width} {height}"),
-        mask: Some(format!(
-            "url(/{url}) center/var(--exact-mask-size) no-repeat"
+        mask: Some((
+            Retry::Template,
+            format!("url(/{url}) center/var(--exact-mask-size) no-repeat"),
         )),
         content: format!(
-            r#"<image href="/{url}" width="100%" height="100%" display="var(--exact-original,inline)"></image><rect width="100%" height="100%" fill="var(--exact-template,transparent)"></rect>"#
+            r#"<image href="/{url}" crossorigin="" width="100%" height="100%" display="var(--exact-original,inline)"></image><rect width="100%" height="100%" fill="var(--exact-template,transparent)"></rect>"#
         ),
     }
 }
@@ -590,6 +612,9 @@ pub(super) fn live_source(
     if !plan.facts.templates.is_empty() {
         let node = plan.node(id);
         let sources = Sources::of(plan, &node, code);
+        if sources.template || sources.open {
+            plan.facts.live_rows.borrow_mut().file_mask = Some(Retry::Template);
+        }
         // The page checks an icon name that is built from live data.
         let listed = plan.icons.is_empty();
         if crate::plan::first_style(plan, &node, StyleId::TintColor).is_some()
@@ -602,8 +627,8 @@ pub(super) fn live_source(
         }
     }
     let hidden = symbol_control(plan, id).live(plan, scope)?;
-    let files = !plan.facts.live_rows.borrow().file_mask
-        && (!plan.facts.templates.is_empty() || crate::assets::icon_files(plan).next().is_some());
+    let files = plan.facts.live_rows.borrow().file_mask.is_none()
+        && crate::assets::icon_files(plan).next().is_some();
     if hidden.is_some() || files {
         let mut artwork = false;
         let mut mask = false;
@@ -614,7 +639,9 @@ pub(super) fn live_source(
             }
             Ok(String::new())
         });
-        plan.facts.live_rows.borrow_mut().file_mask |= files && (mask || finite.is_err());
+        if files && (mask || finite.is_err()) {
+            plan.facts.live_rows.borrow_mut().file_mask = Some(Retry::Mask);
+        }
         if let Some(test) = hidden.filter(|_| artwork || finite.is_err()) {
             return Ok(format!(
                 "...((src,h)=>Array.isArray(src)?{{src,'aria-hidden':h}}:{{src}})({src},{test})"
@@ -781,7 +808,7 @@ pub(crate) fn runtime(plan: &Plan, deferred: bool) -> String {
         if let Ok(art) = symbol(plan, &source) {
             masks |= art.mask.is_some();
             let mut row = vec![art.view_box, art.content];
-            row.extend(art.mask);
+            row.extend(art.mask.map(|(_, mask)| mask));
             sources.insert(source, row);
         }
     }

@@ -248,8 +248,12 @@ if(i>=0)offset+=offsetAt(i)-top;/*}recorded*//*}window-kept*//*exact{*/
     /*pinned{*/for(const i of state.pins||[])if(i<first||i>=end)leave(i);/*}else{*//*}pinned*/
     /*enters{*/const enter=/*}else{*/windowOutside(first,end,state.first,state.end,/*}enters*/i=>{
       /*pinned{*/if(slots.has(i))return;/*}else{*//*}pinned*/
-      /*recycle{*/let slot;if(/*either-recycle{*/state.recycle&&/*}else{*//*}either-recycle*/state.pool.length)slot=windowTakePool(state.pool,state,i);else{/*}else{*//*}recycle*/const fragment=document.createDocumentFragment();patch(fragment,[windowSlot(state,i)]);/*recycle{*//*}else{*/const /*}recycle*/slot=fragment.firstElementChild;/*recycle{*/}/*}else{*//*}recycle*/let next=slots.get(i+1)||null;/*leads{*/if(i<first&&!next)next=slots.get(first)||null;/*}else{*//*}leads*/
-      /*pinned{*/for(const pin of pins)if(pin>i&&(!next||pin<Number(/*sections{*/next.dataset.sectionPos??/*}else{*//*}sections*//*widgets{*/next.dataset.windowPos??/*}else{*//*}widgets*/next.getAttribute('aria-posinset'))-1))next=slots.get(pin);/*}else{*//*}pinned*/
+      /*recycle{*/let slot;if(/*either-recycle{*/state.recycle&&/*}else{*//*}either-recycle*/state.pool.length)slot=windowTakePool(state.pool,state,i);else{/*}else{*//*}recycle*/const fragment=document.createDocumentFragment();patch(fragment,[windowSlot(state,i)]);/*recycle{*//*}else{*/const /*}recycle*/slot=fragment.firstElementChild;/*recycle{*/}/*}else{*//*}recycle*/let next=slots.get(i+1)||null;
+      /*pinned{*/if(!next&&pins.length){
+        let after=/*leads{*/i<first?first:/*}else{*//*}leads*/rows.length;
+        for(const pin of pins)if(pin>i&&pin<after&&slots.has(pin))after=pin;
+        next=slots.get(after)||null;
+      }/*}else{*//*}pinned*/
       rail.insertBefore(slot,next);
       slots.set(i,slot);
       /*work{*/windowWork.positions++;windowWork.mounted++;windowWork.patches++;/*}else{*//*}work*/
@@ -265,6 +269,7 @@ if(i>=0)offset+=offsetAt(i)-top;/*}recorded*//*}window-kept*//*exact{*/
 function windowDropTree(node){/*intersection{*//*cold{*/if(!hidden)/*}else{*//*}cold*/retireIntersection(node);/*}else{*//*}intersection*//*lazy-scopes{*/if(node._windowScope){scopeRetire(node._windowScope,null);node._windowScope=null;}/*}else{*//*}lazy-scopes*/
   const state=windowLists.get(node);
   if(state){state.close();windowLists.delete(node);}
-  for(const child of node.children??node._slots?.values()??[])windowDropTree(child);
+  /*retained{*/if(!node.nodeType)return node._slots?.forEach(windowDropTree);
+  /*}else{*//*}retained*/for(let n=node.firstElementChild;n;n=n.nextElementSibling)windowDropTree(n);
 }
 r.addEventListener('exact-retire',()=>windowDropTree(r));

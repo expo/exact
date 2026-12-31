@@ -102,8 +102,8 @@ pub(super) fn check_report(
         let mut account = false;
         let (plan, map, is_origin) = match compiled {
             Ok(Ordinary(plan, map)) if host == "ios" => {
-                match exact_apple_tool::build::fixed_answers(map.compiled_app_root(), plan) {
-                    Ok(plan) => Some((plan, map, false)),
+                match exact_apple_tool::build::admit_ordinary(&plan) {
+                    Ok(()) => Some((plan, map, false)),
                     Err(why) => {
                         target_findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
                         None
@@ -740,9 +740,9 @@ pub(super) fn check_report(
                     map.collection_source().is_some(),
                     has_pack,
                 ) {
-                    let key = exact_android_tool::app_code::detect(app_dir)
+                    let key = exact_android_tool::app_code::detect_all(app_dir)
                         .ok()
-                        .flatten()
+                        .and_then(|v| v.into_iter().next())
                         .map(|(lang, _)| lang.file_name().to_owned())
                         .unwrap_or_else(|| "app.rs".into());
                     refuse(message, Some(key), None, Default::default());
@@ -1046,9 +1046,10 @@ fn check_rust_app_code(
     host: Option<&str>,
     release: bool,
 ) -> Result<(), String> {
-    let Some((exact_library_build::Language::Rust, _)) = exact_library_build::detect(app)? else {
+    let langs = exact_library_build::detect_all(app)?;
+    if !langs.iter().any(|(l, _)| l.needs_plans()) {
         return Ok(());
-    };
+    }
     if !app.join("app.contract").is_file() {
         return Ok(());
     }
@@ -1070,7 +1071,7 @@ fn check_rust_app_code(
         env: &[],
         plans: Some(&plans),
     }
-    .check(release)
+    .check_all(release)
 }
 
 fn check_rust_target(host: Option<&str>) -> String {

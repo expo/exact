@@ -142,7 +142,8 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     if let Some(links) = links {
         force(&mut args, "EXACT_CORE_LINKS", links);
     }
-    push_rustflags(&mut args, &rustflags(plan, links.is_some()));
+    let linkage = links.map_or(Linkage::Shared, |_| Linkage::Generated);
+    push_rustflags(&mut args, &rustflags(plan, linkage));
     // Cargo compiles the app's own library apart, and rustc refuses two builds of `std` in one link.
     if plan.mac_store_package.is_none() {
         push_own_std(&mut args, target, plan.development);
@@ -150,9 +151,19 @@ fn recipe_for_plan(directory: &str, plan: &CoreArchivePlan, links: Option<&str>)
     args
 }
 
-fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
-    let mut flags: Vec<&str> = Vec::new();
-    let product = plan.product(linked);
+#[derive(Clone, Copy, PartialEq)]
+enum Linkage {
+    Shared,
+    Generated,
+    AppOwned,
+}
+
+fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
+    let mut flags = Vec::new();
+    let embedded = linkage == Linkage::AppOwned;
+    let linked = linkage == Linkage::Generated;
+    let product = !embedded && plan.product(linked);
+    let can_change = plan.development || embedded;
     let counter = plan.frame_counts && !plan.appkit_host;
     if product {
         flags.extend(REMAP);
@@ -185,15 +196,15 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
         (plan.control_label, "exact_control_label"),
         (plan.switch_control, "exact_switch_control"),
         (
-            !(plan.system_spacing || plan.development),
+            !(plan.system_spacing || can_change),
             super::NO_SYSTEM_SPACING,
         ),
         (
-            plan.app_modules && !(plan.shared_streams || plan.development),
+            plan.app_modules && !(plan.shared_streams || can_change),
             "exact_no_shared_streams",
         ),
         (
-            plan.app_modules && !(plan.lossless_changes || plan.development),
+            plan.app_modules && !(plan.lossless_changes || can_change),
             "exact_no_lossless_changes",
         ),
         (plan.date_picker, "exact_date_input"),
@@ -219,12 +230,17 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
         (plan.uikit.scene_capture, "exact_scene_capture"),
         (plan.uikit.activities, "exact_activities"),
     ]));
-    if product {
-        // An update can bring what the app does not have yet.
-        let fixed = !(plan.uikit.delivery_check || plan.development || plan.appkit_host);
-        flags.extend(["--cfg", SELECTS]);
+    if product || embedded {
+        // The scene reader and writer need the same controls even when the app
+        // supplies its own Rust session. Only a generated product may trim it.
+        let fixed = !(plan.uikit.delivery_check || can_change || plan.appkit_host);
         flags.extend(cfgs([
-            (plan.text_root, "exact_text_root"),
+            (product, SELECTS),
+            (plan.uikit.shortcut_rows, "exact_shortcuts"),
+            (plan.uikit.hatches, "exact_hatches"),
+            (plan.field_decorations, "exact_field_decorations"),
+            (plan.playback.audio, "exact_audio"),
+            (product && plan.text_root, "exact_text_root"),
             (
                 plan.uikit.positions
                     && !plan.appkit_host
@@ -247,7 +263,7 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             ),
             (fixed && !plan.markdown_runs, "exact_no_markdown"),
             (fixed && !plan.uikit.section_rows, "exact_no_section_rows"),
-            (!plan.timer_delays, "exact_literal_timers"),
+            (product && !plan.timer_delays, "exact_literal_timers"),
             (plan.uikit.button_metrics, "exact_button_metrics"),
             (plan.uikit.date_metrics, "exact_date_metrics"),
             (plan.uikit.checkbox, "exact_checkbox_control"),
@@ -276,10 +292,8 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             (plan.title_segments, "exact_title_segments"),
             (plan.uikit.title_group, "exact_title_group"),
             (plan.uikit.shared_elements, "exact_shared_elements"),
-            (plan.uikit.shortcut_rows, "exact_shortcuts"),
             (plan.invokers, "exact_invokers"),
             (plan.uikit.arrangement, "exact_arrangement"),
-            (plan.uikit.hatches, "exact_hatches"),
             (plan.file_picker, "exact_file_input"),
             (plan.file_folders, "exact_file_folders"),
             (plan.file_photos, "exact_file_photos"),
@@ -296,11 +310,13 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             (plan.field_length, "exact_field_length"),
             (plan.field_graphemes, "exact_field_graphemes"),
             (plan.editor_find, "exact_editor_find"),
-            (plan.field_decorations, "exact_field_decorations"),
+            (
+                product && (plan.visibility || plan.mac_dynamic(linked)),
+                "exact_canvas_visibility",
+            ),
             (plan.inline_atoms, "exact_inline_atoms"),
             (plan.atom_press, "exact_atom_press"),
             (plan.uikit.orientationlock, "exact_orientationlock"),
-            (plan.playback.audio, "exact_audio"),
             (plan.playback.audio_level, "exact_audio_level"),
             (
                 plan.playback.audio_reports || plan.playback.drives_video(),
@@ -318,12 +334,14 @@ fn rustflags(plan: &CoreArchivePlan, linked: bool) -> Vec<&'static str> {
             (plan.wakelock, "exact_wakelock"),
             (plan.uikit.brightness, "exact_window_requests"),
             (plan.sounds, "exact_sounds"),
-            (plan.uses_no_std(), NO_STD),
+            (product && plan.uses_no_std(), NO_STD),
         ]));
     }
     flags.extend(plan_cfgs(plan));
-    flags.extend(host_cfgs(plan, linked));
-    flags.extend_from_slice(release_size_flags(&plan.target, plan.development));
+    flags.extend(host_cfgs(plan, linkage));
+    if !embedded {
+        flags.extend_from_slice(release_size_flags(&plan.target, plan.development));
+    }
     flags
 }
 
@@ -341,6 +359,7 @@ pub(super) fn ios_dynamic_recipe(
     let mut flags = REMAP.to_vec();
     flags.extend(cfgs([
         (true, SELECTS),
+        (true, "exact_canvas_visibility"),
         (true, DYNAMIC),
         (host.phone, "exact_phone_saves"),
         (true, "exact_layout_pan"),
@@ -661,6 +680,7 @@ pub struct CoreArchivePlan {
     pub reader_lost: bool,
     pub reader_place: bool,
     pub reader_selection: bool,
+    pub mac_sidebar_list: bool,
     pub mac_sidebar_sections: bool,
     pub mac_sidebar_content: bool,
     pub mac_custom_sidebar: bool,
@@ -729,6 +749,7 @@ pub struct CoreArchivePlan {
     pub geometry_observers: bool,
     /// Swift entry points that need the full session even in the minimal scene catalogue.
     pub host_requires_std: bool,
+    pub visibility: bool,
     pub paint_order: bool,
     /// Enable `ibex-carrier` when `app.ibc` ships beside `app.contract` (LLP 1208, P9).
     pub ibex_carrier: bool,
@@ -775,6 +796,7 @@ pub struct CoreArchivePlan {
     pub bar_priority: bool,
     pub bar_groups: bool,
     pub bar_placement: bool,
+    pub toolbar_changes: bool,
     pub bar_axis: bool,
     pub back_display: bool,
     pub title_segments: bool,
@@ -900,7 +922,12 @@ impl CoreArchivePlan {
     /// The switches for a product with generated links, including the
     /// hostless measurements that use a different executable profile.
     pub fn product_rustflags(&self) -> Vec<&'static str> {
-        rustflags(self, true)
+        rustflags(self, Linkage::Generated)
+    }
+
+    /// A host that supplies its session needs the same scene rows as its Swift reader.
+    pub fn embedded_rustflags(&self) -> Vec<&'static str> {
+        rustflags(self, Linkage::AppOwned)
     }
 
     pub(super) fn select_controls(&mut self, hooks: &swift_hooks::SwiftHooks) {
@@ -964,6 +991,8 @@ impl CoreArchivePlan {
         self.pinch = exact_core_plan::pinches(plan);
         self.layout_pan = exact_core_plan::presentation::conditional_pan(plan);
         self.invokers = exact_core_plan::native_tables::uses_invokers(plan);
+        self.visibility =
+            mask & exact_core_plan::HIDDEN_TEXT != 0 && exact_core_link::canvas_visibility(plan);
         self.paint_order = mask & exact_core_plan::PAINT_ORDER != 0;
         Ok(links)
     }
@@ -1101,6 +1130,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
             mac && plan.mac_sidebar_sections,
             "exact_mac_sidebar_sections",
         ),
+        (mac && plan.mac_sidebar_list, "exact_mac_sidebar_list"),
         (mac && plan.mac_sidebar_content, "exact_sidebar_content"),
         (mac && plan.mac_custom_sidebar, "exact_custom_sidebar"),
         (mac && plan.mac_table, "exact_mac_table"),
@@ -1134,23 +1164,28 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
     ])
 }
 
-fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'static str> {
-    let inputs = plan.piece == "inputs";
-    let calls = inputs
+fn host_cfgs(plan: &CoreArchivePlan, linkage: Linkage) -> impl Iterator<Item = &'static str> {
+    let archive = linkage != Linkage::AppOwned;
+    let linked = linkage == Linkage::Generated;
+    let mac = plan.appkit_host;
+    let mac_inputs = mac && archive && plan.piece == "inputs";
+    let mac_calls = mac_inputs
         && (plan.ibex_carrier
             || plan.app_code
             || plan.mac_store.is_some()
             || plan.queries.is_some());
-    let mac = plan.appkit_host;
     cfgs([
         (plan.development, "exact_preview_clock"),
-        (!mac && plan.development, IOS_DEVELOPMENT),
+        (!mac && plan.development && archive, IOS_DEVELOPMENT),
         (plan.uikit.remote_tab_icons, "exact_tab_images"),
         (plan.mac_store.is_some(), "exact_mac_store"),
         (plan.queries.is_some(), "exact_live_queries"),
-        (plan.mac_dynamic(linked), DYNAMIC),
+        (archive && plan.mac_dynamic(linked), DYNAMIC),
         (plan.development && linked, "exact_core_development"),
-        (mac && plan.development && !linked, "exact_names_issuers"),
+        (
+            mac && plan.development && linkage == Linkage::Shared,
+            "exact_names_issuers",
+        ),
         (plan.shared_settings, SHARED_SETTINGS),
         (plan.markdown_runs, "exact_apple_markdown"),
         (plan.copy_image, "exact_copy_image"),
@@ -1185,6 +1220,7 @@ fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'sta
         (plan.writing_suggestions, "exact_writing_suggestions"),
         (mac && plan.mac_split_resize, "exact_mac_split_resize"),
         (mac && plan.mac_replacements, "exact_mac_replacements"),
+        (mac && plan.toolbar_changes, "exact_mac_toolbar_changes"),
         (mac && plan.mac_text_export, "exact_mac_text_export"),
         (plan.document_commands, "exact_document_commands"),
         (mac && plan.mac_export_check, "exact_mac_export_check"),
@@ -1196,12 +1232,9 @@ fn host_cfgs(plan: &CoreArchivePlan, linked: bool) -> impl Iterator<Item = &'sta
         (plan.reader_lost, "exact_reader_lost"),
         (plan.reader_place, "exact_reader_place"),
         (plan.reader_selection, "exact_reader_selection"),
-        (mac && inputs && plan.app_modules, "exact_mac_modules"),
+        (mac_inputs && plan.app_modules, "exact_mac_modules"),
         (plan.mac_view_commands, "exact_mac_view_commands"),
-        (
-            mac && calls && plan.data_actor.is_empty(),
-            "exact_mac_calls",
-        ),
+        (mac_calls && plan.data_actor.is_empty(), "exact_mac_calls"),
     ])
 }
 

@@ -93,14 +93,24 @@ fn solve_simple_flex_items(
         }
         let item_align = cs.alignment_in(s);
         let cdeps = cinfo.deps;
-        let has_kids = !cinfo.children.is_empty();
-        let leaf_src = if !has_kids && cinfo.has_leaf {
+        let mut has_kids = !cinfo.children.is_empty();
+        let leaf_src = if has_kids {
+            None
+        } else if cinfo.has_leaf {
             tree.leaf_source(ch).flatten()
         } else {
+            has_kids = cinfo.has_text;
             None
         };
         let mut own = SimpleBox::default();
-        own.resolve(cs, item_basis, item_basis[0], [false; 2], calc)?;
+        own.resolve(
+            cs,
+            cinfo.has_no_edges(),
+            item_basis,
+            item_basis[0],
+            [false; 2],
+            calc,
+        )?;
         let SimpleBox {
             padding,
             edges,
@@ -108,7 +118,7 @@ fn solve_simple_flex_items(
             max,
             size,
         } = own;
-        let (margin, auto_margin) = if all_zero_edges(&cs.margin) {
+        let (margin, auto_margin) = if cinfo.has_no_margin() {
             ([ZERO; 4], 0u8)
         } else {
             let mv = resolve_lengths(cs.margin, [item_basis[0]; 4], calc).ok()?;
@@ -373,10 +383,7 @@ fn solve_simple_flex_items(
                 return None;
             }
             it.set_obs_content_main(true);
-            if a == 0
-                && cs.display == Display::Block
-                && block_has_only_abs_children(tree, cinfo.children)
-            {
+            if a == 0 && cs.display == Display::Block && block_has_only_abs_children(tree, &cinfo) {
                 // An abs-only Block child has zero in-flow content width.
                 it.set_needs_auto_min(false);
                 ZERO

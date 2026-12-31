@@ -301,6 +301,11 @@ impl NodeCache {
         self.retain_layouts(|e| e.fragment < first);
     }
 
+    /// Takes out `last` and the layouts made before it.
+    pub(crate) fn forget_up_to(&mut self, last: FragmentId) {
+        self.retain_layouts(|e| e.fragment > last);
+    }
+
     /// Takes out the widths, and what was made before `first`.
     pub(crate) fn forget_before(&mut self, first: FragmentId) {
         self.retain_layouts(|e| e.fragment >= first);

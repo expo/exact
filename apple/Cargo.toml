@@ -125,9 +125,11 @@ core-foundation-sys = "0.8.7"
 exact-plan-analysis = { path = "../plan/analysis" }
 
 [dev-dependencies]
+exact-slab = { path = "../app-library/slab", features = ["plan"] }
 exact-plan-analysis = { path = "../plan/analysis" }
 exact-scene = { path = "../scene", features = ["native_headers"] }
 exact-app = { path = "../app-library/sdk" }
+exact-library-build = { path = "../app-library/build" }
 exact-js-api = { path = "../js/api" }
 exact-js-ibex = { path = "../js/ibex" }
 exact-js-value = { path = "../js/value" }

@@ -35,7 +35,7 @@ component Card:
 | `background-color` | Yes | Yes | Yes | Not yet | Yes | Yes |
 | `translate` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `transform` | Yes | Yes | Yes | On a canvas box | Yes | Yes |
-| `visibility` | Yes | Refused | Refused | Refused | Yes | Refused |
+| `visibility` | Yes | Refused | Refused | Immediate only | Yes | Refused |
 | `height` | Yes | Yes | Yes | Not yet | On a [sheet](#resize-a-sheet) | Refused |
 | A bound `rotate` | Yes | Yes | Yes | Yes | Yes | Yes |
 | `color` | Yes | Refused | Refused | Not yet | On a `text` | Refused |
@@ -61,10 +61,10 @@ component Card:
 - `exact check ios` and `exact check android` follow the condition of a `rotate` such as `rotate=(open ? "90deg" : "0deg")` if it compares states. They refuse one that calls a function such as `includes()`, reads a `length`, or reads a prop or an injected value in a component that is used outside a keyed `for`. Write `if` and `else` around two elements there, each with a literal `rotate`.
 - Android moves native text fields with a sliding or scaling panel. You can keep typing during the transition.
 - On Android, a box fading to zero stops accepting new touches at once. Video and native views take their final opacity immediately, even inside a fading box. They appear or disappear as soon as the value changes, including during a delay. A separate panel fading in over a video hides it only when the panel becomes opaque.
-- On Android, the last transition that matches each property wins, including `all`. The change in `transition="opacity 1s, opacity 0s"` is immediate. `exact check android` refuses a transition of `visibility` that takes time or starts after a delay. For example, `transition="all 200ms"` fails even on a plain box.
+- On Android, name each property to animate. The last entry for each name wins. The change in `transition="opacity 1s, opacity 0s"` is immediate. `exact check android` refuses a transition of `visibility` that takes time or starts after a delay. For example, `transition="all 200ms"` fails even on a plain box. Appending `visibility 0s` still leaves `all` in the list, so Android cannot play the other transitions. For a slide, use `transition="translate 200ms"`.
 - Android also refuses `opacity` transitions on a box with a `gesture`. On a photo moved by `transformDragFor`, it refuses `opacity` and `rotate` transitions, and `translate` transitions that use percentages. For a `translate` transition beside `transform-origin`, the box needs a [`transform` list](#play-a-sequence-with-keyframes) at rest or in every choice of `animation`.
 - Linux draws a moving box where it is, and a press lands on it there. A `transform` list that leaves the box no area, such as `scaleX(0)`, hides it. `exact check linux` refuses `scale` in a `:hover`, `:active` or `:focus-visible` block of a box with a `transform` list, keyframes of `transform` or a `transform-origin`: put them on a box around that one. `exact check linux` refuses a transition of any other property by name, and a `rotate` about another axis than z. A `color` moves on the `text` itself, in a `transition` or in `keyframes`: a text that only inherits a changing color changes at once. A text inside it with a `color` of its own keeps that color. The check also refuses motion on a popover, except [its `visibility`](#hide-a-panel-after-it-has-closed), and on a sticky box, a row that a drag reorders, an `svg` and its shapes, text inside a paragraph and a box with a `gesture`: put it on a box inside or around that one. A `dialog` itself plays only `opacity`, from a `transition` or from the keyframes of its `animation`, which start each time it opens. It blocks the page from the first frame of the fade. Put other motion on a box inside the dialog.
-- On Linux, a row or another box of an app with a device-local collection moves like any other box. An app with an account, a collection and `app.ts`, Rust packages or queries, live activities, build facts, signed updates, server regions or a game cannot move its boxes yet. `exact check linux` names the part that prevents it. The window of a collection takes no gesture.
+- On Linux, an app with a device-local collection can move rows and other boxes unless it also uses `app.ts`. For an app with live Rust queries, [install its presenter with `query-motion`](rust-data.md#live-queries). Combining a collection with `app.ts` rules out both motion and `visibility`. So do drag and drop, an account, Rust packages, live activities, build facts, signed updates, server regions and games. The same applies to an app that calls `copyText` or uses a package such as `@exact/notifications` or `@exact/clipboard`, and to one whose translated text, `exactTime()` or `time` element makes the check report build facts. To hide an element in such an app, put it under an `if`. `exact check linux` names the part that prevents it. The window of a collection takes no gesture.
 
 This awning hangs from its top edge. Halfway through the change, the box has a shear of −1.5° and a vertical scale of 1.03. Press Swing again at that point and the awning returns to rest in 150 ms.
 
@@ -87,7 +87,26 @@ On iOS and macOS, choose either a transition or keyframes for the list. Put a ge
 
 ### Hide a panel after it has closed
 
-A box with `visibility="hidden"` keeps its place, but it is not drawn and takes no press, no focus and no place in the accessibility tree. A `transition` of `visibility` changes in one step, so a delay as long as the movement keeps the panel until it has moved away:
+A box with `visibility="hidden"` keeps its place, but it is not drawn and takes no press, no focus and no place in the accessibility tree. On iOS and macOS, bind `visibility` to state to hide a panel immediately. In this example, Settings disappears when you close the menu. Stays declares its own `visibility`, so you can still press it to reopen the menu.
+
+```contract
+component Drawer:
+  state open = true
+  action toggle:
+    open = !open
+  view:
+    column gap=12:
+      button "Menu" press=toggle
+      column visibility=(open ? "visible" : "hidden"):
+        button "Settings" press=toggle
+        button "Stays" press=toggle visibility="visible"
+```
+
+On iOS and macOS, set `visibility` on a page box, an image, a whole paragraph or a whole button or link. A button or link hides its icon and caption together. Put any content that needs to stay visible beside the control.
+
+Keep fields, switches, checkboxes, progress bars, scrollers, dialogs, popovers, native bars and menu commands outside the box. To hide a tab or its icon on iOS, set `appearance="none"` on the `row role="tablist"` so the page draws the tabs itself.
+
+On the web and Linux, a `transition` of `visibility` changes in one step. A delay as long as the movement keeps the panel visible until it has moved away.
 
 ```contract
 component Drawer:
@@ -103,10 +122,10 @@ component Drawer:
 
 - The list for `open` names no `visibility`, so an opening panel shows at once. Opening it again during the delay keeps it on screen.
 - With a duration instead of a delay, as in `visibility 600ms`, the box is visible for the whole time in both directions. `keyframes` take `visibility` too, and show the box between a `"visible"` and a `"hidden"` step.
-- The web and Linux play both. iOS, macOS and Windows refuse both and a `visibility` that changes. On Windows, put the panel under an `if` to remove it immediately.
+- iOS, macOS and Windows refuse `visibility` in transitions and keyframes. Windows also refuses a changing `visibility`. On Windows, put the panel under an `if` to remove it immediately.
 - On the web and Linux an element with `visibility="visible"` stays on the screen when the box around it hides. An element with its own `transition` of `visibility`, also through `all`, starts it when the box around it hides, so it leaves later.
 - On Linux both need plain boxes between the element and the hidden box. A button, a list, a scroller or a hint hides all of its content at once, and `exact check linux` refuses `visibility="visible"` in one that can be hidden: write `"unset"` there, or put the element beside the hidden one. It also refuses `visibility` on three elements. Close a `dialog`, or hide a box inside it. Set the `fill` and the `stroke` of a shape inside an `svg` to `"none"`. Put text inside a paragraph under an `if`, or give it `color="transparent"` to keep its room; a screen reader still reads transparent text. A sticky box, a row that a drag reorders, an `svg` and a box with a `gesture` take `visibility`, but no transition of it.
-- An open popover hides with the box around it, and by its own `visibility`. A menu stays open while it is hidden: Escape or a press outside closes it. Escape also reaches what is behind a hidden hint. The arrow keys of a menu go past an item that is hidden. A dialog that `showModal` opens shows, also from inside a hidden box.
+- On Linux an open popover hides with the box around it, and by its own `visibility`. A menu stays open while it is hidden: Escape or a press outside closes it. Escape also reaches what is behind a hidden hint. The arrow keys of a menu go past an item that is hidden. A dialog that `showModal` opens shows, also from inside a hidden box.
 
 On iOS and macOS, use an [exit animation](#exit-and-layout-animations) if only the picture needs to stay while the drawer closes. The panel leaves layout and stops taking input as soon as `open` becomes false. Its picture slides 100 points over the next 600 ms.
 
@@ -127,21 +146,29 @@ component Drawer:
           button "Settings" press=toggle
 ```
 
-On Android a canvas panel can hide and show, but at once and without a transition:
+On Android, use a [task](contract.md#timers) to hide the drawer 600 ms after the close starts. The button inside still accepts presses while the drawer moves. Reopening it cancels the task, so the old deadline cannot hide it.
 
 ```contract
-component App:
-  state open = false
+component Drawer:
+  state open = true
+  state hidden = false
+  task closing when !open:
+    after(600, hide)
+  action hide:
+    hidden = true
   action toggle:
     open = !open
+    hidden = false
   view:
     column gap=12:
       button "Menu" press=toggle
-      column visibility=(open ? "visible" : "hidden"):
+      column(width="15rem", visibility=(hidden ? "hidden" : "visible"), translate=(open ? "0 0" : "100px 0"), transition="translate 600ms, visibility 0s"):
         button "Settings" press=toggle
 ```
 
-Android hides the whole panel together. On Android canvas boxes, `collapse` keeps the same space as `hidden`. Use `visibility="unset"` on a child that should hide with it. Put a child that stays visible, a native view, a field or a canvas with a `surface` outside the panel. Apply `visibility` to a whole paragraph. To remove a single run, use an `if`. Android refuses delays and keyframes of `visibility`.
+The task and the slide use separate clocks. If you change the duration or turn off motion, adjust the task too. The explicit `visibility 0s` changes visibility as soon as `hidden` changes. You can also omit it.
+
+Android hides the whole panel together. On Android canvas boxes, `collapse` keeps the same space as `hidden`. Use `visibility="unset"` on a child that should hide with it. Put a child that stays visible, a native view, a field or a canvas with a `surface` outside the panel. Apply `visibility` to a whole paragraph. To remove a single run, use an `if`. Android refuses a delay, a positive duration or keyframes for `visibility`.
 
 Keyframes can hold a popover back after it opens. This menu shows 300 ms after the press, on the web and on Linux:
 
@@ -438,7 +465,79 @@ component App:
 - An `infinite` animation cannot follow a timeline (`lower-timeline-endless`).
 - The browser does not stop the motion for a person who asks for less. Turn it off as `Progress` does. With Reduce Motion on, iOS and macOS finish the animation at once. The element keeps the last keyframe with `forwards` or `both`, and its own style otherwise.
 
-On the other hosts, keep a header in view with `position="sticky"`, which works on every host. You can also store the offset from a [`scroll` event](interactions.md#scrolling) in state and style from it, except on Windows, which refuses the event. The web needs a choice between fixed values there, such as `opacity=(stuck ? 1 : 0)`.
+On Android and Linux, store the offset from a [`scroll` event](interactions.md#scrolling) in state and style from it. Windows refuses the event. The web can place an element that way with ``translate=`${x}px` `` and needs a choice between fixed values for other styles, such as `opacity=(stuck ? 1 : 0)`.
+
+### Keep the first column and the header in sight
+
+A wide table scrolls both ways. Put the vertical `list` inside a horizontal `scroll`, and the header above the list. The header then moves sideways with the rows and never scrolls up. A named timeline moves the first cell of each row by the distance scrolled, so the cell stays in place. This app does it on iOS and macOS, and in a browser that has [`scroll-timeline`](https://developer.mozilla.org/en-US/docs/Web/CSS/scroll-timeline):
+
+```contract
+keyframes hold:
+  from translate="0px 0"
+  to translate="4000px 0"
+
+style Sheet:
+  scroll-timeline="--sheet inline"
+
+style Held:
+  animation="hold 1s linear both"
+  animation-timeline="--sheet"
+  animation-range="0px 4000px"
+  @media (prefers-reduced-motion: reduce):
+    animation="none"
+
+component App:
+  state x = 0
+  state chosen = "Nothing"
+  action moved(left: number, top: number):
+    x = left
+  action choose(name: string):
+    chosen = name
+  view:
+    column height="100%":
+      text `${chosen} is chosen` padding=8
+      scroll class=Sheet scroll=moved overflow-x="scroll" overflow-y="hidden" flex=1 min-height=0:
+        column width="76rem" height="100%":
+          row height="2.5rem" align-items="center" background-color="light-dark(#e4ece6, #28352c)":
+            text "Item" class=Held translate=`${x}px` z-index=1 width="10rem" flex-shrink=0 padding-left=8 background-color="light-dark(#e4ece6, #28352c)"
+            for week in range(11) key=week:
+              text `Week ${week + 1}` width="6rem"
+          list virtualized=true listStyle="none" flex=1 min-height=0 aria-label="Items":
+            for r in range(200) key=r:
+              row height="2.5rem" align-items="center":
+                button `Item ${r + 1}` press=choose(`Item ${r + 1}`) class=Held translate=`${x}px` z-index=1 appearance="none" width="10rem" height="2.5rem" flex-shrink=0 text-align="left" padding-left=8 background-color="light-dark(#ffffff, #1c1c1e)"
+                for week in range(11) key=week:
+                  text `${(r + 1) * (week + 1)}` width="6rem"
+```
+
+- In `hold`, the end of the range is the distance that the cell moves. Make both the same number, and larger than the table is wide.
+- Give the held cells a background and a `z-index`, because the other cells pass under them.
+- iOS and macOS finish the animation at once with Reduce Motion on. `animation="none"` then leaves the place to `translate`, which follows the `scroll` event. While the animation runs, it replaces `translate`.
+- Keep the `column` with `height="100%"` around the `scroll`. Directly in a `main`, which ignores `flex=1` on its children, the list grows to its full length and the rows do not scroll.
+
+A browser without `scroll-timeline` plays the animation by the clock, and the column leaves the table. Android refuses the attribute. On both, `translate` can hold the column alone. Move `hold`, `Sheet` and `Held` to `columns.contract`, and import the styles in the app with `use { Sheet, Held } from "./columns.contract" by platform`. Then add this file as `columns.android.contract` and as `columns.web.contract`:
+
+```text
+style Sheet:
+  overflow-y="hidden"
+
+style Held:
+  z-index=1
+```
+
+What a reader sees:
+
+- **With the timeline**, the column stands still during a fast swipe. On iOS and macOS, a table pulled past its left or right edge takes the column along, and both spring back.
+- **With `translate` alone**, the column moves after the `scroll` event, at least a frame late. During a fast swipe it shakes, on Android by up to its own width, and it is in place again when the table stops. This is also what a person with Reduce Motion on sees.
+
+`position="sticky"` does not hold a column in this table on any host. `exact check` warns about a box that scrolls away despite it:
+
+| Host | Holds a `position="sticky"` box |
+| --- | --- |
+| Web | On every side, but only in its nearest scroller. For a row of the table above that is the `list`, which does not scroll sideways. |
+| iOS and macOS | With `top=0`, on a `header` directly in a `section` of a `list` |
+| Linux and Windows | With `top=0`, no other inset and no vertical margin |
+| Android | Never |
 
 ### Follow a drag
 

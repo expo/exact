@@ -94,18 +94,22 @@ fn android_app_rs_refuses_unsupported_combinations_and_admits_standalone() {
         legacy.findings
     );
 
-    // Standalone app.c passes check android; app.swift and duplicate compiled files are refused.
+    // Standalone app.c passes check android; app.swift and duplicate source ownership are refused.
     write("app.json", app_json);
     write(
         "app.c",
-        "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"greeting\");\n",
+        r#"#include "exact_types.h"
+typedef struct { int unused; } App;
+static void greeting(App *a, exact_call *call) { (void)a; exact_answer_greeting(call, exact_str_lit("ok")); }
+EXACT_EXPORT(App, greeting);
+"#,
     );
     let dup = run(&["check", "android"]);
     assert_eq!(dup.result["ok"], false);
     assert!(
-        dup.findings
-            .iter()
-            .any(|f| f.message.contains("only one compiled code file")),
+        dup.findings.iter().any(|f| f.message.contains("app.rs")
+            && f.message.contains("app.c")
+            && f.message.contains("greeting")),
         "{:?}",
         dup.findings
     );
@@ -234,20 +238,27 @@ impl CheckApp {
         coll.findings
     );
 
-    // Restore clean contract and verify duplicate compiled files and `app.swift` are refused on web.
+    // Restore clean contract and verify duplicate source ownership and `app.swift` are refused on web.
     std::fs::write(root.join("app.contract"), contract).unwrap();
     std::fs::write(
         root.join("app.c"),
-        "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"greeting\");\n",
+        r#"#include "exact_types.h"
+typedef struct { int unused; } App;
+static void greeting(App *a, exact_call *call) { (void)a; exact_answer_greeting(call, exact_str_lit("ok")); }
+EXACT_EXPORT(App, greeting);
+"#,
     )
     .unwrap();
     for verb in ["check", "build"] {
         let dup = crate::run(&[verb.into(), "web".into()], root);
-        assert_ne!(dup.exit_code, 0, "{verb} web with app.rs + app.c must fail");
+        assert_ne!(
+            dup.exit_code, 0,
+            "{verb} web with duplicate greeting in app.rs + app.c must fail"
+        );
         assert!(
-            dup.findings
-                .iter()
-                .any(|f| f.message.contains("only one compiled code file")),
+            dup.findings.iter().any(|f| f.message.contains("app.rs")
+                && f.message.contains("app.c")
+                && f.message.contains("greeting")),
             "{verb}: {:?}",
             dup.findings
         );
@@ -350,18 +361,34 @@ fn best(orders: Rows<'_, Order>, min_price: f64) -> f64 {
         );
     }
 
-    // Non-Rust compiled files beside app.ts importing exact:app or exact:table are refused naming the file.
+    // Direct-only app.c is also accepted by all four hosts.
     std::fs::remove_file(root.join("app.rs")).unwrap();
+    write(
+        "app.c",
+        r#"#include "exact_types.h"
+static double best(OrderRows orders, double min_price) {
+    (void)orders; (void)min_price;
+    return 0.0;
+}
+EXACT_EXPORT_DIRECT(best);
+"#,
+    );
+    for target in ["macos", "ios", "android", "web"] {
+        let ok = crate::run(&["check".into(), target.into()], root);
+        assert_eq!(
+            ok.exit_code, 0,
+            "exact check {target} with app.c direct failed: {:?}",
+            ok.findings
+        );
+    }
+    std::fs::remove_file(root.join("app.c")).unwrap();
+
+    // Non-direct compiled files (Swift, Kotlin) beside app.ts importing exact:app or exact:table are refused naming the file.
     write(
         "app.json",
         r#"{"app":{"id":"dev.exact.directcheck","name":"DirectCheck"},"host":{"macos":{"minimumOS":"15.0"},"ios":{"minimumOS":"18.0"}}}"#,
     );
-    let non_rust: &[(&str, &str, &[&str])] = &[
-        (
-            "app.c",
-            "EXACT_EXPORT(a, b, c, d, \"desktopOnly\");\n",
-            &["macos", "ios", "android", "web", "linux", "windows"],
-        ),
+    let non_direct: &[(&str, &str, &[&str])] = &[
         (
             "app.swift",
             "let exactApp = exactExport(Orders.self, \"desktopOnly\")\n",
@@ -373,7 +400,7 @@ fn best(orders: Rows<'_, Order>, min_price: f64) -> f64 {
             &["android", "web"],
         ),
     ];
-    for &(file, body, targets) in non_rust {
+    for &(file, body, targets) in non_direct {
         write(file, body);
         for &target in targets {
             let out = crate::run(&["check".into(), target.into()], root);
@@ -537,17 +564,17 @@ fn desktop_app_code_check_admits_standalone_and_refuses_unsupported_combinations
         std::fs::remove_file(root.join("app.ts")).unwrap();
         write("app.contract", contract);
 
-        // Duplicate compiled files refused.
+        // Two compiled files claiming the same source are refused.
         write(
             "app.c",
-            "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"greeting\");\n",
+            "#include \"exact_types.h\"\ntypedef struct { int unused; } App;\nstatic void greeting(App *a, exact_call *c) { (void)a; exact_answer_greeting(c, exact_str_lit(\"c\")); }\nEXACT_EXPORT(App, greeting);\n",
         );
         let dup = run(&["check", host]);
         assert_eq!(dup.result["ok"], false, "{host} duplicate");
         assert!(
             dup.findings
                 .iter()
-                .any(|f| f.message.contains("only one compiled code file")),
+                .any(|f| f.message.contains("both answer") && f.message.contains("greeting")),
             "{host}: {:?}",
             dup.findings
         );
@@ -851,7 +878,7 @@ impl FieldbookApp {
     std::fs::remove_file(root.join("app.rs")).unwrap();
     write(
         "app.c",
-        "EXACT_EXPORT(app_open, app_turn, app_release, app_close, \"greeting\");\n",
+        "#include \"exact_types.h\"\ntypedef struct { int unused; } App;\nstatic void greeting(App *a, exact_call *c) { (void)a; exact_answer_greeting(c, exact_str_lit(\"c\")); }\nEXACT_EXPORT(App, greeting);\n",
     );
 
     for host in ["linux", "windows"] {
@@ -1130,4 +1157,26 @@ impl App {
         build_out.to_str().unwrap(),
     ]);
     assert_eq!(built.exit_code, 0, "{}", all_messages(&built));
+}
+
+/// An app without a mutation or a request also runs its code on the phone.
+#[cfg(target_os = "macos")]
+#[test]
+fn ios_checks_an_app_c_whose_answers_never_change() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.trips","name":"Trips"}}"#,
+    );
+    write(
+        "app.contract",
+        "component App:\n  resource n = trips() as shape number\n  view:\n    text `${n} trips`\n",
+    );
+    write(
+        "app.c",
+        "#include \"exact_types.h\"\ntypedef struct { int unused; } App;\nstatic void trips(App *app, exact_call *call) { (void)app; exact_answer_trips(call, 2.0); }\nEXACT_EXPORT(App, trips);\n",
+    );
+    let out = crate::run(&["check".into(), "ios".into()], app.path());
+    assert_eq!(out.result["ok"], true, "{:?}", out.findings);
 }

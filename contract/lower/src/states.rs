@@ -38,7 +38,7 @@ const RUNNER_ROWS: [&str; 6] = [
 /// The rows `:hover` and `:focus-visible` take. Their `color` reaches the
 /// subtree as the node's own does (a descendant that writes its own keeps
 /// it). The web draws them; the other hosts show the resting style.
-const HOST_ROWS: [&str; 11] = [
+pub(crate) const HOST_ROWS: [&str; 11] = [
     "scale",
     "background-color",
     "color",

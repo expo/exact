@@ -60,6 +60,8 @@ mod held_items;
 mod held_widths;
 #[path = "edited_and_fresh/images.rs"]
 mod images;
+#[path = "edited_and_fresh/kept_rows.rs"]
+mod kept_rows;
 #[path = "edited_and_fresh/least_sizes.rs"]
 mod least_sizes;
 #[path = "edited_and_fresh/left_waiting.rs"]
@@ -215,6 +217,8 @@ fn insert(tree: &mut SimpleTree, parent: Option<NodeKey>, node: &Node, all: &mut
 enum Edit {
     Style(usize, BoxStyle),
     Text(usize, i32),
+    /// The window gets this width.
+    Window(i32),
     /// Puts the box into the box at the second index, at a place among its children.
     Move(usize, usize, usize),
     /// Adds a box, whose index is the next one, at the end of the box at this index.
@@ -285,6 +289,7 @@ fn job_after(
     let (mut tree, mut all) = (SimpleTree::default(), vec![]);
     insert(&mut tree, None, root, &mut all);
     let words = images::source;
+    let mut space = space.clone();
     if fresh {
         let one_by_one = edits.iter().flat_map(|edit| match edit {
             Edit::Together(edits) | Edit::AtOnce(edits) => &edits[..],
@@ -300,6 +305,7 @@ fn job_after(
                 Edit::Move(i, parent, at) => tree.reparent(all[*i], all[*parent], *at),
                 Edit::Add(parent, s) => all.push(tree.insert(Some(all[*parent]), s.clone())),
                 Edit::Remove(i) => tree.remove(all[*i]),
+                Edit::Window(width) => space = in_width(*width),
                 Edit::Undone(_) | Edit::Together(_) | Edit::AtOnce(_) => {}
             }
         }
@@ -327,6 +333,7 @@ fn job_after(
                 None => {}
                 Some(Edit::Style(i, s)) => job.txn_set_style(all[*i], s.clone()),
                 Some(Edit::Text(i, n)) => job.txn_set_leaf(all[*i], words(*n)),
+                Some(Edit::Window(width)) => space = in_width(*width),
                 Some(Edit::Move(i, parent, at)) => {
                     job.txn_reparent(all[*i], all[*parent], *at);
                 }

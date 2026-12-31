@@ -57,7 +57,7 @@ pub use images::{
     emit_edges, image_loader_swift, plan_uses_image_load, uses_image_data, ImageEvents,
 };
 mod origin;
-pub use origin::{admit_ios_collection, collection_declaration_range, fixed_answers};
+pub use origin::{admit_ios_collection, admit_ordinary, collection_declaration_range};
 mod linked;
 mod list_placement;
 mod moments;
@@ -146,6 +146,7 @@ pub mod streams;
 mod system_colours;
 mod vectors;
 pub mod wakelock;
+pub mod wall_clock;
 
 #[cfg(all(test, target_os = "macos"))]
 mod extension_tests;

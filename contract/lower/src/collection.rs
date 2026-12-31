@@ -752,6 +752,14 @@ impl Lowerer<'_> {
         };
         let slot = self.slots[i];
         let ty = self.b.plan().slot(slot).ty;
+        if self
+            .list_actions
+            .targets
+            .values()
+            .any(|menu| menu.state == slot)
+        {
+            return err("lower-attr-type", "Use separate states for list `bind` and menu `bind` so opening the menu preserves selection.", a.span);
+        }
         let anchor = format!("@anchor_{name}");
         if self.list_anchors.iter().any(|(state, _)| *state == i) {
             return err(
@@ -886,7 +894,7 @@ impl Lowerer<'_> {
             }
             self.check_row_keys(keep, children, scope)?;
         }
-        if let Some(bind) = literal(attrs, "bind") {
+        if let Some(bind) = literal(attrs, "bind").filter(|_| tag == "list") {
             if !virtualized {
                 return err(
                     "lower-list-virtualized",

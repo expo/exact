@@ -410,6 +410,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
                  @MainActor @inline(__always) func queueButtonFaceSizeHook(_ view: SessionView, _ node: UInt32, _ generation: UInt32, _ source: String, _ size: CGSize?) { view.reportButtonFaceSize(node, generation, source, size) }\n"
             ];
             self.symbol_value => [include_str!("../../../image-pipeline/SymbolValue.swift")];
+            self.symbol_modes => [include_str!("../../../image-pipeline/SymbolModes.swift")];
             self.symbol_scale => [include_str!("../../../image-pipeline/SymbolScale.swift")];
             self.symbol_replace => [include_str!("../../../symbol-replace/Image.swift")];
             self.symbol_replace && self.button => [include_str!("../../../symbol-replace/Button.swift")];

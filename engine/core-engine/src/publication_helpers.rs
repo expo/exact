@@ -122,6 +122,38 @@ impl<const SELECT: u32> Sites<SELECT> {
             .and_then(|list| self.site(core, list).map(|(_, site)| site.declaration))
     }
 
+    #[cfg(exact_native)]
+    pub(super) fn publish_href(
+        &self,
+        core: &exact_core::CoreSession,
+        id: SlotId,
+        sides: &mut exact_scene::Sides,
+        node: u32,
+        href: String,
+        springload: bool,
+    ) -> Result<(), String> {
+        let _ = (core, id);
+        let external = !href.starts_with('/') || href.starts_with("//");
+        if external && !exact_core_plan::valid_href_scheme(&href) {
+            return Err(format!(
+                "href `{href}` needs an absolute app path or URL; write a path starting / or include the URL scheme"
+            ));
+        }
+        let springload = !external && springload;
+        let link = exact_scene::Href::new(node, external.into(), springload.into());
+        // UIKit follows an href before delivering the press with its modifiers.
+        #[cfg(all(target_os = "ios", exact_list_selection, exact_list_primary))]
+        let primary = self
+            .row_list(core, id)
+            .is_some_and(|id| self.primary_list(id));
+        #[cfg(not(all(target_os = "ios", exact_list_selection, exact_list_primary)))]
+        let primary = false;
+        if !primary {
+            insert(sides, link, href);
+        }
+        Ok(())
+    }
+
     #[cfg(all(exact_native, exact_list_selection, exact_list_primary))]
     pub(super) fn primary_list(&self, declaration: u32) -> bool {
         self.plan
@@ -198,7 +230,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 &self.plan,
                 Site::with_styles::<SELECT>(&self.plan, declared, None, self.clips, self.stacking),
                 None,
-                self.hidden_text,
+                self.hidden_text(),
             )
             .ok()
         };

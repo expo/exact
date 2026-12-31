@@ -177,7 +177,7 @@ struct Frame<V> {
     volatile: bool,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(super) struct Part<V> {
     item: Option<V>,
     first_else: bool,
@@ -280,8 +280,21 @@ impl<V: Clone + Default> Siblings<V> {
 
     fn part(path: &str) -> Part<V> {
         Part {
+            item: None,
+            first_else: false,
             path: Rc::from(path),
-            ..Part::default()
+            reads: None,
+            one: None,
+            children: None,
+            leaves: None,
+            bytes: 0,
+            outer: 0,
+            rows: 0,
+            old_rows: 0,
+            reuse: false,
+            partial: false,
+            flat: false,
+            volatile: false,
         }
     }
 
@@ -402,8 +415,19 @@ impl<V: Clone + Default> Siblings<V> {
             .zip(paths)
             .take_while(|(p, key)| &*p.path == key.as_str())
             .count();
-        if prefix < self.parts.len() {
-            // On a trim the last surviving row carries the old count.
+        if prefix < self.parts.len() && prefix == paths.len() && prefix > 0 {
+            // Every survivor stands. One part without rows counts those that left, and
+            // renders should its key return.
+            let mut left = Self::part(&self.parts[prefix].path);
+            left.volatile = true;
+            for part in self.parts.drain(prefix..) {
+                left.old_rows += part.rows;
+                self.retired.push(part.path);
+            }
+            if left.old_rows != 0 {
+                self.parts.push(left);
+            }
+        } else if prefix < self.parts.len() {
             let start = prefix.min(paths.len().saturating_sub(1));
             let mut end = self.parts.len();
             if end == paths.len() {
@@ -425,7 +449,7 @@ impl<V: Clone + Default> Siblings<V> {
                 self.parts[start].rows = rows;
             }
         }
-        if self.parts.len() != paths.len() {
+        if self.parts.len() < paths.len() {
             let tail = &paths[self.parts.len()..];
             self.parts.reserve_exact(tail.len());
             self.parts.extend(tail.iter().map(|path| Self::part(path)));

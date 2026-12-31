@@ -104,7 +104,9 @@ fn seeded_touching_parts_play_through_and_a_repeat_stays_inside_its_bounds() {
     with_clip(|playback, track, rx| {
         let (mut pictures, seek) = (playback.pictures(), playback.seeker());
         let mut wanted = part(0., 2.5, false);
+        wanted.current = Some(0.);
         let (mut ends, mut wraps) = (0, 0);
+        let mut transitions = Vec::new();
         let mut frames = Vec::new();
         let start = Instant::now();
         let limit = start + Duration::from_secs(25);
@@ -151,8 +153,19 @@ fn seeded_touching_parts_play_through_and_a_repeat_stays_inside_its_bounds() {
             }
             match event {
                 Some(AudioEvent::Error | AudioEvent::RateRefused) => panic!("playback failed"),
+                Some(AudioEvent::Play) => transitions.push("play"),
+                Some(AudioEvent::Playing(_)) => transitions.push("playing"),
+                Some(AudioEvent::Pause) => transitions.push("pause"),
+                Some(AudioEvent::Seeked) => transitions.push("seeked"),
                 Some(AudioEvent::Ended) => {
                     ends += 1;
+                    let expected: &[&str] = match ends {
+                        1 => &["play", "playing"],
+                        2 => &["pause"],
+                        _ => &["play", "playing", "seeked", "pause"],
+                    };
+                    assert_eq!(transitions, expected);
+                    transitions.clear();
                     println!("{} ms ended {ends}", start.elapsed().as_millis());
                     match ends {
                         1 => assert!(frames.last().is_some_and(|n| (73..=77).contains(n))),

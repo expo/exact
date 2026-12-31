@@ -1,5 +1,6 @@
 //! The navigation tree of a scene: its routes, their bars and the controls in them.
 use super::*;
+use std::rc::Rc;
 
 mod items;
 #[cfg(exact_route_flights)]
@@ -74,7 +75,8 @@ pub(crate) struct NavUpdate {
 #[derive(Clone, Default)]
 pub(crate) struct Navigation {
     column_routes: Box<[u32]>,
-    pub(crate) nodes: BTreeMap<u32, NavProps>,
+    /// A staged copy shares each node with the published tree until an update changes it.
+    pub(crate) nodes: BTreeMap<u32, Rc<NavProps>>,
     pub(crate) routes: BTreeMap<u32, NavRoute>,
     names: NamedNodes,
     #[cfg(exact_route_flights)]
@@ -362,7 +364,7 @@ impl Navigation {
     pub fn apply(&mut self, node: u32, update: NavUpdate) {
         #[cfg(exact_route_flights)]
         self.shared.set(node, update.shared);
-        let held = self.nodes.entry(node).or_default();
+        let held = Rc::make_mut(self.nodes.entry(node).or_default());
         if held.name != update.props.name {
             remove_named_node(&mut self.names, held.name.take(), node);
             if let Some(name) = &update.props.name {
@@ -381,7 +383,7 @@ impl Navigation {
         #[cfg(exact_route_flights)]
         self.shared.set(node, None);
         self.routes.remove(&node);
-        let name = self.nodes.remove(&node).and_then(|n| n.name);
+        let name = self.nodes.remove(&node).and_then(|n| n.name.clone());
         remove_named_node(&mut self.names, name, node);
     }
 
@@ -816,7 +818,11 @@ impl RouteTree<'_> {
         };
         let is =
             |id: PropId, word| matches!(props.get(id as u16), Some(Value::Str(s)) if *s == word);
-        let stacked = u32::from(is(PropId::SearchBarPlacement, "stacked")) << 16;
+        let placement = match props.get(PropId::SearchBarPlacement as u16) {
+            Some(Value::Str(value)) if *value == "stacked" => 1 << 16,
+            Some(Value::Str(value)) if *value == "button" => 1 << 28,
+            _ => 0,
+        };
         let keep_bar = matches!(
             props.get(PropId::HidesNavigationBar as u16),
             Some(Value::Bool(false))
@@ -825,7 +831,7 @@ impl RouteTree<'_> {
         // from the implicit keyboard of an ordinary search input.
         let authored = |id: PropId| u32::from(matches!(props.get(id as u16), Some(Value::Str(_))));
         let flags = sticky
-            | stacked
+            | placement
             | (u32::from(keep_bar) << 27)
             | (authored(PropId::InputMode) << 3)
             | (authored(PropId::Autocorrect) << 4);

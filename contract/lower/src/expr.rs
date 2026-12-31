@@ -240,13 +240,19 @@ pub(crate) struct FnBudget {
     chain: Vec<String>,
     expansions: u32,
     steps: u32,
+    /// The most `fn`s inside one another since the innermost shared body began.
+    deepest: usize,
     /// What each `fn` expanded for that call: its own steps, and its calls.
     spent: std::collections::BTreeMap<String, (u32, u32)>,
-    shared: std::collections::HashMap<String, Option<(exact_plan::FunctionsId, u32)>>,
+    shared: std::collections::HashMap<String, functions::Shared>,
+    /// Whether the body being compiled can call a body on evaluator steps
+    /// ([`Lowerer::sharing_general`]).
+    general: bool,
     ternary_types: std::collections::HashMap<*const Expr, Option<Ty>>,
 }
 
-const MAX_FN_DEPTH: usize = 32;
+/// Counted from the call outside every `fn`, so one `fn` more is inside another.
+const MAX_FN_DEPTH: usize = exact_plan::MAX_FUNCTION_DEPTH - 1;
 const MAX_FN_EXPANSIONS: u32 = 4096;
 const MAX_FN_STEPS: u32 = 32_768;
 
@@ -632,6 +638,12 @@ fn compile_call(
     span: contract_syntax::Span,
     ValueScope(scope, locals, motion): ValueScope<'_>,
 ) -> Result<Ty, LowerError> {
+    if let ("$shortcut", [Expr::Str(text, _)]) = (name, args) {
+        if !l.directional_shortcut(asm, text, None, scope, locals)? {
+            asm.str(l.b.str(text));
+        }
+        return Ok(Ty::String);
+    }
     if let (contract_syntax::ARRAY_FROM_LENGTH, [text]) = (name, args) {
         compile(l, asm, text, scope, locals)?;
         l.b.count_scalars(asm);
@@ -684,6 +696,28 @@ fn compile_call(
     }
     if name == "formatId" && !l.fns.contains_key(name) {
         return crate::tagged_enums::compile_format_id(l, asm, args, span, scope, locals);
+    }
+    if matches!(name, "@sidebarSmall" | "@sidebarLarge") {
+        let plan = l.b.plan();
+        let key = exact_plan::Plan::SIDEBAR_SIZE;
+        let id = if let Some(index) = plan.resources.iter().position(|r| plan.str(r.name) == key) {
+            exact_plan::ResourcesId(index as u32)
+        } else {
+            let declared = plan
+                .sources
+                .iter()
+                .any(|s| plan.str(s.name) == "exactViewport");
+            let flag = l.ty_id(&Ty::Bool)?;
+            let ty =
+                l.b.record(key, &[("@sidebarSmall", flag), ("@sidebarLarge", flag)]);
+            if !declared {
+                l.b.source("exactViewport", &[], ty);
+            }
+            l.b.resource(key, "exactViewport", &[], ty, None)
+        };
+        asm.load_resource(id);
+        asm.field(if name == "@sidebarSmall" { 0 } else { 1 });
+        return Ok(Ty::Bool);
     }
     if name == "splitCollapsed" && !l.fns.contains_key(name) {
         let [_, Expr::Str(route, _)] = args else {
@@ -851,6 +885,9 @@ fn compile_call(
         return record(l, asm, name, args, scope, locals);
     }
     if let (contract_types::BUILTIN_SOME, [value]) = (name, args) {
+        if let Some(choice) = contract_types::optional_choice(value, scope, &l.types.shapes) {
+            return compile(l, asm, &choice, scope, locals);
+        }
         let held = compile(l, asm, value, scope, locals)?;
         if matches!(held, Ty::Option(_)) {
             return Ok(held);
@@ -867,7 +904,7 @@ fn compile_call(
                 return compile_value(l, asm, &value, scope, locals, motion);
             }
         }
-        let share = !motion && l.fn_budget.shared.contains_key(name);
+        let share = !motion && l.fn_budget.shares(name);
         let base = *locals;
         let param_tys = l.types.shapes.fns[name].0.clone();
         let mut params = Vec::new();
@@ -882,7 +919,7 @@ fn compile_call(
         }
         l.fn_budget.enter(name, span)?;
         let body = if share {
-            functions::call(l, asm, f, span)
+            functions::call(l, asm, (f, shared), span)
         } else {
             // Inline bodies see only their own parameters (LLP 1017 P5).
             let note = exact_plan::asm::Expansion {
@@ -949,13 +986,23 @@ fn compile_call(
         args,
         l.cx.shortcut_platform.filter(|host| *host != "web"),
     ) {
-        asm.str(l.b.str(&exact_stdlib::shortcut::label(chord, host)));
+        if !matches!(host, "ios" | "macos")
+            || !l.directional_shortcut(asm, chord, Some(host), scope, locals)?
+        {
+            let key = chord.strip_prefix("Physical+").unwrap_or(chord);
+            asm.str(l.b.str(&exact_stdlib::shortcut::label(key, host)));
+        }
         return Ok(Ty::String);
     }
     let base = *locals;
     let mut given = Vec::with_capacity(args.len());
     let zoned = crate::formats::zoned(l, asm, f, args, scope, locals)?;
     for a in &args[zoned..] {
+        if let (Stdlib::FormatShortcut, Expr::Str(chord, _)) = (f, a) {
+            asm.str(l.b.str(chord.strip_prefix("Physical+").unwrap_or(chord)));
+            given.push(Ty::String);
+            continue;
+        }
         given.push(compile(l, asm, a, scope, locals)?);
     }
     // The defaults of trailing optional parameters the call omitted

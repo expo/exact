@@ -40,7 +40,7 @@ Follow [Install Exact](../start.md#install-exact). The `exact` command looks bes
 cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,wayland-desktop --bins
 ```
 
-The `linux` profile makes the presenters smaller, and an app with a smaller presenter opens sooner the first time it runs. The `wayland-desktop` feature lets a [plain app draw its own window](#run-and-build-the-app) and adds about 2 MB to every app you build. Leave it out if your apps open in GTK windows.
+The `linux` profile keeps the presenters small, and compiles for speed what a page waits for while it opens. The `wayland-desktop` feature lets a [plain app draw its own window](#run-and-build-the-app) and adds about 2 MB to every app you build. Leave it out if your apps open in GTK windows.
 
 `exact setup` then reports `linux ready`. Until then it reports `linux unavailable` and names the presenter it is missing, such as `exact-linux-desktop`. On a computer other than Linux x86-64, it reports that Linux builds need one. Apps that use optional Linux capabilities such as collections or accounts need the matching Cargo features from [host/linux/Cargo.toml](https://github.com/expo/exact/blob/main/host/linux/Cargo.toml).
 
@@ -105,7 +105,7 @@ An app with [a canvas that its own Rust and shaders draw](../../../../contract/r
 
 ## Play a video
 
-A window plays the `.mp4`, `.m4v`, `.mov` and `.webm` files of the app, and [streams and files from the web](#play-a-stream). This one keeps two moves of a character in one file. Press Wave, and the wave starts on the frame after the last one of the waiting move:
+A window plays the `.mp4`, `.m4v`, `.mov` and `.webm` files of the app, [streams and files from the web](#play-a-stream), and [the addresses in a feed](#play-a-feed). This one keeps two moves of a character in one file. Press Wave, and the wave starts on the frame after the last one of the waiting move:
 
 ```contract
 component App:
@@ -128,8 +128,9 @@ component App:
 
 [Play video and audio](../../../@main/modules/BUILTINS.md#play-video-and-audio) explains the parts of a file. On Linux:
 
-- Write `src` as a literal or a choice of literals. Each is a file below `assets/` or an `https` address. For tests, `http://127.0.0.1` and `http://[::1]` work too. `exact build linux` copies the files beside `app`, so keep them together.
-- `exact check linux` refuses an address from data, `poster`, `playbackRate`, and every `controls` value except the literal `false`. Put Play and Pause on buttons that change `paused`.
+- Write `src` as a file below `assets/`, an `https` address, or a choice of these. For tests, `http://127.0.0.1` and `http://[::1]` work too. `exact build linux` copies the files beside `app`, so keep them together.
+- `playbackRate` goes from 0.25 to 4, and the sound keeps its pitch. `poster` takes what the `src` of an `image` takes, except a `symbol:`.
+- `exact check linux` refuses `ratechange` and every `controls` value except the literal `false`. Put Play, Pause and the speed on buttons that change `paused` and `playbackRate`.
 - A video hears `play`, `playing`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`. `fastSeek` and `currentTime` move it.
 - An app with live activities, signed updates, server regions, a game or `"renderer": "uniform"` plays no video.
 
@@ -192,6 +193,40 @@ component App:
 After the start, the player measures the connection and can switch to any rendition. If the data runs out, the picture stops until more has come, and `playing` runs again. A repeat or a new part of a web video loads that part first, so the picture can rest for a moment there and `playing` runs each time.
 
 The `.deb` of such an app also installs `gstreamer1.0-plugins-bad`, which reads the segments of most streams. To run the app in another way, install that package too.
+
+### Play a feed
+
+An address can also come from data. It must be on a server that the app reads with a `fetch` or a `source`, as the address of a picture from data must. This app plays a clip after a click and offers double speed:
+
+```contract
+type Clip = { id: string, title: string, url: string, cover: string }
+
+source feed() -> Clip[]:
+  url "https://example.com/feed.json"
+
+component App:
+  state current = ""
+  state speed = 1
+  resource clips = feed()
+  action play(id: string):
+    current = id
+  action stop:
+    current = ""
+  action faster:
+    speed = speed == 1 ? 2 : 1
+  view:
+    column:
+      button `Speed ${speed}×` press=faster
+      list virtualized=true height=600 estimated-item-height=240:
+        for clip in clips key=clip.id:
+          column height=240:
+            video clip.url poster=clip.cover paused=(current != clip.id) playbackRate=speed ended=stop width=320 height=180 object-fit="cover"
+            button clip.title press=play(clip.id)
+```
+
+The poster shows until the clip plays or moves, and stays if the clip cannot play. A row that leaves the list stops its player. If the row returns, its clip starts again.
+
+For an address on another server, the window shows the poster, runs the action of `error`, and prints the address. If your clips are on a server of their own, such as a CDN, the app also has to read something there with a `resource`. A `source` that nothing reads does not count. The rule covers the address in the data. A redirect or a playlist can lead to other servers.
 
 ## Put an icon in the panel
 
@@ -508,9 +543,33 @@ component App:
 ```
 
 - **Other formats.** The decoder also gets a picture from the web, or a chosen file, in a format that Linux does not know, such as JPEG XL. It never gets a PNG, a JPEG or a WebP, even a damaged one. The app's package takes only PNG, JPEG, WebP, SVG, HEIC and AVIF files.
-- **Declared sources.** The decoder does not read the pictures of a [`source` that returns an `Image`](../contract.md#show-a-picture-that-needs-a-header). They need a format that the computer reads.
-- **Limits.** A picture from the web, the package or a chosen file can have 8 MiB, and one that the module saved 32 MiB. A HEIC or AVIF photo can have at most 8 MiB from any source. The original and the decoded picture can each have 16 megapixels and 8192 pixels on a side.
+- **Declared sources.** The decoder also reads the pictures of a [`source` that returns an `Image`](../contract.md#show-a-picture-that-needs-a-header), as in the example below. It gets each one twice: first with a target of 1 by 1, for the `width` and `height` of the resource, and then with the size of the box. A decoder that can make a small picture quickly should do so. If it answers an error, the resource fails with the code `error` and `exact dev linux` prints the reason.
+- **Limits.** A picture from the web, a declared source, the package or a chosen file can have 8 MiB, and one that the module saved 32 MiB. A HEIC or AVIF photo can have at most 8 MiB from any source. The original and the decoded picture can each have 16 megapixels and 8192 pixels on a side.
 - **More than one decoder.** Linux asks the modules in the alphabetical order of their names until one answers something other than `None`. So one module can read HEIC and another JPEG XL. If two read the same format, the first name wins, also when it answers an error.
+
+This page sends a token with its request for the photo. The same decoder reads the answer:
+
+```contract
+use still from "local/snapshots"
+
+source photo(id: string, token: string) -> Image:
+  url "https://photos.example/{id}"
+  header "Authorization" "Bearer {token}"
+
+component App:
+  state token = "demo"
+  resource shot = still(number=1) as shape string else empty()
+  resource lake = photo("IMG_0001.heic", token)
+  view:
+    main:
+      if failed(lake):
+        text "This photo cannot be shown"
+      elif !pending(lake):
+        image lake.src alt="The lake at dawn" width=100 height=100
+        text `${lake.width} by ${lake.height} pixels`
+      if shot != "":
+        image shot alt="Camera still" width=100 height=100
+```
 
 ## Signed updates
 
