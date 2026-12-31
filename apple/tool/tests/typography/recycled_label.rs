@@ -1102,6 +1102,7 @@ fn a_button_title_collapses_the_spaces_that_layout_collapses() {
             r#"
 enum SceneTable {{ case textstyle, textcolour }}
 struct ExactSceneTextStyle {{ let whitespace: UInt32 }}
+func titleWhiteSpace(_ style: ExactSceneTextStyle) -> UInt32 {{ style.whitespace }}
 struct ExactSceneTextColour {{}}
 struct Snapshot {{
   let mode: UInt32
