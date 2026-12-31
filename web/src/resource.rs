@@ -902,7 +902,7 @@ impl<'a> NodeContext<'a> {
                     event
                 }
                 Ok(event) if node.node_type == NodeType::Video as u8 => {
-                    census.media.recorded.player_event(event)
+                    census.media.recorded.player_event(plan, event)
                 }
                 Ok(event) if node.node_type == NodeType::Text as u8 => events::on_text(plan, event),
                 Ok(event) if crate::projection::nodes::several(plan, node_site) => {
@@ -1405,7 +1405,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
         let source = optional(extended || !plan.refusals.is_empty(), || {
             format!("source:{},", quote(plan.str(r.source)))
         });
-        js.push_str(&format!("{{{source}value:{initial},pending:false,failed:false,failure:null,gate:{},decode:v=>{},{request}}},",crate::mutation::resource_gate(&gate,&initial),decode(plan,r.ty,&sources::selected(plan,fetch.pointer,"v"),extended.then(|| plan.str(r.name)))?));
+        js.push_str(&format!("{{{source}value:{initial},pending:false,failed:false,failure:null,gate:{},decode:v=>{},{request}}},",crate::mutation::resource_gate(&gate,&initial),sources::decode_answer(plan,r,&sources::selected(plan,fetch.pointer,"v"),extended.then(|| plan.str(r.name)))?));
         let key = format!("resource {id}");
         if !census.drops(&key) {
             census.record(key, "script");

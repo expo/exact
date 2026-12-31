@@ -3,7 +3,7 @@
 
 use exact_core::SmallSort;
 use exact_core_data::{Answer, Failure, FetchLink, HttpRequest};
-use exact_js_value::{PlanShapes, Shape};
+use exact_js_value::{mended, PlanShapes, Shape};
 
 mod select;
 use exact_plan::{FetchesRow, Plan, TypesId, Value};
@@ -258,6 +258,18 @@ fn page<const REPORT: bool>(
     body: &[u8],
     budget: (u64, usize),
 ) -> Answer {
+    mended::read(plan, row, ty, body, |body| {
+        page_of::<REPORT>(plan, row, ty, body, budget)
+    })
+}
+
+fn page_of<const REPORT: bool>(
+    plan: &Plan,
+    row: &FetchesRow,
+    ty: TypesId,
+    body: &[u8],
+    budget: (u64, usize),
+) -> Answer {
     let left = std::cell::Cell::new(Ok(budget));
     let (value, _) = with_selection(plan, row, ty, None, |sel| {
         select::select_with(
@@ -318,7 +330,10 @@ fn reply(
     body: &[u8],
     held: Option<&Value>,
 ) -> Option<Value> {
-    decode(plan, row, ty, body, held).0
+    mended::read(plan, row, ty, body, |body| {
+        decode(plan, row, ty, body, held).0.ok_or(())
+    })
+    .ok()
 }
 
 /// The reply projected against the destination type, with the work it took. What it

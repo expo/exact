@@ -5,6 +5,7 @@ use exact_plan::{EventKind, NodesRow, Opcode};
 
 pub(crate) const SVG: &str = "http://www.w3.org/2000/svg";
 pub(crate) const HTML: &str = "http://www.w3.org/1999/xhtml";
+/// The box of a video whose parts can play on separate elements in its shadow.
 pub(crate) const CUTS: &str = "exact-video";
 const SELECT_ROLE: &str = "combobox";
 pub(crate) const FILE_INPUT: &str =
@@ -48,6 +49,7 @@ pub(crate) fn default_css(kind: NodeType, tag: &str, explicit_overflow: bool) ->
         (NodeType::View, _) if tag == "legend" => "padding:0;",
         (NodeType::List | NodeType::ScrollView, false) => "overflow-y:auto;",
         (NodeType::Canvas, _) => crate::drawing::WRAPPER,
+        // As the browser's own rules for `video`.
         (NodeType::Video, _) if tag == CUTS => {
             "display:inline-block;object-fit:contain;overflow:clip;"
         }
@@ -290,6 +292,9 @@ pub(crate) fn element(kind: NodeType, props: &PropList) -> Result<(&str, &'stati
     }
     if kind == NodeType::Pressable && props.str(PropId::Href).is_some() {
         return Ok(("a", HTML));
+    }
+    if kind == NodeType::Video && props.contains(PropId::VideoCuts) {
+        return Ok((CUTS, HTML));
     }
     if let Some(semantic) = props.str(PropId::SemanticTag) {
         if kind == NodeType::Video && semantic == "audio" {
@@ -809,7 +814,7 @@ pub(crate) fn plan_element_in(
     let mut props = PropList::new();
     for b in crate::plan::bindings(plan, node).filter(|b| b.kind == exact_plan::BindingKind::Prop) {
         let id = PropId::from_wire(b.id).ok_or("unknown property")?;
-        if id == PropId::Href {
+        if matches!(id, PropId::Href | PropId::VideoCuts) {
             props.set(id, "".into());
         }
         if id == PropId::Editable {

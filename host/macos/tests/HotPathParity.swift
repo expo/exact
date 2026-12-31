@@ -178,7 +178,8 @@ final class SceneTextView: SceneIdentifiedView, MacAccessibilityLeaf {
   var backgroundTransition = MacBackground()
   func configure(
     text: String, font: NSFont, lightInk: UInt32, darkInk: UInt32, hasInk: Bool,
-    alignment: NSTextAlignment, decoration: UInt32, spacing: Float, lineHeight: CGFloat?,
+    alignment: NSTextAlignment, direction: NSWritingDirection, decoration: UInt32,
+    spacing: Float, lineHeight: CGFloat?,
     clamp: Int, ellipsis: Bool, keepsEnd: Bool, tightening: Bool?, whitespace: UInt32,
     paint: ExactScenePaint?,
     runs: MacInlineRuns, insets: NSEdgeInsets, smoothing: MacSmoothing, lineInk: TextLineInk,

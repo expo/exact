@@ -3445,6 +3445,7 @@ dependencies = [
  "base64",
  "bytemuck",
  "contract",
+ "exact-app",
  "exact-auth-door",
  "exact-auth-oauth",
  "exact-auth-test-idp",

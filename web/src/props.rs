@@ -151,7 +151,6 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::NavigationBackDisplay => NotYet("Remove `navigationBackDisplay` outside iOS."),
         P::ListRotor => NotYet("Remove `-exact-rotor` outside iOS."),
         P::TabPlacement => NotYet("Remove `tabPlacement` outside iOS."),
-        P::VideoCuts => NotYet("Remove `-exact-video-cuts` or build a standalone iOS or macOS app or a Linux app."),
         P::VideoStart => NotYet("Remove `-exact-video-start` on the web. The browser chooses the rendition of a stream."),
         P::VisibilityPriority => NotYet("Remove `-exact-visibility-priority` outside iOS and macOS."),
         P::BarAxis => NotYet("Remove `-exact-bar-axis` outside iOS."),
@@ -273,7 +272,7 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::Preload => Attribute("preload", Printer::String, media),
         P::Crossorigin => Attribute("crossorigin", Printer::String, media),
         P::Controlslist => Attribute("controlslist", Printer::String, media),
-        P::Volume | P::PlaybackRate | P::CurrentTime | P::StartTime | P::EndTime | P::Paused | P::PreservesPitch
+        P::Volume | P::PlaybackRate | P::CurrentTime | P::StartTime | P::EndTime | P::VideoCuts | P::Paused | P::PreservesPitch
         | P::PlaybackVisibilityThreshold | P::AudiovisualBackgroundPlaybackPolicy => {
             Elsewhere("the media controller synchronizes live playback properties")
         }

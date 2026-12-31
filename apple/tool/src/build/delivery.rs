@@ -901,6 +901,7 @@ pub(super) struct AccountArchive<'a> {
     pub touch_facts: bool,
     pub context_events: bool,
     pub apple_backdrop: bool,
+    pub backdrop_colour: bool,
     pub popover_side: bool,
     pub popover_anchor: bool,
     pub popover_rect: bool,
@@ -976,6 +977,10 @@ fn archive_variant(
             "-access-actions",
         ),
         (account.is_some_and(|a| a.apple_backdrop), "-apple-backdrop"),
+        (
+            account.is_some_and(|a| a.backdrop_colour),
+            "-backdrop-colour",
+        ),
         (
             account.is_some_and(|a| a.origin.account_modal_panels),
             "-modal-panels",
@@ -1149,6 +1154,7 @@ fn archive_variant(
             (account.touch_facts, "exact_touch_facts"),
             (account.context_events, "exact_context_events"),
             (account.apple_backdrop, "exact_apple_backdrop"),
+            (account.backdrop_colour, "exact_backdrop_colour"),
             (app.account_modal_panels, "exact_popovers"),
             (account.popover_side, "exact_popover_side"),
             (account.popover_anchor, "exact_popover_anchor"),

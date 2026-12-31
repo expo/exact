@@ -99,7 +99,7 @@ export function holdRequests(){
       if(bare){
         bare.done=true;
         if(!failure)await send();
-        else reject(failure.kind==='Timeout'?new DOMException(failure.message,'TimeoutError'):new TypeError(failure.message));
+        else reject(Object.assign(failure.kind==='Timeout'?new DOMException(failure.message,'TimeoutError'):new TypeError(failure.message),{kind:failure.kind}));
       }else if(failure)document.body.sessionHost.reply(ticket,failure);
       else send();
       do await painted();while(requests().some(w=>w.ticket===ticket));
@@ -328,7 +328,7 @@ export function holdRequests(){
           this.#emit('open',new Event('open'));
           return {
             value:data=>this.#emit('message',new MessageEvent('message',{data})),
-            close:(code=1000)=>end(true,code,''),
+            close:code=>end(true,code||1000),
             error:()=>end(false,1006,''),
           };
         },

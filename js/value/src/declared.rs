@@ -540,6 +540,10 @@ fn project_dom(plan: &Plan, row: &FetchesRow, ty: TypesId, body: &[u8]) -> Resul
 }
 
 pub fn project(plan: &Plan, row: &FetchesRow, ty: TypesId, body: &[u8]) -> Result<Value, Error> {
+    crate::mended::read(plan, row, ty, body, |body| project_all(plan, row, ty, body))
+}
+
+fn project_all(plan: &Plan, row: &FetchesRow, ty: TypesId, body: &[u8]) -> Result<Value, Error> {
     let source = plan.str(plan.sources[row.source.0 as usize].name);
     let is_graphql = plan.str(row.body) == "graphql";
     let pointer = plan.str(row.pointer);

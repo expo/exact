@@ -864,11 +864,20 @@ component App:
   view:
     column:
       button "Open" press=show
-      dialog id="editor" class=Editor aria-label="Edit draft" background-color="#ffffff":
-        input aria-label="Draft"
+      dialog id="editor" class=Editor aria-label="Edit draft" background-color="light-dark(#eeeeee, #111111)" width="14rem" min-height="10rem" padding=16:
+        input aria-label="Draft" placeholder="Draft"
+        button "Done" command="close" commandfor="editor"
 ```
 
 The backdrop follows the dialog’s colour scheme. Switching to dark changes the tint from 40% to 60% black while the field keeps focus and its draft. Set `color-scheme="dark"` on the dialog to keep the darker tint in both schemes.
+
+To match a system colour, replace the `background-color` line above with a platform colour or a token that names one.
+
+```text
+background-color="-exact-platform-color(ios systemTealColor, macos controlAccentColor, light-dark(#30b0c7, #40c8e0))"
+```
+
+The iOS panel uses the system teal. The macOS panel preview follows the system accent. Both update while the dialog stays open. The final pair supplies the colour on other hosts and when a named asset is missing. These colours are opaque. Use a translucent pair as in the first example to keep the page visible.
 
 On native hosts, open the dialog with `showModal()` or `command="show-modal"`.
 

@@ -1035,6 +1035,12 @@ c_name = "EXACT_NET_ERR_PROTOCOL"
 value = 9
 doc = "malformed HTTP/WebSocket framing, invalid UTF-8 from peer, or redirect/size limit"
 
+[[abi.sub_enum.item]]
+name = "UNSENT"
+c_name = "EXACT_NET_ERR_UNSENT"
+value = 10
+doc = "proof that no server has the request, or that the only one refused it with 401"
+
 [[abi.sub_enum]]
 rust_mod = "transfer_event"
 js_prefix = "TRANSFER_EVENT"

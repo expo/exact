@@ -75,6 +75,7 @@ beforeAll(() => {
       video "${secure.url.href}numbers.mp4" muted=true autoplay=true startTime=start endTime=end ended=done play=say("play") pause=say("pause") width=128 height=32
       button "Wave" press=wave
       text log testId="log"
+      video "assets/numbers.mp4" -exact-video-cuts="1:2" paused=true muted=true testId="preview" width=128 height=32
 `);
   publish(second, join(work, 'remote'));
 }, 60000);
@@ -199,8 +200,14 @@ for (const engine of engines) {
         return {joins, seeks};
       });
       await log((path ? 'play ' : '') + 'ended ended pause ended');
+      // A cut list on the same page keeps its own player and file clock.
+      if (path) {
+        const [paused, time] = await page.getByTestId('preview').evaluate(el => [el.paused, el.currentTime]);
+        expect(paused).toBe(true);
+        expect(time).toBeCloseTo(1, 2);
+        expect(ranges).toBeGreaterThan(0);
+      }
       await page.close();
-      if (path) expect(ranges).toBeGreaterThan(0);
       const detail = JSON.stringify(seen);
       expect(seen.seeks, detail).toBe(0);
       expect(seen.joins, detail).toHaveLength(2);

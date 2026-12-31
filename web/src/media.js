@@ -231,6 +231,7 @@ function mediaPart(el, st, props, srcChanged) {
 }
 
 function mediaGo(el, st) {
+  /*media.cuts{*/if (st.cuts && st.over) mediaCut(st, 0);/*}else{*//*}media.cuts*/
   st.over = 0;
   st.seek = st.part[0];
   if (el.readyState) st.onMeta();
@@ -238,13 +239,19 @@ function mediaGo(el, st) {
 
 function mediaNext(el, st) {
   const end = st.part[1];
-  [st.part, st.next] = [st.next];
-  if (Math.abs(st.part[0] - end) > 0.001) mediaGo(el, st);
+  /*media.cuts{*/if (st.cuts) mediaCut(st, st.at + 1);
+  else /*}else{*//*}media.cuts*/[st.part, st.next] = [st.next];
+  if (Math.abs(st.part[0] - end) > 0.001) /*media.cuts{*/{
+    st.own = st.part[0];
+    mediaGo(el, st);
+  }
+  /*}else{*/mediaGo(el, st);/*}media.cuts*/
 }
 
 // A move to a time in the next part starts that part at once.
 function mediaWithin(el, st, time) {
-  if (st.next && time >= st.next[0] && time < st.next[1]) [st.part, st.next] = [st.next];
+  /*media.cuts{*/if (st.cuts) mediaCut(st, mediaCutAt(st, time));
+  else /*}else{*//*}media.cuts*/if (st.next && time >= st.next[0] && time < st.next[1]) [st.part, st.next] = [st.next];
   const [start, end] = st.part;
   // As at the end of a file, Play then starts the part again.
   st.over = el.paused && time >= end ? end - 0.001 : 0;
@@ -252,6 +259,7 @@ function mediaWithin(el, st, time) {
 }
 
 function mediaEnd(el, st, time) {
+  /*media.turns{*/if (st.turn?.(time)) return;/*}else{*//*}media.turns*/
   const ended = () => el.dispatchEvent(new Event('ended'));
   if (st.next) {
     mediaNext(el, st);
@@ -277,7 +285,7 @@ function mediaWatch(el, st) {
     const [start, end] = st.part, { duration } = el;
     // This frame is the last one if the next has no place in the part. The browser itself ends or
     // repeats a part that ends with the file.
-    if (time + ahead >= Math.min(end, duration) - 0.001 && (end < duration || st.next || el.loop && start)/*media.jump{*/ && !st.turn?.(time)/*}else{*//*}media.jump*/) mediaEnd(el, st, time);
+    if (time + ahead >= Math.min(end, duration) - 0.001 && (end < duration || st.next || el.loop && start)) mediaEnd(el, st, time);
   };
   // A browser that rounds its times can report the start of the part up to 0.1 s early.
   const outside = time => time < st.part[0] - 0.2 || time >= st.part[1];
@@ -334,12 +342,46 @@ function mediaWatch(el, st) {
 }
 /*}else{*//*}media.part*/
 
-/*media.jump{*/
-// The box keeps the app's events, identity and layout. Only the element in front
-// supplies its clock. The other seeks while the current part is still playing.
-function mediaJumps(el, st) {
+/*media.turns{*/
+// One box owns the layout and events. The native elements in its shadow
+// share the source but keep their own positions in the file.
+function mediaStage(el, st, report, picture) {
   const stage = el.shadowRoot ?? el.attachShadow({ mode: 'open' });
   const types = ['play', 'playing', 'pause', 'ended', 'timeupdate', 'durationchange', 'loadedmetadata', 'loadeddata', 'emptied', 'seeking', 'seeked', 'error', 'ratechange', 'canplay', 'waiting', 'volumechange'];
+  const layer = stage.firstElementChild ?? stage.appendChild(document.createElement('div'));
+  layer.style.cssText = 'display:grid;isolation:isolate;width:100%;height:100%;object-fit:inherit;object-position:inherit';
+  const dress = video => {
+    for (const name of ['crossorigin', 'disableremoteplayback', 'aria-label', 'poster', 'src']) {
+      const value = el.getAttribute(name);
+      if (video.getAttribute(name) === value) continue;
+      if (value === null) video.removeAttribute(name);
+      else video.setAttribute(name, value);
+    }
+  };
+  const make = (video = document.createElement('video')) => {
+    video.style.cssText = 'grid-area:1/1;min-width:0;min-height:0;width:100%;height:100%;object-fit:inherit;object-position:inherit';
+    video.playsInline = video.disablePictureInPicture = true;
+    video.preload = el.getAttribute('preload') ?? 'auto';
+    for (const type of types) video.addEventListener(type, () => {
+      if (!st.retired) report(video, type);
+    });
+    const frame = (time, data) => {
+      if (st.retired) return;
+      picture(video, time, data);
+      video.requestVideoFrameCallback(frame);
+    };
+    video.requestVideoFrameCallback?.(frame);
+    if (!video.parentNode) layer.append(video);
+    return video;
+  };
+  return { layer, types, dress, make };
+}
+/*}else{*//*}media.turns*/
+
+/*media.jump{*/
+// Keep the next picture paused at its start. A jump can go back to
+// the first frame of the file, with no lead-in for another clock.
+function mediaJumps(el, st) {
   const settings = ['volume', 'muted', 'defaultPlaybackRate', 'playbackRate', 'preservesPitch'];
   let front, back, target, look, joining, pausing, start, change;
   const cancel = () => {
@@ -353,52 +395,31 @@ function mediaJumps(el, st) {
     video.style.visibility = on ? '' : 'hidden';
     video.ariaHidden = on ? null : 'true';
   };
-  const dress = video => {
-    for (const name of ['crossorigin', 'disableremoteplayback', 'aria-label', 'poster', 'src']) {
-      const value = el.getAttribute(name);
-      if (video.getAttribute(name) === value) continue;
-      if (value === null) video.removeAttribute(name);
-      else video.setAttribute(name, value);
+  const { layer, dress, make } = mediaStage(el, st, (video, type) => {
+    if (video !== front) {
+      if (type === 'pause') {
+        pausing = false;
+        prepare();
+      }
+      return;
     }
-  };
-  const make = (video = document.createElement('video')) => {
-    video.style.cssText = 'grid-area:1/1;min-width:0;min-height:0;width:100%;height:100%;object-fit:inherit;object-position:inherit';
-    video.playsInline = video.disablePictureInPicture = true;
-    for (const type of types) video.addEventListener(type, () => {
-      if (st.retired) return;
-      if (video !== front) {
-        if (type === 'pause') {
-          pausing = false;
-          prepare();
-        }
-        return;
-      }
-      if ((type === 'pause' || type === 'ended') && video.ended && st.turn(video.duration)) return;
-      if (joining && (type === 'play' || type === 'playing')) {
-        if (type === 'playing') joining = false;
-        return;
-      }
-      if (type === 'pause' || type === 'emptied') cancel();
-      if (type === 'seeking' || type === 'ratechange') clearTimeout(change);
-      el.dispatchEvent(new Event(type));
-      if (type === 'play' || type === 'seeked' || type === 'loadedmetadata') prepare();
-    });
-    const frame = (time, data) => {
-      if (st.retired) return;
-      if (video === front) {
-        video.display = Math.max(time, data.expectedDisplayTime);
-        look(time, data);
-      }
-      video.requestVideoFrameCallback(frame);
-    };
-    video.requestVideoFrameCallback?.(frame);
-    return video;
-  };
-  const layer = stage.firstElementChild ?? stage.appendChild(document.createElement('div'));
-  layer.style.cssText = 'display:grid;isolation:isolate;width:100%;height:100%;object-fit:inherit;object-position:inherit';
-  front = make(layer.firstElementChild ?? layer.appendChild(document.createElement('video')));
+    if ((type === 'pause' || type === 'ended') && video.ended && st.turn(video.duration)) return;
+    if (joining && (type === 'play' || type === 'playing')) {
+      if (type === 'playing') joining = false;
+      return;
+    }
+    if (type === 'pause' || type === 'emptied') cancel();
+    if (type === 'seeking' || type === 'ratechange') clearTimeout(change);
+    el.dispatchEvent(new Event(type));
+    if (type === 'play' || type === 'seeked' || type === 'loadedmetadata') prepare();
+  }, (video, time, data) => {
+    if (video === front) {
+      video.display = Math.max(time, data.expectedDisplayTime);
+      look(time, data);
+    }
+  });
+  front = make(layer.firstElementChild ?? undefined);
   show(front, true);
-  front.preload = el.getAttribute('preload') ?? 'auto';
   dress(front);
 
   const next = () => st.next ?? (el.loop && st.part);
@@ -409,7 +430,6 @@ function mediaJumps(el, st) {
     if (!back) {
       back = make();
       show(back, false);
-      layer.append(back);
     }
     target = part;
     back.preload = 'auto';
@@ -522,12 +542,15 @@ function mediaState(el) {
       if (st.retired || st.seek === undefined) return;
       const target = st.seek;
       st.seek = undefined;
+      /*media.cuts{*/
+      st.hush = target === st.own;
+      st.own = undefined;
+      /*}else{*//*}media.cuts*/
       mediaSet(el, 'currentTime', /*media.part{*/st.part ? mediaWithin(el, st, target) : /*}else{*//*}media.part*/target);
     };
     el.addEventListener('loadedmetadata', st.onMeta);
     mediaStates.set(el, st);
     /*media.part{*/if (el.localName === 'video') mediaWatch(el, st);/*}else{*//*}media.part*/
-    /*media.jump{*/if (el.localName === 'exact-video') mediaJumps(el, st);/*}else{*//*}media.jump*/
     /*media.listed{*/
     // The browser tells each file that does not play, and not the player that none is left.
     el.addEventListener('error', e => {
@@ -617,7 +640,7 @@ function mediaSyncPlayback(el, st) {
     if (resume) mediaPlay(el, st);
     return;
   }
-  const paused = !!props.paused || props.src === '' || st.visibilityBlocked/*picture{*/ && el !== currentPicture()/*}else{*//*}picture*/;
+  const paused = !!props.paused || props.src === ''/*media.cuts{*/ || st.player && !st.cuts/*}else{*//*}media.cuts*/ || st.visibilityBlocked/*picture{*/ && el !== currentPicture()/*}else{*//*}picture*/;
   if (paused !== st.paused || props.src !== st.applied.src) {
     st.paused = paused;
     /*media.early{*/
@@ -671,6 +694,12 @@ function mediaSync(el, props = {}/*media.listed{*/, again/*}else{*//*}media.list
   const st = mediaState(el);
   if (st.retired) return;
   const prev = st.applied;
+  /*media.turns{*/
+  if (prev === mediaInitial && el.localName === 'exact-video') {
+    /*media.cuts{*/if ('cuts' in props) st.player = mediaTurns(el, st);/*}else{*//*}media.cuts*/
+    /*media.jump{*/if (!('cuts' in props)) mediaJumps(el, st);/*}else{*//*}media.jump*/
+  }
+  /*}else{*//*}media.turns*/
   st.props = props;
   let srcChanged = /*media.listed{*/again || /*}else{*//*}media.listed*/'src' in prev && props.src !== prev.src;
   if (props.src === '' && el.hasAttribute('src')) {
@@ -716,7 +745,8 @@ function mediaSync(el, props = {}/*media.listed{*/, again/*}else{*//*}media.list
   /*}else{*//*}media.times*/
   /*media.part{*/
   /*media.jump{*/st.dress?.(srcChanged);/*}else{*//*}media.jump*/
-  if (st.part || 'startTime' in props || 'endTime' in props) mediaPart(el, st, props, srcChanged);
+  /*media.cuts{*/if ('cuts' in props) mediaCuts(el, st, props, srcChanged);
+  else /*}else{*//*}media.cuts*/if (st.part || 'startTime' in props || 'endTime' in props) mediaPart(el, st, props, srcChanged);
   /*media.jump{*/st.prepare?.();/*}else{*//*}media.jump*/
   /*}else{*//*}media.part*/
   const timeChanged = changed('currentTime');

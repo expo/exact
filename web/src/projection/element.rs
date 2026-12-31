@@ -174,7 +174,8 @@ pub(super) fn open(
     } else {
         node.node_type
     };
-    let (tag, namespace) = if crate::media::jumps(plan, &authored) {
+    let jumps = crate::media::jumps(plan, &authored);
+    let (tag, namespace) = if jumps {
         (nodes::CUTS, nodes::HTML)
     } else if crate::preview::managed(plan, &authored) {
         ("exact-preview", nodes::HTML)
@@ -721,7 +722,7 @@ pub(super) fn open(
                 | PropId::Crossorigin
                 | PropId::Disableremoteplayback
                 | PropId::Playsinline
-                    if tag == nodes::CUTS =>
+                    if jumps =>
                 {
                     let attr = attribute()?;
                     video_attrs.push_str(&attr);
@@ -730,7 +731,7 @@ pub(super) fn open(
                 // The page's script starts a video that plays one part of its file, since the
                 // browser would start it at the beginning of the file.
                 PropId::Autoplay
-                    if tag != nodes::CUTS
+                    if !jumps
                         && [PropId::StartTime, PropId::EndTime]
                             .iter()
                             .any(|id| node.props.contains(*id)) => {}
@@ -896,7 +897,7 @@ pub(super) fn open(
     page.html.push_str(&row_id);
     let attributes_end = page.html.len();
     page.html.push('>');
-    if tag == nodes::CUTS {
+    if jumps {
         // The browser can load or play the first element before the page takes over.
         page.html.push_str(&format!(r#"<template shadowrootmode="open"><div><video{video_attrs} style="width:100%;height:100%;object-fit:inherit;object-position:inherit"></video></div></template>"#));
     }
