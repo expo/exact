@@ -930,7 +930,7 @@ fn published_assets_and_metadata_survive_removing_the_sources() {
         "color-scheme:dark",
         "@font-face",
         "#123456",
-        "data-exact-control=",
+        "data-exact-control-",
         ":hover",
         ":focus-visible",
         "body{background-color:#102a43ff",

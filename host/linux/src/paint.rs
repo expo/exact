@@ -45,6 +45,10 @@ mod solid;
 mod toggles;
 #[cfg(feature = "desktop-video")]
 mod video;
+#[cfg(feature = "video-feed")]
+pub use video::video_key;
+#[cfg(feature = "video-feed")]
+pub(crate) use video::video_keys;
 #[cfg(feature = "desktop-video")]
 pub use video::VideoBox;
 mod words;
@@ -108,6 +112,8 @@ pub struct Control {
     pub clip: Rect,
     /// Pointer input skips this control even when the keyboard can reach it.
     pub pointer_ignored: bool,
+    #[cfg(feature = "pointing")]
+    pub(crate) cover_only: bool,
 }
 
 impl Control {
@@ -117,6 +123,8 @@ impl Control {
             rect,
             clip,
             pointer_ignored,
+            #[cfg(feature = "pointing")]
+            cover_only: false,
         }
     }
 
@@ -235,7 +243,7 @@ pub struct Painted {
     /// What each posed box around a target lets through of it.
     #[cfg(feature = "poses")]
     posed: Vec<(Target, posed::Upright)>,
-    /// Nodes that listen for the pointer passing over them, in paint order.
+    /// Hover targets and the boxes that can cover them, in paint order.
     #[cfg(feature = "pointing")]
     pub hovers: Vec<Control>,
     /// Each pointer handler or cursor region and the number of controls painted before it.
@@ -244,7 +252,7 @@ pub struct Painted {
     /// Each element painted, when the view asks for them.
     #[cfg(feature = "places")]
     pub places: Vec<Control>,
-    /// The boxes that the open menus name, with the part of each that shows.
+    /// The boxes that anchor open menus and players, with the part of each that shows.
     anchors: Vec<(u32, Rect, Rect)>,
     /// What the frame draws over the focused field.
     #[cfg(feature = "native-fields")]
@@ -273,6 +281,20 @@ struct RowRun {
 }
 
 impl Painted {
+    #[cfg(any(feature = "native-fields", feature = "desktop-video"))]
+    fn cover_native(&mut self, drawn: Rect) {
+        #[cfg(feature = "native-fields")]
+        if let Some(covers) = &mut self.covers {
+            covers.add(drawn);
+        }
+        #[cfg(feature = "pages")]
+        pages::cover(&mut self.pages, drawn);
+        #[cfg(feature = "desktop-video")]
+        if let Some(video) = &mut self.video {
+            video.cover(drawn);
+        }
+    }
+
     /// Opposite turns can have the same bounds and different hit areas.
     #[cfg(feature = "poses")]
     pub fn same_target_poses(&self, other: &Self, hears: impl Fn(u32) -> bool) -> bool {
@@ -390,6 +412,8 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
     // The kept rows carry their controls, but not how many lie under each of these.
     #[cfg(feature = "pointer-events")]
     let eligible = eligible && painted.pointers.is_empty();
+    #[cfg(feature = "pointing")]
+    let eligible = eligible && painted.hovers.is_empty();
     #[cfg(feature = "desktop-video")]
     let eligible = eligible && painted.video.is_none();
     if eligible && painted.rows.is_none() && painted.scrollers.len() == 1 {
@@ -804,6 +828,25 @@ fn node<'scene, const HARDWARE: bool>(
         }
     }
     let source = meta.and_then(|m| m.image_source.as_deref());
+    #[cfg(feature = "video-feed")]
+    let key = (kind == Kind::Video)
+        .then(|| view.companion.audio.get(&id).map(video_key))
+        .flatten();
+    #[cfg(feature = "video-feed")]
+    let source = if let Some(key) = key.as_deref() {
+        let poster = view
+            .companion
+            .videos
+            .get(&id)
+            .and_then(|v| v.poster.as_deref());
+        Some(
+            poster
+                .filter(|_| !view.pictures.contains_key(key))
+                .unwrap_or(key),
+        )
+    } else {
+        source
+    };
     #[cfg(feature = "app-surfaces")]
     let canvas = (kind == Kind::Canvas).then(|| canvas_source(id, record.generation));
     #[cfg(feature = "app-surfaces")]
@@ -909,21 +952,15 @@ fn node<'scene, const HARDWARE: bool>(
                 shows(&paint)
             }))
     {
-        let drawn = rect.intersect(from.clip.rect);
-        #[cfg(feature = "native-fields")]
-        if let Some(covers) = &mut out.covers {
-            covers.add(drawn);
-        }
-        #[cfg(feature = "pages")]
-        pages::cover(&mut out.pages, drawn);
-        #[cfg(feature = "desktop-video")]
-        if let Some(video) = &mut out.video {
-            video.cover(drawn);
-        }
+        out.cover_native(rect.intersect(from.clip.rect));
     }
     #[cfg(feature = "desktop-video")]
     if kind == Kind::Video && source.is_some() && alpha != 0 {
         let (rect, radii) = inner(rect, radii, widths);
+        #[cfg(feature = "video-feed")]
+        if view.companion.audio.len() > 1 {
+            out.anchor_video(view.companion, id, rect, rect.intersect(from.clip.rect));
+        }
         out.video = Some(VideoBox {
             node: id,
             rect,
@@ -1007,6 +1044,8 @@ fn node<'scene, const HARDWARE: bool>(
     let reachable = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
     if out.rows.is_none()
         && (flags & reachable != 0
+            // The empty parts of a panel shield the page below it.
+            || (menu && view.companion.panel(id).is_some())
             || text_action(kind, meta)
             || (cfg!(feature = "app-surfaces") && kind == Kind::Canvas))
         && !navigation.inert(snapshot, view.companion, id)
@@ -1030,8 +1069,26 @@ fn node<'scene, const HARDWARE: bool>(
     #[cfg(feature = "drawn-elsewhere")]
     let hovers = hovers || native.hovers(id);
     #[cfg(feature = "pointing")]
-    if hovers && !navigation.inert(snapshot, view.companion, id) {
-        out.hovers.push(target());
+    if !ignored && (hovers || !out.hovers.is_empty()) {
+        let mut hit = target();
+        hit.cover_only = !hovers;
+        // A pose can move a box over a listener when its layer closes.
+        #[cfg(feature = "poses")]
+        let moving = from.posed;
+        #[cfg(not(feature = "poses"))]
+        let moving = false;
+        // Bound the search so painting a list of listeners stays linear.
+        let overlaps = || {
+            let visible = rect.intersect(hit.clip);
+            !visible.is_empty()
+                && (out.hovers.len() > 8
+                    || out.hovers.iter().any(|c| {
+                        !c.cover_only && !visible.intersect(c.rect).intersect(c.clip).is_empty()
+                    }))
+        };
+        if (hovers || moving || overlaps()) && !navigation.inert(snapshot, view.companion, id) {
+            out.hovers.push(hit);
+        }
     }
     // A drawing holds its parts. They are not boxes of the scene.
     let mut composed = cfg!(feature = "artwork") && kind == Kind::Svg;

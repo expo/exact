@@ -337,17 +337,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if !exact_core_plan::EVENT_FACTS {
             return record;
         }
-        let [left, top] = Self::padding_edge(view, session, node);
-        let point = at.map(|[x, y]| [x + left, y + top]);
-        match Self::event_target(view, session, node, point) {
-            Some(inner) => {
-                exact_core_plan::with_facts(record, session.press_facts(inner, Some(flags)))
-            }
-            None => record,
-        }
+        let inner = || {
+            let [left, top] = Self::padding_edge(view, session, node);
+            let point = at.map(|[x, y]| [x + left, y + top]);
+            Self::event_target::<false>(view, session, node, point)
+        };
+        exact_core_plan::with_facts(record, session.press_facts(inner, Some(flags)))
     }
 
-    pub(super) fn event_target(
+    pub(super) fn event_target<const CANVAS_POINTER: bool>(
         view: &PublicationState<SELECT>,
         session: &Session<DATA, SELECT>,
         node: u32,
@@ -362,18 +360,33 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let style = slot(child).and_then(|slot| reader.extended(slot));
             style.and_then(|style| style.interactive) != Some(false)
         };
-        let inner = border.map_or(node, |point| scene.innermost(node, point, travel, hears));
+        let inner = border.map_or(node, |point| {
+            scene.hit_box::<CANVAS_POINTER>(
+                node,
+                point,
+                travel,
+                hears,
+                #[cfg(not(any(exact_native, exact_core_product)))]
+                |child| {
+                    if !point_reads::DRAWS_POSES || !view.moves {
+                        return None;
+                    }
+                    let row = reader.get(slot(child.node)?)?;
+                    terminal_motion::pose(session, view, child, &row)
+                },
+            )
+        });
         slot(inner).or_else(|| slot(node))
     }
 
-    /// The padding edge of an element in its border box. Native widgets take their borders from the
-    /// styles, so the scene of their window has no paint to read.
+    /// The padding edge of an element in its border box. Read the style when the presenter
+    /// owns the painted snapshot or a native widget draws the border.
     fn padding_edge(
         view: &PublicationState<SELECT>,
         session: &Session<DATA, SELECT>,
         node: u32,
     ) -> [f64; 2] {
-        if cfg!(feature = "placed-boxes") {
+        if cfg!(any(feature = "placed-boxes", feature = "windows-cursor")) {
             let id = view.numbers.resolve(&session.reader(), node);
             let row = id.and_then(|id| session.core().reader_extended(id));
             let [top, _, _, left] = row.map_or([0; 4], |row| row.border.widths);

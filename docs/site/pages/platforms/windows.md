@@ -45,7 +45,7 @@ cargo install --locked --path host/windows/app --bin exact-windows-sockets --fea
 cargo install --locked --path host/windows/app --bin exact-windows-video --features video
 ```
 
-`exact-windows-web` shows an [`iframe`](#show-an-html-document), and `exact-windows-streams` also [follows a declared stream](../../../@main/web/DATA.md#follow-a-declared-stream). `exact-windows-sockets` also [opens a WebSocket](../../../@main/contract/reference/docs/recipes/socket-ticket.md). `exact-windows-video` also [plays a bundled video](#play-part-of-a-video). All four run `app.ts`, as `exact-windows-script` does. These five need LLVM’s `clang-cl` and the [TypeScript tools](../start.md#typescript-tools). Before building them, set `CC_aarch64_pc_windows_msvc=clang-cl` on Arm or `CC_x86_64_pc_windows_msvc=clang-cl` on x64. Skip them if your apps have no `app.ts`, no `iframe`, no declared stream, no WebSocket and no video: `exact setup` then names them as missing, and other apps still build.
+`exact-windows-web` shows an [`iframe`](#show-an-html-document), and `exact-windows-streams` also [follows a declared stream](../../../@main/web/DATA.md#follow-a-declared-stream). `exact-windows-sockets` also [opens a WebSocket](../../../@main/contract/reference/docs/recipes/socket-ticket.md). `exact-windows-video` also [plays video](#play-part-of-a-video). All four run `app.ts`, as `exact-windows-script` does. These five need LLVM’s `clang-cl` and the [TypeScript tools](../start.md#typescript-tools). Before building them, set `CC_aarch64_pc_windows_msvc=clang-cl` on Arm or `CC_x86_64_pc_windows_msvc=clang-cl` on x64. Skip them if your apps have no `app.ts`, no `iframe`, no declared stream, no WebSocket and no video: `exact setup` then names them as missing, and other apps still build.
 
 Building most apps copies one of these programs and compiles nothing in C++ or Rust. These apps compile a program of their own on your computer:
 
@@ -130,6 +130,8 @@ An app ends when the person closes its window. Set `keepRunning` to hide the win
 
 A hidden window has no taskbar button. Opening the app again shows it, and so does `focus()` without an argument. `exactPage().restores` counts each return. Give the app a button that calls `close()`, which ends it.
 
+An app with `keepRunning` or [an icon in the notification area](#put-an-icon-in-the-notification-area) also starts hidden when the program that starts it asks Windows for a hidden window (`SW_HIDE`). Opening the app again then shows the window. Without `keepRunning`, the window opens by itself if the first frame shows no icon.
+
 The check refuses `hideWindow()` in an app that has neither `keepRunning` nor an icon in the notification area.
 
 ## Cover every display
@@ -183,7 +185,7 @@ The hint waits for 500 ms. Set other delays in `app.json`:
 
 ## Open a menu from a button
 
-Name a `popover="auto"` with `role="menu"` in a button's `popovertarget`:
+For a system menu, give the popover `role="menu"` and name it in the button's `popovertarget`. Here **More** opens a submenu.
 
 ```contract
 component App:
@@ -201,15 +203,40 @@ component App:
       column id="actions" popover="auto" role="menu" position-anchor="--field":
         button "Save" press=save popovertarget="actions" popovertargetaction="hide"
         hr
-        button "Pinned" press=pin popovertarget="actions" popovertargetaction="hide" aria-checked=pinned
+        button "More" popovertarget="more"
+        column id="more" popover="auto" role="menu":
+          button "Pinned" press=pin aria-checked=pinned
       text result
 ```
 
 The menu is the system's own, so it can reach past the window's edge and styles on it or its rows have no effect. Choosing a row runs its `press` once. Escape or a press outside closes the menu and runs nothing. The focus stays on the button, and a screen reader hears whether its menu is open.
 
-The menu opens below the button. To put it below a larger box, as here, give the box an `anchor-name` and use the same `position-anchor` on the menu. If that box is gone, the menu opens at the button. It does not open while all its buttons are hidden, or while neither the box nor the button is in view. An open menu stays where it opened. A literal `position-area`, such as `right` or `block-end span-inline-end`, chooses another side.
+The menu opens below the button. To put it below a larger box, as here, give the box an `anchor-name` and use the same `position-anchor` on the menu. If that box is gone, the menu opens at the button. It does not open while all its buttons are hidden, or while neither the box nor the button is in view. An open menu follows its anchor when the page moves. A literal `position-area`, such as `right` or `block-end span-inline-end`, chooses another side.
 
-The menu holds buttons with a text or an `aria-label`, and `hr` lines. It shows `disabled` and `aria-checked`, and every choice closes it. The check refuses a menu inside a menu, and fields, links, pictures and other text in a menu. Put those in a [`dialog`](../interactions.md#dialogs-menus-and-sheets). An [icon in the notification area](#put-an-icon-in-the-notification-area) needs a menu of its own.
+Point at **More** or select it and press Right or Enter. Left returns to the parent menu. Give **More** the submenu’s literal ID in `popovertarget` and put the `press` on the items inside it. A menu holds buttons with text or an `aria-label`, and `hr` lines. It shows `disabled` and `aria-checked`. Choosing a command closes the whole menu. An [icon in the notification area](#put-an-icon-in-the-notification-area) needs a separate menu with no submenus.
+
+**Open a panel.** For a field, picture or link, leave off `role="menu"`. Here **Choose** opens a panel beside the whole start date row. **Done** closes it and the date stays on the page.
+
+```contract
+component App:
+  state date = ""
+  view:
+    column gap=12:
+      row anchor-name="--field" gap=8:
+        text "Start date"
+        button "Choose" popovertarget="calendar"
+      column id="calendar" popover="auto" position-anchor="--field" width="15rem" gap=8 padding=12:
+        input bind=date aria-label="Date"
+        link "Help" href="https://example.org"
+        button "Done" popovertarget="calendar" popovertargetaction="hide"
+      text date
+```
+
+The panel follows the named box, or the button when you omit `position-anchor`. It flips to the other side if it runs out of room and closes when its anchor leaves view. For a long list or a picture gallery, put a `scroll height="12rem"` inside the panel.
+
+With `popover="auto"`, Escape or a press outside the panel closes it. With `popover="manual"`, both leave it open. **Choose** toggles either kind. If focus is inside the panel when it closes, it returns to **Choose**. If you’re typing in a field elsewhere on the page, focus stays there.
+
+With several panels open, Escape closes the most recent automatic panel. That also closes any panels opened from inside it. A separate manual panel stays open while its anchor remains in view.
 
 ## Add a menu bar
 
@@ -342,6 +369,8 @@ The app needs no installer for this. Its first reminder writes `app.name` and th
 Windows asks for no permission. If the person turns the app's notifications off in **Settings → System → Notifications**, no toast appears and the app is not told. You can also call `scheduleLocal` with `id`, `title` and optional `body`, and `cancelLocal` with `id`, from `app.ts`. `exact test --target windows` shows no toast.
 
 The build compiles the program on your computer, so it needs the tools that [an app's own module](#call-win32) needs.
+
+For a count of unread notes, import `setAppBadge` and `clearAppBadge` from the same package in Contract. Call `setAppBadge(count=12)` to [show the number on the taskbar button](../../../@main/modules/PACKAGES.md#show-a-number-on-the-apps-icon). A count of zero or `clearAppBadge()` removes it. These calls use the same grant and need no toast or sender registration.
 
 ## Hear a shortcut in any program
 
@@ -557,22 +586,22 @@ $to.Dispose(); $copy.Dispose()
 
 | Area | Runs | Refused by the check |
 | --- | --- | --- |
-| Text | Headings, paragraphs with mixed styles, inline links, `press` and `hover`, lists, `sans-serif`, `serif` and `monospace`, [bundled fonts](../styles.md#bundled-fonts), spacing, underline, line limits and `text-transform` | A `font-family` that starts with a font the app does not bundle |
+| Text | Headings, paragraphs with mixed styles, inline links, `press` and `hover`, lists, `sans-serif`, `serif` and `monospace`, [bundled fonts](../styles.md#bundled-fonts), spacing, underline, line limits, [`truncationchange`](../styles.md#offer-the-full-text-when-a-label-is-cut) and `text-transform` | A `font-family` that starts with a font the app does not bundle |
 | Layout | Columns, rows, grids, `scroll`, long lists with `reachstart` and `reachend`, sticky headers and scroll snapping | A scrolling `overflow` that changes with state, and `scroll-snap-stop` |
 | Fields | Text, search, email, telephone, URL, number and password fields and `textarea` with optional `rows`, any number of them | `markup` and `field-sizing="content"` in a `textarea`, and date and time inputs |
 | Files | `input type="file"` with `accept`, `multiple` and `webkitdirectory`, and [`showPicker`](../controls.md#which-control-each-host-draws) with the `id` of a file input | `showPicker` with the `id` of another control |
 | Controls | Buttons, checkboxes, radio buttons, switches, sliders, `select`, `input type="color"`, progress bars, and `details` with a `summary`, `open` and `toggle` | `details` missing `open` or `toggle` |
-| Pointer | `press` (use `stopPropagation()` to keep a press or key from reaching an enclosing control), `hover`, and [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](../interactions.md#track-one-hold) from the mouse | `wheel`, `pan`, `dblclick`, `longpress` and the swipes |
-| Pictures | Packaged PNG, JPEG and static WebP, pictures over HTTP, [JPEG photos up to 64 megapixels](#show-large-photos), [HEIC and AVIF photos](#show-heic-and-avif-photos), `symbol:` icons, and SVG whose [shapes follow data](../motion.md#animate-a-drawing) | Animated vectors |
-| Video | [One bundled MP4](#play-part-of-a-video), playback of a part, loops, `fastSeek`, and the events `play`, `playing`, `pause`, `seeked`, `ended`, `error`, `timeupdate`, `durationchange` and `ratechange` | Remote video, built-in controls and a separate `audio` element |
+| Pointer | `press` (use `stopPropagation()` to keep a press or key from reaching an enclosing control), [`hover` with a boolean and an optional `PointerEvent` or `HoverEvent`](../interactions.md#place-a-card-beside-the-hovered-element), and [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](../interactions.md#track-one-hold) from the mouse | `wheel`, `pan`, `dblclick`, `longpress` and the swipes |
+| Pictures | Packaged PNG, JPEG and static WebP, other packaged formats with a Rust decoder, pictures over HTTP, [JPEG photos up to 64 megapixels](#show-large-photos), [HEIC and AVIF photos](#show-heic-and-avif-photos), `symbol:` icons, and SVG whose [shapes follow data](../motion.md#animate-a-drawing) | Animated vectors |
+| Video | [MP4 and HLS](#play-part-of-a-video), posters, playback of a part, loops, `fastSeek`, and the events `play`, `playing`, `pause`, `seeked`, `ended`, `error`, `timeupdate`, `durationchange` and `ratechange` | Built-in controls and a separate `audio` element |
 | Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, `navigate`, `traverseHistory`, `stopLoading`, the [events of a web page](../contract-grammar.md#frames-and-canvases), and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | The events of a web page on a document of the app, except `navigate` with `sandbox=""` |
 | Motion | `translate`, `rotate`, [`scale`](../motion.md#animate-a-change-with-transition), a 2D `transform` list and `transform-origin`. [`transition` and `keyframes`](#move-an-awning) play these, `opacity` and `background-color`. | Transitions and `keyframes` of other properties, `-exact-exit-animation`, 3D transforms, `box-shadow`, `text-shadow` and `filter` |
-| Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)`, [hints](#show-a-hint), and menus of [buttons](#open-a-menu-from-a-button) and [icons](#put-an-icon-in-the-notification-area) | Popovers other than a hint and a menu, and a menu inside a menu |
+| Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)`, [hints](#show-a-hint), [panels, menus and submenus](#open-a-menu-from-a-button), and menus of [icons](#put-an-icon-in-the-notification-area) | Submenus of an icon, and fields, pictures and links inside a system menu |
 | Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, [`setLocale`](../contract.md#translated-text), `focus`, `blur`, `scrollIntoView` with an `id` or with [the key of a row](../pitfalls.md#scrolling-to-a-row-does-nothing), `scrollBy`, `close()`, `hideWindow()`, `exitFullscreen()` and [`requestFullscreen()`](../windows.md#show-the-window-full-screen) for the window | `then=` in `scrollIntoView`, `openWindow` and other host commands |
 | Facts | `exactTime()`, `exactViewport()`, `exactPage()` (whose `platform` is `"windows"`), `exactFrames()` (`updates` and `late` are both `0`), `exactGeometry()` for `scroll.visibleKeys` alone, and `exactSurface()` in an app with a Rust `canvas` | `exactDelivery()`, `exactCanvasPerformance()`, `exactSurface()` without a Rust `canvas`, other `exactGeometry()` fields, and `prefersReducedResourceUsage` in `exactViewport()` |
 | Keys | [`keydown`](../interactions.md#keyboard), `aria-keyshortcuts`, [`tabindex`](../accessibility.md#focus), and the arrows in [toolbars and grids](../controls.md#toolbars-and-grids) | `keyup`, `keycapture` |
 | Canvas | A `canvas` whose Rust drawer is listed under [`surfaces`](../../../@main/contract/reference/APP-JSON.md#packages-and-modules) in `app.json`, with `color(…)` arguments, `postMessage`, `message`, `error`, `exactSurface()`, literal `touch-action` (`auto`, `none`, `pan-x` or `pan-y`), `inputmode` (`"text"` or `"none"`), and [saving a PNG](../contract-grammar.md#save-a-picture-of-a-canvas) with `captureScreenshot` and `capture` | A bare `canvas`, a game under `worlds`, `@exact/shader`, a `canvas` in a transformed box or in an app with `"renderer": "uniform"` or `host.windows.pictureCache`, and `captureScreenshot` or `capture` without a Rust surface |
-| Logic | Actions, routes, [TypeScript functions](../typescript.md), which can [send a request](../typescript.md#what-a-function-can-use) in a mutation, and the app's [own Rust](#call-win32), including [GPU canvases](../../../@main/contract/reference/docs/recipes/gpu-module.md). From standard packages, a Contract action can call [`writeImage`](../../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address), a button press can call [`readImage`](../../../@main/modules/PACKAGES.md#paste-a-picture), [`scheduleLocal` and `cancelLocal`](#show-a-reminder) show and remove a reminder, and apps can use [`@exact/login-item`](../../../@main/modules/PACKAGES.md#exactlogin-item) and [`@exact/app-icon`](../../../@main/modules/PACKAGES.md#exactapp-icon), whose `setAppIcon` passes the check but always fails. | Native views and other `@exact/` package operations |
+| Logic | Actions, routes, [TypeScript functions](../typescript.md), which can [send a request](../typescript.md#what-a-function-can-use) in a mutation, and the app's [own Rust](#call-win32), including [GPU canvases](../../../@main/contract/reference/docs/recipes/gpu-module.md). From standard packages, a Contract action can [copy text, HTML or a link](../../../@main/modules/PACKAGES.md#copy-html-or-an-address), [paste text at the selection](../../../@main/modules/PACKAGES.md#exactclipboard) with `readText` and `setRangeText`, follow `clipboardKinds` or call [`writeImage`](../../../@main/modules/PACKAGES.md#copy-a-picture-by-its-address), a button press can call [`readImage`](../../../@main/modules/PACKAGES.md#paste-a-picture), [`scheduleLocal` and `cancelLocal`](#show-a-reminder) show and remove a reminder, and Contract actions can set and clear the taskbar count with `setAppBadge` and `clearAppBadge`. Apps can use [`@exact/login-item`](../../../@main/modules/PACKAGES.md#exactlogin-item) and [`@exact/app-icon`](../../../@main/modules/PACKAGES.md#exactapp-icon), whose `setAppIcon` passes the check but always fails. | Native views and other `@exact/` package operations |
 
 ### Move an awning
 
@@ -661,7 +690,7 @@ Show the returned path in an `image`. Here `7` identifies the account. Give each
 
 ## Play part of a video
 
-Put one MP4 file of at most 64 MiB in `assets/`. Windows needs a decoder for the file. For example, use H.264. Write the path directly on one `video` in the main view. Give it a width and height. You can show a bundled `image` or an `svg` beside the video. Leave `readImage` and `writeImage` out of this app. A box with a transform cannot hold the video, and an app with `"renderer": "uniform"` or `pictureCache` cannot play one.
+You can bundle one MP4 file of at most 64 MiB in `assets/`. Windows needs a decoder for the file. For example, use H.264. Write the path on the `video`. Give it a width and height. You can show a bundled `image` or an `svg` beside the video. Leave `readImage` and `writeImage` out of this app. A box with a transform cannot hold the video, and an app with `"renderer": "uniform"` or `pictureCache` cannot play one.
 
 ```contract
 component App:
@@ -686,6 +715,28 @@ component App:
 Put a PNG named `badge.png` beside the movie. The player sends `play` when it starts or resumes. Once a frame arrives, `playing` gives the position in seconds. Use `pause` to update your controls when playback stops and `seeked` to clear a seek indicator. A loop or a move to the next part sends no `seeked`.
 
 The first 2.5 seconds repeat until you press Wave. The current pass finishes, then the next part plays from 2.5 seconds up to, but excluding, 4 seconds. It repeats until you choose another part. The app receives `ended` when a part finishes without repeating. To change parts immediately, give the video an `id` and call `fastSeek` with that id and a time inside the new part.
+
+For a feed, give each video an HTTPS address for an MP4 or an HLS playlist ending in `.m3u8`. Write it directly, keep it in state or read it from data. Here the feed, videos and covers share a server. Replace the feed address with one that returns an array of clips.
+
+```contract
+type Clip = { id: string, url: string, cover: string }
+
+source feed() -> Clip[]:
+  url "https://example.com/feed.json"
+
+component App:
+  resource clips = feed()
+  view:
+    list virtualized=true height=720 estimated-item-height=360:
+      for clip in clips key=clip.id:
+        video clip.url poster=clip.cover -exact-video-start="best" autoplay=true muted=true playsinline=true width=640 height=360 object-fit="cover"
+```
+
+If the videos come from another server, put a grant such as `"net.fetch https://cdn.example.com"` in the `grants` array in `app.json`. The check applies to the address you give the player. Windows follows redirects and resolves the entries in a playlist. A video address from data that lacks permission sends `error`, as does a movie the player cannot open.
+
+Up to four visible videos have players at once. The others show their `poster` until a player is available. If the page has several videos, one that scrolls out of view or becomes fully transparent stops, and it starts from the beginning when it returns. A video that is alone on the page plays on out of view. Changing `src` cancels the old load. While `src` is empty, nothing plays and no `error` runs. Use `durationchange` for the length in seconds and `timeupdate` for the current position.
+
+On an unmetered connection, `-exact-video-start="best"` asks Windows to start with the largest HLS rendition that fits the box in screen pixels. With `object-fit="cover"`, one dimension can extend beyond the box. If none fits, the player starts with the smallest. Give each rendition a `RESOLUTION` and `BANDWIDTH`. For a master larger than 128 KiB or a metered connection, Windows chooses the start. It can change quality during playback.
 
 ## Choose a folder
 
@@ -727,7 +778,7 @@ A network picture downloads when the page mounts it. Its `load` action runs once
 
 The files of an app's package share 16 MiB. A picture above 4 megapixels uses at most 8 megapixels in the window, so a larger box stretches it. A picture that [a module saved](#call-win32) has limits of its own.
 
-When a picture cannot be shown, its place stays empty and its `error` action runs once. The action's `string` parameter names the limit that the picture exceeds, and `exact dev windows` prints the same reason.
+When a picture cannot be shown, its place stays empty and its `error` action runs once. If the picture exceeds a limit in the table, the action's `string` parameter names that limit, and `exact dev windows` prints the same reason. If the reply could not be read, the parameter is `error`.
 
 ```contract
 component App:
@@ -745,9 +796,9 @@ component App:
 
 An `image` can show a HEIC or AVIF still from the web, or one that the app's [own Rust](#call-win32) saved. Windows decodes it with extensions from the Microsoft Store: the HEIF Image Extensions, and the HEVC Video Extensions for HEIC or the AV1 Video Extension for AVIF.
 
-If the extensions are missing, a [Rust provider](#use-a-rust-crate) can decode a file it saved. If neither decoder can read the file, the image's place stays empty and its `error` action runs, so the page can show another picture or a text there. Screen readers still read the `alt`. The rest of the app goes on, and `exact dev windows` prints one line with the reason and the extensions.
+An app with a [Rust decoder](#use-a-rust-crate) can also show these photos without the extensions and open photos from the package or a file input. If neither decoder can read the file, the image's place stays empty and its `error` action runs, so the page can show another picture or a text there. Screen readers still read the `alt`. The rest of the app goes on, and `exact dev windows` prints one line with the reason and the extensions.
 
-A photo from the web can have 8 MiB and 16 megapixels, and Windows reduces its longer side to 1024 pixels. The check refuses a HEIC or AVIF in the app's package, because it cannot know what the person has installed. Package a JPEG, PNG or WebP.
+A photo from the web or the package can have 8 MiB and 16 megapixels. The Windows codec reduces its longer side to 1024 pixels. For packaged formats other than JPEG, PNG and WebP, `exact check windows` looks for a Rust provider and checks the header of a HEIC or AVIF. Only `exact build windows` can verify that a compiled provider exports `IMAGE_DECODER`. Your decoder decides which formats it accepts at run time. The clipboard still requires PNG, JPEG or WebP for `writeImage`.
 
 ## Show an HTML document
 
@@ -764,7 +815,7 @@ component App:
       iframe src="pages/terms.html" sandbox="" load=loaded width=480 aria-label="Terms of use"
 ```
 
-With `sandbox=""` the document runs no script. It loads nothing from the web, and its links lead only to places in it. To open a link in the browser, [take it with `navigate=`](../contract-grammar.md#frames-and-canvases). The file can have 1 MB, with its styles and with pictures as `data:` addresses. Without a `height`, the `iframe` is as tall as its document. `load` runs once for each document.
+With `sandbox=""` the document runs no script. It loads nothing from the web, and its links lead only to places in it. To open a link in the browser, [take it with `navigate=`](../contract-grammar.md#frames-and-canvases). The action also learns [when a form is sent](../contract-grammar.md#know-when-a-form-in-a-message-is-sent). The file can have 1 MB, with its styles and with pictures as `data:` addresses. Without a `height`, the `iframe` is as tall as its document. `load` runs once for each document.
 
 The check refuses `opacity`, keyframes of it, `padding` and `border-radius` on an `iframe`. Put it in a box that has them. While the pointer is over a document, the mouse wheel scrolls the document and not the page, and an open dialog hides the document behind it.
 
@@ -917,7 +968,7 @@ module:
   read picture(path: string) -> string
 ```
 
-Write it in `modules/photo/rust/lib.rs`. The guard lets the same file compile on other native hosts. Only Windows and Linux call the decoder. The web has no `data_dir()`.
+Write it in `modules/photo/rust/lib.rs`. The guard lets the same file compile on other native hosts. Only Windows and Linux call the decoder. The web has no `data_dir()`, and there [a script of the module](../../../@main/modules/AUTHORING.md#decode-pictures-on-the-web) decodes pictures.
 
 ```rust
 use super::api::{Context, Operations, PictureArgs};
@@ -994,13 +1045,29 @@ component App:
         image shown alt="The lake at dawn"
 ```
 
-Give each picture a new name. The page caches pictures by address. Two images of the same address share one decode. The image worker can ask the module's `IMAGE_DECODER` to read a file under `app:/data/modules/photo/`. The built-in readers and Windows codecs go first. The provider can read up to 32 MiB, or 8 MiB for HEIC and AVIF. Both original and decoded sizes must fit 16 megapixels and 8192 pixels on each side.
+Give each picture a new name. The page caches pictures by address. Two images of the same address share one decode. For a file under `app:/data/modules/photo/`, the built-in readers and Windows codecs go first. Only `photo` can then try its own `IMAGE_DECODER`. The provider can read up to 32 MiB, or 8 MiB for HEIC and AVIF. Both original and decoded sizes must fit 16 megapixels and 8192 pixels on each side.
 
 Return `None` for another format or `Some(Err(reason))` for a damaged photo. If the first decode fails, the image's `error` action gets the reason. If the decoder refuses a larger size later, the viewer keeps the smaller picture. Windows logs the reason and the action does not run. Return upright pixels in row order from the top left, four bytes per pixel in RGBA order with straight alpha. Convert wide-gamut colours to sRGB first.
 
 This crate decodes the whole photo. A decoder that can reduce it as it reads can use `_target`, the box in device pixels. The worker asks for 2048 by 2048 while the size is unknown. Give the original upright size in `natural` and the decoded size in `width` and `height`. When the box grows beyond the requested and returned sizes, the worker asks again if the original has more detail.
 
-The same [decoder works on Linux](linux.md#show-a-picture-that-a-module-saved), which also asks it for [pictures from the web, from the package and from chosen files](linux.md#show-heic-and-avif-photos). For a provider without this callback, save a PNG and return its address instead.
+The same provider can open a photo directly from the server, the package or a file input. Keep the `picture` resource above so the app includes the provider. Add this state and action to the component, then put the images and file input inside its `main`.
+
+```text
+  state shot = ""
+  action picked(files: Picked[]):
+    shot = files.at(0)?.path ?? ""
+```
+
+```text
+      image "https://photos.example/IMG_0002.heic" width=400 height=300 alt="On the server"
+      image "assets/photo.heic" width=40 height=30 alt="In the package"
+      input type="file" change=picked aria-label="Open"
+      if shot != "":
+        image shot width=400 height=300 alt="Selection"
+```
+
+Use the path in the same window. A worker asks the decoders in module name order, up to 8 MiB per file. The first answer wins. If all return `None`, Windows tries its codec. PNG, JPEG and WebP stay with the built-in readers. A chosen baseline JPEG can be up to 32 MiB. See [large photo limits](#show-large-photos). [Linux](linux.md#show-heic-and-avif-photos) tries the installed codec first. For a provider without this callback, save a PNG and return its address instead.
 
 The [`heic-rs`](https://crates.io/crates/heic-rs) crate is written in Rust and has the MIT or the Apache-2.0 license. Exact does not include it. Read the license of every crate that you ship.
 
@@ -1058,12 +1125,12 @@ The [Windows notes](https://github.com/expo/exact/blob/main/host/windows/README.
 
 Try the app on the oldest computer you support. By default, Windows draws the page with the CPU, so a very large window full of text costs more there.
 
-An app that sets `"renderer": "uniform"` in `app.json` draws its page with Direct3D 11 instead, on the GPU or, when no suitable GPU driver is available, on the CPU. The host still paints text fields and other form controls with the CPU, and `exact check windows` refuses [a canvas or a transformed box](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer) in such an app.
+An app that sets `"renderer": "uniform"` in `app.json` draws its page with Direct3D 11 instead, on the GPU or, when no suitable GPU driver is available, on the CPU. The host still paints text fields and other form controls with the CPU, and `exact check windows` refuses [a canvas](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer) in such an app.
 
-On the boxes, buttons and text that it draws, the uniform renderer shows these [state styles](../styles.md#states). Each change shows at once:
+On the boxes, buttons and text that it draws, the uniform renderer shows these [state styles](../styles.md#states). A `transition` eases the `background-color`, the `opacity` and the `scale` that they set, and any other change shows at once:
 
-- `:hover` and `:focus-visible` draw `background-color`, `color`, `border-color` and `opacity`, on the element or a named child (`#name:`). `exact check windows` refuses `scale` there. It accepts `box-shadow` and `outline`, but they draw nothing.
-- `:active` draws `background-color`. `exact check windows` refuses `opacity`, `scale`, `color`, `cursor` and `#name:` there.
+- `:hover` and `:focus-visible` draw `background-color`, `color`, `border-color`, `opacity` and `scale`, on the element or a named child (`#name:`). `exact check windows` accepts `box-shadow` and `outline`, but they draw nothing.
+- `:active` draws `background-color`, `opacity` and `scale`. `exact check windows` refuses `color`, `cursor` and `#name:` there.
 - In a Windows contrast theme, the system's colours replace the colours that these states set. Their `opacity` still applies.
 
 The host has been tried on Windows 11 on x64 and Arm. Windows 10 and signed delivery are still being qualified. Windows does not [show a game in an app](index.md#not-there-yet) yet.

@@ -383,36 +383,30 @@ EXACT_EXPORT_DIRECT(best);
     }
     std::fs::remove_file(root.join("app.c")).unwrap();
 
-    // Non-direct compiled files (Swift, Kotlin) beside app.ts importing exact:app or exact:table are refused naming the file.
+    // Direct-only app.swift and app.kt are accepted by their hosts too.
     write(
         "app.json",
-        r#"{"app":{"id":"dev.exact.directcheck","name":"DirectCheck"},"host":{"macos":{"minimumOS":"15.0"},"ios":{"minimumOS":"18.0"}}}"#,
+        r#"{"app":{"id":"dev.exact.directcheck","name":"DirectCheck"}}"#,
     );
-    let non_direct: &[(&str, &str, &[&str])] = &[
+    let direct_langs: &[(&str, &str, &[&str])] = &[
         (
             "app.swift",
-            "let exactApp = exactExport(Orders.self, \"desktopOnly\")\n",
+            "import ExactApp\nimport ExactTypes\nfunc best(_ orders: Rows<Order>, _ minPrice: Double) -> Double { 0.0 }\nlet exactApp = exactExport(direct: \"best\")\n",
             &["macos", "ios"],
         ),
         (
             "app.kt",
-            "val exactApp = exactExport(::Orders, \"desktopOnly\")\n",
+            "import exact.app.*\nimport exact.types.*\nfun best(orders: Rows<Order>, minPrice: Double): Double = 0.0\nval exactApp = exactExport(direct = listOf(\"best\"))\n",
             &["android", "web"],
         ),
     ];
-    for &(file, body, targets) in non_direct {
+    for &(file, body, targets) in direct_langs {
         write(file, body);
         for &target in targets {
             let out = crate::run(&["check".into(), target.into()], root);
-            assert_ne!(
+            assert_eq!(
                 out.exit_code, 0,
-                "exact check {target} with {file} + exact:app must fail"
-            );
-            assert!(
-                out.findings
-                    .iter()
-                    .any(|f| f.message.contains(file) && f.message.contains("exact:app")),
-                "{target} {file}: {:?}",
+                "exact check {target} with {file} direct failed: {:?}",
                 out.findings
             );
         }
@@ -1157,4 +1151,26 @@ impl App {
         build_out.to_str().unwrap(),
     ]);
     assert_eq!(built.exit_code, 0, "{}", all_messages(&built));
+}
+
+/// An app without a mutation or a request also runs its code on the phone.
+#[cfg(target_os = "macos")]
+#[test]
+fn ios_checks_an_app_c_whose_answers_never_change() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.trips","name":"Trips"}}"#,
+    );
+    write(
+        "app.contract",
+        "component App:\n  resource n = trips() as shape number\n  view:\n    text `${n} trips`\n",
+    );
+    write(
+        "app.c",
+        "#include \"exact_types.h\"\ntypedef struct { int unused; } App;\nstatic void trips(App *app, exact_call *call) { (void)app; exact_answer_trips(call, 2.0); }\nEXACT_EXPORT(App, trips);\n",
+    );
+    let out = crate::run(&["check".into(), "ios".into()], app.path());
+    assert_eq!(out.result["ok"], true, "{:?}", out.findings);
 }

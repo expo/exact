@@ -4,7 +4,7 @@ pub(crate) use crate::plan::literal_string as literal_value;
 use crate::{census::Census, native_route::Reason, plan::Plan, projection::props};
 use exact_core_engine::{style_snapshot::SsrOccurrence, DevStyleSnapshot, SsrNode, SsrViewId};
 use exact_kernel_style::PropId;
-use exact_plan::{Items, RouteSplitsRow, Value};
+use exact_plan::{Items, RoutePresentation, RouteSplitsRow, Value};
 
 #[path = "route_split_sheets.rs"]
 mod sheets;
@@ -419,6 +419,17 @@ pub(crate) fn names_visit(plan: &Plan, site: usize) -> bool {
         || covered && (width(plan, site).is_some() || bound_width(plan, site))
 }
 
+fn can_open_fullscreen(plan: &Plan) -> bool {
+    plan.routes
+        .iter()
+        .any(|r| r.presentation == RoutePresentation::FullScreen)
+        || (0..plan.nodes.len()).any(|site| {
+            owns_modal_presentation(plan, site)
+                && props::binding(plan, site, PropId::NavigationPresentation)
+                    .is_some_and(|b| literal_value(plan, b.expr).is_none_or(|v| v == "fullscreen"))
+        })
+}
+
 /// Whether a declared route opens as anything other than a pushed page.
 pub(crate) fn has_presentation(plan: &Plan) -> bool {
     let push = exact_plan::RoutePresentation::Push;
@@ -749,6 +760,11 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
         if modal {
             style.push_str("[data-route-base]{visibility:visible!important}");
         }
+        // The placeholder follows the visits in paint order. Clip the whole split
+        // under a fullscreen page without changing its geometry or scroll offsets.
+        if modal && can_open_fullscreen(plan) {
+            style.push_str(":has(>[data-route-base=fullscreen])>:is([data-route-list],[data-route-base],[data-route-split-empty]){clip-path:polygon(0 0)!important}");
+        }
         let resizable = has_resizable(plan);
         // A fold takes this name off the host. A media query cannot exclude the fold instead:
         // where a browser does not know the feature, `not (feature)` is false too.
@@ -788,8 +804,11 @@ inset-inline-start:var(--exact-detail-offset)!important;inset-inline-end:0!impor
 {SPLIT_HOST}{{container:exact-split{names}/inline-size;min-inline-size:0}}"
         ));
         if resizable {
+            // A tab's placeholder inherits the host offset. Its children and
+            // the contents of each visit need none of the pane dimensions.
             style.push_str(
-                "[data-route-split-rail]{position:absolute;inset:0;pointer-events:none;z-index:2}\
+                "[data-exact-visit]>*,[data-route-split-empty]>*{--exact-col-offset:initial;--exact-col-width:initial;--exact-detail-offset:initial}\
+[data-route-split-rail]{position:absolute;inset:0;pointer-events:none;z-index:2}\
 [data-route-split-sep]{position:absolute;top:0;bottom:0;inline-size:8px;margin-inline-start:-4px;cursor:col-resize;pointer-events:auto;touch-action:none;user-select:none;-webkit-user-select:none}\
 [data-route-split-sep]:focus-visible{outline:2px solid currentColor;outline-offset:-2px}",
             );
@@ -1016,7 +1035,7 @@ struct ColdColumn<'a> {
     index: usize,
     fold_hide: bool,
     /// The last page before the first modal.
-    base: bool,
+    base: Option<ColdModal>,
 }
 
 /// A modal, and any page above it, is in no column.
@@ -1027,10 +1046,10 @@ fn cold_column<'a>(
     embed: bool,
     collapsed: &[String],
     empty: bool,
-    modal: Option<usize>,
+    modal: Option<ColdModal>,
 ) -> Option<ColdColumn<'a>> {
     let stack = selected_stack(plan, runner)?;
-    let count = modal.unwrap_or(stack.len());
+    let count = modal.map_or(stack.len(), |m| m.index);
     let split_for = |r_idx: usize| {
         plan.route_splits
             .iter()
@@ -1076,9 +1095,9 @@ fn cold_column<'a>(
         }
     }
     let (last, index, route) = found?;
-    let base = last && modal.is_some();
+    let base = modal.filter(|_| last);
     // A base is a list only beside its placeholder.
-    let route = route.filter(|_| !hidden(key) && (!base || empty && index < 2));
+    let route = route.filter(|_| !hidden(key) && (base.is_none() || empty && index < 2));
     let list = route.and_then(split_for);
     // A list on top shows its placeholder in the next column.
     let beside = empty && !below_hidden && previous.and_then(split_for).is_some();
@@ -1121,7 +1140,7 @@ pub(crate) fn append_cold_split_attrs(
     list: Option<f64>,
     collapsed: &[String],
     empty: bool,
-    modal: Option<usize>,
+    modal: Option<ColdModal>,
     over: bool,
     attrs: &mut String,
 ) -> bool {
@@ -1144,7 +1163,10 @@ pub(crate) fn append_cold_split_attrs(
         }
         let _ = write!(attrs, " data-route-col=\"{}\"", column.index);
         attrs.push_if(column.fold_hide, " data-route-split-fold-hide=\"\"");
-        attrs.push_if(column.base, " data-route-base=\"\"");
+        if let Some(base) = column.base {
+            let kind = pick(base.fullscreen, "fullscreen");
+            let _ = write!(attrs, r#" data-route-base="{kind}""#);
+        }
         return column.list.is_some();
     }
     if let Some(width) = list {
@@ -1255,7 +1277,7 @@ pub(crate) fn cold_over(plan: &Plan, node: &SsrNode<'_>, runner: &DevStyleSnapsh
     selected_stack(plan, runner).is_some_and(|stack| {
         (stack.iter().skip(1)).any(|visit| {
             !matches!(cold_mode(&modes, visit), Some("modal" | "sheet"))
-                && cold_opens(plan, visit, &modes)
+                && cold_kind(plan, visit, &modes).is_some()
         })
     })
 }
@@ -1268,17 +1290,30 @@ fn cold_mode<'a>(
     modes.get(&visit_key(visit)?).copied()
 }
 
-/// Whether a visit opens as a modal, as in `routeSplitKind`. The document does not know its width.
-fn cold_opens(plan: &Plan, visit: &Value, modes: &std::collections::HashMap<String, &str>) -> bool {
-    use exact_plan::RoutePresentation::{FullScreen, Sheet};
+/// The document does not know whether a compact sheet opens as a page.
+fn cold_kind(
+    plan: &Plan,
+    visit: &Value,
+    modes: &std::collections::HashMap<String, &str>,
+) -> Option<RoutePresentation> {
+    use RoutePresentation::{FullScreen, Sheet};
     match cold_mode(modes, visit) {
-        Some("push") => false,
-        Some("modal" | "sheet" | "fullscreen") => true,
-        _ => plan.routes.iter().any(|route| {
-            Some(plan.str(route.name)) == visit_route_name(visit)
-                && matches!(route.presentation, Sheet | FullScreen)
-        }),
+        Some("push") => None,
+        Some("modal" | "sheet") => Some(Sheet),
+        Some("fullscreen") => Some(FullScreen),
+        _ => plan
+            .routes
+            .iter()
+            .find(|route| Some(plan.str(route.name)) == visit_route_name(visit))
+            .map(|route| route.presentation)
+            .filter(|kind| matches!(kind, Sheet | FullScreen)),
     }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ColdModal {
+    index: usize,
+    fullscreen: bool,
 }
 
 /// Where the stack's first modal is. As in `routeSplitModal`, the root is none.
@@ -1286,12 +1321,23 @@ pub(crate) fn cold_modal(
     plan: &Plan,
     node: &SsrNode<'_>,
     runner: &DevStyleSnapshot,
-) -> Option<usize> {
+) -> Option<ColdModal> {
     let modes = cold_modes(plan, node, runner);
     let stack = selected_stack(plan, runner)?;
-    (stack.iter().enumerate().skip(1))
-        .find(|(_, visit)| cold_opens(plan, visit, &modes))
-        .map(|(at, _)| at)
+    let mut first = None;
+    for (index, visit) in stack.iter().enumerate().skip(1) {
+        if let Some(kind) = cold_kind(plan, visit, &modes) {
+            let modal = first.get_or_insert(ColdModal {
+                index,
+                fullscreen: false,
+            });
+            if kind == RoutePresentation::FullScreen {
+                modal.fullscreen = true;
+                break;
+            }
+        }
+    }
+    first
 }
 
 pub(crate) fn stack_root(node: &SsrNode<'_>, runner: &DevStyleSnapshot) -> bool {
@@ -1397,6 +1443,10 @@ pub(crate) fn runtime_for(
                 && plan
                     .view_nodes()
                     .any(|(_, node)| crate::active::events::form(plan, &node)),
+        ),
+        (
+            "split-fullscreen",
+            decl_split && has_modal && can_open_fullscreen(plan),
         ),
         ("split-overlay", has_modal),
         ("split-late", asks_overlay(plan)),

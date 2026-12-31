@@ -2,7 +2,7 @@
 //!
 //! The painter draws every field. This thread covers the focused field's text
 //! with an editor, and keeps the draft and undo history of the others.
-use super::{entry::INSTALL, keys, modifiers, Display, Message, Port};
+use super::{entry::INSTALL, keys, message_keys, Display, Message, Port};
 use crate::{
     field::{Control, Face, FieldHost},
     forms::{append, Active, Commands, Shown, MOST},
@@ -247,6 +247,72 @@ impl Editor {
         }))
     }
 
+    /// The driver posts to the parent even when the editor holds the mouse.
+    /// Dispatch once to the child and count the presentation after its handlers return.
+    #[cfg(feature = "authored-tests")]
+    pub unsafe fn test_pointer(
+        &self,
+        port: &Port,
+        msg: u32,
+        w: usize,
+        l: isize,
+    ) -> Option<Result<()>> {
+        // Posted messages leave the physical mouse alone. An editor installed after
+        // the press consults this thread's button state before replaying it.
+        if matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONUP) {
+            let mut state = [0; 256];
+            if let Err(error) = GetKeyboardState(&mut state).and_then(|()| {
+                state[usize::from(VK_LBUTTON.0)] = if msg == WM_LBUTTONDOWN { 0x80 } else { 0 };
+                SetKeyboardState(&state)
+            }) {
+                return Some(Err(error));
+            }
+        }
+        let open = self.current()?;
+        let at = (l as i16 as i32, (l >> 16) as i16 as i32);
+        let hwnd = open.control.hwnd;
+        match msg {
+            WM_LBUTTONDOWN if open.active.borrow().takes(at) => (),
+            WM_MOUSEMOVE if w & 1 != 0 && GetCapture() == hwnd => (),
+            WM_LBUTTONUP if GetCapture() == hwnd => (),
+            _ => return None,
+        }
+        SendMessageW(hwnd, msg, Some(WPARAM(w)), Some(open.client_point(at)));
+        let mut event = port.targets.capture(crate::Input::Tick);
+        event.request = Some(super::observations::Request::Delivered);
+        Some(port.post_field(event))
+    }
+
+    #[cfg(feature = "authored-tests")]
+    pub unsafe fn type_text(
+        &self,
+        port: &Port,
+        node: u32,
+        text: String,
+        append: bool,
+    ) -> Result<bool> {
+        let Some(open) = self.current() else {
+            return Ok(false);
+        };
+        let control = &open.control;
+        if control.id.node != node
+            || !control.writable()
+            || control.is_private()
+            || GetFocus() != control.hwnd
+        {
+            return Ok(false);
+        }
+        let end = control.store().value()?.encode_utf16().count() as u32;
+        let edit = display::TextReplacement {
+            text,
+            range: Some([if append { end } else { 0 }, end]),
+            selection: display::ReplacementSelection::End,
+        };
+        let replaced = control.replace_range(&Window { port, editor: self }, None, &edit)?;
+        self.finish_edit(port, &open)?;
+        Ok(replaced)
+    }
+
     pub unsafe fn key(&self, port: &Port, msg: &super::MSG) -> Result<bool> {
         let Some(open) = self.current().filter(|o| o.control.hwnd.0 == msg.hwnd) else {
             return Ok(false);
@@ -266,7 +332,8 @@ impl Editor {
             ..Default::default()
         };
         // A text area with nothing to submit leaves Ctrl+Enter to the page.
-        let held = modifiers();
+        let sample = message_keys();
+        let held = crate::Held { locks: 0, ..sample };
         let enter = msg.wParam == usize::from(VK_RETURN.0) && held.control && !held.alt;
         let chord = down && enter && !composing && {
             let face = &open.active.borrow().face;
@@ -294,7 +361,7 @@ impl Editor {
         control.finish_input(&window)?;
         let repeat = msg.lParam & (1 << 30) != 0;
         #[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
-        let mut message = port.targets.field_key(control.id, name, held, repeat);
+        let mut message = port.targets.field_key(control.id, name, sample, repeat);
         // A shortcut presses its button, which can save a file or copy text.
         #[cfg(feature = "copy-text")]
         if !repeat {
@@ -694,11 +761,15 @@ impl Active {
 }
 
 impl Open {
-    /// Repeat a press that landed beside the text, so that a drag selects too.
-    unsafe fn press(&self, (x, y): (i32, i32)) {
+    fn client_point(&self, (x, y): (i32, i32)) -> LPARAM {
         let area = self.control.area.get();
         let (x, y) = (x - area.left, y - area.top);
-        let at = LPARAM(((y as u16 as u32) << 16 | x as u16 as u32) as isize);
+        LPARAM(((y as u16 as u32) << 16 | x as u16 as u32) as isize)
+    }
+
+    /// Repeat a press that landed beside the text, so that a drag selects too.
+    unsafe fn press(&self, at: (i32, i32)) {
+        let at = self.client_point(at);
         const MK_SHIFT: usize = 4;
         let held = usize::from(GetKeyState(VK_SHIFT.0.into()) < 0) * MK_SHIFT;
         let hwnd = self.control.hwnd;
@@ -804,6 +875,7 @@ impl FieldHost for Window<'_> {
         };
         let held = crate::Held {
             shift,
+            locks: message_keys().locks,
             ..Default::default()
         };
         let key = self

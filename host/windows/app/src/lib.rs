@@ -58,8 +58,7 @@ pub(crate) fn folder(app: &App) -> Result<PathBuf, String> {
     if !data.is_absolute() {
         return Err("LOCALAPPDATA is not a full path".into());
     }
-    let space = if app.dev { "dev" } else { "apps" };
-    Ok(data.join("Exact").join(space).join(&app.id))
+    Ok(app.data_dir(&data))
 }
 
 #[cfg(any(feature = "canvas-capture", feature = "query-files"))]
@@ -76,7 +75,7 @@ fn file_roots(app: &App) -> Result<[PathBuf; 3], String> {
 #[derive(Default)]
 pub struct Standard {
     #[cfg(feature = "video")]
-    video: Option<exact_windows::AudioFiles>,
+    video: Option<exact_windows::MediaFiles>,
     #[cfg(feature = "surfaces")]
     surface: Option<exact_windows::SurfaceLibrary>,
     #[cfg(feature = "standard")]
@@ -159,15 +158,20 @@ impl Drop for Standard {
 }
 
 impl Calls for Standard {
-    #[cfg(feature = "script")]
+    #[cfg(any(feature = "script", feature = "provider-images"))]
     fn picked(
         &self,
         name: &str,
         copy: &std::sync::Arc<std::fs::File>,
         bytes: std::ops::Range<u64>,
     ) {
+        #[cfg(feature = "script")]
         if let Some(script) = &self.script {
-            script.picked(name, copy, bytes);
+            script.picked(name, copy, bytes.clone());
+        }
+        #[cfg(feature = "provider-images")]
+        if let Some(art) = &self.artwork {
+            art.picked(name, copy, bytes);
         }
     }
 
@@ -196,7 +200,7 @@ impl Calls for Standard {
         }
     }
 
-    #[cfg(feature = "reminders")]
+    #[cfg(any(feature = "reminders", feature = "taskbar-badge"))]
     fn flush_reminders(&mut self) {
         if let Some(modules) = &mut self.modules {
             modules.flush_reminders();
@@ -297,8 +301,8 @@ impl Sources for Standard {
     #[cfg(feature = "video")]
     const MEDIA_RATE: bool = true;
     #[cfg(feature = "video")]
-    fn audio(&self) -> Option<&exact_windows::AudioFiles> {
-        self.video.as_ref()
+    fn media(&self) -> Option<exact_windows::MediaFiles> {
+        self.video.clone()
     }
 
     #[cfg(any(feature = "queries", feature = "script", feature = "app-code"))]
@@ -573,14 +577,24 @@ fn check_linked_for(
     let joined = false;
     let mut page = Standard {
         #[cfg(feature = "video")]
-        video: exact_windows_api::video_source(&plan)
+        video: exact_windows_api::Videos::read(&plan, &app)
             .map_err(|e| e.message)?
-            .map(|key| {
-                let file = exact_windows::AudioFile {
-                    mime: "video/mp4",
-                    bytes: _art.video.into_boxed_slice(),
-                };
-                std::sync::Arc::new([(key.to_owned(), file)].into())
+            .map(|videos| {
+                let mut snapshots = std::collections::HashMap::new();
+                if let Some(key) = &videos.bundled {
+                    snapshots.insert(
+                        key.clone(),
+                        exact_windows::AudioFile {
+                            mime: "video/mp4",
+                            bytes: _art.video.into_boxed_slice(),
+                        },
+                    );
+                }
+                let files = std::sync::Arc::new(snapshots);
+                exact_windows::MediaFiles::Online(
+                    files,
+                    std::sync::Arc::new(move |url| videos.permits(url)),
+                )
             }),
         #[cfg(feature = "surfaces")]
         surface: None,

@@ -2776,7 +2776,7 @@
             1,
             6
           ],
-          "1 title, 2 message, 3 actions, 4 one action of the dialog `owner`. 5: the popover `node` opens beside the box `owner`, which `position-anchor` names. 6 is a checkable menu action that keeps its owner open"
+          "1 title, 2 message, 3 actions, 4 one action of the dialog `owner`. 5: the popover `node` opens beside the box `owner`, which `position-anchor` names. 6 is a menu action that keeps its owner open"
         ],
         [
           "style",
@@ -4557,8 +4557,12 @@
           "u32",
           [
             0,
-            3
+            7
           ]
+        ],
+        [
+          "start",
+          "u32"
         ],
         [
           "wire",
@@ -4571,7 +4575,8 @@
         "android": "Nothing"
       },
       "rules": {
-        "flags": "bit 0 has_enter, bit 1 has_exit. Base64 EXKA carries keyframes in v1 and adds a timeline in v2."
+        "flags": "bit 0 has_enter, bit 1 has_exit, bit 2 has_start. Base64 EXKA carries keyframes in v1 and adds a timeline in v2.",
+        "start": "With has_start, when the enter animations start, in milliseconds that wrap at 2^32. The row keeps the clock of `performanceNow()`, and the host converts it to the clock of the device."
       }
     },
     {
@@ -5569,7 +5574,7 @@
       "key": ["node"],
       "fields": [
         ["node", "u32"],
-        ["flags", "u32", [0, 4095]],
+        ["flags", "u32", [0, 8191]],
         ["up", "u32", "The number of nodes above this one up to the element whose hover this is. 0 is the node itself."],
         ["ink_up", "u32", "The same for `ink`, which a text inherits."],
         ["opacity", "f32", [0.0, 1.0]],
@@ -5591,7 +5596,7 @@
         ["border_roles", "u32", "One byte for each side, the top one lowest."]
       ],
       "rules": {
-        "flags": "bit 0 has_opacity, bit 1 has_scale, bit 2 has_bg, bit 3 has_ink, bits 4 to 7 a border side (top, right, bottom, left) that takes its own colour, bits 8 to 11 one that follows the ink. Every value replaces the resting one"
+        "flags": "bit 0 has_opacity, bit 1 has_scale, bit 2 has_bg, bit 3 has_ink, bits 4 to 7 a border side (top, right, bottom, left) that takes its own colour, bits 8 to 11 one that follows the ink, bit 12 the tint of a picture, which follows it. Every value replaces the resting one"
       }
     },
     {
@@ -5825,6 +5830,7 @@
       "touch_callout",
       "content_visibility",
       "contain_intrinsic_height",
+      "view_that_fits",
       "direction",
       "mode"
     ],
@@ -7157,6 +7163,7 @@
     "animation_timeline": "keyframe_anim",
     "animation_range": "keyframe_anim",
     "animation": "keyframe_anim",
+    "animation_start_time": "keyframe_anim",
     "exit_animation": "keyframe_anim"
   },
   "appearance_sources": {

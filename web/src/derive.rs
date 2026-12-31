@@ -1,11 +1,9 @@
 //! The declared dependency graph is emitted data, not discovered by executing a derive.
 use crate::control_emission::{optional, select};
-use crate::events::Template;
 use crate::visit_writes::finite_writes;
 use crate::{expr::Scope, plan::Plan, resource::slots};
 use exact_plan::bytecode::{
-    instructions, page_derive, page_projection, stdlib_checks_string_extent, Instruction,
-    PageProjection,
+    instructions, page_derive, page_projection, Instruction, PageProjection,
 };
 use exact_plan::{Code, Opcode, Stdlib, TypeKind};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -13,12 +11,24 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 pub(crate) type Pending = std::rc::Rc<std::cell::RefCell<VecDeque<u32>>>;
 pub(crate) type CalleeMap = std::rc::Rc<std::cell::RefCell<CalleeCapture>>;
 
+#[path = "derive_effects.rs"]
+mod analysis;
+pub(crate) use analysis::{effects, Effects};
+
+#[path = "derive_scalar.rs"]
+mod scalar;
+pub(crate) use scalar::pending_group;
+use scalar::state_test;
+
 #[path = "derive_emit.rs"]
 mod emit;
 pub(crate) use emit::{
     derive_id, emit_definitions, emit_reachable_definitions_checked, DeriveEntry,
 };
 use emit::{instantiate_callees, CalleeCapture, StructuredDerive, CALLEE_MARK};
+#[path = "derive_direct.rs"]
+mod direct;
+use direct::{item_or_derive, row_field, row_scalar, status_test};
 
 pub(crate) fn equality() -> &'static str {
     crate::expr::Helper::Equal.source()
@@ -29,8 +39,7 @@ pub(crate) fn equality() -> &'static str {
 fn mapped_groups(plan: &Plan, d: &exact_plan::DerivesRow) -> bool {
     use exact_plan::TypeKind::{List, Record};
     let ty = plan.type_(d.ty);
-    d.owner.is_none()
-        && ty.kind == List
+    ty.kind == List
         && ty.elem.is_some_and(|id| {
             let record = plan.type_(id);
             record.kind == Record
@@ -215,7 +224,7 @@ struct InputBody {
 
 struct Projection {
     suffix: String,
-    row_depth: Option<u64>,
+    row_index: Option<(u64, i32)>,
 }
 
 impl InputBody {
@@ -223,14 +232,17 @@ impl InputBody {
         #[cfg(test)]
         crate::census::record_visit(&plan.facts.publication_work.input_body_decodes);
         let ops: Vec<_> = instructions(plan.code(code)).map(Result::unwrap).collect();
-        // A call following a callback consumes the map or filter result.
-        let direct = !ops
-            .iter()
-            .any(|i| matches!(i.op, Opcode::Map | Opcode::Filter));
+        let mut ends = Vec::new();
         let mut conditional = false;
         let mut reads = vec![];
         for (at, i) in ops.iter().enumerate() {
             use Opcode::*;
+            while ends.last().is_some_and(|&end| i.pc >= end) {
+                ends.pop();
+            }
+            if matches!(i.op, Map | Filter) {
+                ends.push(i.args[0] as usize);
+            }
             conditional |= matches!(i.op, JumpIfFalse | JumpIfNone);
             let collection = matches!(i.op, LoadSlot | LoadDerive | LoadItem | LoadBound);
             if !collection && i.op != LoadIndex && !crate::active::reads_request_state(i.op) {
@@ -239,9 +251,11 @@ impl InputBody {
             let nav = i.op == LoadSlot && plan.router.is_some_and(|r| r.0 == i.args[0] as u32);
             let projection = projected(
                 plan,
+                i,
                 &ops[at + 1..],
                 if nav { "nav".into() } else { String::new() },
-                direct && collection,
+                collection,
+                ends.last().copied().unwrap_or(usize::MAX),
             );
             reads.push((i.op, i.args[0], projection));
         }
@@ -313,7 +327,7 @@ pub(crate) fn binding_inputs(
                     if !expand && !effects(plan, body).nonliteral {
                         continue;
                     }
-                    if expand || !eager_input(plan, id) {
+                    if (expand || !eager_input(plan, id)) && !pending_group(plan, id) {
                         // Each derive has one declaring arm, so every path to it
                         // from this caller uses the same offset.
                         if !seen.insert(id) {
@@ -340,8 +354,8 @@ pub(crate) fn binding_inputs(
             };
             value.push_str(&projection.suffix);
             // Resolve the declaring row here. Two readers can reach it at different depths.
-            if let Some(depth) = projection.row_depth.filter(|_| rows) {
-                value.push_str(&format!("?.[{}]", index(depth)?));
+            if let Some((depth, offset)) = projection.row_index.filter(|_| rows) {
+                value.push_str(&row_lookup(&index(depth)?, offset));
             }
             inputs.insert(value);
         }
@@ -351,13 +365,13 @@ pub(crate) fn binding_inputs(
         inputs.extend(scope.values(plan));
     }
     let mut values: Vec<_> = inputs.into_iter().collect();
-    // A record already compares every field. Keep development reads for
+    // A whole value covers its fields and length. Keep development reads for
     // list step accounting.
     if !plan.facts.development {
         values.dedup_by(|field, record| {
-            field
-                .strip_prefix(record.as_str())
-                .is_some_and(|suffix| suffix.starts_with("?.["))
+            field.strip_prefix(record.as_str()).is_some_and(|suffix| {
+                suffix.starts_with("?.[") || suffix.starts_with("?.length") || suffix == r#"==="""#
+            })
         });
     }
     // Shorten paths after sorting and removing covered fields so each
@@ -404,6 +418,7 @@ pub(crate) struct BodyChecks {
     read: std::cell::OnceCell<bool>,
     candidate: std::cell::OnceCell<bool>,
     inputs: std::cell::OnceCell<InputBody>,
+    pending_group: std::cell::OnceCell<bool>,
 }
 
 /// Cache only checks of the declared body. Route selection still decides if it validates.
@@ -429,79 +444,134 @@ pub(crate) fn read_may_refuse(plan: &Plan, id: u32) -> bool {
 fn check_read(plan: &Plan, id: u32) -> bool {
     let derive = &plan.derives[id as usize];
     let body = derive.body;
-    let ops = crate::active::walk(plan, vec![body]);
-    // Publication has already settled literal root values. They have no input
-    // that could change their evaluation on the page.
-    if derive.owner.is_none()
-        && !derive.unsettled
-        && ops
-            .iter()
-            .all(|i| i.op == Opcode::LoadDerive || literal_op(i.op))
-    {
+    let e = effects(plan, body);
+    // Publication has already settled literal roots, including aliases of literals.
+    if derive.owner.is_none() && !derive.unsettled && !e.computed {
         return false;
     }
-    let scalar = std::cell::OnceCell::new();
-    let lower_scalar = || {
-        scalar
-            .get_or_init(|| crate::lowering::lower(plan, body))
-            .as_ref()
-    };
-    string_checks(plan, body)
-        || ops.iter().any(|i| match i.op {
-            Opcode::Call => exact_plan::Stdlib::from_wire(i.args[0] as u8).is_some_and(|f| {
-                match crate::expr::call_check(f) {
-                    crate::expr::CallCheck::Total => false,
-                    crate::expr::CallCheck::ListWork => lower_scalar().is_err(),
-                    _ => true,
-                }
-            }),
-            Opcode::Unwrap => true,
-            Opcode::List => i.args[0] > 1,
-            _ => false,
+    if e.refuses || string_checks(plan, body) {
+        return true;
+    }
+    let numeric = e.arithmetic && crate::active::numeric(plan, derive.ty);
+    (numeric || e.list_work)
+        && crate::lowering::lower(plan, body).map_or(true, |lowered| {
+            numeric && !lowered.value.finite_by_construction()
         })
-        || crate::active::numeric(plan, derive.ty)
-            && crate::resource::guarded(plan, Some(body))
-            && lower_scalar().map_or(true, |lowered| !lowered.value.finite_by_construction())
 }
 
-// A direct length comparison with zero observes only whether the list is empty.
-// Consume only the count and an optional zero. Neither reads another input.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Count {
+    Length,
+    Above(u32),
+    Is(u32),
+}
+
+impl Count {
+    pub(crate) fn field(self) -> std::borrow::Cow<'static, str> {
+        match self {
+            Self::Length => "?.length".into(),
+            Self::Above(0) => "?.length>0".into(),
+            Self::Above(n) => format!("?.length>{n}").into(),
+            Self::Is(n) => format!("?.length==={n}").into(),
+        }
+    }
+}
+
+// Complementary tests change together. Consume only the count and an
+// optional constant so the caller still visits every other input.
 pub(crate) fn count_input(
+    plan: &Plan,
+    source: &Instruction,
     ops: &mut std::iter::Peekable<impl Iterator<Item = Instruction>>,
-) -> Option<bool> {
+) -> Option<Count> {
+    use Count::*;
+    use Opcode::{Call, Eq, Ge, Gt, Le, Lt, Ne, Number};
     let call = ops.next_if(|i| {
-        i.op == Opcode::Call
+        i.op == Call
             && matches!(
                 Stdlib::from_wire(i.args[0] as u8),
                 Some(Stdlib::Length | Stdlib::IsEmpty)
             )
     })?;
-    Some(
-        call.args[0] == Stdlib::IsEmpty as u64
-            || ops
-                .next_if(|i| i.op == Opcode::Number && i.number == 0.0)
-                .is_some()
-                && ops.peek().is_some_and(|i| {
-                    matches!(i.op, Opcode::Gt | Opcode::Le | Opcode::Eq | Opcode::Ne)
-                }),
-    )
+    if call.args[0] == Stdlib::IsEmpty as u64 {
+        return Some(Above(0));
+    }
+    let Some(i) = ops.next_if(|i| i.op == Number && i.number == f64::from(i.number as u32)) else {
+        return Some(Length);
+    };
+    let n = i.number as u32;
+    // Keep the short length key for text inputs except for the existing empty test.
+    let id = source.args[0] as usize;
+    if n > 0
+        && match source.op {
+            Opcode::LoadSlot => plan.type_(plan.slots[id].ty).kind == TypeKind::String,
+            Opcode::LoadDerive => plan.type_(plan.derives[id].ty).kind == TypeKind::String,
+            _ => false,
+        }
+    {
+        return Some(Length);
+    }
+    Some(match ops.peek().map(|op| op.op) {
+        Some(Gt | Le) => Above(n),
+        Some(Ge | Lt) if n > 0 => Above(n - 1),
+        Some(Eq | Ne) if n == 0 => Above(0),
+        Some(Eq | Ne) => Is(n),
+        _ => Length,
+    })
 }
 
-pub(crate) fn count_field(presence: bool) -> &'static str {
-    if presence {
-        "?.length>0"
+fn none_test(ops: &mut std::iter::Peekable<impl Iterator<Item = Instruction>>) -> bool {
+    ops.next_if(|i| i.op == Opcode::None).is_some()
+        && ops
+            .next_if(|i| matches!(i.op, Opcode::Eq | Opcode::Ne))
+            .is_some()
+}
+
+/// After a row index, accept at() with an optional fixed distance from that row.
+pub(crate) fn row_offset(ops: &mut impl Iterator<Item = Instruction>) -> Option<i32> {
+    let mut call = ops.next()?;
+    let mut offset = 0;
+    if call.op == Opcode::Number {
+        let n = call.number as i32;
+        if call.number != f64::from(n) {
+            return None;
+        }
+        offset = match ops.next()?.op {
+            Opcode::Add => n,
+            Opcode::Sub => n.checked_neg()?,
+            _ => return None,
+        };
+        call = ops.next()?;
+    }
+    (call.op == Opcode::Call && call.args[0] == Stdlib::At as u64).then_some(offset)
+}
+
+// A negative position counts from the end, as it does in the expression.
+pub(crate) fn row_lookup(index: &str, offset: i32) -> String {
+    if offset == 0 {
+        format!("?.[{index}]")
     } else {
-        "?.length"
+        format!("?.at({index}{offset:+})")
     }
 }
 
 // A direct projection carries exactly the value read. A row index is a nonnegative
 // integer. A root slot can hold a negative or fractional index, so use the
 // same lookup as the expression. The slot remains an input in its own right.
-fn projected(plan: &Plan, ops: &[Instruction], mut value: String, collection: bool) -> Projection {
+fn projected(
+    plan: &Plan,
+    source: &Instruction,
+    ops: &[Instruction],
+    mut value: String,
+    collection: bool,
+    end: usize,
+) -> Projection {
     let calls = |i: &Instruction, f: Stdlib| i.op == Opcode::Call && i.args[0] == f as u64;
-    let mut reads = ops.iter().copied().peekable();
-    if value == "nav" && reads.next_if(|i| calls(i, Stdlib::Top)).is_some() {
+    // The next call or index at the boundary consumes the mapped list,
+    // not the final read inside its callback.
+    let mut reads = ops.iter().take_while(|i| i.pc < end).copied().peekable();
+    let navigation = value == "nav";
+    if navigation && reads.next_if(|i| calls(i, Stdlib::Top)).is_some() {
         value = "routeTop()".into();
     }
     while let Some(i) = reads.next_if(|i| i.op == Opcode::Field) {
@@ -509,14 +579,30 @@ fn projected(plan: &Plan, ops: &[Instruction], mut value: String, collection: bo
     }
     let mut view = Projection {
         suffix: value,
-        row_depth: None,
+        row_index: None,
     };
+    // Equality and inequality with "" observe the same two states. A separate
+    // read of the text still contributes its full value.
+    let mut test = reads.clone();
+    if !navigation
+        && test.next().is_some_and(|i| {
+            i.op == Opcode::Str && plan.str(exact_plan::StrId(i.args[0] as u32)).is_empty()
+        })
+        && test
+            .next()
+            .is_some_and(|i| matches!(i.op, Opcode::Eq | Opcode::Ne))
+    {
+        view.suffix.push_str(r#"==="""#);
+        return view;
+    }
     if !collection {
         return view;
     }
     let stack = view.suffix == "nav" && reads.next_if(|i| calls(i, Stdlib::Stack)).is_some();
-    let field = if let Some(presence) = count_input(&mut reads) {
-        count_field(presence)
+    let field = if none_test(&mut reads.clone()) {
+        "===null"
+    } else if let Some(count) = count_input(plan, source, &mut reads) {
+        &*count.field()
     } else if reads.next_if(|i| calls(i, Stdlib::First)).is_some() {
         "?.[0]"
     } else {
@@ -527,7 +613,12 @@ fn projected(plan: &Plan, ops: &[Instruction], mut value: String, collection: bo
         if i.op == Opcode::Number && reads.next_if(|op| op.op == Opcode::Neg).is_some() {
             i.number = -i.number;
         }
-        if !reads.next().is_some_and(|op| calls(&op, Stdlib::At)) {
+        if i.op == Opcode::LoadIndex {
+            view.row_index = row_offset(&mut reads).map(|offset| (i.args[0], offset));
+            if view.row_index.is_none() {
+                return view;
+            }
+        } else if !reads.next().is_some_and(|op| calls(&op, Stdlib::At)) {
             return view;
         }
         match i.op {
@@ -541,10 +632,7 @@ fn projected(plan: &Plan, ops: &[Instruction], mut value: String, collection: bo
                 };
                 &format!("?.at(s{index})")
             }
-            Opcode::LoadIndex => {
-                view.row_depth = Some(i.args[0]);
-                ""
-            }
+            Opcode::LoadIndex => "",
             _ => return view,
         }
     };
@@ -562,6 +650,12 @@ fn needs_frames(plan: &Plan, body: Code) -> bool {
         || plan.facts.test_hooks
         || !crate::routes::joined(plan)
         || effects(plan, body).frames
+}
+
+#[derive(PartialEq, Eq, Hash)]
+pub(crate) enum Reader {
+    Body(Code, exact_plan::TypesId, bool),
+    Field(usize, u64),
 }
 
 pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, String> {
@@ -622,54 +716,86 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
     let frames = d.owner.is_some() && needs_frames(plan, d.body);
     let local = d.owner.is_some() && (frames || effects(plan, d.body).instance);
     let mut key = if local { "k" } else { "''" };
+    if frames && owner.shift() != 0 && plan.facts.flat_view.get() {
+        owner.record_inherited_rows(plan, d.body);
+    }
     let args = if !frames {
         String::new()
     } else if crate::routes::joined(plan) {
+        // A label or a flag is one array read away. Reading it here also avoids
+        // copying the outer rows into a separate argument.
+        if !plan.facts.development
+            && !plan.facts.test_hooks
+            && !scope.fixed_fields
+            && scope.uses_route_frames(plan)
+            && matches!(plan.type_(d.ty).kind, TypeKind::Bool | TypeKind::String)
+        {
+            if let Some([load, field]) = crate::plan::pair(plan, d.body) {
+                if load.op == Opcode::LoadItem && field.op == Opcode::Field {
+                    owner.record_inherited_rows(plan, d.body);
+                    let row = owner.item(plan, load.args[0]).ok_or("derive item")?;
+                    return Ok(format!("{row}[{}]", field.args[0]));
+                }
+            }
+        }
         let offset = owner.frame_offset(plan, 0);
         // After dropping one row, all its siblings read the same inputs.
         // Use the enclosing key so removal retires the right cache entry.
         if scope.shift() == 0
-            && owner.shift() == 1
+            && offset != 0
             && scope.qualified_keys
             && scope.uses_route_frames(plan)
             && !plan.facts.development
             && !plan.facts.test_hooks
-            && matches!(
-                plan.type_(d.ty).kind,
-                exact_plan::TypeKind::List | exact_plan::TypeKind::Record
-            )
+            && (matches!(plan.type_(d.ty).kind, TypeKind::List | TypeKind::Record)
+                || instructions(plan.code(d.body))
+                    .any(|op| matches!(op.unwrap().op, Opcode::Map | Opcode::Filter)))
             && !effects(plan, d.body).instance
         {
-            if let Some(row) = scope
-                .frame_region(0)
+            if let Some(row) = owner
+                .shifted_item()
                 .filter(|&r| plan.region(r).kind == exact_plan::RegionKind::Each)
             {
                 plan.facts.parent_keys.borrow_mut().insert(row);
-                key = "items.parentKey??k";
+                key = "items.parent??k";
             }
-        }
-        if owner.shift() != 0 && plan.facts.flat_view.get() {
-            owner.record_inherited_rows(plan, d.body);
         }
         let slice = optional(offset != 0, || format!(".slice({offset})"));
         format!("items{slice}")
     } else {
         owner.values(plan).join(",")
     };
-    // The plan interns bytecode. Two component labels that read only shared
-    // state can use one reader, even when their components have different keys.
-    if d.owner.is_some()
+    let kind = plan.type_(d.ty).kind;
+    let label = matches!(kind, TypeKind::Bool | TypeKind::String);
+    let reader = if d.owner.is_some()
         && !local
-        && matches!(
-            plan.type_(d.ty).kind,
-            exact_plan::TypeKind::Bool | exact_plan::TypeKind::String
-        )
+        && (label || d.unsettled && matches!(kind, TypeKind::List | TypeKind::Record))
     {
+        Some(Reader::Body(d.body, d.ty, d.unsettled))
+    } else if frames
+        && label
+        && !plan.facts.development
+        && !plan.facts.test_hooks
+        && crate::routes::joined(plan)
+    {
+        // A branch adds depth but may leave the caller's item array unchanged.
+        match crate::plan::pair(plan, d.body) {
+            Some([item, field]) if item.op == Opcode::LoadItem && field.op == Opcode::Field => {
+                let at = owner.frame_offset(plan, item.args[0]) - owner.frame_offset(plan, 0);
+                owner.record_outer_item_read(plan, item.args[0], Some(field.args[0]));
+                Some(Reader::Field(at, field.args[0]))
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
+    if let Some(reader) = reader {
         id = *plan
             .facts
             .shared_derives
             .borrow_mut()
-            .entry((d.body, d.ty, d.unsettled))
+            .entry(reader)
             .or_insert(id);
     }
     if !functions.borrow().contains_key(&id) {
@@ -724,84 +850,12 @@ pub(crate) fn flush_pending_in_js(plan: &Plan, pending: &Pending, js: &str) -> R
     Ok(())
 }
 
-// A present item has no dependency on the fallback. The fallback derive
-// tracks its own inputs when the item is absent.
-fn item_or_derive(plan: &Plan, body: Code) -> bool {
-    use Opcode::*;
-    instructions(plan.code(body)).map(|i| i.unwrap().op).eq([
-        LoadItem, JumpIfNone, Unwrap, BindLocal, LoadLocal, DropLocal, Jump, Pop, LoadDerive,
-        Return,
-    ])
-}
-
-// A short status test reads the same flags as its cache key.
-fn status_test(plan: &Plan, body: Code) -> bool {
-    use Opcode::*;
-    let mut flag = false;
-    for (i, op) in instructions(plan.code(body)).enumerate() {
-        if i >= 16 {
-            return false;
-        }
-        match op.unwrap().op {
-            PendingResource | FailedResource | PendingMutation | FailedMutation => flag = true,
-            Bool | Not | JumpIfFalse | Jump | BindLocal | LoadLocal | DropLocal | Return => {}
-            _ => return false,
-        }
-    }
-    flag
-}
-
-// A short scalar expression can cost less than comparing its enclosing list.
-// An ordering can read two long strings unless one operand is numeric.
-fn row_scalar(plan: &Plan, body: Code, remaining: &mut usize) -> bool {
-    use Opcode::*;
-    let mut numeric = false;
-    instructions(plan.code(body)).all(|i| {
-        if *remaining == 0 {
-            return false;
-        }
-        *remaining -= 1;
-        let i = i.unwrap();
-        let cheap = match i.op {
-            LoadSlot | LoadItem | LoadIndex | Field | Bool | Number | Str | Not | BindLocal
-            | LoadLocal | DropLocal | Jump | JumpIfFalse | Return => true,
-            Eq | Ne | Lt | Gt | Le | Ge => numeric,
-            LoadDerive => {
-                let child = &plan.derives[i.args[0] as usize];
-                child.owner.is_some()
-                    && plan.type_(child.ty).kind == TypeKind::Bool
-                    && row_scalar(plan, child.body, remaining)
-            }
-            _ => false,
-        };
-        numeric = matches!(i.op, Number | LoadIndex);
-        cheap
-    })
-}
-
-// The record already checks its inputs. Read it once, in the body,
-// so a field or its comparison to a short literal needs no second cache.
-fn row_field(plan: &Plan, body: Code) -> bool {
-    use Opcode::{Eq, Field, LoadDerive, Ne, Return, Str};
-    let mut ops = instructions(plan.code(body)).map(Result::unwrap);
-    if !plan.facts.derive_cache.get()
-        || !ops.next().is_some_and(|i| i.op == LoadDerive)
-        || !ops.next().is_some_and(|i| i.op == Field)
-    {
-        return false;
-    }
-    let Some(tail) = ops.find(|i| i.op != Field) else {
-        return false;
-    };
-    let direct = match tail.op {
-        Return => true,
-        Str if plan.str(exact_plan::StrId(tail.args[0] as u32)).len() <= 32 => {
-            ops.next().is_some_and(|i| matches!(i.op, Eq | Ne))
-                && ops.next().is_some_and(|i| i.op == Return)
-        }
-        _ => false,
-    };
-    direct && ops.next().is_none() && !effects(plan, body).instance
+pub(crate) fn row_predicate(plan: &Plan, id: usize, remaining: &mut usize) -> bool {
+    let child = &plan.derives[id];
+    child.owner.is_some()
+        && plan.type_(child.ty).kind == TypeKind::Bool
+        && !effects(plan, child.body).instance
+        && row_scalar(plan, child.body, remaining)
 }
 
 // A body needs only the names of its callees. Queue them in read order so
@@ -817,15 +871,14 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
         let d = &plan.derives[id as usize];
         let joined = d.owner.is_some() && crate::routes::joined(plan);
         let thunk = crate::expr::capture_thunk(plan, d);
-        let release_scalar = joined
+        let release = !plan.facts.development && !plan.facts.test_hooks;
+        let release_scalar = release
             && !thunk
-            && !plan.facts.development
-            && !plan.facts.test_hooks
             && matches!(
                 plan.type_(d.ty).kind,
                 TypeKind::Bool | TypeKind::String | TypeKind::Number
             );
-        let field = release_scalar && row_field(plan, d.body);
+        let field = joined && release_scalar && row_field(plan, d.body);
         let mut declared = Scope::at_arm(plan, d.owner);
         declared.turns = true;
         declared.shares_fns = true;
@@ -865,49 +918,74 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             crate::shapes::environment(plan, &declared).join(",")
         });
         let comma = if params.is_empty() { "" } else { "," };
-        // A row projection and its negation each depend on just one value.
+        // A projection and its negation each depend on just one value.
         let mut ops = instructions(plan.code(d.body)).map(Result::unwrap);
-        let direct = joined
-            && !thunk
+        let direct = !thunk
             && ops.next().is_some_and(|op| match op.op {
-                Opcode::LoadItem | Opcode::LoadIndex => true,
-                Opcode::LoadDerive => eager_input(plan, op.args[0] as u32),
+                Opcode::LoadResource | Opcode::PendingResource | Opcode::FailedResource => {
+                    d.owner.is_none() && release_scalar
+                }
+                Opcode::LoadItem | Opcode::LoadIndex => joined,
+                Opcode::LoadDerive => joined && eager_input(plan, op.args[0] as u32),
                 _ => false,
             })
             && ops.all(|op| matches!(op.op, Opcode::Field | Opcode::Not | Opcode::Return));
         // A scalar field already reads the cached record to check for a change.
-        let root_field = d.owner.is_none()
+        let root_field = release_scalar
+            && d.owner.is_none()
             && !d.unsettled
             && !declared.ordered
-            && matches!(
-                plan.type_(d.ty).kind,
-                TypeKind::Bool | TypeKind::Number | TypeKind::String
-            )
             && matches!(crate::plan::pair(plan, d.body), Some([load, field])
                 if load.op == Opcode::LoadDerive && field.op == Opcode::Field
                     && settled_root(plan, load.args[0] as usize));
-        let direct_row = release_scalar && (field || direct || row_scalar(plan, d.body, &mut 64))
+        let direct_row = release_scalar
+            && (field || direct || joined && row_scalar(plan, d.body, &mut 64))
             || joined
                 && !thunk
                 && frames
                 && !crate::expr::Helper::ListSteps.needed(plan)
                 && item_or_derive(plan, d.body)
-            || release_scalar
+            || joined
+                && release_scalar
                 && frames
                 && plan.type_(d.ty).kind == TypeKind::String
                 && !declared.ordered
                 && plan.facts.derive_cache.get()
                 && crate::plan::decode(plan, d.body)
                     .is_ok_and(|ops| crate::binding_elide::literal_choice(&ops));
-        let checked = !uncached
-            && !plan.facts.development
-            && !plan.facts.test_hooks
-            && (root_field || direct_row);
+        // Testing a root slot costs less than caching the same Boolean.
+        let presence = settled_root(plan, id as usize) && {
+            let mut ops = instructions(plan.code(d.body))
+                .map(Result::unwrap)
+                .peekable();
+            ops.next().is_some_and(|i| {
+                i.op == Opcode::LoadSlot && plan.slots[i.args[0] as usize].owner.is_none()
+            }) && none_test(&mut ops)
+                && ops.map(|i| i.op).eq([Opcode::Return])
+        };
+        // A plain reply already holds the value a second cache would compare.
+        let reply = d.owner.is_none()
+            && !declared.page
+            && !thunk
+            && crate::routes::joined(plan)
+            && crate::plan::direct(plan, d.body).is_some_and(|op| {
+                op.op == Opcode::LoadResource
+                    && plan
+                        .resource(exact_plan::ResourcesId(op.args[0] as u32))
+                        .each
+                        .is_empty()
+            });
+        let predicate = settled_root(plan, id as usize)
+            && plan.type_(d.ty).kind == TypeKind::Bool
+            && crate::routes::joined(plan)
+            && state_test(plan, d.body);
+        let checked =
+            !uncached && release && (root_field || direct_row || presence || reply || predicate);
         // A scalar still owns its slots even when it needs no cache entry.
         // A direct projection reads them through its source.
         // Record `routeLocal` declarations in exact emission order (reusing `callee_cap.route_slots`).
         let mut route_slot_decls = Vec::new();
-        if !direct && effects(plan, d.body).instance {
+        if !direct && !field && effects(plan, d.body).instance {
             for slot in crate::active::access(plan, d.body, Opcode::LoadSlot) {
                 if plan.instance_value(slot) {
                     if let Ok(i) = slots(plan).binary_search(&slot) {
@@ -926,7 +1004,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 }
             }
         }
-        if uncached || checked {
+        if uncached || checked || pending_group(plan, id) {
             let cap = callee_cap.borrow();
             let mut body = instantiate_callees(&body_template, &cap.callees, &cap.route_slots);
             if checked {
@@ -965,7 +1043,6 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             entry.insert(DeriveEntry::Structured(std::sync::Arc::new(
                 StructuredDerive {
                     params: params.into_boxed_str(),
-                    joined_frames: joined && frames && !direct,
                     owned: d.owner.is_some(),
                     direct,
                     unsettled: d.unsettled,
@@ -985,7 +1062,6 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
             let mut body = instantiate_callees(&body_template, &cap.callees, &cap.route_slots);
             let deps = instantiate_callees(&deps_template, &cap.callees, &cap.route_slots);
             let mut definition = format!("function d{id}(k{comma}{params}){{");
-            definition.push_if(joined && frames && !direct, "const v=items[0];");
             if direct {
                 definition.push_str(&format!("const $input={body};"));
                 body = "$input".into();
@@ -1192,6 +1268,17 @@ pub(crate) fn validates(plan: &Plan, id: u32) -> bool {
     active_on_route(plan, id)
 }
 
+// A row may check a selection before entering its branch. A projection of
+// settled roots inherits their checks. Leave calls and list work at the read.
+pub(crate) fn selection_input(plan: &Plan, id: u32) -> bool {
+    let i = id as usize;
+    validates(plan, id)
+        || settled_root(plan, i)
+            && !may_need_root_guard(plan, i)
+            && !instructions(plan.code(plan.derives[i].body))
+                .any(|op| matches!(op.unwrap().op, Opcode::Call | Opcode::Map | Opcode::Filter))
+}
+
 fn active_on_route(plan: &Plan, id: u32) -> bool {
     if plan.facts.route_arms.is_none() {
         return true;
@@ -1256,58 +1343,6 @@ fn candidate(plan: &Plan, id: u32) -> bool {
     *checks(plan, id).candidate.get_or_init(|| {
         may_need_root_guard(plan, index) && validation_candidate(plan, plan.derives[index].body)
     })
-}
-
-/// Reachable reads and refusal triggers. Route decisions stay with the caller.
-#[derive(Default, Copy, Clone)]
-pub(crate) struct Effects {
-    frames: bool,
-    instance: bool,
-    pub nonliteral: bool,
-    pub arithmetic: bool,
-    pub resource: bool,
-    pub concat: bool,
-    /// A call whose text can be longer than its operands.
-    pub lengthens: bool,
-    pub range: bool,
-    pub to_fixed: bool,
-}
-
-pub(crate) fn effects(plan: &Plan, code: Code) -> Effects {
-    let mut cache = plan.facts.effects.borrow_mut();
-    *cache.entry(code).or_insert_with(|| summarize(plan, code))
-}
-
-fn summarize(plan: &Plan, code: Code) -> Effects {
-    let mut e = Effects::default();
-    for i in crate::active::walk(plan, vec![code]) {
-        if literal_op(i.op) {
-            continue;
-        }
-        e.nonliteral = true;
-        match i.op {
-            _ if arithmetic(&i) => e.arithmetic = true,
-            Opcode::LoadItem | Opcode::LoadIndex | Opcode::LoadBound => e.frames = true,
-            Opcode::LoadParam | Opcode::NativeProps => {
-                e.frames = true;
-                e.instance = true;
-            }
-            Opcode::LoadSlot => e.instance |= plan.slots[i.args[0] as usize].owner.is_some(),
-            Opcode::Concat => e.concat = true,
-            Opcode::Call => match Stdlib::from_wire(i.args[0] as u8) {
-                Some(Stdlib::PerformanceNow) => {
-                    e.frames = true;
-                    e.instance = true;
-                }
-                Some(Stdlib::Range) => e.range = true,
-                Some(Stdlib::ToFixed) => e.to_fixed = true,
-                Some(f) => e.lengthens |= stdlib_checks_string_extent(f),
-                None => (),
-            },
-            op => e.resource |= crate::active::uses_resource(op),
-        }
-    }
-    e
 }
 
 pub(crate) fn string_checks(plan: &Plan, body: Code) -> bool {

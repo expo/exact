@@ -89,6 +89,54 @@ c_name = "EXACT_KEPT"
 value = 6
 doc = "handle, whether Exact keeps it"
 
+[[abi.event]]
+name = "CLOCK"
+c_name = "EXACT_CLOCK"
+value = 20
+doc = "wall_secs, wall_nanos, mono_secs, mono_nanos, list of 8 random u32 words for this turn"
+
+[[abi.event]]
+name = "TIMER_FIRED"
+c_name = "EXACT_TIMER_FIRED"
+value = 21
+doc = "timer id whose deadline arrived"
+
+[[abi.event]]
+name = "LIFE"
+c_name = "EXACT_LIFE"
+value = 22
+doc = "life kind (EXACT_LIFE_*), background task id or 0"
+
+[[abi.event]]
+name = "LIFE_TASK_RESULT"
+c_name = "EXACT_LIFE_TASK_RESULT"
+value = 23
+doc = "request, ok, task id, optional remaining ms, error code, error message"
+
+[[abi.event]]
+name = "SECRET_RESULT"
+c_name = "EXACT_SECRET_RESULT"
+value = 24
+doc = "request, ok, optional data view place, metadata value, error code, error message"
+
+[[abi.event]]
+name = "FILE_RESULT"
+c_name = "EXACT_FILE_RESULT"
+value = 25
+doc = "request, ok, optional data view place, metadata value, error code, error message"
+
+[[abi.event]]
+name = "FILE_CHANGED"
+c_name = "EXACT_FILE_CHANGED"
+value = 26
+doc = "watch id, change kind (EXACT_FILE_CHANGE_*), path"
+
+[[abi.event]]
+name = "BG_RESULT"
+c_name = "EXACT_BG_RESULT"
+value = 27
+doc = "request, ok, value, error code, error message"
+
 [[abi.work]]
 name = "ANSWER"
 c_name = "EXACT_ANSWER"
@@ -143,6 +191,48 @@ c_name = "EXACT_ANSWER_HANDLE"
 value = 9
 doc = "call, handle of a table Exact holds"
 
+[[abi.work]]
+name = "TIMER_SET"
+c_name = "EXACT_TIMER_SET"
+value = 20
+doc = "call (or EXACT_SESSION), timer id, delay seconds, delay nanoseconds (0..999999999)"
+
+[[abi.work]]
+name = "TIMER_CLEAR"
+c_name = "EXACT_TIMER_CLEAR"
+value = 21
+doc = "timer id to cancel"
+
+[[abi.work]]
+name = "LIFE_BEGIN_TASK"
+c_name = "EXACT_LIFE_BEGIN_TASK"
+value = 22
+doc = "call (or EXACT_SESSION), request, task name"
+
+[[abi.work]]
+name = "LIFE_END_TASK"
+c_name = "EXACT_LIFE_END_TASK"
+value = 23
+doc = "task id returned by EXACT_LIFE_TASK_RESULT"
+
+[[abi.work]]
+name = "SECRET"
+c_name = "EXACT_SECRET"
+value = 24
+doc = "call (or EXACT_SESSION), request, action (EXACT_SECRET_*), key, optional data view place, options list"
+
+[[abi.work]]
+name = "FILE"
+c_name = "EXACT_FILE"
+value = 25
+doc = "call (or EXACT_SESSION), request, action (EXACT_FILE_*), arg, optional data view place, extra value"
+
+[[abi.work]]
+name = "BG"
+c_name = "EXACT_BG"
+value = 27
+doc = "call (or EXACT_SESSION), request, action (EXACT_BG_*), task id, extra value"
+
 [[abi.value_tag]]
 name = "NUMBER"
 c_name = "EXACT_NUMBER"
@@ -190,6 +280,299 @@ name = "RECORD"
 c_name = "EXACT_RECORD"
 value = 7
 doc = "u32 count, values"
+
+[[abi.sub_enum]]
+rust_mod = "life_kind"
+js_prefix = "LIFE"
+kt_prefix = "LIFE"
+
+[[abi.sub_enum.item]]
+name = "FOREGROUND"
+c_name = "EXACT_LIFE_FOREGROUND"
+value = 1
+doc = "the app returned to the foreground"
+
+[[abi.sub_enum.item]]
+name = "BACKGROUND"
+c_name = "EXACT_LIFE_BACKGROUND"
+value = 2
+doc = "the app moved to the background"
+
+[[abi.sub_enum.item]]
+name = "MEMORY_WARNING"
+c_name = "EXACT_LIFE_MEMORY_WARNING"
+value = 3
+doc = "the system asked the app to release memory"
+
+[[abi.sub_enum.item]]
+name = "TASK_EXPIRING"
+c_name = "EXACT_LIFE_TASK_EXPIRING"
+value = 4
+doc = "the system is about to end a background task begun with EXACT_LIFE_BEGIN_TASK"
+
+[[abi.sub_enum]]
+rust_mod = "secret_action"
+js_prefix = "SECRET"
+kt_prefix = "SECRET"
+
+[[abi.sub_enum.item]]
+name = "READ"
+c_name = "EXACT_SECRET_READ"
+value = 1
+doc = "read secret bytes by key"
+
+[[abi.sub_enum.item]]
+name = "WRITE"
+c_name = "EXACT_SECRET_WRITE"
+value = 2
+doc = "write secret bytes by key"
+
+[[abi.sub_enum.item]]
+name = "DELETE"
+c_name = "EXACT_SECRET_DELETE"
+value = 3
+doc = "delete a secret by key"
+
+[[abi.sub_enum.item]]
+name = "KEY_MAKE"
+c_name = "EXACT_SECRET_KEY_MAKE"
+value = 4
+doc = "create a hardware-backed asymmetric key pair"
+
+[[abi.sub_enum.item]]
+name = "KEY_PUBLIC"
+c_name = "EXACT_SECRET_KEY_PUBLIC"
+value = 5
+doc = "export the public key bytes and backing info"
+
+[[abi.sub_enum.item]]
+name = "KEY_SIGN"
+c_name = "EXACT_SECRET_KEY_SIGN"
+value = 6
+doc = "sign message bytes with the hardware key"
+
+[[abi.sub_enum.item]]
+name = "KEY_DECRYPT"
+c_name = "EXACT_SECRET_KEY_DECRYPT"
+value = 7
+doc = "decrypt ECIES ciphertext with the hardware key"
+
+[[abi.sub_enum.item]]
+name = "KEY_AGREE"
+c_name = "EXACT_SECRET_KEY_AGREE"
+value = 8
+doc = "derive a shared secret with a peer public key via ECDH"
+
+[[abi.sub_enum.item]]
+name = "KEY_DELETE"
+c_name = "EXACT_SECRET_KEY_DELETE"
+value = 9
+doc = "delete a hardware key by tag"
+
+[[abi.sub_enum]]
+rust_mod = "secret_accessible"
+js_prefix = "SECRET_ACCESSIBLE"
+kt_prefix = "SECRET_ACCESSIBLE"
+
+[[abi.sub_enum.item]]
+name = "AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY"
+c_name = "EXACT_SECRET_AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY"
+value = 0
+doc = "available after first unlock; never leaves this device"
+
+[[abi.sub_enum.item]]
+name = "AFTER_FIRST_UNLOCK"
+c_name = "EXACT_SECRET_AFTER_FIRST_UNLOCK"
+value = 1
+doc = "available after first unlock; may migrate in backups"
+
+[[abi.sub_enum.item]]
+name = "WHEN_UNLOCKED_THIS_DEVICE_ONLY"
+c_name = "EXACT_SECRET_WHEN_UNLOCKED_THIS_DEVICE_ONLY"
+value = 2
+doc = "available only while unlocked; never leaves this device"
+
+[[abi.sub_enum.item]]
+name = "WHEN_UNLOCKED"
+c_name = "EXACT_SECRET_WHEN_UNLOCKED"
+value = 3
+doc = "available only while unlocked; may migrate in backups"
+
+[[abi.sub_enum.item]]
+name = "WHEN_PASSCODE_SET_THIS_DEVICE_ONLY"
+c_name = "EXACT_SECRET_WHEN_PASSCODE_SET_THIS_DEVICE_ONLY"
+value = 4
+doc = "requires a device passcode; never leaves this device"
+
+[[abi.sub_enum]]
+rust_mod = "secret_unlock"
+js_prefix = "SECRET_UNLOCK"
+kt_prefix = "SECRET_UNLOCK"
+
+[[abi.sub_enum.item]]
+name = "NONE"
+c_name = "EXACT_SECRET_UNLOCK_NONE"
+value = 0
+doc = "no user authentication prompt"
+
+[[abi.sub_enum.item]]
+name = "USER_PRESENCE"
+c_name = "EXACT_SECRET_UNLOCK_USER_PRESENCE"
+value = 1
+doc = "biometry or device passcode"
+
+[[abi.sub_enum.item]]
+name = "BIOMETRY_ANY"
+c_name = "EXACT_SECRET_UNLOCK_BIOMETRY_ANY"
+value = 2
+doc = "any enrolled biometry"
+
+[[abi.sub_enum.item]]
+name = "BIOMETRY_CURRENT_SET"
+c_name = "EXACT_SECRET_UNLOCK_BIOMETRY_CURRENT_SET"
+value = 3
+doc = "current enrolled biometry set only"
+
+[[abi.sub_enum.item]]
+name = "DEVICE_PASSCODE"
+c_name = "EXACT_SECRET_UNLOCK_DEVICE_PASSCODE"
+value = 4
+doc = "device passcode or PIN"
+
+[[abi.sub_enum]]
+rust_mod = "file_action"
+js_prefix = "FILE"
+kt_prefix = "FILE"
+
+[[abi.sub_enum.item]]
+name = "DIRS"
+c_name = "EXACT_FILE_DIRS"
+value = 1
+doc = "query app folder paths (data, caches, temp, shared, assets)"
+
+[[abi.sub_enum.item]]
+name = "ASSET"
+c_name = "EXACT_FILE_ASSET"
+value = 2
+doc = "read a bundled read-only asset by relative path"
+
+[[abi.sub_enum.item]]
+name = "PICK"
+c_name = "EXACT_FILE_PICK"
+value = 3
+doc = "ask the system picker for files or folders and return persisted tokens"
+
+[[abi.sub_enum.item]]
+name = "OPEN_PICKED"
+c_name = "EXACT_FILE_OPEN_PICKED"
+value = 4
+doc = "activate a persisted picked token into a usable path or detached file descriptor"
+
+[[abi.sub_enum.item]]
+name = "CLOSE_PICKED"
+c_name = "EXACT_FILE_CLOSE_PICKED"
+value = 5
+doc = "release an active picked handle"
+
+[[abi.sub_enum.item]]
+name = "WATCH_START"
+c_name = "EXACT_FILE_WATCH_START"
+value = 6
+doc = "watch a file or folder for OS change notifications"
+
+[[abi.sub_enum.item]]
+name = "WATCH_STOP"
+c_name = "EXACT_FILE_WATCH_STOP"
+value = 7
+doc = "stop an active file watcher"
+
+[[abi.sub_enum.item]]
+name = "PRIVATE_READ"
+c_name = "EXACT_FILE_PRIVATE_READ"
+value = 8
+doc = "read a file from app-private storage (OPFS on web, data dir on native)"
+
+[[abi.sub_enum.item]]
+name = "PRIVATE_WRITE"
+c_name = "EXACT_FILE_PRIVATE_WRITE"
+value = 9
+doc = "write a file in app-private storage"
+
+[[abi.sub_enum.item]]
+name = "PRIVATE_REMOVE"
+c_name = "EXACT_FILE_PRIVATE_REMOVE"
+value = 10
+doc = "remove a file in app-private storage"
+
+[[abi.sub_enum.item]]
+name = "PRIVATE_LIST"
+c_name = "EXACT_FILE_PRIVATE_LIST"
+value = 11
+doc = "list names in an app-private directory"
+
+[[abi.sub_enum]]
+rust_mod = "file_change"
+js_prefix = "FILE_CHANGE"
+kt_prefix = "FILE_CHANGE"
+
+[[abi.sub_enum.item]]
+name = "CREATED"
+c_name = "EXACT_FILE_CHANGE_CREATED"
+value = 1
+doc = "entry created"
+
+[[abi.sub_enum.item]]
+name = "MODIFIED"
+c_name = "EXACT_FILE_CHANGE_MODIFIED"
+value = 2
+doc = "entry modified"
+
+[[abi.sub_enum.item]]
+name = "REMOVED"
+c_name = "EXACT_FILE_CHANGE_REMOVED"
+value = 3
+doc = "entry removed"
+
+[[abi.sub_enum.item]]
+name = "RENAMED"
+c_name = "EXACT_FILE_CHANGE_RENAMED"
+value = 4
+doc = "entry renamed"
+
+[[abi.sub_enum.item]]
+name = "RESCAN"
+c_name = "EXACT_FILE_CHANGE_RESCAN"
+value = 5
+doc = "watcher overflowed; caller should rescan"
+
+[[abi.sub_enum]]
+rust_mod = "bg_action"
+js_prefix = "BG"
+kt_prefix = "BG"
+
+[[abi.sub_enum.item]]
+name = "AVAILABILITY"
+c_name = "EXACT_BG_AVAILABILITY"
+value = 1
+doc = "query host background work availability and lifetime"
+
+[[abi.sub_enum.item]]
+name = "REGISTER"
+c_name = "EXACT_BG_REGISTER"
+value = 2
+doc = "register a recurring background refresh or processing task"
+
+[[abi.sub_enum.item]]
+name = "REQUEST"
+c_name = "EXACT_BG_REQUEST"
+value = 3
+doc = "request one-shot execution of a declared background task"
+
+[[abi.sub_enum.item]]
+name = "UNREGISTER"
+c_name = "EXACT_BG_UNREGISTER"
+value = 4
+doc = "cancel and unregister a scheduled background task"
 
 # Hosts. Adding a host here adds its enum variant, refusal lookup, and matrix column.
 [[host]]
@@ -301,16 +684,16 @@ compiled = true
 [[host_minimum]]
 language = "swift"
 host = "macos"
-major = 15
-version = "15.0"
-refusal = "app.swift requires macOS 15.0 or later; set host.macos.minimumOS to \"15.0\" or later in app.json."
+major = 14
+version = "14.0"
+refusal = "app.swift requires macOS 14.0 or later; set host.macos.minimumOS to \"14.0\" or later in app.json."
 
 [[host_minimum]]
 language = "swift"
 host = "ios"
-major = 18
-version = "18.0"
-refusal = "app.swift requires iOS 18.0 or later; set host.ios.minimumOS to \"18.0\" or later in app.json."
+major = 16
+version = "16.0"
+refusal = "app.swift requires iOS 16.0 or later; set host.ios.minimumOS to \"16.0\" or later in app.json."
 
 [[host_minimum]]
 language = "swift"
@@ -325,6 +708,36 @@ id = "web_local_network"
 capability = "http"
 host = "web"
 sentence = "A web page cannot tell which hosts are on the local network; replace `net.fetch local-network` in app.json with the origin of each server."
+
+[[host_refusal]]
+id = "web_life_background_task"
+capability = "life"
+host = "web"
+sentence = "A web page cannot request extra background execution time after the page hides."
+
+[[host_refusal]]
+id = "android_life_background_task"
+capability = "life"
+host = "android"
+sentence = "Android 12+ has no silent equivalent to UIApplication.beginBackgroundTask; schedule a JobScheduler task through exact_app::background or use a foreground service for user-visible work."
+
+[[host_refusal]]
+id = "web_secrets"
+capability = "secrets"
+host = "web"
+sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server."
+
+[[host_refusal]]
+id = "web_host_files"
+capability = "files"
+host = "web"
+sentence = "A web page has no native filesystem folders or OS file watchers; use exact_app::files::private (OPFS) or exact_app::files::asset."
+
+[[host_refusal]]
+id = "web_background"
+capability = "background"
+host = "web"
+sentence = "A web page cannot wake an app in the background after the tab closes."
 
 # ---------------------------------------------------------------------------
 # Capabilities
@@ -416,20 +829,20 @@ hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.r
 macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::releases_link_rust_c_and_swift_with_grants_hide_other_names_and_open_cleanly"] }
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::ios_simulator_and_device_build_c_and_swift_with_minimum_os_checks"] }
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_tests.rs::watch_accepts_compiled_app_code_with_http_grants_and_refuses_conflicts"] }
-android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
-web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+android = { status = "gap", date = "2026-12-31", reason = "Android cannot build app.swift yet: the official Swift 6.4.4 Android SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc) and adds 8.31 MB stripped / 2.81 MB APK-deflated per ABI for the minimum Swift + Concurrency runtime alone (62.48 MB stripped / 22.89 MB deflated with Foundation and ICU). Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.ts on Android." }
+web = { status = "gap", date = "2026-12-31", reason = "The web cannot build app.swift yet: the official Swift 6.4.4 WebAssembly SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc), standard wasm32-unknown-wasip1 links 11 MB libswiftCore.a plus 1.1 MB libswift_Concurrency.a and 3.9 MB libc/libc++, and Embedded Swift forbids untyped throws and existential protocols used by ExactApp. Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on the web." }
+linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
+windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
-macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
-ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
-watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
+hostless = { status = "works" }
+macos = { status = "gap", date = "2026-12-31", reason = "macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS." }
+ios = { status = "gap", date = "2026-12-31", reason = "iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS." }
+watchos = { status = "gap", date = "2026-12-31", reason = "watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::kotlin_dispatcher_stays_on_turn_thread_and_wakes_from_other_threads"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::measures Rust, C, and Kotlin/Wasm in real Chrome"] }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
+windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
 [[capability]]
 id = "action"
@@ -517,20 +930,20 @@ hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.r
 macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::releases_link_rust_c_and_swift_with_grants_hide_other_names_and_open_cleanly"] }
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::ios_simulator_and_device_build_c_and_swift_with_minimum_os_checks"] }
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_tests.rs::watch_accepts_compiled_app_code_with_http_grants_and_refuses_conflicts"] }
-android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
-web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+android = { status = "gap", date = "2026-12-31", reason = "Android cannot build app.swift yet: the official Swift 6.4.4 Android SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc) and adds 8.31 MB stripped / 2.81 MB APK-deflated per ABI for the minimum Swift + Concurrency runtime alone (62.48 MB stripped / 22.89 MB deflated with Foundation and ICU). Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.ts on Android." }
+web = { status = "gap", date = "2026-12-31", reason = "The web cannot build app.swift yet: the official Swift 6.4.4 WebAssembly SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc), standard wasm32-unknown-wasip1 links 11 MB libswiftCore.a plus 1.1 MB libswift_Concurrency.a and 3.9 MB libc/libc++, and Embedded Swift forbids untyped throws and existential protocols used by ExactApp. Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on the web." }
+linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
+windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
-macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
-ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
-watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
+hostless = { status = "works" }
+macos = { status = "gap", date = "2026-12-31", reason = "macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS." }
+ios = { status = "gap", date = "2026-12-31", reason = "iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS." }
+watchos = { status = "gap", date = "2026-12-31", reason = "watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::many_calls_at_once_can_each_send_several_requests"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::many calls at once can each send several requests"] }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
+windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
 [[capability]]
 id = "concurrent"
@@ -618,20 +1031,20 @@ hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.r
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_reply_runs_one_of_the_calls_that_wait"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_reply_runs_one_of_the_calls_that_wait"] }
 watchos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_reply_runs_one_of_the_calls_that_wait"] }
-android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
-web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+android = { status = "gap", date = "2026-12-31", reason = "Android cannot build app.swift yet: the official Swift 6.4.4 Android SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc) and adds 8.31 MB stripped / 2.81 MB APK-deflated per ABI for the minimum Swift + Concurrency runtime alone (62.48 MB stripped / 22.89 MB deflated with Foundation and ICU). Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.ts on Android." }
+web = { status = "gap", date = "2026-12-31", reason = "The web cannot build app.swift yet: the official Swift 6.4.4 WebAssembly SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc), standard wasm32-unknown-wasip1 links 11 MB libswiftCore.a plus 1.1 MB libswift_Concurrency.a and 3.9 MB libc/libc++, and Embedded Swift forbids untyped throws and existential protocols used by ExactApp. Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on the web." }
+linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
+windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
-macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
-ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
-watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
+hostless = { status = "works" }
+macos = { status = "gap", date = "2026-12-31", reason = "macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS." }
+ios = { status = "gap", date = "2026-12-31", reason = "iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS." }
+watchos = { status = "gap", date = "2026-12-31", reason = "watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::a_reply_runs_one_of_the_calls_that_wait"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::a reply runs only the one call that waits for it"] }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
+windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
 [[capability]]
 id = "http"
@@ -731,20 +1144,20 @@ hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.r
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_dropped_call_sends_no_more_of_its_requests"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_dropped_call_sends_no_more_of_its_requests"] }
 watchos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_dropped_call_sends_no_more_of_its_requests"] }
-android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
-web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+android = { status = "gap", date = "2026-12-31", reason = "Android cannot build app.swift yet: the official Swift 6.4.4 Android SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc) and adds 8.31 MB stripped / 2.81 MB APK-deflated per ABI for the minimum Swift + Concurrency runtime alone (62.48 MB stripped / 22.89 MB deflated with Foundation and ICU). Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.ts on Android." }
+web = { status = "gap", date = "2026-12-31", reason = "The web cannot build app.swift yet: the official Swift 6.4.4 WebAssembly SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc), standard wasm32-unknown-wasip1 links 11 MB libswiftCore.a plus 1.1 MB libswift_Concurrency.a and 3.9 MB libc/libc++, and Embedded Swift forbids untyped throws and existential protocols used by ExactApp. Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on the web." }
+linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
+windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
-macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
-ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
-watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
+hostless = { status = "works" }
+macos = { status = "gap", date = "2026-12-31", reason = "macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS." }
+ios = { status = "gap", date = "2026-12-31", reason = "iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS." }
+watchos = { status = "gap", date = "2026-12-31", reason = "watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::a_dropped_call_sends_no_more_of_its_requests"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::a dropped call sends no more of its requests"] }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
+windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
 [[capability]]
 id = "direct"
@@ -832,24 +1245,24 @@ linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_sessio
 windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_app_rs_and_app_c_end_to_end"] }
 
 [capability.cells.swift]
-hostless = { status = "refused", sentence = "app.swift cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-macos = { status = "refused", sentence = "app.swift cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-ios = { status = "refused", sentence = "app.swift cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-watchos = { status = "refused", sentence = "app.swift cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-android = { status = "refused", sentence = "app.swift cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-web = { status = "refused", sentence = "app.swift cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-linux = { status = "refused", sentence = "app.swift cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-windows = { status = "refused", sentence = "app.swift cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
+hostless = { status = "works", tests = ["app-library/build/src/typed_swift_tests.rs::swift_table_builder_matches_golden_bytes_json_paths_and_direct_entry", "app-library/build/src/typed_swift_tests.rs::swift_check_catches_signature_errors_and_serial_fallback_stays_on_turn_thread"] }
+macos = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::releases_link_rust_c_and_swift_with_grants_hide_other_names_and_open_cleanly"] }
+ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::ios_simulator_and_device_build_c_and_swift_with_minimum_os_checks"] }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; direct functions require app.ts." }
+android = { status = "gap", date = "2026-12-31", reason = "Android cannot build app.swift yet: the official Swift 6.4.4 Android SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc) and adds 8.31 MB stripped / 2.81 MB APK-deflated per ABI for the minimum Swift + Concurrency runtime alone (62.48 MB stripped / 22.89 MB deflated with Foundation and ICU). Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.ts on Android." }
+web = { status = "gap", date = "2026-12-31", reason = "The web cannot build app.swift yet: the official Swift 6.4.4 WebAssembly SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc), standard wasm32-unknown-wasip1 links 11 MB libswiftCore.a plus 1.1 MB libswift_Concurrency.a and 3.9 MB libc/libc++, and Embedded Swift forbids untyped throws and existential protocols used by ExactApp. Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on the web." }
+linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
+windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "refused", sentence = "app.kt cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-macos = { status = "refused", sentence = "app.kt cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-ios = { status = "refused", sentence = "app.kt cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-watchos = { status = "refused", sentence = "app.kt cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-android = { status = "refused", sentence = "app.kt cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-web = { status = "refused", sentence = "app.kt cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-linux = { status = "refused", sentence = "app.kt cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
-windows = { status = "refused", sentence = "app.kt cannot export direct functions for `exact:app` or `exact:table`; use app.rs or remove those imports from app.ts." }
+hostless = { status = "works", tests = ["app-library/build/src/typed_kotlin_tests.rs::kotlin_table_builder_matches_golden_bytes_json_paths_and_direct_entry", "app-library/build/src/typed_kotlin_tests.rs::kotlin_check_catches_signature_errors_and_builds_wasm_direct"] }
+macos = { status = "gap", date = "2026-12-31", reason = "macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS." }
+ios = { status = "gap", date = "2026-12-31", reason = "iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS." }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; direct functions require app.ts." }
+android = { status = "works", tests = ["app-library/build/src/typed_kotlin_tests.rs::kotlin_table_builder_matches_golden_bytes_json_paths_and_direct_entry"] }
+web = { status = "works", tests = ["app-library/build/src/typed_kotlin_tests.rs::kotlin_check_catches_signature_errors_and_builds_wasm_direct"] }
+linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
+windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
 [[capability]]
 id = "tables"
@@ -945,20 +1358,20 @@ hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.r
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 watchos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released"] }
-android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
-web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+android = { status = "gap", date = "2026-12-31", reason = "Android cannot build app.swift yet: the official Swift 6.4.4 Android SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc) and adds 8.31 MB stripped / 2.81 MB APK-deflated per ABI for the minimum Swift + Concurrency runtime alone (62.48 MB stripped / 22.89 MB deflated with Foundation and ICU). Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.ts on Android." }
+web = { status = "gap", date = "2026-12-31", reason = "The web cannot build app.swift yet: the official Swift 6.4.4 WebAssembly SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc), standard wasm32-unknown-wasip1 links 11 MB libswiftCore.a plus 1.1 MB libswift_Concurrency.a and 3.9 MB libc/libc++, and Embedded Swift forbids untyped throws and existential protocols used by ExactApp. Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on the web." }
+linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
+windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
-macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
-ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
-watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs or app.c on watchOS." }
+hostless = { status = "works" }
+macos = { status = "gap", date = "2026-12-31", reason = "macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS." }
+ios = { status = "gap", date = "2026-12-31", reason = "iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS." }
+watchos = { status = "gap", date = "2026-12-31", reason = "watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::kotlin_table_is_direct_read_only_bytebuffer_and_all_best_variants_agree", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::Table.readRange and Kept.readRange copy only the requested range", "app-library/web/tests/carrier.test.mjs::a library hands over a table (copied once) and passes one through without copying"] }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
+windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
 [[capability]]
 id = "keep_table"
@@ -1046,20 +1459,20 @@ hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.r
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released"] }
 watchos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::a_table_that_is_kept_twice_stays_until_both_are_released"] }
-android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
-web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
-linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+android = { status = "gap", date = "2026-12-31", reason = "Android cannot build app.swift yet: the official Swift 6.4.4 Android SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc) and adds 8.31 MB stripped / 2.81 MB APK-deflated per ABI for the minimum Swift + Concurrency runtime alone (62.48 MB stripped / 22.89 MB deflated with Foundation and ICU). Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.ts on Android." }
+web = { status = "gap", date = "2026-12-31", reason = "The web cannot build app.swift yet: the official Swift 6.4.4 WebAssembly SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc), standard wasm32-unknown-wasip1 links 11 MB libswiftCore.a plus 1.1 MB libswift_Concurrency.a and 3.9 MB libc/libc++, and Embedded Swift forbids untyped throws and existential protocols used by ExactApp. Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on the web." }
+linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
+windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
-macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
-ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
-watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
+hostless = { status = "works" }
+macos = { status = "gap", date = "2026-12-31", reason = "macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS." }
+ios = { status = "gap", date = "2026-12-31", reason = "iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS." }
+watchos = { status = "gap", date = "2026-12-31", reason = "watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS." }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::a_table_that_is_kept_twice_stays_until_both_are_released"] }
 web = { status = "works", tests = ["app-library/kotlin/web/tests/kotlin.test.mjs::a table that is kept twice stays until both are released"] }
-linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
-windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
+windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
 [[capability]]
 id = "large_table"
@@ -1151,17 +1564,546 @@ hostless = { status = "works", tests = ["app-library/swift/fixture/tests/swift.r
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::native_batches_and_kept_tables_have_no_16_mib_or_256_mib_cap"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::native_batches_and_kept_tables_have_no_16_mib_or_256_mib_cap"] }
 watchos = { status = "works", tests = ["app-library/swift/fixture/tests/swift.rs::native_batches_and_kept_tables_have_no_16_mib_or_256_mib_cap"] }
+android = { status = "gap", date = "2026-12-31", reason = "Android cannot build app.swift yet: the official Swift 6.4.4 Android SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc) and adds 8.31 MB stripped / 2.81 MB APK-deflated per ABI for the minimum Swift + Concurrency runtime alone (62.48 MB stripped / 22.89 MB deflated with Foundation and ICU). Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.ts on Android." }
+web = { status = "gap", date = "2026-12-31", reason = "The web cannot build app.swift yet: the official Swift 6.4.4 WebAssembly SDK requires a separate open-source swift.org toolchain (incompatible with Xcode swiftc), standard wasm32-unknown-wasip1 links 11 MB libswiftCore.a plus 1.1 MB libswift_Concurrency.a and 3.9 MB libc/libc++, and Embedded Swift forbids untyped throws and existential protocols used by ExactApp. Use app.kt, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on the web." }
+linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.swift yet: Linux ships no system Swift runtime, so standalone releases must bundle Swift runtime libraries (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
+windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.swift yet: Windows ships no system Swift runtime, so standalone releases must bundle Swift runtime DLLs (~8.3 MB stripped core, ~62 MB with Foundation and ICU), and no Swift toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.kotlin]
+hostless = { status = "works" }
+macos = { status = "gap", date = "2026-12-31", reason = "macOS cannot build app.kt yet: Kotlin/Native 2.5.0 compiled a 1-source library to 550 KB stripped with 3.9–4.2 ms warm dlopen and 0.16 ms first turn, but took 11.4 s unoptimized and 15.6 s optimized per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on macOS." }
+ios = { status = "gap", date = "2026-12-31", reason = "iOS cannot build app.kt yet: Kotlin/Native 2.5.0 produced a 1.30 MB static archive for ios_simulator_arm64, but took 12.3–15.6 s per single-file edit (exceeding the 2 s edit budget), requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and lacks JVM/Android APIs. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on iOS." }
+watchos = { status = "gap", date = "2026-12-31", reason = "watchOS cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM distribution separate from kotlinc, and adds a second GC runtime. Use app.swift, app.rs, app.c, app.cpp, app.zig, app.lsr, or app.blood on watchOS." }
+android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::native_batches_and_kept_tables_have_no_16_mib_or_256_mib_cap", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
+web = { status = "refused", sentence = "WebAssembly caps each turn batch at 16 MiB; tables larger than 16 MiB work on native hosts and in TypeScript." }
+linux = { status = "gap", date = "2026-12-31", reason = "Linux cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + Linux sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Linux build host. Use app.rs, app.c, app.cpp, app.zig, app.lsr, app.blood, or app.ts on Linux." }
+windows = { status = "gap", date = "2026-12-31", reason = "Windows cannot build app.kt yet: Kotlin/Native 2.5.0 takes 11–16 s per single-file edit, requires a ~1.0 GB konanc + LLVM + MinGW sysroot distribution separate from kotlinc, and no Kotlin/Native toolchain is installed on the Windows build host. Use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[[capability]]
+id = "timers"
+name = "Timers, clock, and random"
+summary = "Await sleep, intervals, and timeouts following the host or test clock, read now and Instant, and draw system random bytes."
+grant = "none"
+suite = true
+
+[[capability.limit]]
+name = "Native timer precision"
+reason = "Native hosts schedule timers directly on OS kernel timers (kqueue NOTE_CRITICAL on Apple, timerfd on Linux/Android) with no shared slow tick; browsers clamp nested web timers to at least 4 ms."
+
+[[capability.limit]]
+name = "Deterministic test clock"
+reason = "Under exact test, timers, now, Instant, and random bytes follow the test clock and advance only with clock +N."
+
+[capability.cells.ts]
+hostless = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts cannot await timers outside dataActor." }
+macos = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts cannot await timers outside dataActor." }
+ios = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts cannot await timers outside dataActor." }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; use app.rs, app.c or app.swift." }
+android = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts cannot await timers outside dataActor." }
+web = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts cannot await timers outside dataActor." }
+linux = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts cannot await timers outside dataActor." }
+windows = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts cannot await timers outside dataActor." }
+
+[capability.cells.rust]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
+ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
+watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
+web = { status = "works" }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services for compiled app code are not wired yet." }
+
+[capability.cells.c]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
+ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
+watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
+web = { status = "works" }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services for compiled app code are not wired yet." }
+
+[capability.cells.cpp]
+hostless = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+macos = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+ios = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+watchos = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+android = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+web = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+linux = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+windows = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+
+[capability.cells.zig]
+hostless = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+macos = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+ios = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+android = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+web = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+linux = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+windows = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+
+[capability.cells.laser]
+hostless = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+macos = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+ios = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+android = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+web = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+linux = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+macos = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+ios = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+linux = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+windows = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+
+[capability.cells.swift]
+hostless = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+macos = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+ios = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+watchos = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
 android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
 web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
 linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
 
 [capability.cells.kotlin]
-hostless = { status = "refused", sentence = "exact test cannot run app.kt yet; test it on Android or with exact test web." }
+hostless = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
 macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
 ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
-android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin.rs::native_batches_and_kept_tables_have_no_16_mib_or_256_mib_cap", "app-library/carrier/tests/shared/suite.rs::a_library_hands_over_a_table_and_passes_one_through"] }
-web = { status = "refused", sentence = "WebAssembly caps each turn batch at 16 MiB; tables larger than 16 MiB work on native hosts and in TypeScript." }
+android = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
+web = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
+linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+
+[[capability]]
+id = "life"
+name = "App life"
+summary = "Receive foreground, background, and memory-warning events, and ask the OS for brief background finish time where supported."
+grant = "none"
+suite = true
+
+[[capability.limit]]
+name = "Background execution window"
+reason = "iOS grants roughly 30 s via UIApplication.beginBackgroundTask and delivers TaskExpiring shortly before termination; macOS uses ProcessInfo.beginActivity without a 30 s cutoff; Android 12+ has no silent equivalent (use JobScheduler or a foreground service); web delivers visibilitychange/pagehide and refuses begin_background_task."
+
+[capability.cells.ts]
+hostless = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not receive lifecycle or memory-warning streams." }
+macos = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not receive lifecycle or memory-warning streams." }
+ios = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not receive lifecycle or memory-warning streams." }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; use app.rs, app.c or app.swift." }
+android = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not receive lifecycle or memory-warning streams." }
+web = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not receive lifecycle or memory-warning streams." }
+linux = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not receive lifecycle or memory-warning streams." }
+windows = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not receive lifecycle or memory-warning streams." }
+
+[capability.cells.rust]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
+ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
+watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
+web = { status = "works" }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services for compiled app code are not wired yet." }
+
+[capability.cells.c]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
+ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
+watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
+web = { status = "works" }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services for compiled app code are not wired yet." }
+
+[capability.cells.cpp]
+hostless = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+macos = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+ios = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+watchos = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+android = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+web = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+linux = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+windows = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+
+[capability.cells.zig]
+hostless = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+macos = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+ios = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+android = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+web = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+linux = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+windows = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+
+[capability.cells.laser]
+hostless = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+macos = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+ios = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+android = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+web = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+linux = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+macos = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+ios = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+linux = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+windows = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+
+[capability.cells.swift]
+hostless = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+macos = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+ios = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+watchos = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
+linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+
+[capability.cells.kotlin]
+hostless = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
+macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
+ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
+android = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
+web = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
+linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+
+[[capability]]
+id = "secrets"
+name = "Secrets and hardware keys"
+summary = "Read, write, and delete secrets under secret.keep grants with full store accessibility, unlock prompts, access groups, and hardware-backed keys."
+grant = "secret.keep <key>"
+suite = true
+
+[[capability.limit]]
+name = "Native secret size"
+reason = "Native stores accept arbitrary sizes bounded only by the system store and host memory (no 64 KiB cap like app.ts and no Exact batch cap)."
+
+[[capability.limit]]
+name = "Hardware key backing"
+reason = "Apple uses Secure Enclave (P-256 ECDSA, ECIES, ECDH); Android uses Keystore with StrongBox where present and TEE fallback (P-256 ECDSA and ECDH on API 31+; biometry-only ECDH requires API 36.1+); Windows TPM keys are a dated gap. Call Apple Security or Android Keystore directly for other key types."
+
+[[capability.limit]]
+name = "No web secret store"
+reason = "Browsers have no hardware-backed system secret store, so secrets are refused on the web."
+
+[capability.cells.ts]
+hostless = { status = "gap", date = "2026-12-30", reason = "app.ts exact:secret is capped at 64 KiB and does not expose accessibility, unlock prompts, access groups, or hardware keys." }
+macos = { status = "gap", date = "2026-12-30", reason = "app.ts exact:secret is capped at 64 KiB and does not expose accessibility, unlock prompts, access groups, or hardware keys." }
+ios = { status = "gap", date = "2026-12-30", reason = "app.ts exact:secret is capped at 64 KiB and does not expose accessibility, unlock prompts, access groups, or hardware keys." }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; use app.rs, app.c or app.swift." }
+android = { status = "gap", date = "2026-12-30", reason = "app.ts exact:secret is capped at 64 KiB and does not expose accessibility, unlock prompts, access groups, or hardware keys." }
+web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
+linux = { status = "gap", date = "2026-12-30", reason = "app.ts exact:secret is capped at 64 KiB and does not expose hardware keys." }
+windows = { status = "gap", date = "2026-12-30", reason = "app.ts exact:secret is capped at 64 KiB and does not expose TPM hardware keys." }
+
+[capability.cells.rust]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
+ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
+watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
+web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services and TPM hardware keys are not wired yet." }
+
+[capability.cells.c]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
+ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
+watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
+web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services and TPM hardware keys are not wired yet." }
+
+[capability.cells.cpp]
+hostless = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+macos = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+ios = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+watchos = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+android = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
+linux = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+windows = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+
+[capability.cells.zig]
+hostless = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+macos = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+ios = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+android = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
+linux = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+windows = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+
+[capability.cells.laser]
+hostless = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+macos = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+ios = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+android = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
+linux = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+macos = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+ios = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
+linux = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+windows = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+
+[capability.cells.swift]
+hostless = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+macos = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+ios = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+watchos = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
+linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+
+[capability.cells.kotlin]
+hostless = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
+macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
+ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
+android = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
+web = { status = "refused", sentence = "A web page has no hardware-backed system secret store; keep secrets on a native host or on your server." }
+linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+
+[[capability]]
+id = "files"
+name = "App folders, picked files, assets, and watch"
+summary = "Discover app folders, open user-picked files across launches, read bundled assets, run blocking I/O off the turn thread, watch paths for changes, and use OPFS private storage on the web."
+grant = "none"
+suite = true
+
+[[capability.limit]]
+name = "Standard language file I/O"
+reason = "Compiled native code reads and writes directly with std::fs, fopen, FileManager, or java.io.File inside the returned app folders and opened picked handles."
+
+[[capability.limit]]
+name = "Web uses OPFS"
+reason = "Web provides files::private backed by the Origin Private File System and files::asset over bundled files; native folders, picked handles, and OS watchers are refused on the web."
+
+[[capability.limit]]
+name = "Isolated test folder"
+reason = "exact test assigns each test a fresh temporary directory that persists across reload and is deleted when the test finishes."
+
+[capability.cells.ts]
+hostless = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts has no native folder paths, security-scoped picked files, or OS file watchers." }
+macos = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts has no native folder paths, security-scoped picked files, or OS file watchers." }
+ios = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts has no native folder paths, security-scoped picked files, or OS file watchers." }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; use app.rs, app.c or app.swift." }
+android = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts has no native folder paths, security-scoped picked files, or OS file watchers." }
+web = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not expose OPFS private files or bundled assets." }
+linux = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts has no native folder paths or OS file watchers." }
+windows = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts has no native folder paths or OS file watchers." }
+
+[capability.cells.rust]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
+ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
+watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
+web = { status = "works" }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services for compiled app code are not wired yet." }
+
+[capability.cells.c]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
+ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
+watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
+web = { status = "works" }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services for compiled app code are not wired yet." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services for compiled app code are not wired yet." }
+
+[capability.cells.cpp]
+hostless = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+macos = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+ios = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+watchos = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+android = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+web = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+linux = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+windows = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+
+[capability.cells.zig]
+hostless = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+macos = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+ios = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+android = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+web = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+linux = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+windows = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+
+[capability.cells.laser]
+hostless = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+macos = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+ios = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+android = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+web = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+linux = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+macos = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+ios = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+linux = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+windows = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+
+[capability.cells.swift]
+hostless = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+macos = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+ios = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+watchos = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
+linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+
+[capability.cells.kotlin]
+hostless = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
+macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
+ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
+android = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
+web = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
+linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }
+
+[[capability]]
+id = "background"
+name = "Background work"
+summary = "Schedule refresh and long processing tasks that open the library without a screen and run one declared source."
+grant = "background.sync"
+suite = true
+
+[[capability.limit]]
+name = "System scheduling"
+reason = "iOS (BGTaskScheduler) and Android (JobScheduler, 15-minute minimum recurring floor) run headless background wakes; desktop hosts run while-running tasks with closed-app relaunch recorded as a dated gap."
+
+[[capability.limit]]
+name = "No web background wake"
+reason = "Browsers cannot wake closed tabs to run headless app code, so background work is refused on the web."
+
+[capability.cells.ts]
+hostless = { status = "gap", date = "2026-12-30", reason = "app.ts uses @exact/background module actions rather than compiled headless background sources." }
+macos = { status = "gap", date = "2026-12-30", reason = "app.ts uses @exact/background module actions rather than compiled headless background sources." }
+ios = { status = "gap", date = "2026-12-30", reason = "app.ts uses @exact/background module actions rather than compiled headless background sources." }
+watchos = { status = "refused", sentence = "The watch entry cannot run app.ts; use app.rs, app.c or app.swift." }
+android = { status = "gap", date = "2026-12-30", reason = "app.ts uses @exact/background module actions rather than compiled headless background sources." }
+web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
+linux = { status = "gap", date = "2026-12-30", reason = "app.ts uses @exact/background module actions rather than compiled headless background sources." }
+windows = { status = "gap", date = "2026-12-30", reason = "app.ts uses @exact/background module actions rather than compiled headless background sources." }
+
+[capability.cells.rust]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
+ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
+watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
+web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services and closed-app background relaunch are not wired yet." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services and closed-app background relaunch are not wired yet." }
+
+[capability.cells.c]
+hostless = { status = "works" }
+macos = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
+ios = { status = "works", tests = ["apple/src/library_services_tests.rs::apple_host_services_timers_life_secrets_files_and_headless_background"] }
+watchos = { status = "gap", date = "2026-12-30", reason = "watchOS host services for compiled app code are not wired yet." }
+android = { status = "works", tests = ["android/hybrid/src/library_services_tests.rs::android_host_services_timers_life_secrets_files_and_workmanager_headless_wake"] }
+web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
+linux = { status = "gap", date = "2026-12-30", reason = "Linux desktop host services and closed-app background relaunch are not wired yet." }
+windows = { status = "gap", date = "2026-12-30", reason = "Windows desktop host services and closed-app background relaunch are not wired yet." }
+
+[capability.cells.cpp]
+hostless = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+macos = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+ios = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+watchos = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+android = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
+linux = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+windows = { status = "gap", date = "2026-12-30", reason = "C++ host services SDK is not written yet." }
+
+[capability.cells.zig]
+hostless = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+macos = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+ios = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+android = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
+linux = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+windows = { status = "gap", date = "2026-12-30", reason = "Zig host services SDK is not written yet." }
+
+[capability.cells.laser]
+hostless = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+macos = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+ios = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+android = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
+linux = { status = "gap", date = "2026-12-30", reason = "Laser S host services SDK is not written yet." }
+windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
+
+[capability.cells.blood]
+hostless = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+macos = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+ios = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+watchos = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
+web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
+linux = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+windows = { status = "gap", date = "2026-12-30", reason = "Blood host services SDK is not written yet." }
+
+[capability.cells.swift]
+hostless = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+macos = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+ios = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+watchos = { status = "gap", date = "2026-12-31", reason = "Swift host services SDK is not finished yet." }
+android = { status = "refused", sentence = "Android cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on Android." }
+web = { status = "refused", sentence = "The web cannot build app.swift yet; remove app.swift or use app.kt, app.rs, app.c or app.ts on the web." }
+linux = { status = "refused", sentence = "Linux cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Linux." }
+windows = { status = "refused", sentence = "Windows cannot build app.swift yet; remove app.swift or use app.rs, app.c or app.ts on Windows." }
+
+[capability.cells.kotlin]
+hostless = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
+macos = { status = "refused", sentence = "macOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on macOS." }
+ios = { status = "refused", sentence = "iOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on iOS." }
+watchos = { status = "refused", sentence = "watchOS cannot build app.kt yet; remove app.kt or use app.swift, app.rs, app.c or app.ts on watchOS." }
+android = { status = "gap", date = "2026-12-31", reason = "Kotlin host services SDK is not finished yet." }
+web = { status = "refused", sentence = "A web page cannot wake an app in the background after the tab closes." }
 linux = { status = "refused", sentence = "Linux cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Linux." }
 windows = { status = "refused", sentence = "Windows cannot build app.kt yet; remove app.kt or use app.rs, app.c or app.ts on Windows." }

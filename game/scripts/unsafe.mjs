@@ -102,6 +102,7 @@ export const rules = {
       'android/surface-ffi/src/lib.rs: #[allow(unsafe_code)] pub fn api_level() -> u32',
       'android/surface-ffi/src/lib.rs: #[allow(unsafe_code)] pub unsafe fn jni_on_load<L: Library>(vm: *mut RawJavaVm) -> i32',
       'android/surface-ffi/src/lib.rs: #[cfg(feature = "surfaces")] #[allow(unsafe_code)] pub unsafe fn surfaces_on_load<L: exact_game_android::Surfaces>(vm: *mut RawJavaVm) -> i32',
+      'android/surface-ffi/src/lib.rs: #[cfg(feature = "gles-fallback")] #[allow(unsafe_code)] pub fn log_renderer(message: &str)',
       'android/surface-ffi/src/stream.rs: #[allow(unsafe_code)] unsafe extern "C" fn data_callback<O: Output>(stream: *mut AAudioStream, user_data: *mut c_void, audio_data: *mut c_void, num_frames: i32,) -> AAudioDataCallbackResult',
       'android/surface-ffi/src/stream.rs: #[allow(unsafe_code)] unsafe extern "C" fn error_callback<O: Output>(_stream: *mut AAudioStream, user_data: *mut c_void, _error: AAudioResult,)',
       'android/surface-ffi/src/stream.rs: #[allow(unsafe_code)] unsafe impl<O: Output> Send for Stream<O>',
@@ -114,6 +115,9 @@ export const rules = {
     ],
     'exact-game-audio-web': [
       'audio/web/src/exports.rs: #[no_mangle] #[allow(unsafe_code)] pub extern "C" fn $name($($arg: $ty),*) -> $out',
+    ],
+    'exact-game-glb-web': [
+      'glb/web/src/exports.rs: #[no_mangle] #[allow(unsafe_code)] pub extern "C" fn $name($($arg: $ty),*) -> $out',
     ],
     'exact-game-lantern-field': [
       'fixtures/lantern-field/src/lib.rs: #[cfg(all(target_arch = "wasm32", exact_architecture))] #[no_mangle] #[allow(unsafe_code)] pub extern "C" fn exact_scenario_drive_alloc(len: u32) -> u32',

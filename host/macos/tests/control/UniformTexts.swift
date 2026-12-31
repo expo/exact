@@ -37,6 +37,11 @@ extension ExactMacAppDelegate {
     check(note.selectedRange?.isEmpty == false, "no selection")
     note.updateLayer()
     check(note.layer?.contents != nil, "the selection does not show")
+    let run = note.decodedLines[0].runs[0]
+    let font = Unmanaged<CTFont>.fromOpaque(note.font(run.faceIndex, run.sizeBits)!)
+    var (letters, glyphs) = (Array("A note".utf16), [CGGlyph](repeating: 0, count: 6))
+    CTFontGetGlyphsForCharacters(font.takeUnretainedValue(), &letters, &glyphs, 6)
+    check(run.glyphs.starts(with: glyphs), "the selection shows other letters")
     note.clearSelection()
     note.updateLayer()
     check(note.layer?.contents == nil, "the selection stayed")

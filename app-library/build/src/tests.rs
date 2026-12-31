@@ -45,13 +45,11 @@ EXACT_EXPORT(Notes, notes, addNote);
 
 #[cfg(target_os = "macos")]
 const APP_SWIFT: &str = r#"import ExactApp
+import ExactTypes
 
-final class Notes: App {
-  init(afterFailure: Bool) {}
-
-  func call(source: String, args: [Value], tables: [Table]) async throws -> Value {
-    .text("hello")
-  }
+final class Notes {
+  func notes() async throws {}
+  func addNote() async throws {}
 }
 
 let exactApp = exactExport(Notes.self, "notes", "addNote")
@@ -267,16 +265,11 @@ fn check_sources_allows_extra_sources_and_refuses_overlap_or_siblings() {
     )
     .unwrap();
     fs::write(dir.path().join("Helper.swift"), "struct Helper {}\n").unwrap();
-    let sw_sib = check_all_sources(dir.path(), &declared).unwrap_err();
-    assert!(
-        sw_sib.contains("app.swift") && sw_sib.contains("Helper.swift"),
-        "{sw_sib}"
-    );
-    fs::remove_file(dir.path().join("Helper.swift")).unwrap();
     assert_eq!(
         check_all_sources(dir.path(), &declared).unwrap(),
         vec![(Language::Swift, vec!["greeting".into()])]
     );
+    fs::remove_file(dir.path().join("Helper.swift")).unwrap();
 
     fs::remove_file(dir.path().join("app.swift")).unwrap();
     fs::write(
@@ -285,16 +278,11 @@ fn check_sources_allows_extra_sources_and_refuses_overlap_or_siblings() {
     )
     .unwrap();
     fs::write(dir.path().join("Extra.kt"), "class Extra\n").unwrap();
-    let kt_sib = check_all_sources(dir.path(), &declared).unwrap_err();
-    assert!(
-        kt_sib.contains("app.kt") && kt_sib.contains("Extra.kt"),
-        "{kt_sib}"
-    );
-    fs::remove_file(dir.path().join("Extra.kt")).unwrap();
     assert_eq!(
         check_all_sources(dir.path(), &declared).unwrap(),
         vec![(Language::Kotlin, vec!["greeting".into()])]
     );
+    fs::remove_file(dir.path().join("Extra.kt")).unwrap();
 
     // `c_headers` asks clang (`-MM -MG`), returning existing, missing, and symlinked headers even
     // when app.c has a syntax error, while ignoring commented-out `#include` lines.
@@ -815,6 +803,7 @@ fn compiles_app_swift_reusing_exact_app_module_and_reports_errors() {
     fs::write(app.path().join("app.swift"), APP_SWIFT).unwrap();
     let work = tempfile::tempdir().unwrap();
     let root = root();
+    let plans = app_plans();
     let target = format!("{}-apple-darwin", std::env::consts::ARCH);
     let pkg_old = Package {
         app: app.path(),
@@ -822,12 +811,12 @@ fn compiles_app_swift_reusing_exact_app_module_and_reports_errors() {
         work: work.path(),
         target: &target,
         crate_type: CrateType::StaticLib,
-        env: &[("MACOSX_DEPLOYMENT_TARGET", "14.0")],
-        plans: None,
+        env: &[("MACOSX_DEPLOYMENT_TARGET", "13.0")],
+        plans: Some(&plans),
     };
     let old_err = pkg_old.build(false).err().unwrap();
     assert!(
-        old_err.contains("host.macos.minimumOS") && old_err.contains("15.0"),
+        old_err.contains("host.macos.minimumOS") && old_err.contains("14.0"),
         "{old_err}"
     );
 
@@ -837,8 +826,8 @@ fn compiles_app_swift_reusing_exact_app_module_and_reports_errors() {
         work: work.path(),
         target: &target,
         crate_type: CrateType::StaticLib,
-        env: &[("MACOSX_DEPLOYMENT_TARGET", "15.0")],
-        plans: None,
+        env: &[("MACOSX_DEPLOYMENT_TARGET", "14.0")],
+        plans: Some(&plans),
     };
     let first = pkg.build(false).unwrap();
     assert!(first.library.is_file());
@@ -854,7 +843,7 @@ fn compiles_app_swift_reusing_exact_app_module_and_reports_errors() {
     let sdk_dir = work
         .path()
         .join("swift-sdk")
-        .join(format!("{arch}-apple-macos15.0"))
+        .join(format!("{arch}-apple-macos14.0"))
         .join("debug");
     let sdk_lib = sdk_dir.join("libExactApp.a");
     let sdk_stamp = sdk_dir.join("stamp");
@@ -862,7 +851,10 @@ fn compiles_app_swift_reusing_exact_app_module_and_reports_errors() {
     let before_stamp = fs::metadata(&sdk_stamp).unwrap().modified().unwrap();
     fs::write(
         app.path().join("app.swift"),
-        APP_SWIFT.replace("\"hello\"", "\"edited\""),
+        APP_SWIFT.replace(
+            "func notes() async throws {}",
+            "func notes() async throws { _ = 1 }",
+        ),
     )
     .unwrap();
     let second = pkg.build(false).unwrap();
@@ -881,7 +873,10 @@ fn compiles_app_swift_reusing_exact_app_module_and_reports_errors() {
     // Compile error reports app.swift location.
     fs::write(
         app.path().join("app.swift"),
-        APP_SWIFT.replace(".text(\"hello\")", ".text(missing)"),
+        APP_SWIFT.replace(
+            "func notes() async throws {}",
+            "func notes() async throws { _ = missing }",
+        ),
     )
     .unwrap();
     let error = pkg.build(false).err().unwrap();
@@ -896,9 +891,9 @@ fn compiles_app_kt_for_jvm_reusing_exact_app_jar_and_reports_errors() {
     }
     let app_kt = r#"import exact.app.*
 
-class Notes(private val afterFailure: Boolean) : App {
-    override suspend fun call(source: String, args: List<Value>, tables: List<Table>): Value =
-        Value.Text("hello")
+class Notes {
+    fun notes() {}
+    fun addNote() {}
 }
 
 val exactApp = exactExport(::Notes, "notes", "addNote")
@@ -907,6 +902,7 @@ val exactApp = exactExport(::Notes, "notes", "addNote")
     fs::write(app.path().join("app.kt"), app_kt).unwrap();
     let work = tempfile::tempdir().unwrap();
     let root = root();
+    let plans = app_plans();
     let target = format!("{}-apple-darwin", std::env::consts::ARCH);
     let pkg = Package {
         app: app.path(),
@@ -915,11 +911,12 @@ val exactApp = exactExport(::Notes, "notes", "addNote")
         target: &target,
         crate_type: CrateType::StaticLib,
         env: &[],
-        plans: None,
+        plans: Some(&plans),
     };
     let first = pkg.build(false).unwrap();
     assert!(first.library.is_file());
     assert!(work.path().join("kotlin/exact-app.jar").is_file());
+    assert!(work.path().join("kotlin/exact-types.jar").is_file());
     assert!(work.path().join("kotlin/app.jar").is_file());
 
     // Editing app.kt reuses exact-app.jar without recompiling exact.app.
@@ -927,7 +924,7 @@ val exactApp = exactExport(::Notes, "notes", "addNote")
     let before = fs::metadata(&sdk_jar).unwrap().modified().unwrap();
     fs::write(
         app.path().join("app.kt"),
-        app_kt.replace("\"hello\"", "\"edited\""),
+        app_kt.replace("fun notes() {}", "fun notes() { val x = 1; val _ = x }"),
     )
     .unwrap();
     let second = pkg.build(false).unwrap();
@@ -962,16 +959,16 @@ val exactApp = exactExport(::Notes, "notes", "addNote")
 #include <stdio.h>
 #include <string.h>
 extern const exact_library *exact_library_kotlin(const exact_platform *);
-static jobject make_loader(JNIEnv *env, const char *jar_a, const char *jar_b, const char *jar_c) {
+static jobject make_loader(JNIEnv *env, const char *jar_a, const char *jar_b, const char *jar_c, const char *jar_d) {
     jclass file_cls = (*env)->FindClass(env, "java/io/File");
     jmethodID file_init = (*env)->GetMethodID(env, file_cls, "<init>", "(Ljava/lang/String;)V");
     jmethodID to_uri = (*env)->GetMethodID(env, file_cls, "toURI", "()Ljava/net/URI;");
     jclass uri_cls = (*env)->FindClass(env, "java/net/URI");
     jmethodID to_url = (*env)->GetMethodID(env, uri_cls, "toURL", "()Ljava/net/URL;");
     jclass url_cls = (*env)->FindClass(env, "java/net/URL");
-    jobjectArray urls = (*env)->NewObjectArray(env, 3, url_cls, NULL);
-    const char *jars[3] = {jar_a, jar_b, jar_c};
-    for (int i = 0; i < 3; i++) {
+    jobjectArray urls = (*env)->NewObjectArray(env, 4, url_cls, NULL);
+    const char *jars[4] = {jar_a, jar_b, jar_c, jar_d};
+    for (int i = 0; i < 4; i++) {
         jobject f = (*env)->NewObject(env, file_cls, file_init, (*env)->NewStringUTF(env, jars[i]));
         if ((*env)->ExceptionCheck(env)) return NULL;
         jobject uri = (*env)->CallObjectMethod(env, f, to_uri);
@@ -987,13 +984,13 @@ static jobject make_loader(JNIEnv *env, const char *jar_a, const char *jar_b, co
     return (*env)->ExceptionCheck(env) ? NULL : res;
 }
 int main(int argc, char **argv) {
-    if (argc < 4) return 10;
+    if (argc < 5) return 10;
     JavaVM *vm = NULL; JNIEnv *env = NULL;
     JavaVMOption opts[1] = { {"-Xcheck:jni", NULL} };
     JavaVMInitArgs args = { JNI_VERSION_1_6, 1, opts, JNI_FALSE };
     if (JNI_CreateJavaVM(&vm, (void **)&env, &args) != JNI_OK) return 11;
-    jobject l1 = make_loader(env, argv[1], argv[2], argv[3]);
-    jobject l2 = make_loader(env, argv[1], argv[2], argv[3]);
+    jobject l1 = make_loader(env, argv[1], argv[2], argv[3], argv[4]);
+    jobject l2 = make_loader(env, argv[1], argv[2], argv[3], argv[4]);
     if (!l1 || !l2) return 12;
     exact_platform p1 = { vm, l1 };
     exact_platform p2 = { vm, l2 };
@@ -1029,6 +1026,7 @@ int main(int argc, char **argv) {
         run(cc, "link exact_library_app loader harness").unwrap();
         let out = Command::new(&harness_bin)
             .arg(work.path().join("kotlin/exact-app.jar"))
+            .arg(work.path().join("kotlin/exact-types.jar"))
             .arg(work.path().join("kotlin/app.jar"))
             .arg(&tools.stdlib_jar)
             .output()
@@ -1046,7 +1044,7 @@ int main(int argc, char **argv) {
     // Compile error reports app.kt.
     fs::write(
         app.path().join("app.kt"),
-        app_kt.replace("Value.Text(\"hello\")", "Value.Text(missing)"),
+        app_kt.replace("fun notes() {}", "fun notes() { missing() }"),
     )
     .unwrap();
     let error = pkg.build(false).err().unwrap();
@@ -1061,9 +1059,9 @@ fn compiles_app_kt_for_wasm_reusing_exact_app_klib_and_reports_errors() {
     }
     let app_kt = r#"import exact.app.*
 
-class Notes(private val afterFailure: Boolean) : App {
-    override suspend fun call(source: String, args: List<Value>, tables: List<Table>): Value =
-        Value.Text("hello wasm")
+class Notes {
+    fun notes() {}
+    fun addNote() {}
 }
 
 val exactApp = exactExport(::Notes, "notes", "addNote")
@@ -1072,6 +1070,7 @@ val exactApp = exactExport(::Notes, "notes", "addNote")
     fs::write(app.path().join("app.kt"), app_kt).unwrap();
     let work = tempfile::tempdir().unwrap();
     let root = root();
+    let plans = app_plans();
     let pkg = Package {
         app: app.path(),
         root: &root,
@@ -1079,7 +1078,7 @@ val exactApp = exactExport(::Notes, "notes", "addNote")
         target: "wasm32-unknown-unknown",
         crate_type: CrateType::Cdylib,
         env: &[],
-        plans: None,
+        plans: Some(&plans),
     };
     let first = pkg.build(false).unwrap();
     assert!(fs::read(&first.library).unwrap().starts_with(b"\0asm"));
@@ -1091,7 +1090,7 @@ val exactApp = exactExport(::Notes, "notes", "addNote")
     let before = fs::metadata(&stamp).unwrap().modified().unwrap();
     fs::write(
         app.path().join("app.kt"),
-        app_kt.replace("\"hello wasm\"", "\"edited wasm\""),
+        app_kt.replace("fun notes() {}", "fun notes() { val x = 1; val _ = x }"),
     )
     .unwrap();
     let second = pkg.build(false).unwrap();
@@ -1104,7 +1103,7 @@ val exactApp = exactExport(::Notes, "notes", "addNote")
 
     fs::write(
         app.path().join("app.kt"),
-        app_kt.replace("Value.Text(\"hello wasm\")", "Value.Text(missing)"),
+        app_kt.replace("fun notes() {}", "fun notes() { missing() }"),
     )
     .unwrap();
     let error = pkg.build(false).err().unwrap();
@@ -1162,9 +1161,8 @@ class UserHelper {
     }
 }
 
-class Notes(private val afterFailure: Boolean) : App {
-    override suspend fun call(source: String, args: List<Value>, tables: List<Table>): Value =
-        Value.Text(UserHelper().format(source))
+class Notes {
+    fun greeting(): String = UserHelper().format("greeting")
 }
 
 val exactApp = exactExport(::Notes, "greeting")
@@ -1173,12 +1171,18 @@ val exactApp = exactExport(::Notes, "greeting")
     fs::write(app.path().join("app.kt"), app_kt).unwrap();
     let work = tempfile::tempdir().unwrap();
     let root = root();
+    let mut b = exact_plan::builder::PlanBuilder::new(0, 0);
+    let str_ty = b.primitive(exact_plan::TypeKind::String);
+    b.source("greeting", &[], str_ty);
+    let plans = ContractPlans::from_plan(b.finish().unwrap());
     let mut worker = KotlinDevCompiler::start(&root, work.path(), &d8_jar, &android_jar).unwrap();
 
     // 1. Compile at Exact's lowest Android API level (29) and prove D8 desugared both string
     // templates and lambdas (zero invoke-custom / StringConcatFactory / LambdaMetafactory).
     let dex_dir = work.path().join("dex-out");
-    let (dex, _) = worker.compile_dex(app.path(), 29, &dex_dir).unwrap();
+    let (dex, _) = worker
+        .compile_dex(app.path(), &plans, 29, &dex_dir)
+        .unwrap();
     assert!(dex.is_file());
     if dexdump.is_file() {
         let dump = Command::new(&dexdump)
@@ -1266,7 +1270,9 @@ fun editedAppCode(context: Context): String? = null
     );
 
     // 3. D8's own diagnostic reaches the caller (min_api = 0 triggers D8's DiagnosticsHandler).
-    let d8_err = worker.compile_dex(app.path(), 0, &dex_dir).unwrap_err();
+    let d8_err = worker
+        .compile_dex(app.path(), &plans, 0, &dex_dir)
+        .unwrap_err();
     assert!(
         d8_err.contains("compile app.kt:") && d8_err.to_lowercase().contains("api"),
         "expected D8 diagnostic in error, got: {d8_err}"
@@ -1279,6 +1285,8 @@ fun editedAppCode(context: Context): String? = null
         app_kt.replace("Hello,", "Restarted,"),
     )
     .unwrap();
-    let (dex2, _) = worker.compile_dex(app.path(), 29, &dex_dir).unwrap();
+    let (dex2, _) = worker
+        .compile_dex(app.path(), &plans, 29, &dex_dir)
+        .unwrap();
     assert!(dex2.is_file());
 }

@@ -440,6 +440,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             // Only the resolved action determines whether it takes a trailing record.
             let input = payload.is_some() && matches!(kind, EventKind::Input | EventKind::Change);
             let (action, mut args, context) = if kind == EventKind::Press {
+                #[cfg(exact_list_selection)]
+                if const { SELECT & crate::WINDOWS != 0 } {
+                    if let Some(result) = s.press_row::<{ cfg!(target_os = "ios") }>(target, |s| {
+                        payload.clone().or_else(|| mouse.map(|read| read(s)))
+                    }) {
+                        return result;
+                    }
+                }
                 s.press_invocation(target, || payload.or_else(|| mouse.map(|read| read(s))))?
             } else {
                 s.invocation(target, kind, payload)?
@@ -525,7 +533,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     let held = snapshot
                         .slot(SlotsId((-1. - n) as u32), 0)
                         .map_err(|_| stale())?;
-                    args[1] = self.menu_arm(&held).ok_or_else(stale)?;
+                    let (event, arm) = self.menu_press(&held).ok_or_else(stale)?;
+                    args[0] = event;
+                    args[1] = arm;
                 }
             }
             args
@@ -677,6 +687,14 @@ fn refreshes(turn: &Turn<'_>, parts: Option<&mut Siblings<Value>>) -> Refreshes 
 fn restarts(scope: &mut dyn Scope) -> bool {
     exact_core::keyed::tree::REFRESHES
         && (scope.siblings()).is_some_and(|(parts, reads)| parts.restart(reads))
+}
+
+#[cfg(all(test, debug_assertions))]
+impl Session {
+    pub(crate) fn region_program(&self) -> &dyn core::any::Any {
+        let region = self.state.as_ref().unwrap().region.as_ref().unwrap();
+        crate::lists::cells::authored(region.program::<{ u32::MAX }>())
+    }
 }
 
 impl MountedRegion {

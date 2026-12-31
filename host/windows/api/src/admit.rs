@@ -14,7 +14,7 @@ mod family;
 mod menus;
 pub(crate) mod protocol;
 mod styles;
-use menus::{Menus, MENU};
+use menus::{hint, Menus, MENU};
 use styles::{ANY, ONLY, UNFRAMED, VALUES};
 
 /// The smallest prebuilt program that covers a plan (LLP 1271.000 D1).
@@ -129,6 +129,7 @@ const PROPS: &[PropId] = {
         Max,
         Step,
         AccessibilitySelected,
+        AccessibilityActions,
         AccessibilityExpanded,
         AccessibilityPressed,
         AccessibilityBusy,
@@ -141,10 +142,13 @@ const PROPS: &[PropId] = {
         NavigationScroll,
         NavigationSource,
         Virtualized,
+        KeepMounted,
         ListRows,
         ListItemKey,
         EstimatedItemHeight,
         EstimatedItemWidth,
+        ScrollStart,
+        ScrollFollowEnd,
         ReachMargin,
         Command,
         Commandfor,
@@ -212,6 +216,9 @@ const VIDEO: &[PropId] = {
         Muted,
         Volume,
         PlaybackRate,
+        Playsinline,
+        Poster,
+        VideoStart,
         Autoplay,
         Loop,
         StartTime,
@@ -275,6 +282,7 @@ const EVENTS: &[EventKind] = {
         Currententrychange,
         Navigatesuccess,
         Navigateerror,
+        Truncationchange,
     ]
 };
 
@@ -291,6 +299,7 @@ const KEYED: (&str, u64) = ("scrollIntoView", 7);
 const COMMANDS: &[(&str, u64)] = &[
     ("focus", 0),
     ("focus", 1),
+    ("haptic", 1),
     ("setSelectionRange", 3),
     ("setSelectionRange", 4),
     ("setRangeText", 2),
@@ -343,6 +352,7 @@ const STANDARD: &[&str] = &[
     "text-fit",
     "hints",
     "textarea",
+    "writeText with the built-in clipboard writer",
     "shapes that follow state",
     "pointer targets",
     "groups and second lines in a select",
@@ -363,12 +373,14 @@ const STANDARD: &[&str] = &[
     "inputmode on a surface",
     "scrollMetrics",
     "setMode",
+    "hover records",
     "transitions",
     "keyframes",
     "headers on a page GET",
     "the turn of the display",
     "a folder in a file input",
     "menus of buttons in the page",
+    "popover panels and submenus",
     "appearance none on a radiogroup",
     "appearance none on a list",
 ];
@@ -397,20 +409,6 @@ fn literal<'a>(plan: &'a Plan, node: &NodesRow, prop: PropId) -> Option<&'a str>
     let mut bindings = node.bindings.iter().map(|id| plan.binding(id));
     let found = bindings.find(|b| b.is_prop(prop))?;
     found.direct_text(plan).map(str::trim)
-}
-
-/// Whether the element is a hint that `interestfor` opens.
-fn hint(plan: &Plan, node: &NodesRow, named: &BTreeSet<&str>) -> bool {
-    let text = |prop| literal(plan, node, prop);
-    text(PropId::Id).is_some_and(|id| named.contains(id))
-        && match text(PropId::Popover) {
-            Some("manual") => text(PropId::AccessibilityRole) == Some("tooltip"),
-            kind => kind == Some("hint"),
-        }
-}
-
-fn placed(plan: &Plan, node: &NodesRow) -> bool {
-    literal(plan, node, PropId::MenuPlacement) == Some("status")
 }
 
 impl Report<'_> {
@@ -699,8 +697,8 @@ impl Report<'_> {
                 }
                 continue;
             }
-            // The system draws a tooltip's surface.
-            if tip && binding.is_prop(PropId::DefaultSurface) {
+            // The host draws the default surface of a popover.
+            if (tip || self.menus.holds(id)) && binding.is_prop(PropId::DefaultSurface) {
                 continue;
             }
             if (tip || self.menus.holds(id)) && binding.is_style(StyleId::PositionArea) {
@@ -729,6 +727,15 @@ impl Report<'_> {
                 && kind == NodeType::Control
                 && literal(self.plan, node, PropId::Type) == Some("radio")
             {
+                continue;
+            }
+            if binding.is_prop(PropId::NavigationSplit) {
+                let has =
+                    |prop| exact_core_plan::node_bindings(self.plan, node).any(|b| b.is_prop(prop));
+                let pane = has(PropId::NavigationKey) && !has(PropId::NavigationBack);
+                if let Err(why) = exact_linux_api::navigation_split(self.plan, &binding, pane) {
+                    self.refuse(why.into(), Some(site));
+                }
                 continue;
             }
             if binding.is_prop(PropId::Target) {
@@ -767,6 +774,9 @@ impl Report<'_> {
                             )) => {}
                 false => self.binding(kind, &binding, site),
             }
+        }
+        if exact_core_plan::lists::follows_unwindowed_end(self.plan, id) {
+            self.refuse(FOLLOW.into(), Some(site));
         }
     }
 
@@ -840,6 +850,8 @@ impl Report<'_> {
     }
 }
 
+const FOLLOW: &str = "Windows follows the end of a virtualized list only. Put the rows in a `list virtualized=true`, or remove `scrollFollowEnd` for Windows.";
+
 const FIT: &str =
     "Put `text-fit` on a `text` that has a literal `white-space=\"nowrap\"` and no elements inside it. To shrink the title of a `button`, put that `text` in a `button appearance=\"none\"`. Windows keeps the font size of any other text. To cut a long line off, use `white-space=\"nowrap\" overflow=\"hidden\" text-overflow=\"ellipsis\"`.";
 
@@ -896,63 +908,7 @@ pub fn scrolling(plan: &Plan, app: &App) -> Vec<String> {
 }
 
 #[cfg(feature = "video")]
-/// A repeated declaration can mount several decoders for one source.
-pub fn video_source(plan: &Plan) -> Result<Option<&str>, Refusal> {
-    use exact_core_plan::clipboard_identity::{READ_IMAGE, WRITE_IMAGE};
-    let videos = || {
-        plan.nodes
-            .iter()
-            .enumerate()
-            .filter(|(_, n)| n.node_type == NodeType::Video as u8)
-    };
-    if let Some((index, _)) =
-        videos().find(|(_, n)| exact_core_plan::native_tables::is_audio(plan, n))
-    {
-        return Err(Refusal {
-            message: "Windows does not play an `audio` in a packaged app yet.".into(),
-            sites: vec![AdmissionSite::Node(NodesId(index as u32))],
-        });
-    }
-    let mut videos = videos();
-    let Some((index, node)) = videos.next() else {
-        return Ok(None);
-    };
-    let refusal = |message: &str| Refusal {
-        message: message.into(),
-        sites: vec![AdmissionSite::Node(NodesId(index as u32))],
-    };
-    if videos.next().is_some() || node.arm.is_some() {
-        return Err(refusal(
-            "Windows plays one video. Place it outside loops, branches and component definitions.",
-        ));
-    }
-    if plan
-        .modules
-        .iter()
-        .any(|m| crate::art::is_clipboard(plan, &m, &[READ_IMAGE, WRITE_IMAGE]))
-    {
-        return Err(refusal(
-            "Use a video without `readImage` or `writeImage` in the same Windows app.",
-        ));
-    }
-    if node.bindings.iter().any(|id| {
-        exact_core_plan::native_tables::requests_playback_controls(plan, &plan.binding(id))
-    }) {
-        return Err(refusal(
-            "Give the video your own buttons. Windows does not supply playback controls.",
-        ));
-    }
-    let source = exact_core_plan::literal_text(plan, &node, PropId::Src).unwrap_or_default();
-    if !source.starts_with("assets/")
-        || !exact_plan::is_portable_asset_path(source)
-        || !source.to_ascii_lowercase().ends_with(".mp4")
-    {
-        return Err(refusal(
-            "Use a literal MP4 file from the app’s assets/ folder for Windows video.",
-        ));
-    }
-    Ok(Some(source))
-}
+pub mod video;
 
 /// Choose the program for a plan, or name everything that it cannot perform.
 pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
@@ -963,9 +919,15 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         .filter(|(_, node)| hint(plan, node, &hints))
         .map(|(index, _)| NodesId(index as u32));
     let nodes = plan.nodes.iter().enumerate();
+    let scales = |look: &exact_plan::LooksRow| {
+        let mut rows = look.bindings.iter();
+        rows.any(|id| plan.binding(id).is_style(StyleId::Scale))
+    };
+    let scaled = plan.looks.iter().filter(|look| scales(look));
     let moved: BTreeSet<_> = nodes
         .filter(|(_, node)| styles::moves(plan, node))
         .map(|(index, _)| NodesId(index as u32))
+        .chain(scaled.map(|look| look.node))
         .collect();
     let mut report = Report {
         plan,
@@ -982,7 +944,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         hints,
     };
     #[cfg(feature = "video")]
-    let video = match video_source(plan) {
+    let video = match video::Videos::read(plan, app) {
         Ok(source) => source.is_some(),
         Err(error) => {
             report.refusals.push(error);
@@ -1062,8 +1024,6 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                     format!("Windows does not deliver the event {:?} yet. Nothing on Windows reports a finger on a list. To load more rows, use `reachend` on a virtualized `list`.", handler.event)
                 } else if handler.event == EventKind::Accessibilityfocuschange {
                     "Windows does not deliver `accessibilityfocuschange`. Keep the controls on screen.".into()
-                } else if handler.event == EventKind::Truncationchange {
-                    "Windows does not deliver `truncationchange` yet. Always offer the full text.".into()
                 } else if handler.event == EventKind::Scrollsnapchange {
                     "Windows does not deliver `scrollsnapchange` yet, and nothing there reports where a scroller comes to rest. Let the reader choose with a button on each card.".into()
                 } else if matches!(handler.event, EventKind::Pinch | EventKind::Pinchrelease) {
@@ -1100,6 +1060,11 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         if matches!(name, "setSelectionRange" | "setRangeText") && !fields {
             report.refuse(format!("Windows needs an `input` or `textarea` for `{name}`. Add the field or remove the command."), None);
         }
+        let name = if exact_core_plan::clipboard_command(plan, name) {
+            "copyText"
+        } else {
+            name
+        };
         outside |= matches!(
             (name, arity),
             (
@@ -1148,14 +1113,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
                 None,
             );
         }
-        if let Some(action) = name.strip_prefix(exact_plan::MOTION_THEN) {
+        if name.starts_with(exact_plan::MOTION_THEN) {
             report.moves = true;
-            if app.uniform {
-                report.refuse(
-                    format!("Remove `motion(…, then={action})` from the Windows entry. The uniform renderer plays no transition there, so each change already shows at once: do what `{action}` does in this action."),
-                    None,
-                );
-            }
         } else if name.starts_with(exact_plan::SELECTION_THEN) {
             report.refuse("Remove `then=` from `setSelectionRange` on Windows. The field cannot report the result.".into(), None);
         } else if let Some(action) = exact_plan::command_result(name) {
@@ -1276,21 +1235,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
             None,
         );
     }
-    #[cfg(feature = "modules")]
-    for row in plan.modules.iter() {
-        let package = plan.str(row.package);
-        if !package.starts_with("local/") {
-            let message = format!("Windows does not have the native package `{package}` yet.");
-            report.refuse(message, None);
-        }
-    }
-    #[cfg(not(feature = "modules"))]
-    if !plan.modules.is_empty() {
-        report.refuse(
-            "Windows apps cannot include native modules yet.".into(),
-            None,
-        );
-    }
+    crate::check_modules(plan, |message| report.refuse(message, None));
     if let Some(Err(message)) = app
         .local
         .as_ref()
@@ -1396,6 +1341,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         || report.scales
         || report.moves
         || exact_core_plan::key_groups(plan)
+        || plan.handlers.iter().any(|h| plan.hover_pointer(&h))
         || exact_core_plan::backdrops::has_blur(plan);
     #[cfg(feature = "modules")]
     let page = page || !plan.modules.is_empty();
@@ -1411,6 +1357,14 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         DESKTOP.native.unwrap().with_windows_display(true);
     let links = exact_core_plan::Links {
         native: Some(&const { NATIVE }),
+        columns: Some(
+            &const {
+                exact_core_plan::ColumnLink {
+                    windows_cursor: true,
+                    ..*DESKTOP.columns.unwrap()
+                }
+            },
+        ),
         ..DESKTOP
     }
     .with_windows_events()

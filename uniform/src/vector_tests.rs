@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Page, Pictures, lower};
+use crate::{Colours, Item, Page, Pictures, Scheme, lower, lower_rest};
 use exact_painted::{Figure, Vector};
 use exact_vector::record::{Cap, Geometry, Join, Node, Row, Seg, try_encode};
 
@@ -50,8 +50,11 @@ fn half() -> Record {
     }
 }
 
+/// Part `site` is the only element of its place in the app, and node `site` in the scene.
 fn part(site: u32) -> VectorPart {
     VectorPart {
+        node: site,
+        parent: (site != 40).then_some(40),
         site,
         current: [0; 3],
         fill: [1, 0x00ff00ff, 0x008800ff],
@@ -67,12 +70,35 @@ fn page(
     parts: Vec<VectorPart>,
     scheme: Scheme,
 ) -> Result<Page, String> {
+    given(&try_encode(record).unwrap(), frame, parts, scheme)
+}
+
+/// The same with the bytes of a drawing. The platform has one colour, 7.
+fn given(
+    bytes: &[u8],
+    frame: exact_painted::Frame,
+    parts: Vec<VectorPart>,
+    scheme: Scheme,
+) -> Result<Page, String> {
     let mut vectors = Vectors::default();
-    vectors.insert(40, Drawing::read(&try_encode(record).unwrap()).unwrap());
+    vectors.insert(40, Drawing::read(bytes).unwrap());
     let mut drawing = crate::tests::boxed(Default::default());
     drawing.rectangle = frame;
     drawing.figure = Some(Box::new(Figure::Vector(Vector { site: 40, parts })));
-    lower(&[drawing], &[], &Pictures::default(), &vectors, scheme, 2.)
+    let manner = Manner {
+        scheme,
+        scale: 2.,
+        by: [0.; 2],
+        looks: &[],
+        lines: &[],
+        colours: Colours {
+            of: &|_, _, role, _| (role == 7).then_some([0x0a84ffff, 0x0040ddff]),
+            all: false,
+        },
+    };
+    let none = Pictures::default();
+    let (page, refused) = lower_rest(&[drawing], &[], &none, &vectors, manner);
+    refused.into_iter().next().map_or(Ok(page), Err)
 }
 
 /// The colour of each fill and stroke, and the pixels it covers fully: left, top, width, height.
@@ -220,27 +246,156 @@ fn the_values_of_state_reach_the_outline() {
     assert_eq!(drawn(page.unwrap()), [([255, 0, 0, 128], [0, 6, 12, 8])]);
 }
 
+/// The items of each fade and its opacity.
+fn fades(page: &Page) -> Vec<(std::ops::Range<usize>, u8)> {
+    let fades = page.fades.iter();
+    fades.map(|it| (it.items.clone(), it.opacity)).collect()
+}
+
 #[test]
-fn what_a_vector_cannot_draw_yet_is_refused() {
-    let refused = |record: &Record, parts| {
-        page(record, (0., 0., 10., 10.), parts, Scheme::Light).unwrap_err()
+fn parts_that_fade_together_are_put_together_first() {
+    let mut both = shape(RED);
+    both.stroke = RED;
+    let mut clear = shape(RED);
+    clear.fill_opacity = 0.;
+    let record = |nodes| Record { nodes, ..half() };
+    let lowered = |nodes| {
+        let record = record(nodes);
+        page(&record, (0., 0., 10., 10.), vec![part(40)], Scheme::Light).unwrap()
     };
-    let mut record = half();
-    let child = node(Some(0), 1., Some(shape(RED)));
-    record.nodes = vec![node(None, 0.5, None), child.clone(), child];
-    assert!(refused(&record, vec![part(40)]).contains("a vector's group with an opacity"));
-    record.nodes = vec![node(None, 0.5, Some(shape(RED)))];
-    assert!(page(&record, (0., 0., 10., 10.), vec![part(40)], Scheme::Light).is_ok());
-    record.nodes[0].shape.as_mut().unwrap().stroke = RED;
-    assert!(refused(&record, vec![part(40)]).contains("filled and stroked"));
-    let mut record = half();
-    record.nodes[0].shape.as_mut().unwrap().fill = Paint::Current;
-    let platform = VectorPart {
-        current: [2, 1, 1],
-        ..part(40)
+    let alphas = |page: &Page| -> Vec<u8> {
+        let outlined = page.items.iter().map(|item| match item {
+            Item::Outlined(outlined) => outlined.colour[3],
+            item => panic!("{item:?}"),
+        });
+        outlined.collect()
     };
-    assert!(refused(&record, vec![platform]).contains("a platform colour"));
-    // A vector whose drawing is not given.
+    let one = |parent| node(parent, 1., Some(shape(RED)));
+    // A fill and a stroke, between two shapes that are not in it.
+    let page = lowered(vec![
+        one(None),
+        node(None, 0.5, Some(both.clone())),
+        one(None),
+    ]);
+    assert_eq!(fades(&page), [(1..3, 128)]);
+    assert_eq!(alphas(&page), [255; 4]);
+    // A group in a group. The opacity of one with a single part is that of the part.
+    let page = lowered(vec![
+        node(None, 0.5, None),
+        one(Some(0)),
+        node(Some(0), 0.2, None),
+        one(Some(2)),
+        node(Some(2), 0.5, None),
+        one(Some(4)),
+        one(None),
+    ]);
+    assert_eq!(fades(&page), [(0..3, 128), (1..3, 51)]);
+    assert_eq!(alphas(&page), [255, 255, 128, 255]);
+    // What does not show is no part.
+    let page = lowered(vec![
+        node(None, 0.5, None),
+        one(Some(0)),
+        node(Some(0), 1., Some(clear)),
+    ]);
+    assert_eq!((fades(&page), alphas(&page)), (vec![], vec![128]));
+    let page = lowered(vec![node(None, 0., None), one(Some(0)), one(Some(0))]);
+    assert_eq!((page.items.len(), page.fades.len()), (0, 0));
+}
+
+#[test]
+fn each_item_of_a_loop_has_its_own_shape_and_colour() {
+    let mut bar = shape(Paint::Row(0));
+    bar.stroke = Paint::Row(1);
+    let mut record = half();
+    record.nodes = vec![
+        node(None, 1., Some(shape(RED))),
+        node(None, 0.5, None),
+        node(Some(1), 1., Some(bar)),
+        node(None, 1., Some(shape(RED))),
+    ];
+    let row = |what| Row { site: 41, what };
+    record.rows = vec![
+        row(Dynamic::Fill),
+        row(Dynamic::Stroke),
+        row(Dynamic::StrokeWidth(2)),
+    ];
+    let bytes = exact_vector::lower::Lowered {
+        site: 40,
+        test_id: None,
+        size: None,
+        node_ids: vec![],
+        record,
+        clips: Default::default(),
+        gradients: vec![],
+        motions: vec![],
+        path_lengths: vec![],
+        parts: vec![exact_vector::record::Part {
+            site: 41,
+            node: 2,
+            nodes: 1,
+        }],
+    };
+    let bytes = bytes.encode().unwrap();
+    let item = |node, fill, width| VectorPart {
+        node,
+        fill: [1, fill, 0],
+        stroke: [1, 0x111111ff, 0],
+        metrics: [0., width, 0., 0.],
+        ..part(41)
+    };
+    let of = |items: Vec<VectorPart>| {
+        let parts = std::iter::once(part(40)).chain(items).collect();
+        given(&bytes, (0., 0., 10., 10.), parts, Scheme::Light).unwrap()
+    };
+    let colours = |page: &Page| -> Vec<u32> {
+        let outlined = page.items.iter().map(|item| match item {
+            Item::Outlined(outlined) => u32::from_be_bytes(outlined.colour),
+            item => panic!("{item:?}"),
+        });
+        outlined.collect()
+    };
+    let page = of(vec![item(50, 0x00ff00ff, 0.), item(51, 0x0000ffff, 1.)]);
+    let red = 0xff0000ff;
+    assert_eq!(
+        colours(&page),
+        [red, 0x00ff00ff, 0x0000ffff, 0x111111ff, red]
+    );
+    assert_eq!(fades(&page), [(1..4, 128)]);
+    // An empty loop.
+    let page = of(vec![]);
+    assert_eq!((colours(&page), fades(&page)), (vec![red; 2], vec![]));
+}
+
+#[test]
+fn a_colour_of_the_platforms_is_the_one_it_has_now() {
+    let mut record = half();
+    let mut colour = |fill, current, scheme| {
+        record.nodes[0].shape.as_mut().unwrap().fill = fill;
+        let root = VectorPart {
+            current,
+            ..part(40)
+        };
+        let page = page(&record, (0., 0., 10., 10.), vec![root], scheme)?;
+        Ok::<_, String>(u32::from_be_bytes(drawn(page)[0].0))
+    };
+    let none = [0; 3];
+    assert_eq!(
+        colour(Paint::System(7), none, Scheme::Light),
+        Ok(0x0a84ffff)
+    );
+    assert_eq!(
+        colour(Paint::Current, [2, 7, 7], Scheme::Dark),
+        Ok(0x0040ddff)
+    );
+    let why = colour(Paint::System(9), none, Scheme::Light).unwrap_err();
+    assert!(
+        why.contains("a colour that the platform does not have"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_vector_without_its_drawing_is_refused() {
     let mut drawing = crate::tests::boxed(Default::default());
     let parts = vec![part(9)];
     drawing.figure = Some(Box::new(Figure::Vector(Vector { site: 9, parts })));

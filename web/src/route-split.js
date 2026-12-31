@@ -395,8 +395,11 @@ function routeSplitColumns(stack,w,fold/*field-panes{*/,panes/*}else{*//*}field-
   for(let i=0;i<stack.length;i++){
     const node=routeSplitNodes.get(stack[i][0]);
     if(!node)continue;
-    const isTop=i===cols.length-1,c=cols[i],name=stack[i][1],spec=/*split-asks{*/routeSplitSpec(stack[i])/*}else{*/routeSplits[name]/*}split-asks*/;
-    /*split-overlay{*/node.toggleAttribute('data-route-base',!!modal&&isTop);
+    const isTop=i===cols.length-1,c=cols[i],name=stack[i][1],spec=routeSplits[name];
+    /*split-overlay{*//*split-fullscreen{*/if(modal&&isTop){
+      const asked=routeSplitAskedModes();
+      node.dataset.routeBase=stack.some((v,j)=>j>=modal&&routeSplitKind(v,asked)==='fullscreen')?'fullscreen':'';
+    }else delete node.dataset.routeBase;/*}else{*/node.toggleAttribute('data-route-base',!!modal&&isTop);/*}split-fullscreen*/
     if(i>=cols.length){
       routeSplitInert(node,i!==stack.length-1);
       continue;
@@ -404,7 +407,7 @@ function routeSplitColumns(stack,w,fold/*field-panes{*/,panes/*}else{*//*}field-
     if(isTop&&spec&&(fold||w>=spec[1]))routeSplitCandidate=node;
     node.dataset.routeCol=String(c);
     const colW=widths.get(i),list=colW!==undefined;
-    if(list||!modal&&isTop&&spec&&hasEmpty){
+    if(list||!modal&&isTop&&hasEmpty&&/*split-asks{*/routeSplitSpec(stack[i])/*}else{*/spec/*}split-asks*/){
       node.dataset.routeList=String(spec[0]);
       node.dataset.routeMin=String(spec[1]);
     }else{

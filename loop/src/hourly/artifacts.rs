@@ -675,7 +675,10 @@ owns_output() {
  # An override inside an owned directory keeps this row's writes isolated.
  case "$resolved" in "$private_root"*) return 0;; esac
  [ "$resolved" = "${carrier_output-}" ] && return 0
+ case "$resolved" in */app-code/*/cargo/) owns_session_product "$resolved" && return 0;; esac
  case "$resolved" in */rust-core/*) owns_session_product "$resolved" && return 0;; esac
+ # The builder of compiled app code holds a lock on each app's folder here.
+ case "$resolved" in "$guard_root/target/app-code-check/"?*/cargo/) return 0;; esac
  [ "${EXACT_HOURLY_NATIVE_CACHE-}" = 1 ] || return 1
  case "$resolved" in
   "$guard_root/target/skelios/"?*|"$guard_root/target/carrier/host/"*|\
@@ -954,7 +957,9 @@ check_private_config() {
   env.EXACT_CORE_LINKS.value=*)
    links=$(literal_config_path "$1") && [ "${links##*/}" = core-links.rs ] &&
     [ ! -L "$links" ] && product=$(resolve_output "${links%/*}") && owns_session_product "$product";;
-  env.EXACT_CORE_LINKS.force=true) [ "${EXACT_HOURLY_APPLE_SESSION-}" = 1 ];;
+  env.EXACT_CORE_LINKS.force=true|env.EXACT_DATA_ACTOR.value=*|env.EXACT_DATA_ACTOR.force=true|\
+  env.EXACT_EVENT_STREAMS.value=*|env.EXACT_EVENT_STREAMS.force=true)
+   [ "${EXACT_HOURLY_APPLE_SESSION-}" = 1 ];;
   env.EXACT_ANDROID_PLAN.value=*|env.EXACT_ANDROID_PLAN.force=true|env.EXACT_ANDROID_PLAN.relative=false)
    [ "${EXACT_HOURLY_DEVICE_RECIPE-}" = 1 ];;
   build.rustflags=*) can_set_rustflags;;

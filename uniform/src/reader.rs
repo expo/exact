@@ -1,9 +1,9 @@
 //! Turns each scene of the engine into a page, for a window that knows its scene as the engine has it.
 use crate::{
-    Encoded, Face, Letter, LetterKey, Look, Manner, Page, Picture, Pictures, Scheme, Texts,
-    Vectors, lower_rest, mark_links,
+    Colours, Encoded, Face, Letter, LetterKey, Look, Manner, Page, Picture, Pictures, RowLine,
+    Scheme, Texts, Vectors, lower_rest, mark_links,
 };
-use exact_painted::{APART, Part};
+use exact_painted::{APART, Drawing, Part};
 use exact_scene::{Snapshot, exgl::ExglDocument};
 use exact_vector::record::Seg;
 use std::{collections::HashSet, ops::Range, sync::Arc};
@@ -46,16 +46,36 @@ pub struct Sheet<P> {
     pub gone: Vec<u32>,
 }
 
+impl<P> Sheet<P> {
+    /// That of [`Page::of_posed`].
+    pub fn of_posed(node: u32, opacity: f32) -> Self {
+        Self {
+            page: Page::of_posed(node, opacity),
+            pictures: vec![],
+            gone: vec![],
+        }
+    }
+}
+
 /// What a host knows of a scene that the scene does not say.
+#[derive(Clone, Copy)]
 pub struct Known<'a> {
     /// The dialogs and popovers. The page has none of them, and an open one is a sheet of its own.
     pub layers: &'a [u32],
+    /// The boxes that the host moves or fades, each of which is a sheet of its own too. What they are in
+    /// says where they are, in [`Page::apart`].
+    pub moving: &'a [u32],
     /// The texts with links, each with the bytes of those, and whether it is shown dark.
     pub links: &'a [(u32, Vec<Range<usize>>, bool)],
     /// The translucent nodes in order, each with its opacity, where the scene does not say.
     pub faded: &'a [(u32, f32)],
     /// What states change, in the order of the nodes.
     pub looks: &'a [Look],
+    /// Those under rows, in the order of the nodes.
+    pub lines: &'a [RowLine],
+    pub colours: Colours<'a>,
+    /// The boxes, in order, that transforms turn, scale or move. Each is a sheet of its own.
+    pub posed: &'a [u32],
 }
 
 pub struct Reader<P> {
@@ -115,7 +135,7 @@ impl<P> Reader<P> {
         }
     }
 
-    /// The page of a scene, or of the dialog `top` in it, for a screen that shows a CSS pixel as `scale`
+    /// The page of a scene, or of the box `top` in it, for a screen that shows a CSS pixel as `scale`
     /// of its own. None, and a word on the reason, when the scene cannot be read.
     pub fn read(
         &mut self,
@@ -125,20 +145,49 @@ impl<P> Reader<P> {
         scheme: Scheme,
         scale: f32,
     ) -> Option<Sheet<P>> {
-        let others = known.layers.iter().copied();
+        self.sheet(scene, top, known, scheme, scale, [0.; 2])
+    }
+
+    /// The page of a box that a transform moves, moved right and down by so many CSS pixels.
+    pub fn read_posed(
+        &mut self,
+        scene: &Snapshot,
+        top: u32,
+        known: &Known,
+        scheme: Scheme,
+        scale: f32,
+        by: [f32; 2],
+    ) -> Option<Sheet<P>> {
+        self.sheet(scene, Some(top), known, scheme, scale, by)
+    }
+
+    fn sheet(
+        &mut self,
+        scene: &Snapshot,
+        top: Option<u32>,
+        known: &Known,
+        scheme: Scheme,
+        scale: f32,
+        by: [f32; 2],
+    ) -> Option<Sheet<P>> {
+        let others = known.layers.iter().chain(known.moving).copied();
         let apart = &others.filter(|node| Some(*node) != top).collect::<Vec<_>>();
         let mut varied: Vec<_> = known.looks.iter().filter_map(Look::fades).collect();
         varied.dedup();
         let part = Part {
             top,
             apart,
+            posed: known.posed,
             faded: known.faded,
             varied: &varied,
             ..Part::default()
         };
         let read = self.texts.read(scene, part);
         let mut read = read.map_err(|why| self.say(why)).ok()?;
-        read.display.retain(|drawing| drawing.unread != Some(APART));
+        let is_shown = |drawing: &Drawing| {
+            drawing.unread != Some(APART) || known.moving.contains(&drawing.node)
+        };
+        read.display.retain(is_shown);
         for (node, links, dark) in known.links {
             let mut texts = read.display.iter_mut().filter(|text| text.node == *node);
             if let Some(text) = texts.next().and_then(|text| text.glyphs.as_mut()) {
@@ -148,11 +197,18 @@ impl<P> Reader<P> {
         for text in read.display.iter().filter_map(|text| text.glyphs.as_ref()) {
             self.letters(text);
         }
+        if top.is_some_and(|top| known.posed.contains(&top)) {
+            for clipper in &mut read.clippers {
+                (clipper.clip.0, clipper.clip.1) = (clipper.clip.0 + by[0], clipper.clip.1 + by[1]);
+            }
+        }
         let manner = Manner {
             scheme,
             scale,
-            by: [0.; 2],
+            by,
             looks: known.looks,
+            lines: known.lines,
+            colours: known.colours,
         };
         let (page, refused) = lower_rest(
             &read.display,

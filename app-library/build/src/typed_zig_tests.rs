@@ -294,12 +294,13 @@ pub fn main() !void {{
     fs::write(
         &dl_c,
         format!(
-            r#"#include "exact_library.h"
+            r#"#include "exact_app.h"
 #include <dlfcn.h>
 #include <stdio.h>
 #include <string.h>
 
 static const uint8_t GOLDEN[] = {{ {expected_hex} }};
+static void noop_wake(void *ctx, uint64_t opening) {{ (void)ctx; (void)opening; }}
 
 int main(void) {{
     void *h = dlopen("{lib_path}", RTLD_NOW);
@@ -344,6 +345,62 @@ int main(void) {{
     if (passed.handle != built.handle || passed.bytes.data != built.bytes.data) return 11;
     lib->drop_view(passed.handle);
     lib->drop_view(built.handle);
+
+    // Unsolicited service replies and unknown future host events must not break a Zig app.
+    exact_host host = {{ 1u, NULL, noop_wake }};
+    void *inst = lib->open(&host);
+    if (!inst) return 12;
+    exact_buf ev; exact_buf_init(&ev);
+    exact_val_w_list(&ev, 7u);
+    exact_val_w_list(&ev, 2u);
+    exact_val_w_f64(&ev, (double)EXACT_OPENED);
+    exact_val_w_bool(&ev, false);
+    exact_val_w_list(&ev, 6u);
+    exact_val_w_f64(&ev, (double)EXACT_CLOCK);
+    exact_val_w_f64(&ev, 1700000000.0);
+    exact_val_w_f64(&ev, 0.0);
+    exact_val_w_f64(&ev, 1.0);
+    exact_val_w_f64(&ev, 0.0);
+    exact_val_w_list(&ev, 8u);
+    for (int i = 0; i < 8; i++) exact_val_w_f64(&ev, (double)i);
+    exact_val_w_list(&ev, 3u);
+    exact_val_w_f64(&ev, (double)EXACT_LIFE);
+    exact_val_w_f64(&ev, (double)EXACT_LIFE_BACKGROUND);
+    exact_val_w_f64(&ev, 0.0);
+    exact_val_w_list(&ev, 7u);
+    exact_val_w_f64(&ev, (double)EXACT_SECRET_RESULT);
+    exact_val_w_f64(&ev, 91.0);
+    exact_val_w_bool(&ev, true);
+    exact_val_w_none(&ev);
+    exact_val_w_bool(&ev, false);
+    exact_val_w_cstr(&ev, "");
+    exact_val_w_cstr(&ev, "");
+    exact_val_w_list(&ev, 7u);
+    exact_val_w_f64(&ev, (double)EXACT_FILE_RESULT);
+    exact_val_w_f64(&ev, 92.0);
+    exact_val_w_bool(&ev, false);
+    exact_val_w_none(&ev);
+    exact_val_w_unit(&ev);
+    exact_val_w_cstr(&ev, "E_UNSUPPORTED");
+    exact_val_w_cstr(&ev, "ignored");
+    exact_val_w_list(&ev, 3u);
+    exact_val_w_f64(&ev, 99.0);
+    exact_val_w_cstr(&ev, "future-host-reply");
+    exact_val_w_list(&ev, 2u);
+    exact_val_w_f64(&ev, 1.0);
+    exact_val_w_bool(&ev, true);
+    exact_val_w_list(&ev, 5u);
+    exact_val_w_f64(&ev, (double)EXACT_CALL);
+    exact_val_w_f64(&ev, 1.0);
+    exact_val_w_cstr(&ev, "notes");
+    exact_val_w_list(&ev, 0u);
+    exact_val_w_list(&ev, 0u);
+    exact_batch in_b = {{ {{ ev.data, ev.len }}, NULL, 0u }};
+    exact_batch out_b = {{ {{ NULL, 0u }}, NULL, 0u }};
+    if (lib->turn(inst, &in_b, &out_b) != 0 || out_b.records.length == 0) return 13;
+    lib->release(inst);
+    lib->close(inst);
+    exact_buf_free(&ev);
     return 0;
 }}
 "#
@@ -354,6 +411,8 @@ int main(void) {{
     let cc = Command::new("clang")
         .args(["-std=c11", "-I"])
         .arg(root.join("app-library/abi/include"))
+        .arg("-I")
+        .arg(root.join("app-library/c"))
         .arg(&dl_c)
         .arg("-o")
         .arg(&dl_bin)

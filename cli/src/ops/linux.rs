@@ -32,9 +32,12 @@ fn platform() -> Result<(), String> {
 
 /// Find a presenter, with the optional parts that the app needs.
 pub(super) fn probe(provider: api::Provider, needs: &[Part]) -> Result<PathBuf, String> {
-    let (path, answer) = stage::installed(provider.runner());
-    let protocol = provider.protocol();
-    let linked = answer.as_deref().and_then(|a| a.strip_prefix(&protocol));
+    probe_runner(provider.runner(), &provider.protocol(), needs)
+}
+
+fn probe_runner(runner: &str, protocol: &str, needs: &[Part]) -> Result<PathBuf, String> {
+    let (path, answer) = stage::installed(runner);
+    let linked = answer.as_deref().and_then(|a| a.strip_prefix(protocol));
     let Some(linked) = linked.filter(|parts| parts.is_empty() || parts.starts_with('+')) else {
         return Err(absent(&path));
     };
@@ -47,6 +50,26 @@ pub(super) fn probe(provider: api::Provider, needs: &[Part]) -> Result<PathBuf, 
 /// The end of a protocol that names an optional part, and how to get it.
 type Part = (&'static str, &'static str);
 
+fn player(plan: &exact_plan::Plan) -> Option<Part> {
+    api::videos::used(plan).then_some((api::videos::PART, api::videos::REPAIR))
+}
+
+/// The program that an app is copied from, its protocol, and the optional parts that the app
+/// needs. An app with signed updates opens in the update presenter.
+fn presenter(
+    app: &api::App,
+    plan: &exact_plan::Plan,
+    signed: bool,
+) -> (&'static str, String, Vec<Part>) {
+    if signed {
+        let runner = api::Provider::Live.runner();
+        let protocol = api::delivery::package::protocol();
+        return (runner, protocol, player(plan).into_iter().collect());
+    }
+    let provider = app.provider(plan);
+    (provider.runner(), provider.protocol(), parts(app, plan))
+}
+
 fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let tray = api::status_item(plan).then_some((api::TRAY, api::TRAY_REPAIR));
     let reader = api::iframe(plan).then_some((api::READER, api::READER_REPAIR));
@@ -55,7 +78,6 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let turns = turns.then_some((api::ORIENTATION, api::ORIENTATION_REPAIR));
     let surface = app.surfaces.is_some();
     let surface = surface.then_some((api::surfaces::PART, api::surfaces::REPAIR));
-    let video = api::videos::used(plan).then_some((api::videos::PART, api::videos::REPAIR));
     let streams = !app.streams.is_empty();
     let streams = streams.then_some((api::STREAMS, api::STREAMS_REPAIR));
     let sockets = api::sockets(&app.streams);
@@ -73,7 +95,7 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
         .chain(sidebar)
         .chain(links)
         .chain(turns)
-        .chain(video)
+        .chain(player(plan))
         .chain(streams)
         .chain(sockets)
         .chain(clock)
@@ -81,14 +103,6 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
         .chain(files)
         .chain(api::live::window_parts(app, plan))
         .collect()
-}
-
-fn probe_runner(runner: &str, protocol: &str) -> Result<PathBuf, String> {
-    let (path, answer) = stage::installed(runner);
-    if answer.as_deref() == Some(protocol) {
-        return Ok(path);
-    }
-    Err(absent(&path))
 }
 
 fn absent(path: &Path) -> String {
@@ -130,6 +144,12 @@ fn collection(
     if exact_core_plan::native_tables::plan_uses_transfers(plan.plan()) {
         return Err(format!(
             "A Linux window with the collection `{}` cannot drag. Remove the drag sources and drop targets from the Linux entry, and move the item with a button.",
+            declaration.name
+        ).into());
+    }
+    if api::providers::login_item(plan.plan()) {
+        return Err(format!(
+            "An app with the collection `{}` cannot use @exact/login-item on Linux. Remove its calls from the Linux entry.",
             declaration.name
         ).into());
     }
@@ -512,7 +532,8 @@ pub(super) fn compile_script_with_direct(
     if sources.is_empty() {
         return Err("Linux app.ts needs declared app sources".into());
     }
-    let declarations = contract::typescript_exporting(plan, None, native)?;
+    let mut declarations = contract::typescript_exporting(plan, None, native)?;
+    map.declare_stream_reads(plan, &mut declarations);
     let env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
     compile(
         map.compiled_app_root(),
@@ -614,6 +635,7 @@ fn plan_needs_verification(plan: &exact_plan::Plan) -> bool {
     use exact_core_plan::{vocab::PropId, BindingKey};
     api::field_groups(plan)
         || api::keydown(plan)
+        || exact_core_plan::lists::uses_pins(plan)
         || plan.bindings.iter().any(|b| b.is_prop(PropId::TabIndex))
         || plan.reads_focus_pairs()
         || plan.reads_event_facts()
@@ -654,16 +676,11 @@ fn stamp(
         ) || !parts(app, plan).is_empty());
     let linked = drawing || provider == api::Provider::Providers || app_code_linked;
     let signed = updates.is_some();
-    let host = if signed && !drawing {
-        Some(probe_runner(
-            api::Provider::Live.runner(),
-            &api::delivery::package::protocol(),
-        )?)
-    } else {
-        (!linked)
-            .then(|| probe(provider, &parts(app, plan)))
-            .transpose()?
-    };
+    let updated = signed && !drawing;
+    let (runner, protocol, needs) = presenter(app, plan, updated);
+    let host = (updated || !linked)
+        .then(|| probe_runner(runner, &protocol, &needs))
+        .transpose()?;
     let worker = if drawing {
         None
     } else {
@@ -783,7 +800,7 @@ fn stamp(
     }
     // The presenter links these libraries whether or not this app keeps a secret or has a video.
     let links = |part| {
-        let (_, parts) = stage::installed(provider.runner());
+        let (_, parts) = stage::installed(runner);
         parts.is_some_and(|parts| parts.contains(part))
     };
     let mut library = String::new();
@@ -1158,14 +1175,18 @@ const BUILD_NUMBER: &str =
 fn check_options(r: &Request) -> Result<(), String> {
     if r.string("profile").unwrap_or("direct") != "direct"
         || r.args.iter().any(|(&k, v)| {
-            v.is_some() && !matches!(k, "profile" | "out" | "version" | "build-number")
+            v.is_some()
+                && !matches!(
+                    k,
+                    "profile" | "out" | "variant" | "version" | "build-number"
+                )
         })
         || ["allow-unpinned-host-pack", "export-host-pack", "dmg"]
             .iter()
             .any(|key| r.flag(key))
     {
         return Err(
-            "Linux accepts direct builds with --out, --plan, --release, --unsigned, --version and --build-number"
+            "Linux accepts direct builds with --out, --plan, --release, --unsigned, --variant, --version and --build-number"
                 .into(),
         );
     }
@@ -1286,8 +1307,8 @@ fn build_inner(r: &Request, findings: &mut Vec<Diagnostic>) -> Result<Outcome, S
         let text = notice.unwrap_or("Linux x86-64 plan admitted");
         return Ok(Outcome::new(result, text));
     }
-    let output = r.string("out").unwrap_or("target/exact-linux/build");
-    let dir = r.cwd.join(output);
+    let default = format!("target/exact-linux/{}", contract::for_variant("build"));
+    let dir = r.cwd.join(r.string("out").unwrap_or(&default));
     if provider == api::Provider::DrawingActivities {
         if let Some((package, bytes)) = updates
             .as_ref()

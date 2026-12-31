@@ -81,6 +81,9 @@ impl Scope {
     }
 }
 
+// Quoted strings escape control characters. NUL already marks shared literals.
+pub(crate) const REPLY_READ: char = '\x02';
+
 #[derive(Clone, Default)]
 pub(crate) struct Scope {
     fn_arity: u16,
@@ -117,6 +120,8 @@ pub(crate) struct Scope {
     pub(crate) instances: bool,
     /// The visit whose own state a request reads, by name.
     pub(crate) visit: Option<&'static str>,
+    /// Mark reads of this mutation's result until its handler has a caller.
+    pub(crate) reply_slot: Option<u32>,
     pub(crate) qualified_keys: bool,
     pub alternatives: bool,
     pub(crate) lazy_conditions: bool,
@@ -154,7 +159,7 @@ pub(crate) struct Scope {
     shift: u32,
 }
 
-/// A printed value: its script, whether it is a number, string or bool,
+/// A printed value: its script, whether it is a number, string, bool or null,
 /// whether it is an option, a failure record, and its value when the build
 /// knows it.
 #[derive(Clone, Default)]
@@ -261,6 +266,33 @@ fn entry(js: String, scalar: bool) -> Entry {
         js,
         scalar,
         ..Entry::default()
+    }
+}
+
+/// A store or the second of two literal suffixes can consume a checked join
+/// directly. Keep a computed pair available to share across choice arms.
+fn consumes_concat(
+    next: &[exact_plan::bytecode::Instruction],
+    args: &[Entry],
+    scope: &Scope,
+    call: Option<usize>,
+    join: Option<usize>,
+    callback: Option<usize>,
+) -> bool {
+    match next {
+        [store, ..] if store.op == Opcode::StoreSlot => true,
+        [suffix, outer, ..] if suffix.op == Opcode::Str && outer.op == Opcode::Concat => {
+            !scope.page
+                && scope.budget.is_none()
+                && !scope.string_choices
+                && args[1].const_literal
+                && !args[0].js.starts_with("$concat(")
+                && [call, join, callback]
+                    .into_iter()
+                    .flatten()
+                    .all(|end| outer.pc < end)
+        }
+        _ => false,
     }
 }
 

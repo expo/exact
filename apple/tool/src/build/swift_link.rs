@@ -652,6 +652,8 @@ pub(super) fn select_opt_in_hosts(
         sources.group("motion", &tracks);
         hooks.shared_press = reloadable || plan.looks.iter().any(|look| look.follows_controls());
         sources.swift(hooks.shared_press, "motion/SharedPress");
+        hooks.animation_start = reloadable || selection::animation_start(plan);
+        sources.swift(hooks.animation_start, "motion/AnimationStart");
         let (named, view) = if reloadable {
             (true, true)
         } else if animations {
@@ -1067,6 +1069,13 @@ pub(super) fn compile_and_link(
     mut sources: Vec<PathBuf>,
     action: BuildAction<'_>,
 ) -> Result<Option<Product>> {
+    // A restored link copies the token along with the executable. Signing changes
+    // the executable's bytes even when the link is unchanged.
+    if ctx.own.config.uikit.simulator_saves {
+        let mut token = [0; 16];
+        getrandom::fill(&mut token).map_err(|e| format!("read a link identifier: {e}"))?;
+        fs::write(ctx.bundle.join(actor::EDIT_LINK), token)?;
+    }
     let hooks = &ctx.hooks;
     let Options {
         simulator,
@@ -1205,6 +1214,7 @@ pub(super) fn compile_and_link(
     }
     if ctx.own.background_tasks {
         sources.push(root().join("apple/background/BackgroundHost.swift"));
+        sources.swift(hooks.ibex_carrier, "background/BackgroundIbex");
         sources.swift(
             ctx.own.packages.background_calls,
             "background/BackgroundModules",
@@ -1277,21 +1287,7 @@ pub(super) fn compile_and_link(
     }
     fs::write(ctx.out.join("Bridge.h"), bridge)?;
     if hooks.vectors || hooks.sdui {
-        let archive = vectors::swift(
-            ctx.out,
-            ctx.sdk,
-            ctx.triple,
-            development,
-            [
-                ctx.shared_host || ctx.own.config.uikit.vector_clips,
-                ctx.shared_host || ctx.own.config.uikit.vector_gradients,
-                ctx.shared_host || hooks.vector_motion,
-                ctx.shared_host || hooks.vector_loops,
-            ],
-            &hooks.vector_colours,
-            ctx.swift_cache_root,
-            separate.then_some(&mut args),
-        )?;
+        let archive = vectors::swift(ctx, separate.then_some(&mut args))?;
         if !ctx.compile_only {
             let linker = if separate { &mut link } else { &mut args };
             linker.push(archive.display().to_string());

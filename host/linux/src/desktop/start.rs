@@ -20,6 +20,10 @@ pub fn run_sends() -> Result<(), String> {
     with_sends(app, plan, (), catalogue, options)
 }
 
+/// Whether a program linked for an app plays motion.
+#[cfg(any(feature = "providers", feature = "sends"))]
+const LINKED_MOTION: bool = cfg!(feature = "uniform");
+
 #[cfg(feature = "sends")]
 fn with_sends(
     app: api::App,
@@ -31,8 +35,8 @@ fn with_sends(
     let (sender, notices) = unbounded();
     options.drain_on_close = true;
     options.notices = Some(notices);
-    let name = app.name.clone();
-    let start = worker::work::<false, _, _>(plan, false, catalogue, move |plan| {
+    let (name, reorder) = (app.name.clone(), options.reorder);
+    let start = worker::work::<LINKED_MOTION, _, _>(plan, reorder, catalogue, move |plan| {
         let path = data_dir(&app)?.join("submissions");
         let http = crate::sends::Service::open(&path, plan)?.window(
             1,
@@ -394,7 +398,11 @@ pub(super) fn show_providers(
     } = connect(&app, &plan, linked)?;
     calls.install_decoders(&mut app.images);
     let module_commands = api::module_commands(&app, &plan);
-    if module_commands && !cfg!(feature = "commands") {
+    let row = api::providers::WindowServices::for_app(&app, &plan);
+    let row_commands = row.is_some_and(|row| row.commands());
+    // A collection without reminders has `commands` in its row also when its plan needs none.
+    let needed = module_commands || row_commands && api::providers::reminders(&plan);
+    if needed && !cfg!(feature = "commands") {
         return Err("Linux module presenter lacks the required window commands".into());
     }
     #[cfg(all(feature = "notifications", feature = "tray"))]
@@ -438,8 +446,7 @@ pub(super) fn show_providers(
         (receiver, entry)
     };
     #[cfg(any(feature = "origin", feature = "commands"))]
-    let commands = module_commands
-        || api::providers::WindowServices::for_app(&app, &plan).is_some_and(|row| row.commands());
+    let commands = module_commands || row_commands;
     #[cfg(feature = "app-code")]
     #[cfg_attr(not(feature = "script"), allow(unused_variables))]
     let opened_app_code = if let Some((digest, path, code_http)) = app_code_lib {
@@ -533,7 +540,8 @@ pub(super) fn show_providers(
     use api::Transport;
     let transport = linked_transport(&app, &plan)?;
     fonts()?;
-    let options = Options {
+    #[cfg_attr(not(feature = "uniform"), allow(unused_mut))]
+    let mut options = Options {
         settings: settings::open(&plan, || data_dir(&app)),
         #[cfg(feature = "notifications")]
         reminders: receiver,
@@ -556,20 +564,23 @@ pub(super) fn show_providers(
         hint_delays: app.hint_delays,
         ..Options::of(&plan)
     };
+    #[cfg(feature = "uniform")]
+    options.motion::<true>(&plan);
+    let reorder = options.reorder;
     #[cfg(feature = "queries")]
     let supervisor = worker
         .map(|(file, needs)| calls.run_queries(file, needs))
         .transpose()?;
     let result = match transport {
         Transport::Offline => {
-            let start = worker::work::<false, _, _>(plan, false, catalogue, move |_| {
+            let start = worker::work::<LINKED_MOTION, _, _>(plan, reorder, catalogue, move |_| {
                 Ok((app.images, calls, ()))
             });
             window(app.name, options, start)
         }
         #[cfg(feature = "reads")]
         Transport::Reads => {
-            let start = worker::work::<false, _, _>(plan, false, catalogue, move |_| {
+            let start = worker::work::<LINKED_MOTION, _, _>(plan, reorder, catalogue, move |_| {
                 let reads = crate::reads::Reads::open()?;
                 Ok((app.images, calls, reads))
             });

@@ -90,7 +90,7 @@ fn verify_runner(
             "In a new PowerShell window at the root of the Exact source, set \
              `$env:CARGO_ENCODED_RUSTFLAGS = '-Ctarget-feature=+crt-static'`, run \
              `cargo build --release -p exact-windows-app --bin {program}{features}` \
-             and copy `target/release/{program}.exe` to {}.",
+             and copy `{program}.exe` from the `release` folder of Cargo's target directory to {}.",
             path.display()
         )
     };
@@ -190,7 +190,7 @@ pub(super) fn check(
         app.script = !code.script_sources.is_empty();
     }
     let streams = streams(root, plan, false).map(|rows| app.streams = rows);
-    let modules = providers::collect(root, plan, &mut app);
+    let mut modules = providers::collect(root, plan, &mut app);
     let provider_error = match &modules {
         Ok(Some(stage)) if pack && stage.queries.is_some() => {
             let names = exact_core_plan::app_sources(plan).join(", ");
@@ -225,7 +225,11 @@ pub(super) fn check(
         let errors = resources::read(root, manifest).err();
         refusals.extend(errors.into_iter().flatten().map(api::Refusal::from));
     }
-    refusals.extend(api::Art::collect(root, plan).err().unwrap_or_default());
+    refusals.extend(
+        artwork(root, plan, modules.as_mut().ok().and_then(Option::as_mut))
+            .err()
+            .unwrap_or_default(),
+    );
     refusals.extend(unnamed.or(streams.err()).map(api::Refusal::from));
     refusals
 }
@@ -324,6 +328,24 @@ impl Package {
     }
 }
 
+fn artwork(
+    root: &Path,
+    plan: &Plan,
+    stage: Option<&mut Stage>,
+) -> Result<api::Art, Vec<api::Refusal>> {
+    let Some(stage) = stage.filter(|s| s.provider_images) else {
+        return api::Art::collect(root, plan);
+    };
+    api::Art::collect_with(root, plan, |name, file| {
+        if file.is_empty() || !exact_linux_api::providers::Saved::accepts(name, file) {
+            return false;
+        }
+        // The check cannot load a DLL. The build verifies the decoder mark.
+        stage.decoder_for.get_or_insert_with(|| name.to_owned());
+        true
+    })
+}
+
 pub(super) fn compile(root: &Path, dev: bool) -> Result<Package, String> {
     compile_for(root, dev, false)
 }
@@ -372,12 +394,12 @@ pub(super) fn compile_with(
         let mut full = full.clone();
         select_scroll_views(root, map, &mut full);
         let mut full_app = app.clone();
-        providers::collect(root, &full, &mut full_app)?;
+        let mut libraries = providers::collect(root, &full, &mut full_app)?;
         api::admit(&full, &full_app).map_err(listed)?;
         surfaces(map, &full)?;
-        api::Art::collect(root, &full).map_err(listed)?;
+        artwork(root, &full, libraries.as_mut()).map_err(listed)?;
     }
-    let modules = providers::stage(root, &plan, &mut app, testing, portable)?;
+    let mut modules = providers::stage(root, &plan, &mut app, testing, portable)?;
     let runner = api::admit(&plan, &app).map_err(listed)?;
     if app.script && exact_core_plan::has_app_sources(&plan) {
         let native = app_code
@@ -392,7 +414,7 @@ pub(super) fn compile_with(
     }
     app.surfaces
         .retain(|name| plan.surfaces.iter().any(|s| plan.str(s.name) == name));
-    let art = api::Art::collect(root, &plan).map_err(listed)?;
+    let art = artwork(root, &plan, modules.as_mut()).map_err(listed)?;
     let keeps = api::keeps(&app, &plan);
     let (bytes, app_code_encode) = match app_code.as_ref().filter(|c| c.used) {
         Some(code) => (
@@ -731,11 +753,8 @@ pub(super) fn build(request: &Request) -> Outcome {
 
 fn build_inner(request: &Request) -> Result<Outcome, String> {
     let release = request.flag("release");
-    let output = request.cwd.join(
-        request
-            .string("out")
-            .unwrap_or("target/exact-windows/build"),
-    );
+    let default = format!("target/exact-windows/{}", contract::for_variant("build"));
+    let output = request.cwd.join(request.string("out").unwrap_or(&default));
     let portable = output
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("exe"));

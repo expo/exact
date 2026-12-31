@@ -51,5 +51,6 @@ paths = [
   "modules/schema/src/local/install/process/sums.contract",
   "vector/tests/dashes",
   "vector/tests/loops",
+  "web/tests/fixtures/video-part/assets/numbers.mp4",
 ]
 reason = "The Linux desktop tests that open Hello, the notes release, the notes assistant or the web data fixture. Many units select these apps, so a change to one runs only the desktop tests that open it."

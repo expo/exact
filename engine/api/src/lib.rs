@@ -191,7 +191,8 @@ pub enum Event {
     DismissModal {
         modal_root_visit: u64,
     },
-    /// Scroll the addressed container; `position` is filled in the turn record.
+    /// Scroll the addressed container. A host that reports its own scrolling sets `position`; a
+    /// command leaves it out. The turn record holds the position that the scroll reached.
     Scroll {
         node: Node,
         motion: ScrollMotion,
@@ -880,7 +881,8 @@ pub trait Engine {
     /// at the oldest record still kept.
     fn forget_turns(&mut self, _before: u64) {}
     /// The next line for a development log that the host has not logged, each only once: a refusal
-    /// by the step limit, or a `visibleKeys` whose list has keys of another type. A reply causes
+    /// by the step limit, a `visibleKeys` whose list has keys of another type, or an answer that a
+    /// header keeps out of `keep`. A reply causes
     /// most of the refusals, and a refused reply shows nothing but `failed` on the screen.
     fn next_limit(&mut self) -> Option<String> {
         None

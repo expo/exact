@@ -585,7 +585,9 @@ fn android_link_checks_both_animation_bindings() {
 }
 
 #[test]
-fn open_and_baked_button_families_preserve_explicit_inheritance() {
+fn open_and_baked_families_keep_inheritance_and_the_implied_title() {
+    use exact_core::style_ir::TITLE_FAMILY;
+    use exact_core_plan::{parse_scalar_open, Declaration, StyleValue};
     let plan = contract::compile(
         r#"component App:
   state fam = "inherit"
@@ -594,27 +596,22 @@ fn open_and_baked_button_families_preserve_explicit_inheritance() {
 "#,
     )
     .unwrap();
-    let binding = plan
+    let mut binding = plan
         .bindings
         .iter()
         .find(|b| b.is_style(StyleId::FontFamily))
         .unwrap();
-    for family in ["inherit", "unset", ""] {
+    let check = |b: &BindingsRow, family, face| {
         let value = exact_plan::Value::str(family);
-        let inherited = Some(exact_core_plan::Declaration::Set(
-            exact_core_plan::StyleValue::Auto,
-        ));
-        assert_eq!(
-            crate::parse_style(&plan, &binding, &value),
-            inherited,
-            "{family}"
-        );
-        assert_eq!(
-            exact_core_plan::parse_scalar_open(&plan, &binding, &value),
-            inherited,
-            "{family}"
-        );
+        let expected = Some(Declaration::Set(face));
+        assert_eq!(crate::parse_style(&plan, b, &value), expected, "{family}");
+        assert_eq!(parse_scalar_open(&plan, b, &value), expected, "{family}");
+    };
+    for family in ["inherit", "unset", ""] {
+        check(&binding, family, StyleValue::Auto);
     }
+    binding.written = false;
+    check(&binding, "-exact-title", StyleValue::Keyword(TITLE_FAMILY));
 }
 
 #[test]
@@ -806,6 +803,11 @@ component App:
     check(&plan, [0xffffff80, 0x000000ff]);
     update(&mut plan, "rgba(1, 2, 3, .5)");
     check(&plan, [0x01020380; 2]);
+    update(
+        &mut plan,
+        "-exact-platform-color(ios systemTealColor, light-dark(#30b0c7, #40c8e0))",
+    );
+    check(&plan, [0x30b0c7ff, 0x40c8e0ff]);
     // A role has a pair on UIKit. One that follows the tint has none.
     update(&mut plan, "-exact-label");
     let links = emit_uikit(&plan, false, false, true, false).unwrap();
@@ -1032,6 +1034,7 @@ fn only_a_shrinking_text_or_a_replaceable_plan_selects_text_fit() {
         ("", false, false),
         (r#"white-space="nowrap""#, true, false),
         (r#"white-space="nowrap" text-fit="shrink 90%""#, true, true),
+        (r#"text-fit="shrink 90%""#, true, true),
     ] {
         let plan = contract::compile(&format!(
             "component App:\n  view:\n    text \"Wednesday\" {style}\n"
@@ -1477,5 +1480,21 @@ component App:
         let drawn = bound.replace(r#"role="tablist""#, r#"role="tablist" appearance="none""#);
         let plan = contract::compile(&drawn).unwrap();
         emit_uikit(&plan, true, false, true, false).unwrap();
+    }
+}
+
+#[test]
+fn only_timed_keyframes_link_the_session_clock() {
+    for (value, timed) in [("", false), ("1000", true), ("count", true)] {
+        let start = if value.is_empty() {
+            String::new()
+        } else {
+            format!(" -exact-animation-start-time={value}")
+        };
+        let plan = feedback_plan(&format!(r#"text "C" animation="breathe 1s"{start}"#));
+        assert_eq!(
+            crate::command::answer(&plan, "--has-animation-start"),
+            Some(timed)
+        );
     }
 }

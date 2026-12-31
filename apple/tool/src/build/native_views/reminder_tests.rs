@@ -584,9 +584,10 @@ fn remote_notification_requires_the_grant_and_mode_for_a_root_wake() {
         let Err(error) = contract::compile_path_ported_for_target(&entry, host) else {
             panic!("pushmessage was accepted on {host}")
         };
+        let message = format!("{error:?}");
         assert!(
-            format!("{error:?}").contains("pushmessage"),
-            "{host}: {error:?}"
+            message.contains("pushmessage") && message.contains("button"),
+            "{host}: {message}"
         );
     }
     let check = |plan: &Plan, doc: &serde_json::Value, enabled: bool| {
@@ -653,6 +654,35 @@ fn push_plan(app: &Path, source: &str) -> Plan {
 }
 
 #[test]
+fn pushmessage_accepts_a_button_and_its_reply_before_the_first_window() {
+    let fixture = root().join("modules/packages/notifications/tests/push-answer");
+    let app = tempfile::tempdir().unwrap();
+    let mut manifest = contract::Manifest::read(&fixture).unwrap().json;
+    manifest["host"]["ios"]["backgroundModes"] = serde_json::json!(["remote-notification"]);
+    fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    fs::copy(fixture.join("app.ts"), app.path().join("app.ts")).unwrap();
+    let source = fs::read_to_string(fixture.join("app.contract"))
+        .unwrap()
+        .replace(
+            "use PushSubscription",
+            "use pushmessage, PushMessage, PushSubscription",
+        )
+        .replace(
+            "component App:\n  view:\n    main ",
+            r#"component App:
+  state lastAnswer = ""
+  action receive(e: PushMessage):
+    lastAnswer = e.action + e.data
+  view:
+    main pushmessage=receive "#,
+        )
+        .replace("      outlet", "      text lastAnswer\n      outlet");
+    let plan = push_plan(app.path(), &source);
+    crate::admit_ios_plan(&plan, app.path(), false).unwrap();
+    assert!(ios(&plan, app.path()).unwrap().push_wakes);
+}
+
+#[test]
 fn pushmessage_explains_why_a_local_collection_cannot_wake() {
     let (app, source) = push_app();
     let source = source
@@ -708,7 +738,12 @@ fn pushmessage_needs_a_standalone_single_window_in_checks_and_builds() {
     let configure = |plan: &Plan, canvas, world, origin| {
         let mut own = Selected::of(&BuildAction::Link);
         own.set_worlds(world);
-        own.configure_plan_providers(plan, &serde_json::Value::Null, (canvas, false, origin))
+        let manifest = if world {
+            serde_json::json!({"worlds": {"world": "exact-game-vector-swarm"}})
+        } else {
+            serde_json::Value::Null
+        };
+        own.configure_plan_providers(plan, &manifest, (canvas, false, origin))
             .map(|()| own.config.uikit.push_wakes)
     };
     assert!(configure(&single, false, false, false).unwrap());
@@ -727,7 +762,7 @@ fn pushmessage_needs_a_standalone_single_window_in_checks_and_builds() {
 }
 
 #[test]
-fn pushmessage_refuses_window_workers_and_sends_from_reply_handlers() {
+fn pushmessage_allows_http_and_refuses_workers_in_each_reply_handler() {
     let (app, source) = push_app();
     fs::write(
         app.path().join("app.ts"),
@@ -762,6 +797,10 @@ fn pushmessage_refuses_window_workers_and_sends_from_reply_handlers() {
         for name in ["save", "refresh"] {
             let body =
                 format!("{handler}send next = {name}(seen)\n  mutation next as shape string");
+            if name == "refresh" {
+                check(&follow(&body)).unwrap();
+                continue;
+            }
             let errors = check(&follow(&body)).unwrap_err();
             assert!(
                 errors.iter().any(|e| e.message.contains("pushmessage")

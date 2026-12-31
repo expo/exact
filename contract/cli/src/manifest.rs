@@ -25,10 +25,14 @@ mod icons;
 mod push_answers;
 mod streams;
 mod television;
+mod variants;
 pub use activities::{Activity, LiveUpdate};
 pub use car::CarAppService;
 pub use icons::{AlternateIcon, LauncherIcons, RELEASED_ICONS};
 pub use streams::{EventStream, ResolvedStream};
+#[cfg(feature = "exact-delivery")]
+pub use variants::delivery_bootstrap;
+pub use variants::{apply_variant, delivery_file, for_variant, macos_name, variant, VARIANT};
 mod watch;
 pub use watch::{WatchEntry, WATCH_KIND};
 
@@ -553,7 +557,7 @@ impl Manifest {
         let mut diagnostics = Vec::new();
         let mut issues = crate::preflight::Issues::new(&path, &mut diagnostics);
         let mut declared = false;
-        let json = match &input {
+        let mut json = match &input {
             Ok(Some(bytes)) => {
                 declared = true;
                 serde_json::from_slice::<serde_json::Value>(bytes).unwrap_or_else(|error| {
@@ -573,6 +577,12 @@ impl Manifest {
         };
         if declared && issues.diagnostics.is_empty() {
             schema::check(&json, &mut issues);
+            variants::check(&json, &mut issues);
+        }
+        if issues.diagnostics.is_empty() {
+            if let Err(message) = apply_variant(&mut json) {
+                issues.add("manifest-value", "/variants", message);
+            }
         }
         let directory = app_dir
             .canonicalize()

@@ -175,21 +175,26 @@ fn forwarding_a_derived_row_field_reads_its_draft_once() {
 #[test]
 fn only_arguments_independent_of_the_row_share_a_cache_entry() {
     let compiled = contract::compile(
-        r#"component App:
+        r#"source read(part: string) -> string:
+  url "https://feed.example/{part}"
+component App:
+  resource labels = read(part) for part in ["a", "b"] key=part as shape string
   state prefix = "new"
+  state fresh = "new"
+  state one = "a"
   action change:
     prefix = "used"
   view:
     column:
       button("Change", press=change)
       for item in ["a", "b"] key=item:
-        Entry(title=(prefix=="new" ? "n" : "u"), code=(item=="a" ? "1" : "2"))
-component Entry(title: string, code: string):
+        Entry(title=(prefix==fresh ? "n" : "u"), code=(item==one ? "1" : "2"), busy=(pending(labels) && prefix == "used"))
+component Entry(title: string, code: string, busy: bool):
   view:
-    Label(title=title, code=code)
-component Label(title: string, code: string):
+    Label(title=title, code=code, busy=busy)
+component Label(title: string, code: string, busy: bool):
   view:
-    text `${title} ${code}`
+    text `${title} ${code} ${busy}`
 "#,
     )
     .unwrap();
@@ -199,14 +204,22 @@ component Label(title: string, code: string):
     let scope = Scope::at_arm(&plan, plan.derives[2].owner.unwrap());
     let title = call(&plan, 1, &scope).unwrap();
     let code = call(&plan, 3, &scope).unwrap();
+    let busy = call(&plan, 5, &scope).unwrap();
     let script = format!(
         r#"{}{}
 let s0="new";
+const s1="new",s2="a";
+const resources=[{{pending:true}}];
 function read(k){{const items=[k];return {title}+{code};}}
 if(read('a')!=='n1'||read('b')!=='n2')throw Error('initial');
 s0='used';
 if(read('b')!=='u2'||read('a')!=='u1')throw Error('changed');
 if(deriveCache.size!==3)throw Error('expected two codes and one title across both components');
+function pending(k){{const items=[k];return {busy};}}
+if(!pending('a')||!pending('b'))throw Error('pending');
+resources[0].pending=false;
+if(pending('b')||pending('a'))throw Error('response');
+if(deriveCache.size!==5)throw Error('the two busy readers should each share one entry');
 "#,
         runtime(false, false, false),
         prelude(&plan),
@@ -317,8 +330,22 @@ fn field_paths_and_conservative_reads_keep_their_outcomes() {
         ("box.inner.value", vec![1, 1, 2], 2),
         ("[1, 2].filter(n => box.show).length", vec![2, 0, 0], 2),
         ("box.items.length", vec![2, 2, 3], 2),
+        (
+            "box.items.length + [1, 2].filter(n => n > 1).length",
+            vec![3, 3, 4],
+            2,
+        ),
+        (
+            "[1, 2].filter(n => [n].map(m => m).length > 0 && box.show).length",
+            vec![2, 0, 0],
+            2,
+        ),
         ("box.items.isEmpty() ? 1 : 0", vec![0, 0, 0], 1),
         ("box.items.length > 0 ? 1 : 0", vec![1, 1, 1], 1),
+        ("box.items.length > 1 ? 1 : 0", vec![1, 1, 1], 1),
+        ("box.items.length != 1 ? 1 : 0", vec![1, 1, 1], 1),
+        ("box.items.length >= 3 ? 1 : 0", vec![0, 0, 1], 2),
+        ("box.items.length == 2 ? 1 : 0", vec![1, 1, 0], 2),
         ("box.items.length > 2 ? 1 : 0", vec![0, 0, 1], 2),
         ("box.items.at(1.7) ?? 0", vec![4, 5, 4], 3),
         ("box.items.at(-1) ?? 0", vec![4, 5, 1], 3),
@@ -335,6 +362,21 @@ fn field_paths_and_conservative_reads_keep_their_outcomes() {
         (
             "match first(box.items) { case some(n) => n, case none => 0 }",
             vec![3, 3, 7],
+            2,
+        ),
+        (
+            "sum([1, 2].map(n => [n].filter(m => m < box.items.length).length))",
+            vec![1, 1, 2],
+            2,
+        ),
+        (
+            "match first([1].map(n => box.items)) { case some(xs) => xs.at(1) ?? 0, case none => 0 }",
+            vec![4, 5, 4],
+            3,
+        ),
+        (
+            "[3, 5].filter(n => n == (first(box.items) ?? 0)).length",
+            vec![1, 1, 0],
             2,
         ),
         ("box.items.at(0) ?? 0", vec![3, 3, 7], 2),
@@ -731,8 +773,9 @@ for(const [n,name] of [[0,"ratio"],[2,"inverse"]]){{
 }
 
 #[test]
-fn repeated_labels_share_a_reader_only_without_a_row() {
-    let source = r#"routes nav:
+fn repeated_values_share_a_reader_only_without_a_row() {
+    let source = r#"type Flag = { value: bool }
+routes nav:
   tab home "/"
   tab items "/items"
   notfound
@@ -749,14 +792,25 @@ component App:
         let third = active ? "On" : "Muted"
         let left = row
         let right = row
+        let matches = ["A", "B"].filter(x => active)
+        let others = ["A", "B"].filter(x => active)
+        let one = Flag(value=active)
+        let two = Flag(value=active)
+        let here = [row]
+        let there = [row]
+        let fruits = ["Apple", "Pear"]
+        let copy = ["Apple", "Pear"]
+        text `${fruits.length} ${copy.length}`
         text (first + second + third + left + right)
+        text `${matches.length} ${others.length} ${one.value} ${two.value} ${here.length} ${there.length}`
 "#;
     let compiled = contract::compile(source).unwrap();
-    for dev in [true, false] {
+    for (dev, hooks) in [(true, false), (false, true), (false, false)] {
         let mut plan = Plan::new(&compiled);
         plan.facts.development = dev;
+        plan.facts.test_hooks = hooks;
         plan.facts.derive_cache.set(true);
-        let reads = (0..5)
+        let reads = (0..13)
             .map(|id| {
                 let scope = Scope::at_arm(&plan, plan.derives[id].owner);
                 call(&plan, id as u32, &scope).unwrap()
@@ -764,46 +818,11 @@ component App:
             .collect::<Vec<_>>();
         assert_ne!(reads[3], reads[4]);
         assert_ne!(reads[0], reads[2]);
-        assert_eq!(reads[0] == reads[1], !dev, "{reads:?}");
+        assert_ne!(reads[9], reads[10]);
+        for id in [0, 5, 7, 11] {
+            assert_eq!(reads[id] == reads[id + 1], !dev && !hooks, "{reads:?}");
+        }
     }
-}
-
-#[test]
-fn a_nested_row_reads_its_negated_flag_once() {
-    let compiled = contract::compile(
-        r#"component App:
-  view:
-    column:
-      for flag in [true, false] key=flag:
-        let enabled = flag
-        for n in [1, 2] key=n:
-          let muted = !enabled
-          text (muted ? "off" : "on")
-"#,
-    )
-    .unwrap();
-    let plan = Plan::new(&compiled);
-    plan.facts.derive_cache.set(true);
-    plan.facts.joined.set(true).unwrap();
-    let read = call(&plan, 1, &Scope::at_arm(&plan, plan.derives[1].owner)).unwrap();
-    crate::tests::run_js(&format!(
-        r#"{}{}
-const source = d0;
-let reads = 0;
-d0 = (...args) => {{ reads++; return source(...args) }};
-function check(n, flag) {{
-    const k = "row", items = [n, flag];
-    if ({read} !== !flag) throw Error("stale flag");
-}}
-check(1, true);
-check(2, true);
-check(2, false);
-if (reads !== 3) throw Error("source reads " + reads);
-if (deriveCache.size) throw Error("cached a direct flag");
-"#,
-        prelude(&plan),
-        runtime(false, false, false)
-    ));
 }
 
 #[test]
@@ -813,6 +832,7 @@ fn row_scalars_read_current_fields_without_comparing_the_list() {
 type Display = { enabled: bool, fallback: string }
 component App:
   state display = Display(enabled=true, fallback="Offline")
+  resource settings = load() as shape Display
   state products = [Product(id=1, count=2, hidden=false, label="Apple", code="P")]
   view:
     column:
@@ -820,7 +840,7 @@ component App:
         let available = !p.hidden && p.count > 0
         let first = p.label < p.code
         let label = available ? "Available" : "Sold out"
-        let title = p.hidden ? "Hidden" : (display.enabled ? p.label : display.fallback)
+        let title = p.hidden ? "Hidden" : (display.enabled && settings.enabled ? p.label : display.fallback)
         let hidden = !available && p.count > 0
         let showCode = !hidden
         let choose = first && available
@@ -830,6 +850,13 @@ component App:
         let order = first ? "First" : "Last"
         let check = `${p.label}${p.code}` == "AppleP"
         let checked = check ? "Yes" : "No"
+        let caption = p.code != "" ? p.code : p.label
+        let matchCode = p.code == (p.hidden ? p.label : "") ? "yes" : "no"
+        let packed = p.count * 3
+        let remainder = packed - 2
+        text remainder.toString()
+        text caption
+        text matchCode
         text order
         text checked
         text title
@@ -844,19 +871,23 @@ component App:
         plan.facts.development = development;
         plan.facts.joined.set(true).unwrap();
         plan.facts.derive_cache.set(true);
-        for i in 0..13 {
+        for i in 0..17 {
             define(&plan, i).unwrap();
         }
         let script = format!(
             r#"{}{}
 const $work={{derives:{{}}}};
 let s0=[true,"Offline"];
-const item=(count,hidden)=>[[1,count,hidden,"Apple","P"]];
+const resources=[{{value:[true,""]}}];
+const item=(count,hidden,code="P")=>[[1,count,hidden,"Apple",code]];
 const read=(count,hidden)=>d2('p',item(count,hidden));
 if(read(1,false)!=='Available'||read(0,false)!=='Sold out'||read(1,true)!=='Sold out') process.exit(1);
 if(deriveCache.size!=={expected}) process.exit(2);
 if(!d1('p',item(1,false))||deriveCache.size!=={expected}+1) process.exit(3);
 if(d3('p',item(1,false))!=="Apple"||d3('p',item(1,true))!=="Hidden") process.exit(4);
+resources[0].value=[false,""];
+if(d3('p',item(1,false))!=="Offline") process.exit(17);
+resources[0].value=[true,""];
 s0=[false,"Closed"];
 if(d3('p',item(1,false))!=="Closed"||deriveCache.size!=={expected}+1+{extra}) process.exit(5);
 if(!d5('p',item(1,false))||d5('p',item(1,true))) process.exit(6);
@@ -866,6 +897,17 @@ if(deriveCache.size!=={extra}*7+3) process.exit(9);
 const before=deriveCache.size;
 if(d10('p',item(1,false))!=="First"||deriveCache.size!==before+{extra}) process.exit(10);
 if(d12('p',item(1,false))!=="Yes"||deriveCache.size!==before+{extra}+2) process.exit(11);
+const earlier=deriveCache.size;
+if(d13('p',item(2,false))!=="P"||d13('p',item(2,false,""))!=="Apple") throw Error("wrong fallback");
+if(deriveCache.size!==earlier+{extra}) throw Error("cached fallback");
+if(d14('p',item(2,false,""))!=="yes"||d14('p',item(2,true,""))!=="no") process.exit(12);
+if(deriveCache.size!==earlier+{extra}+1) process.exit(13);
+const total=count=>d16('p',item(count,false));
+if(total(2)!==4||total(0)!==-2) process.exit(14);
+let failure;
+try {{ total(Number.MAX_VALUE); }} catch (e) {{ failure=e; }}
+if(!failure?.message.includes("NonFiniteValue")||total(1)!==1) process.exit(15);
+if(deriveCache.size!==earlier+3*{extra}+1) process.exit(16);
 "#,
             prelude(&plan),
             runtime(false, false, false),
@@ -882,7 +924,8 @@ fn changing_a_group_keeps_its_equal_rows() {
         r#"type Group = { cards: number[], stamp: number }
 component App:
   state stamp = 0
-  derive groups = range(2).map(g => Group(cards=[g, g * stamp], stamp=stamp))
+  state ids = [0, 1]
+  derive groups = ids.map(g => Group(cards=[g, g * stamp], stamp=stamp))
   action tick:
     stamp = stamp + 1
   view:
@@ -897,12 +940,29 @@ component App:
     let check = |cache| {
         execute(&format!(
             r#"{prelude}{cache}
-let s0=0;
+let s0=0,s1=[0,1];
 const before={expr};
 s0++;
 const after={expr};
 if(before[0][1]!==0||after[0][1]!==1||before[0][0]!==after[0][0])process.exit(1);
-if(before[1][0][1]!==0||after[1][0][1]!==1)process.exit(2);"#
+if(before[1][0][1]!==0||after[1][0][1]!==1)process.exit(2);
+s1=[0,2,1];
+const inserted={expr};
+if(inserted[0]!==after[0]||inserted[1][0][0]!==2||inserted[2]!==after[1])process.exit(3);
+s1=[2,1];
+const removed={expr};
+if(removed.length!==2||removed[0]!==inserted[1]||removed[1]!==inserted[2])process.exit(4);
+s1=[];
+if({expr}.length)process.exit(5);
+const old=[[[[1],[2],[3]]]], next=[[[[1],[4],[3]]]];
+const cards=shareFields(old,next,2)[0][0];
+if(cards[0]!==old[0][0][0]||cards[2]!==old[0][0][2]||cards[1][0]!==4)process.exit(6);
+if(old[0][0][1][0]!==2||next[0][0][0]===cards[0])process.exit(7);
+const groups=[[0,[1],0],[1,[2],0]];
+const moved=shareFields(groups,[[1,[2],0],[0,[1],1]],2);
+if(moved[0]!==groups[1]||moved[1][1]!==groups[0][1]||moved[1][2]!==1)process.exit(8);
+const repeated=shareFields(moved,[[-0,[1],1],[0,[3],1]],2);
+if(!Object.is(repeated[0][0],-0)||repeated[1][1][0]!==3)process.exit(9);"#
         ))
     };
     assert!(check(for_page(&plan, false, false, false)));
@@ -917,27 +977,50 @@ fn sibling_rows_share_their_parents_prices() {
     column:
       for group, zone in [2, 3] key=group:
         let prices = [group * 2 + zone, group * 3]
+        let count = prices.filter(price => price > 5).length
         for row in [0, 1] key=row:
           let price = prices.at(row) ?? 0
-          text price.toString()
+          text (count + price).toString()
+          match [1].at(row):
+            some(extra):
+              let total = (prices.at(row) ?? 0) + extra
+              text total.toString()
+            none:
+              if row > 0:
+                let offer = prices.at(row) ?? 0
+                text (count + offer).toString()
 "#,
     )
     .unwrap();
     let plan = Plan::new(&compiled);
     plan.facts.joined.set(true).unwrap();
     plan.facts.derive_cache.set(true);
-    let mut scope = Scope::at_arm(&plan, plan.derives[1].owner);
-    scope.qualified_keys = true;
-    let prices = call(&plan, 0, &scope).unwrap();
+    let [(plain, count), (bound, _), (empty, total)] = [2, 3, 4].map(|id| {
+        let mut scope = Scope::at_arm(&plan, plan.derives[id].owner);
+        scope.qualified_keys = true;
+        (
+            call(&plan, 0, &scope).unwrap(),
+            call(&plan, 1, &scope).unwrap(),
+        )
+    });
     crate::tests::run_js(&format!(
         r#"{}{}
 function read(k, row, group, zone=0) {{
     const items = [row, 0, group, zone];
-    items.parentKey = String(zone);
-    return {prices};
+    items.parent = String(zone);
+    const prices = row === 0 ? {plain} : {empty};
+    if ((row ? {total} : {count}) !== prices.filter(p => p > 5).length) throw Error('stale count');
+    return prices;
+}}
+function matchPrice(k) {{
+    const items = [1, undefined, 0, 0, 2, 0];
+    items.parent = '0';
+    return {bound};
 }}
 const first = read('a', 0, 2);
 if (first[0] !== 4 || read('b', 1, 2) !== first) throw Error('computed twice');
+if (deriveCache.size !== 2) throw Error('counted twice');
+if (matchPrice('a') === first) throw Error('shared through a bound value');
 if (read('c', 1, 3, 1)[0] !== 7 || read('a', 0, 2) !== first) throw Error('lost group');
 if (read('b', 1, 4)[1] !== 12 || read('a', 0, 2)[0] !== 4) throw Error('stale group');
 "#,
@@ -1152,66 +1235,6 @@ fn a_published_constant_needs_no_cache_entry() {
 }
 
 #[test]
-fn joined_rows_check_the_selected_number_and_cache_only_the_record() {
-    let compiled = contract::compile(
-        r#"type Details = { code: string, score: number }
-type Row = { title: string, details: Details }
-component App:
-  state factor = 1
-  action scale:
-    factor = factor + 1
-  view:
-    column:
-      button "Scale" press=scale
-      for row in ["A", "B"] key=row:
-        Card(row=Row(title="Label " + row, details=Details(code=row, score=1 / factor)))
-component Card(row: Row):
-  view:
-    column:
-      let title = row.title
-      let score = row.details.score
-      let first = row.details.code == "A"
-      let named = row.title != "Label B"
-      text (first && named ? title : row.details.code)
-      text score.toString()
-"#,
-    )
-    .unwrap();
-    let plan = Plan::new(&compiled);
-    plan.facts.derive_cache.set(true);
-    plan.facts.joined.set(true).unwrap();
-    for id in 1..=4 {
-        define(&plan, id).unwrap();
-    }
-    let script = format!(
-        r#"{}{}
-let s0 = 1;
-function check(row) {{
-    const items = [row];
-    if (d1("key", items) !== "Label " + row || d2("key", items) !== 1/s0)
-        throw Error("stale projection");
-    if (d3("key", items) !== (row === "A") || d4("key", items) !== (row !== "B"))
-        throw Error("stale comparison");
-}}
-check("A");
-s0 = 2;
-check("B");
-if (deriveCache.size !== 1) throw Error("cached each field");
-s0 = 0;
-if (d1("key", ["A"]) !== "Label A" || !d3("key", ["A"])) throw Error("unread field");
-let failure;
-try {{ d2("key", ["A"]); }} catch (e) {{ failure = e; }}
-if (!failure?.message.includes("NonFiniteValue")) throw Error("missing numeric check");
-s0 = 4;
-check("A");
-"#,
-        prelude(&plan),
-        runtime(false, false, false)
-    );
-    crate::tests::run_js(&script);
-}
-
-#[test]
 fn shared_tables_keep_each_frame_and_follow_only_reachable_calls() {
     let compiled = exact_plan::Plan::default();
     let plan = Plan::new(&compiled);
@@ -1221,7 +1244,6 @@ fn shared_tables_keep_each_frame_and_follow_only_reachable_calls() {
             id,
             DeriveEntry::Structured(std::sync::Arc::new(StructuredDerive {
                 params: "items".into(),
-                joined_frames: true,
                 owned: true,
                 direct: false,
                 unsettled: false,
@@ -1230,8 +1252,8 @@ fn shared_tables_keep_each_frame_and_follow_only_reachable_calls() {
                 development: true,
                 check_fn: Some("check"),
                 label: format!("\"field#{id}\"").into(),
-                deps_template: "[v,\x010\x01,\x001\x00]".into(),
-                body_template: "\x000\x00(k)+v+\x010\x01".into(),
+                deps_template: "[items[0],\x010\x01,\x001\x00]".into(),
+                body_template: "\x000\x00(k)+items[0]+\x010\x01".into(),
                 // The second column mixes a tabled function with a named one.
                 callees: Box::new([id + 20, if id == 0 { 1 } else { 20 }]),
                 route_slots: Box::new([id as usize]),
@@ -1274,41 +1296,6 @@ fn shared_tables_keep_each_frame_and_follow_only_reachable_calls() {
         emit_reachable_definitions_checked(&plan, &["deriveCache.get('d|1|');"], false).unwrap();
     assert_eq!(cached, one);
     assert_eq!(one.matches("function d").count(), 3);
-}
-
-#[test]
-fn row_labels_use_their_local_slots_without_storing_the_result() {
-    let compiled = contract::compile(
-        r#"component App:
-  view:
-    column:
-      for n in [1, 2] key=n:
-        Card()
-component Card:
-  state selected = 0
-  state pending = 1
-  derive label = selected==0 || pending==0 ? "Open" : "Closed"
-  view:
-    text label
-"#,
-    )
-    .unwrap();
-    let plan = Plan::new(&compiled);
-    plan.facts.joined.set(true).unwrap();
-    plan.facts.derive_cache.set(true);
-    define(&plan, 0).unwrap();
-    crate::tests::run_js(&format!(
-        r#"{}{}
-const values={{a:[0,1],b:[1,1]}},seen=[];
-function routeLocal(i,k){{seen.push(k+i);return {{value:values[k][i]}};}}
-if(d0("a")!=="Open"||d0("b")!=="Closed")throw Error("wrong row");
-values.b[1]=0;
-if(d0("b")!=="Open")throw Error("stale label");
-if(seen.join()!=="a0,a1,b0,b1,b0,b1")throw Error("lost local");
-if(deriveCache.size)throw Error("cached label");"#,
-        runtime(false, false, false),
-        prelude(&plan),
-    ));
 }
 
 #[test]

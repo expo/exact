@@ -11,7 +11,7 @@ pub(super) fn shown(fit: u32) -> exact_painted::Picture {
         kind: 0,
         source: "photo".into(),
         fit,
-        tinted: false,
+        tint: None,
         extend: 0,
     }
 }
@@ -108,6 +108,62 @@ fn only_the_edges_of_a_box_show_under_an_opaque_picture() {
     // The inside and the edges of the box, then those of the picture.
     assert_eq!(draws(128), [0, 1, 0, 1]);
     assert_eq!(draws(255), [1, 0, 1]);
+}
+
+/// One pixel each of an opaque, a half clear and a clear red, in a box of that size.
+pub fn tinted(tint: [u32; 2]) -> (Drawing, Picture) {
+    let photo = photo(
+        [3, 1],
+        [255, 128, 0].map(|alpha| [255, 0, 0, alpha]).concat(),
+    );
+    let mut drawing = image((4., 4., 3., 1.), 1);
+    drawing.figure = Some(Box::new(Figure::Picture(exact_painted::Picture {
+        tint: Some(tint),
+        ..shown(1)
+    })));
+    (drawing, photo)
+}
+
+#[test]
+fn a_tint_is_drawn_as_opaque_as_the_picture_is() {
+    let (drawing, photo) = tinted([0x0000ffff, 0x00ff0080]);
+    let known = having(&photo);
+    for (scheme, tint) in [
+        (Scheme::Light, [0, 0, 255, 255]),
+        (Scheme::Dark, [0, 255, 0, 128]),
+    ] {
+        let vectors = Vectors::default();
+        let page = lower(&[drawing.clone()], &[], &known, &vectors, scheme, 1.).unwrap();
+        assert_eq!(page.images[0].tint, Some(tint));
+        let mut host = Host::new();
+        host.show(&page, 0);
+        let size = Size {
+            width: 64,
+            height: 64,
+        };
+        let [key] = host.renderer.wanted(size, |_| [0; 2])[..] else {
+            panic!("not one picture");
+        };
+        // How clear each pixel is, in one byte.
+        let raster = key.resample(&photo);
+        assert_eq!(*raster, [0, 127, 255]);
+        assert_eq!(*key.take(photo.clone()), *raster);
+        host.renderer.give(key, raster);
+        let frame = host.draw(0);
+        let is_mask = |command: &Command| {
+            let Command::CreateTexture(_, made) = command else {
+                return false;
+            };
+            made.format == Format::R8Unorm
+                && made.size
+                    == Size {
+                        width: 3,
+                        height: 1,
+                    }
+        };
+        assert_eq!(count(&frame, is_mask), 1);
+        assert_eq!(drawn(&frame), [(0, 1)]);
+    }
 }
 
 #[test]
@@ -329,7 +385,7 @@ fn album(count: usize) -> Page {
 }
 
 /// Gives the pictures wanted at this position, and says how wide each is.
-pub fn give(host: &mut Host, scrolled: i32) -> Vec<u32> {
+pub(super) fn give(host: &mut Host, scrolled: i32) -> Vec<u32> {
     let size = Size {
         width: 64,
         height: 64,
@@ -556,4 +612,46 @@ fn enlarged_reduced_provider_raster() {
         [at(49), at(50), at(149), at(150)],
         [CLEAR, RED, BLUE, CLEAR]
     );
+}
+
+#[test]
+fn a_large_picture_has_a_raster_for_each_part_of_its_box() {
+    let photo = photo([6, 4], (0..96u8).map(|nth| nth.wrapping_mul(37)).collect());
+    let shape = Shape {
+        edges: [3.25, 1.5, 40.5, 33.25],
+        corners: Corners {
+            x: [4., 0., 6., 5.],
+            y: [3., 0., 6., 5.],
+        },
+    };
+    for fit in [Fit::Fill, Fit::Contain, Fit::Cover] {
+        let whole = RasterKey::new(0, photo.size, fit, &shape, 2.);
+        assert_eq!(whole.pieces(&shape, 38), [(whole, shape)]);
+        let pixels = whole.resample(&photo);
+        let pieces = whole.pieces(&shape, 16);
+        assert_eq!(pieces.len(), 3 * 3);
+        let corners = |of: fn(&Corners) -> [f32; 4]| -> Vec<f32> {
+            let mut radii: Vec<_> = pieces
+                .iter()
+                .flat_map(|(_, piece)| of(&piece.corners))
+                .collect();
+            radii.retain(|radius| *radius > 0.);
+            radii
+        };
+        assert_eq!(corners(|corners| corners.x), [4., 5., 6.]);
+        assert_eq!(corners(|corners| corners.y), [3., 5., 6.]);
+        let mut covered = 0.;
+        for (key, piece) in &pieces {
+            let [left, top, right, bottom] = piece.edges;
+            covered += (right - left) * (bottom - top);
+            let from = [left.floor() as usize - 3, top.floor() as usize - 1];
+            let part = key.resample(&photo);
+            for (nth, pixel) in part.as_chunks::<4>().0.iter().enumerate() {
+                let [x, y] = [nth % key.size[0] as usize, nth / key.size[0] as usize];
+                let at = (from[1] + y) * whole.size[0] as usize + from[0] + x;
+                assert_eq!(*pixel, pixels.as_chunks::<4>().0[at], "{fit:?} at {x}, {y}");
+            }
+        }
+        assert_eq!(covered, (40.5 - 3.25) * (33.25 - 1.5));
+    }
 }

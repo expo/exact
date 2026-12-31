@@ -790,7 +790,7 @@ cargo test --locked --manifest-path game/Cargo.toml -p exact-game-glb --doc
 
 To convert on a server, store what `Converted::records` gives, each record under its digest, and send the records with the catalogue. The app then needs `exact-game-asset` and `exact-game-3d` only. To show uploads beside the game's own models, pass the game's catalogue as the first argument of `catalogue`. `Converted::clips` holds the length, markers and root motion of each animation. Add them to the simulation's clip library, and play one with the `Animate` look.
 
-Conversion takes time in proportion to the file, mostly for pictures. Run it away from the thread that draws.
+Conversion takes time in proportion to the file, mostly for pictures. Run it away from the thread that draws. On the web, [the page can do that for you](WEB.md#take-a-glb-that-a-person-chooses).
 
 ### Load an upload into a running renderer
 
@@ -884,6 +884,25 @@ If you mount a native Rust `HostedWorld`, give it the `Uploads` returned by `ses
 
 The worker can call `shown.recv()` for the result. Never wait on the frame or UI thread. One request can wait for the next frame. Once the frame thread takes it, another can replace it. The receiver reports a refusal or a boolean when the world encodes the picture, before the mount presents it. Closing the world disconnects outstanding receivers. The model survives hiding and device loss while the world lives. Native Contract apps cannot yet send these requests.
 
+**A Rust app that mounts an Android world.** If you call `Registered::make`, reserve the places in its preparation callback. The [preview game](../fixtures/model-preview/src/lib.rs) uses the same `places` function on the web and on Android.
+
+```text
+let mut worker = None;
+let make = game.make(bundle, None, |world| {
+    worker = Some(world.reserve_models(places, notices.wake()));
+});
+let made = make("{}", kept, now)?;
+let models = worker.expect("a made world ran its preparation")?;
+```
+
+Give the worker `models` once the mount is ready. The preview game reserves a rigid model. For a skinned model like Fox, use `animated_models` as above and return the animation state from the reservation. To load the converted file, call `let shown = models.read_model("stage", file, 96 << 20)?;` on the worker. This allows a file of up to 96 MiB. Dropping the world stops the stream before the next read. Set a timeout on the source so a read already in progress can finish.
+
+The [Android adapter check](../android/tests/models.rs) encodes frames without opening a display. Run it from the repository root.
+
+```sh
+cargo test --manifest-path game/Cargo.toml -p exact-game-android --test models
+```
+
 **A Rust app that mounts an Apple world.** Enable the `models` feature of `exact-apple-world`. In the world constructor, call `sides.install_models(&mut world, uploads)?;` before `RenderedWorld::from_hosted(world, sides, kept, at)`. This uses the Apple mount’s own wake. Once the mounted `WorldSession` is ready, give its `models()` handle to a worker. A world without places returns `None`, as does a session before it is ready or after it ends. A hidden preview waits for visibility. If the display goes silent during an upload, the mount requests another frame while a reply is pending.
 
 For example, to preview a converted Fox file on the worker, open it with `let file = std::fs::File::open("fox.model")?;` and call `let shown = models.read_model("stage", file, 96 << 20)?;`. This example allows 96 MiB for the file. The reader stops one byte past the limit and leaves the place alone if the file is too large. The renderer checks the model against its own reservation. A damaged bundle returns `E0533` through `shown.recv()`, and one that needs more room returns `E0532`.
@@ -892,7 +911,16 @@ For example, to preview a converted Fox file on the worker, open it with `let fi
 
 Call `exact_world_model_finish(request, true, context, answer)` on the worker to submit the file or report the size error. It waits for the result and calls `answer` once. To unload, begin a fresh request and finish with `false`. To discard a download before submission, stop reading and call `exact_world_model_cancel(request)` instead of finishing. Both operations consume the request.
 
-Run the [Apple mount example](../../apple/world/tests/models.rs) to see two places share one texture layer.
+The [preview game](../fixtures/model-preview/src/hosted.rs) exports `exact_game_model_preview::apple_world` for an Apple world table. It reserves the same `stage` as the web preview. The example draws static models. For a skinned model such as Fox, use an animated producer and reserve space for its joints.
+
+On macOS, bake the preview’s shaders and check that the worker can fill the place. The [Metal check](../../apple/world/tests/metal_hosted.rs) waits for the first picture, loads a triangle with an embedded red PNG and checks the pixels in the picture that answers the load.
+
+```sh
+cargo run --manifest-path game/Cargo.toml -p exact-game-model-preview --example bake_shaders -- --contract macos preview.metal
+cargo test --manifest-path game/Cargo.toml -p exact-apple-world --test metal_hosted preview_draws
+```
+
+Run the [Apple mount example](../../apple/world/tests/models.rs) to try the C worker and see two places share one texture layer.
 
 ```sh
 cargo test --manifest-path game/Cargo.toml -p exact-apple-world --test models

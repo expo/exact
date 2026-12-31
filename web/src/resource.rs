@@ -435,6 +435,9 @@ impl<'a> NodeContext<'a> {
         if crate::text_fit::wraps(plan, node_site, &node) {
             attrs.push(format!("'{}':''", crate::text_fit::ATTRIBUTE));
         }
+        if crate::view_that_fits::chooses(plan, node_site, &node) {
+            attrs.push(format!("'{}':''", crate::view_that_fits::ATTRIBUTE));
+        }
         if crate::scroll_clip::margin(plan, &node).is_some() {
             attrs.push(format!("'{}':{node_site}", crate::scroll_clip::ATTRIBUTE));
         }
@@ -760,7 +763,7 @@ impl<'a> NodeContext<'a> {
             editor_rows.map(|v| format!("(({v})>=1?'--exact-rows:'+Math.trunc({v})+';':'')")),
         );
         if let Some(number) = census.control_number(id) {
-            attrs.push(format!("'data-exact-control':'{number}'"));
+            attrs.push(format!("'data-exact-control-{number}':''"));
         }
         let layout = census.layout_marker(plan, node_id, tag, is_heading, pressable, declared);
         if let Some(marker) = layout.filter(|_| !editable_button) {

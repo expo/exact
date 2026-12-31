@@ -687,6 +687,7 @@ component Home
 
 - A guard also covers the routes indented under its route.
 - `reset` ends every visit, so the browser's Back opens none of the last person's screens.
+- A mutation of the root can answer after the sign-out. Set it to `none` in `signOut`.
 
 More: docs/site/pages/sign-in.md
 
@@ -2426,10 +2427,12 @@ names: env(), safe-area-inset, safe-area-inset-top, safe-area-inset-bottom, safe
 Inside a route, leave it unsaid: the host keeps the route's content clear of the status bar
 and its bars (UIKit's inset on the route's scroller, else the route's padding), and a
 scroller's end clear of the home indicator, as a hand-built screen is. `env()` is CSS's, in
-any length (`padding-bottom="calc(env(safe-area-inset-bottom) + 16px)"`). On a native host
-under the default `viewport-fit="auto"` it is 0, so `env()` padding inside a route adds
-nothing; under the root's `viewport-fit="cover"` it is the device's insets, and a route's
-content goes under the bar unless its column pads `var(--exact-safe-area-inset-top)`, as
+any length (`padding-bottom="calc(env(safe-area-inset-bottom) + 16px)"`). Under the default
+`viewport-fit="auto"` it is 0 on Android. On iOS it can still be the window's inset, as in an
+app with tabs, and as padding inside a route it then doubles the gap: read
+`var(--exact-safe-area-inset-top)`, which is 0 where the route is already clear. Under the
+root's `viewport-fit="cover"` it is the device's insets, and a route's content goes under
+the bar unless its column pads `var(--exact-safe-area-inset-top)`, as
 `env()` leaves out the navigation bar. On the web it is the browser's. `env(-exact-layout-margins-inset-left)` is UIKit's layout margin.
 
 `var(--exact-safe-area-inset-top)` (and `-right`, `-bottom`, `-left`) is the safe area where
@@ -2710,7 +2713,7 @@ component App:
 
 - The value is one or more literal ids, separated by spaces. Each belongs to a `button` with `press` in the same component and, in a `for`, in the same row.
 - Use it on a `text`, a `button`, a `link`, a box with `role="group" a11y-merge=true` or an element with a widget role.
-- VoiceOver on iOS and macOS and TalkBack on Android offer the press under the button's name, except while the button is disabled or not shown. The web writes the attribute for browsers that support it. Linux and Windows refuse it.
+- VoiceOver on iOS and macOS and TalkBack on Android offer the press under the button's name, except while the button is disabled or not shown. The web writes the attribute for browsers that support it, and an app on Windows 11 names the buttons in the same UI Automation property as Chromium browsers. Linux offers the press too, but refuses the attribute on a `summary` and on an element that has its own `press` or `href`.
 
 ## aria-details: more to hear on demand
 names: accessibilityCustomContent

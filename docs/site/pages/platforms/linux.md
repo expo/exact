@@ -132,7 +132,7 @@ component App:
 - `playbackRate` goes from 0.25 to 4, and the sound keeps its pitch. `poster` takes what the `src` of an `image` takes, except a `symbol:`.
 - `exact check linux` refuses `ratechange` and every `controls` value except the literal `false`. Put Play, Pause and the speed on buttons that change `paused` and `playbackRate`.
 - A video hears `play`, `playing`, `pause`, `ended`, `error`, `timeupdate` and `durationchange`. `fastSeek` and `currentTime` move it.
-- An app with live activities, signed updates, server regions, a game or `"renderer": "uniform"` plays no video.
+- An app with a game, a drawing of its own Rust or `"renderer": "uniform"` plays no video.
 
 The app needs presenters with the `videos` feature, which need the development files of GStreamer. Install the core presenters again with it:
 
@@ -141,7 +141,7 @@ sudo apt install libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
 cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,videos,wayland-desktop --bins
 ```
 
-For an app with [a collection](../data.md), add `origin` to the features, and for one with an account add `account`. This app keeps a row for each wave, and the video plays on while the row is saved:
+For an app with [a collection](../data.md), add `origin` to the features, and for one with an account add `account`. For an app with live activities add `activities`, or `activity-queries` if it also has queries in Rust. For one with server regions add `region-provider`. An app with [signed updates](#signed-updates) opens in the update presenter, which needs `videos` too. This app keeps a row for each wave, and the video plays on while the row is saved:
 
 ```contract
 type Move = { id: string, name: string }
@@ -190,7 +190,11 @@ component App:
     video "https://example.com/clip/master.m3u8" -exact-video-start="best" autoplay=true muted=true loop=true width=640 height=360 object-fit="contain"
 ```
 
-After the start, the player measures the connection and can switch to any rendition. If the data runs out, the picture stops until more has come, and `playing` runs again. A repeat or a new part of a web video loads that part first, so the picture can rest for a moment there and `playing` runs each time.
+After the start, the player measures the connection and can switch to another rendition. With or without the attribute, it goes no higher than the smallest rendition that fills the box in screen pixels, because a larger one looks no sharper there. With `object-fit="none"` there is no limit, because each rendition shows at its own size. The limit follows the box, so it rises when the video grows with a window that fills the screen.
+
+The next video with `-exact-video-start="best"` in the same window starts at the largest rendition that both fits its box and needs at most 80% of the best rate of the last four segments, if they came in the last 30 seconds. After a transfer at 2 Mbit/s, a playlist with 360p at 0.9 Mbit/s and 1080p at 6 Mbit/s starts at 360p, also in a large box. The player uses `AVERAGE-BANDWIDTH` if the playlist has it, and `BANDWIDTH` otherwise. It measures a segment when another one follows, so a stream of a single segment tells the next video nothing.
+
+If the data runs out, the picture stops until more has come, and `playing` runs again. A repeat or a new part of a web video loads that part first, so the picture can rest for a moment there and `playing` runs each time.
 
 The `.deb` of such an app also installs `gstreamer1.0-plugins-bad`, which reads the segments of most streams. To run the app in another way, install that package too.
 
@@ -220,7 +224,7 @@ component App:
       list virtualized=true height=600 estimated-item-height=240:
         for clip in clips key=clip.id:
           column height=240:
-            video clip.url poster=clip.cover paused=(current != clip.id) playbackRate=speed ended=stop width=320 height=180 object-fit="cover"
+            video clip.url poster=clip.cover -exact-video-start="best" paused=(current != clip.id) playbackRate=speed ended=stop width=320 height=180 object-fit="cover"
             button clip.title press=play(clip.id)
 ```
 
@@ -277,6 +281,47 @@ For an app with a collection, add `origin` to the features, and for one with an 
 
 It adds about 85 KB to every app you build that opens a window with commands. Leave it out if none of your apps has a status item.
 
+## Open at login
+
+Run `exact module install login-item` in the app directory. This app offers the setting in the menu of its panel icon:
+
+```contract
+use loginItem, setLoginItem, openLoginItemSettings, LoginItem from "@exact/login-item"
+
+component App:
+  resource login = loginItem() as shape LoginItem
+  mutation saved as shape LoginItem
+  mutation opened as shape bool
+  action show:
+    focus()
+  action toggle:
+    send saved = setLoginItem(enabled=!login.enabled)
+  action settings:
+    send opened = openLoginItemSettings()
+  view:
+    column:
+      button -exact-menu="status" aria-label="Utility" title="Utility is running" popovertarget="tools" press=show:
+        image "symbol:star"
+      column id="tools" popover="auto" role="menu":
+        if current(login):
+          button press=toggle popovertarget="tools" popovertargetaction="hide" aria-checked=login.enabled:
+            text "Open at login"
+      if current(login) && login.launchedAtLogin:
+        text "Started with your session"
+      if failed(saved):
+        button "Startup settings" press=settings
+```
+
+`setLoginItem` needs a press, in the window or in the menu of the icon. It writes `autostart/<app id>.desktop` in `$XDG_CONFIG_HOME`, which is `.config` in the home folder by default. This [XDG Autostart](https://specifications.freedesktop.org/autostart-spec/latest/) entry starts the executable that is running. `login.enabled` follows the file, so it also changes when the person turns the app off in the desktop's settings.
+
+- `login.launchedAtLogin` stays true for as long as an app that the login started runs. The app's window opens at login too.
+- After the app is removed, the desktop skips its entry. If you move the executable, turn the setting on again.
+- If another copy of the app with the same id opens at login, the stream and `setLoginItem` fail. Turn the setting off in that copy first.
+- `openLoginItemSettings()` opens the list of startup apps on GNOME, KDE Plasma, Cinnamon, MATE and Xfce. It fails if the desktop has no such program, for example on a GNOME without Tweaks.
+- In a Flatpak, `setLoginItem` asks the [Background portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Background.html). It fails if the portal refuses. The sandbox hides the desktop's own settings, so `login.enabled` then shows what the app set last.
+
+An app with a collection cannot use the package on Linux.
+
 ## Show a sidebar
 
 An app that puts [its own controls in a sidebar](../navigation.md#tabs) with `aside toolbarPlacement="sidebar"` needs presenters with the `custom-sidebar` feature. Install the core presenters again with it:
@@ -317,8 +362,8 @@ component App:
 - A document sends a text to the app with `parent.postMessage(text, "*")`. A text from `postMessage` in the app arrives as a `message` event in the document. `close` runs once, when the document calls `window.close()` or its process ends, and no message follows it. The limits are those [on Windows](windows.md#exchange-messages-with-a-document).
 - A page of the web needs an `https://` address. It runs scripts only with `allow-scripts`. Give the `iframe` a `height`.
 - `load` runs once each time the page has loaded. It does not run for a page that the server answers with an error, such as 404.
-- A page of the web stays on its own site, which is the first one that answers, until the app takes it to another one. Its server can send the `iframe` on to another `https://` address, and not to an `http://` one. A link that the person presses and that leads elsewhere opens in their browser, also from a document of the app. With `navigate=` on a document of the app, the action gets the link instead, and [decides what it does](../contract-grammar.md#frames-and-canvases). A page saves no file and reads no file of the computer.
-- `openURL(url)` opens a web, `mailto:` or `tel:` address outside the app. Call it in an action that a press, Enter in a field, a choice or a link with `navigate=` runs. From any other action it does nothing. It also works in an app without an `iframe`, except one with a collection, an account, reminders, live activities, signed updates, server regions or a game. The check refuses it there. Use a link with `href`, which opens the browser. Without an `iframe`, the call needs presenters with the `web-links` feature: add it to the features in the command below, in place of `reader`. An app with a native module or `copyText` needs no other presenter, because `exact build` compiles its window.
+- A page of the web stays on its own site, which is the first one that answers, until the app takes it to another one. Its server can send the `iframe` on to another `https://` address, and not to an `http://` one. A link that the person presses and that leads elsewhere opens in their browser, also from a document of the app. With `navigate=` on a document of the app, the action gets the link instead, and [decides what it does](../contract-grammar.md#frames-and-canvases). It also learns [when a form is sent](../contract-grammar.md#know-when-a-form-in-a-message-is-sent). A page saves no file and reads no file of the computer.
+- `openURL(url)` opens a web, `mailto:` or `tel:` address outside the app. Call it in an action that a press, Enter in a field, a choice or a link with `navigate=` runs. From any other action it does nothing. It also works in an app without an `iframe`, except one with a collection, an account, live activities, signed updates, server regions or a game. The check refuses it there. Use a link with `href`, which opens the browser. Without an `iframe`, the call needs presenters with the `web-links` feature: add it to the features in the command below, in place of `reader`. An app with a native module, reminders or `copyText` needs no other presenter, because `exact build` compiles its window.
 - A page of the web sends a form only with `allow-forms` in its `sandbox`, and only to its own site. With `allow-popups`, a link with `target="_blank"` and a `window.open` that the person asked for open in their browser. The page gets no access to that window.
 - All pages of the app share one private session, which ends with the app. To keep the cookies and storage of a web page, add `allow-same-origin` to its `sandbox` and set `app.id` in `app.json`.
 - Tab goes to each link and field of the page and then out of it, also with `sandbox=""`. Enter opens a link. The wheel scrolls the app while the pointer is over a document that shows in full.
@@ -442,7 +487,11 @@ A picture above 4 megapixels uses at most 8 megapixels in the window, so a large
 
 With the default renderer, Linux also reduces a PNG, a WebP or a smaller JPEG from the web or from a file that the person chose, when it has at least twice the pixels of its box along each side. A long page can then show many photos. Linux reads the picture again when the box outgrows the reduced one. [A picture that a module saved](#show-a-picture-that-a-module-saved) follows the same rule, and that section says when Linux keeps every pixel.
 
-When a picture cannot be shown, its `error` action runs once. If the picture exceeds a limit, the action's `string` parameter names that limit. `exact dev linux` prints the same reason, except for the limit that all pictures in a window share.
+When a picture cannot be shown, its `error` action runs once. If the picture exceeds a limit, the action's `string` parameter names that limit. `exact dev linux` prints the same reason, except for the limit that all pictures in a window share. If the file or the reply could not be read, the parameter is `error`.
+
+If a picture needs a token, [declare a source that answers `Image`](../contract.md#show-a-picture-that-needs-a-header). To reuse a thumbnail across launches and token changes, set `host.linux.pictureCache` and install `exact-linux-picture-cache` as in that example. Give the app its own `app.id`.
+
+The cache works only in a plain window whose declared HTTP sources all use GET. For example, `exact check linux` refuses it in an app that also has a POST source, a `contextmenu`, a `transition`, `openURL` or `exactViewport()`. Without `pictureCache`, the resource asks the server again on each launch.
 
 ## Show a picture that a module saved
 
@@ -508,7 +557,7 @@ impl Operations for Provider {
 }
 ```
 
-Linux and [Windows](windows.md#use-a-rust-crate) have `IMAGE_DECODER` and `api::picture`. The `#[cfg]` lets the same `rust/lib.rs` compile for the app's other platforms.
+Linux and [Windows](windows.md#use-a-rust-crate) have `IMAGE_DECODER` and `api::picture`. The `#[cfg]` lets the same `rust/lib.rs` compile for the app's other platforms. On the web, [a script of the module](../../../@main/modules/AUTHORING.md#decode-pictures-on-the-web) reads such a picture.
 
 The first picture that needs the decoder loads the module's library, also before the page has called the module. A file under a module's folder goes only to that module. Return `None` for an unknown signature and `Some(Err(reason))` for a damaged still. The image’s `error` action gets the reason. A panic, a wrong buffer length or a library that does not load also runs the `error` action.
 
@@ -543,13 +592,37 @@ component App:
 ```
 
 - **Other formats.** The decoder also gets a picture from the web, or a chosen file, in a format that Linux does not know, such as JPEG XL. It never gets a PNG, a JPEG or a WebP, even a damaged one. The app's package takes only PNG, JPEG, WebP, SVG, HEIC and AVIF files.
-- **Declared sources.** The decoder does not read the pictures of a [`source` that returns an `Image`](../contract.md#show-a-picture-that-needs-a-header). They need a format that the computer reads.
-- **Limits.** A picture from the web, the package or a chosen file can have 8 MiB, and one that the module saved 32 MiB. A HEIC or AVIF photo can have at most 8 MiB from any source. The original and the decoded picture can each have 16 megapixels and 8192 pixels on a side.
+- **Declared sources.** The decoder also reads the pictures of a [`source` that returns an `Image`](../contract.md#show-a-picture-that-needs-a-header), as in the example below. It gets each one twice: first with a target of 1 by 1, for the `width` and `height` of the resource, and then with the size of the box. A decoder that can make a small picture quickly should do so. If it answers an error, the resource fails with the code `error` and `exact dev linux` prints the reason.
+- **Limits.** A picture from the web, a declared source, the package or a chosen file can have 8 MiB, and one that the module saved 32 MiB. A HEIC or AVIF photo can have at most 8 MiB from any source. The original and the decoded picture can each have 16 megapixels and 8192 pixels on a side.
 - **More than one decoder.** Linux asks the modules in the alphabetical order of their names until one answers something other than `None`. So one module can read HEIC and another JPEG XL. If two read the same format, the first name wins, also when it answers an error.
+
+This page sends a token with its request for the photo. The same decoder reads the answer:
+
+```contract
+use still from "local/snapshots"
+
+source photo(id: string, token: string) -> Image:
+  url "https://photos.example/{id}"
+  header "Authorization" "Bearer {token}"
+
+component App:
+  state token = "demo"
+  resource shot = still(number=1) as shape string else empty()
+  resource lake = photo("IMG_0001.heic", token)
+  view:
+    main:
+      if failed(lake):
+        text "This photo cannot be shown"
+      elif !pending(lake):
+        image lake.src alt="The lake at dawn" width=100 height=100
+        text `${lake.width} by ${lake.height} pixels`
+      if shot != "":
+        image shot alt="Camera still" width=100 height=100
+```
 
 ## Signed updates
 
-Place the release operator's [`delivery.json`](../../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates) in the app directory. For the first build, match `domain` to `app.id`, set `target` to `"linux"` and omit `embedded_bundle_id`. Use runtime ABI 1, the current plan format, schema version 1 and empty grants and linked capabilities.
+Place the release operator's [`delivery.json`](../../../@main/toolchain/guides/app.md#opt-a-build-into-signed-updates) in the app directory. For the first build, match `domain` to `app.id`, set `target` to `"linux"` and omit `embedded_bundle_id`. Use runtime ABI 1, the current plan format, schema version 1 and empty grants and linked capabilities. A [variant](../../../@main/contract/reference/APP-JSON.md#install-a-development-build-beside-the-app) takes updates only with a file of its own, such as `delivery.dev.json`.
 
 For an ordinary GTK app, run this command from the clone to install the update presenter beside `exact`. The presenter requires `signed-live`, `signed-network` and `orientation` even for next-launch updates, because an update can use more than the first release. The first two enable `signed-updates` automatically.
 
@@ -587,8 +660,42 @@ In `live` mode, the app can check for an update with `deliveryCheck()` and switc
 
 To carry state across live updates, map each transferable root `state` name to a unique, nonblank ID of at most 128 UTF-8 bytes, such as `"slots": { "filter": "filter.v1" }`. Keep the ID stable while the value has the same meaning.
 
+To play [a video](#play-a-video), install the update presenter with `videos` as well:
+
+```sh
+cargo install --locked --profile linux --path host/linux --bin exact-linux-updates --features signed-live,signed-network,orientation,videos
+```
+
+This app plays a clip and then offers the update that it has found:
+
+```contract
+type Release = { staged: bool }
+
+component App:
+  resource release = exactDelivery() as shape Release
+  state watched = false
+  action finish:
+    watched = true
+    deliveryCheck()
+  action again:
+    fastSeek("tour", 0)
+  action update:
+    deliveryActivate()
+  view:
+    column gap=12:
+      video "assets/tour.mp4" id="tour" autoplay=true muted=true ended=finish width=320 height=180
+      if watched:
+        button "Watch again" press=again
+      if release.staged:
+        button "Update now" press=update
+```
+
+Use live mode with `"slots": { "watched": "tour.watched.v1" }`. After the update the videos of the page start from the beginning.
+
+An update brings no video files. It can play each clip that the installed app has, and any `https` address. If an update names a clip that is not installed, the app keeps its release and [`exactDelivery()`](../../../@main/modules/BUILTINS.md#read-the-apps-release) reports `incompatible`. To add or change a clip, install a new build, and give a changed clip a new name so that no update expects the old one. In live mode a video has no `poster`, as the page has no pictures.
+
 An update brings no font files. A live update can use the installed [`font` declarations](../styles.md#bundled-fonts) in other lists of families, and its text has them as soon as it shows. To add a font file, install a new build. A drawing app with other fonts or lists of families shows them at its next start.
 
-Linux updates exclude collections, `app.ts` and `app.ibc`. Ordinary GTK apps must be self-contained Contract apps without a Rust query worker. Live mode requires `exactDelivery()` and allows optional `exactViewport()` reads. The allowed commands are `deliveryCheck()`, `deliveryActivate()`, `setScheme(scheme)` and `setMode(axis, value)`. A live update keeps the scheme, and each [mode](../forma.md) that the new release still declares. Linux drawing apps build their own presenter, keep `"slots": {}` in live mode and can also call `reload()`.
+Linux updates exclude collections, `app.ts` and `app.ibc`. Ordinary GTK apps must be self-contained Contract apps without a Rust query worker. Live mode requires `exactDelivery()` and allows optional `exactViewport()` reads. The allowed commands are `deliveryCheck()`, `deliveryActivate()`, `setScheme(scheme)`, `setMode(axis, value)` and `fastSeek(id, second)`. A live update keeps the scheme, and each [mode](../forma.md) that the new release still declares. Linux drawing apps build their own presenter, keep `"slots": {}` in live mode and can also call `reload()`.
 
 Run `exact check linux` on any computer. On Linux x86-64 with GTK 4, inspect the plan with `exact build linux --release --plan --json`, then run `exact build linux --release`. Save the build's copy of `delivery.json` for [checking and staging updates](../../../@main/toolchain/guides/app.md#check-one-pair-of-updates). It identifies the installed presenter and embedded app.

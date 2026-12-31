@@ -315,12 +315,12 @@ pub fn prepare(
 }
 
 fn read(app_dir: &Path) -> Result<Option<exact_delivery::DeliveryBootstrap>> {
-    let path = app_dir.join("delivery.json");
+    let path = contract::delivery_file(app_dir);
     return_if!(!path.is_file() => Ok(None));
     let file = path.display();
     let raw = fs::read(&path)
         .map_err(|e| format!("read {file}: {e}; supply a readable delivery.json"))?;
-    let (cfg, _) = exact_delivery::DeliveryBootstrap::parse_and_validate(&raw)
+    let cfg = contract::delivery_bootstrap(app_dir, &raw)
         .map_err(|e| format!("invalid {file}: {e}; fix the signed root or delivery.json fields"))?;
     use exact_module_schema::local::Release;
     reject_if!(cfg
@@ -1029,6 +1029,10 @@ fn archive_variant(
             account.is_some_and(|a| a.archive.list_selection),
             "-list-selection",
         ),
+        (
+            account.is_some_and(|a| a.archive.list_primary),
+            "-list-primary",
+        ),
         (account.is_some_and(|a| a.archive.geometry), "-geometry"),
         (
             account.is_some_and(|a| a.origin.account_windows),
@@ -1145,6 +1149,7 @@ fn archive_variant(
             ),
             (account.archive.list_pins, "exact_list_pins"),
             (account.archive.list_selection, "exact_list_selection"),
+            (account.archive.list_primary, "exact_list_primary"),
             (account.archive.geometry, "exact_geometry_observers"),
         ]));
         let clipboard = app.account_clipboard;

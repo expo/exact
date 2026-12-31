@@ -19,7 +19,7 @@ use exact_schema::{NodeType, PropId};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const MESSAGE: &str = "UIKit needs an unambiguous popover target and a supported opener";
-pub const GUIDANCE: &str = "Open a panel with a button or showPopover. For selectionStart and selectionEnd, name a plain text input or textarea as source. Omit both offsets for a password or other control. Give the panel and any named source unique constant ids outside loops and conditions. Open a menu from a button, or give a row or a routed link both contextmenu and contextPopover. Give it an id that nothing else on the page has, and mount it once, wherever they are mounted. A menu holds buttons, separators and role=\"group\" sections of them. Give a button a press action and hide the menu, or open a dialog with commandfor and command=\"show-modal\". In the top level of a menu opened by tapping a page button, a menuitemcheckbox or menuitemradio with aria-checked and press can omit both popover attributes to stay open. Elsewhere use an explicit hide or an ordinary popover with checkbox controls. In a loop, put the button and its menu in one box per row and build the menu id from fixed text and the row, such as `menu-${id}`. In nested loops, add the item or index of every loop to the id, such as `menu-${group}-${id}`.";
+pub const GUIDANCE: &str = "Open a panel with a button or showPopover. For selectionStart and selectionEnd, name a plain text input or textarea as source. Omit both offsets for a password or other control. Give the panel and any named source unique constant ids outside loops and conditions. Open a menu from a button, or give a row or a routed link both contextmenu and contextPopover. Give it an id that nothing else on the page has, and mount it once, wherever they are mounted. A menu holds buttons, separators and role=\"group\" sections of them. Give a button a press action and hide the menu, or open a dialog with commandfor and command=\"show-modal\". At the top level of a menu opened by tapping a page button, use press without popovertarget or popovertargetaction to keep it open. Use menuitem for an ordinary action or menuitemcheckbox or menuitemradio with aria-checked for a choice. Elsewhere use an explicit hide or an ordinary popover with checkbox controls. In a loop, put the button and its menu in one box per row and build the menu id from fixed text and the row, such as `menu-${id}`. In nested loops, add the item or index of every loop to the id, such as `menu-${group}-${id}`.";
 
 pub fn last_prop(plan: &Plan, node: &NodesRow, prop: PropId) -> Option<BindingsRow> {
     node_props(plan, node)
@@ -685,11 +685,11 @@ fn menu_nodes(
         labels => Some(labels),
     };
     let persistent = |id| {
+        let role = word(id, AccessibilityRole);
         matches!(
-            word(id, AccessibilityRole).as_deref(),
-            Some("menuitemcheckbox" | "menuitemradio")
-        ) && has(id, AccessibilityChecked)
-            && !has(id, Popovertarget)
+            (role.as_deref(), has(id, AccessibilityChecked)),
+            (Some("menuitem"), false) | (Some("menuitemcheckbox" | "menuitemradio"), true)
+        ) && !has(id, Popovertarget)
             && !has(id, Popovertargetaction)
             && standalone(plan, &plan.node(id))
             && handles(&plan.node(id), EventKind::Press)
@@ -1267,8 +1267,8 @@ fn panel_nodes(plan: &Plan) -> Option<BTreeSet<NodesId>> {
                 }
             }
         }
-        let button = node.node_type == NodeType::Control as u8
-            && prop(Type).is_some_and(|b| all_closed_words(plan, &b, |s| s == "button"));
+        // A custom button lowers to a pressable.
+        let button = is_button(plan, &node) || node.node_type == NodeType::Pressable as u8;
         if prop(ContextPopover).is_some() || prop(Popover).is_some() || prop(Href).is_some() {
             continue;
         }
@@ -1279,8 +1279,7 @@ fn panel_nodes(plan: &Plan) -> Option<BTreeSet<NodesId>> {
             }
         };
         if let Some(command) = prop(Command) {
-            // A custom button lowers to a pressable.
-            if (button || node.node_type == NodeType::Pressable as u8)
+            if button
                 && prop(Popovertarget).is_none()
                 && action.is_none()
                 && all_closed_words(plan, &command, is_popover_command)

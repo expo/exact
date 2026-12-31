@@ -1246,3 +1246,68 @@ fn position_anchor_checks_a_literal_name_against_the_expanded_tree() {
         refuses(&source, "android", why);
     }
 }
+
+#[test]
+fn only_a_block_can_show_the_first_version_that_fits_and_its_value_is_written_out() {
+    const NAME: &str = "-exact-view-that-fits";
+    let compile = |head: &str, tag: &str| {
+        contract::compile(&format!(
+            "{head}component App\n  state on = true\n  view\n    {tag}\n      text \"Long\"\n      text \"L\"\n"
+        ))
+    };
+    let fits = "-exact-view-that-fits=\"horizontal\"";
+    let style = "style Fits\n  -exact-view-that-fits=\"horizontal\"\nstyle Plain\n  width=80\n";
+    for (head, tag) in [
+        ("", format!("view {fits}")),
+        ("", format!("section {fits}")),
+        ("", format!("view display=\"block\" {fits}")),
+        (
+            "",
+            format!("view display=(on ? \"block\" : \"none\") {fits}"),
+        ),
+        ("", "view -exact-view-that-fits=\"none\"".into()),
+        (style, "view class=Fits".into()),
+    ] {
+        let compiled = compile(head, &tag);
+        assert!(compiled.is_ok(), "{tag}: {:?}", compiled.err());
+    }
+    for (head, tag, says) in [
+        ("", format!("row {fits}"), "put the versions in a `view`"),
+        ("", format!("column {fits}"), "put the versions in a `view`"),
+        (
+            "",
+            format!("view display=\"flex\" {fits}"),
+            "no `display` but `block` or `none`",
+        ),
+        (
+            "",
+            format!("view display=(on ? \"grid\" : \"block\") {fits}"),
+            "no `display` but `block` or `none`",
+        ),
+        (
+            style,
+            "row class=Fits".into(),
+            "put the versions in a `view`",
+        ),
+        (
+            style,
+            "view class=(on ? Fits : Plain)".into(),
+            "takes the literal",
+        ),
+        (
+            "",
+            "view -exact-view-that-fits=(on ? \"horizontal\" : \"none\")".into(),
+            "takes the literal",
+        ),
+        (
+            "",
+            "view -exact-view-that-fits=\"vertical\"".into(),
+            "takes the literal",
+        ),
+        ("", "view view-that-fits=\"horizontal\"".into(), NAME),
+    ] {
+        let error = compile(head, &tag).unwrap_err();
+        assert!(error.message.contains(NAME), "{tag}: {error}");
+        assert!(error.message.contains(says), "{tag}: {error}");
+    }
+}

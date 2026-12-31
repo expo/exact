@@ -29,20 +29,32 @@ pub struct Gradient {
     pub group: u32,
 }
 
+/// Where a stop is and its red, green, blue and alpha, multiplied by the alpha.
+pub(crate) fn multiplied((at, [red, green, blue, alpha]): &(f32, [u8; 4])) -> (f64, [f64; 4]) {
+    let part = f64::from(*alpha) / 255.;
+    let [red, green, blue] = [red, green, blue].map(|channel| f64::from(*channel) * part);
+    (f64::from(*at), [red, green, blue, f64::from(*alpha)])
+}
+
+/// The mean of the stops' alphas.
+pub(crate) fn opacity<T>(stops: &[(T, [u8; 4])]) -> u8 {
+    let sum: usize = stops.iter().map(|(_, colour)| usize::from(colour[3])).sum();
+    (sum / stops.len().max(1)) as u8
+}
+
 impl Ramp {
+    pub(crate) fn opacity(&self) -> u8 {
+        opacity(&self.stops)
+    }
+
     /// Red, green, blue and alpha of each entry, one row for each, multiplied by the alpha as
     /// CSS interpolates them (CSS Images 3 §3.4.2).
     pub fn mask(&self) -> Mask {
-        let stop = |(at, [red, green, blue, alpha]): (u32, [u8; 4])| {
-            let part = f64::from(alpha) / 255.;
-            let colour = [red, green, blue].map(|channel| f64::from(channel) * part);
-            let [red, green, blue] = colour;
-            (
-                f64::from(f32::from_bits(at)),
-                [red, green, blue, f64::from(alpha)],
-            )
-        };
-        let stops: Vec<_> = self.stops.iter().copied().map(stop).collect();
+        let stops: Vec<_> = self
+            .stops
+            .iter()
+            .map(|(at, colour)| multiplied(&(f32::from_bits(*at), *colour)))
+            .collect();
         let entry = |nth: u32| {
             let at = (f64::from(nth) + 0.5) / f64::from(self.length);
             let next = stops.partition_point(|(stop, _)| *stop <= at);

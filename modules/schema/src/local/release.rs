@@ -26,6 +26,9 @@ pub struct Release {
     pub remote_notification: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub push_wakes: bool,
+    /// Older delegates encode only the data field of PushMessage.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub push_action: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub info_keys: BTreeMap<String, Value>,
 }
@@ -69,7 +72,9 @@ impl Release {
         if self.remote_notification {
             add("UIBackgroundModes", serde_json::json!(REMOTE_NOTIFICATION));
         }
-        if self.push_wakes {
+        if self.push_action {
+            add("event", serde_json::json!([PUSH_MESSAGE, "data", "action"]));
+        } else if self.push_wakes {
             add("event", serde_json::json!(PUSH_MESSAGE));
         }
         for item in &self.info_keys {
@@ -114,6 +119,11 @@ impl Release {
         }
         if candidate.push_wakes && !self.push_wakes {
             return Err(format!("{id}: adding pushmessage requires a new binary"));
+        }
+        if candidate.push_wakes && candidate.push_action != self.push_action {
+            return Err(format!(
+                "{id}: changing the pushmessage action field requires a new binary"
+            ));
         }
         if candidate.background_audio && !self.background_audio {
             return Err(format!(
@@ -170,11 +180,14 @@ pub fn protocol_routes(app: &Path) -> Result<BTreeMap<String, String>, String> {
 
 pub(super) fn read_manifest(app: &Path) -> Result<Value, String> {
     let path = app.join("app.json");
-    if !path.try_exists().map_err(|e| e.to_string())? {
-        return Ok(Value::Null);
-    }
-    serde_json::from_slice(&fs::read(child(app, "app.json")?).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())
+    let mut json = if path.try_exists().map_err(|e| e.to_string())? {
+        let bytes = fs::read(child(app, "app.json")?).map_err(|e| e.to_string())?;
+        serde_json::from_slice(&bytes).map_err(|e| e.to_string())?
+    } else {
+        Value::Null
+    };
+    super::variant::apply_variant(&mut json)?;
+    Ok(json)
 }
 
 fn routes(manifest: &Value) -> Result<BTreeMap<String, String>, String> {
@@ -650,6 +663,7 @@ fn selected_release(
         background_audio,
         remote_notification,
         push_wakes,
+        push_action: push_wakes,
         info_keys: info_keys(&manifest, target)?,
     })
 }
@@ -791,16 +805,18 @@ pub fn linux_providers(
 ) -> Result<(Release, Vec<ModuleSchema>), String> {
     let mut standard = vec![];
     for id in provider_ids(plan) {
-        let mut schema = if provider_interface(id) == app_icon::PACKAGE_ID {
-            app_icon::desktop_provider(plan, id)?
-        } else {
-            let Some(schema) = declared(provider_interface(id)) else {
-                continue;
-            };
-            match provider_interface(id) {
-                clipboard::PACKAGE_ID => clipboard_provider(plan, id, schema, Target::Linux)?,
-                local_network::PACKAGE_ID => local_network_provider(plan, id, schema)?,
-                _ => reminder_provider(plan, id, schema)?,
+        let mut schema = match provider_interface(id) {
+            app_icon::PACKAGE_ID => app_icon::desktop_provider(plan, id)?,
+            login_item::PACKAGE_ID => login_item::desktop_provider(plan, id)?,
+            interface => {
+                let Some(schema) = declared(interface) else {
+                    continue;
+                };
+                match interface {
+                    clipboard::PACKAGE_ID => clipboard_provider(plan, id, schema, Target::Linux)?,
+                    local_network::PACKAGE_ID => local_network_provider(plan, id, schema)?,
+                    _ => reminder_provider(plan, id, schema)?,
+                }
             }
         };
         finish_selection(id, &mut schema)?;

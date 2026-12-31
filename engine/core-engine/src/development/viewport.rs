@@ -591,7 +591,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             numbers.remember_offsets(id, numbers.scroll_offset(id), f64::NAN);
             self.view.forget_frames();
         }
-        self.scroll_event(node, ScrollMotion::By(-along), writes)
+        self.scroll_event(node, ScrollMotion::By(-along), false, writes)
             .map_or_else(|v| v, |_| Verdict::Accepted)
     }
 
@@ -682,13 +682,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 let [left, top] = Self::travel(session, &self.view.numbers, id);
                 let offset = if horizontal {
                     let low = x - f64::from(port.left);
+                    let leftward = core.computed_style(id).is_some_and(|s| s.scrolls_left());
+                    let inline = match inline {
+                        0 | 2 if leftward => 2 - inline,
+                        _ => inline,
+                    };
                     aligned(left, port.width, [low - ml, low + w + mr], [pl, pr], inline)
                 } else {
                     let low = y - f64::from(port.top);
                     aligned(top, port.height, [low - mt, low + h + mb], [pt, pb], block)
                 };
-                let Some(pos) = self.scroll_event(node, ScrollMotion::Offset(offset), writes)?
-                else {
+                let motion = ScrollMotion::Offset(offset);
+                let Some(pos) = self.scroll_event(node, motion, false, writes)? else {
                     break;
                 };
                 if pos.offset != if horizontal { left } else { top } {

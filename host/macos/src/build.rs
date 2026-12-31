@@ -161,6 +161,8 @@ pub(super) fn resolve(path: &Path) -> Result<PathBuf, String> {
 }
 
 /// Where an app's build goes when nobody names a folder, beside its compilers' caches.
+///
+/// A variant is written beside it and compiles in the same place.
 const DEFAULT_OUT: &str = ".exact/build/macos";
 
 // Clang records module paths in its cache. An alias of the same directory
@@ -264,6 +266,16 @@ use swift_job::{development_flags, swift_driver, swift_job_flags, write_host_hea
 /// Select the AppKit presenters for a host that links a native session.
 /// Use this target's scene headers. UIKit can omit tables that AppKit reads.
 pub fn embedded_swift(app: &Path, plan: &Plan, out: &Path) -> Result<EmbeddedSwift, String> {
+    embedded_swift_mapped(app, plan, None, out)
+}
+
+/// Supply the app's source map to validate file drag grants.
+pub fn embedded_swift_mapped(
+    app: &Path,
+    plan: &Plan,
+    map: Option<&contract::SourceMap>,
+    out: &Path,
+) -> Result<EmbeddedSwift, String> {
     EmbeddedSwift::check_inputs(app, plan)?;
     let config = MacosAppConfig::load(app)?;
     config.validate_workspace(plan)?;
@@ -277,20 +289,41 @@ pub fn embedded_swift(app: &Path, plan: &Plan, out: &Path) -> Result<EmbeddedSwi
     exact_core_link::dynamic_images(exact_core_plan::StyleColumn::Web)
         .admit_appkit(plan)?
         .require_supported()?;
-    let mut sources = host_sources(&selected, out, false);
-    sources.extend(crate::launch::sources(app, &config.launch)?);
-    fs::create_dir_all(out).map_err(|e| format!("create {}: {e}", out.display()))?;
-    let delegate = sources
-        .iter_mut()
-        .find(|path| path.ends_with("App.swift"))
-        .ok_or("missing AppKit delegate")?;
-    *delegate = exact_apple_tool::build::embedded_delegate(delegate, out)?;
-    write_host_headers(out, &selected, emit_links(&selected), false)?;
-    Ok(EmbeddedSwift {
-        sources,
-        defines: crate::select::swift_conditions(&selected)
-            .map(str::to_owned)
-            .collect(),
+    if app.join("app.ts").is_file() {
+        if exact_core_plan::has_app_sources(plan) {
+            let widgets = exact_apple_tool::mac_widgets::select(app, plan)?;
+            crate::calls::compile_mapped(plan, app, map, &config, false, true, widgets.as_ref())
+                .map_err(|e| e.message)?;
+        }
+    } else if app.join("app.ibc").is_file() {
+        EmbeddedSwift::read_bytecode(&app.join("app.ibc"), plan)?;
+    }
+    let documents = crate::reader::documents(plan, app, false)?;
+    let mut resources = EmbeddedSwift::bundle_resources(plan, map, documents)?;
+    if exact_apple_stamp::vectors::needed(plan) {
+        resources.insert(
+            "vectors.bin".into(),
+            exact_apple_stamp::vectors::bake_appkit(plan).map_err(|e| e.to_string())?,
+        );
+    }
+    EmbeddedSwift::generate(out, |out| {
+        let mut sources = host_sources(&selected, out, false);
+        sources.extend(crate::launch::sources(app, &config.launch)?);
+
+        let delegate = sources
+            .iter_mut()
+            .find(|path| path.ends_with("App.swift"))
+            .ok_or("missing AppKit delegate")?;
+        *delegate = exact_apple_tool::build::embedded_delegate(delegate, out)?;
+        write_host_headers(out, &selected, emit_links(&selected), false)?;
+        Ok(EmbeddedSwift {
+            resources,
+            sources,
+            rustflags: selected.archive_plan.embedded_rustflags(),
+            defines: crate::select::swift_conditions(&selected)
+                .map(str::to_owned)
+                .collect(),
+        })
     })
 }
 
@@ -454,9 +487,56 @@ pub fn build_with_notary_defaults(
     )
 }
 
+/// Compare the generated parser arms with the shipped plan. An update that
+/// needs only the general length reader can use the bootstrap alone.
+fn check_update_styles(
+    installed: &std::collections::BTreeSet<String>,
+    bootstrap: &Path,
+    plan: &Plan,
+) -> Result<(), String> {
+    use exact_core_plan::AdmissionSite;
+    use sha2::{Digest, Sha256};
+
+    let (links, host) = contract::target_links("macos", plan);
+    links.admit_update::<true, { u32::MAX }>(host, plan)?;
+    let lengths = installed.contains("host.macos.v1.core.any_expression");
+    let mut required = std::collections::BTreeMap::new();
+    exact_core_link::each_appkit_style(plan, lengths, &mut |id, key| {
+        required.entry(key.to_owned()).or_insert(id);
+    })?;
+    if required.is_empty() {
+        return Ok(());
+    }
+    let own = fs::read(bootstrap.with_file_name("plan.bin")).map_err(|e| {
+        format!("Cannot check Mac styles ({e}). Supply the shipped .app or keep plan.bin beside delivery.json.")
+    })?;
+    let digest = format!("host.macos.v1.plan:{:x}", Sha256::digest(&own));
+    if !installed.contains(&digest) {
+        return Err("Use plan.bin and delivery.json from the same shipped Mac app.".into());
+    }
+    exact_core_link::each_appkit_style(
+        &crate::bundle_plan::decode(&own)?,
+        false,
+        &mut |_, key| {
+            required.remove(key);
+        },
+    )?;
+    if let Some(id) = required.values().min() {
+        let location = AdmissionSite::Binding(*id)
+            .style_location(plan)
+            .unwrap_or_else(|| format!("binding {}", id.0));
+        return Err(format!("The installed Mac app cannot read {location}. Keep the shipped value or ship a new executable."));
+    }
+    Ok(())
+}
+
 /// A push needs the release's resources, even for an app with a signed helper or App Group.
 /// Keep the unsigned bundle private and discard it after reading the update.
-pub fn update_candidate(app: &Path) -> Result<(tempfile::TempDir, PathBuf), BuildError> {
+pub fn update_candidate(
+    app: &Path,
+    bootstrap: &Path,
+    installed: &std::collections::BTreeSet<String>,
+) -> Result<(tempfile::TempDir, PathBuf), BuildError> {
     reject_if!(!cfg!(target_os = "macos") =>
         "build the update on macOS with the Xcode macOS SDK");
     let app = resolve(app)?;
@@ -469,6 +549,7 @@ pub fn update_candidate(app: &Path) -> Result<(tempfile::TempDir, PathBuf), Buil
     };
     let config = configured(&app, &options)?;
     let compiled = compile_presented_app(&app, None, true)?;
+    check_update_styles(installed, bootstrap, &compiled.plan)?;
     let mut release = ReleaseOptions {
         shares_caches: true,
         ..Default::default()
@@ -493,6 +574,7 @@ enum Product {
 }
 
 fn finish_session(selected: &mut SelectedPlan, worlds: bool, updates: bool) {
+    selected.archive_plan.mac_updates = updates;
     selected.worlds = worlds;
     selected.archive_plan.worlds = worlds;
     selected.no_std = selected.archive_plan.uses_no_std();
@@ -581,7 +663,7 @@ fn build_compiled(
     // Only a release that takes signed updates pays for them.
     config.any_expression = manifest.updates_use_any_expression("macos")?
         && options.release
-        && app_dir.join("delivery.json").is_file();
+        && contract::delivery_file(app_dir).is_file();
     let mut selected = compiled.select(&mut config, options.release);
     let live = queries.is_some();
     if live {
@@ -593,6 +675,7 @@ fn build_compiled(
         reject_if!(use_pack => BuildError::Admission(app_code::standalone(app_code::file_name_in(app_dir))));
         selected.archive_plan.ibex_carrier = ibc.is_some();
         selected.archive_plan.app_direct = exact_apple_tool::build::app_direct(ibc.as_deref());
+        selected.archive_plan.app_services = app_code::services_need(app_dir, &manifest.json);
     }
     selected.archive_plan.quick = !options.release && !release.export_host_pack;
     selected.archive_plan.app_http =
@@ -614,7 +697,7 @@ fn build_compiled(
     let mut out_dir = options
         .out_dir
         .clone()
-        .unwrap_or_else(|| app_dir.join(DEFAULT_OUT));
+        .unwrap_or_else(|| app_dir.join(contract::for_variant(DEFAULT_OUT)));
     compiled.resources.check_output(&out_dir)?;
     // Keep build caches outside the disposable generation.
     let (mut output, mut work_dir, _lock) = publish::locked_work(out_dir.clone())?;
@@ -657,6 +740,7 @@ fn build_compiled(
     let identity = package::identity(options.signing_identity.as_deref());
     let hardened_runtime = signed && identity.is_some();
     let capture = plan::app_store(options)
+        || !config.swift_entitlements.is_empty()
         || hardened_runtime
             && (!options.provisioning_profiles.is_empty()
                 || !packages.entitlements.is_empty()
@@ -664,11 +748,12 @@ fn build_compiled(
     if capture || external {
         fs::write(
             &entitlements,
-            crate::plist::module_entitlements(
+            crate::plist::module_entitlements_with_extra(
                 packages,
                 &config.bundle_id,
                 !options.release,
                 &groups,
+                &config.swift_entitlements,
             ),
         )
         .map_err(|e| e.to_string())?;

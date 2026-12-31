@@ -314,7 +314,7 @@ fn classify_compiled(
             native_views,
             &mut reasons,
         );
-        if req.app_dir.join("delivery.json").is_file() {
+        if contract::delivery_file(&req.app_dir).is_file() {
             push(
                 &mut reasons,
                 "ota_store_requires_native_binary",
@@ -447,6 +447,12 @@ fn classify_compiled(
         entitlements.enable_passkeys(domain);
     }
     let mut needs_entitlements = false;
+    if !crate::plist::swift_code_dict(&manifest.json, "ios", "entitlements")
+        .map_err(|e| StampError::new("stamp.manifest-invalid", e))?
+        .is_empty()
+    {
+        needs_entitlements = true;
+    }
     if development && req.sdk == SdkTarget::Simulator {
         for (field, kind) in simulator_link_fields(&manifest) {
             needs_entitlements = true;
@@ -1201,6 +1207,7 @@ fn classify_plan(
             unlinked_split_reader(plan).filter(|_| !template.split_presenter),
         ),
         ("pane_choice_unlinked", unlinked_pane_choice(plan)),
+        ("inspector_width_unlinked", unlinked_inspector_width(plan)),
         ("sidebar_unlinked", unlinked_sidebar(plan)),
         ("decorations_unlinked", unlinked_field_decorations(plan)),
         ("atom_faces_unlinked", unlinked_atom_faces(plan)),

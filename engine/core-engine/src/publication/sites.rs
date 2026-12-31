@@ -41,7 +41,11 @@ pub(crate) struct Sites<const SELECT: u32> {
     pub(crate) native: Option<&'static exact_core_plan::native_tables::NativeTables>,
     #[cfg(exact_native)]
     pub(super) presentation: exact_core_plan::presentation::Policies,
+    #[cfg(not(exact_lazy_keys))]
     pub roots: Vec<SlotId>,
+    // Roots never grow. Their capacity word can hold the optional key rules instead.
+    #[cfg(exact_lazy_keys)]
+    pub roots: Box<[SlotId]>,
     pub(super) root_font: bool,
     visibility: bool,
     pub stacking: bool,
@@ -95,6 +99,8 @@ pub(crate) struct Sites<const SELECT: u32> {
     pub key_release: bool,
     #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
     pub bubbling_keys: alloc::collections::BTreeSet<exact_plan::ActionsId>,
+    #[cfg(exact_lazy_keys)]
+    pub key_rules: core::cell::OnceCell<Box<BTreeSet<exact_plan::ActionsId>>>,
     #[cfg(all(exact_native, any(exact_host_appkit, exact_pointer_events)))]
     pub(super) pointer: bool,
     /// The boxes with a corner that follows the box around, and the code for them.
@@ -131,6 +137,20 @@ pub(crate) struct Sites<const SELECT: u32> {
 }
 
 impl<const SELECT: u32> Sites<SELECT> {
+    /// Only the plan decides which actions pass a key on. Each press still follows live slots.
+    #[cfg(all(
+        not(exact_core_no_std),
+        any(not(exact_core_product), exact_host_appkit, exact_key_routes)
+    ))]
+    pub(crate) fn bubbling_keys(&self) -> &BTreeSet<exact_plan::ActionsId> {
+        #[cfg(exact_lazy_keys)]
+        return self
+            .key_rules
+            .get_or_init(|| Box::new(exact_core_plan::bubbling_keys(&self.plan)));
+        #[cfg(not(exact_lazy_keys))]
+        &self.bubbling_keys
+    }
+
     /// Whether the product can compute a style that a transform publishes.
     #[cfg(exact_native)]
     pub(crate) const MOVES: bool = exact_core::scene_delta::MOVES
@@ -213,6 +233,10 @@ impl<const SELECT: u32> Sites<SELECT> {
         };
         let mut authored = Vec::with_capacity(order.len());
         let mut roots = Vec::new();
+        #[cfg(exact_lazy_keys)]
+        if !order.is_empty() {
+            roots.reserve_exact(1);
+        }
         for id in order {
             let s = Site::with_styles::<SELECT>(plan, id, None, links.clips, stacking);
             if s.root {
@@ -266,6 +290,9 @@ impl<const SELECT: u32> Sites<SELECT> {
                 .unwrap_or_default(),
             authored: authored.into_boxed_slice(),
             visibility,
+            #[cfg(exact_lazy_keys)]
+            roots: roots.into_boxed_slice(),
+            #[cfg(not(exact_lazy_keys))]
             roots,
             root_font: SELECT & exact_core_plan::ROOT_FONT != 0
                 && exact_core_plan::sets_root_font(_uses),
@@ -351,6 +378,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             key_release: _uses.contains_key("handlers.event.keyup"),
             #[cfg(all(exact_native, any(exact_host_appkit, exact_key_routes)))]
             bubbling_keys: exact_core_plan::bubbling_keys(plan),
+            #[cfg(exact_lazy_keys)]
+            key_rules: Default::default(),
             #[cfg(all(exact_native, any(exact_host_appkit, exact_pointer_events)))]
             pointer: crate::carried::uses_pointer(_uses),
             concentric: Default::default(),
@@ -379,6 +408,17 @@ impl<const SELECT: u32> Sites<SELECT> {
             defects: Defects::default(),
         })
     }
+    #[cfg(feature = "development")]
+    pub(super) fn admit_colours(&self, node: u32, declaration: u32) -> Result<(), String> {
+        let mut unsupported = self.unsupported_colours.iter();
+        match unsupported.find(|(decl, _, _)| *decl == declaration) {
+            Some((_, prop, raw)) => Err(format!(
+                "node {node} has an unsupported colour for {prop} ({raw:?}); add its colour record to the scene"
+            )),
+            None => Ok(()),
+        }
+    }
+
     #[cfg(exact_atom_press)]
     pub(super) fn hears_atoms(&self, site: Site) -> bool {
         let node = self.plan.node(exact_plan::NodesId(site.declaration));

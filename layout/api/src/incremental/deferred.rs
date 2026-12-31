@@ -345,10 +345,20 @@ impl JobState {
     }
 
     /// Whether the pass that settled `root` laid out each declined box in it, but those that the
-    /// turn hid after its first layout. A box's own text has no record; the box itself has one.
+    /// turn hid, or put into the lines around them, after its first layout. A box's own text has no
+    /// record; the box itself has one.
+    #[cfg(debug_assertions)]
     fn settled_all(&self, tree: &dyn LayoutTree, root: NodeKey) -> bool {
         self.deferred.framed.iter().all(|(&node, &declined)| {
-            let mut at = Some(node).filter(|_| node == declined && !node.is_anonymous_text());
+            let around = core::iter::successors(tree.parent(node), |&at| tree.parent(at))
+                .map(|at| tree.style(at).display)
+                .find(|&display| display != Display::Contents);
+            let in_lines = !tree.has_measured_leaf(node)
+                && around.is_some_and(|around| {
+                    observe::has_no_record(around.child_solver(), tree.style(node))
+                });
+            let has_record = node == declined && !node.is_anonymous_text() && !in_lines;
+            let mut at = has_record.then_some(node);
             while let Some(shown) = at.filter(|&at| at != root) {
                 at = tree.parent(shown);
                 if tree.style(shown).display == Display::None {
@@ -830,6 +840,34 @@ impl LayoutJob {
         self.state.deferred.env = Some(env);
     }
 
+    /// A box that a host would show otherwise by the layout `new` than by `old`, or place in another
+    /// way. A baseline that no box reads can be of before an edit (`keeps_old_baseline`).
+    #[cfg(debug_assertions)]
+    fn shown_otherwise(&self, old: FragmentId, new: FragmentId) -> Option<NodeKey> {
+        let mut pairs = alloc::vec![(old, new)];
+        while let Some((old, new)) = pairs.pop() {
+            if old == new {
+                continue;
+            }
+            let [old, new] = [old, new].map(|id| self.state.arena.get(id));
+            let [was, mut is] = [&old, &new].map(|f| Geometry::from(&**f));
+            let has = |lines: Baselines| [lines.first.is_some(), lines.last.is_some()];
+            if was.baselines != is.baselines
+                && has(was.baselines) == has(is.baselines)
+                && !baseline_is_read(&self.tree, new.node)
+            {
+                is.baselines = was.baselines;
+            }
+            let [before, after] = [&old, &new].map(|f| f.children.iter().map(|c| c.offset));
+            if old.node != new.node || was != is || !before.eq(after) {
+                return Some(new.node);
+            }
+            let [before, after] = [&old, &new].map(|f| f.children.iter().map(|c| c.fragment));
+            pairs.extend(before.zip(after));
+        }
+        None
+    }
+
     /// Lays out again, recording, each root whose accepted layout recorded nothing
     /// below it, and accepts the result without a receipt: the geometry is the same.
     /// A host calls it between turns, as when idle after a first frame; a turn that
@@ -905,15 +943,10 @@ impl LayoutJob {
                 unreachable!()
             };
             let old_frag = core::mem::replace(&mut entry.2, new_frag);
-            if cfg!(debug_assertions) {
-                // Where the solvers differ, the host would keep the first layout.
-                let mut diff = ReceiptDiffJob::new(&self.state.arena, Some(old_frag), new_frag);
-                let receipt = core::iter::repeat_with(|| diff.step(&mut Budget::new(u32::MAX)));
-                let differs = receipt.flatten().next().unwrap().ops.into_iter().next();
-                assert_eq!(
-                    differs, None,
-                    "a box of {node:?} has another layout than its host"
-                );
+            // Where the solvers differ, the host would keep the first layout.
+            #[cfg(debug_assertions)]
+            if let Some(differs) = self.shown_otherwise(old_frag, new_frag) {
+                panic!("{differs:?} in {node:?} has another layout than its host");
             }
             if self.state.accepted == Some(old_frag) {
                 self.state.arena.retain(new_frag);
@@ -922,7 +955,8 @@ impl LayoutJob {
             }
             self.state.arena.release(old_frag);
             self.record_root(node, solver, space_id, new_frag);
-            debug_assert!(self.state.settled_all(&self.tree, node), "{node:?}");
+            #[cfg(debug_assertions)]
+            assert!(self.state.settled_all(&self.tree, node), "{node:?}");
         }
         // A box that no root asked for must not send a later pass to a frame.
         self.state.deferred.framed = HashMap::new();

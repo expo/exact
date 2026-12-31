@@ -166,13 +166,16 @@ pub fn scroll_offset(props: &exact_core::scene_delta::Properties, prop: PropId) 
 
 /// Whether a plan has an ordinary scroll that opens at its trailing edge.
 pub fn has_scroll_from_end(p: &Plan) -> bool {
-    p.nodes.iter().any(|node| {
-        node.node_type == NodeType::ScrollView as u8
-            && node.bindings.iter().map(|id| p.binding(id)).any(|b| {
-                option(&b, PropId::ScrollStart)
-                    && crate::literal_value(p, &b).is_some_and(|v| v.as_str() == Some("end"))
-            })
-    })
+    p.nodes.iter().any(|node| plain_start_end(p, &node))
+}
+
+/// Whether this node is an ordinary scroll that opens at its trailing edge.
+pub fn plain_start_end(p: &Plan, node: &exact_plan::NodesRow) -> bool {
+    node.node_type == NodeType::ScrollView as u8
+        && node.bindings.iter().map(|id| p.binding(id)).any(|b| {
+            option(&b, PropId::ScrollStart)
+                && crate::literal_value(p, &b).is_some_and(|v| v.as_str() == Some("end"))
+        })
 }
 
 /// Whether the content of a horizontal scroll can continue to the left of its start: a table or a
@@ -335,6 +338,15 @@ pub fn plain_follow_end(p: &Plan, node: &exact_plan::NodesRow) -> Result<bool, &
     Ok(false)
 }
 
+/// Whether an element asks a host to follow its end that only follows the end of a virtualized list.
+pub fn follows_unwindowed_end(p: &Plan, id: NodesId) -> bool {
+    !enabled(p, id)
+        && bindings(p, id).any(|b| {
+            option(&b, PropId::ScrollFollowEnd)
+                && crate::literal_value(p, &b) != Some(Value::Bool(false))
+        })
+}
+
 /// Strips and lists that open at their end require placement (LLP 1070, LLP 1172.002.001).
 /// UIKit and AppKit also check that the selected product links the consumer.
 fn has_placement(host: AdmissionHost) -> bool {
@@ -344,6 +356,19 @@ fn has_placement(host: AdmissionHost) -> bool {
         AdmissionHost::AndroidHybrid => true,
         _ => false,
     }
+}
+
+/// Whether the GTK or Windows display presents the list and keeps its scroll offset.
+fn on_desktop(host: AdmissionHost, links: &crate::Links) -> bool {
+    cfg!(not(exact_core_product))
+        && (host == AdmissionHost::Gtk
+            || host == AdmissionHost::Portable && links.windows_display())
+}
+
+/// Whether a list can keep the rows that it names mounted outside its window.
+fn has_pins(host: AdmissionHost, links: &crate::Links) -> bool {
+    cfg!(exact_list_pins)
+        && (matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit) || on_desktop(host, links))
 }
 
 /// Whether this build can window a horizontal list.
@@ -365,9 +390,27 @@ pub fn runs_across(p: &Plan, id: NodesId) -> bool {
     word(StyleId::Display, "flex") == Some(true)
         && word(StyleId::FlexDirection, "row") != Some(false)
         && word(StyleId::FlexWrap, "nowrap") != Some(false)
-        && (!scrolls_left(p) || crate::handles(p, &p.node(id), EventKind::Reorderdrop))
         && !has_style(p, id)
         && !(ACROSS && orders_rows(p, id))
+}
+
+/// Whether a strip can start at the right edge: its own direction or the nearest one around it
+/// can be other than `ltr`, or none is written and the app has a right-to-left strings table.
+pub fn can_run_left(p: &Plan, id: NodesId) -> bool {
+    let turns = |b: &BindingsRow| !every_value(p, b, |v| v.as_str() == Some("ltr"));
+    let written = |id| bindings(p, id).filter(|b| b.is_style(StyleId::Direction));
+    if let Some(own) = written(id).map(|b| turns(&b)).reduce(|a, b| a || b) {
+        return own;
+    }
+    // The elements around a component's content are those of its callers and of its slots.
+    if !p.component_uses.is_empty()
+        && (p.bindings.iter()).any(|b| b.is_style(StyleId::Direction) && turns(&b))
+    {
+        return true;
+    }
+    let around =
+        ancestors(p, id).find_map(|id| written(id).map(|b| turns(&b)).reduce(|a, b| a || b));
+    around.unwrap_or_else(|| p.locales.iter().any(|table| table.rtl))
 }
 
 /// Whether a flex row places an item apart from its neighbours in the collection.
@@ -385,16 +428,18 @@ fn window_gap<'a>(
     end: bool,
 ) -> impl Fn(&BindingsRow) -> Option<&'static str> + 'a {
     let across = runs_across(p, id);
-    #[cfg(not(exact_core_product))]
-    let desktop =
-        host == AdmissionHost::Gtk || host == AdmissionHost::Portable && links.windows_display();
-    let presents = match host {
-        #[cfg(not(exact_core_product))]
-        _ if desktop => !crate::handles(p, &p.node(id), EventKind::Reorderdrop),
-        _ => has_placement(host),
+    let desktop = on_desktop(host, links);
+    let presents = match desktop {
+        true => !crate::handles(p, &p.node(id), EventKind::Reorderdrop),
+        false => has_placement(host),
     };
+    let end = end || desktop;
     let windows_across = ACROSS && (presents || links.regions.is_some_and(|r| r.hostless_lists()));
-    let unsupported = across && !windows_across;
+    // The other hosts take only a strip that always starts at the left (LLP 1070 H6).
+    let mirrors = links.regions.is_some_and(|r| r.hostless_lists())
+        || host == AdmissionHost::Portable
+        || crate::handles(p, &p.node(id), EventKind::Reorderdrop);
+    let unsupported = across && !(windows_across && (mirrors || !can_run_left(p, id)));
     let padding = places_vertical_padding(host, links);
     move |b| {
         if unsupported {
@@ -945,18 +990,19 @@ fn handles_edge(p: &Plan, list: &exact_plan::NodesRow) -> bool {
 }
 
 pub(super) fn inspect<const SELECT: u32>(
-    p: &Plan,
+    mounts: &crate::Mounts<'_, SELECT>,
     id: NodesId,
     links: crate::Links,
     host: AdmissionHost,
     fixed_children: &impl Fn(usize, usize) -> bool,
     count: &mut impl FnMut(String, AdmissionSite),
 ) {
+    let p = mounts.plan;
     let n = p.node(id);
     let list = n.node_type == NodeType::List as u8;
     let virtualized = list && enabled(p, id);
     if virtualized
-        && (!cfg!(exact_list_pins) || !matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit))
+        && !has_pins(host, &links)
         && bindings(p, id).any(|b| b.is_prop(PropId::KeepMounted))
     {
         count("list.keep-mounted".into(), AdmissionSite::Node(id));
@@ -1008,11 +1054,11 @@ pub(super) fn inspect<const SELECT: u32>(
     let img = crate::IMAGE_NODES || (SELECT & links.property_mask & crate::IMAGES != 0);
     let (s, fc) = (links.styles, fixed_children);
     let prove = if const { SELECT & crate::COMPONENTS != 0 } {
-        box_shape::<true>(p, id, virtualized, count);
+        box_shape::<true, SELECT>(mounts, id, virtualized, count);
         row_geometry::<true>(p, id, virtualized, img, s, fc, count);
         crate::code::boolean_choice::<true>
     } else {
-        box_shape::<false>(p, id, virtualized, count);
+        box_shape::<false, SELECT>(mounts, id, virtualized, count);
         row_geometry::<false>(p, id, virtualized, img, s, fc, count);
         crate::code::boolean_choice::<false>
     };
@@ -1158,7 +1204,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         #[cfg(not(exact_core_product))]
         ("handlers.gesture.swiperight", r#"Add `gesture="swipe(right)"` to the element with `swiperight`. Use `swipe(both)` for both directions"#),
         #[cfg(not(exact_core_product))]
-        ("handlers.hover-pointer", "Only the web, iOS, macOS, Android and Linux send a `PointerEvent` on `hover`. Take `inside: bool` alone."),
+        ("handlers.hover-pointer", "This host does not send a `PointerEvent` on `hover`. Take `inside: bool` alone."),
         #[cfg(not(exact_core_product))]
         ("handlers.pointer-target", "Linux sends no pointer events from an element inside a button or a link. Put the handlers on the button"),
         #[cfg(not(exact_core_product))]
@@ -1192,16 +1238,16 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("list.root-inset", "Place the list inside a positioned container and move that container"),
         ("list.root-direction", "Put the right-to-left list inside a full-width container"),
         ("list.percentage-box", "Give the list fixed lengths for percentage flex basis, horizontal flex padding and rounded corners"),
-        ("list.window-axis", "Use a vertical block list, or omit `virtualized=true` and `estimated-item-width` to build every item. A virtualized strip needs one unwrapped row in key order from left to right. Only a reorderable strip on standalone iOS or macOS can run from right to left"),
+        ("list.window-axis", "Use a vertical block list, or omit `virtualized=true` and `estimated-item-width` to build every item. A virtualized strip needs one unwrapped row in key order. If the app can run from right to left, the strip also needs `direction=\"ltr\"` on iOS, macOS, Android and Linux, unless it has `reorderdrop` on iOS or macOS"),
         ("list.window-insets", "Put padding and spacing inside each row"),
         ("list.keep-mounted", "Omit `keep-mounted` on this host. For a bounded collection, use a keyed loop in a `scroll` to keep every row mounted."),
-        ("list.window-policy", "Use `scroll-start=\"start\"`, or `\"end\"` on iOS or in standalone macOS and Android apps, and omit `scroll-restoration` and `estimated-item-width`. `scrollFollowEnd` controls later updates separately."),
+        ("list.window-policy", "Use `scroll-start=\"start\"`, or `\"end\"` on iOS, Linux and Windows or in standalone macOS and Android apps, and omit `scroll-restoration` and `estimated-item-width`. `scrollFollowEnd` controls later updates separately."),
         ("list.edge-without-window", "Attach reachend to a virtualized list"),
         ("list.estimate", "Give the row estimate a positive number. A vertical list also accepts a derive without inputs. On a horizontal list, `estimated-item-width` can depend on state"),
         ("list.estimate-precision", "Give the estimate in 1/64-point steps within the signed layout range"),
         ("list.initial-count", "Use a literal initial row count from 1 through 64"),
         ("list.reach-margin", "Use one or two nonnegative px or percent lengths"),
-        ("list.follow-end", "Use a boolean expression on AppKit or a literal boolean on any virtualized list"),
+        ("list.follow-end", "Use a boolean expression on macOS or Windows, or a literal boolean on any virtualized list"),
         ("value.prop.virtualized", "Set virtualized to a literal boolean on a list"),
         ("value.prop.initialItemCount", "Set initialItemCount on a virtualized list"),
         ("value.prop.reachMargin", "Set reachMargin on a virtualized list"),

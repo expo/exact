@@ -66,6 +66,8 @@ pub(super) struct Pictures<'a> {
     pub observed: bool,
     /// Whether an element of the app can show inside a hidden one.
     pub nests: bool,
+    /// Whether an element of the app has `aria-actions`.
+    pub acts: bool,
     pub drawings: HashMap<u32, vector::Graphic>,
     pub photos: HashMap<u32, raster::Photo>,
     #[cfg(feature = "videos")]
@@ -152,6 +154,7 @@ pub(super) fn project<const MOTION: bool>(
         lines,
         observed,
         nests,
+        acts,
         mut drawings,
         mut photos,
         #[cfg(feature = "videos")]
@@ -214,6 +217,17 @@ pub(super) fn project<const MOTION: bool>(
         || companion.nodes.values().any(|m| m.held.is_some());
     let owners = native::hover::owners(scene, companion);
     let keyed = std::cell::OnceCell::new();
+    let offering = std::cell::OnceCell::new();
+    // Whether `aria-actions` names a mounted button on this node.
+    let offers = |node: u32| {
+        let read = || {
+            let written = scene.rows::<Authored>().keys().map(|&node| node as u32);
+            let all = companion.access_actions(host.engine, written);
+            all.into_iter().map(|(owner, _)| owner).collect()
+        };
+        let all = || -> &std::collections::HashSet<u32> { offering.get_or_init(read) };
+        acts && all().contains(&node)
+    };
     #[cfg(feature = "world-trial")]
     {
         receipt.canvas = None;
@@ -693,7 +707,10 @@ pub(super) fn project<const MOTION: bool>(
                     extent.1,
                 );
                 compiled |= program.is_some();
-                let across = host.engine.reports_scroll_x(node);
+                let opens = host.engine.display_opens_at_end(node);
+                // Only a sideways `scroll` opens at its end. The engine names no axis for one
+                // that nothing reads.
+                let across = host.engine.reports_scroll_x(node) || opens && list.is_none();
                 port = Some(Port {
                     extent,
                     hide_bars: flags & flag::SCROLLBARHIDDEN != 0,
@@ -704,13 +721,23 @@ pub(super) fn project<const MOTION: bool>(
                         host.engine.scroll_quiet_interval(node)
                     },
                     across,
+                    end: End {
+                        opens,
+                        follows: list.is_some_and(|list| list.end_slack > 0.),
+                        page: if across { rect.w } else { rect.h },
+                    },
                     joins_press: host.joins_press,
                     pictured: images.iter().any(|row| row.kind != 2),
                     program,
                     rows: list.and_then(|_| {
                         reserve_list(&mut controls, item.children.len());
                         Some(Box::new(scroll::MountedRows {
-                            bounds: scroll::mounted_rows(scene, &item.children, across)?,
+                            bounds: scroll::mounted_rows(
+                                scene,
+                                &item.children,
+                                host.engine.port_rows(node),
+                                across,
+                            )?,
                             shift: host.engine.display_list_shift(node)?,
                         }))
                     }),
@@ -749,7 +776,9 @@ pub(super) fn project<const MOTION: bool>(
                 // The root holds a page that has to scroll as a whole.
                 let holds = pane_root || whole && scene.parent(node).is_none();
                 let holds = holds || fades || lifted || meta.anchor_name || row.is_some();
-                if passive && !holds && native::structure(role).is_none() {
+                // Only a box with a role can have actions.
+                let plain = role == Role::None || native::structure(role).is_none() && !offers(node);
+                if passive && !holds && plain {
                     return false;
                 }
                 group = true;
@@ -841,12 +870,7 @@ pub(super) fn project<const MOTION: bool>(
             rect.x -= origin.x;
             rect.y -= origin.y;
         }
-        let style_node = if matches!(kind, Kind::Button | Kind::Pressable) {
-            let mut shown = item.children.iter().filter(|&&id| !scene.display_none(id));
-            shown.next().copied().unwrap_or(node)
-        } else {
-            node
-        };
+        let style_node = native::hover::caption(scene, kind, node);
         let font = scene
             .row::<exact_scene::Font>(style_node)
             .map(|(r, _)| r.size);
@@ -892,9 +916,9 @@ pub(super) fn project<const MOTION: bool>(
             use exact_core_engine::recovery::GroupKeys::{Column, Grid, Row};
             let own = || keyed.get_or_init(|| recovery::keyed(scene, companion));
             match role {
-                Role::Toolbar | Role::Grid if own().contains(&node) => None,
+                Role::Toolbar | Role::Grid | Role::Radiogroup if own().contains(&node) => None,
                 Role::Toolbar if authored.state & state::VERTICAL != 0 => Some(Column),
-                Role::Toolbar => Some(Row),
+                Role::Toolbar | Role::Radiogroup => Some(Row),
                 Role::Grid => Some(Grid),
                 _ => None,
             }

@@ -64,7 +64,7 @@ pub(in super::super) struct Frame {
     // None retains the presented ground. One native-endian RGB24 word fills the viewport.
     pub background: Option<Background>,
     #[cfg(feature = "uniform")]
-    pub sheets: Vec<uniform::Sheet>,
+    pub sheets: uniform::Sheets,
     pub size: (u32, u32),
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     pub projections: Vec<canvas::Layer>,
@@ -89,6 +89,7 @@ pub(in super::super) struct Frame {
     /// The elements around a box with an exit that have left the scene.
     pub lost: Vec<motion::Element>,
     pub details: details::Details,
+    pub actions: actions::Actions,
     pub blur: Option<crate::host::Editor>,
     pub aim: Vec<(u32, crate::host::Aimed)>,
 }

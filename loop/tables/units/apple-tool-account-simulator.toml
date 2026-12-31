@@ -70,6 +70,8 @@ paths = [
   "modules/schema/src/local/install/documents/TextDocuments.swift",
   "modules/schema/src/local/install/documents/text.contract",
   "modules/schema/src/local/install/process/build.contract",
+  "modules/schema/src/local/install/speech/both.contract",
+  "modules/schema/src/local/install/speech/meeting.contract",
   "plan/build/product.rs",
   "scene/tables/scene.json",
   "session/ios/src",

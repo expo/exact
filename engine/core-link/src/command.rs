@@ -11,6 +11,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-accent-color", link::plan_uses_accent_color),
     ("--has-access-actions", features::swipes::android_actions),
     ("--has-access-sets", features::access_sets),
+    ("--has-animation-start", link::plan_uses_animation_start),
     ("--has-app-sources", features::has_app_sources),
     ("--has-atom-faces", features::atom_faces),
     ("--has-atom-press", features::atom_press),
@@ -70,6 +71,13 @@ const FLAGS: &[(&str, Predicate)] = &[
         features::calls_command(plan, exact_plan::FORGET)
     }),
     ("--has-frame-counts", features::host_facts::reads_frames),
+    ("--has-frame-forms", |plan| {
+        plan.nodes.iter().any(|node| {
+            node.node_type == features::vocab::NodeType::WebView as u8
+                && features::handles(plan, &node, exact_plan::EventKind::Navigate)
+                && !link::reader::web_page(plan, &node)
+        })
+    }),
     ("--has-frame-tabs", link::reader::tabs),
     ("--has-frames", link::reader::selected),
     ("--has-full-size-sheets", |plan| {
@@ -138,6 +146,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-player-events", native_tables::uses_player_events),
     ("--has-point-reads", exact_core_plan::reads_points),
     ("--has-pointer-events", link::android_pointer_events),
+    ("--has-pointer-facts", link::android_pointer_facts),
     ("--has-pointers", |plan| {
         let mut resources = plan.resources.iter();
         resources.any(|row| features::reads_pointers(plan, &row))
@@ -158,7 +167,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-popovers", |plan| {
         plan.bindings.iter().any(|b| b.is_prop(PropId::Popover))
     }),
-    ("--has-press-detail", |plan| plan.reads_mouse_record()),
+    ("--has-press-detail", |plan| plan.needs_press_detail()),
     ("--has-press-feedback", link::plan_uses_press_feedback),
     ("--has-progress", link::plan_uses_android_progress),
     ("--has-pull-refresh", link::plan_uses_refresh),

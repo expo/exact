@@ -424,7 +424,7 @@ fn seeded_linux_theme_icons_require_the_svg_loader() {
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn a_uniform_linux_app_has_its_own_program_and_asks_for_a_vulkan_driver() {
-    let source = b"component App:\n  view:\n    text \"Ready\"\n";
+    let source = b"component App:\n  view:\n    box width=20 height=20 translate=\"4px 0\" transition=\"translate 1s\"\n";
     for (renderer, mode) in [("platform", "local-stamp"), ("uniform", "local-cargo")] {
         let manifest = format!(
             r#"{{"app":{{"id":"org.example.alike","name":"Alike"}},"renderer":"{renderer}"}}"#
@@ -720,7 +720,7 @@ component Notes:
 }
 
 #[test]
-fn linux_opens_an_address_except_in_an_app_with_a_collection_or_reminders() {
+fn linux_opens_an_address_except_in_an_app_with_a_collection() {
     let source = r#"COLLECTION
 component App:
   action help:
@@ -742,15 +742,19 @@ component App:
         let (out, _) = run("exact check linux", files);
         (source, out)
     };
-    let (_, plain) = check("", r#"text "Ask""#);
-    assert_eq!(plain.exit_code, 0, "{:?}", plain.findings);
+    let reminder = "use cancelLocal from \"@exact/notifications\"";
+    let cancel = "button \"Clear\" press=clear";
+    for (head, last) in [("", r#"text "Ask""#), (reminder, cancel)] {
+        let (_, out) = check(head, last);
+        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    }
     let notes = "type Note = { id: string, title: string }\ncollection notes: Note key id origin";
     let list = r#"list virtualized=true height=96 estimated-item-height=48:
         for n in notes:
           text n.title"#;
-    let reminder = "use cancelLocal from \"@exact/notifications\"";
-    let cancel = "button \"Clear\" press=clear";
-    for (head, last) in [(notes, list), (reminder, cancel)] {
+    let both = format!("{reminder}\n{notes}");
+    let clear_and_list = format!("{cancel}\n      {list}");
+    for (head, last) in [(notes, list), (&*both, &*clear_and_list)] {
         let (source, out) = check(head, last);
         let [found] = &out.findings[..] else {
             panic!("{:?}", out.findings)

@@ -1055,11 +1055,7 @@ export async function welcome() {
         "{why}"
     );
     fs::write(&script, http.replace("exact:http", "exact:fetch")).unwrap();
-    let why = build(Options::development(true)).err().unwrap();
-    assert!(
-        why.contains("exact:fetch") && why.contains("exact:http"),
-        "{why}"
-    );
+    build(Options::development(true)).unwrap();
     fs::remove_file(script).unwrap();
     assert!(super::selected(app.path()).unwrap_err().contains("welcome"));
 }

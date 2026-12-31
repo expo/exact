@@ -324,6 +324,8 @@ fn a_check_without_a_host_judges_the_file_of_each_listed_platform() {
     assert_eq!(refusals(&app, None), []);
     manifest["host"]["windows"] = json!({});
     app.manifest(&manifest);
+    assert_eq!(refusals(&app, None), []);
+    app.write("count.android.contract", badge);
     let refused = [(UNSUPPORTED.to_owned(), "@exact/notifications".to_owned())];
     assert_eq!(refusals(&app, None)[..1], refused);
 }
@@ -514,7 +516,7 @@ fn a_check_without_a_host_blames_only_the_hosts_that_run_the_call() {
     assert!(!refusals(&app, Some("tvos")).is_empty());
     assert_eq!(refusals(&app, None), []);
 
-    let body = "    if page.platform == \"ios\" || page.platform == \"windows\":\n      setAppBadge(count=left)";
+    let body = "    if page.platform == \"ios\" || page.platform == \"android\":\n      setAppBadge(count=left)";
     let app = counted(body, "");
     let errors = contract::preflight(&app.0, None).unwrap_err();
     let hosts: Vec<_> = HOSTS
@@ -525,7 +527,7 @@ fn a_check_without_a_host_blames_only_the_hosts_that_run_the_call() {
                 .any(|e| e.remedy.contains(&format!("`{host}`")))
         })
         .collect();
-    assert_eq!((errors.len(), hosts), (1, vec![&"windows"]), "{errors:?}");
+    assert_eq!((errors.len(), hosts), (1, vec![&"android"]), "{errors:?}");
 }
 
 /// A fragment mounts a component whose call the first pass over the files does not see.

@@ -59,7 +59,7 @@ pub fn check_android(app: &Path, plan: &Plan, has_collection: bool, has_pack: bo
             "Android cannot use {file} with a collection yet; remove {file} or remove the collection declaration."
         ));
     }
-    if app.join("delivery.json").exists() {
+    if contract::delivery_file(app).exists() {
         return Err(format!(
             "Android cannot use {file} with signed updates yet; remove delivery.json or move the sources to app.ts."
         ));
@@ -69,7 +69,7 @@ pub fn check_android(app: &Path, plan: &Plan, has_collection: bool, has_pack: bo
             "Android cannot use {file} with a prebuilt host pack yet; build from an Exact checkout on macOS or Linux without --host-pack."
         ));
     }
-    if app.join("app.json").is_file() {
+    let manifest_json = if app.join("app.json").is_file() {
         let manifest = contract::Manifest::read(app)?;
         if manifest.json.pointer("/rust/module/package").is_some()
             && !exact_library_build::drawing_only_module(app)
@@ -84,7 +84,11 @@ pub fn check_android(app: &Path, plan: &Plan, has_collection: bool, has_pack: bo
             ));
         }
         exact_library_build::grants(&manifest.json)?;
-    }
+        manifest.json
+    } else {
+        serde_json::Value::Null
+    };
+    exact_library_build::check_service_grants(app, &manifest_json, Some(Host::Android))?;
     let contract_sources = exact_core_plan::app_sources(plan);
     let exported: Vec<String> = exact_library_build::check_all_sources(app, &contract_sources)?
         .into_iter()
@@ -113,6 +117,7 @@ pub struct Info {
     pub needs_ts: bool,
     pub sends_http: bool,
     pub plain_http: bool,
+    pub services: exact_library_build::ServicesNeed,
 }
 
 pub fn info(app: &Path, plan: &Plan, has_collection: bool, has_pack: bool) -> Result<Info> {
@@ -124,6 +129,7 @@ pub fn info(app: &Path, plan: &Plan, has_collection: bool, has_pack: bool) -> Re
             needs_ts: exact_core_plan::has_app_sources(plan),
             sends_http: false,
             plain_http: false,
+            services: exact_library_build::ServicesNeed::default(),
         });
     }
     check_android(app, plan, has_collection, has_pack)?;
@@ -134,12 +140,18 @@ pub fn info(app: &Path, plan: &Plan, has_collection: bool, has_pack: bool) -> Re
         || (exact_core_plan::has_app_sources(plan) && exact_library_build::uses_direct(app));
     let needs_ts =
         exact_core_plan::app_source_names(plan).any(|name| !exported.iter().any(|own| own == name));
+    let services = if has_app_code {
+        exact_library_build::services_need(app, &config)
+    } else {
+        exact_library_build::ServicesNeed::default()
+    };
     Ok(Info {
         has_app_code,
         is_kotlin: has_app_code && langs.iter().any(|(l, _)| *l == Language::Kotlin),
         needs_ts,
         sends_http: has_app_code && exact_library_build::sends(&config),
         plain_http: has_app_code && exact_library_build::plain_http(&config)? != PlainHttp::NONE,
+        services,
     })
 }
 
@@ -521,34 +533,9 @@ mod tests {
         fs::remove_file(dir.path().join("app.rs")).unwrap();
         fs::write(dir.path().join("app.c"), "EXACT_EXPORT(App, greeting);\n").unwrap();
         check_android(dir.path(), &two, false, false).unwrap();
-
-        // app.kt beside app.ts importing exact:app or exact:table is refused naming app.kt.
         fs::remove_file(dir.path().join("app.c")).unwrap();
-        fs::write(
-            dir.path().join("app.kt"),
-            "val exactApp = exactExport(::Notes, \"greeting\")\n",
-        )
-        .unwrap();
-        fs::write(
-            dir.path().join("app.ts"),
-            "import { best } from 'exact:app';\nexport function other() { return String(best()); }\n",
-        )
-        .unwrap();
-        let err = check_android(dir.path(), &one, false, false).unwrap_err();
-        assert!(err.contains("app.kt") && err.contains("exact:app"), "{err}");
-        fs::write(
-            dir.path().join("app.ts"),
-            "import { table } from 'exact:table';\nexport function other() { return String(table); }\n",
-        )
-        .unwrap();
-        let err = check_android(dir.path(), &one, false, false).unwrap_err();
-        assert!(
-            err.contains("app.kt") && err.contains("exact:table"),
-            "{err}"
-        );
-        fs::remove_file(dir.path().join("app.kt")).unwrap();
 
-        // Direct-only and unused-source + direct app.rs / app.c keep has_app_code = true in
+        // Direct-only and unused-source + direct app.rs / app.c / app.kt keep has_app_code = true in
         // info() and uses_any() when app.ts imports exact:app, and stay skipped when it does not.
         for (file, header) in [
             (
@@ -563,9 +550,18 @@ mod tests {
                 "app.c",
                 "EXACT_EXPORT_DIRECT(best);\nstatic double best(void) { return 1.0; }\n",
             ),
+            (
+                "app.kt",
+                "fun best(): Double = 1.0\nval exactApp = exactExport(direct = listOf(\"best\"))\n",
+            ),
+            (
+                "app.kt",
+                "fun best(): Double = 1.0\nval exactApp = exactExport(::Notes, \"desktopOnly\", direct = listOf(\"best\"))\n",
+            ),
         ] {
             let _ = fs::remove_file(dir.path().join("app.rs"));
             let _ = fs::remove_file(dir.path().join("app.c"));
+            let _ = fs::remove_file(dir.path().join("app.kt"));
             fs::write(dir.path().join(file), header).unwrap();
             fs::write(
                 dir.path().join("app.ts"),

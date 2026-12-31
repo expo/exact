@@ -1,13 +1,19 @@
 //! A linked presenter accepts only its own app and provider inputs (LLP 1231.000 D29).
 use super::*;
 use exact_module_schema::local::{
-    clipboard, links_call, local_network, provider_interface, request_slice, NOTIFICATIONS,
+    clipboard, links_call, local_network, login_item, provider_interface, request_slice,
+    NOTIFICATIONS,
 };
 
 pub fn reminders(plan: &Plan) -> bool {
     plan.modules
         .iter()
         .any(|m| provider_interface(plan.str(m.package)) == NOTIFICATIONS)
+}
+
+pub fn login_item(plan: &Plan) -> bool {
+    let mut modules = plan.modules.iter();
+    modules.any(|m| provider_interface(plan.str(m.package)) == login_item::PACKAGE_ID)
 }
 
 /// Whether the app calls the clipboard package or `copyText`.
@@ -124,9 +130,10 @@ pub struct WindowServices {
 }
 
 impl WindowServices {
-    /// A collection without reminders uses the clipboard.
-    pub fn select(reminders: bool, collection: bool, script: bool) -> Self {
-        if !reminders {
+    /// The row for an app with reminders, or with a collection that uses the clipboard.
+    pub fn select(plan: &Plan, collection: bool, script: bool) -> Self {
+        // app.ts brings the commands' dependencies, so its lockfiles fit both windows.
+        if !reminders(plan) {
             let (features, lock): (&[_], _) = match script {
                 false => (&["commands", "origin"], "commands-origin-Provider.lock"),
                 true => (
@@ -140,12 +147,29 @@ impl WindowServices {
                 uses: "the clipboard in an app with a collection",
             };
         }
-        let (features, lock): (&[_], _) = match (collection, script) {
-            (false, false) => (&["notifications"], "Provider.lock"),
-            (true, false) => (&["notifications", "origin"], "origin-Provider.lock"),
-            (false, true) => (&["notifications", "script"], "script-Provider.lock"),
-            (true, true) => (
+        let commands = match collection {
+            true => origin::commands(plan),
+            false => presenter::window_commands(plan),
+        };
+        let (features, lock): (&[_], _) = match (collection, script, commands) {
+            (false, false, false) => (&["notifications"], "Provider.lock"),
+            (false, false, true) => (&["commands", "notifications"], "commands-Provider.lock"),
+            (true, false, false) => (&["notifications", "origin"], "origin-Provider.lock"),
+            (true, false, true) => (
+                &["commands", "notifications", "origin"],
+                "commands-origin-Provider.lock",
+            ),
+            (false, true, false) => (&["notifications", "script"], "script-Provider.lock"),
+            (false, true, true) => (
+                &["commands", "notifications", "script"],
+                "script-Provider.lock",
+            ),
+            (true, true, false) => (
                 &["notifications", "script", "origin"],
+                "script-origin-Provider.lock",
+            ),
+            (true, true, true) => (
+                &["commands", "notifications", "script", "origin"],
                 "script-origin-Provider.lock",
             ),
         };
@@ -183,8 +207,9 @@ impl WindowServices {
             }
             _ => return None,
         };
-        let (reminds, collection) = (reminders(plan), data.collection.is_some());
-        (reminds || collection).then(|| Self::select(reminds, collection, data.module.is_some()))
+        let collection = data.collection.is_some();
+        (reminders(plan) || collection)
+            .then(|| Self::select(plan, collection, data.module.is_some()))
     }
 
     pub(super) fn collection(&self) -> bool {
@@ -202,20 +227,19 @@ impl WindowServices {
             let mut modules = plan.modules.iter();
             modules.any(|m| other(provider_interface(plan.str(m.package))))
         };
-        let omit = if reads_page(plan) {
+        let omit = if self.collection() && reads_page(plan) {
             "exactPage"
         } else if remote_images || !self.features.contains(&"account") && !plan.fetches.is_empty() {
             "network requests and remote images"
-        } else if !self.commands()
-            && (presenter::commands(plan).open_window || origin::commands(plan))
-        {
-            "commands such as openWindow, checkbox, select, title and aria-keyshortcuts"
         } else if self.features.contains(&"account") && images::pastes(plan) {
             "readImage"
         } else if presenter::commands(plan).open_window {
             "openWindow"
         } else if !plan.views.is_empty()
-            || uses(&|package| !matches!(package, NOTIFICATIONS | clipboard::PACKAGE_ID))
+            || uses(&|package| {
+                !matches!(package, NOTIFICATIONS | clipboard::PACKAGE_ID)
+                    && (self.collection() || package != login_item::PACKAGE_ID)
+            })
         {
             "other native modules and views"
         } else {
@@ -336,6 +360,11 @@ fn check_modules(app: &App, plan: &Plan) -> Result<(), String> {
                     || declared != local_network::NEARBY
                     || !plan.str(m.request).starts_with("schema:core:");
             }
+            if provider_interface(plan.str(m.package)) == login_item::PACKAGE_ID {
+                return !plan.str(m.package).starts_with("local/")
+                    || m.live != (declared == "loginItem")
+                    || !plan.str(m.request).starts_with("schema:core:");
+            }
             let own = plan.str(m.package).starts_with("local/");
             (m.live && !own)
                 || !(own || exact_core_plan::clipboard_module(plan, m))
@@ -343,7 +372,7 @@ fn check_modules(app: &App, plan: &Plan) -> Result<(), String> {
         })
     {
         return Err(
-            "Use Linux providers for the operations, streams and views of local modules, for local reminders and app badges, for the clipboard or for nearbyServices.".into(),
+            "Use Linux providers for the operations, streams and views of local modules, for local reminders and app badges, for the clipboard, for nearbyServices or for the login item.".into(),
         );
     }
     Ok(())
@@ -399,7 +428,7 @@ pub fn decode(bytes: &[u8], expected: [u8; 32]) -> Result<(App, Plan), String> {
         None => Plan::decode(bytes).map_err(|e| format!("{e:?}"))?,
     };
     header.app.payload = Some(Payload::Providers(linked));
-    Ok((validate_header::<false, true>(header, &plan)?, plan))
+    Ok((validate_header::<true, true>(header, &plan)?, plan))
 }
 
 /// Files the app can show, and the decoder of each module that owns them.

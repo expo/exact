@@ -62,6 +62,10 @@ mod artwork;
 mod choose;
 #[cfg(all(windows, feature = "clipboard-write"))]
 pub mod clipboard;
+#[cfg(all(windows, feature = "clipboard-read-image"))]
+use clipboard::data as clipboard_data;
+#[cfg(all(test, not(windows)))]
+mod clipboard_data;
 #[cfg(all(feature = "clipboard-read-image", any(windows, test)))]
 mod paste;
 #[cfg(feature = "artwork")]
@@ -94,8 +98,12 @@ mod playlist;
 pub use playlist::PlaylistNames;
 #[cfg(feature = "dialog-blur")]
 mod backdrop;
+#[cfg(any(feature = "taskbar-badge", feature = "reminders"))]
+pub mod badge;
 #[cfg(feature = "canvas-capture")]
 mod canvas_capture;
+#[cfg(any(test, all(windows, feature = "taskbar-badge")))]
+mod overlay;
 #[cfg(feature = "reminders")]
 pub mod reminders;
 #[cfg(feature = "modules")]
@@ -183,6 +191,8 @@ pub use reads::Host;
 pub use sources::Sources;
 #[cfg(feature = "surfaces")]
 pub use sources::SurfaceLibrary;
+#[cfg(all(feature = "authored-tests", any(windows, test)))]
+mod authored;
 #[cfg(feature = "web-pictures")]
 mod detail;
 #[cfg(all(test, feature = "web-pictures"))]
@@ -435,13 +445,43 @@ mod stream;
 #[cfg(all(windows, feature = "player"))]
 pub use stream::LocalTrack;
 
-/// A window grants either immutable snapshots or selected local handles.
+/// The player can open only the snapshots, handles or network addresses the window grants.
 #[cfg(feature = "player")]
 #[derive(Clone)]
 pub enum MediaFiles {
     Snapshots(AudioFiles),
+    #[cfg(feature = "video-feed")]
+    Online(
+        AudioFiles,
+        Arc<dyn Fn(&str) -> bool + Send + Sync + std::panic::RefUnwindSafe>,
+    ),
     #[cfg(windows)]
     Selected(Arc<HashMap<String, LocalTrack>>),
+}
+
+#[cfg(feature = "player")]
+impl MediaFiles {
+    /// Whether the player supplies the pictures of `key`.
+    #[cfg(feature = "video-feed")]
+    pub fn movie(&self, key: &str) -> bool {
+        key.starts_with("\0video/")
+    }
+
+    #[cfg(not(feature = "video-feed"))]
+    pub fn movie(&self, key: &str) -> bool {
+        let mime = match self {
+            Self::Snapshots(files) => files.get(key).map(|file| file.mime),
+            #[cfg(windows)]
+            Self::Selected(files) => files.get(key).map(|file| file.mime),
+        };
+        mime == Some("video/mp4")
+    }
+
+    /// Whether the window may open `source` as a network address.
+    #[cfg(feature = "video-feed")]
+    pub fn remote(&self, source: &str) -> bool {
+        matches!(self, Self::Online(_, permit) if permit(source))
+    }
 }
 
 #[cfg(any(feature = "loopback", feature = "global-shortcuts"))]
@@ -667,6 +707,9 @@ impl Program {
         if !cfg!(feature = "shell") && exact_core_plan::lists::uses_strip(&plan) {
             return Err("This display does not scroll sideways. Build exact-windows with --features shell, or omit virtualized=true from the list with display=\"flex\".".into());
         }
+        if !cfg!(feature = "shell") && exact_core_plan::lists::has_scroll_from_end(&plan) {
+            return Err("This display does not scroll sideways. Build exact-windows with --features shell, or remove scroll-start from the scroll.".into());
+        }
         let mut caption = false;
         for node in plan.nodes.iter() {
             use NodeType::*;
@@ -712,7 +755,7 @@ impl Program {
                 }
                 #[cfg(feature = "player")]
                 Some(Video) if video && !exact_core_plan::native_tables::is_audio(&plan, &node) => {
-                    video = false;
+                    video = C::DATA && cfg!(feature = "video-feed");
                 }
                 #[cfg(feature = "fields")]
                 Some(TextInput) if C::INPUTS != 0 => (),
@@ -741,12 +784,17 @@ impl Program {
         let linked = _calls.modules();
         #[cfg(not(feature = "modules"))]
         let linked = false;
-        if !linked && !plan.modules.is_empty() {
+        if !linked
+            && plan
+                .modules
+                .iter()
+                .any(|row| !exact_core_plan::clipboard_module(&plan, &row))
+        {
             return Err("Windows preview cannot load native modules".into());
         }
         let mut command = None;
         exact_core_plan::any_command(&plan, |name, arity| match (name, arity) {
-            ("focus" | "setLocale", 1)
+            ("focus" | "haptic" | "setLocale", 1)
             | ("setMode", 2)
             | ("preventDefault" | "stopPropagation", 0)
             | ("scrollIntoView", 4)
@@ -762,7 +810,7 @@ impl Program {
             ("setRangeText", 2 | 4 | 5) if C::INPUTS != 0 => false,
             #[cfg(feature = "forms")]
             ("setSelectionRange", 3 | 4) | ("setRangeText", 2 | 4 | 5) if C::FORMS => false,
-            ("copyText", 1) if writer => false,
+            (name, 1) if writer && exact_core_plan::clipboard_command(&plan, name) => false,
             #[cfg(feature = "outside")]
             ("showFile", 2) if C::OUTSIDE && C::FILE_VIEWER => false,
             #[cfg(feature = "outside")]
@@ -975,9 +1023,8 @@ pub struct Message {
     /// The menu of a button that the system closed, and the row that the person picked in it.
     #[cfg(all(windows, feature = "tray"))]
     popover: Option<win32::popover::Closed>,
-    /// The number of a test driver's request to keep the window still.
     #[cfg(all(windows, feature = "authored-tests"))]
-    hold: Option<usize>,
+    request: Option<win32::observations::Request>,
     window: Targets,
     version: u64,
     #[cfg(feature = "motion")]
@@ -1073,14 +1120,28 @@ impl Display {
 }
 
 impl<C: Sources> Display<C> {
+    /// The videos that have a player.
+    #[cfg(feature = "video-feed")]
+    pub fn active_videos(&self) -> Vec<u32> {
+        self.host
+            .presented()
+            .map_or_else(Vec::new, |frame| frame.active_videos(self.host.companion()))
+    }
+
+    /// How the layout maps to the pixels of the last frame.
+    #[cfg(feature = "player")]
+    pub fn grid(&self) -> display::frame::Grid {
+        display::frame::Grid::new(self.host.size(), self.view.shown)
+    }
+
     /// How many pixels of the last frame the box of `node` covers.
     #[cfg(feature = "player")]
     pub fn box_size(&self, node: u32) -> (u32, u32) {
-        let shown = self.view.shown;
-        let Some(item) = self.host.snapshot().item(node).filter(|_| shown.0 != 0) else {
+        let shown = self.view.shown.0 != 0;
+        let Some(item) = self.host.snapshot().item(node).filter(|_| shown) else {
             return (0, 0);
         };
-        let (x, y) = display::frame::Grid::new(self.host.size(), shown).scale();
+        let (x, y) = self.grid().scale();
         let pixels = |length: f32, scale: f32| (length * scale).round() as u32;
         (pixels(item.node.width, x), pixels(item.node.height, y))
     }
@@ -1137,7 +1198,10 @@ impl<C: Sources> Display<C> {
             labels
         });
         #[cfg(all(windows, feature = "uniform"))]
-        let prepare = uniform::measure;
+        let prepare = {
+            let fonts = calls.fonts().cloned();
+            move |engine: &mut _| uniform::measure(engine, fonts)
+        };
         #[cfg(not(all(windows, feature = "uniform")))]
         let prepare = |_: &mut _| ();
         // The first requests of the page can depend on the turn of the display, and on the

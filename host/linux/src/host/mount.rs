@@ -109,6 +109,8 @@ impl<
         Self {
             #[cfg(feature = "status-item")]
             placed: status::uses(engine.plan()).then(Default::default),
+            #[cfg(feature = "text-cuts")]
+            cuts: exact_core_engine::Cuts::of(engine.plan()),
             engine,
             #[cfg(all(target_os = "linux", feature = "signed-live"))]
             delivery: None,

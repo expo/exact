@@ -39,10 +39,11 @@ final class SceneImageView: UIImageView {
   #if UNIFORM
     /// The renderer resamples the whole picture, whatever its fit is.
     private static let wholeFit: UInt32 = 4
-    /// What the renderer draws in place of this view, by the name that the scene gives it.
+    /// What the renderer draws in place of this view, by the name that the scene gives it. A template
+    /// without a tint has the colour that UIKit gives it.
     var uniformPicture: (source: String, image: CGImage)? {
-      guard kind != 2, authoredTint == nil, let image = displayedImage,
-        image.renderingMode != .alwaysTemplate, let pixels = image.cgImage
+      guard kind != 2, let image = displayedImage,
+        image.renderingMode != .alwaysTemplate || authoredTint != nil, let pixels = image.cgImage
       else { return nil }
       return (source, pixels)
     }
@@ -50,13 +51,13 @@ final class SceneImageView: UIImageView {
   private func refreshBitmap() {
     lastBlurBounds = bounds.size
     var image = displayedImage ?? standIn(self)?.0
+    #if UNIFORM
+      if uniformPicture != nil { image = nil }
+    #endif
     if let blur = imageBlur, let original = image, !bounds.isEmpty {
       image = blur.render(original, bounds.size, contentMode) ?? original
     }
     if kind == 1, authoredTint != nil { image = image?.withRenderingMode(.alwaysTemplate) }
-    #if UNIFORM
-      if uniformPicture != nil { image = nil }
-    #endif
     if let backdrop { backdrop.1.image = image } else { super.image = image }
   }
   override func didMoveToWindow() {

@@ -456,6 +456,16 @@ impl Lowerer<'_> {
                 handlers.push((EventKind::Change, self.bind_selection(a)?, vec![]));
                 return Ok(());
             }
+            "bind" if crate::menus::literal(siblings, "role") == Some("menu") => {
+                if !self
+                    .list_actions
+                    .targets
+                    .contains_key(&(a.span, self.list_actions.instance))
+                {
+                    return err("lower-attr-tag", "Menu `bind` needs a list with `bind` and `contextPopover` naming this menu. Give a button in it a `ListActionEvent` handler.", a.span);
+                }
+                return Ok(());
+            }
             "delete" if tag == "list" => {
                 bindings.push(self.selection_binding(a, siblings, scope, locals)?);
                 return self.handler(tag, "delete", None, a, scope, locals, handlers);

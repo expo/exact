@@ -55,14 +55,15 @@ pub use native::{
     admit_appkit, admit_appkit_with_sites, admit_ios, admit_ios_account, admit_ios_product,
     admit_ios_with_sites, android_presenter_refusals, android_target, app_clipboard_writer,
     app_manifest, check_android_commands, check_android_source_plan, clipboard_writer,
-    each_uikit_style, emit, emit_android, emit_appkit, emit_appkit_development, emit_apple_product,
-    emit_apple_with_sites, emit_images, emit_images_tier2, emit_module_development, emit_native,
-    emit_native_with_colours, emit_tier2, emit_uikit, emit_uikit_development, enable_plan_updates,
-    length_refusals, linked_styles, paint_refusal, reads_update_length, refused_filter,
-    uikit_filter_repair, uikit_paint_repair, unlinked_uikit_paint, AppkitGaps, IosArchive,
-    PaintGap, PresenterRefusal, PresenterRefusal as AndroidPresenterRefusal, ProductGaps,
-    ANDROID_FILTER_REPAIR, ANDROID_STYLES, COMPOSITION_START_REPAIR, COMPUTED, FILTER_VALUE,
-    MOTION_REPAIR, MOTION_THEN_REPAIR, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
+    each_appkit_style, each_uikit_style, emit, emit_android, emit_appkit, emit_appkit_development,
+    emit_apple_product, emit_apple_with_sites, emit_images, emit_images_tier2,
+    emit_module_development, emit_native, emit_native_with_colours, emit_tier2, emit_uikit,
+    emit_uikit_development, enable_plan_updates, length_refusals, linked_styles, paint_refusal,
+    reads_update_length, refused_filter, uikit_filter_repair, uikit_paint_repair,
+    unlinked_uikit_paint, AppkitGaps, IosArchive, PaintGap, PresenterRefusal,
+    PresenterRefusal as AndroidPresenterRefusal, ProductGaps, ANDROID_FILTER_REPAIR,
+    ANDROID_STYLES, COMPOSITION_START_REPAIR, COMPUTED, FILTER_VALUE, MOTION_REPAIR,
+    MOTION_THEN_REPAIR, UIKIT_FILTER_REPAIR, UIKIT_PAINT_REPAIR,
 };
 use native::{emit_for, NativeTarget};
 mod open_colours;
@@ -377,7 +378,12 @@ fn link_product<const EMIT: bool>(
     if any || p.fetches.iter().any(|row| !p.str(row.body).is_empty()) {
         out.push_str(exact_plan::code_links::REQUEST_BODIES);
     }
-    if any || exact_core_plan::needs_live_time(has) {
+    let timed_panel = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
+        && exact_core_plan::visibility::timed(p);
+    if any || timed_panel {
+        out.push_str(exact_plan::code_links::VISIBILITY_MOTION);
+    }
+    if any || timed_panel || exact_core_plan::needs_live_time(has) {
         out.push_str(exact_plan::code_links::LIVE_TIME);
     }
     if any || exact_core_plan::needs_transitions(has) {
@@ -420,6 +426,9 @@ fn link_product<const EMIT: bool>(
     }
     if any || has("style.fit") {
         out.push_str(exact_plan::code_links::TEXT_FIT);
+    }
+    if any || has("style.view_that_fits") {
+        out.push_str(exact_plan::code_links::VIEW_THAT_FITS);
     }
     if any
         || has("style.font_variant_caps")

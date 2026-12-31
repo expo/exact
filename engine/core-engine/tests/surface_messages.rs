@@ -650,6 +650,10 @@ theme
     when palette=vivid: Canvas
   Canvas = light-dark(#fefefe, #010203)
   AccentColor = light-dark(oklch(0.5 0.1 hue), #66aaff)
+  host = -exact-platform-color(ios systemTealColor, web var(--ink), light-dark(#30b0c7, #40c8e0))
+  hosts = #c8102e
+    when palette=vivid: -exact-platform-color(macos systemRedColor, #ff383c80)
+  Field = -exact-platform-color(ios secondarySystemFillColor, light-dark(#e5e5ea, #3a3a3c))
 ";
     let source = r##"component App:
   action more:
@@ -678,7 +682,16 @@ component Pairs:
       box background-color="board" width=20 height=20
       box background-color="ink" width=20 height=20
       box background-color="AccentColor" width=20 height=20
-      canvas surface=board(a=color("board"), b=color("ink"), c=color("AccentColor")) width=20 height=20
+      box background-color="host" width=20 height=20
+      box background-color="hosts" width=20 height=20
+      box background-color="Field" width=20 height=20
+      canvas surface=board(a=color("board"), b=color("ink"), c=color("AccentColor"), d=color("host"), e=color("hosts"), f=color("Field")) width=20 height=20
+      text "Board" color="board"
+      text "Ink" color="ink"
+      text "Accent" color="AccentColor"
+      text "Host" color="host"
+      text "Hosts" color="hosts"
+      text "Field" color="Field"
 "##;
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app.contract");
@@ -729,6 +742,20 @@ component Pairs:
             let boxes: Vec<_> = boxes.collect();
             assert_eq!(drawn[..2].concat(), boxes, "{press} dark={dark}");
             assert_eq!(drawn[2], [boxes[1]], "{press} dark={dark}");
+            let texts = scene.all_reading_order().into_iter().filter_map(|node| {
+                let (ink, _) = scene.row::<exact_scene::TextColour>(node)?;
+                let (_, text) = scene.row::<exact_scene::Text>(node)?;
+                let of = ["Board", "Ink", "Accent", "Host", "Hosts", "Field"]
+                    .iter()
+                    .position(|name| text == name)?;
+                Some((of, [ink.light, ink.dark][usize::from(dark)]))
+            });
+            let texts: Vec<_> = texts.collect();
+            assert_eq!(texts.len(), 12);
+            for (at, (of, ink)) in texts.into_iter().enumerate() {
+                let shown = boxes[at / 6 * 6 + of];
+                assert_eq!(ink, shown, "text {at} {press} dark={dark}");
+            }
             seen.insert(boxes);
         }
     }

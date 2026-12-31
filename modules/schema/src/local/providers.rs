@@ -377,7 +377,15 @@ pub fn recording_schema(
     match target {
         Target::Ios | Target::Macos => allowed.push((media::VIDEO, media::VIDEO_CALLS)),
         Target::Android => {
-            allowed.push((media::VIDEO, &[media::START_VIDEO, media::STOP_VIDEO]));
+            let mute = plan.modules.iter().any(|row| {
+                plan.str(row.package) == id && plan.str(row.declared) == media::MUTE_VIDEO
+            });
+            let calls = if mute {
+                media::VIDEO_CALLS
+            } else {
+                &[media::START_VIDEO, media::STOP_VIDEO]
+            };
+            allowed.push((media::VIDEO, calls));
             allowed.push((media::STILL, &[media::STILL_PHOTO]));
         }
         _ => {}
@@ -398,6 +406,7 @@ pub fn recording_schema(
     for view in &mut schema.views {
         if target == Target::Ios {
             view.events.retain(|event| event.name != "settingschange");
+            view.props.retain(|prop| prop.name != "frameRate");
         }
         view.props
             .retain(|p| !media::WEB_VIEW_PROPS.contains(&p.name.as_str()));

@@ -1132,8 +1132,15 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   that also paints frames. Keep `DESKTOP_AUDIO` closed to video.
   Require `Sources::VIDEO`, the window's file map and the same
   playback bindings as audio. Permit an audio site and a video site
-  in separate branches. Mount only one media element at a time.
-  Use an MP4 snapshot for video. Reject a mismatched file type.
+  in separate branches of Player. Player mounts one media element
+  at a time and takes an MP4 snapshot for video. Reject a mismatched file type.
+  In a packaged video app (LLP 1271.000), give each of up to four
+  visible videos a worker. Use the painter when several share the
+  window. Key frames by node, generation and source so two rows can
+  play the same address independently. Retire the worker when a row
+  leaves and cancel outstanding reads when the source changes. A video
+  alone on the page keeps its worker out of view, as the audio and the
+  clock of one clip go on there. An empty address gets no worker.
   Ask the player for each new video frame even when the window caches
   still pictures. Keep the still decoder for the other sources.
   [Check](../host/windows/app/tests/artwork.rs) that a PNG mounted after
@@ -5763,7 +5770,12 @@ DirectWrite supplies its own boundaries independently of the bitmap feature.
 By default use the first run for a paragraph. Center a single line on a button.
 Read the first baseline and round the measured extent up to whole layout pixels.
 Use [ink bounds](https://learn.microsoft.com/en-us/windows/win32/api/dwrite/ns-dwrite-dwrite_overhang_metrics)
-with two pixels for rasterization. On the first software draw allocate a
+with two pixels for rasterization. For a label with an underline or
+line-through on any run, include the text bounds before scaling.
+DirectWrite omits both decorations from glyph ink. Check the underline
+on a word without descenders at 96, 144 and 240 DPI
+(`seeded_underlines_survive_display_scaling`).
+On the first software draw allocate a
 256 KiB color bitmap and a 256 KiB readback buffer for the window. Use
 1,024 × 64 tiles to draw a short centered line in an 800-pixel window
 in one pass. Align the columns

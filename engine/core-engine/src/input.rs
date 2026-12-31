@@ -9,6 +9,7 @@ mod delivery;
 pub(crate) mod fields;
 #[cfg(any(
     all(exact_native, exact_android_frames),
+    exact_reader_links,
     exact_reader_lost,
     feature = "document-reader"
 ))]
@@ -391,11 +392,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let ends = false;
             // Nobody gives this input, so an inert or a disabled element hears it too.
             #[cfg(feature = "intersections")]
-            let ends =
-                ends || matches!(action, FieldAction::Intersect { .. } | FieldAction::Resize);
+            let ends = ends
+                || matches!(
+                    action,
+                    FieldAction::Intersect { .. } | FieldAction::Resize | FieldAction::Truncation
+                );
             let kind = match action {
                 #[cfg(feature = "intersections")]
-                FieldAction::Intersect { .. } | FieldAction::Resize => None,
+                FieldAction::Intersect { .. } | FieldAction::Resize | FieldAction::Truncation => {
+                    None
+                }
                 #[cfg(feature = "context-input")]
                 FieldAction::ContextMenu => None,
                 FieldAction::Hover(..) => None,
@@ -778,7 +784,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 motion,
                 position,
             } => {
-                let result = self.scroll_event(*node, *motion, writes);
+                let result = self.scroll_event(*node, *motion, position.is_none(), writes);
                 *position = result.ok().flatten();
                 result.map_or_else(|v| v, |_| Verdict::Accepted)
             }

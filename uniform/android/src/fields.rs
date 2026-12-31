@@ -130,7 +130,7 @@ impl Fields {
                     kind: 0,
                     source: source(drawing.node),
                     fit: 1,
-                    tinted: false,
+                    tint: None,
                     extend: 0,
                 }))),
                 clip: drawing.clip,
@@ -144,6 +144,8 @@ impl Fields {
                 font: None,
                 heading: None,
                 colour: None,
+                roles: Default::default(),
+                inks: vec![],
                 drawn_by_role: None,
                 unread: None,
             };
@@ -228,6 +230,8 @@ mod tests {
             font: None,
             heading: None,
             colour: None,
+            roles: Default::default(),
+            inks: vec![],
             figure: None,
             drawn_by_role: Some(RoleDrawing {
                 role: exact_scene::Kind::Field.role(),

@@ -50,6 +50,7 @@ read_plan_features() {
         has_font_typography:--has-font-typography \
         has_fonts:--has-fonts \
         has_frame_counts:--has-frame-counts \
+        has_frame_forms:--has-frame-forms \
         has_frame_tabs:--has-frame-tabs \
         has_frames:--has-frames \
         has_full_size_sheets:--has-full-size-sheets \
@@ -70,6 +71,7 @@ read_plan_features() {
         has_key_routes:--has-key-routes \
         has_key_shortcuts:--has-key-shortcuts \
         has_keyboard_dismissal:--has-keyboard-dismissal \
+        has_animation_start:--has-animation-start \
         has_keyframes:--has-keyframes \
         has_layout_motion:--has-layout-motion \
         has_line_room:--has-line-room \
@@ -99,6 +101,7 @@ read_plan_features() {
         has_paragraphs:--has-paragraphs \
         has_player_events:--has-player-events \
         has_pointer_events:--has-pointer-events \
+        has_pointer_facts:--has-pointer-facts \
         has_pointers:--has-pointers \
         has_popover_anchor:--has-popover-anchor \
         has_popovers:--has-popovers \
