@@ -5404,9 +5404,12 @@ component App:
 Resources that read a `latest-value` stream with the same arguments share one
 call of your provider and take each value together. This holds on iOS, macOS,
 tvOS, Android, Windows and the web, and in `exact test`. Linux has no module
-streams. The list and the count below both ask for every bird, so Exact calls
-`observeDeck` once. A search gives the list a call of its own, and the count
-keeps the first one. The first call ends when neither reads it.
+streams.
+
+In this example, the app defines the `observeDeck` stream and its result type
+`DeckPage` in `modules/cards`. The list and the count both ask for every bird,
+so Exact calls `observeDeck` once. A search gives the list a call of its own,
+and the count keeps the first one. The first call ends when neither reads it.
 
 Declare the stream in `modules/cards/module.contract`.
 
