@@ -674,30 +674,25 @@ fn every_command_explains_a_shape_as_the_check_does() {
         (guide.to_owned(), renamed.as_str()),
         (component(guide), TASKS),
     ] {
+        let checked = tasks(&contract);
+        backend(&checked, api);
+        let named = check(&checked);
+        // `exact test` stops at the first error of a contract.
+        let first = named.findings[0].message.split(" [type-").next().unwrap();
+        let want = fix(&checked, &named);
         for command in commands {
             let app = tasks(&contract);
             backend(&app, api);
             fs::write(app.path().join("app.test.contract"), tests).unwrap();
-            let checked = check(&app);
-            let named: Vec<_> = checked.findings.iter().map(|d| &d.message).collect();
             let args: Vec<String> = command.split(' ').map(Into::into).collect();
             let found = exact_cli::run(&args, app.path());
             let said = said(&found);
             assert_eq!(found.verdict, Verdict::Findings, "{command}: {said}");
             assert!(!said.contains("TypeScript type check"), "{command}: {said}");
-            // `exact test` stops at the first error of a contract.
-            let first = named[0].split(" [type-").next().unwrap();
             assert!(said.contains(first), "{command}: {said}");
-            assert_eq!(fix(&app, &found), fix_of(&contract, api), "{command}");
+            assert_eq!(fix(&app, &found), want, "{command}");
         }
     }
-}
-
-/// What `exact check` and `exact fix` make of `contract`.
-fn fix_of(contract: &str, api: &str) -> String {
-    let app = tasks(contract);
-    backend(&app, api);
-    fix(&app, &check(&app))
 }
 
 #[test]
