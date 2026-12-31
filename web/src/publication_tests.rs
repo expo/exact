@@ -30,6 +30,7 @@ fn appending_tab_keys_does_not_double_a_large_document() {
     let mut html = vec![b'x'; size];
     let script = crate::tab_keys::Script {
         keys: Some(crate::tab_keys::Keys::Tabs),
+        groups: [true; exact_kernel_style::ROLE_KEYS.len()],
         press: false,
         menu: false,
         fieldset: false,
