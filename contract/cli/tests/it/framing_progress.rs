@@ -262,3 +262,36 @@ fn a_stopped_compile_keeps_the_records_before_it() {
     assert!(kept.contains("\"phase\":\"check\""), "{kept}");
     assert!(!kept.contains("\"ended\":\"check\""), "{kept}");
 }
+
+/// The refusal needs neither the copies past the look ahead nor the checks after it. One of
+/// these walks each fill again without a limit, so it would not end at this depth. An error
+/// found before the limit is still reported.
+#[test]
+fn a_page_far_past_the_copy_limit_is_refused_after_one_expansion() {
+    let leaf = "text(\"secret words\")";
+    let pad = "  ".repeat(3 + 14);
+    let wide = format!("column:\n{}", format!("{pad}  {leaf}\n").repeat(8));
+    let source = page(14).replace(leaf, wide.trim_end()).replacen(
+        "    column:\n",
+        "    column:\n      Missing()\n",
+        1,
+    );
+    let refused = check(&source, Some("progress"));
+    assert!(!refused.status.success());
+    let answer: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    let errors = answer["diagnostics"].as_array().unwrap();
+    let ids: Vec<_> = errors.iter().map(|e| e["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["syntax-unknown-component", "syntax-inline-copies"]);
+    let line = source.lines().position(|l| l == format!("{pad}column:"));
+    assert_eq!(errors[1]["line"], line.unwrap() + 1);
+    let message = errors[1]["message"].as_str().unwrap();
+    assert!(message.contains("several places: `Wrap`."), "{message}");
+
+    let (records, _) = split(&refused);
+    let expansions: Vec<&Value> = records.iter().filter(|r| r["sites"].is_u64()).collect();
+    let ended = expansions.iter().filter(|r| !r["expanded"].is_null());
+    assert_eq!(ended.count(), 1, "{records:?}");
+    assert!(expansions
+        .iter()
+        .all(|r| r["sites"].as_u64() <= Some(8_192)));
+}

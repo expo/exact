@@ -325,10 +325,7 @@ fn serve<const MOTION: bool, D: Store>(
         session,
         input: channels.input.clone(),
         size,
-        view: Display {
-            media: (!catalogue.is_empty() || !images.empty()).then(Box::default),
-            ..Default::default()
-        },
+        view: Display::showing(!catalogue.is_empty() || !images.empty()),
     };
     host.settle()?;
     // The engine refuses a write until its first read is answered, so no control shows before.
@@ -698,6 +695,14 @@ fn keyed(name: &str, args: &[Value]) -> bool {
 }
 
 impl Display {
+    /// A view with no scene yet, of an app that shows `pictures` or of one that shows none.
+    pub(super) fn showing(pictures: bool) -> Self {
+        Self {
+            media: pictures.then(Box::default),
+            ..Default::default()
+        }
+    }
+
     #[cfg(feature = "tray")]
     pub(super) fn statuses(&self) -> &[crate::host::status::Status] {
         self.placed.as_ref().map_or(&[], |placed| placed.status())

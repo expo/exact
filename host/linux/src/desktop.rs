@@ -128,8 +128,8 @@ use crate::{settings, Http};
 use announce::announce;
 use exact_linux_api as api;
 use exact_scene::Kind;
-#[cfg(all(feature = "reads", feature = "picture-cache"))]
-pub use folders::cached_reads;
+#[cfg(feature = "reads")]
+pub use folders::reads;
 pub(crate) use folders::*;
 use futures_channel::mpsc::{unbounded, UnboundedSender};
 use futures_util::{
