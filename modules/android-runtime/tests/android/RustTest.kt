@@ -93,8 +93,8 @@ private class Session(name: String) {
 
     fun fail(how: String) = call("fail") { list(listOf(how), 1) { record(1) { text(it) } } }
 
-    fun open(stream: String, page: Page, how: String, count: Int = 6, left: Boolean = false) =
-        call(stream, "feed", page, left) {
+    fun open(stream: String, page: Page, how: String, count: Int = 6, left: Boolean = false, beside: Boolean = false) =
+        call(stream, "feed", page, left, beside) {
             list(listOf(how), 1) {
                 record(2) {
                     number(count.toDouble())
@@ -333,6 +333,28 @@ private fun bytesCrossBesideTheValue() {
     session.close()
 }
 
+private fun binaryFramesFollowTheReadersEncoding() {
+    for (beside in listOf(false, true)) {
+        val session = Session("frames-$beside")
+        val page = Page()
+        val stream = session.open("frames", page, "run", count = 13, beside = beside)
+        for (index in 1..13) {
+            val (frame, taken) = page.hold()
+            if (index == 1) session.sent(3)
+            val expected = Answer(beside).apply {
+                record(2) {
+                    bytes(byteArrayOf(-1, 0, index.toByte()))
+                    text("notes")
+                }
+            }.finish()
+            check(frame.contentEquals(expected)) { "wrong encoding for frame $index with beside=$beside" }
+            taken.resume(Unit)
+            if (index == 13) check(stream.bytes().contentEquals(frame))
+        }
+        session.close()
+    }
+}
+
 private fun aLosslessStreamWaitsForThePage() {
     val session = Session("lossless")
     val page = Page()
@@ -503,6 +525,7 @@ fun main() {
     aCancelledCallLeavesTheThreadToTheNext()
     aPanicEndsTheProvider()
     aProviderEndsOnItsOwnThread()
+    binaryFramesFollowTheReadersEncoding()
     aLosslessStreamWaitsForThePage()
     theOtherStreamsLetTheOldestValueGiveWay()
     aClosedPageFreesAWaitingSender()

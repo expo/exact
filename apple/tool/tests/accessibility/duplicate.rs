@@ -293,6 +293,7 @@ struct ExactIdentifierCursor *exact_session_identifiers(void *session, struct Ex
 import UIKit
 
 @inline(__always) func isSceneContentPublisher(_ view: UIView) -> Bool { view is SceneContent }
+@inline(__always) func givesTestList(_ view: UIView) -> Bool { false }
 func argument(_ name: String) -> String? { nil }
 
 final class Revision {

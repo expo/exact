@@ -320,7 +320,7 @@ fn only_box_lists_extend_the_transform_row() {
     let dir = tempfile::tempdir().unwrap();
     let (header, _) = scene_headers(false, false, true, true, false, false);
     std::fs::write(dir.path().join("Scene.h"), header).unwrap();
-    let standalone = |plan: &exact_plan::Plan, lists: bool, transitions: bool| {
+    let standalone = |plan: &exact_plan::Plan, lists: bool, transitions: bool, tilt: bool| {
         use crate::build::swift_link;
         let mut own = Selected::of(&BuildAction::LinkOwn(Own::Core));
         own.configure_plan_providers(plan, &serde_json::json!({}), (false, false, false))
@@ -347,6 +347,7 @@ fn only_box_lists_extend_the_transform_row() {
         );
         assert_eq!(bridge.contains("EXACT_BOX_TRANSFORMS"), lists);
         assert_eq!(bridge.contains("EXACT_LIST_TRANSITIONS"), transitions);
+        assert_eq!(sources.iter().any(|p| p.ends_with("BoxTilt.swift")), tilt);
         assert_eq!(
             args.iter().any(|a| a.contains("exact_list_transitions")),
             transitions
@@ -369,7 +370,7 @@ fn only_box_lists_extend_the_transform_row() {
                 .success());
         }
     };
-    standalone(&animated, true, false);
+    standalone(&animated, true, false, false);
     let separate = contract::compile(
         r#"component App:
   view:
@@ -379,13 +380,23 @@ fn only_box_lists_extend_the_transform_row() {
 "#,
     )
     .unwrap();
-    standalone(&separate, true, false);
+    standalone(&separate, true, false, false);
+    let mixed = contract::compile(
+        r#"component App:
+  view:
+    column transform="rotateY(4deg)":
+      box transform="skewX(5deg)" transition="transform 1s"
+"#,
+    )
+    .unwrap();
+    standalone(&mixed, true, true, true);
     let error = host().emit(&animated).err().expect("no embedded player");
     assert!(error.to_string().contains("`transform`"), "{error}");
     for (style, uses) in [
         ("", false),
         ("rotate=\"5deg\"", false),
         ("transform=\"skewX(5deg)\"", true),
+        ("transform=\"rotateY(6deg)\"", true),
         (
             r#"transform="skewX(5deg)" transition="transform 300ms""#,
             true,
@@ -394,8 +405,16 @@ fn only_box_lists_extend_the_transform_row() {
         let plan =
             contract::compile(&format!("component App:\n  view:\n    box {style}\n")).unwrap();
         let transitions = style.contains("transition=");
-        standalone(&plan, uses, transitions);
+        let tilt = style.contains("rotateY");
+        standalone(&plan, uses, transitions, tilt);
         let bindings = host().emit(&plan).unwrap();
+        assert_eq!(
+            bindings
+                .required_sources
+                .iter()
+                .any(|p| p.ends_with("BoxTilt.swift")),
+            tilt
+        );
         assert_eq!(
             bindings.required_cfgs.contains(&"exact_list_transitions"),
             transitions

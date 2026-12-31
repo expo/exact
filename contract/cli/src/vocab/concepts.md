@@ -85,7 +85,8 @@ component App
 - `scroll-snap-stop="always"` stops a flick at the next element on the web, iOS, macOS, Android, Linux
   and Windows.
 - `scrollsnapchange=settled` tells an action which element the scroll came to rest on:
-  `action settled(e: SnapEvent)` reads `e.snapTargetInline?.id`. Web, standalone iOS apps, macOS and Android.
+  `action settled(e: SnapEvent)` reads `e.snapTargetInline?.id`. Web, standalone iOS apps, macOS, Android
+  and Windows.
 
 ## rich-text: a highlighted or pressable word in a paragraph
 names: runs, highlight, attributed-string, inline-link

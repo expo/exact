@@ -6,6 +6,19 @@ import ImageIO
 enum ImagePixels {
   static let encodedLimit = 16 * 1024 * 1024
 
+  /// The request to follow a redirect with, or nil to refuse it: `hop` counts from 1
+  /// (LLP 1240.003 D1). The validators belong to the picture of the first address.
+  static func redirect(_ request: URLRequest, hop: Int) -> URLRequest? {
+    guard hop <= 5, let url = request.url, url.scheme?.lowercased() == "https",
+      let host = url.host, !host.isEmpty
+    else { return nil }
+    var next = request
+    for name in ["If-None-Match", "If-Modified-Since"] {
+      next.setValue(nil, forHTTPHeaderField: name)
+    }
+    return next
+  }
+
   // ImageIO limits the longest edge. For a crop the short edge must
   // still cover the box. The requested size already includes display scale.
   static func longestEdge(_ natural: CGSize, pixels: CGSize, fit: UInt32) -> CGFloat {

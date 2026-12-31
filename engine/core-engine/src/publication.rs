@@ -821,6 +821,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                         && exact_core_plan::photo_input(
                             &self.plan,
                             &self.plan.node(exact_plan::NodesId(site.declaration)),
+                            !cfg!(exact_host_appkit),
                         )
                     {
                         fc.flags |= 1 << 10;

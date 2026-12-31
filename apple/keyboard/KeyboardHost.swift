@@ -25,6 +25,7 @@ final class KeyboardHost: NSObject {
     private weak var composer: UIView?
   #endif
   private weak var resize: UIViewPropertyAnimator?
+  private var stopped: [(SessionView, [UInt32])] = []
   #if FIELD && SCROLL
     private struct Lead {
       weak var scroll: UIScrollView?
@@ -358,6 +359,7 @@ final class KeyboardHost: NSObject {
           alignComposer(rows, in: window, startsHidden: startsHidden, endsHidden: minY == nil)
         #endif
       } else {
+        frameStopped()
         root.layoutIfNeeded()
         #if FIELD && SCROLL
           if opened { showWhatFollows(in: window) }
@@ -383,6 +385,9 @@ final class KeyboardHost: NSObject {
     #endif
     // A layout without a duration would add the unfinished motion to its frames.
     guard let resize, resize.state == .active else { return }
+    stopped = (controller?.sessions ?? []).map { session in
+      (session, session.objectIDs.filter { session.mountedLayer($0)?.animationKeys() != nil })
+    }
     resize.stopAnimation(true)
     #if SCROLL
       // A reveal that travels with this resize stops where it is too. A finger keeps its list.
@@ -393,8 +398,17 @@ final class KeyboardHost: NSObject {
     #endif
   }
 
+  // Send on what a stopped motion left on its way. The next layout moves only what changes again.
+  private func frameStopped() {
+    for (session, ids) in stopped {
+      session.joining(true) { ids.forEach { session.mount($0, ordering: false) } }
+    }
+    stopped = []
+  }
+
   // Finish the new layout in this turn.
   func fitPage(_ controller: ScreenController) {
+    frameStopped()
     // UIKit ends an overscroll when the height changes. One at the start of the dragged list
     // does not depend on the height, and the bounce goes on from it.
     let list = draggedList.flatMap { $0.contentOffset.y < -$0.adjustedContentInset.top ? $0 : nil }
