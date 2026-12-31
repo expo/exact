@@ -918,16 +918,16 @@ component Feed(messages: string[], height: string = ""):
           text(message, height=44)
 ```
 
-When the two feeds show different rows, let the caller write the loop and draw it with `children`. Both feeds share the list, and each keeps its own rows, scroll position and state.
+When the feeds show different rows, let each caller write its loop and draw it with `children`. The feeds still share the list, and each keeps its own rows, scroll position and state.
 
 ```contract
 component App:
   view:
-    column:
+    column height="100dvh":
       Feed(title="Inbox"):
         for message in ["Hello", "Lunch?", "See you at two"] key=message:
           text(message, height=44)
-      Feed(title="Unread"):
+      Feed(title="Folders"):
         for count, i in [3, 12, 7] key=i:
           row(height=44, gap=8):
             text(`Folder ${i + 1}`)
@@ -936,13 +936,17 @@ component App:
 component Feed(title: string):
   slot
   view:
-    column:
+    column(flex=1, min-height=0):
       text(title, font-weight=700)
-      list(virtualized=true, height=88, listStyle="none", estimated-item-height=44):
+      list(virtualized=true, flex=1, min-height=0, listStyle="none", estimated-item-height=44):
         children
 ```
 
-The list needs a literal `height`, `listStyle="none"` and an `estimated-item-height`, and `children` can stand in the component only once. Each use is one `for`, whose rows are a box, a text, an image, a link or a button. A use is copied when its row has a `position`, an offset, a `transform`, a `max-height` or a height in percent. It is also copied when each row is itself a component with state. Put a `column` around that component, and uses that draw it share the list.
+The list needs `listStyle="none"` and an `estimated-item-height`, takes no `class` or `keep-mounted`, and the component draws `children` once. Each use supplies one `for`, whose rows are a box, a text, an image, a link or a button. A use gets a copy of its own in these cases:
+
+- The row has a `position`, an offset, a `transform`, a `max-height`, or a `height` in percent.
+- The row is itself a component with state. Put a `column` around it.
+- The row holds a component with state that is written only once in the app.
 
 ### Let a disclosure decide when to show its body
 
