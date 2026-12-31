@@ -62,7 +62,7 @@ final class LinkSource: NSObject, NSDraggingSource {
       guard markPrivateDrag(item) else { return nil }
       writers = [item]
     } else if offer.files {
-      writers = linkFileWriters(offer.photos)
+      writers = linkFileWriters(offer)
     } else {
       writers = [item]
       if let document = offer.document {

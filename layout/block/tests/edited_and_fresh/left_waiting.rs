@@ -117,6 +117,145 @@ fn a_scroller_whose_record_waits_does_not_go_on_from_its_rows() {
     assert_fresh(page, &edits);
 }
 
+/// A list as wide as the window. As the root it would go on from its kept rows, and nothing waits.
+fn listed(rows: Vec<Node>) -> Node {
+    let mut list = column();
+    list.size[0] = LengthValue::Percent(1.);
+    row(vec![node(list, rows)])
+}
+
+/// Each turn edits another row and resizes the page. A row and what is in it lose the layouts of
+/// before the edit then: each would keep a whole page of the arena.
+#[test]
+fn edits_and_resizes_in_turn_keep_no_old_fragments() {
+    // An edit reaches the list, or ends inside its row, whose layout the resize then renews first.
+    let inside = || {
+        let mut page = page();
+        for row in &mut page.2 {
+            row.2[0].0.size[1] = px(50.);
+        }
+        page
+    };
+    for rows in [page(), inside()] {
+        let held = |turns: usize| {
+            let turn = |n| [Edit::Text(1 + line(n), 9), Edit::Window(200 + n as i32)];
+            let edits: Vec<_> = (0..turns).flat_map(turn).collect();
+            let list = listed(rows.2.clone());
+            let (job, ..) = job_after(&in_width(320), &list, &edits, Lay::Edited);
+            job.arena().fragment_count()
+        };
+        // A few turns fill the caches.
+        let (few, all) = (held(6), held(ROWS));
+        assert!(all + ROWS < few, "{few} {all}");
+    }
+}
+
+/// A text and the width change in one turn, and then the width is the old one again. The layouts of
+/// the row at that width stand, but what it asked for them is no longer on record.
+#[test]
+fn a_row_comes_back_to_the_width_of_an_edit_in_the_turn_of_a_resize() {
+    let words = |n| text(style(Display::Block), n);
+    let mut half = style(Display::Block);
+    half.flex_basis = LengthValue::Percent(0.5).into();
+    let mut wraps = flex(FlexDirection::Row);
+    wraps.flex_wrap = FlexWrap::Wrap;
+    let mut padded = style(Display::Block);
+    padded.padding = [px(6.); 4];
+    let deep = || block(vec![block(vec![words(4)])]);
+    for (beside, last) in [
+        (words(4), Edit::Style(27, style(Display::None))),
+        (words(4), Edit::Text(29, 9)),
+        (deep(), Edit::Style(30, padded)),
+    ] {
+        let mut boxes: Vec<_> = (0..12).map(|_| block(vec![words(2)])).collect();
+        let first = node(half.clone(), vec![block(vec![words(4)])]);
+        boxes.push(node(wraps.clone(), vec![first, beside]));
+        let page = node(column(), boxes);
+        let turn = Edit::Together(vec![Edit::Text(28, 11), width(80.)]);
+        let edits = [width(210.), turn, width(210.), last];
+        assert_fresh(page.clone(), &edits);
+        assert_kept(&page, &edits);
+    }
+}
+
+/// Rounds of an edit in another of the texts and a new width. The old layouts are let go of about
+/// every sixth round, so a test that begins with none to six rounds meets each state in between.
+fn rounds(count: usize, texts: impl Fn(usize) -> usize) -> impl Iterator<Item = Edit> {
+    (0..count).flat_map(move |n| [Edit::Text(texts(n), 9), Edit::Window(300 + n as i32)])
+}
+
+/// The window gets the width that it had at an edit again, after two others or for the second time,
+/// or after an edit at another width. Each row finds its layout of that width; after the edit in
+/// between it is asked for it once more.
+#[test]
+fn a_page_finds_its_rows_at_the_width_of_an_edit() {
+    let [a, b, c] = [210, 120, 160].map(Edit::Window);
+    let [first, second] = [2, 4].map(|row| Edit::Text(4 + 3 * row, 5));
+    for (turns, most) in [
+        (vec![&a, &first, &b, &a, &b, &a], 5),
+        (vec![&a, &first, &b, &c, &a], 5),
+        (vec![&a, &first, &b, &second, &a], 60 * 4),
+        (vec![&a, &first, &b, &second, &a, &b, &a], 60 * 4),
+    ] {
+        for before in 0..=6 {
+            let edits: Vec<_> = rounds(before, |n| 4 + 3 * (10 + n))
+                .chain(turns.iter().copied().cloned())
+                .collect();
+            let [few, many] = [30, 90].map(|n| {
+                let row = |_| block(vec![block(vec![text(style(Display::Block), 2)])]);
+                let [work, _] = assert_fresh(listed((0..n).map(row).collect()), &edits);
+                *work.last().unwrap()
+            });
+            assert!(many <= few + most, "{before} rounds: {few} {many}");
+        }
+    }
+}
+
+/// A row that was edited comes back to its layout of an old width and is edited again. Its text has
+/// no record of that layout any more, so the edit goes on past it.
+#[test]
+fn a_row_is_edited_again_at_the_width_that_came_back() {
+    let [a, b] = [210, 120].map(Edit::Window);
+    let words = || text(style(Display::Block), 2);
+    let rows = [block(vec![words()]), block(vec![block(vec![words()])])];
+    for (row, text) in rows.into_iter().zip([3 + 2 * 2, 4 + 3 * 2]) {
+        let page = listed(vec![row; 30]);
+        for (first, last) in [(5, 1), (5, 40), (30, 1), (30, 40)] {
+            let [first, second, last] = [first, 9, last].map(|n| Edit::Text(text, n));
+            let turns = [&a, &first, &b, &a, &last].map(Edit::clone);
+            assert_fresh(page.clone(), &turns);
+            let turns = [&a, &first, &b, &second, &b, &a, &last].map(Edit::clone);
+            assert_fresh(page.clone(), &turns);
+        }
+    }
+}
+
+/// Boxes of a given width beside rows that follow the window. A resize renews their layouts around
+/// the text edited before it and lays none of them out, so the next edit ends in its row too.
+#[test]
+fn an_edit_after_a_resize_that_left_its_boxes_alone_ends_in_its_row() {
+    let edits = [
+        Edit::Window(280),
+        Edit::Text(5 + 2, 9),
+        Edit::Window(260),
+        Edit::Text(5 + 2 * 7, 9),
+    ];
+    let steps = |rows: usize| {
+        let row = |height: Option<f32>| {
+            let mut of = style(Display::Block);
+            of.size[1] = height.map_or(LengthValue::Auto, px);
+            node(of, vec![text(style(Display::Block), 2)])
+        };
+        let mut wide = style(Display::Block);
+        wide.size[0] = px(200.);
+        let given = node(wide, (0..rows).map(|_| row(Some(50.))).collect());
+        let follows = node(column(), (0..30).map(|_| row(None)).collect());
+        let page = listed(vec![block(vec![given]), follows]);
+        *assert_fresh(page, &edits)[0].last().unwrap()
+    };
+    assert_eq!(steps(8), steps(14));
+}
+
 /// However often a page is resized, the records of the last time wait, and beside them those that
 /// an edit left before.
 #[test]

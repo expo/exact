@@ -222,12 +222,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 EventKind::Error,
                 Some(Value::str("playbackRate")),
             ),
+            AudioEvent::Play => self.companion_event(track.node, EventKind::Play, None),
+            AudioEvent::Pause => self.companion_event(track.node, EventKind::Pause, None),
+            AudioEvent::Seeked => self.companion_event(track.node, EventKind::Seeked, None),
             AudioEvent::Ended => self.companion_event(track.node, EventKind::Ended, None),
             AudioEvent::Error => {
                 self.companion_event(track.node, EventKind::Error, Some(Value::str("error")))
             }
-            AudioEvent::TimeUpdate(s) | AudioEvent::DurationChange(s) => {
+            AudioEvent::Playing(s) | AudioEvent::TimeUpdate(s) | AudioEvent::DurationChange(s) => {
                 let kind = match event {
+                    AudioEvent::Playing(_) if s >= 0.0 => EventKind::Playing,
                     AudioEvent::TimeUpdate(_) if s >= 0.0 => EventKind::Timeupdate,
                     AudioEvent::DurationChange(_) if s > 0.0 => EventKind::Durationchange,
                     _ => return Ok(()),
