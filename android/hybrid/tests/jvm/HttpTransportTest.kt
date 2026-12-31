@@ -68,6 +68,7 @@ object HttpTransportTest {
         testPooledBackendFailureRedactionWithoutNetworkIo()
         testOwnerCoordinatorCatchesSyncBackendThrowWithoutWedging()
         testPlatformUrlValidationAndRequestTimeoutGuard()
+        testPooledBackendNamesWhereARedirectLeads()
         testAbortAdoptedLaunchRequest()
         testSecondSendLeavesOtherRowsAlone()
         testClaimDuringBackendStartup()
@@ -1130,6 +1131,45 @@ object HttpTransportTest {
         requireEquals(2, cancelled.get(), "shutdown cancelled both handles")
         requireEquals(0, transport.activeCount(), "shutdown cleared active map")
         requireEquals(1, shutdownCalled.get(), "owned backend shut down")
+    }
+
+    private fun testPooledBackendNamesWhereARedirectLeads() {
+        val asked = java.util.concurrent.atomic.AtomicInteger()
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") {
+            asked.incrementAndGet()
+            val path = it.requestURI.path
+            val location = when (path) {
+                "/bad" -> "https://[bad"
+                "/hostless" -> "https:///path"
+                else -> "/photo.png?size=2"
+            }
+            it.responseHeaders.add("Location", location)
+            it.sendResponseHeaders(if (path == "/proxy") 305 else 302, -1)
+            it.close()
+        }
+        server.start()
+        val backend = PooledUrlConnectionBackend()
+        try {
+            val base = "http://127.0.0.1:${server.address.port}"
+            fun destination(path: String): String? {
+                val reply = java.util.concurrent.CompletableFuture<HttpReply>()
+                backend.execute("GET", "$base/$path", emptyList(), ByteArray(0), 1024, HTTP_PRIORITY_NORMAL) {
+                    reply.complete(it)
+                }
+                val refused = reply.get(10, java.util.concurrent.TimeUnit.SECONDS)
+                check(!refused.ok && refused.failureCategory == HTTP_FAIL_CATEGORY_REFUSED)
+                return refused.redirect
+            }
+            check(destination("cover") == "$base/photo.png?size=2")
+            check(destination("proxy") == null)
+            check(destination("bad") == null)
+            check(destination("hostless") == null)
+            check(asked.get() == 4) { "the backend followed a redirect" }
+        } finally {
+            backend.shutdown()
+            server.stop(0)
+        }
     }
 
     private fun testPlatformErrorClassification() {

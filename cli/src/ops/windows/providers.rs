@@ -139,7 +139,7 @@ pub(super) fn stage(
                 }
                 stage.packages.push("login_item".into());
             } else if local::provider_interface(id) == exact_pkg_notifications::PACKAGE_ID {
-                reminders(&mut stage, (root, plan, id), app)?;
+                reminders(&mut stage, (root, plan, id), app, testing)?;
             } else if local::provider_interface(id) == local::clipboard::PACKAGE_ID {
                 let schema = local::clipboard_provider(
                     plan,
@@ -280,6 +280,7 @@ fn reminders(
     stage: &mut Stage,
     (root, plan, id): (&Path, &Plan, &str),
     app: &api::App,
+    testing: bool,
 ) -> Result<(), String> {
     let mut schema = local::reminder_provider(plan, id, exact_pkg_notifications::schema())?;
     local::finish_selection(id, &mut schema)?;
@@ -290,9 +291,20 @@ fn reminders(
         .iter()
         .any(|s| matches!(&*s.name, "local" | "dismiss"));
     stage.toasts = asks || posts;
+    stage.toast_identity = stage.toasts && !testing && !app.dev;
+    stage.toast_activation = stage.toast_identity && schema.slice("local").is_some();
+    let (parameter, activate) = if stage.toast_activation {
+        (
+            "active: exact_windows_app::modules::reminders::Activation",
+            ".with_activation(active)",
+        )
+    } else {
+        ("", "")
+    };
     let mut source = String::from("use exact_windows_app::modules::Package;\n");
     let mut provider = "None".to_owned();
     let mut wraps = String::new();
+    let mut setup = String::new();
     if stage.toasts {
         // Development sends its toasts apart from the built app's. An AppUserModelID has at most
         // 128 characters, as an app.id has.
@@ -304,15 +316,19 @@ fn reminders(
     }
     if posts {
         source.push_str(&toasts(stage, root, app)?);
-        provider = "Box::new(Reminders(Toasts::new(ID, NAME, ICON)))".into();
+        provider = format!("Box::new(Reminders(Toasts::new(ID, NAME, ICON){activate}))");
         if stage.taskbar_badge {
             provider = format!("Some({provider})");
         }
         if local::timed_reminders(plan) {
             source.push_str("use exact_windows_app::modules::reminders::{Ahead, LocalTime};\n");
-            wraps.push_str(
-                ".map(|package| package.with_times(Ahead(Toasts::new(ID, NAME, ICON)), LocalTime))",
-            );
+            let schedule = if stage.toast_activation {
+                ".with_activation(active.clone())"
+            } else {
+                ""
+            };
+            setup = format!("    let ahead = Ahead(Toasts::new(ID, NAME, ICON){schedule});\n");
+            wraps.push_str(".map(|package| package.with_times(ahead, LocalTime))");
         }
     }
     if asks {
@@ -328,8 +344,8 @@ fn reminders(
         provider = "Box::new(badge::Badges(|_: u32| Ok(()), None))".into();
     }
     source.push_str(&format!(
-        r#"pub fn package() -> Result<Package, String> {{
-    Package::linked(include_bytes!("schema.json"), || {provider}){wraps}
+        r#"pub fn package({parameter}) -> Result<Package, String> {{
+{setup}    Package::linked(include_bytes!("schema.json"), move || {provider}){wraps}
 }}
 "#
     ));
@@ -817,6 +833,15 @@ fn program_for(
     if stage.toasts {
         feature.push_str(r#", "reminders""#);
     }
+    if stage.toast_identity && !stage.toast_activation {
+        feature.push_str(r#", "toast-identity""#);
+    }
+    let activation = if stage.toast_activation {
+        feature.push_str(r#", "toast-activation""#);
+        "active"
+    } else {
+        ""
+    };
     if stage.clipboard_rgba {
         feature.push_str(r#", "clipboard-rgba""#);
     }
@@ -880,7 +905,8 @@ fn program_for(
     stage.link_icon(&mut modules, &mut packages);
     for name in &stage.packages {
         modules.push_str(&format!("mod {name};\n"));
-        packages.push_str(&format!("{name}::package()?, "));
+        let argument = if name == "reminders" { activation } else { "" };
+        packages.push_str(&format!("{name}::package({argument})?, "));
     }
     let main = format!(
         "#![cfg_attr(windows, windows_subsystem = \"windows\")]
@@ -888,7 +914,7 @@ fn program_for(
 {lookup}
 fn main() {{
     use exact_windows_app::modules::{{main, Runner}};
-    main(Runner::{variant}, {identity:?}, || Ok(vec![{packages}]), &{libraries:?}{extra_args});
+    main(Runner::{variant}, {identity:?}, |{activation}| Ok(vec![{packages}]), &{libraries:?}{extra_args});
 }}
 "
     );

@@ -5,6 +5,7 @@ extension SessionView {
   @inline(__always) func updateTestIdentifier(_ id: UInt32) {}
   @inline(__always) func syncTestIdentifiers(_ session: UnsafeMutableRawPointer) {}
   @inline(__always) func projectBackTestIdentifier(_ id: UInt32, native: Bool) {}
+  @inline(__always) func listForTests(_ view: UIScrollView, _ id: UInt32) {}
   @inline(__always) func identifiedContainer(
     _ id: UInt32, forAutomation: Bool, children: () -> [Any]
   ) -> [Any]? { nil }

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
-import {Node} from './saves-hostless.mjs';
+import {MutationObserver,Node} from './saves-hostless.mjs';
 import {compareFrame,comparisons} from './comparison.mjs';
 import {documentFor} from './routes-publication.mjs';
 import {documentScripts,runScripts} from './routes-hostless.mjs';
@@ -51,7 +51,7 @@ async function open(c,site){
   const move=url=>{location.href=new URL(url,location).href;};
   const history={get state(){return entries[at]?.state},replaceState(state,_,url){move(url);entries[at<0?at=0:at]={state};},pushState(state,_,url){move(url);entries.length=++at;entries.push({state});},go(){}};
   let state;const navigation={currentEntry:{index:0,key:'0',getState:()=>state},entries:()=>[],updateCurrentEntry:s=>state=s.state,addEventListener(){}};
-  const context=vm.createContext({document,location,history,navigation,scrollTo(){},console,crypto,URL,URLSearchParams,AbortController,DOMException,structuredClone,performance,setTimeout,clearTimeout,queueMicrotask,Response,TextDecoder,
+  const context=vm.createContext({document,location,history,navigation,MutationObserver,scrollTo(){},console,crypto,URL,URLSearchParams,AbortController,DOMException,structuredClone,performance,setTimeout,clearTimeout,queueMicrotask,Response,TextDecoder,
     exactClockNow:()=>0,addEventListener(){},removeEventListener(){},
     fetch(url){const body=c.replies[url];return body===undefined?new Promise(()=>{}):Promise.resolve(new Response(JSON.stringify(body),{status:200}));},
   });

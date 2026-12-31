@@ -62,6 +62,7 @@ const OPTIONAL_HOSTS: &[&str] = &[
     "share-outcome",
     "sheet-stops",
     "spotlight",
+    "tilt",
     "title",
     "toolbar",
     "tooltips",

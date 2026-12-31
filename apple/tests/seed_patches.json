@@ -1854,8 +1854,8 @@
       "file": "ImageLoader.swift",
       "seeds": [],
       "infrastructure": true,
-      "find": "              if statusError == nil, (self.delivered?.count ?? 0) < 1024 {\n                self.rememberDelivery(url)\n              }\n",
-      "replace": "              if statusError == nil, (self.delivered?.count ?? 0) < 1024 {\n                #if DEVELOPMENT\n                  if self.seed != \"image-forgets-delivery\" {\n                    self.rememberDelivery(url)\n                  }\n                #else\n                  self.rememberDelivery(url)\n                #endif\n              }\n"
+      "find": "              if !flight.redirected, statusError == nil, (self.delivered?.count ?? 0) < 1024 {\n                self.rememberDelivery(url)\n              }\n",
+      "replace": "              if !flight.redirected, statusError == nil, (self.delivered?.count ?? 0) < 1024 {\n                #if DEVELOPMENT\n                  if self.seed != \"image-forgets-delivery\" {\n                    self.rememberDelivery(url)\n                  }\n                #else\n                  self.rememberDelivery(url)\n                #endif\n              }\n"
     },
     {
       "file": "ImageLoader.swift",

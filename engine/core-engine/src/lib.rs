@@ -147,6 +147,8 @@ mod later;
 mod lifecycle;
 #[cfg(any(exact_geometry_observers, feature = "intersections"))]
 mod root_margin;
+#[cfg(any(all(exact_native, exact_snap_changes), feature = "scroll-rests"))]
+mod scroll_rests;
 #[cfg(not(exact_core_no_std))]
 pub use lifecycle::{CoreLifecycle, Lifecycle, LifecycleDialogs, LifecyclePublisher};
 #[cfg(any(all(exact_native, exact_popover_anchor), not(exact_core_no_std)))]
