@@ -16,6 +16,7 @@ const PAGE: &str = r##"component App:
   view:
     column width="100%" background-color="#ffffff":
       button aria-label="First" press=flip appearance="none" width=101 height=51 margin-left=21 flex-shrink=0 background-color=(on ? "#b4361e" : "#5856d6")
+      button "Status" -exact-menu="status" press=flip appearance="none" position="absolute" left=200 top=0 width=30 height=30 background-color="#ff00ff"
       scroll height=150 width=300 flex-shrink=0 background-color="#fde68a":
         for i in [1, 2, 3, 4, 5, 6, 7, 8, 9] key=i:
           button aria-label=`Row ${i}` press=flip appearance="none" width=(80 + i) height=40 margin=5 flex-shrink=0 background-color="#0a62d6"
@@ -158,6 +159,13 @@ fn the_picture_is_where_the_widgets_are() {
         let window = window().await;
         shows(&window, FIRST, [0x58, 0x56, 0xd6]).await;
         shows(&window, row(1), ROW).await;
+        let (all, _) = pixels(&window).unwrap();
+        let status = |pixel: &[u8]| pixel[..3] == [0xff, 0, 0xff];
+        let hides = cfg!(feature = "tray");
+        assert!(
+            !hides || !all.chunks(4).any(status),
+            "a status item is in the page"
+        );
         let renderer = window.renderer().unwrap();
         assert_eq!(renderer.type_().name(), "GskVulkanRenderer");
         let list = scroller(&shows(&window, row(3), ROW).await).unwrap();

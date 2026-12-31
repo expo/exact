@@ -5,7 +5,11 @@ use exact_core_engine::{
 };
 use exact_uniform_linux as uniform;
 use gtk4::{gdk::prelude::*, ScrolledWindow};
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeSet, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 use uniform::{
     hovered, Colours, Layer, LayerMemory, Lines, Memory, Picture, RowLine, Scheme, Shape, Shows,
     Sight, Size, State, Use,
@@ -110,10 +114,11 @@ impl Painter {
         }
     }
 
-    /// The page, the `dialog` and the popovers that are open, and the boxes that move.
+    /// The page without what is `hidden`, the `dialog` and the popovers that are open, and the boxes
+    /// that move.
     pub fn read(
         &mut self,
-        (scene, companion): (&exact_scene::Snapshot, &TerminalCompanion),
+        (scene, companion, hidden): (&exact_scene::Snapshot, &TerminalCompanion, &BTreeSet<u32>),
         (controls, reorder, dialog): (
             &[Control],
             &HashMap<u32, ReorderPart>,
@@ -154,7 +159,8 @@ impl Painter {
         let layer =
             |meta: &TerminalNodeMeta| pops(meta) || meta.semantic_tag.as_deref() == Some("dialog");
         let layers = companion.nodes.iter().filter(|(_, meta)| layer(meta));
-        let layers: Vec<u32> = layers.map(|(node, _)| *node).collect();
+        let layers = layers.map(|(node, _)| node).chain(hidden);
+        let layers: Vec<u32> = layers.copied().collect();
         let links = controls.iter().filter(|c| !text::links(c).is_empty());
         let links = links.map(|c| {
             let bytes = text::links(c).iter().map(|(bytes, _)| bytes.clone());
