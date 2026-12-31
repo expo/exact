@@ -132,6 +132,25 @@ fn swift_guide_examples_compile_and_pass_hostless() {
         orders_dir.path(),
     );
     assert_all_tests_passed(&orders_env, "swift.md Orders direct (hostless)");
+
+    let picker = extract_section_files(&doc, "## Localize a language picker");
+    let dir = tempfile::tempdir().unwrap();
+    write_files(
+        dir.path(),
+        &picker,
+        &["app.json", "app.contract", "app.swift", "app.ts"],
+    );
+    fs::write(
+        dir.path().join("app.test.contract"),
+        r#"test "Language picker":
+  expect text "japan" == "Japanese / Japan / Japanese Yen"
+  tap "de"
+  expect text "japan" == "Japanisch / Japan / Japanischer Yen"
+"#,
+    )
+    .unwrap();
+    let env = exact(&["test", dir.path().to_str().unwrap()], dir.path());
+    assert_all_tests_passed(&env, "Swift language picker");
 }
 
 #[test]

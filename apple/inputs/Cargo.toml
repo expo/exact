@@ -14,6 +14,8 @@ path = "lib.rs"
 default = ["captured-carrier"]
 captured-carrier = []
 worker-haptics = []
+# The uniform renderer has each revision on the engine's thread first.
+uniform = []
 # Export the four Session.h scroll hooks for a host library that opens plain sessions
 # itself. That library supplies the rest of Session.h it calls.
 plain-scroll = []

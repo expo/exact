@@ -101,7 +101,8 @@ fn phone_checks_compile_app_ts_for_named_sources() {
     let check = |cmd, entry: &[u8]| {
         with_android_driver(run(cmd, &[("app.contract", contract), ("app.ts", entry)]).0)
     };
-    let bad =
+    let bad = b"const rows = [\"a\", \"b\"];\nexport function pick(n: number) { return rows[Date.now() + n]!; }\n";
+    let indexed =
         b"const rows = [\"a\", \"b\"];\nexport function pick(n: number) { return rows[n]!; }\n";
     let preview = check("exact check --strict", bad);
     assert_eq!(preview.exit_code, 0, "{:?}", preview.findings);
@@ -130,7 +131,7 @@ export function pick(_: number) {
             error.message.contains("contract-ts-admission") && error.message.contains("app.ts:2:"),
             "{cmd}: {error:?}"
         );
-        for source in [&good[..], &saves[..]] {
+        for source in [&indexed[..], &good[..], &saves[..]] {
             let admitted = check(cmd, source);
             assert_eq!(admitted.exit_code, 0, "{cmd}: {:?}", admitted.findings);
             assert!(

@@ -8,6 +8,8 @@ use objc2_core_text::{
     CTFont, CTFontManagerCreateFontDescriptorFromData, CTFontOrientation, CTFontSymbolicTraits,
 };
 use std::{
+    cell::RefCell,
+    collections::HashMap,
     ffi::c_void,
     ptr::{NonNull, null, null_mut},
 };
@@ -21,7 +23,9 @@ const DENSEST: f64 = 3.;
 /// The host's fonts.
 pub struct Fonts {
     pub context: *mut c_void,
-    pub lend: Lend,
+    lend: Lend,
+    /// Those that it has given, by the face and the bits of the size.
+    known: RefCell<HashMap<(u32, u32), CFRetained<CTFont>>>,
 }
 
 /// What a glyph draws, in points right and down from the pen.
@@ -32,11 +36,30 @@ pub enum Drawn {
 }
 
 impl Fonts {
+    pub fn new(context: *mut c_void, lend: Lend) -> Self {
+        Self {
+            context,
+            lend,
+            known: RefCell::default(),
+        }
+    }
+
+    pub fn has(&self, face: u32, size: u32) -> bool {
+        self.known.borrow().contains_key(&(face, size))
+    }
+
+    /// Asks the host for a font that it has not given yet, on its own thread.
     pub fn font(&self, face: u32, size: u32) -> Option<CFRetained<CTFont>> {
+        let mut known = self.known.borrow_mut();
+        if let Some(font) = known.get(&(face, size)) {
+            return Some(font.clone());
+        }
         // SAFETY: the header says that this gives a CTFont or null, and may be called now.
         let font = unsafe { (self.lend)(self.context, face, size) };
         let font = NonNull::new(font.cast_mut().cast::<CTFont>())?;
-        Some(unsafe { CFRetained::retain(font) })
+        let font = unsafe { CFRetained::retain(font) };
+        known.insert((face, size), font.clone());
+        Some(font)
     }
 }
 

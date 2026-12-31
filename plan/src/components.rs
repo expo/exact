@@ -337,6 +337,22 @@ impl Plan {
             })
     }
 
+    /// Whether this handler uses the items of a paste or forwards the whole record. The record
+    /// has no such field in a plan where no action reads it.
+    pub fn reads_paste_items(&self, handler: &super::HandlersRow) -> bool {
+        let named = |field| self.str(self.field(field).name) == "items";
+        let mut types = self.types.iter();
+        let items = types
+            .find(|t| self.str(t.name) == "ClipboardEvent")
+            .and_then(|t| t.fields.iter().position(named));
+        handler.event == super::EventKind::Paste
+            && items.is_some_and(|items| {
+                self.takes_record(core::iter::once(handler), 0, |id| {
+                    self.reads_field(id, |field| field == items as u32)
+                })
+            })
+    }
+
     /// Whether the handler reads the last InputEvent field or forwards the record.
     pub fn reads_selection_affinity(&self, handler: &super::HandlersRow) -> bool {
         self.takes_record(core::iter::once(handler), 0, |id| {

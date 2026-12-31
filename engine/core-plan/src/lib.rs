@@ -236,6 +236,8 @@ pub use sites::{
     needs_stepper, pushes_select,
 };
 pub use sites::{editor_sizing, literal_text};
+#[cfg(not(exact_core_no_std))]
+pub use sites::{spin_value_refusal, spin_values};
 pub mod visibility;
 
 pub use computed::math_px_sum;
@@ -265,7 +267,7 @@ pub use state::{
     NativeReport, NativeSnapshot, OwnerBlock, ReservedRegion, Session, TabGuardVerdict,
     TerminalCarry, ViewSample, WindowFeedback, MAX_CLOCK,
 };
-pub use state::{with_facts, CAPS_LOCK, NUM_LOCK, PLACEMENT_PIXEL, PLACES};
+pub use state::{with_facts, CAPS_LOCK, NUM_LOCK, PLACEMENT_PIXEL, PLACES, POINTER_SCROLL_LOCK};
 #[cfg(not(exact_core_product))]
 pub use state::{DevelopmentLaunch, OwnedState, RowKeys};
 
@@ -970,11 +972,9 @@ impl Links {
             }
             if host == AdmissionHost::Portable
                 && self.windows_display()
-                && key == "style.scroll_snap_stop"
+                && matches!(key, "style.scroll_snap_stop" | "style.animation_start_time")
             {
-                return Some(Lower::Style(
-                    exact_core::style_ir::StylePropId::SCROLL_SNAP_STOP,
-                ));
+                return support::lookup(key);
             }
             let windows_fields = host == AdmissionHost::Portable && self.windows_forms();
             if host == AdmissionHost::Portable
@@ -1004,6 +1004,7 @@ impl Links {
                         | "command.setRangeText"
                         | "command.format"
                         | "handlers.event.compositionstart"
+                        | "handlers.event.paste"
                 )
             {
                 return Some(Lower::Metadata);

@@ -251,7 +251,7 @@ export function historyTests({test,tab,afterAll}){
   ['destination effect and user focus win','focus set after commit stays with the editor',
    s=>once(s,eligibility,'false')],
   ['open dialog and popover hold focus','displayed popover can own the interaction',
-   s=>once(s,"||Array.from(r.querySelectorAll('dialog[open],:popover-open,[role=menu]:not([popover])')).some(routeVisible)","")],
+   s=>once(s,"||[...r.querySelectorAll(':is(dialog[open],:popover-open),[role=menu]:not([popover])')].some(routeVisible)","")],
   ['new navigation supersedes a queued landing','only the winning visit lands',
    s=>once(once(s,visitCheck,''),eligibility,'false')],
   ['query and fragment keep the current focus','same-visit query does no landing',

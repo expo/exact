@@ -34,7 +34,8 @@ class RowRevealScroll: EndRevealScroll {
 
   override func advanceEndReveal(by interval: TimeInterval) {
     guard let aim else { return super.advanceEndReveal(by: interval) }
-    guard !isHidden, window != nil, !isDragging || isDecelerating else { return cancelEndReveal() }
+    guard !isHidden, window != nil else { return cancelEndReveal() }
+    guard !waitingForInput, !isDragging, !isDecelerating else { return }
     // A resting finger holds the motion.
     if isTracking {
       speed = .zero
@@ -86,7 +87,7 @@ class RowRevealScroll: EndRevealScroll {
 
   override var contentOffset: CGPoint {
     willSet {
-      guard aim != nil, newValue != contentOffset else { return }
+      guard aim != nil, newValue != contentOffset, !bounces(at: newValue) else { return }
       // UIKit moves the offset with the insets, and back to the end of content that became shorter.
       // Any other write takes over.
       let clamped =

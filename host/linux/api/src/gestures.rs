@@ -1,5 +1,12 @@
 use super::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Gesture {
+    Drag,
+    /// Recognizers that need every contact.
+    Photo,
+}
+
 pub fn gesture_spec(dataset: &str) -> Option<(Gesture, String)> {
     let mut values: std::collections::BTreeMap<String, String> =
         serde_json::from_str(dataset).ok()?;

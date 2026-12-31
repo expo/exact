@@ -52,15 +52,22 @@ final class SceneImageView: UIImageView {
       guard let picture = uniformPicture else { return }
       UniformPages.of(host)?.give(picture.source, picture.image, standsIn: standsIn)
     }
+    private func lendStandIn() {
+      if let given = uniformPicture { uniformPages(self)?.give(given.source, given.image) }
+    }
+    private var ownPicture: UIImage? {
+      uniformPicture == nil ? displayedImage ?? standIn(self)?.0 : nil
+    }
+    private var requestedFit: UInt32 { Self.wholeFit }
   #else
     func lendPicture(to _: SessionView, standsIn _: Bool = false) {}
+    private func lendStandIn() {}
+    private var ownPicture: UIImage? { displayedImage ?? standIn(self)?.0 }
+    private var requestedFit: UInt32 { fit }
   #endif
   private func refreshBitmap() {
     lastBlurBounds = bounds.size
-    var image = displayedImage ?? standIn(self)?.0
-    #if UNIFORM
-      if uniformPicture != nil { image = nil }
-    #endif
+    var image = ownPicture
     if let blur = imageBlur, let original = image, !bounds.isEmpty {
       image = blur.render(original, bounds.size, contentMode) ?? original
     }
@@ -132,10 +139,7 @@ final class SceneImageView: UIImageView {
     guard kind == 0, !lazyLoading, pixels != .zero, let url = URL(string: source),
       url.scheme == "https" || url.scheme == "http", url.host != nil
     else { return nil }
-    #if UNIFORM
-      let fit = Self.wholeFit
-    #endif
-    return (url, pixels, fit, window?.screen.scale ?? UIScreen.main.scale)
+    return (url, pixels, requestedFit, window?.screen.scale ?? UIScreen.main.scale)
   }
   private(set) var loadPriority: ImagePriority = .visible
   var renewed = false
@@ -374,9 +378,7 @@ final class SceneImageView: UIImageView {
   func refreshStandIn() {
     updateMode()
     refreshBitmap()
-    #if UNIFORM
-      if let given = uniformPicture { uniformPages(self)?.give(given.source, given.image) }
-    #endif
+    lendStandIn()
   }
   private func updateMode() {
     let mode: UIView.ContentMode

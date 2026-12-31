@@ -1226,6 +1226,10 @@ impl LayoutJob {
     }
 
     fn detach_for_removal(&mut self, key: NodeKey) -> Box<RemoveUndo> {
+        // A box inside can go on elsewhere.
+        if !self.tree.children(key).is_empty() {
+            self.leaves_containing_blocks(key);
+        }
         self.use_calculations(|tree, count| {
             count(Use::Detached, Lengths::Box(tree.style(key)));
             count(Use::Detached, Lengths::Text(tree.text_style(key)));
