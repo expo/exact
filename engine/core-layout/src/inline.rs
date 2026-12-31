@@ -541,6 +541,42 @@ fn moved_lines(
     (wide && tightens(style, line, width)).then(|| vec![tightened(line, width, rtl)])
 }
 
+/// The letters of a line that its ellipsis leaves, how wide they are, and how far they move to make
+/// room for it. Only a line with a content edge moves.
+fn beside_ellipsis<'a>(
+    line: &'a LineRecord,
+    marker: &ClampedEllipsis,
+    rtl: bool,
+) -> (&'a [LineGlyph], f32, f32) {
+    let origin = line.origin.x.raw() as f32 / 64.;
+    let (mut visible, mut used) = (&line.glyphs[..], line.used.raw() as f32 / 64.);
+    if let Some(hyphen) = visible.last().filter(|it| it.source.is_empty()) {
+        // What follows it is cut off, and no part of a word.
+        used = (hyphen.position.x - line.origin.x).raw() as f32 / 64.;
+        visible = &visible[..visible.len() - 1];
+    }
+    let Some(left) = marker.content_left else {
+        return (visible, used, 0.);
+    };
+    // Keep the glyph at the start edge even when it and the marker need clipping.
+    // Positions, unlike advances, include the spacing between glyphs.
+    let start = if rtl { origin + used } else { origin };
+    while visible.len() > 1 && used + marker.advance > marker.width {
+        used = if rtl {
+            visible = &visible[1..];
+            start - visible[0].position.x.raw() as f32 / 64.
+        } else {
+            let edge = visible.split_off_last().unwrap();
+            edge.position.x.raw() as f32 / 64. - start
+        }
+        .max(0.);
+    }
+    let width = used + marker.advance;
+    let x = if rtl { start - width } else { start };
+    let end = left + (marker.width - width).max(if rtl { f32::MIN } else { 0. });
+    (visible, used, x.clamp(end.min(left), end) - x)
+}
+
 /// A line without the letters around its middle that have to give way to the ellipsis there. A letter
 /// stays with its marks.
 fn cut_middle(line: &LineRecord, marker: &ClampedEllipsis, rtl: bool) -> LineRecord {
@@ -640,32 +676,17 @@ pub(crate) fn encode_glyph_lines(
         let mut visible = line.glyphs.as_slice();
         let mut shift = 0.;
         let marker = ellipsis.filter(|_| line_idx == last_line_index);
-        let hyphen = visible.last().filter(|it| it.source.is_empty());
-        if let Some(hyphen) = marker.and(hyphen) {
-            // What follows it is cut off, and no part of a word.
-            used = (hyphen.position.x - line.origin.x).raw() as f32 / 64.0;
-            visible = &visible[..visible.len() - 1];
-        }
-        let content_left = marker.and_then(|el| el.content_left);
-        if let (Some(el), Some(left)) = (marker, content_left) {
-            // Keep the glyph at the start edge even when it and the marker need clipping.
-            // Positions, unlike advances, include the spacing between glyphs.
+        if let Some(el) = marker {
             let start = if rtl { origin_x + used } else { origin_x };
-            while visible.len() > 1 && used + el.advance > el.width {
-                used = if rtl {
-                    visible = &visible[1..];
-                    start - visible[0].position.x.raw() as f32 / 64.0
-                } else {
-                    let edge = visible.split_off_last().unwrap();
-                    edge.position.x.raw() as f32 / 64.0 - start
-                }
-                .max(0.);
+            (visible, used, shift) = beside_ellipsis(line, el, rtl);
+            if el.content_left.is_some() {
+                origin_x = shift
+                    + if rtl {
+                        start - used - el.advance
+                    } else {
+                        start
+                    };
             }
-            let width = used + el.advance;
-            let x = if rtl { start - width } else { start };
-            let end = left + (el.width - width).max(if rtl { f32::MIN } else { 0. });
-            origin_x = x.clamp(end.min(left), end);
-            shift = origin_x - x;
         }
         let mut exgl_runs = Vec::with_capacity(usize::from(!visible.is_empty()));
         let mut i = 0;
@@ -706,7 +727,7 @@ pub(crate) fn encode_glyph_lines(
             i = end;
         }
         if let Some(el) = marker {
-            if content_left.is_none() && el.width > 0. && used + el.advance > el.width {
+            if el.content_left.is_none() && el.width > 0. && used + el.advance > el.width {
                 'trim: while let Some(run) = exgl_runs.last_mut() {
                     while run.glyphs.pop().is_some() {
                         let edge = visible.split_off_last().unwrap();
@@ -795,6 +816,42 @@ pub(super) fn clamped(lines: &[LineRecord], limit: usize, end: impl FnOnce() -> 
 }
 
 impl CoreLayoutDriver {
+    /// The ellipsis after the last of these lines of a text, if the text goes on for `end` bytes or
+    /// its one line is too wide.
+    fn ellipsis_of(
+        &self,
+        meta: &NodeMeta,
+        lines: &[LineRecord],
+        end: usize,
+    ) -> Option<ClampedEllipsis> {
+        let inline = self.inline.as_ref()?;
+        let ([left, right], width) = line_box(meta);
+        let wide = matches!(lines, [line] if width > 0 && line.used.raw() > width);
+        let limit = meta.style.typography().clamp as usize;
+        if !(clamped(lines, limit, || end) || wide && cuts_one_line(&meta.style)) {
+            return None;
+        }
+        let lang = self.language(meta.style.typography().language);
+        let style = text_style(meta.kind, &meta.style, lang);
+        let revision = inline.env_revision;
+        let mut input = exact_text::shaping::block_ellipsis(&style, revision);
+        let mut shaper = inline.shaper.borrow_mut();
+        // The style can name a family and a weight that only the shaper knows the face of.
+        input.font = shaper.primary(&style.font);
+        let run = shaper.shape(&input.request());
+        let edge = meta.style.direction == exact_core::style_ir::Direction::Rtl
+            || left.saturating_add(right) > 0;
+        run.glyphs.first().map(|g| ClampedEllipsis {
+            face: run.font.0,
+            gid: u16::try_from(g.id).unwrap_or(0),
+            advance: g.advance,
+            x_offset: g.x_offset,
+            y_offset: g.y_offset,
+            content_left: edge.then_some(left as f32 / 64.),
+            width: width as f32 / 64.,
+        })
+    }
+
     fn language(&self, language: exact_core::style_ir::Language) -> Lang {
         let shaper = self
             .inline
@@ -1264,40 +1321,11 @@ impl CoreLayoutDriver {
         if middle && !inline.shows_every_text {
             return None;
         }
-        let clamp_limit = typo.clamp as usize;
-        let ([left, right], width) = line_box(meta);
-        let insets = left.saturating_add(right);
-        let width = width as f32 / 64.;
-        let env_rev = inline.env_revision;
-        let shaper_rc = &inline.shaper;
+        let units = line_box(meta).1;
         let encode = |records: &[LineRecord]| {
-            let clamped_truncated = clamped(records, clamp_limit, || source_text.len());
-            let units = (width * 64.) as i32;
             let moved = moved_lines(&meta.style, records, source_text.len(), units);
             let records = moved.as_deref().unwrap_or(records);
-            let single_line_overflow = cuts_one_line(&meta.style)
-                && width > 0.
-                && records.len() == 1
-                && records[0].used.raw() as f32 / 64. > width;
-            let ellipsis = (clamped_truncated || single_line_overflow).then(|| {
-                let lang = self.language(meta.style.typography().language);
-                let style = text_style(meta.kind, &meta.style, lang);
-                let mut input = exact_text::shaping::block_ellipsis(&style, env_rev);
-                let mut shaper = shaper_rc.borrow_mut();
-                // The style can name a family and a weight that only the shaper knows the face of.
-                input.font = shaper.primary(&style.font);
-                let run = shaper.shape(&input.request());
-                run.glyphs.first().map(|g| ClampedEllipsis {
-                    face: run.font.0,
-                    gid: u16::try_from(g.id).unwrap_or(0),
-                    advance: g.advance,
-                    x_offset: g.x_offset,
-                    y_offset: g.y_offset,
-                    content_left: (rtl || insets > 0).then_some(left as f32 / 64.),
-                    width,
-                })
-            });
-            let mut ellipsis = ellipsis.flatten();
+            let mut ellipsis = self.ellipsis_of(meta, records, source_text.len());
             let cut = match (records, &ellipsis) {
                 ([line], Some(marker)) if middle && !line.glyphs.is_empty() => {
                     Some([cut_middle(line, marker, rtl)])

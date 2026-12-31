@@ -250,10 +250,14 @@ fn a_line_that_is_cut_in_its_middle_has_no_parts() {
 
 /// Two runs of 64 and 96.
 fn wednesdays(rules: &[(StylePropId, StyleValue)]) -> [(f32, f32); 2] {
+    two_runs(["Wedn", "esdays"], rules)
+}
+
+fn two_runs(words: [&str; 2], rules: &[(StylePropId, StyleValue)]) -> [(f32, f32); 2] {
     let (mut session, root) = label_session_with(Square(true));
     let text = label(&mut session, root, "", rules.iter().copied());
-    label(&mut session, text, "Wedn", []);
-    label(&mut session, text, "esdays", []);
+    label(&mut session, text, words[0], []);
+    label(&mut session, text, words[1], []);
     let placed = session.run_fragments(text, &|_| true).unwrap();
     let [first, second] = &placed[..] else {
         panic!("{placed:?} {rules:?}")
@@ -394,4 +398,23 @@ fn a_run_holds_its_padding_and_what_stands_beside_those_in_it() {
         (1, vec![(103., 119., true, true)]),
     ];
     assert_eq!(mirrored, wanted);
+}
+
+/// A last line of 96 stands at the right of 120. The ellipsis takes 16, so the line begins 8 after
+/// the padding of 8.
+#[test]
+fn runs_follow_letters_that_make_room_for_an_ellipsis() {
+    use exact_core::style_ir::StylePropId as P;
+    let width = (P::WIDTH, StyleValue::Length(136 * 64));
+    let sides = [P::PAD_LEFT, P::PAD_RIGHT].map(|side| (side, StyleValue::Length(8 * 64)));
+    let right = (P::TEXT_ALIGN, StyleValue::Keyword(3));
+    let border = (P::BOX_SIZING, StyleValue::Keyword(1));
+    for (lines, words, wanted) in [
+        (1, ["Wedn", "es days"], [(16., 80.), (80., 112.)]),
+        (2, ["Wedn es ", "days x more"], [(16., 128.), (16., 112.)]),
+    ] {
+        let clamp = (P::LINE_CLAMP, StyleValue::Integer(lines));
+        let rules = [clamp, width, sides[0], sides[1], right, border];
+        assert_eq!(two_runs(words, &rules), wanted, "{lines}");
+    }
 }
