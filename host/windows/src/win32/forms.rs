@@ -247,6 +247,36 @@ impl Editor {
         }))
     }
 
+    #[cfg(feature = "authored-tests")]
+    pub unsafe fn type_text(
+        &self,
+        port: &Port,
+        node: u32,
+        text: String,
+        append: bool,
+    ) -> Result<bool> {
+        let Some(open) = self.current() else {
+            return Ok(false);
+        };
+        let control = &open.control;
+        if control.id.node != node
+            || !control.writable()
+            || control.is_private()
+            || GetFocus() != control.hwnd
+        {
+            return Ok(false);
+        }
+        let end = control.store().value()?.encode_utf16().count() as u32;
+        let edit = display::TextReplacement {
+            text,
+            range: Some([if append { end } else { 0 }, end]),
+            selection: display::ReplacementSelection::End,
+        };
+        let replaced = control.replace_range(&Window { port, editor: self }, None, &edit)?;
+        self.finish_edit(port, &open)?;
+        Ok(replaced)
+    }
+
     pub unsafe fn key(&self, port: &Port, msg: &super::MSG) -> Result<bool> {
         let Some(open) = self.current().filter(|o| o.control.hwnd.0 == msg.hwnd) else {
             return Ok(false);

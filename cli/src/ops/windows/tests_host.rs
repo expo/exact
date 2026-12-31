@@ -5,7 +5,7 @@ use super::{
 };
 use exact_session::cli::{
     web_test::{Problem, Unpublished},
-    Shot, WindowsStart, WindowsTestHost,
+    Shot, WindowsInput, WindowsStart, WindowsTestHost,
 };
 use std::{
     os::windows::ffi::OsStrExt,
@@ -33,7 +33,7 @@ struct Window {
     desktop: HDESK,
     process: PROCESS_INFORMATION,
     data: tempfile::TempDir,
-    buttons: usize,
+    delivered: usize,
     /// How many times the driver asked for a still window.
     holds: usize,
 }
@@ -96,7 +96,7 @@ impl Window {
                 desktop,
                 process: Default::default(),
                 data,
-                buttons: 0,
+                delivered: 0,
                 holds: 0,
             };
             let startup = STARTUPINFOW {
@@ -123,7 +123,7 @@ impl Window {
         }
     }
 
-    /// Count both button transitions even when the tap changes no pixels. `read` gives a reason
+    /// Count input transitions even when they change no pixels. `read` gives a reason
     /// for what the frame lacks, or none when it has only to wait.
     fn wait<T>(&self, read: impl Fn(&Frame) -> Result<T, Option<String>>) -> Result<T, Problem> {
         let deadline = Instant::now() + LIMIT;
@@ -139,12 +139,12 @@ impl Window {
             match fs::read(&path) {
                 Ok(bytes) => {
                     let frame: Frame = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-                    let Some(buttons) = frame.buttons else {
+                    let Some(delivered) = frame.delivered else {
                         return Err(Problem::Failed(
-                            "Windows discarded the tap after the layout changed.".into(),
+                            "Windows refused the input. Check the target, its focus and its editing limits.".into(),
                         ));
                     };
-                    if buttons == self.buttons {
+                    if delivered == self.delivered {
                         match read(&frame) {
                             Ok(value) => return Ok(value),
                             Err(None) => (),
@@ -294,29 +294,45 @@ fn picture(hwnd: HWND, crop: Crop) -> Result<Shot, Problem> {
 }
 
 impl WindowsTestHost for Window {
-    fn tap(&mut self, id: &str) -> Result<(), Problem> {
-        let (window, (x, y)) = self.wait(|frame| {
-            let point = receipt::point(&frame.targets, id)?;
-            Ok((frame.window, point))
-        })?;
-        for (message, held) in [(WM_LBUTTONDOWN, 1), (WM_LBUTTONUP, 0)] {
-            self.post(window, message, held, (x | (y << 16)) as isize)
-                .map_err(|why| Problem::Incomplete(format!("Could not tap {id:?}: {why}")))?;
-            self.buttons += 1;
-            self.wait(|_| Ok(()))?;
+    fn input(&mut self, id: &str, input: WindowsInput<'_>) -> Result<(), Problem> {
+        use receipt::Event;
+        let read = |frame: &Frame, tapped| {
+            let tap = receipt::ready(frame, id, &input, tapped)?;
+            Ok((frame.clone(), tap))
+        };
+        let (mut frame, tap) = self.wait(|frame| read(frame, false))?;
+        if tap {
+            self.input(id, WindowsInput::Tap)?;
+            frame = self.wait(|frame| read(frame, true))?.0;
         }
-        Ok(())
+        receipt::drive(&frame, id, input, |event| {
+            let (message, w, l) = match event {
+                Event::Down(at) => (WM_LBUTTONDOWN, 1, at),
+                Event::Up(at) => (WM_LBUTTONUP, 0, at),
+                Event::Move(at) => (WM_MOUSEMOVE, 1, at),
+                Event::Edit(node, text, append) => {
+                    let data = serde_json::to_vec(&(text, append)).map_err(|e| e.to_string())?;
+                    fs::write(self.data.path().join("edit"), data).map_err(|e| e.to_string())?;
+                    (frame.keyboard, node as usize, 0)
+                }
+                Event::Key(node, code) => (frame.keyboard, node as usize, code),
+            };
+            self.post(frame.window, message, w, l)?;
+            self.delivered += 1;
+            self.wait(|_| Ok(()))
+        })
     }
 
-    fn expect_text(&mut self, id: &str, value: &str) -> Result<(), Problem> {
+    fn expect(
+        &mut self,
+        id: &str,
+        check: &dyn Fn(&str, bool, bool) -> Option<String>,
+    ) -> Result<(), Problem> {
         self.wait(|frame| {
-            let actual = &receipt::target(&frame.targets, id)?.text;
-            if actual == value {
-                Ok(())
-            } else {
-                Err(Some(format!(
-                    "Expected text {id:?} to be {value:?}, got {actual:?}."
-                )))
+            let t = receipt::target(&frame.targets, id)?;
+            match check(&t.text, t.focused, t.disabled) {
+                None => Ok(()),
+                why => Err(why),
             }
         })
     }

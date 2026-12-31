@@ -31,7 +31,7 @@ mod engine;
 mod hotkey;
 mod keys;
 #[cfg(feature = "authored-tests")]
-mod observations;
+pub(super) mod observations;
 #[cfg(feature = "full-screen")]
 mod screen;
 #[cfg(feature = "text-drag")]
@@ -626,6 +626,11 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     if !hidden && IsWindowVisible(hwnd) == 0 {
         ShowWindow(hwnd, SW_SHOWNORMAL);
     }
+    // The private desktop never becomes the input desktop. Its thread still owns focus.
+    #[cfg(feature = "authored-tests")]
+    if !hidden {
+        SetFocus(hwnd);
+    }
     let worker = thread::Builder::new()
         .stack_size(8 << 20)
         .spawn(move || {
@@ -1032,11 +1037,19 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             post(Input::Expose);
         }
         #[cfg(feature = "authored-tests")]
+        observations::KEYBOARD => {
+            let mut event = targets.capture(Input::Tick);
+            event.request = Some(observations::keyboard(&*sender, wparam as u32, lparam));
+            if let Err(TrySendError::Full(_)) = tx.try_send(event) {
+                PostQuitMessage(2);
+            }
+        }
+        #[cfg(feature = "authored-tests")]
         observations::HOLD => {
             // Paint what a removed field uncovered. The engine reads the request after that.
             RedrawWindow(hwnd, null(), null_mut(), RDW_UPDATENOW | RDW_ALLCHILDREN);
             let mut event = targets.capture(Input::Tick);
-            event.hold = Some(wparam);
+            event.request = Some(observations::Request::Hold(wparam));
             if let Err(TrySendError::Full(_)) = tx.try_send(event) {
                 PostQuitMessage(2);
             }

@@ -968,9 +968,8 @@ pub struct Message {
     /// The menu of a button that the system closed, and the row that the person picked in it.
     #[cfg(all(windows, feature = "tray"))]
     popover: Option<win32::popover::Closed>,
-    /// The number of a test driver's request to keep the window still.
     #[cfg(all(windows, feature = "authored-tests"))]
-    hold: Option<usize>,
+    request: Option<win32::observations::Request>,
     window: Targets,
     version: u64,
     #[cfg(feature = "motion")]

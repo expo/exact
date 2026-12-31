@@ -337,6 +337,28 @@ impl Canvases {
         Ok(())
     }
 
+    #[cfg(feature = "authored-tests")]
+    pub fn commit<C: Sources>(&self, host: &Host<C>, node: u32, text: String) -> bool {
+        let mode = host
+            .companion()
+            .nodes
+            .get(&node)
+            .and_then(|m| m.preferences.as_ref())
+            .and_then(|p| p.input_mode.as_deref());
+        if !mode.is_some_and(|m| m.eq_ignore_ascii_case("text")) || host.focus() != Some(node) {
+            return false;
+        }
+        let Some(live) = self
+            .live
+            .iter()
+            .find(|l| l.node == node && l.focused && l.shown && !l.ended)
+        else {
+            return false;
+        };
+        live.inbox.push(Pass::Commit(text));
+        true
+    }
+
     /// The canvases whose picture in the window can still change without another input.
     #[cfg(feature = "authored-tests")]
     pub fn drawing(&self) -> impl Iterator<Item = u32> + '_ {
@@ -994,6 +1016,35 @@ component App:
             assert!(live.inbox.inputs().is_empty());
         }
         assert_eq!(page.host.focus(), Some(page.host.find("next").unwrap()));
+    }
+
+    #[cfg(feature = "authored-tests")]
+    #[test]
+    fn only_the_focused_text_canvas_receives_a_commit() {
+        for (mode, accepts) in [("text", true), ("none", false)] {
+            let (mut page, _) = mount(&format!(
+                r#"component App:
+  view:
+    canvas surface=term() inputmode="{mode}" width=60 height=20
+"#
+            ));
+            let canvases = &page.view.surfaces;
+            let node = canvases.live[0].node;
+            assert!(!canvases.commit(&page.host, node, "early".into()));
+            send(&mut page, Input::MouseDown(5, 5, Held::default()));
+            send(&mut page, Input::MouseUp(5, 5, Held::default()));
+            let canvases = &page.view.surfaces;
+            assert_eq!(canvases.commit(&page.host, node, "手".into()), accepts);
+            let inputs = canvases.live[0].inbox.inputs();
+            let edits: Vec<_> = inputs
+                .iter()
+                .filter_map(|i| match i {
+                    Pass::Commit(text) => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(edits, if accepts { vec!["手"] } else { vec![] });
+        }
     }
 
     #[test]
