@@ -7,6 +7,11 @@ public final class IbexCarrierHost: AppWorkerOwner, @unchecked Sendable {
   // Delivery can replace the worker off main. Never lend its pointer across the lock.
   private let lock = NSLock()
   private var worker: AppWorker?
+  private var app: (@MainActor () -> UnsafeMutableRawPointer?)?
+
+  func useWindowPlan(_ current: @escaping @MainActor () -> UnsafeMutableRawPointer?) {
+    lock.withLock { app = current }
+  }
   private weak var owner: SessionView?
 
   var servicesPresenter: AnyObject? { owner }
@@ -61,7 +66,7 @@ public final class IbexCarrierHost: AppWorkerOwner, @unchecked Sendable {
     lock.withLock {
       if start, worker == nil, let source {
         worker = source.plan.withUnsafeBytes {
-          AppWorker(owner: self, plan: $0.bindMemory(to: UInt8.self), ibc: source.ibc)
+          AppWorker(owner: self, app: app?(), plan: $0.bindMemory(to: UInt8.self), ibc: source.ibc)
         }
       }
       return worker.flatMap(body)
@@ -80,6 +85,7 @@ public final class IbexCarrierHost: AppWorkerOwner, @unchecked Sendable {
       lock.withLock {
         retired = worker
         worker = nil
+        app = nil
         source = next
       }
       if let raw { exact_ibex_carrier_free(raw) }

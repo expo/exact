@@ -24,7 +24,7 @@ final class MacCalls: AppWorker {
         )
       } else {
         withDecodedPlanBytes(plan) {
-          MacCalls(owner: host, plan: $0, ibc: bytes, library: library)
+          MacCalls(owner: host, app: host.appHandle, plan: $0, ibc: bytes, library: library)
         }
       }
     guard let worker else {

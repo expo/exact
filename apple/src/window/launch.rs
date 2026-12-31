@@ -13,6 +13,13 @@ pub unsafe fn retain_app(raw: *mut c_void) -> Option<AppHandle> {
     raw.cast::<AppHandle>().as_ref().cloned()
 }
 
+/// # Safety
+/// The app handle must remain live until the worker owns its plan reference.
+#[cfg(feature = "ibex-carrier")]
+pub(crate) unsafe fn worker_plan(raw: *mut c_void) -> Option<exact_plan::input::PlanRef> {
+    Some(raw.cast::<AppHandle>().as_ref()?.product.app.plan().clone())
+}
+
 // Windows share the app's plan (LLP 1212.000 D1).
 pub(super) fn window(
     handle: &AppHandle,
