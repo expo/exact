@@ -577,6 +577,7 @@ fn wait_until<C: Calls, H: Http>(
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         host.settle().unwrap();
+        let _ = host.flush_latest_streams();
         host.frame().unwrap();
         if done(host) {
             return;
@@ -719,13 +720,13 @@ pub fn run_step5c_desktop_session(build_host: BuildHost, contract_target: &'stat
             h.text("counter").as_deref() == Some("count:3")
         });
 
-        // Streams: latest-value, every-value, zero-copy Table, and zero-copy Bytes.
+        // Streams: latest-value, every-value, Table, and base64-encoded Bytes.
         press(&mut host, "start");
         wait_until(&mut host, &rx, &format!("{lang} streams"), |h| {
             h.text("latest").as_deref() == Some("30:USD")
                 && h.text("every").as_deref() == Some("5")
                 && h.text("rows").as_deref() == Some("2:beta")
-                && h.text("raw").as_deref() == Some("desktop-bytes-ok")
+                && h.text("raw").as_deref() == Some("ZGVza3RvcC1ieXRlcy1vaw==")
         });
 
         drop(host);
