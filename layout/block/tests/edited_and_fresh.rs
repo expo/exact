@@ -421,7 +421,7 @@ fn job_after(
             if !handed_over {
                 SPENT.with_borrow_mut(|all| all.push(result.spent));
             }
-            scene.receive(&result);
+            scene.receive(job.arena(), &result);
         }
         work.push(charges);
         if let Some(before) = before {

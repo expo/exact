@@ -37,6 +37,7 @@ const SCENE: &[&str] = &[
     "mac_type_select",
     "native",
     "no_scene_colours",
+    "platform_paint",
     "popover_side",
     "popovers",
     "route_motion",

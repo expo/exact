@@ -92,12 +92,31 @@ pub const ORIENTATION_REPAIR: &str = "This presenter was built without `orientat
 /// Ends the protocol of a presenter that links context menus.
 pub const CONTEXT: &str = "+context";
 
-pub const CONTEXT_REPAIR: &str = "This presenter was built without context menus. Install it again with the `context-menus` Cargo feature.";
+pub const CONTEXT_REPAIR: &str = "This presenter was built without context menus and popover panels. Install it again with the `context-menus` Cargo feature.";
 
 /// Ends the protocol of a presenter that links the pane of an `aside`.
 pub const SIDEBAR: &str = "+sidebar";
 
 pub const SIDEBAR_REPAIR: &str = "This presenter was built without the sidebar of `aside toolbarPlacement=\"sidebar\"`. Install it again with the `custom-sidebar` Cargo feature.";
+
+/// Ends the protocol of a presenter that links the store of `pictureCache` (LLP 1162.003 D3).
+pub const PICTURES: &str = "+pictures";
+
+pub const PICTURES_REPAIR: &str = "This presenter was built without `pictureCache`. Install it again with the `picture-cache` Cargo feature.";
+
+#[cfg(feature = "picture-cache")]
+pub(super) const PICTURES_REFUSAL: &str = "This Linux window keeps no pictures. An app keeps none with sample rows, a collection or app.ts without `auth`, compiled app code, native modules, the clipboard, live activities, build facts, signed updates, server regions or a game. Leave one of them out on Linux, or remove host.linux.pictureCache.";
+
+/// Whether the app keeps pictures of its sources between launches.
+pub fn keeps_pictures(app: &App) -> bool {
+    #[cfg(feature = "picture-cache")]
+    return app.images.cache.is_some();
+    #[cfg(not(feature = "picture-cache"))]
+    {
+        let _ = app;
+        false
+    }
+}
 
 /// Whether the app's window gives an `aside` a pane of its own. The window of a collection, an
 /// account, a drawing, a game or signed updates draws the `aside` in the page.
@@ -119,9 +138,9 @@ pub fn sidebar(app: &App, plan: &Plan) -> bool {
     paned && exact_core_link::plan_uses_custom_sidebar(plan)
 }
 
-/// Whether context menus are an optional part of the app's presenter.
+/// Whether context menus and panels are an optional part of the app's presenter.
 pub fn context_part(app: &App, plan: &Plan) -> bool {
-    app.provider(plan).queries() && context_menus(plan)
+    app.provider(plan).queries() && context_presenter(plan)
 }
 
 /// A window that draws no `decorations` has already refused an app with them.
@@ -288,6 +307,9 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if context_menus(plan) {
         protocol.push_str("-context");
     }
+    if super::panels(plan) {
+        protocol.push_str("-panels");
+    }
     if super::motion::used(plan) {
         protocol.push_str("-moves");
     }
@@ -357,6 +379,11 @@ pub fn context_menus(plan: &Plan) -> bool {
         })
 }
 
+/// Whether an app needs a presenter with the `context-menus` feature, which also shows panels.
+pub fn context_presenter(plan: &Plan) -> bool {
+    context_menus(plan) || super::panels(plan)
+}
+
 /// Whether this build admits menus in a window that shows a collection.
 pub(super) const COLLECTION_MENUS: bool = cfg!(all(
     feature = "collections",
@@ -369,9 +396,9 @@ pub(super) fn needs_commands(plan: &Plan, needs: &Interactions) -> bool {
     needs.collection_commands || needs.other_commands || opens_browser(plan)
 }
 
-/// Whether an app has a menu that no button of the page opens.
+/// Whether an app has a panel, or a menu that no button of the page opens.
 pub(super) fn pointed_menus(plan: &Plan) -> bool {
-    context_menus(plan) || (cfg!(feature = "tray") && super::status_item(plan))
+    context_presenter(plan) || (cfg!(feature = "tray") && super::status_item(plan))
 }
 
 /// Whether a button opens or closes a menu.
@@ -631,8 +658,6 @@ impl Provider {
             Self::AppCodeHttp => Self::AppCode,
             #[cfg(all(feature = "script", feature = "app-code"))]
             Self::ScriptAppCodeHttp => Self::ScriptAppCode,
-            #[cfg(feature = "picture-cache")]
-            Self::CachedReads => Self::Reads,
             Self::Transfer => Self::Commands,
             Self::DataTransfer(window) => window.identity().0.presenter(false).base(),
             Self::MotionWindow(window) => window.identity().0.base(),
@@ -657,6 +682,14 @@ impl Provider {
         }
     }
 
+    /// Whether the window signs its person in.
+    pub(super) fn signs_in(self) -> bool {
+        #[cfg(feature = "account")]
+        return self.base() == Self::Account;
+        #[cfg(not(feature = "account"))]
+        false
+    }
+
     pub fn collection(self) -> bool {
         match self.base() {
             Self::Origin => true,
@@ -664,6 +697,13 @@ impl Provider {
             Self::Account => true,
             _ => false,
         }
+    }
+
+    /// Whether the window makes the app's declared requests itself, and so can keep their pictures.
+    #[cfg(feature = "picture-cache")]
+    pub(super) fn requests(self) -> bool {
+        use Provider::*;
+        self.query_window() || matches!(self.base(), Reads | Sends | ReadsCommands | SendsCommands)
     }
 
     pub fn data_commands(self) -> bool {
@@ -804,11 +844,11 @@ impl Provider {
             Self::OriginScriptHttp => "origin-script-http-v1",
             Self::OriginCommands => "origin-commands-v8",
             #[cfg(feature = "account")]
-            Self::Account => "account-v2",
+            Self::Account => "account-v3",
             #[cfg(all(feature = "account", feature = "script"))]
-            Self::AccountScript => "account-script-v3",
+            Self::AccountScript => "account-script-v4",
             #[cfg(feature = "account")]
-            Self::AccountCommands => "account-commands-v8",
+            Self::AccountCommands => "account-commands-v9",
             #[cfg(feature = "script")]
             Self::Script => "script-v7",
             #[cfg(feature = "script")]
@@ -834,8 +874,6 @@ impl Provider {
             Self::Plain => "plain-v2",
             Self::Commands => "commands-v8",
             Self::Local => "local-v1",
-            #[cfg(feature = "picture-cache")]
-            Self::CachedReads => "picture-cache-v1",
             Self::Reads => "reads-v1",
             Self::Sends => "sends-v1",
             Self::LocalCommands => "local-commands-v5",
@@ -913,8 +951,6 @@ impl Provider {
             Self::Plain => "exact-linux-desktop",
             Self::Commands => "exact-linux-commands",
             Self::Local => "exact-linux-local",
-            #[cfg(feature = "picture-cache")]
-            Self::CachedReads => "exact-linux-picture-cache",
             Self::Reads => "exact-linux-reads",
             Self::Sends => "exact-linux-sends",
             Self::LocalCommands => "exact-linux-local-commands",
@@ -1072,12 +1108,7 @@ impl App {
         {
             select(Provider::Sends, DataWindow::Sends)
         } else {
-            let reads = select(Provider::Reads, DataWindow::Reads);
-            #[cfg(feature = "picture-cache")]
-            if self.images.cache.is_some() && reads == Provider::Reads {
-                return Provider::CachedReads;
-            }
-            reads
+            select(Provider::Reads, DataWindow::Reads)
         }
     }
 }

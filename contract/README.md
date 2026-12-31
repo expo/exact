@@ -50,6 +50,11 @@ running. The last line with `components` and `fills` names the components with t
 the lines whose content was copied most often. All of these counts are provisional. The census
 follows if the compile finishes.
 
+A page that would copy one fill more than 4,096 times is refused with `syntax-inline-copies`. A
+large page gets this refusal once an expansion has 8,192 sites, before the copies are built. The
+compile then stops: it reports the errors found so far and does not check the types in the view of
+the root component.
+
 ## Measuring compile work
 
 On macOS, run the cost check from the repository root.

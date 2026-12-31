@@ -70,10 +70,12 @@ fn room() -> LateModels {
     }
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(target_arch = "wasm32"))]
 mod hosted;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-pub use hosted::{apple_world, hosted, producers};
+pub use hosted::apple_world;
+#[cfg(not(target_arch = "wasm32"))]
+pub use hosted::{hosted, hosted_world, hosted_world_with_assets, producers};
 
 /// Adds the producer that draws the place, and gives the host its places.
 pub fn places<V: exact_game_session::ViewStorage>(

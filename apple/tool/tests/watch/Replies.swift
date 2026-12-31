@@ -4,7 +4,7 @@ import Foundation
 @main struct Replies {
   @MainActor static func main() async {
     var host: WatchModules? = WatchModules()
-    let operations = ["readID", "save", "readings", "readings", "numbers", "unknown"]
+    let operations = ["readID", "save", "readings", "readings", "numbers", "silent", "unknown"]
     for (index, name) in operations.enumerated() {
       let id = UInt64(index + 1)
       let context = CallContext(
@@ -29,7 +29,7 @@ import Foundation
       let subject = id == 1 ? "The module result" : "Field id"
       let refusal =
         "unsafeInteger\0\(subject) contains an integer outside the JavaScript safe integer range. Return a decimal string instead."
-      let expected = [refusal, refusal, refusal, #"{"id":93}"#, "1", ""]
+      let expected = [refusal, refusal, refusal, #"{"id":93}"#, "1", "", ""]
       precondition(replies == [expected[index]], "\(name) returned \(replies)")
     }
     host = nil

@@ -7,7 +7,10 @@ use std::{
     fs::{self, File, TryLockError},
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, Weak},
+    sync::{
+        atomic::{AtomicU64, Ordering::SeqCst},
+        Arc, Mutex, Weak,
+    },
 };
 
 const BYTES: u64 = 128 << 20;
@@ -16,12 +19,16 @@ const COUNT: usize = 4096;
 pub(crate) struct Cache {
     pub account: String,
     sources: Vec<String>,
-    current: Mutex<Option<(String, u64)>>,
+    current: Mutex<Option<String>>,
+    /// How often the account of this window has changed.
+    changes: Arc<AtomicU64>,
     store: Store,
 }
 
+#[derive(Clone)]
 enum Store {
-    Ours(Arc<Mutex<Files>>),
+    /// With the number of sign-outs in [`Files`], which is read without waiting for a file.
+    Ours(Arc<Mutex<Files>>, Arc<AtomicU64>),
     /// Another open copy of the app holds the store in this folder.
     Theirs(PathBuf),
 }
@@ -31,12 +38,14 @@ struct Files {
     _lock: File,
     oldest: VecDeque<(PathBuf, u64)>,
     bytes: u64,
-    generation: u64,
+    generation: Arc<AtomicU64>,
 }
 
 pub(super) struct Entry {
     files: Weak<Mutex<Files>>,
     generation: u64,
+    /// The count of the window that asks, and its value then.
+    changes: (Arc<AtomicU64>, u64),
     name: String,
     refresh: bool,
 }
@@ -72,6 +81,7 @@ impl Cache {
             account: policy.account,
             sources: policy.sources,
             current: Mutex::default(),
+            changes: Arc::default(),
             store,
         };
         match lock.try_lock() {
@@ -105,46 +115,62 @@ impl Cache {
                 .collect(),
             root,
             _lock: lock,
-            generation: 0,
+            generation: Arc::default(),
         };
         files.trim(COUNT, BYTES)?;
-        Ok(with(Store::Ours(Arc::new(Mutex::new(files)))))
+        let generation = files.generation.clone();
+        Ok(with(Store::Ours(Arc::new(Mutex::new(files)), generation)))
     }
 
-    // Observe sign-out even on a page with no pictures. Invalidate outstanding writes
-    // under the same lock that publishes a file, including a reply for a later login.
+    /// The same store for one more window, whose account is not known yet.
+    pub(super) fn window(&self) -> Self {
+        Self {
+            account: self.account.clone(),
+            sources: self.sources.clone(),
+            current: Mutex::default(),
+            changes: Arc::default(),
+            store: self.store.clone(),
+        }
+    }
+
+    // Observe sign-out even on a page with no pictures. Under the same lock that publishes a file,
+    // a change invalidates outstanding writes of this window, and a sign-out those of every window,
+    // including a reply for a later login.
     pub(crate) fn observe(&self, account: &str) -> Result<(), String> {
         let mut current = self.current.lock().unwrap();
-        if current.as_ref().map(|(name, _)| name.as_str()) != Some(account) {
-            let (cleared, generation) = match &self.store {
-                Store::Ours(files) => {
-                    let mut files = files.lock().unwrap();
-                    files.generation += 1;
-                    let cleared = match account.is_empty() {
-                        true => files.trim(0, 0),
-                        false => Ok(()),
-                    };
-                    (cleared, files.generation)
-                }
-                // The other copy can close first. It asks again for what it no longer finds.
-                Store::Theirs(root) if account.is_empty() => (clear(root), 0),
-                Store::Theirs(_) => (Ok(()), 0),
-            };
-            cleared.map_err(|e| format!("Cannot clear pictureCache: {e}"))?;
-            *current = Some((account.to_owned(), generation));
+        if current.as_deref() == Some(account) {
+            return Ok(());
         }
+        let leaves = account.is_empty();
+        let cleared = match &self.store {
+            Store::Ours(files, generation) => {
+                let mut files = files.lock().unwrap();
+                self.changes.fetch_add(1, SeqCst);
+                if leaves {
+                    generation.fetch_add(1, SeqCst);
+                    files.trim(0, 0)
+                } else {
+                    Ok(())
+                }
+            }
+            // The other copy can close first. It asks again for what it no longer finds.
+            Store::Theirs(root) if leaves => clear(root),
+            Store::Theirs(_) => Ok(()),
+        };
+        cleared.map_err(|e| format!("Cannot clear pictureCache: {e}"))?;
+        *current = Some(account.to_owned());
         Ok(())
     }
 
     pub(super) fn entry(&self, source: &str, url: &str, refresh: bool) -> Option<Entry> {
-        let Store::Ours(files) = &self.store else {
+        let Store::Ours(files, generation) = &self.store else {
             return None;
         };
         if !self.sources.iter().any(|s| s == source) {
             return None;
         }
         let current = self.current.lock().unwrap();
-        let (account, generation) = current.as_ref().filter(|(name, _)| !name.is_empty())?;
+        let account = current.as_ref().filter(|name| !name.is_empty())?;
         let mut hash = Context::new(&SHA256);
         for part in [account.as_str(), source, url] {
             hash.update(&(part.len() as u64).to_le_bytes());
@@ -157,7 +183,9 @@ impl Cache {
         }
         Some(Entry {
             files: Arc::downgrade(files),
-            generation: *generation,
+            // Another window can have signed out since this one last changed its account.
+            generation: generation.load(SeqCst),
+            changes: (self.changes.clone(), self.changes.load(SeqCst)),
             name,
             refresh,
         })
@@ -231,10 +259,16 @@ impl Files {
 }
 
 impl Entry {
+    /// Whether the account that asked is still signed in to its window.
+    fn current(&self, files: &Files) -> bool {
+        let (changes, then) = &self.changes;
+        files.generation.load(SeqCst) == self.generation && changes.load(SeqCst) == *then
+    }
+
     pub(super) fn load(&self) -> Option<Vec<u8>> {
         let files = self.files.upgrade()?;
         let mut files = files.lock().unwrap();
-        if files.generation != self.generation {
+        if !self.current(&files) {
             return None;
         }
         let path = files.root.join(&self.name);
@@ -261,7 +295,7 @@ impl Entry {
             return;
         };
         let mut files = files.lock().unwrap();
-        if files.generation == self.generation {
+        if self.current(&files) {
             let path = files.root.join(&self.name);
             if let Err(e) = files.write(path, bytes) {
                 eprintln!("Cannot save picture: {e}");
@@ -308,7 +342,7 @@ mod tests {
             .unwrap()
         };
         let cache = open();
-        let Store::Ours(files) = &cache.store else {
+        let Store::Ours(files, _) = &cache.store else {
             panic!("the first copy holds the store")
         };
         assert!(cache.entry("thumb", "/a", false).is_none());

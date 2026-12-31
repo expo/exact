@@ -292,6 +292,8 @@ pub(super) fn style_entries<const EMIT: bool>(
                             let mark = if host == AdmissionHost::UIKit { "accent_role" } else { "role" };
                             format!("{mark}(exact_core_plan::paint::PaintField::{field:?}, {role})")
                         }
+                        #[cfg(any(not(exact_core_product), exact_platform_paint))]
+                        (F::Background, V::Platform(key, pair)) => format!("platform_background({key}, {pair:?})"),
                         (F::Background, V::Accent(c)) if host == AdmissionHost::UIKit => format!("accent_background({c:?})"),
                         (F::Border(i), V::Accent(c)) if host == AdmissionHost::UIKit => format!("accent_border({i}, {c:?})"),
                         (F::Background, V::Pair(c) | V::Accent(c)) => format!("background({c:?})"),

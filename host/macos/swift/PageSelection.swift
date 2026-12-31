@@ -524,6 +524,7 @@ import AppKit
   override func writeSelection(to board: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool
   {
     guard selectedRange().length > 0 else { return false }
+    if pageCopiesPills(self) { return super.writeSelection(to: board, types: types) }
     board.clearContents()
     return board.setString((string as NSString).substring(with: selectedRange()), forType: .string)
   }
@@ -532,6 +533,8 @@ import AppKit
 @MainActor func refreshMacPageSelection(_ host: SessionView) {
   host.editorData.pageReader?.refresh()
 }
+
+@inline(__always) private func pageCopiesPills<T>(_: T) -> Bool { false }
 
 /// The box that joins the paragraphs in it into one selection. A plan without one links the generic
 /// overload.

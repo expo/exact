@@ -781,7 +781,9 @@ impl Lowerer<'_> {
                 }
                 PathPart::Segment(arg) | PathPart::Query(arg) => {
                     let ty = crate::expr::compile(self, asm, arg, scope, locals)?;
-                    if !ty.is_string()
+                    if matches!(ty, Ty::TaggedEnum(_)) {
+                        asm.field(0);
+                    } else if !ty.is_string()
                         && !matches!(ty, Ty::Id(_, contract_syntax::IdCarrier::String))
                     {
                         asm.call(Stdlib::ToString);

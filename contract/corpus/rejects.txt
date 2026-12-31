@@ -1230,6 +1230,21 @@ component App:
   view:
     text "home"
 ---
+== route-param-value
+enum Locale = Ja | Fr
+routes nav:
+  home "/"
+  help "/:lang: Locale/help" Help
+component App:
+  view:
+    main:
+      link(href=path("help", "De")):
+        text "Help"
+      outlet
+component Help(lang: string):
+  view:
+    text(lang)
+---
 == route-param-type
 routes nav:
   home "/"

@@ -744,7 +744,7 @@ impl App<'_> {
                 let values = rest
                     .iter()
                     .map(|a| match a {
-                        Expr::Str(v, _) => Some(v.as_str()),
+                        Expr::Str(v, _) | Expr::EnumVariant { variant: v, .. } => Some(v.as_str()),
                         _ => None,
                     })
                     .collect::<Option<Vec<_>>>()?;
