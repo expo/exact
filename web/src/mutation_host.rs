@@ -166,7 +166,7 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
     runtime.push_str(&style_js);
     let module = &plan.facts.app_module;
     runtime.push_if(
-        census.session_selection && !module.asset_path.is_empty() && !module.has_owned_sources(),
+        census.session_selection && module.has_standalone_asset(),
         "  async waitForAppModule(){await $appModP;},\n",
     );
     runtime.push_str(if census.session_selection {
@@ -543,6 +543,7 @@ pub(super) fn transaction_with_requests(
 
 const LARGE_TABLE: usize = 128 * 1024;
 
+#[derive(Clone)]
 pub(crate) struct Inspector {
     declarations: String,
     asset: Option<String>,
@@ -578,7 +579,7 @@ impl Inspector {
     pub(crate) fn publish(
         self,
         files: &mut BTreeMap<String, Vec<u8>>,
-        scripts: BTreeMap<std::sync::Arc<String>, Vec<&str>>,
+        scripts: BTreeMap<std::sync::Arc<String>, Vec<String>>,
         reader: bool,
     ) {
         fn asset(files: &mut BTreeMap<String, Vec<u8>>, tag: &str, js: String) -> String {
@@ -622,7 +623,7 @@ impl Inspector {
                 }
             }
             for file in documents {
-                let html = files.get_mut(file).expect("projected document");
+                let html = files.get_mut(&file).expect("projected document");
                 html.reserve_exact(table.len() + script.len() + crate::output::DOCUMENT_END.len());
                 html.extend_from_slice(table.as_bytes());
                 html.extend_from_slice(script.as_bytes());
@@ -696,6 +697,11 @@ pub(super) fn route_turn(
         runtime.patch("gates();", "routeGates();")?;
     }
     let commit = crate::routes::commit_body(plan, true);
+    // After patching, an explicit blur and the removal of a focused heading look alike.
+    let focus = pick(
+        crate::resource_heading::late_field(plan),
+        "if(r._routeLanded&&!r._routeLanded.fields&&r.getRootNode().activeElement!==r._routeLanded.node)r._routeLanded=null;",
+    );
     if plan.facts.route_options.slide {
         runtime.before("const saved=snapshot();", "slideFlush();")?;
     }
@@ -779,7 +785,7 @@ pub(super) fn route_turn(
         ("return {slots:read(),", snapshot),
         (
             "function commitView(){patch(r,prepared);}",
-            &format!("{paint}function commitView(){{{hold}{commit}}}"),
+            &format!("{paint}function commitView(){{{focus}{hold}{commit}}}"),
         ),
         (
             "restore(saved.slots);",

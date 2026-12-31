@@ -124,7 +124,11 @@ impl List {
                 Rc::new(facts)
             } else {
                 if let (Some(Child::Row(a)), Child::Row(b)) = (held.map(|m| m.child), child) {
-                    if a != b || self.len() != old.len() {
+                    if a != b
+                        || self.len() != old.len()
+                        || self.options.estimate != old.options.estimate
+                            && self.options.fit_count().is_some()
+                    {
                         tree::publish_fields(
                             turn,
                             slot.unwrap(),

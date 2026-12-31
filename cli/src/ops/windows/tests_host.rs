@@ -24,8 +24,16 @@ pub(in crate::ops) fn publish(root: &Path, dir: &Path) -> Result<WindowsStart, U
     let package = compile_for(root, false, true)?;
     let (exe, _) = package.host(root, package.tool(false)?, false, dir, false)?;
     fs::write(dir.join(PACKAGE), package.bytes).map_err(|e| e.to_string())?;
-    Ok(Box::new(move || {
-        Ok(Box::new(Window::open(&exe).map_err(|e| e.to_string())?))
+    let calls = package.display_calls;
+    Ok(Box::new(move |display| {
+        let display = match display {
+            Some((name, path)) if calls.contains(name) => Some(path),
+            Some((name, _)) => return Err(format!("Cannot answer {name:?}. Use captureScreens from local/screen-capture in the app and name that call in the test.")),
+            None => None,
+        };
+        Ok(Box::new(
+            Window::open(&exe, display).map_err(|e| e.to_string())?,
+        ))
     }))
 }
 
@@ -59,8 +67,11 @@ impl Drop for Window {
 const LIMIT: Duration = Duration::from_secs(15);
 
 impl Window {
-    fn open(exe: &Path) -> io::Result<Self> {
+    fn open(exe: &Path, display: Option<&Path>) -> io::Result<Self> {
         let data = tempfile::tempdir()?;
+        if let Some(path) = display {
+            receipt::prepare_display(path, data.path())?;
+        }
         let mut name: Vec<_> = format!(
             "ExactTest-{}",
             data.path().file_name().unwrap().to_string_lossy()
@@ -428,7 +439,7 @@ impl WindowsTestHost for Window {
         check: &dyn Fn(&str, bool, bool) -> Option<String>,
     ) -> Result<(), Problem> {
         self.wait(|frame| {
-            let t = receipt::target(&frame.targets, id)?;
+            let t = receipt::target(frame, id)?;
             match check(&t.text, t.focused, t.disabled) {
                 None => Ok(()),
                 why => Err(why),

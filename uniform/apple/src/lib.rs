@@ -20,7 +20,7 @@ use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::{CGColorSpace, CGImage};
 use objc2_quartz_core::CALayer;
 use std::{ffi::c_void, ptr::null, slice};
-use view::{Again, SystemColour, View};
+use view::{Again, SystemColour, View, Views};
 
 /// Gives an array of a revision, and writes its count.
 type Rows = unsafe extern "C" fn(*const c_void, u32, *mut usize) -> *const c_void;
@@ -120,6 +120,15 @@ pub unsafe extern "C" fn exact_uniform_colours(view: *mut c_void, ask: SystemCol
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn exact_uniform_fonts(view: *mut c_void, context: *mut c_void, lend: Lend) {
     unsafe { held(view) }.fonts(Fonts { context, lend });
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_uniform_views(
+    view: *mut c_void,
+    context: *mut c_void,
+    layer: unsafe extern "C" fn(*mut c_void, u32) -> *mut c_void,
+) {
+    unsafe { held(view) }.views(Views { context, layer });
 }
 
 #[unsafe(no_mangle)]
@@ -225,6 +234,16 @@ pub unsafe extern "C" fn exact_uniform_hide(view: *mut c_void) {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_uniform_idle(view: *mut c_void, top: u32, idle: bool) {
+    unsafe { held(view) }.idle(top, idle);
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_uniform_bordered(view: *mut c_void, bordered: bool) {
+    unsafe { held(view) }.bordered(bordered);
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn exact_uniform_draw(view: *mut c_void) {
     unsafe { held(view) }.draw()
 }
@@ -255,5 +274,6 @@ pub unsafe extern "C" fn exact_uniform_refresh(
         Again::No => 0,
         Again::Next => 1,
         Again::Later => 2,
+        Again::Moves => 3,
     }
 }

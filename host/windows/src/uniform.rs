@@ -69,8 +69,6 @@ pub(crate) struct Uniform {
     presenter: Option<Presenter>,
     /// The pixels of the display that a CSS pixel takes.
     pub scale: f32,
-    /// The images that show one of the system's symbols, which the host draws.
-    symbols: HashSet<u32>,
     /// What the page shows otherwise while an element is in a state, those states, and the ones that it was
     /// last shown in.
     looks: Vec<Look>,
@@ -92,7 +90,6 @@ impl Uniform {
             links: Vec::new(),
             presenter: None,
             scale: dpi as f32 / 96.,
-            symbols: HashSet::new(),
             looks: Vec::new(),
             states: BTreeSet::new(),
             shown: Vec::new(),
@@ -117,8 +114,6 @@ impl Uniform {
 
     /// Start a walk over the page.
     pub fn begin<C: Calls>(&mut self, host: &Host<C>) {
-        let symbols = host.images().iter().filter(|row| row.kind == 2);
-        self.symbols = symbols.map(|row| row.node).collect();
         self.links.clear();
         self.sheets.begin();
         self.look(host);
@@ -164,24 +159,26 @@ impl Uniform {
     /// A node shows something in a part of the page, which may hide all that is under it.
     pub fn shows(&mut self, id: u32, kind: Kind, seen: Rect, hides: bool) {
         match kind {
-            Kind::Canvas => self.sheets.paint(seen),
-            _ if kind.drawn_by_role() || self.symbols.contains(&id) => self.sheets.paint(seen),
+            Kind::Canvas | Kind::Video | Kind::WebView => self.sheets.paint(seen),
+            _ if kind.drawn_by_role() => self.sheets.paint(seen),
             _ => self.sheets.show(id, seen, hides),
         }
     }
 
     /// Whether the renderer draws what this node shows.
-    pub fn draws(&mut self, id: u32, kind: Kind, palette: Palette) -> bool {
+    pub fn draws(&mut self, kind: Kind, palette: Palette) -> bool {
         self.dark = palette.dark;
-        match kind {
-            Kind::Image => !self.symbols.contains(&id),
-            kind => kind == Kind::Svg,
-        }
+        matches!(kind, Kind::Image | Kind::Svg)
     }
 
     /// The next boxes are above all that was drawn so far.
     pub fn lift(&mut self, frame: &mut Frame, boxes: &[(u32, (f32, f32))]) {
         self.sheets.lift(frame, boxes);
+    }
+
+    /// All that was drawn so far shows blurred by so many device pixels.
+    pub fn blur(&mut self, frame: &mut Frame, by: f32) {
+        self.sheets.blur(frame, by);
     }
 
     /// Find the links in a text that the renderer draws. Says whether this is one.
@@ -290,13 +287,6 @@ impl Uniform {
                 .collect(),
         };
         let again = new || self.made.as_ref() != Some(&made);
-        let meta = host.companion().nodes.iter();
-        // The button of a menu has the facts of a popover too, and belongs to the page.
-        let layers = meta.filter(|(node, meta)| {
-            meta.popover.is_some() && host.companion().menu_root(**node)
-                || meta.semantic_tag.as_deref() == Some("dialog")
-        });
-        let layers: Vec<u32> = layers.map(|(node, _)| *node).collect();
         let nodes = host.companion().nodes.keys();
         let nodes = nodes.filter(|node| scene.item(**node).is_some());
         let faded = nodes.map(|node| (*node, opacity(*node, None)));
@@ -307,7 +297,7 @@ impl Uniform {
         looks.extend(&self.turned.played);
         looks.sort_by_key(|look| look.node);
         let known = uniform::Known {
-            layers: &layers,
+            layers: &host.apart(),
             moving: &[],
             links: &made.links,
             faded: &faded,
@@ -361,6 +351,10 @@ impl Uniform {
                 }
             };
             uniform::Storey {
+                blur: (sheet.blur > 0.).then_some(uniform::Blur {
+                    by: sheet.blur,
+                    with: crate::backdrop::soften,
+                }),
                 parts: parts(false),
                 raised: match sheet.raised.is_empty() {
                     true => vec![],
@@ -462,11 +456,13 @@ fn looks<C: Calls>(host: &Host<C>, palette: Palette) -> Vec<Look> {
     looks
 }
 
-/// Measures the page's text in the fonts that the renderer draws, among them those of the app.
-pub(crate) fn measure(
+/// Has the page say what the renderer reads: its text is measured in the fonts that are drawn, among them those
+/// of the app, and a symbol has the name of its drawing in the app's package.
+pub(crate) fn prepare(
     engine: &mut exact_core_engine::CoreEngine,
     packed: Option<Arc<crate::Fonts>>,
 ) {
+    engine.set_portable_symbols(true);
     engine.set_tier2_layout_factory(
         Box::new(move || {
             let packed = packed.clone().map(|fonts| fonts as Arc<_>);
@@ -482,5 +478,42 @@ fn reader(artwork: &Artwork) -> uniform::Reader<File> {
     for (site, drawing) in artwork.vectors() {
         vectors.insert(*site, drawing.clone());
     }
+    for (name, drawing) in artwork.symbols() {
+        vectors.symbol(name, |_| drawing);
+    }
     uniform::Reader::new(vectors, uniform::letter)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct App(Arc<Artwork>);
+    impl Calls for App {
+        fn call(&mut self, source: &str, args: &[exact_plan::Value], answer: crate::Answer) {
+            ().call(source, args, answer);
+        }
+    }
+    impl crate::Sources for App {
+        const NAMES: &'static [&'static str] = &[];
+        fn artwork(&self) -> Option<&Arc<Artwork>> {
+            Some(&self.0)
+        }
+    }
+
+    #[test]
+    fn a_symbol_has_the_drawing_of_its_portable_name() {
+        let body = "image \"symbol:plus\" alt=\"Add\" width=20 height=20";
+        let plan = contract::compile(&format!("component App:\n  view:\n    {body}\n")).unwrap();
+        let line = exact_vector::lower::template("0 0 24 24", "M5 5H19V19Z", false).unwrap();
+        let line = exact_vector::record::try_encode(&line).unwrap();
+        let symbols = [("add".to_owned(), line)].into();
+        let artwork = Artwork::read(Default::default(), &symbols, &Default::default());
+        let app = App(artwork.unwrap().into());
+        let mut reader = reader(&app.0);
+        let display = crate::Display::with_calls(plan, app, (200, 100), 96, || {}).unwrap();
+        let (scene, known) = (display.host.snapshot(), uniform::Known::default());
+        let sheet = reader.read(scene, None, &known, uniform::Scheme::Light, 1.);
+        assert_eq!(sheet.unwrap().page.items.len(), 1);
+    }
 }

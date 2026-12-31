@@ -104,6 +104,27 @@ final class UniformTests: XCTestCase {
     try expect("Purple", "800080", "after the browser")
   }
 
+  /// The system continues a box or a picture into the safe area with a reflection of this renderer's drawing.
+  func continues() throws {
+    let sea = app.images["Sea"].frame
+    let below = [CGPoint(x: 40, y: sea.maxY + 20), CGPoint(x: sea.midX, y: sea.maxY + 20)]
+    XCTAssertGreaterThan(app.frame.maxY, below[0].y)
+    let screen = XCUIScreen.main.screenshot().image
+    XCTAssertEqual(try below.map { try colour(at: $0, of: screen) }, ["800080", "0000ff"])
+  }
+
+  /// The colour of a shape goes through those between.
+  func turns() throws {
+    try expect("Turning", "ff0000", "at first")
+    app.buttons["turn"].tap()
+    let end = Date(timeIntervalSinceNow: 10)
+    var seen: [String] = []
+    while seen.last != "0000ff", Date() < end { seen.append(try colour(beside: "Turning")) }
+    let between = seen.filter { $0 != "ff0000" && $0 != "0000ff" }
+    XCTAssertFalse(between.isEmpty, "\(seen)")
+    XCTAssertEqual(seen.last, "0000ff", "\(seen)")
+  }
+
   func testDrawing() throws {
     app.launch()
     try expect("Red", "ff0000", "at first")
@@ -132,7 +153,10 @@ final class UniformTests: XCTestCase {
     try expect("Frosted", "004080", "over a material")
     try expect("Glass", "408000", "over glass")
     try expect("Grouped", "800040", "over glass in a group")
+    try expect("Painted", "804000", "in a clipped gradient")
     try expect("Purple", "800080", "over a pushed page")
+    try continues()
+    try turns()
     app.buttons["back"].tap()
     try expect("Green", "00ff00", "after going back")
     app.buttons["titled"].tap()

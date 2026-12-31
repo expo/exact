@@ -1016,7 +1016,7 @@ function makeRichEnv(extra = {}) {
   eq(p2Cols, cfg.proj2Cols, '2-pane projection at 700px matches exact_route');
 
   // W1 Seed 1: without the check for a descendant, a sibling opens a column of its own.
-  const seededSplit = cfg.splitProjFn.replace('?.anc?.includes(routeRows.findIndex(r=>r.name===below))', '');
+  const seededSplit = cfg.splitProjFn.replace('row.name===below', 'true');
   if (seededSplit === cfg.splitProjFn) fail('W1 Seed 1 failed to mutate split projection');
   // Two visits to one list share a column where three columns would fit.
   const stSib2 = vm.runInContext(`(() => { const a = routeMove('open', nav, '/folders/1'); return routeMove('push', a, '/folders/2').stack; })()`, baseCtx);
@@ -1024,6 +1024,9 @@ function makeRichEnv(extra = {}) {
   const pSib2Seed = runSplitProj(seededSplit, 1280, stSib2).panes;
   eq(pSib2Real.at(-1).col, 1, 'a sibling folder stays in col 1');
   if (pSib2Seed.at(-1).col !== 2) fail('W1 Seed 1 kept the sibling in its column');
+
+  const skipped = runSplitProj(cfg.splitProjFn, 1280, [st3[0], st3[2]]).panes;
+  eq(skipped.at(-1).col, 1, 'a descendant opens a column even when its parent is absent');
 
   // Equal-depth split open sets routeSplitPush=true, replace sets routeSplitPush=false,
   // and equal-depth sibling-prefix Back arrival lands at depth 3 (not depth 4)!

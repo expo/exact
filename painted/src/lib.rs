@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 mod inset;
 mod line_inks;
+mod over;
 
 use exact_scene::{
     exgl::ExglDocument, BorderPattern, ClipRect, Font, Heading, Kind, Paint, Role, ScrollExtent,
@@ -57,8 +58,6 @@ pub struct Picture {
     /// The light and dark colour of `-exact-tint-color`, or of the `color` of a symbol, if the image has
     /// one. It is drawn wherever the picture is, as opaque as the picture is there.
     pub tint: Option<[u32; 2]>,
-    /// The edges that the picture is painted beyond.
-    pub extend: u32,
 }
 
 /// What an `svg` element shows. Its shapes are in the drawing that the app's build made of the
@@ -193,6 +192,8 @@ pub struct Decor {
     pub blur: f32,
     /// The looks that the lines of its text have of their own, in the order of the words.
     pub lines: Vec<LineInk>,
+    /// The colours of the elements in its text in order, where one has another than the text.
+    pub inks: Vec<Ink>,
 }
 
 /// One node in paint order, including structural nodes with no drawing facts.
@@ -208,14 +209,13 @@ pub struct Drawing {
     pub text: Option<String>,
     /// The lines of a text that the engine laid out itself, from the box's top left corner.
     pub glyphs: Option<Arc<ExglDocument>>,
-    /// None leaves the font metric or colour to the platform, as the scene specifies.
-    pub font: Option<Font>,
+    /// The size of its font. None leaves this and the colour to the platform, as the scene specifies.
+    pub font: Option<f32>,
     /// Resolved heading style and semantic level; authored text style has already won.
     pub heading: Option<Box<Heading>>,
-    pub colour: Option<TextColour>,
+    /// In the scene's light and dark column.
+    pub colour: Option<[u32; 2]>,
     pub roles: Roles,
-    /// The colours of the elements in a text in order, where one has another than the text.
-    pub inks: Vec<Ink>,
     pub figure: Option<Box<Figure>>,
     pub drawn_by_role: Option<RoleDrawing>,
     /// Something the node shows that no field here holds, such as a transform. A painter that
@@ -546,7 +546,6 @@ impl Accum<'_> {
         let rectangle = (x, y, item.node.width, item.node.height);
         let heading = s.row::<Heading>(node).map(|(r, _)| *r);
         let glyphs = self.glyphs(s, node);
-        let inks = (glyphs.as_ref()).map_or_else(Vec::new, |lines| inks(s, node, lines));
         let mut roles = roles(s, node);
         let mut picture = picture(s, node);
         if let Some(symbol) = picture.as_mut().filter(|picture| picture.kind == SYMBOL) {
@@ -556,11 +555,12 @@ impl Accum<'_> {
         let figure = picture.or_else(|| vector(s, node, kind).map(Figure::Vector));
         let unread = unread(s, self.part, node, kind, figure.is_some());
         let (mut decor, casts) = decor(s, node);
-        let lines = glyphs
-            .as_ref()
-            .map(|lines| line_inks(s, node, &lines.source_text));
-        if let Some(lines) = lines.filter(|lines| !lines.is_empty()) {
-            decor.get_or_insert_default().lines = lines;
+        if let Some(text) = &glyphs {
+            let (lines, inks) = (line_inks(s, node, &text.source_text), inks(s, node, text));
+            if !lines.is_empty() || !inks.is_empty() {
+                let decor = decor.get_or_insert_default();
+                (decor.lines, decor.inks) = (lines, inks);
+            }
         }
         let paint = s.row::<Paint>(node).map(|(r, _)| *r);
         let paint = match self.part.materials.filter(|_| self.part.top == Some(node)) {
@@ -589,12 +589,11 @@ impl Accum<'_> {
             glyphs,
             font: s
                 .row::<Font>(node)
-                .map(|(r, _)| *r)
-                .or_else(|| heading.map(|h| Font::new(node, h.size))),
+                .map(|(r, _)| r.size)
+                .or_else(|| heading.map(|h| h.size)),
             heading: heading.map(Box::new),
-            colour: s.row::<TextColour>(node).map(|(r, _)| *r),
+            colour: s.row::<TextColour>(node).map(|(r, _)| [r.light, r.dark]),
             roles,
-            inks,
             figure: figure.map(Box::new),
             drawn_by_role: kind.drawn_by_role().then_some(RoleDrawing {
                 role: kind.role(),
@@ -629,7 +628,6 @@ impl Drawing {
             heading: None,
             colour: None,
             roles: Roles::default(),
-            inks: vec![],
             figure: None,
             drawn_by_role: None,
             unread: Some(what),
@@ -640,14 +638,21 @@ impl Drawing {
     }
 }
 
-/// AppKit's scene has the number of a background's colour in the place of the light one, and both forms of
-/// any other colour of the platform's.
+/// AppKit's scene has the number of the colour of a background, and of a text in a selection, in the place of
+/// the light one. It has both forms of any other colour of the platform's.
 #[cfg(all(exact_host_appkit, exact_no_scene_colours))]
 fn roles(s: &Snapshot, node: u32) -> Roles {
-    let paint = s.row::<Paint>(node).map(|(paint, _)| paint);
-    let ground = paint.filter(|it| (it.background_light | it.background_dark) & 255 == 0);
+    let role = |[light, dark]: [u32; 2]| match (light | dark) & 255 {
+        0 => (light >> 8) as u8,
+        _ => 0,
+    };
+    let paint = s.row::<Paint>(node);
+    let paint = paint.map(|(it, _)| [it.background_light, it.background_dark]);
+    let text = s.row::<TextColour>(node);
+    let text = text.map(|(it, _)| [it.light, it.dark]);
     Roles {
-        background: ground.map_or(0, |it| (it.background_light >> 8) as u8),
+        background: paint.map_or(0, role),
+        text: text.map_or(0, role),
         ..Roles::default()
     }
 }
@@ -745,7 +750,25 @@ fn layer(_: &Snapshot, _: u32) -> bool {
 /// Whether the node and what is in it have no boxes. The layout gives none to the shapes of an
 /// `svg` either, and those are drawn.
 fn hidden(s: &Snapshot, node: u32) -> bool {
-    s.display_none(node) && whole_vector(s, node).is_none()
+    s.display_none(node) && whole_vector(s, node).is_none() || in_menu_bar(s, node)
+}
+
+/// Whether AppKit shows the button in the menu bar, and so no window does.
+#[cfg(all(exact_native, exact_host_appkit))]
+fn in_menu_bar(s: &Snapshot, node: u32) -> bool {
+    let spec = s
+        .row::<exact_scene::MenuCommand>(node)
+        .map(|(_, spec)| spec);
+    let place = spec.and_then(|spec| {
+        let (length, rest) = spec.split_once(':')?;
+        rest.get(..length.parse().ok()?)
+    });
+    place.is_some_and(|place| place.trim() == "status")
+}
+
+#[cfg(not(all(exact_native, exact_host_appkit)))]
+fn in_menu_bar(_: &Snapshot, _: u32) -> bool {
+    false
 }
 
 /// What the node shows that is not drawn.
@@ -954,7 +977,6 @@ fn picture(s: &Snapshot, node: u32) -> Option<Picture> {
         source: source.clone(),
         fit: style.fit,
         tint: (style.tint != 0).then_some([style.light, style.dark]),
-        extend: style.extend,
     })
 }
 
@@ -1367,8 +1389,9 @@ impl Read {
             if d.roles != Roles::default() {
                 write!(out, " roles={:?}", d.roles).unwrap();
             }
-            if !d.inks.is_empty() {
-                write!(out, " inks={:?}", d.inks).unwrap();
+            let inks = d.decor.as_deref().map_or(&[][..], |decor| &decor.inks);
+            if !inks.is_empty() {
+                write!(out, " inks={inks:?}").unwrap();
             }
             if let Some(figure) = &d.figure {
                 write!(out, " figure={figure:?}").unwrap();

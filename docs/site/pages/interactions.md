@@ -421,6 +421,8 @@ If no button is titled Cancel, as here, iOS and macOS add the system's own. It r
 
 If you add an action while this sheet is open, iOS shows the sheet again with the new action before its Cancel.
 
+On macOS, add `-exact-prevents-app-termination=true` to a `dialog` with `role="alertdialog"` to require an answer before Quit, for example after a failed save. Use `false` to let someone quit while an optional prompt is open. Other windows still ask about unsaved changes. Leave the attribute out to keep AppKit’s default.
+
 On macOS, `-exact-severity="critical"` on the `dialog` adds the caution symbol to the alert. Keep it for an unexpected loss of data, such as quitting after a save that failed. A Delete that the person chose needs none, and `destructive=true` on its button is enough. iOS has no such symbol and shows the alert as usual. The other hosts refuse the word.
 
 ```contract
@@ -1268,8 +1270,12 @@ component Photos:
 - `e.velocityX` and `e.velocityY` are in CSS pixels per millisecond, positive as the offsets grow. `e.targetLeft` and `e.targetTop` give the projected stop. A second drag can interrupt that motion and has its own start and end.
 - A drag that the system cancels has no velocity, and `settling` is `false`.
 - A finger that rests on the list without moving it is not a drag. A finger that stops partway through a drag still holds the list.
-- On Android and iOS a mouse wheel and a keyboard send neither event. On every host, `scrollIntoView`, a write to `scrollTop` and a change of layout send neither event.
+- On Android a mouse wheel and a keyboard send neither event. On every host, `scrollIntoView`, a write to `scrollTop` and a change of layout send neither event.
 - If the list leaves the page during the drag, no `scrolldragend` runs.
+
+In standalone iOS and iPadOS apps, the scroll view also reports wheel pans and keyboard gestures it recognizes, such as Option–Down Arrow on iPad. They send `scrolldragstart` on the first movement within the scroll range. A key handled by an app command, a key that leaves the view in place and a bounce at the edge send neither event.
+
+On key release, `scrolldragend` reports zero velocity, the position at release and `settling` set to `false`. UIKit can keep moving the view after release. Use `scrollend` for the final position.
 
 On macOS, a trackpad gesture, a mouse wheel or a scroll bar drag sends `scrolldragstart` before the first `scroll` on the view that moves. In a nested list, the outer view starts only when it takes the input and moves. A key counts when AppKit starts a live scroll. In a selectable list, Home, End, Page Up and Page Down also count when they move the list.
 
@@ -1285,7 +1291,7 @@ In an app that also runs on Linux or Windows, put the list with these handlers u
 
 ### Follow until a person scrolls
 
-A transcript that moves with the sound should stop moving once a person scrolls it. `scroll` cannot tell the two apart. On Android, macOS and standalone iOS, use `scrolldragstart` to stop following as soon as the reader takes over.
+A transcript that moves with the sound should stop moving once a person scrolls it. `scroll` cannot tell the two apart. On Android, macOS and standalone iOS, use `scrolldragstart` to stop following as soon as the reader takes over. On iPadOS this also covers keyboard paging and wheel pans between two calls to `scrollIntoView`.
 
 ```contract
 component Transcript:
@@ -1622,6 +1628,17 @@ component App:
 Press **Wider** partway along the strip. The first visible card stays in place as the cards grow from 100 to 150 points wide and the list grows from 130 to 195 points high. The 14-point gap goes between cards. Like `height` and `estimated-item-width`, `gap` can be a computed number.
 
 `scrollIntoView("shelf", 40, inline="start")` brings the card with key 40 to the edge where the strip starts. `scrollBy("shelf", 456, 0)` moves the strip by a distance. `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list on the same platform. On hosts that support `keep-mounted`, use it to keep a field in a card alive while it scrolls out of view.
+
+On iOS, macOS, Android, Linux and Windows, use `estimated-item-width="fit(3)"` to fit three equal cards across the list. Give each card `width="100%"` to fill its share. Each key reserves a slot even if its content is narrower or has `display="none"`. Remove the key from the collection to close the space. The list subtracts its padding and the two gaps before dividing the remaining width. With a 10-point gap, a content width of 320 gives each card 100 points. At 380 each card gets 120 points. The list updates the widths of offscreen cards too, keeping the first visible key in view.
+
+```contract
+component Shelf:
+  view:
+    list virtualized=true display="flex" direction="ltr" width="100%" height=96 scrollbar-width="none" gap=10 estimated-item-width="fit(3)":
+      for i in range(500) key=i:
+        view width="100%" height="100%" background-color="-exact-fill"
+```
+
 
 On the web, `scroll-snap-type` works too, and `width="100%"` on the items makes a pager. Put `scroll-snap-align` on the item itself. A page that is `100%` wide takes no margin, and with horizontal padding or a border it also needs `box-sizing="border-box"`, which counts them in its width. Use `gap` for the space between pages.
 
@@ -2397,6 +2414,20 @@ component Meal:
 ```
 
 Write a nonnegative number literal. With `cardInset=8`, the card starts 24 points from the panel edge. Headers and footers add the platform’s row inset to the card inset on each side. Padding on a header or footer overrides that side’s default. The list still respects safe areas. The `"grouped"` style keeps its platform margins.
+
+To measure padding from the card edges, put `margin-inline="-exact-card"` directly on a section’s `header` or `footer` in an `inset-grouped` or `grouped` list. The label takes the card’s margins and starts with zero horizontal padding. Keep other horizontal margins off the label and its classes. For example, `margin-inline-start=8` replaces the card’s leading margin with 8 points.
+
+This title wraps 10 points inside the leading edge and 6 inside the trailing edge, even when the sheet resizes. The two distances swap sides in right-to-left text.
+
+```contract
+component Sample:
+  view:
+    list listStyle="inset-grouped" width="100%" height="100%":
+      section:
+        header margin-inline="-exact-card" padding-inline="10px 6px":
+          text "Section"
+        text "One serving"
+```
 
 ### Compact sections and prominent headings
 

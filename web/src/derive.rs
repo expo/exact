@@ -17,8 +17,8 @@ pub(crate) use analysis::{effects, Effects};
 
 #[path = "derive_scalar.rs"]
 mod scalar;
-pub(crate) use scalar::pending_group;
-use scalar::state_test;
+pub(crate) use scalar::{fixed_lookup, pending_group};
+use scalar::{fixed_position, state_test};
 
 #[path = "derive_emit.rs"]
 mod emit;
@@ -28,7 +28,7 @@ pub(crate) use emit::{
 use emit::{instantiate_callees, CalleeCapture, StructuredDerive, CALLEE_MARK};
 #[path = "derive_direct.rs"]
 mod direct;
-use direct::{item_or_fallback, row_field, row_scalar, status_test};
+use direct::{item_or_fallback, optional_field, row_field, row_scalar, status_test};
 
 pub(crate) fn equality() -> &'static str {
     crate::expr::Helper::Equal.source()
@@ -475,6 +475,22 @@ fn checks<'a>(plan: &'a Plan, id: u32) -> &'a BodyChecks {
         .get_or_init(|| plan.derives.iter().map(|_| BodyChecks::default()).collect())[id as usize]
 }
 
+/// A row field converted directly to text, by lexical depth and field index.
+pub(crate) fn row_field_text(plan: &Plan, code: Code) -> Option<(u64, u64)> {
+    let mut ops = instructions(plan.code(code));
+    let item = ops.next()?.ok()?;
+    let field = ops.next()?.ok()?;
+    let stringify = ops.next()?.ok()?;
+    let end = ops.next()?.ok()?;
+    (item.op == Opcode::LoadItem
+        && field.op == Opcode::Field
+        && stringify.op == Opcode::Call
+        && stringify.args[0] == Stdlib::ToString as u64
+        && end.op == Opcode::Return
+        && ops.next().is_none())
+    .then_some((item.args[0], field.args[0]))
+}
+
 pub(crate) fn literal_op(op: Opcode) -> bool {
     use Opcode::*;
     matches!(
@@ -645,20 +661,17 @@ fn projected(
         return view;
     }
     let stack = view.suffix == "nav" && reads.next_if(|i| calls(i, Stdlib::Stack)).is_some();
+    let lookup = fixed_position(&mut reads.clone());
     let field = if none_test(&mut reads.clone()) {
         "===null"
     } else if let Some(count) = count_input(plan, source, &mut reads) {
         &*count.field()
-    } else if reads.next_if(|i| calls(i, Stdlib::First)).is_some() {
-        "?.[0]"
+    } else if let Some(lookup) = &lookup {
+        lookup
     } else {
-        let Some(mut i) = reads.next() else {
+        let Some(i) = reads.next() else {
             return view;
         };
-        // A release can already have folded the negation into the number.
-        if i.op == Opcode::Number && reads.next_if(|op| op.op == Opcode::Neg).is_some() {
-            i.number = -i.number;
-        }
         if i.op == Opcode::LoadIndex {
             view.row_index = row_offset(&mut reads).map(|offset| (i.args[0], offset));
             if view.row_index.is_none() {
@@ -668,10 +681,6 @@ fn projected(
             return view;
         }
         match i.op {
-            Opcode::Number if i.number == f64::from(i.number as u32) => {
-                &format!("?.[{}]", i.number as u32)
-            }
-            Opcode::Number => &format!("?.at({})", exact_plan::bytecode::js_number(i.number)),
             Opcode::LoadSlot if plan.slots[i.args[0] as usize].owner.is_none() => {
                 let Ok(index) = slots(plan).binary_search(&(i.args[0] as u32)) else {
                     return view;
@@ -776,6 +785,11 @@ pub(crate) fn call(plan: &Plan, mut id: u32, scope: &Scope) -> Result<String, St
             && scope.uses_route_frames(plan)
             && matches!(plan.type_(d.ty).kind, TypeKind::Bool | TypeKind::String)
         {
+            if let Some((depth, field)) = row_field_text(plan, d.body) {
+                owner.record_inherited_rows(plan, d.body);
+                let row = owner.item(plan, depth).ok_or("derive item")?;
+                return Ok(format!("String({row}[{field}])"));
+            }
             if let Some([load, field]) = crate::plan::pair(plan, d.body) {
                 if load.op == Opcode::LoadItem && field.op == Opcode::Field {
                     owner.record_inherited_rows(plan, d.body);
@@ -924,7 +938,8 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                 plan.type_(d.ty).kind,
                 TypeKind::Bool | TypeKind::String | TypeKind::Number
             );
-        let field = joined && release_scalar && row_field(plan, d.body);
+        let field =
+            joined && release_scalar && (row_field(plan, d.body) || optional_field(plan, d.body));
         let mut declared = Scope::at_arm(plan, d.owner);
         declared.turns = true;
         declared.shares_fns = true;

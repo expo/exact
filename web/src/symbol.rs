@@ -4,7 +4,7 @@ use crate::expr::{self, Scope};
 use crate::projection::escape;
 use crate::resource::quote;
 use exact_core_engine::{DevStyleSnapshot, SsrNode};
-use exact_kernel_style::{NodeType, StyleId};
+use exact_kernel_style::{NodeType, StyleId, StyleValue};
 use exact_plan::{ArmsId, BindingKind, Code, EventKind, NodesId, NodesRow, Opcode};
 use exact_scene::Role;
 use std::collections::{BTreeMap, BTreeSet};
@@ -327,6 +327,16 @@ pub(crate) fn hide_when_empty(plan: &Plan, site: usize) -> bool {
 }
 
 impl Symbol {
+    pub(crate) fn at_site(mut self, plan: &Plan, site: NodesId) -> Self {
+        if let Some((retry @ Retry::Template, _)) = &mut self.mask {
+            if fixed_tint(plan, &plan.node(site)) {
+                *retry = Retry::Mask;
+                self.content = TEMPLATE_INK.into();
+            }
+        }
+        self
+    }
+
     pub(crate) fn note_retry(&self, retry: &mut Option<Retry>) {
         *retry = (*retry).max(self.mask.as_ref().map(|(kind, _)| *kind));
     }
@@ -371,7 +381,7 @@ pub(super) fn live(
     scope: &Scope,
     census: &mut crate::census::Census,
 ) -> Result<String, String> {
-    let art = symbol(plan, source)?;
+    let art = symbol(plan, source)?.at_site(plan, NodesId(site as u32));
     art.note_retry(&mut plan.facts.live_rows.borrow_mut().file_mask);
     let hidden = symbol_control(plan, NodesId(site as u32)).live(plan, scope)?;
     let role = match hidden.as_deref() {
@@ -450,6 +460,18 @@ fn file_symbol(plan: &Plan, file: &str, view_box: &str) -> Result<Symbol, String
     })
 }
 
+const TEMPLATE_INK: &str =
+    r#"<rect width="100%" height="100%" fill="var(--exact-template,transparent)"></rect>"#;
+
+// A hidden SVG image still loads. Only omit it when no later turn can clear the tint.
+fn fixed_tint(plan: &Plan, node: &NodesRow) -> bool {
+    crate::mode::style(plan, node, StyleId::TintColor).is_some_and(|b| {
+        fixed_kind(plan, b.expr, |s| {
+            StyleValue::text_unsets(s, StyleId::TintColor)
+        }) == Some(false)
+    })
+}
+
 /// WebKit needs the mask on the outer SVG. Without a tint the missing size
 /// resets the mask to none, preserving the original alpha even at soft edges.
 pub(crate) fn template(url: &str, (width, height): (u32, u32)) -> Symbol {
@@ -460,7 +482,7 @@ pub(crate) fn template(url: &str, (width, height): (u32, u32)) -> Symbol {
             format!("url(/{url}) center/var(--exact-mask-size) no-repeat"),
         )),
         content: format!(
-            r#"<image href="/{url}" crossorigin="" width="100%" height="100%" display="var(--exact-original,inline)"></image><rect width="100%" height="100%" fill="var(--exact-template,transparent)"></rect>"#
+            r#"<image href="/{url}" crossorigin="" width="100%" height="100%" display="var(--exact-original,inline)"></image>{TEMPLATE_INK}"#
         ),
     }
 }
@@ -611,7 +633,13 @@ pub(super) fn live_source(
         let node = plan.node(id);
         let sources = Sources::of(plan, &node, code);
         if sources.template || sources.open {
-            plan.facts.live_rows.borrow_mut().file_mask = Some(Retry::Template);
+            let retry = if fixed_tint(plan, &node) {
+                Retry::Mask
+            } else {
+                Retry::Template
+            };
+            let mut rows = plan.facts.live_rows.borrow_mut();
+            rows.file_mask = rows.file_mask.max(Some(retry));
         }
         // The page checks an icon name that is built from live data.
         let listed = plan.icons.is_empty();
@@ -759,7 +787,13 @@ pub(crate) fn wrap(plan: &Plan, node: &NodesRow, row: String) -> String {
     if !changing(plan, node) {
         return row;
     }
-    let tinted = crate::mode::style(plan, node, StyleId::TintColor).is_some();
+    let tinted = if !plan.facts.templates.is_empty() && fixed_tint(plan, node) {
+        "'fixed'"
+    } else if crate::mode::style(plan, node, StyleId::TintColor).is_some() {
+        "true"
+    } else {
+        "false"
+    };
     format!("$symbolRow({row},{tinted})")
 }
 
@@ -792,11 +826,14 @@ pub(crate) fn runtime(plan: &Plan, deferred: bool) -> String {
     let symbols = keys.map(|name| format!("symbol:{name}"));
     // A choice beside a template can build a symbol name that is no literal of the app.
     let mut built = BTreeSet::new();
+    let mut fixed = false;
     if !plan.facts.templates.is_empty() {
         for (_, node) in plan.view_nodes() {
             if node.node_type == NodeType::Image as u8 {
                 if let Some(b) = crate::plan::first_prop(plan, &node, PropId::ImageSource) {
-                    built.append(&mut Sources::of(plan, &node, b.expr).symbols);
+                    let mut sources = Sources::of(plan, &node, b.expr);
+                    fixed |= (sources.template || sources.open) && fixed_tint(plan, &node);
+                    built.append(&mut sources.symbols);
                 }
             }
         }
@@ -816,9 +853,20 @@ pub(crate) fn runtime(plan: &Plan, deferred: bool) -> String {
     // The helper prefixes a symbol row's key because the keyed writer must replace an HTML
     // image when its namespace changes. It ships as written, so the reason stays here.
     format!(
-        "const $symbols={};{}",
+        "const $symbols={};{}{}",
         crate::sanitize::escape_inline_script(&urls),
+        pick(
+            fixed,
+            format!("const $templateInk={};", quote(TEMPLATE_INK))
+        ),
         include_str!("symbol.js")
+            .replace(
+                "/*ink*/",
+                pick(
+                    fixed,
+                    "tinted==='fixed'&&src[1].endsWith($templateInk)?$templateInk:"
+                )
+            )
             .replace("/*mask*/", mask)
             .replace("/*methods*/", pick(deferred, "Object.assign(row,$art);"))
     )

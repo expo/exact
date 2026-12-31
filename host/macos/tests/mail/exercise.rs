@@ -103,6 +103,9 @@ pub(in super::super) fn exercise_list_fixture(
     ) {
         manifest["host"]["macos"]["keyboardNavigation"] = true.into();
     }
+    if case == "Screen" || (case == "Review" && worker) {
+        manifest["host"]["macos"]["window"]["autoHideToolbar"] = true.into();
+    }
     if case == "Review" {
         manifest["host"]["macos"]["window"]["hiddenTitle"] = true.into();
     }

@@ -119,9 +119,9 @@ component Pane:
     );
     let plan = contract::compile(&source).unwrap();
     let plan = Plan::new(&plan);
-    let boxes = scroll_kinds(&plan);
+    let boxes = &plan.scroll_sites().automatic;
     assert!(boxes[0] * 10 < plan.nodes.len(), "{boxes:?}");
-    let selector = crate::route_scroll::scroll_selector(&plan, &boxes, false);
+    let selector = crate::route_scroll::scroll_selector(&plan, boxes, false);
     let uses = format!(r#"[data-k^="n{}:"]"#, boxes[0]);
     assert!(selector.contains(&uses), "{selector}");
 }
@@ -963,5 +963,16 @@ component App:
         for input in [source, &independent] {
             assert_eq!(omitted(&input.replace(from, to)), None, "{to}");
         }
+    }
+    // A label that prints a field as text keeps that field of the group.
+    let labelled = source.replace("\"Choose\"", "caption");
+    for read in ["`${group.id}`", "group.id.toString()"] {
+        let inner = labelled.replace(
+            "key=item:\n",
+            &format!("key=item:\n                  let caption = {read}\n"),
+        );
+        let js = emit(&inner);
+        assert!(js.contains("String(items[2][0])"), "{read}: {js}");
+        assert!(js.contains(projected), "{read}: {js}");
     }
 }

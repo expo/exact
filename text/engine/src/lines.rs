@@ -357,6 +357,12 @@ impl Prepared {
 }
 
 impl PreparedRef<'_> {
+    /// What stands between a line and the next one.
+    fn line_room(self) -> LayoutUnit {
+        let properties = self.styles[0].properties.as_ref();
+        properties.map_or(LayoutUnit::ZERO, |it| it.line_room)
+    }
+
     fn preserved_newline(self, end: usize) -> bool {
         end > 0
             && self.flow.cells[end - 1].ch() == '\n'
@@ -1236,7 +1242,7 @@ impl LineJob {
                 continue;
             }
             self.probe_height = LayoutUnit::ZERO;
-            self.advance(p.flow.index(line.bytes.end), line.height);
+            self.advance(p.flow.index(line.bytes.end), line.height.add(p.line_room()));
             return Poll::Ready(Some(line));
         }
     }
