@@ -312,11 +312,14 @@ component App:
         route_scroll::scroll_session(&plan, true, false, false, (false, false)).unwrap()
     };
     let beside = "      One(id=\"a\")\n      Two(id=\"b\")\n";
+    let sibling =
+        format!("{beside}      dialog id=\"d\" aria-label=\"D\":\n        text \"Notice\"\n");
     let dialog =
         "      One(id=\"a\")\n      dialog id=\"d\" aria-label=\"D\":\n        Two(id=\"b\")\n";
     let rows = "      for id in [\"a\", \"b\"] key=id:\n        One(id=id)\n      column:\n        Two(id=\"c\")\n";
     for (calls, overlay, repeated) in [
         (beside, false, false),
+        (sibling.as_str(), false, false),
         (dialog, true, false),
         (rows, false, true),
     ] {
@@ -329,6 +332,7 @@ component App:
                 overlay,
                 "{calls}"
             );
+            assert_eq!(session.contains("dialog:not([open])"), overlay, "{calls}");
             assert_eq!(
                 session.contains("index=saved&&new Map()"),
                 repeated,

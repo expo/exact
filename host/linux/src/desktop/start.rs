@@ -292,7 +292,7 @@ pub(super) struct Linked<'a> {
 #[cfg(feature = "providers")]
 #[derive(Default)]
 pub(super) struct Launch<'a> {
-    entry: LaunchUrl,
+    pub entry: LaunchUrl,
     dev: bool,
     /// The first argument of a packaged program.
     flag: Option<std::ffi::OsString>,
@@ -417,8 +417,9 @@ pub(super) fn show_providers(
     let module_commands = api::module_commands(&app, &plan);
     let row = api::providers::WindowServices::for_app(&app, &plan);
     let row_commands = row.is_some_and(|row| row.commands());
-    // A collection without reminders has `commands` in its row also when its plan needs none.
-    let needed = module_commands || row_commands && api::providers::reminders(&plan);
+    // The clipboard brings `commands` into the row of a collection also when its plan needs none.
+    let spare = api::providers::clipboard(&plan) && !api::providers::reminders(&plan);
+    let needed = module_commands || row_commands && !spare;
     if needed && !cfg!(feature = "commands") {
         return Err("Linux module presenter lacks the required window commands".into());
     }
@@ -674,7 +675,8 @@ pub(super) fn show<const MOTION: bool, H: Http + 'static>(
     window(name, options, start)
 }
 
-#[cfg(all(test, feature = "notifications", feature = "clipboard"))]
+#[cfg(all(test, feature = "notifications"))]
+#[cfg_attr(not(feature = "clipboard"), allow(dead_code))]
 #[path = "reminder_click_tests.rs"]
 mod reminder_click_tests;
 

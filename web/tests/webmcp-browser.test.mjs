@@ -225,6 +225,11 @@ test('the page answers its calls when it closes', () =>
     await standIn(page);
     const next = await hold(page);
     await page.goto('https://app.test/');
+    // Keep the save pending through pagehide. Some browsers cancel the fetch first.
+    await page.evaluate(() => {
+      const send = fetch;
+      window.fetch = (...args) => send(...args).catch(() => new Promise(() => {}));
+    });
     const open = await start(page, 'save', {id:'d'});
     await next();
     const held = await start(page, 'note', {text:'held'});
@@ -442,13 +447,19 @@ test('a call that arrives while the page is being patched runs once, in its own 
     await page.goto('https://app.test/');
     await edit('Name').focus();
     await show('Log: in;');
-    // The patch takes the focused field away, and the browser reports that at once.
     const [during, noted] = await page.evaluate(async () => {
       let started, during;
-      addEventListener('blur', () => {
+      function removed() {
+        if (started) return;
         started = [agent.start('note', {text:'a'}), agent.start('note', {text:'b'})];
         during = document.body.textContent.includes('a;');
-      }, {capture:true, once:true});
+      }
+      // Removal is synchronous even on browsers that omit blur for a removed field.
+      addEventListener('blur', removed, {capture:true, once:true});
+      customElements.define('observe-removal', class extends HTMLElement {
+        disconnectedCallback() { removed(); }
+      });
+      document.activeElement.append(document.createElement('observe-removal'));
       document.querySelector('button').click();
       return [during, await Promise.all(started.map(call => agent.answer(call)))];
     });

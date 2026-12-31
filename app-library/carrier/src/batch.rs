@@ -1,10 +1,14 @@
 //! The records of a batch (LLP 1279.000 D3).
 use crate::{
-    Reply, Request, Table, Timeout,
-    service_ops::{
-        ClockSample, FileChangeEvent, LifeEvent, ServiceReply, ServiceWork, decode_service_work,
-        encode_clock_record, encode_service_reply,
+    net_ops::{
+        decode_net_work, encode_http_stream_event, encode_transfer_event, encode_ws_event,
+        HttpStreamEvent, NetWork, TransferEventWire, WsEventWire,
     },
+    service_ops::{
+        decode_service_work, encode_clock_record, encode_service_reply, ClockSample,
+        FileChangeEvent, LifeEvent, ServiceReply, ServiceWork,
+    },
+    Reply, Request, Table, Timeout,
 };
 use exact_library_abi::{self as abi, event, work};
 use exact_plan::Value;
@@ -157,6 +161,33 @@ impl Events {
         self.push_encoded_record(&encoded);
     }
 
+    pub fn http_stream(&mut self, request: u64, ev: HttpStreamEvent, last_handle: &mut u64) {
+        let mut add_view = |table: Table| {
+            *last_handle += 1;
+            let place = self.views.len() as u64;
+            self.views.push((*last_handle, table));
+            place
+        };
+        let encoded = encode_http_stream_event(request, ev, &mut add_view);
+        self.push_encoded_record(&encoded);
+    }
+
+    pub fn transfer_event(&mut self, ev: TransferEventWire) {
+        let encoded = encode_transfer_event(ev);
+        self.push_encoded_record(&encoded);
+    }
+
+    pub fn ws_event(&mut self, socket: u64, ev: WsEventWire, last_handle: &mut u64) {
+        let mut add_view = |table: Table| {
+            *last_handle += 1;
+            let place = self.views.len() as u64;
+            self.views.push((*last_handle, table));
+            place
+        };
+        let encoded = encode_ws_event(socket, ev, &mut add_view);
+        self.push_encoded_record(&encoded);
+    }
+
     pub fn prepend_clock(&mut self, sample: ClockSample) {
         let encoded = encode_clock_record(sample);
         if self.records.is_empty() {
@@ -228,6 +259,7 @@ pub(crate) enum Work {
     Again,
     Reopen,
     Service(ServiceWork),
+    Net(NetWork),
 }
 
 /// Takes ownership of a turn's work batch before `release`: copies records and handle-0 views,
@@ -264,10 +296,15 @@ pub(crate) unsafe fn copied(
         error = Some("views without an address");
     } else if batch.view_count > 0 {
         views.reserve(batch.view_count);
+        let mut seen_handles = std::collections::BTreeSet::new();
         for at in 0..batch.view_count {
             // SAFETY: caller's `views` array is aligned and in bounds.
             let view = unsafe { &*batch.views.add(at) };
             if view.handle != 0 {
+                if !seen_handles.insert(view.handle) {
+                    error.get_or_insert("duplicate nonzero view handle in work batch");
+                    continue;
+                }
                 let Some(drop_fn) = drop_view else {
                     error.get_or_insert("a view in work with a handle without drop_view");
                     continue;
@@ -402,6 +439,12 @@ fn one(record: &Value, views: &[Table]) -> Option<Work> {
         (work::RELEASE, [handle]) => Work::Release(whole(handle)?),
         (work::AGAIN, []) => Work::Again,
         (work::REOPEN, []) => Work::Reopen,
-        (kind, fields) => Work::Service(decode_service_work(kind, fields, views)?),
+        (kind, fields) => {
+            if let Some(svc) = decode_service_work(kind, fields, views) {
+                Work::Service(svc)
+            } else {
+                Work::Net(decode_net_work(kind, fields, views)?)
+            }
+        }
     })
 }

@@ -271,15 +271,73 @@ spawn(async {
 });
 ```
 
-All requests share the system's connections. A server with HTTP/2 answers any number of them on one connection. With HTTP/1.1, each request waits for a free connection: Exact opens up to 100 to a server on a Mac, an iPhone, Linux, Windows and Android 10 and 11, while later Android versions open 6. Work that you `spawn` ends when the app closes or the person signs out.
+All requests share the system's connections. A server with HTTP/2 answers any number of them on one connection. On native hosts, Exact imposes no artificial per-host connection cap, so hundreds of long-lived HTTP/1.1 streams stay open without stalling unrelated requests to the same host. Work that you `spawn` ends when the app closes or the person signs out.
+
+### Stream replies, stream uploads, and transfer files
+
+Call `.open().await?` instead of `.send().await?` to receive the status and headers as soon as they arrive and pull the response body chunk by chunk with backpressure:
+
+```rust
+use exact_app::http;
+
+let mut resp = http::get(STREAM_URL).open().await?;
+let content_type = resp.header("content-type").map(str::to_owned);
+while let Some(chunk) = resp.chunk().await? {
+    process(&chunk);
+}
+```
+
+- **Streaming uploads:** attach `.body_channel()` (chunked transfer encoding on HTTP/1.1, streaming frames on HTTP/2) or `.body_channel_len(total)` to push chunks through `BodySender::send` and `BodySender::close` on demand. On native hosts, request and response streaming run full-duplex when the server answers while reading; on the web, browser `fetch` requires HTTP/2 or HTTP/3 and half-duplex streaming.
+- **Direct file uploads and downloads:** `.body_file(path)`, `.body_file_range(path, offset, len)`, and `.save_to_file(path).await?` transfer straight between disk and the network without copying bytes through your library (staging downloads to a temporary file and replacing the destination atomically on 2xx; non-2xx replies leave any existing destination file untouched). On the web, paths name files in `files::private` (OPFS).
+- **Foreground progress:** attach `.on_progress(|p| ...)` on `send()`, `open()`, or `save_to_file()` to receive `http::Progress { upload, bytes_done, bytes_total }` samples as request bytes go out and response bytes arrive.
+- **Structured errors:** `http::Error::kind()` classifies failures across every host (`Timeout`, `NoConnection`, `NameNotFound`, `Tls`, `RefusedByGrant`, `Cancelled`, `HttpStatus`, `InvalidInput`, `Protocol`, `Other`).
+- **Background transfers:** `http::background_download(url, dest).id(id).start()`, `http::background_upload(url, src).id(id).start()`, `http::background_transfers()`, `http::background_transfer(id)`, `http::cancel_background_transfer(id)`, `http::forget_background_transfer(id)`, and `http::transfer_events()` continue downloads and uploads while the app is suspended and are refused on the web:
+  - **Host daemons:** Apple uses `URLSessionConfiguration.background` (`nsurlsessiond`) wired into `application(_:handleEventsForBackgroundURLSession:completionHandler:)` so finished transfers collect results and wake `onBackgroundTransfer` if exported; Android uses `JobScheduler` (`LibraryTransferService`) resuming interrupted downloads with `Range` and `If-Range`, and supporting `.user_initiated(title)` for API 34+ [user-initiated data transfer jobs](https://developer.android.com/develop/background-work/background-tasks/uidt) with a notification (chosen over `DownloadManager` because `JobScheduler` supports both downloads and uploads into app-private storage, arbitrary headers, upload replies, and per-hop grant checks); Linux and Windows persist journals and resume downloads when the app runs again.
+  - **Redirects:** foreground requests and Android/desktop background transfers check `net.fetch` grants and strip cross-origin credentials on every redirect hop. Apple background `URLSession` transfers follow redirects inside `nsurlsessiond` while the app is suspended, so grant checks apply only to the initial request URL on Apple background transfers.
+  - **At-least-once uploads:** if the app or device terminates after the server receives a background upload and before the host persists the reply, the system daemon or journal may send the upload again. Attach an `Idempotency-Key` header on background uploads so the server deduplicates retries.
+  - **Uniqueness, replies, and retention:** starting a transfer with an `id` that is already queued or running fails with `E_ALREADY_RUNNING`. Non-2xx downloads fail without modifying the destination file. Upload replies (status, headers, and body up to 4 MiB) persist across relaunch. Call `forget_background_transfer(id)` to delete a finished record; finished records older than 7 days or beyond 256 are pruned automatically, and any record marked running without a live system task becomes `Failed`.
 
 ### Allow web pages
 
 On the web, the browser sends the request, so your server must [allow the page's origin](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS). Three more rules apply there:
 
 - A reply that redirects is an error. Request the final address.
-- A reply larger than 16 MiB is an error. Ask the server for the data in smaller parts.
+- A single-buffer `.send()` reply larger than 16 MiB is an error because WebAssembly batches cap at 16 MiB; use `.open().await?` and `.chunk().await?` to stream replies of any length on the web.
 - The web refuses `net.fetch local-network` in an app with `app.rs`. List the origin of each server under `grants` instead.
+
+## WebSockets
+
+Declare each WebSocket origin under `grants` in `app.json` (`"net.websocket wss://chat.example.com"`). Sockets belong to the library opening rather than to one call, carry no fixed socket-count or message-size cap on native hosts, and close automatically when the person signs out or the app reloads:
+
+```rust
+use exact_app::socket::{self, Message};
+
+let sock = socket::connect("wss://chat.example.com/live")
+    .header("X-Client", "exact")
+    .protocol("chat.v1")
+    .await?;
+let (tx, mut rx) = sock.split();
+tx.send_text("hello").await?;
+while let Some(msg) = rx.next().await? {
+    match msg {
+        Message::Text(text) => handle_text(text),
+        Message::Binary(bytes) => handle_bytes(bytes),
+        Message::Ping(payload) => tx.send_pong(payload).await?,
+        Message::Pong(_) => {}
+    }
+}
+tx.close(1000, "done").await?;
+```
+
+- **Backpressure and ordered close:** `rx.recv().await?` grants receive credits on demand so a slow reader pauses reads from the socket without unbounded buffering and drains every queued message before observing the peer's close frame. `close(code, reason)` flushes queued outbound frames, sends an [RFC 6455](https://datatracker.ietf.org/doc/html/rfc6455) close frame, waits for the peer's close frame, and reports the peer's code, reason, and `clean: true` only when that handshake completes.
+- **Refused handshakes and error kinds:** when a server refuses the upgrade (such as `401` or `503`), `socket::Error` carries `ErrorKind::HttpStatus`, `.status()`, and `.headers()` / `.header(name)` alongside the shared network `ErrorKind` variants.
+- **Browser limits on the web:** browser WebSockets refuse custom handshake headers (pass credentials via subprotocols, cookies, or query parameters), handle ping/pong frames internally without exposing application pings, and refuse `net.websocket local-network`.
+
+## TCP, UDP, and your own async runtime
+
+On macOS, iOS, Android, Linux, and Windows, `app.rs` can open raw TCP and UDP clients and servers through `std::net` or an async runtime such as `tokio` in `Cargo.toml`, bridging results into turns with `exact_app::blocking`, `exact_app::channel`, `wake`, and `exact_app::life()` to close or reopen sockets across background transitions. Raw TCP and UDP sockets are refused on the web.
+
+In `app.test.contract`, test streaming HTTP replies with `answer fetch ... parts [text "...", delay 50, text "..."]` and WebSockets with `answer socket "wss://..." protocol "..." { send "...", expect "...", close 4001 "..." }`.
 
 ## Timers, clock and randomness
 
@@ -536,7 +594,7 @@ The app shows **2 orders, 55**. `table.Order` fills a table once, and Rust reads
 | Windows | Yes | Rust and Visual Studio's "Desktop development with C++" build tools (MSVC). Standalone `app.rs` builds need no `clang-cl`; combining `app.rs` with `app.ts` also needs `clang-cl` (`CC_x86_64_pc_windows_msvc`) when building a host from source |
 | `exact test`, `exact test web` | Yes | Rust (hostless `exact test` builds and runs `app.rs` natively) |
 
-On Linux, requests use a pooled `libsoup-3.0` client (loaded dynamically only when `net.fetch` is granted) with HTTP/2, system certificates and GNOME/environment proxy settings. On Windows, requests use Windows' asynchronous WinHTTP client (linked only when `net.fetch` is granted) with HTTP/2 and HTTP/3, system certificates and Windows proxy settings.
+On Linux, requests use a pooled `libsoup-3.0` client (loaded dynamically only when `net.fetch` is granted) with HTTP/2, system certificates and GNOME/environment proxy settings. On Windows, requests use Windows' asynchronous WinHTTP client (linked only when `net.fetch` is granted) with HTTP/2, system certificates and Windows proxy settings.
 
 ### Widgets and Apple Watch
 
@@ -560,7 +618,7 @@ Everywhere else, `app.rs` runs on the person's own device, also when its answers
 
 - **Collections:** Declare `collection` beside `app.rs` on macOS, iOS, Android, Linux, and `exact test`. Rust sources read collection rows and answer mutations that Contract writes back through the engine, without requiring `app.ts`.
 - **Canvases and drawings:** Combine `app.rs` with 2D `export_draw!` crates, Rust 3D `worlds`, `surfaces`, `@exact/shader` on the web, and `host.linux.drawing` on Linux.
-- **Signed updates:** Use `delivery.json` (and `host.linux.updates` on Linux) beside `app.rs`. Updates replace Contract screens and `app.ts` over the air while keeping the installed compiled library. Exact pins the compiled source text, exported types, grants, and dependencies by digest (`delivery_digest`, LLP 1172.014 E7) and refuses any update whose digest differs — even a changed comment refuses an update to installed apps, because changed code may behave differently. To publish updates for an installed version, publish them from the commit that version was built from.
+- **Signed updates:** Use `delivery.json` (and `host.linux.updates` on Linux) beside `app.rs`. Updates replace Contract screens and `app.ts` over the air while keeping the installed compiled library. An installed app refuses an update when the compiled source text, exported types, grants or dependencies differ from those it was built with. A changed comment is enough, so publish updates for an installed version from the commit that version was built from.
 - **Background tasks and live activities:** Declare `background_tasks` and live activity `press` handlers answered directly by `app.rs` on iOS without linking a JavaScript engine. Compiled handlers run through the single windowless runner with arguments, reply bytes, the active plan (including delivered updates when `delivery.json` is present), all app services the app uses (timers, secrets, files, and `net.fetch` HTTP), iOS's task budget, and cancellation when `expirationHandler` runs or authorization is lost.
 - **Modules:** Combine `app.rs` with native `modules/`, `rust.module.package` query crates, web `modules: ["app-sources"]`, and `host.macos.store` (`store.rs`). Each source belongs to one owner.
 - **Data actors:** Use `dataActor` in `app.ts` beside `app.rs` (including direct `exact:app` and `exact:table` calls) on macOS, iOS, the web, and `exact test`.
@@ -575,5 +633,5 @@ Everywhere else, `app.rs` runs on the person's own device, also when its answers
 ### Platform and packaging limits
 
 - Prebuilt host packs (`--host-pack`) on Apple hosts and Windows cannot link compiled app code; omit `--host-pack` to build from source.
-- Features a host does not offer at all remain unavailable on that host (for example, collections on static web and Windows, `dataActor` on Android, Linux, and Windows, and 2D `export_draw!` canvases on macOS).
+- Features a host does not offer at all remain unavailable on that host (for example, collections on static web and Windows, `dataActor` on Android, on Windows, and on Linux beside compiled code, and 2D `export_draw!` canvases on macOS).
 - `exact dev` cannot run an app on a physical iPhone (use the Simulator, or build for the phone). `exact dev android` runs from an installed Exact toolchain without a source checkout.

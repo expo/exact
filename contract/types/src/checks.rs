@@ -708,6 +708,13 @@ pub(super) fn check_command(
         };
         return super::calls::split_name(route, name, shapes);
     }
+    if name == "cancelClose" && !args.is_empty() {
+        return err(
+            "type-close",
+            "`cancelClose()` takes no arguments. It declines a pending quit.",
+            span,
+        );
+    }
     if name == "hideWindow" && !args.is_empty() {
         return err(
             "type-hide-window",

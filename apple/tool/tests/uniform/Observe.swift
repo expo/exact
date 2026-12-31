@@ -107,7 +107,7 @@ final class UniformTests: XCTestCase {
   /// The system continues a box or a picture into the safe area with a reflection of this renderer's drawing.
   func continues() throws {
     let sea = app.images["Sea"].frame
-    let below = [CGPoint(x: 40, y: sea.maxY + 20), CGPoint(x: sea.midX, y: sea.maxY + 20)]
+    let below = [CGPoint(x: 60, y: sea.maxY + 20), CGPoint(x: sea.midX, y: sea.maxY + 20)]
     XCTAssertGreaterThan(app.frame.maxY, below[0].y)
     let screen = XCUIScreen.main.screenshot().image
     XCTAssertEqual(try below.map { try colour(at: $0, of: screen) }, ["800080", "0000ff"])
@@ -142,6 +142,14 @@ final class UniformTests: XCTestCase {
     XCTFail("between two rows is \(seen)")
   }
 
+  /// A text that can be pressed is a control of UIKit, and its words are drawn once.
+  func presses() throws {
+    let words = app.descendants(matching: .any)["█████"].firstMatch
+    XCTAssertTrue(words.waitForExistence(timeout: 10), app.debugDescription)
+    let first = CGPoint(x: words.frame.minX + 8, y: words.frame.midY)
+    XCTAssertEqual(try colour(at: first, of: XCUIScreen.main.screenshot().image), "ccccff")
+  }
+
   func testDrawing() throws {
     app.launch()
     try expect("Red", "ff0000", "at first")
@@ -156,6 +164,7 @@ final class UniformTests: XCTestCase {
     try expect("Green", "00ff00", "after a scroll")
     try expect("Yellow", "ffff00", "after a scroll")
     try holds()
+    try presses()
     try follows()
     app.buttons["ask-button"].tap()
     try expect("Cyan", "00ffff", "in the dialog")
@@ -179,6 +188,11 @@ final class UniformTests: XCTestCase {
     app.buttons["titled"].tap()
     XCTAssertTrue(app.navigationBars.staticTexts["Title"].waitForExistence(timeout: 10))
     try expect("Under", "ff0000", "under a navigation bar")
+    try expect("Orange", "ffa500", "beside the pages")
+    let corner = CGPoint(x: 1, y: app.staticTexts["Purple"].frame.minY + 59)
+    XCTAssertEqual(
+      try colour(at: corner, of: XCUIScreen.main.screenshot().image), "ffffff",
+      "past the round corner of a page")
     try spins()
     try groups()
     app.buttons["untitle"].tap()

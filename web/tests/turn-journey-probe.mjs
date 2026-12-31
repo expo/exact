@@ -2,7 +2,7 @@
 function observe(seed, sites) {
   // A page that holds the elements that leave has its walk in `patchHeld`.
   const held = typeof patchHeld !== 'undefined';
-  const native = {turn, derived, kept, region, each, patch: held ? patchHeld : patch, scopeUse, scopeKeep,
+  const native = {turn, kept, region, each, patch: held ? patchHeld : patch, scopeUse, scopeKeep,
     scopeCapture, scopeCovered, scopePrune, scopeRetire, shapeSameInputs};
   let active, cataloguePatch;
   const visit = name => { if (active) active.sites[name]++; };
@@ -127,21 +127,25 @@ function observe(seed, sites) {
   };
   region = count('region');
 
-  derived = (key, inputs, compute, ...options) => {
-    visit('derived');
-    return native.derived(key, inputs, () => {
-      const run = () => {
-        if (active) {
-          const identity = key.slice(2);
-          active.deriveSites[identity] = (active.deriveSites[identity] || 0) + 1;
-        }
-        return compute();
-      };
-      const result = run();
-      if (active && seed === 'derive' && key.startsWith('d|0|')) run();
-      return result;
-    }, ...options);
-  };
+  // V8 can discard the binding when the publication has no calls to derived.
+  if (typeof derived !== 'undefined') {
+    const computeDerived = derived;
+    derived = (key, inputs, compute, ...options) => {
+      visit('derived');
+      return computeDerived(key, inputs, () => {
+        const run = () => {
+          if (active) {
+            const identity = key.slice(2);
+            active.deriveSites[identity] = (active.deriveSites[identity] || 0) + 1;
+          }
+          return compute();
+        };
+        const result = run();
+        if (active && seed === 'derive' && key.startsWith('d|0|')) run();
+        return result;
+      }, ...options);
+    };
+  }
   turn = (body, ...args) => {
     if (active && seed === 'row') visitRow(catalogue(), 0);
     const run = (...args) => {

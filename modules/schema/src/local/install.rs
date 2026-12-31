@@ -64,8 +64,15 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             ("web/index.mjs".into(), include_str!("install/audio/index.mjs").into()),
         ],
         "face-tracking" => {
-            let mut files = apple!("face-tracking", "ios");
+            let mut files: Vec<(String, String)> = apple!("face-tracking", "ios");
             files.push(("macos/Provider.swift".into(), include_str!("install/face-tracking/Mac.swift").into()));
+            for (path, source) in &mut files {
+                if !path.ends_with(".swift") {
+                    continue;
+                }
+                source.push('\n');
+                source.push_str(include_str!("install/face-tracking/Start.swift"));
+            }
             macro_rules! adapter {
                 ($path:literal) => {
                     (concat!("android/", $path).into(), include_str!(concat!("../../../examples/face-tracking/", $path)).into())

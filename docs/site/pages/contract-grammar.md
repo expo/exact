@@ -1203,7 +1203,7 @@ An option cannot hold another option directly (`syntax-nested-optional`, `type-o
 
 `book with { rating: 5 }` copies a record and changes the fields you name. The braces need at least one field (`syntax-record-empty-update`), and each uses `:` (`syntax-record-field-colon`).
 
-On iOS, macOS, Android, Linux and Windows, call `showPicker("docs")` from a button to open the file picker for the input with `id="docs"`. For file inputs, a press, key down or menu choice lets you open one picker within five seconds. On Linux and Windows, a `keydown` action does not count, so use a press or a menu choice. Other pickers require a call in the press handler. A disabled or inert input opens nothing. See [Controls on each host](controls.md) for an Import button with a hidden file input.
+On iOS, macOS, Android, Linux and Windows, call `showPicker("docs")` from a button to open the file picker for the input with `id="docs"`. For file inputs, a press, key down or menu choice lets you open one picker within five seconds. Other pickers require a call in the press handler or, on Linux and Windows, in a `keydown` action. A disabled or inert input opens nothing. See [Controls on each host](controls.md) for an Import button with a hidden file input.
 
 On a file input, `accept=".zip"` or `accept="application/zip"` filters that picker without registering the app to open ZIP files. Separate extensions, MIME types and the wildcards `image/*`, `audio/*` and `video/*` with commas. Omit `accept`, leave it empty or write `*/*` for any file. The compiler checks a literal list. iOS and macOS skip types they cannot resolve and list them once in the development log. If none resolve, the picker offers every file. When Android knows no MIME type for an extension, its picker offers every file. If an Android provider returns even one file outside the filter, `error` receives `"copy-failed"` and the app gets no files. Check the contents before importing.
 
@@ -1529,7 +1529,7 @@ On the vertical `text` itself, use physical sides such as `padding-top` and `mar
 
 | Tags | Meaning | Hosts |
 | --- | --- | --- |
-| `image` | A picture or a `symbol:` icon. `placeholder` and `fadeDuration` [show something while it loads](styles.md#show-something-while-a-picture-loads). | All six. Linux swaps pictures without a fade. On iOS and macOS, `placeholder` and `fadeDuration` need the default renderer. On Linux, `placeholder` does. Windows refuses both. |
+| `image` | A picture or a `symbol:` icon. `placeholder` and `fadeDuration` [show something while it loads](styles.md#show-something-while-a-picture-loads). | All six. Linux swaps pictures without a fade. On Linux, `placeholder` needs the default renderer. Windows refuses both. |
 | `video` | A video. `poster` names a picture that shows until the video plays, as in `video "assets/clip.mp4" poster="assets/cover.jpg"`. | Web, iOS, macOS, Android, [Linux](platforms/linux.md#play-a-video) and [Windows](platforms/windows.md#play-part-of-a-video). On iOS and macOS, `poster` needs a standalone app. Linux and Windows refuse every `controls` value except the literal `false`. |
 | `source` | One file of a `video` or `audio` that has several, as in `source "assets/clip.webm" type="video/webm"`. The browser plays the first file that it can. [A video with a clear background](#let-the-page-show-through-a-video) needs one for each system. | Web, iOS, macOS and Android. On Linux and Windows, write one `src`. |
 | `audio` | A sound with playback events. An empty `src` is no file: nothing plays and no `error` runs until `src` names one. [Line up text with a sound](#line-up-text-with-a-sound). | Web, Android and standalone iOS and macOS apps. On native hosts, omit `controls`. They accept `preload` and do not act on it. For background audio on Android and iOS, set `audio_session` to `"playback"` and, on iOS, include `"audio"` in `host.ios.backgroundModes`. On iOS and the web `"playback-mix"` also works. |
@@ -1808,7 +1808,7 @@ Linux refuses the `::slider-track` in this example. Android draws the track 6 px
 
 | Part | Element | Rows | Hosts |
 | --- | --- | --- | --- |
-| `::placeholder` | `input`, `textarea` | `color` | All five, Windows |
+| `::placeholder` | `input`, `textarea` | `color`, literal `font-size` | Colour on all six, size on the web |
 | `::selection` | A field, `text`, or a container | `color`, `background-color` | Web, iOS, macOS, Android (Android draws the selection of a `text` in the platform's color) |
 | `::backdrop` | `dialog` | `background-color`, `backdrop-filter` | Web, iOS painted panels, macOS panel previews, Android, Windows and Linux (colour only on Linux) |
 | `::slider-track` | A range `input` | `height`, `background-color` | Web, iOS, macOS, Android |
@@ -1830,11 +1830,7 @@ Slider part colours must be 6- or 8-digit hex literals (`#RRGGBB` or `#RRGGBBAA`
 | `:has(:active)` | Web and iOS. A literal `background-color` on the container while a descendant is pressed. |
 | `:disabled`, `:checked`, `:destructive` | All five, Windows. `:destructive` reads a `button`'s [`destructive` flag](styles.md#states), and other elements refuse it. |
 
-The table describes the default renderer. There, Windows accepts `:hover` and `:focus-visible` and shows the resting style. With the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer):
-
-- **Windows** draws `background-color`, `color`, `border-color`, `opacity` and `scale` in `:hover` and `:focus-visible`, on the element or a child that it names. In `:active` it draws `background-color`, `opacity` and `scale`, and refuses the other rows and `#name:`. See [state styles on Windows](platforms/windows.md#before-you-ship).
-- **Linux** leaves out `scale` in `:hover`, `:focus-visible` and `:active`, also for a child that they name.
-- **Android** leaves out `:hover`, also for a child that it names.
+The table describes the default renderer. There, Windows accepts `:hover` and `:focus-visible` and shows the resting style. With the [uniform renderer](../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer), Windows draws `background-color`, `color`, `border-color`, `opacity` and `scale` in `:hover` and `:focus-visible`, on the element or a child that it names. In `:active` it draws `background-color`, `opacity` and `scale`, and refuses the other rows and `#name:`. See [state styles on Windows](platforms/windows.md#before-you-ship).
 
 A native control draws its own states, so most state blocks need an element that you style yourself, such as a `button` with `appearance="none"` (`lower-state-target`). Native buttons and list rows still accept `:active`, list rows also accept `:has(:active)`, and native controls accept `:focus-visible` with `outline*` rows. `:hover`, `:focus-visible` and `:has(:active)` require literal rows (`lower-state-literal`), while `:active`, `:disabled`, `:checked` and `:destructive` accept expressions on an element (inside a plain `style`, all rows are literals).
 
@@ -2174,7 +2170,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | `navigate` | The root with `navigationKey` | `location: string` (optional; no call-site arguments) | | All six |
 | `historyswipe` | The root with `navigationKey` | | `HistorySwipeEvent` | macOS |
 | `beforeunload` | Any element | | | Web |
-| `beforeunload` | One `column`, `row` or `box` that is [always at the root](windows.md#finish-work-before-a-window-closes) | | | Linux |
+| `beforeunload` | One `column`, `row` or `box` that is [always at the root](windows.md#finish-work-before-a-window-closes) | | | macOS, Linux |
 
 ### Media
 
@@ -2274,9 +2270,9 @@ component App
 | `currententrychange` | When the page shows another document, or its title or history changes. After a redirect, `e.url` is the final address. |
 | `navigatesuccess` | When the document has loaded. |
 | `navigateerror` | When a page fails to load. `e.error` is `NetworkError` for a failed request or an HTTP error status, `AbortError` after `stopLoading`, and on Linux also when a link of the page that is still there takes the place of the new one, `InvalidStateError` when `traverseHistory` finds no entry, `NotSupportedError` for an address that has no host or is not HTTP, HTTPS or `about:blank`, and `crashed` when the page’s process ends. `e.message` gives the reason. |
-| `navigate` | When someone presses a link that opens in the page. `e.destination` is the link and `e.url` the page that holds it. A web page follows the link without waiting for the action. A message can stay, as below. |
+| `navigate` | When someone presses a link that opens in the page. `e.destination` is the link and `e.url` the page that holds it. By default, a web page follows the link without waiting for the action. A message can stay, as below. |
 
-Each event has the page’s `url`, `title`, `canGoBack` and `canGoForward`. `loading` is true from when a document is shown until it has loaded. It stays false while the page waits for a server to answer. The `url` of a `data:text/html` page is `about:blank`. On a document of the app, Windows and Linux report only `navigate`, and `exact check` refuses the other events. For these documents, `navigationType` tells a link from a [form](#know-when-a-form-in-a-message-is-sent). On a web page, all three platforms leave `navigationType` empty.
+Each event has the page’s `url`, `title`, `canGoBack` and `canGoForward`. `loading` is true from when a document is shown until it has loaded. It stays false while the page waits for a server to answer. The `url` of a `data:text/html` page is `about:blank`. On a document of the app, Windows and Linux report only `navigate`, and `exact check` refuses the other events. For these documents, `navigationType` tells a link from a [form](#know-when-a-form-in-a-message-is-sent). By default, on a web page all three platforms leave `navigationType` empty.
 
 To keep a message visible on Android, iOS, macOS, Windows and Linux, give its `iframe` a `navigate=` action. The frame blocks the load before the action runs. Use `e.destination` to decide which links to open in the browser.
 
@@ -2293,7 +2289,7 @@ On Android, Windows and Linux, the message reports a pressed HTTP or HTTPS link 
 
 No external page loads in the frame, so there is no server redirect to report. Use `openURL` to leave the app or change `src` to show another message. On Android, a `navigate(id, url)` command fails with `NotSupportedError`.
 
-**Android change.** A `data:text/html` document with `navigate=` now stays in place even if you omit `preventDefault()`. This also applies with `sandbox="allow-scripts"`. If you want Android to follow links as before, remove `navigate=`. If you keep a call to `preventDefault()`, put it before any branch. An HTTPS page still follows links. On Windows and Linux, a message with `navigate=` stays with or without `preventDefault()`, and its source can also be an HTML file of the app. Without `navigate=`, its links open in the browser on Linux and do nothing on Windows.
+**Android change.** A `data:text/html` document with `navigate=` now stays in place even if you omit `preventDefault()`. This also applies with `sandbox="allow-scripts"`. If you want Android to follow links as before, remove `navigate=`. If you keep a call to `preventDefault()`, put it before any branch. An HTTPS page follows links unless you stop them as described below. On Windows and Linux, a message with `navigate=` stays with or without `preventDefault()`, and its source can also be an HTML file of the app. Without `navigate=`, its links open in the browser on Linux and do nothing on Windows.
 
 On all five native hosts, a chapter can run its own scripts and let the app open a link. Here **Turn** changes the page inside the frame. **Notes** opens the browser and leaves the chapter in place.
 
@@ -2310,7 +2306,27 @@ A script that clicks a link by itself gets no report. It can use a person’s pr
 
 Use `sandbox="allow-scripts"` only with scripts you trust. On iOS it requires `navigate=`. On macOS, Windows and Linux you can use `message=` instead or together with `navigate=`.
 
-Every platform refuses `preventDefault()` in the navigation action of a web page. On the web, the parent cannot observe a cross-origin frame’s redirects. `exact check web` refuses `navigate=` on an iframe.
+On Android, you can decide which addresses an HTTPS page opens in the frame. Use `sandbox=""`, `sandbox="allow-scripts"` or a [partition](#give-a-tab-its-own-storage) such as `partition="persist:work"`. Omit `messageOrigins` and `newwindow=`. Links that ask for a new window go through the same tab. Put `preventDefault()` before any branch. Android stops each top-level HTTP or HTTPS navigation that WebView reports. To approve a destination, start a fresh GET with `navigate`.
+
+```contract
+component App
+  state last = ""
+  action went(e: FrameNavigation)
+    preventDefault()
+    last = e.navigationType
+    if e.destination == "https://example.com/end"
+      navigate("tab", e.destination)
+  view
+    column
+      iframe id="tab" src="https://example.com/" partition="persist:work" navigate=went height=200
+      text last
+```
+
+The initial `src` and the app’s own `navigate` load directly. A server redirect asks again with `navigationType` set to `"redirect"`. A meta refresh and other requests without a gesture report `"automatic"`. A request with a gesture reports `"push"`. Check the destination even for a press. A GET form can include field values in its URL.
+
+[WebView skips POST requests](https://developer.android.com/reference/android/webkit/WebViewClient#shouldOverrideUrlLoading(android.webkit.WebView,%20android.webkit.WebResourceRequest)). A web page can submit a POST without asking the app. The app cannot resume the original request or rely on this action to restrict network access. For a message whose forms must stay local, use the inline reader above.
+
+On Windows and Linux, web pages refuse `preventDefault()`. On the web, the parent cannot observe a cross-origin frame’s redirects. `exact check web` refuses `navigate=` on an iframe.
 
 #### Give a tab its own storage
 
@@ -2913,7 +2929,7 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 
 | Command | Does | Hosts |
 | --- | --- | --- |
-| `preventDefault()` | Prevents the event's default action where the host supports it. | All five on `press`, `keydown`, `keyup`, `keycapture`, `contextmenu` and a dialog's `cancel`. On Windows it has an effect on `press`, `keydown` and a dialog's `cancel`. On iOS it also keeps the query in the `cancel` handler of a [route's `header`](navigation.md#put-controls-beside-the-search-field) search field. Web and macOS also accept it on pointer events and `wheel`. On macOS, call it before any branch in a `wheel` handler and in the `contextmenu` handler of selectable `text`. The web also accepts it on `beforeinput`, `beforeunload`, `copy`, `cut`, `paste` and `dragenter`, and Linux on `beforeunload`. On `drop`, `dragleave`, `scroll`, `hover`, `close`, `toggle` and focus events, the web accepts it without effect. |
+| `preventDefault()` | Prevents the event's default action where the host supports it. | All five on `press`, `keydown`, `keyup`, `keycapture`, `contextmenu` and a dialog's `cancel`. On Windows it has an effect on `press`, `keydown` and a dialog's `cancel`. On iOS it also keeps the query in the `cancel` handler of a [route's `header`](navigation.md#put-controls-beside-the-search-field) search field. Web and macOS also accept it on pointer events and `wheel`. On macOS, call it before any branch in a `wheel` handler and in the `contextmenu` handler of selectable `text`. The web also accepts it on `beforeinput`, `beforeunload`, `copy`, `cut`, `paste` and `dragenter`, and macOS and Linux on `beforeunload`. On `drop`, `dragleave`, `scroll`, `hover`, `close`, `toggle` and focus events, the web accepts it without effect. |
 | `stopPropagation()` | Keeps the event from the elements around this one. | Web, iOS, macOS, Android and Linux on `keydown`, `keyup` and `keycapture`. Windows on `keydown`. Web and Windows also on `press`. Web also on `contextmenu` and pointer events, and on `focusin` and `focusout`, where it matters when an element around this one [reads `within`](#focus). On `copy`, `cut`, `paste`, `scroll`, `hover`, `close`, `toggle`, `focus` and `blur`, the web accepts it without effect. |
 
 ### Scrolling
@@ -2939,6 +2955,7 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 | `openWindow(location[, reuse=])` | Opens a route in a window. It needs `routes`. | All five |
 | `close()` | Closes the window [that calls it](windows.md#what-each-host-does). | iOS, macOS, Android, Linux, Windows |
 | `showPane(route)`, `hidePane(route)` | Shows and [hides the list](navigation.md#hide-the-list) of a route with `split`. `route` is the literal name of that route, as in `hidePane("library")`. With three columns, only the first can hide. | Standalone iOS, macOS |
+| `cancelClose()` | Declines a [pending quit](windows.md#finish-work-before-a-window-closes) and keeps the window open. | macOS |
 | `hideWindow()` | Hides the window. The app needs `keepRunning` or a status item. On Linux it needs a [status item](platforms/linux.md#put-an-icon-in-the-panel). | macOS, Linux, Windows |
 | `setWindowOpacity(value[, durationMs])` | Sets opacity from 0 to 1. A fade starts at the current opacity and replaces any earlier fade. Reduce Motion skips the fade. | macOS |
 | `setWindowAlwaysOnTop(flag)` | Switches this window between floating and normal levels in its Space. | macOS |
@@ -2984,7 +3001,7 @@ On Android, only a file input opens while it has `display="none"`.
 | `showFile(path, title=)` | Shows a file of the app in Quick Look, another app, a new tab or a download. The path starts with `app:/`. [Show a file](../../@main/modules/BUILTINS.md#show-a-file) explains the grant and the types. | Standalone iOS (without a collection, `worlds` or a Canvas drawer), standalone macOS (without a collection, `surfaces` or `worlds`), standalone Android, Windows from a press, and web with `shareFiles` in `app.ts` |
 | `saveFile(id, text=, suggestedName=)` | Saves text to a file that the person picks. It needs the `fs.write doc:/` grant. | macOS, Windows |
 | `saveFile(id, path, name)` | Saves a copy of a file that the app holds. | Web, in an app whose `app.ts` or [web module](../../@main/web/DATA.md) exports `saveFile` |
-| `showPicker(id)` | Opens the named picker. A file input can have `display="none"`. | iOS, Android and Linux for file, date, time and select. iOS and Android for datetime-local. iOS and Linux for color. macOS and Windows for files. Web for files with a module that picks them. |
+| `showPicker(id)` | Opens the named picker. A file input can have `display="none"`. | iOS, Android and Linux for file, date, time and select. iOS and Android for datetime-local. iOS and Linux for color. Windows for file, color and select. macOS for files. Web for files with a module that picks them. |
 | `showOpenFilePicker(id[, multiple])`, `showDirectoryPicker(id)`, `showSaveFilePicker(id, name)` | Asks for a file, a folder or a place to save. | None yet. On Android, [install the documents module](../../@main/modules/AUTHORING.md#edit-documents-in-place-on-android). |
 | `requestPermission(id, path, mode)` | Asks to read (`"read"`) or change (`"readwrite"`) a picked file. | None yet |
 

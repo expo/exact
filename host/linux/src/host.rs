@@ -44,6 +44,8 @@ mod dialogs;
 mod fields;
 mod focus;
 pub(crate) use focus::displayed;
+#[cfg(all(feature = "status-item", feature = "kept-window"))]
+pub(crate) use focus::opens_picker;
 mod follow;
 #[cfg(all(target_os = "linux", feature = "frames"))]
 pub mod frames;
@@ -1204,16 +1206,14 @@ impl<
         self.navigation.hidden.contains(&node)
     }
 
-    /// The tops of what the page itself does not show: dialogs, popovers, other pages and tabs, and buttons that
-    /// the system shows.
+    /// The tops of what the page itself does not show: dialogs, popovers, other pages and tabs, buttons that
+    /// the system shows, and the sidebar.
     pub fn apart(&self) -> Vec<u32> {
-        let nodes = self.companion.nodes.iter().filter(|(&node, meta)| {
-            // The button of a menu has the facts of a popover too, and belongs to the page.
-            meta.popover.is_some() && self.companion.menu_root(node)
-                || meta.semantic_tag.as_deref() == Some("dialog")
-                || self.hides(node)
-        });
-        nodes.map(|(&node, _)| node).collect()
+        #[cfg(feature = "custom-sidebar")]
+        let sidebar = self.sidebar.as_ref().and(self.companion.custom_sidebar());
+        #[cfg(not(feature = "custom-sidebar"))]
+        let sidebar = None;
+        apart(&self.companion, &self.navigation, sidebar)
     }
 
     pub(crate) fn inert(&self, node: u32) -> bool {
@@ -1364,6 +1364,22 @@ impl<
         }
         Ok(())
     }
+}
+
+/// See [`Host::apart`].
+fn apart(
+    companion: &TerminalCompanion,
+    navigation: &crate::navigation::Navigation,
+    sidebar: Option<u32>,
+) -> Vec<u32> {
+    let nodes = companion.nodes.iter().filter(|(&node, meta)| {
+        // The button of a menu has the facts of a popover too, and belongs to the page.
+        meta.popover.is_some() && companion.menu_root(node)
+            || meta.semantic_tag.as_deref() == Some("dialog")
+            || navigation.hidden.contains(&node)
+            || sidebar == Some(node)
+    });
+    nodes.map(|(&node, _)| node).collect()
 }
 
 pub(crate) fn viewport(size: (u32, u32)) -> Viewport {

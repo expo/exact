@@ -191,6 +191,31 @@ impl Lowerer<'_> {
                     sites.title_editor.get_or_insert(attr.span);
                 }
             }
+            if words.iter().any(|(word, _)| *word == "title-menu") {
+                if tag != "button"
+                    || parent_tag != Some("header")
+                    || !matches!(attr.value, Expr::Str(..))
+                    || !expanded.iter().any(|a| a.name == "press")
+                    || expanded.iter().any(|a| {
+                        matches!(
+                            a.name.as_str(),
+                            "popovertarget"
+                                | "contextPopover"
+                                | "commandfor"
+                                | "-exact-button-role"
+                        )
+                    })
+                {
+                    return Err(LowerError {
+                        id: "lower-attr-tag",
+                        message: r#"Write toolbarPlacement="title-menu" as a literal on a button with press directly in a route header. For a button that opens another menu, omit toolbarPlacement."#.into(),
+                        span: attr.span,
+                    });
+                }
+                if let Some(sites) = &mut self.sites {
+                    sites.title_menu.get_or_insert(attr.span);
+                }
+            }
             if words
                 .iter()
                 .any(|(word, _)| matches!(*word, "editor" | "browser"))

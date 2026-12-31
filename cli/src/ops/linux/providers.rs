@@ -23,6 +23,8 @@ struct Sources {
     image: bool,
     /// The app pastes a picture, which takes the sanitizer too.
     paste: bool,
+    /// The app reads or requests permission for its reminders.
+    permission: bool,
     /// The app's id and name.
     app: (String, String),
     stage: Stage,
@@ -51,6 +53,7 @@ impl Sources {
             out.image |= calls(WRITE_IMAGE) || calls(WRITE_PNG);
             out.paste |= calls(READ_IMAGE);
             out.rich |= calls(WRITE_HTML) || calls(WRITE_URL) || out.image;
+            out.permission |= local::asks_permission(&schema);
             let file = match schema.package_id.as_str() {
                 local::NOTIFICATIONS => REMINDERS,
                 local::local_network::PACKAGE_ID => NEARBY,
@@ -127,7 +130,8 @@ impl Sources {
                 let image = (self.image && file == READER).then_some(IMAGE);
                 let paste = (self.paste && file == READER).then_some(PASTE);
                 let portal = (file == LOGIN).then_some(PORTAL);
-                let sources = [Some(source), rich, image, paste, portal];
+                let asks = (self.permission && file == REMINDERS).then_some(PERMISSION);
+                let sources = [Some(source), rich, image, paste, portal, asks];
                 let sources = sources.into_iter().flatten();
                 self.bind(id, sources.map(|source| host.join(source)))?;
             }
@@ -185,7 +189,10 @@ impl Sources {
             ));
         }
         if reminders {
-            packages.push_str("reminders,");
+            packages.push_str(match self.permission {
+                true => "reminders.with_permission(exact_linux::providers::allowed),",
+                false => "reminders,",
+            });
         }
         for name in &self.stage.packages {
             main.push_str(&format!("mod {name};\n"));
@@ -224,6 +231,7 @@ const READER: &str = "src/clipboard.json";
 const NEARBY: &str = "src/nearby.json";
 const LOGIN: &str = "src/login.json";
 const PORTAL: &str = "src/portal.rs";
+const PERMISSION: &str = "src/providers/reminders.rs";
 const RICH: &str = "src/desktop/clipboard_read/rich.rs";
 const IMAGE: &str = "src/desktop/clipboard_read/image.rs";
 const PASTE: &str = "src/desktop/clipboard_read/paste.rs";
@@ -312,17 +320,17 @@ pub(super) fn describe(
 pub(super) fn check_settings(plan: &Plan, drawing: bool) -> Result<(), String> {
     if drawing {
         return Err(
-            "To use scheduleLocal, cancelLocal or setAppBadge on Linux, omit host.linux.drawing from app.json."
-                .into(),
+            "To use @exact/notifications on Linux, omit host.linux.drawing from app.json.".into(),
         );
     }
     if api::services::sends(plan) {
-        return Err("To use scheduleLocal, cancelLocal or setAppBadge on Linux, remove startActivity, updateActivity and endActivity.".into());
+        return Err("To use @exact/notifications on Linux, remove startActivity, updateActivity and endActivity.".into());
     }
     Ok(())
 }
 
-/// An app with reminders, or with a collection whose window uses the clipboard.
+/// An app with reminders, or with a collection whose window uses the clipboard or the login
+/// item.
 pub(super) fn window(
     map: &contract::SourceMap,
     plan: &Plan,
@@ -370,7 +378,7 @@ pub(super) fn window(
         queries: None,
         module,
     };
-    if let Some(envelope) = linked.envelope()? {
+    if let Some(envelope) = linked.envelope_for(app_code.is_some())? {
         if envelope.plan() != plan {
             return Err("The Linux collection changed during the build.".into());
         }
@@ -986,27 +994,6 @@ fn seeded_an_app_links_the_player_beside_its_modules_only_for_a_video() {
             let packages = super::debian_dependencies(&app, &plan, false);
             assert_eq!(packages.contains("gstreamer"), view == video, "{packages}");
         }
-    }
-}
-
-#[test]
-fn a_window_with_reminders_links_the_browser_for_an_address() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    fs::write(root.join("app.json"), r#"{"app":{"id":"org.example.notes","name":"Notes"},"packages":["@exact/notifications"],"grants":["notifications.deliver"]}"#).unwrap();
-    for (action, features, lock) in [
-        ("", r#"desktop", "notifications"#, "Provider.lock"),
-        (
-            "\n    openURL(\"https://help.example/\")",
-            r#"desktop", "commands", "notifications", "web-links"#,
-            "commands-Provider.lock",
-        ),
-    ] {
-        let source = format!("use cancelLocal from \"@exact/notifications\"\ncomponent Notes:\n  action clear:\n    cancelLocal(id=\"one\"){action}\n  view:\n    button \"Clear\" press=clear\n");
-        fs::write(root.join("app.contract"), source).unwrap();
-        let (app, plan, _) = super::compile(root, false, None).unwrap();
-        let linked = services(&app, &plan, false);
-        assert_eq!(linked, (features.to_owned(), lock.to_owned()));
     }
 }
 

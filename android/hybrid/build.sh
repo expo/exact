@@ -330,6 +330,8 @@ app_code_life=0
 app_code_secrets=0
 app_code_files=0
 app_code_background=0
+app_code_sockets=0
+app_code_transfers=0
 if [ -f "$app_dir/app.rs" ] || [ -f "$app_dir/app.c" ] || [ -f "$app_dir/app.cpp" ] || [ -f "$app_dir/app.zig" ] || [ -f "$app_dir/app.lsr" ] || [ -f "$app_dir/app.blood" ] || [ -f "$app_dir/app.swift" ] || [ -f "$app_dir/app.kt" ]; then
     app_code_pack=0
     if [ -n "$export_kit" ] && [ "$profile" != host-dev ]; then
@@ -348,6 +350,8 @@ if [ -f "$app_dir/app.rs" ] || [ -f "$app_dir/app.c" ] || [ -f "$app_dir/app.cpp
     app_code_secrets=$(awk -F= '$1=="keeps_secrets"{print $2}' "$stage/app-code.meta")
     app_code_files=$(awk -F= '$1=="uses_files"{print $2}' "$stage/app-code.meta")
     app_code_background=$(awk -F= '$1=="has_background"{print $2}' "$stage/app-code.meta")
+    app_code_sockets=$(awk -F= '$1=="uses_sockets"{print $2}' "$stage/app-code.meta")
+    app_code_transfers=$(awk -F= '$1=="uses_transfers"{print $2}' "$stage/app-code.meta")
 fi
 
 nv_stage=$(mktemp -d "${TMPDIR:-/tmp}/.exact-nv-stage.XXXXXX")
@@ -618,6 +622,7 @@ for option in \
     "$((has_event_facts | has_pointer_facts)):--cfg exact_event_facts" \
     "$has_focus_pairs:--cfg exact_focus_pairs" \
     "$has_list_reveals:--cfg exact_list_reveals" \
+    "$has_list_pins:--cfg exact_list_pins" \
     "$has_list_strip:--cfg exact_list_strip" \
     "$has_list_transitions:--cfg exact_list_transitions" \
     "$has_forget:--cfg exact_forget" \
@@ -765,6 +770,7 @@ if [ "$has_app_code" = 1 ] || [ "$dev_host" = 1 ]; then
     [ "${app_code_secrets:-0}" = 0 ] || rustflags="--cfg exact_app_library_secrets $rustflags"
     [ "${app_code_files:-0}" = 0 ] || rustflags="--cfg exact_app_files $rustflags"
     [ "${app_code_background:-0}" = 0 ] || rustflags="--cfg exact_app_background $rustflags"
+    [ "${app_code_sockets:-0}" = 0 ] || rustflags="--cfg exact_app_sockets $rustflags"
 fi
 if [ "$has_app_http" = 1 ]; then
     rustflags="--cfg exact_app_http $rustflags"
@@ -838,6 +844,8 @@ has_ibex_http=0
 [ "${has_app_http:-0}${has_ibc:-0}" != 11 ] || has_ibex_http=1
 has_library_http=0
 [ "${has_app_http:-0}${host_app_code:-0}" != 11 ] || has_library_http=1
+has_library_sockets=0
+[ "${app_code_sockets:-0}${host_app_code:-0}" != 11 ] || has_library_sockets=1
 has_library_services=0
 if [ "${has_app_code:-0}" = 1 ] && [ "${app_code_timers:-0}${app_code_life:-0}${app_code_secrets:-0}${app_code_files:-0}${app_code_background:-0}" != 00000 ]; then
     has_library_services=1
@@ -863,6 +871,7 @@ for option in \
     "$has_local_calls:calls:Java_exact_android_LocalCalls_*;" \
     "$has_ibex_http:http:Java_exact_android_AppHttpNative_*;" \
     "$has_library_http:library-http:Java_exact_android_LibraryHttpNative_*;" \
+    "$has_library_sockets:library-sockets:Java_exact_android_LibrarySocketsNative_*;" \
     "$has_library_services:library-services:Java_exact_android_LibraryServicesNative_*;" \
     "$has_app_secrets:secrets:Java_exact_android_KeptSecretsNative_install;" \
     "$has_clipboard:clipboard:Java_exact_android_ClipboardNative_*;" \
@@ -1174,6 +1183,8 @@ has_ibex_http=0
 [ "$has_app_http$has_ibc" != 11 ] || has_ibex_http=1
 has_library_http=0
 [ "$has_app_http$has_app_code" != 11 ] || has_library_http=1
+has_library_sockets=0
+[ "${app_code_sockets:-0}$has_app_code" != 11 ] || has_library_sockets=1
 set --
 host_dir="$root/android/hybrid/app/src/main/java/exact/android"
 . "$root/android/hybrid/host-sources.sh"

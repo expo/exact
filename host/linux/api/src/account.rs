@@ -78,7 +78,7 @@ pub struct Linking {
 }
 
 pub fn links(plan: &Plan) -> exact_core_plan::Links {
-    // A prebuilt presenter links no clipboard, and `plan` has refused one there.
+    // A prebuilt presenter links no package, and `plan` has refused one there.
     #[cfg(feature = "providers")]
     let window = providers::links(plan);
     #[cfg(not(feature = "providers"))]
@@ -90,7 +90,7 @@ pub fn links(plan: &Plan) -> exact_core_plan::Links {
 }
 
 impl Account {
-    /// Whether the app builds the presenter, which then links the clipboard.
+    /// Whether the app builds the presenter, which then links its packages.
     pub(super) fn is_linked(&self) -> bool {
         #[cfg(feature = "providers")]
         return self.linked.is_some();

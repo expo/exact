@@ -416,7 +416,7 @@ fn visibility_requires_a_painted_subtree() {
 }
 
 #[test]
-fn visibility_belongs_to_a_whole_paragraph_in_the_standard_renderer() {
+fn visibility_belongs_to_a_whole_paragraph() {
     let page = |body: &str| {
         plan(&format!(
             "component App:\n  state open = true\n  view:\n    {body}\n"
@@ -424,21 +424,17 @@ fn visibility_belongs_to_a_whole_paragraph_in_the_standard_renderer() {
     };
     let hidden = "visibility=(open ? \"visible\" : \"hidden\")";
     let whole = page(&format!("text \"Saved\" {hidden}"));
-    assert_eq!(admit(&whole, &App::default()).unwrap(), Runner::Standard);
+    for uniform in [false, true] {
+        let app = App {
+            uniform,
+            ..App::default()
+        };
+        assert_eq!(admit(&whole, &app).unwrap(), Runner::Standard);
+    }
 
     let run = page(&format!("text \"Saved\":\n      text \"now\" {hidden}"));
     let why = refused(&run);
     assert!(why.contains("put it under an if"), "{why}");
-
-    let uniform = App {
-        uniform: true,
-        ..App::default()
-    };
-    let why = admit(&whole, &uniform).unwrap_err();
-    assert!(
-        why[0].message.contains("uniform renderer does not hide"),
-        "{why:?}"
-    );
 }
 
 #[test]
@@ -457,11 +453,13 @@ fn a_refused_exit_names_the_exit_and_its_remedy() {
         .unwrap();
     invalid.strings.set(at, "missing 1s");
     let good = page(&format!("row {exit}"));
-    assert_eq!(admit(&good, &App::default()).unwrap(), Runner::Standard);
-    let uniform = App {
-        uniform: true,
-        ..App::default()
-    };
+    for uniform in [false, true] {
+        let app = App {
+            uniform,
+            ..App::default()
+        };
+        assert_eq!(admit(&good, &app).unwrap(), Runner::Standard);
+    }
     let checks = [
         (
             refused(&page(&format!("input aria-label=\"a\" {exit}"))),
@@ -478,10 +476,6 @@ fn a_refused_exit_names_the_exit_and_its_remedy() {
             "paragraph",
         ),
         (refused(&invalid), "missing 1s"),
-        (
-            admit(&good, &uniform).unwrap_err()[0].message.clone(),
-            "uniform",
-        ),
     ];
     assert!(
         checks.iter().all(|(why, fix)| why.contains(fix)
@@ -525,4 +519,18 @@ component App:
         why.contains("popover") && why.contains("`-exact-exit-animation`"),
         "{why:?}"
     );
+}
+
+#[test]
+fn visibility_fade_plays_on_desktop() {
+    let source = r#"keyframes fadeAway:
+  from opacity=1 visibility="visible"
+  to opacity=0 visibility="hidden"
+
+component App:
+  view:
+    column:
+      text "x" animation="fadeAway 600ms both"
+"#;
+    admit(&plan(source), &App::default()).unwrap();
 }

@@ -42,11 +42,18 @@ final class SceneImageView: UIImageView {
     /// What the renderer draws in place of this view, by the name that the scene gives it. A template
     /// without a tint has the colour that UIKit gives it.
     var uniformPicture: (source: String, image: CGImage)? {
-      guard kind != 2, let image = displayedImage,
+      let shown = displayedImage.map { (source, $0) } ?? standIn(self).map { ($0.2, $0.0) }
+      guard kind != 2, let (name, image) = shown,
         image.renderingMode != .alwaysTemplate || authoredTint != nil, let pixels = image.cgImage
       else { return nil }
-      return (source, pixels)
+      return (name, pixels)
     }
+    func lendPicture(to host: SessionView, standsIn: Bool = false) {
+      guard let picture = uniformPicture else { return }
+      UniformPages.of(host)?.give(picture.source, picture.image, standsIn: standsIn)
+    }
+  #else
+    func lendPicture(to _: SessionView, standsIn _: Bool = false) {}
   #endif
   private func refreshBitmap() {
     lastBlurBounds = bounds.size
@@ -367,6 +374,9 @@ final class SceneImageView: UIImageView {
   func refreshStandIn() {
     updateMode()
     refreshBitmap()
+    #if UNIFORM
+      if let given = uniformPicture { uniformPages(self)?.give(given.source, given.image) }
+    #endif
   }
   private func updateMode() {
     let mode: UIView.ContentMode
@@ -506,7 +516,21 @@ func mountImageEdges<T: UIView>(_: T, _: UInt32) -> (UIView, UIImageView)? { nil
   return view.image
 }
 
-@inline(__always) private func standIn<T>(_: T) -> (UIImage, CGSize)? { nil }
+#if UNIFORM
+  /// The drawing of the window that a view is in.
+  @MainActor private func uniformPages(_ view: UIView) -> UniformPages? {
+    let above = sequence(first: view, next: \.superview).lazy
+    return above.compactMap { $0 as? SessionView }.first.flatMap(UniformPages.of)
+  }
+
+  /// Has the renderer fade the picture of an image in.
+  @MainActor func fadesDrawing(_ view: SceneImageView, _ seconds: Float) -> Bool {
+    uniformPages(view)?.arrives(UInt32(view.tag), in: seconds)
+    return true
+  }
+#endif
+
+@inline(__always) private func standIn<T>(_: T) -> (UIImage, CGSize, String)? { nil }
 @inline(__always) private func clearArrival<T>(_: T) {}
 @inline(__always) private func awaitPicture<T>(_: T, _: CGSize, _: UInt32, _: CGFloat) {}
 @inline(__always) private func pictureArrived<T>(_: T) {}

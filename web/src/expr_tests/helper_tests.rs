@@ -7,6 +7,7 @@ pub(super) fn helper_rows() -> Vec<(&'static str, String)> {
                 Helper::Trig => "$trig",
                 Helper::High => "$high",
                 Helper::ExpKernel => "$expPoly",
+                Helper::SlotGroup => "$readSlots",
                 Helper::ResourceField => "$rf",
                 Helper::UseKey => "$uk",
                 _ => helper.example()?.0,

@@ -669,12 +669,17 @@ impl<'a> ColdContext<'a> {
     }
 
     /// Notes the layout that measured a child, which `run` of this pass made, before the child is
-    /// laid out again.
+    /// laid out again. A box with none below it asked nothing, so one found again is not noted: it
+    /// would send [`Asking::shared_runs`] through all records for its run.
     #[inline]
-    pub fn note_measured(&mut self, id: FragmentId, run: u64) {
+    pub fn note_measured(&mut self, tree: &dyn LayoutTree, id: FragmentId, run: u64) {
         if self.recording && self.state.notes_measures() {
             let at_once = self.state.txn.recorded_at_once(id);
-            let node = at_once.map(|_| self.state.arena.with(id, |f| f.node));
+            let of = || self.state.arena.with(id, |f| f.node);
+            if run == 0 && at_once.is_none() && tree.children(of()).is_empty() {
+                return;
+            }
+            let node = at_once.map(|_| of());
             let by = (id, at_once.unwrap_or(run), node);
             self.work.cold_obs.measured.push(by);
         }

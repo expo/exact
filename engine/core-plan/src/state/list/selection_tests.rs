@@ -1266,10 +1266,7 @@ fn list_menu_projects_keys_before_press_and_keeps_its_private_capture() {
     assert_eq!(press_menu(&mut s).as_deref(), Some(" A,B,C"));
 }
 
-#[test]
-fn list_menu_belongs_to_its_component() {
-    let mut s = selection_session(
-        r#"component App:
+const MENU_DECKS: &str = r#"component App:
   view:
     column:
       for name in ["x", "y"] key=name:
@@ -1288,15 +1285,48 @@ component Deck(name: string):
       list virtualized=true bind=selected contextPopover="actions" height=60:
         for id in ["A", "B", "C"] key=id:
           button id height=20 testId=`${name}-${id}`
-"#,
+"#;
+
+#[test]
+fn list_menu_belongs_to_its_component() {
+    check_decks(MENU_DECKS, "archive-x-A,B", "archive-y-C");
+}
+
+fn unbound_decks() -> String {
+    MENU_DECKS
+        .replace(" bind=targets", "")
+        .replace("-${targets.join(\",\")}", "")
+}
+
+#[test]
+fn list_menu_without_bind_keeps_each_instances_keys() {
+    check_decks(&unbound_decks(), "archive-x", "archive-y");
+}
+
+#[test]
+fn list_menu_without_bind_resolves_repeated_ids_per_component() {
+    let source = unbound_decks();
+    let (_, deck) = source.split_once("component Deck").unwrap();
+    let app = format!(
+        r#"component App:
+  view:
+    column:
+      Deck(name="x")
+      Other(name="y")
+component Deck{deck}component Other{deck}"#
     );
+    check_decks(&app, "archive-x", "archive-y");
+}
+
+fn check_decks(source: &str, x: &str, y: &str) {
+    let mut s = selection_session(source);
     select_row(&mut s, "x-A", 0);
     select_row(&mut s, "x-B", 1);
     open_menu(&mut s, "x-B");
     open_menu(&mut s, "y-C");
-    press(&mut s, "archive-x-A,B");
+    press(&mut s, x);
     assert!(s.target("saved-x-A,B").is_some());
-    press(&mut s, "archive-y-C");
+    press(&mut s, y);
     assert!(s.target("saved-y-C").is_some());
 }
 

@@ -207,16 +207,20 @@ impl DevServer {
         let gen = self.generation;
         let mut revision = format!("{}-{gen}", self.run_id);
         let out = self.run_root.join(format!("gen-{gen}"));
-        let (envelope, mut source_paths) = self.session.build_observed(&exact_static_web::Build {
-            app: self.app.clone(),
-            out: out.clone(),
-            development: true,
-            fragment: None,
-        });
+        let (mut envelope, mut source_paths) =
+            self.session.build_observed(&exact_static_web::Build {
+                app: self.app.clone(),
+                out: out.clone(),
+                development: true,
+                fragment: None,
+            });
         let passed = envelope.verdict == Verdict::Pass;
         let app_code_error = !passed
             && !envelope.findings.is_empty()
             && envelope.findings.iter().all(|f| f.id == "web.app-code");
+        if !passed {
+            super::explain_shapes(&self.app, "web", &mut envelope.findings);
+        }
         let mut warnings: Vec<_> = envelope.findings.iter().map(exact_diag::render).collect();
         let compiler = envelope.result["layout_warnings"].as_array();
         let compiler = compiler.into_iter().flatten().filter_map(|w| w.as_str());

@@ -13,8 +13,8 @@ use crate::{
 };
 use exact_gpu_device::Size;
 use exact_gpu_vulkan::LayerMemory;
-use exact_painted::{APART, Part, Read};
-use exact_scene::{KeyframeAnim, Kind, Placed, Revision, Snapshot, Transform};
+use exact_painted::{APART, Part, Read, movers};
+use exact_scene::{Kind, Placed, Revision, Snapshot};
 use exact_uniform::{
     Again, Bytes, Encoded, Face, Letter, LetterKey, Picture, Pictures, Port, Pull, QuickMap,
     QuickSet, RasterKey, Scheme, Stand, Stood, Texts, Tiles, Vectors, Whole, Workers, again,
@@ -32,8 +32,9 @@ use std::{
 const PAGE: u32 = 0;
 /// How many boxes can move at once.
 const MOST: usize = 1000;
-/// What the host shows with a view of its own beneath the canvas.
-const BENEATH: [u32; 3] = [
+/// What the host shows with a view of its own: beneath the canvas, and for an app's canvas in its place.
+const VIEWS: [u32; 4] = [
+    Kind::Canvas as u32,
     Kind::Video as u32,
     Kind::WebView as u32,
     Kind::NativeView as u32,
@@ -161,9 +162,9 @@ pub struct View {
     /// The translucent boxes around those that move, for as long as they do. What fades together is one
     /// picture, so what moves in it needs one of its own too.
     faded: QuickSet<u32>,
-    /// The videos, web pages and native views, which are beneath the canvas. The host cuts a hole for
-    /// each in its place among what is drawn, as it moves a box in its place.
-    beneath: QuickSet<u32>,
+    /// The canvases, videos, web pages and native views. The host draws each, or cuts a hole for it, in its
+    /// place among what is drawn, as it moves a box in its place.
+    views: QuickSet<u32>,
     looks: Looks,
     /// How many whole frames were drawn since the last refresh of the page in tiles, and the reverse.
     wholes: u32,
@@ -211,7 +212,7 @@ impl View {
             ended: vec![],
             roots: QuickMap::default(),
             faded: QuickSet::default(),
-            beneath: QuickSet::default(),
+            views: QuickSet::default(),
             looks: Looks::default(),
             wholes: 0,
             tiled: 0,
@@ -343,7 +344,7 @@ impl View {
         if let Some(first) = first {
             (self.scene, self.texts) = (first.scene, first.texts);
             (self.first, self.ahead) = (Some(first.page), first.ahead);
-        } else if let Err(why) = self.scene.apply(revision) {
+        } else if let Err(why) = self.texts.apply(&mut self.scene, revision) {
             self.scene = Snapshot::default();
             self.faded.clear();
             log(&format!(
@@ -351,8 +352,8 @@ impl View {
             ));
         }
         let items = (0..self.scene.node_count()).filter_map(|at| self.scene.item_at(at));
-        let beneath = items.filter(|item| BENEATH.contains(&item.node.kind));
-        self.beneath = beneath.map(|item| item.node.node).collect();
+        let views = items.filter(|item| VIEWS.contains(&item.node.kind));
+        self.views = views.map(|item| item.node.node).collect();
         symbols(&self.scene, &mut self.vectors);
         self.changed();
     }
@@ -896,14 +897,10 @@ impl View {
 
     /// Gives a surface of its own to each box that moves, and to no other. Whether that changed any.
     fn split(&mut self) -> bool {
-        let moved = self.scene.rows::<Transform>().values();
-        let animated = self.scene.rows::<KeyframeAnim>().values();
         let hosts = self.roots.values().flatten().map(|moved| moved.node);
-        let mut parts: QuickSet<u32> = moved
-            .map(|(row, _)| row.node)
-            .chain(animated.map(|(row, _)| row.node))
+        let mut parts: QuickSet<u32> = movers(&self.scene)
             .chain(hosts)
-            .chain(self.beneath.iter().copied())
+            .chain(self.views.iter().copied())
             .collect();
         let around =
             |part| std::iter::successors(self.scene.parent(part), |at| self.scene.parent(*at));

@@ -404,13 +404,7 @@ impl Report<'_> {
                 }
             }
             let plan = self.plan;
-            let uniform_exit = self.uniform && style == StyleId::ExitAnimation;
-            return self.lists(b, site, |text| {
-                if uniform_exit && text != "none" {
-                    return Some(format!("The uniform renderer plays no `{name}` on Windows. Remove `{name}` or omit `renderer` from app.json."));
-                }
-                animation(plan, text, on, style)
-            });
+            return self.lists(b, site, |text| animation(plan, text, on, style));
         }
         if style == StyleId::FontFamily {
             // A name the page computes can be any installed font.
@@ -630,9 +624,6 @@ impl Report<'_> {
             return;
         }
         self.moves = true;
-        if self.uniform {
-            return self.refuse("The uniform renderer does not hide boxes by visibility. Remove renderer from app.json or remove the box with an if.".into(), None);
-        }
         for id in independent_children(p) {
             self.refuse("Windows hides a panel and its contents together. Write visibility=\"unset\" on the child and remove its delay, or move it beside the panel.".into(), Some(AdmissionSite::Node(id)));
         }

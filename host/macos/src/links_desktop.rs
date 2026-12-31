@@ -322,9 +322,6 @@ pub(crate) fn emit_workspace_links(selected: &SelectedPlan, swift: &mut String) 
 }"#];
         @MainActor "canCloseMacWorkspace(_ window: ExactWindow) -> Bool" =>
             "(window.sessionView?.workspaceStorage as? MacWorkspace)?.windowShouldClose(window) ?? true", "true";
-        @MainActor "reviewMacQuit(_ completion: @escaping @MainActor (Bool) -> Void) -> NSApplication.TerminateReply" => [r#"{
-  MacWorkspace.review(windows: NSApp.windows.compactMap { $0 as? ExactWindow }, quitting: true, completion: completion)
-}"#], ".terminateNow";
     }
     swift_sources!(swift; !selected.workspace => ["@inline(__always) func trimMacWorkspaceCaches(_ host: SessionView) {}\n"]);
     if selected.workspace {
@@ -1278,8 +1275,6 @@ fn emit_box_shadow_links(selected: &SelectedPlan, swift: &mut String) {
 
 fn emit_shortcut_and_context_menu_links(selected: &SelectedPlan, swift: &mut String) {
     hooks! { swift, selected.has_menu_host() && selected.native_hints;
-        "appMenuAllowsBack(_ host: SessionView) -> Bool" =>
-            "(host.menuHostStorage as? MacMenuHost)?.allowsBack ?? true", "true";
         "dispatchAppMenuKeyEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool" =>
             "(host.menuHostStorage as? MacMenuHost)?.dispatchKeyEquivalent(event) ?? false", "false";
         "dispatchAppShortcutSpec(_ host: SessionView, _ spec: String) -> Bool" => [r#"{

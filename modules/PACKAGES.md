@@ -55,15 +55,16 @@ a host that cannot link these providers.
 - Standalone iOS apps without collections or Canvas drawers in `data/`
   can call `scheduleLocal`, `cancelLocal`, `pushSubscription`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
-- The same iOS apps, standalone macOS apps without collections, Linux apps and installed
-  web apps can [show a number on the app's icon](#show-a-number-on-the-apps-icon).
+- The same iOS apps, standalone macOS apps without collections, installed
+  web apps and, from a Contract action, Linux and Windows apps can
+  [show a number on the app's icon](#show-a-number-on-the-apps-icon).
 - Standalone iOS and Android apps without collections can find nearby
   Bluetooth LE devices and exchange packets with
   [`@exact/bluetooth`](#exactbluetooth).
 - With [`@exact/calls`](#exactcalls) and a
   [call transport](AUTHORING.md#bring-a-call-transport-to-ios), a standalone
   iOS app can receive calls even when closed. It can keep a local call
-  history. Omit account collections and Canvas drawers in `data/`.
+  history or use one account collection in a single window. Omit Canvas drawers in `data/`.
 - Standalone iOS, macOS and Android apps without collections, and web apps, can scan
   codes with the camera through
   [`@exact/barcode-scanner`](#exactbarcode-scanner).
@@ -87,8 +88,8 @@ a host that cannot link these providers.
 - On Linux, ordinary apps and device-local collections can call
   `scheduleLocal` and `cancelLocal` with or without `app.ts`. Omit `host.linux.updates`
   and `host.linux.drawing`.
-- Linux apps without collections can [open at login](#exactlogin-item) with
-  `@exact/login-item`.
+- Linux apps, also those with collections, can [open at login](#exactlogin-item)
+  with `@exact/login-item`.
 - On Windows, Contract and `app.ts` can call `scheduleLocal` and `cancelLocal`.
   Use Contract for buttons and text replies.
 
@@ -944,8 +945,7 @@ write. See [Read a heart rate strap](AUTHORING.md#read-a-heart-rate-strap).
 ### `@exact/calls`
 
 An incoming call can ring a standalone iOS app even when the app is closed.
-Account collections, Canvas drawers in `data/` and other hosts cannot use
-`callEvents`.
+Canvas drawers in `data/` and other hosts cannot use `callEvents`.
 
 First [bring a call transport to iOS](AUTHORING.md#bring-a-call-transport-to-ios)
 that requires both `device.calls` and `media.microphone`, and keep those grants
@@ -977,7 +977,7 @@ component App:
 ```
 
 `CallEvent` is
-`{ kind: string, id: string, displayName: string, video: bool, token: string }`.
+`{ kind: string, id: string, displayName: string, video: bool, token: string, registration: string }`.
 When `event.kind` is `token`, send `event.token` to your server over an
 authenticated connection. It is the hexadecimal VoIP token. An empty token
 revokes the registration. The other events (`incoming`, `answer`, `decline`
@@ -1007,7 +1007,7 @@ session and its subscription. If the session fails to open, the host logs the
 failure and ends the call as failed once CallKit accepts it. Canvas apps still
 need a scene.
 
-Before the first scene, use a Contract action that calls the Swift module
+In apps without accounts, use a Contract action that calls the Swift module
 directly, as in the example above. Make any network request in that module.
 The carriers for `app.ts`, app Rust queries and Contract HTTP requests start
 with the scene. Wait for CallKit to activate audio before starting the
@@ -1025,9 +1025,13 @@ the same database and reader. Keep signaling in the Swift module that requires
 file protection prevents the open, the call fails and the app receives no
 actions from it.
 
-On iOS, an account collection restores the login when the scene becomes active.
-It cannot verify the recipient of a call before a window opens, so it cannot
-use `callEvents`. Adding `storage.files` does not enable calls.
+For an [account collection](packages/calls/tests/ios/account.contract),
+keep one window and send `event.registration` with `event.token` to your
+authenticated registration endpoint. Copy the registration into
+`exact-call.registration` on each push. The host reports an unnamed call
+first. It reveals the caller and delivers actions only to the matching
+login. Missing or stale registrations and unavailable credentials end
+the call. Register again on the next sign-in, even for the same account.
 
 To keep a local call history, add this declaration above `component App` and
 write the event in `forward`. The
@@ -2410,6 +2414,11 @@ a fresh `LoginItem`. A failed request sets the mutation's error.
 - `enabled` is true only for `"enabled"`. A request can succeed and still need approval.
 - `launchedAtLogin` tells whether the system opened this app at login. Changing the setting leaves this value alone.
 
+On Windows and Linux, an app with a status item starts at login without its
+window, and the item opens it. On Linux the window
+[opens by itself](../docs/site/pages/platforms/linux.md#open-at-login) if no
+panel shows the item.
+
 ### `@exact/local-network`
 
 On iOS, macOS, Android and Linux, finds the devices that announce a service on the
@@ -3387,16 +3396,24 @@ an action. Other hosts refuse `playbackLevel`.
 The web supports local reminders and Web Push. Standalone macOS and Android
 apps without collections support `scheduleLocal` and `cancelLocal`, and Android
 [push through Firebase](#push-on-android). Linux also supports device-local
-collections and an optional `app.ts` worker. Omit `app.ibc`, `rust.module.package`,
-`host.linux.updates`, `host.linux.drawing`, kept secrets and live activity
-calls such as `startActivity`. Linux reminder windows also exclude `openWindow`,
-network requests, remote images, other native modules or views and, with a
-collection, `exactPage`. They can use the [clipboard](#exactclipboard),
-[`decorations`](../docs/site/pages/contract-grammar.md#decorations), pointer events
-and controls such as `select` and checkboxes.
-Standalone iOS apps without
-collections or Canvas drawers in `data/` support `scheduleLocal`, `cancelLocal`,
-`notificationSettings` and registration with Apple Push Notification service (APNs).
+collections and an optional `app.ts` worker. A Linux app without either can use
+[live Rust queries](../docs/site/pages/rust-data.md#live-queries) through
+`rust.module.package`, and its data crate can
+[keep a secret](../docs/site/pages/rust-data.md#keep-a-secret). Other Linux apps
+with reminders omit `rust.module.package` and kept secrets.
+
+Every Linux app with reminders omits `app.ibc`, `dataActor`,
+`host.linux.updates`, `host.linux.drawing` and live activity calls such as
+`startActivity`. Linux reminder windows also exclude `openWindow`, network
+requests, remote images, native views and, with a collection, `exactPage`. The
+only other native modules they can use are the [clipboard](#exactclipboard)
+and, without a collection, [`@exact/login-item`](#exactlogin-item). They can
+also use [`decorations`](../docs/site/pages/contract-grammar.md#decorations),
+pointer events and controls such as `select` and checkboxes.
+
+Standalone iOS apps without collections or Canvas drawers in `data/` support
+`scheduleLocal`, `cancelLocal`, `notificationSettings` and registration with
+Apple Push Notification service (APNs).
 On Windows and Linux, call `scheduleLocal` and `cancelLocal` from Contract or
 `app.ts`. For example, with the `notifications.deliver` grant, a Notes app
 can post or dismiss the reminder for one draft.
@@ -3422,8 +3439,8 @@ what Windows needs and what a click does after the app ends.
 |---|---|---|---|
 | `scheduleLocal` | `id: string`, `title: string`, optional `body: string`, `requestPermission: bool`, `at: number` or `daily: string` (iOS, macOS and Android), `actions: ReminderAction[]` (iOS, macOS and Windows), `tapUrl: string`, and `channelId: string`, `group: string` and `groupSummary: bool` (Android) | none | `notifications.deliver` |
 | `cancelLocal` | `id: string` (iOS, macOS, Android, Linux and Windows) | none | `notifications.deliver` |
-| `notificationStatus` | none (iOS, macOS, Android and web) | `NotificationStatus` | `notifications.deliver` |
-| `requestNotificationPermission` | none (iOS, macOS, Android and web) | `NotificationStatus` | `notifications.deliver` |
+| `notificationStatus` | none | `NotificationStatus` | `notifications.deliver` |
+| `requestNotificationPermission` | none | `NotificationStatus` | `notifications.deliver` |
 | `pushSubscription` | none (iOS, Android and web) | `PushSubscription?` | `notifications.push` |
 | `subscribePush` | none | `PushSubscription` | `notifications.push` |
 | `unsubscribePush` | none | none | `notifications.push` |
@@ -3434,12 +3451,25 @@ what Windows needs and what a click does after the app ends.
 Read `notificationStatus()` without a prompt. Its `state` is `"prompt"` before a
 decision, `"granted"` when the app may notify and `"denied"` when it may not.
 Hide the control when `available` is false, for example in a browser without
-the Notifications API. Linux and Windows have no equivalent permission call:
-the desktop decides what appears.
+the Notifications API or on a Linux desktop that shows no notifications.
+
+Windows and Linux have no prompt, so `state` is never `"prompt"` there and
+`requestNotificationPermission()` returns the current choice:
+
+- **Windows.** `state` is `"denied"` when the person, a policy or the manifest
+  turned the app's notifications off, as
+  [`ToastNotifier.Setting`](https://learn.microsoft.com/en-us/uwp/api/windows.ui.notifications.toastnotifier.setting)
+  reports it. An app that has never shown a reminder reads `"granted"`.
+- **Linux.** `available` is false when the session has no
+  [notification portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Notification.html)
+  or no notification server. On GNOME, `state` is `"denied"` when an installed
+  app is turned off in **Settings → Notifications**. Other desktops do not tell
+  the app about such a choice, so it reads `"granted"` there.
 
 The [status example](packages/notifications/tests/status/app.contract) checks
-again on return from Settings. Only a press asks for permission. It posts
-nothing. On Android, explain `android.permission.POST_NOTIFICATIONS` in
+again on return from Settings, on all six hosts. In a Linux app with a
+collection, which excludes `exactPage`, call `refresh permission` from a button
+instead. Only a press asks for permission. It posts nothing. On Android, explain `android.permission.POST_NOTIFICATIONS` in
 `permissions` for the request.
 
 ```contract
@@ -3685,8 +3715,9 @@ so pass `requestPermission=true` in the first call of a press.
 
 Other hosts ignore `group` and `groupSummary`, so a summary is one more
 reminder there. In an app that also ships for iOS, macOS or the web, post it
-under `if page.platform == "android":`. A Linux app that calls `scheduleLocal`
-cannot call `exactPage`, so leave the summary out there.
+under `if page.platform == "android":`. A Linux app with a
+collection cannot call `exactPage` beside `scheduleLocal`, so leave the summary
+out there.
 
 On Linux, the [XDG notification portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Notification.html)
 takes the title and optional body. The desktop controls whether to
@@ -3881,13 +3912,17 @@ component App:
 |---|---|
 | iOS | The first call with a count above zero asks for permission to notify, so make it after a press. The system asks once for alerts, sounds and badges together. The number stays when the app ends. |
 | macOS | The Dock shows the number while the app runs. No permission is needed. |
-| Linux | The number shows while the app runs, and no permission is needed. An [icon in the panel](../docs/site/pages/platforms/linux.md#put-an-icon-in-the-panel) asks for attention, carries a digit or, from 10, a dot, and adds the number to its title. The task bar of KDE Plasma and the docks that read the [launcher API](https://wiki.ubuntu.com/Unity/LauncherAPI), such as that of Ubuntu, show the number on an app that is installed with its desktop file. Elsewhere the call succeeds and nothing shows. |
+| Linux | A Contract action sets the number while the app runs, and no permission is needed. An [icon in the panel](../docs/site/pages/platforms/linux.md#put-an-icon-in-the-panel) asks for attention, carries a digit or, from 10, a dot, and adds the number to its title. The task bar of KDE Plasma and the docks that read the [launcher API](https://wiki.ubuntu.com/Unity/LauncherAPI), such as that of Ubuntu, show the number on an app that is installed with its desktop file. Elsewhere the call succeeds and nothing shows. |
 | Windows | A Contract action sets the number on the taskbar button while the app runs. Above 99 the button shows `99+` and the screen reader description keeps the full count. Windows hides [overlays](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-itaskbarlist3-setoverlayicon) on small taskbar buttons. |
 | Web | An installed app shows the number where the browser has the [Badging API](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/setAppBadge#browser_compatibility): Chrome and Edge on macOS and Windows, and Safari on macOS and iOS. Safari on iOS needs permission to notify. Elsewhere, as in Firefox, a call from Contract does nothing, and one from `app.ts` fails with `Unavailable`. |
 
 `exact check` refuses both calls on Android, where a launcher shows a
 [badge for active notifications](https://developer.android.com/develop/ui/views/notifications/badges). An app that also ships there
 makes them [on the other platforms only](#call-a-package-on-some-platforms-only).
+
+A Linux app that makes either call has the
+[limits of Linux reminders](#exactnotifications). For example, it cannot use
+`openWindow` or network requests. To keep those, leave Linux out in the same way.
 
 A refused permission fails the call with `PermissionDenied`. `app.ts` can catch
 it and tell the page:

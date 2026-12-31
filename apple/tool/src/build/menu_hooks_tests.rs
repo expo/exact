@@ -326,6 +326,7 @@ fn bar_setters_follow_each_request() {
             true,
         ),
         (with(r#"toolbarPlacement="overflow""#), false, false, true),
+        (with(r#"toolbarPlacement="title-menu""#), false, false, true),
         (
             with(r#"toolbarPlacement="pinned-trailing""#),
             false,
@@ -337,12 +338,19 @@ fn bar_setters_follow_each_request() {
         let mut hooks = swift_hooks::SwiftHooks::default();
         let mut config = CoreArchivePlan::default();
         let mut links = String::new();
-        hooks.select_plan_chrome(&mut links, &mut Vec::new(), &plan, &mut config, true, false);
+        let mut sources = Vec::new();
+        hooks.select_plan_chrome(&mut links, &mut sources, &plan, &mut config, true, false);
         hooks.emit(&mut links);
         assert_eq!(links.contains("item.axisBehavior ="), axis);
         assert_eq!(config.bar_priority, priority);
         assert_eq!(config.bar_groups, source == group);
         assert_eq!(config.bar_placement, placement);
+        assert_eq!(
+            sources
+                .iter()
+                .any(|file| file.ends_with("title/TitleMenu.swift")),
+            source.contains("title-menu")
+        );
         assert_eq!(
             links.contains(include_str!("../../../panes/BarGroups.swift")),
             source == group

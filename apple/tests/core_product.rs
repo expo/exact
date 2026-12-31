@@ -252,3 +252,123 @@ fn a_table_answer_is_shown() {
     let shown = format!("{:?}", scene.tables());
     assert!(shown.contains("2 trips"), "{shown}");
 }
+
+#[cfg(all(feature = "ibex-carrier", exact_core_dynamic))]
+#[test]
+fn app_worker_opens_after_the_window_releases_the_only_plan_bytes() {
+    use exact_apple_session::{exact_app_create, exact_app_destroy, mac_calls::*};
+    use std::{ffi::c_void, ptr, sync::mpsc, time::Duration};
+
+    type Signal = mpsc::Sender<bool>;
+    unsafe extern "C" fn notify(ctx: *mut c_void, refused: bool) {
+        let _ = (*ctx.cast::<Signal>()).send(refused);
+    }
+    unsafe extern "C" fn release(ctx: *mut c_void) {
+        drop(Box::from_raw(ctx.cast::<Signal>()));
+    }
+
+    unsafe extern "C" fn measure(_: *const u8, len: usize, size: f32, _: f32, out: *mut Metrics) {
+        *out = Metrics::new(len as f32 * size, size, size * 0.8);
+    }
+    let bytes = contract::compile(
+        r#"component Notes
+  state body = "hi"
+  resource out = formatNote(body) as shape string else empty()
+  view
+    text out
+"#,
+    )
+    .unwrap()
+    .encode();
+    let code = exact_js_ibex_compile::compile_module(
+        "app.ts",
+        "export function formatNote(body: string): string { return body; }",
+    )
+    .unwrap()
+    .bytes;
+    let (sender, receiver) = mpsc::channel::<bool>();
+    unsafe {
+        assert!(exact_app_create(bytes.as_ptr(), 8).is_null());
+        let app = exact_app_create(bytes.as_ptr(), bytes.len());
+        assert!(!app.is_null());
+        drop(bytes);
+        let (engine, _) = exact_apple_session::build_core_in_app(
+            app,
+            1,
+            true,
+            false,
+            viewport(390.),
+            Some(measure),
+            ptr::null(),
+            0,
+            ptr::null_mut(),
+            None,
+            None,
+        )
+        .unwrap();
+        let mut session = Session::prepared::<true>(engine).unwrap();
+        let worker = exact_mac_calls_start_in_app(
+            app,
+            ptr::null(),
+            0,
+            code.as_ptr(),
+            code.len(),
+            ptr::null(),
+            Box::into_raw(Box::new(sender)).cast(),
+            notify,
+            release,
+        );
+        exact_app_destroy(app);
+        assert!(!worker.is_null());
+        let raw = (&mut session as *mut Session).cast();
+        assert!(exact_mac_calls_pump(worker, raw));
+        assert!(!receiver.recv_timeout(Duration::from_secs(10)).unwrap());
+        assert!(exact_mac_calls_pump(worker, raw));
+        exact_mac_calls_close(worker);
+        let mut scene = Snapshot::default();
+        scene.apply(&session.take().unwrap()).unwrap();
+        assert!(scene
+            .tables()
+            .sides
+            .texts
+            .values()
+            .any(|(_, text)| text == "hi"));
+    }
+}
+
+#[cfg(all(exact_app_library, not(exact_mac_store)))]
+#[test]
+fn library_worker_keeps_the_window_plan_without_source_bytes() {
+    use exact_apple_session::{exact_app_create, exact_app_destroy, mac_calls::*, retain_app};
+    use std::{
+        ffi::c_void,
+        ptr::{null, null_mut},
+        sync::Arc,
+    };
+    unsafe extern "C" fn notify(_: *mut c_void, _: bool) {}
+    unsafe extern "C" fn release(_: *mut c_void) {}
+    let bytes = contract::compile("component App:\n  view:\n    text \"hi\"\n")
+        .unwrap()
+        .encode();
+    unsafe {
+        let app = exact_app_create(bytes.as_ptr(), bytes.len());
+        assert!(!app.is_null());
+        let plan = Arc::downgrade(retain_app(app).unwrap().plan());
+        let raw = exact_mac_calls_start_in_app(
+            app,
+            null(),
+            0,
+            null(),
+            0,
+            null(),
+            null_mut(),
+            notify,
+            release,
+        );
+        exact_app_destroy(app);
+        assert!(!raw.is_null());
+        let kept = plan.upgrade();
+        exact_mac_calls_close(raw);
+        assert!(kept.is_some());
+    }
+}

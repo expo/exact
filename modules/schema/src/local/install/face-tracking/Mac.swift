@@ -9,46 +9,24 @@ final class FaceTrackingModule: ExactModule {
   private var reader: FaceReader?
   private var generation = 0
   private var closed = false
-  private var waiters: [CheckedContinuation<Bool, Error>]?
+  private var waiters: [Waiter] = []
+  private var opening: Task<Void, Never>?
   private(set) var latest: (time: Double, values: SIMD64<Float>)?
 
   func startFaceTracking(
     context call: CallContext, args: LocalFaceTracking_StartFaceTrackingArgs
   ) async throws -> Bool {
     guard !closed else { return false }
-    if waiters != nil {
-      return try await withCheckedThrowingContinuation { waiters?.append($0) }
-    }
-    if reader != nil { return true }
-    waiters = []
-    let ticket = generation
-    do {
-      let allowed = try await context.request(.camera, for: call)
-      guard generation == ticket else { return false }
-      try Task.checkCancellation()
-      guard allowed else {
-        finish(.success(false))
-        return false
-      }
-      let capture = FaceReader(owner: self, queue: queue)
-      reader = capture
-      let running = await capture.start()
-      guard generation == ticket else { return false }
-      try Task.checkCancellation()
-      if !running { stop() } else { finish(.success(true)) }
-      return running
-    } catch {
-      guard generation == ticket else { return false }
-      finish(.failure(error))
-      stop()
-      throw error
-    }
+    if opening == nil && reader != nil { return true }
+    return try await join(call)
   }
 
-  private func finish(_ result: Result<Bool, Error>) {
-    let pending = waiters
-    waiters = nil
-    for waiter in pending ?? [] { waiter.resume(with: result) }
+  private func beginCapture() async throws -> Bool {
+    let capture = FaceReader(owner: self, queue: queue)
+    reader = capture
+    let running = await capture.start()
+    try Task.checkCancellation()
+    return running
   }
 
   func stopFaceTracking(context: CallContext, args: LocalFaceTracking_StopFaceTrackingArgs)
@@ -75,7 +53,7 @@ final class FaceTrackingModule: ExactModule {
   }
 
   fileprivate func frame(_ source: FaceReader, _ values: SIMD64<Float>?, at time: Double) {
-    guard reader === source, waiters == nil, values != nil || latest != nil else { return }
+    guard reader === source, opening == nil, values != nil || latest != nil else { return }
     receive(values, at: time)
   }
 
@@ -205,8 +183,8 @@ private struct FaceFrame {
   let leftEye: CGRect
   let lips: CGRect
   var mouth = CGRect.null
-  var rightBrow = CGRect.null
-  var leftBrow = CGRect.null
+  var rightBrow: [CGPoint] = []
+  var leftBrow: [CGPoint] = []
   var yaw: Float = 0
   var pitch: Float = 0
   var roll: Float = 0
@@ -225,19 +203,22 @@ private struct FaceFrame {
     guard let marks = request.results?.first?.landmarks else { return nil }
     let roll = face.roll?.floatValue ?? 0
     let level = CGAffineTransform(rotationAngle: -CGFloat(roll))
-    func bounds(_ region: VNFaceLandmarkRegion2D?) -> CGRect {
-      guard let region else { return .null }
-      return region.pointsInImage(imageSize: size).reduce(CGRect.null) {
-        $0.union(CGRect(origin: $1.applying(level), size: .zero))
-      }
+    func points(_ region: VNFaceLandmarkRegion2D?) -> [CGPoint] {
+      var points = region?.pointsInImage(imageSize: size) ?? []
+      for index in points.indices { points[index] = points[index].applying(level) }
+      return points
     }
     // In an unmirrored frame the person's right eye is on the image's left.
     return FaceFrame(
-      rightEye: bounds(marks.leftEye), leftEye: bounds(marks.rightEye),
-      lips: bounds(marks.innerLips), mouth: bounds(marks.outerLips),
-      rightBrow: bounds(marks.leftEyebrow), leftBrow: bounds(marks.rightEyebrow),
+      rightEye: bounds(points(marks.leftEye)), leftEye: bounds(points(marks.rightEye)),
+      lips: bounds(points(marks.innerLips)), mouth: bounds(points(marks.outerLips)),
+      rightBrow: points(marks.leftEyebrow), leftBrow: points(marks.rightEyebrow),
       yaw: face.yaw?.floatValue ?? 0, pitch: face.pitch?.floatValue ?? 0, roll: roll
     ).values
+  }
+
+  private static func bounds(_ points: some Sequence<CGPoint>) -> CGRect {
+    points.reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }
   }
 
   var values: SIMD64<Float> {
@@ -246,16 +227,29 @@ private struct FaceFrame {
       ratio.isFinite ? Float(min(1, max(0, ratio))) : 0
     }
     // Ratios keep the neutral ranges independent of distance to the camera.
-    for (side, eye, brow) in [(0, leftEye, leftBrow), (1, rightEye, rightBrow)] where eye.width > 0
-    {
+    var innerLift: CGFloat = 0
+    var brows = 0
+    for (side, eye, points) in [(0, leftEye, leftBrow), (1, rightEye, rightBrow)]
+    where eye.width > 0 {
       let opening = eye.height / eye.width
       sample[8 + side] = weight((0.25 - opening) / 0.16)
       sample[20 + side] = weight((opening - 0.32) / 0.16)
-      if !brow.isNull {
+      let brow = Self.bounds(points)
+      if brow.width > 0 {
+        // Measure the inner edge separately from the height of the whole brow.
+        let inner = points.lazy.filter {
+          side == 0 ? $0.x < brow.minX + brow.width / 3 : $0.x > brow.maxX - brow.width / 3
+        }
+        let lift = (Self.bounds(inner).midY - eye.midY) / eye.width
+        innerLift += lift / 2
+        brows += 1
         let height = (brow.midY - eye.midY) / eye.width
         sample[side] = weight((0.45 - height) / 0.25)
         sample[3 + side] = weight((height - 0.65) / 0.35)
       }
+    }
+    if brows == 2 {
+      sample[2] = weight((innerLift - 0.9) / 0.35)
     }
     if lips.width > 0 { sample[24] = weight((lips.height / lips.width - 0.04) / 0.45) }
     let span = leftEye.midX - rightEye.midX
