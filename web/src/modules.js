@@ -368,19 +368,28 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       /*script-streams{*/if (sample.close) {
         // While the script is between reads, abort must still release a suspended provider.
         const reader = values[Symbol.asyncIterator]();
-        const retire = () => { sample.close(); reader.return().catch(() => {}); };
+        let closing;
+        const close = () => {
+          if (!closing) {
+            signal.removeEventListener("abort", retire);
+            sample.close();
+            closing = reader.return();
+          }
+          return closing;
+        };
+        const retire = () => { close().catch(() => {}); };
         signal.addEventListener("abort", retire, {once:true});
         return (async function* () {
           try {
-            while (!signal.aborted) {
+            for (;;) {
+              if (signal.aborted) throw Error("module-cancelled");
               const step = await reader.next();
-              if (step.done || signal.aborted) return;
+              if (signal.aborted) throw Error("module-cancelled");
+              if (step.done) return;
               yield convert(api, type, step.value, true);
             }
           } finally {
-            signal.removeEventListener("abort", retire);
-            sample.close();
-            await reader.return();
+            await close();
           }
         })();
       }
