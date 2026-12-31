@@ -236,3 +236,52 @@ component App:
     assert!(mask.values.contains(&page[0]));
     assert!(mask.values.contains(&visible[0]));
 }
+
+#[test]
+fn a_list_watches_the_combined_request_status() {
+    let (_temp, mut request) = crate::regressions_tests::fixture(
+        r#"source load(n: number) -> string:
+  url "https://example.com/item/{n}"
+component App:
+  resource left = load(1) as shape string else empty()
+  resource right = load(2) as shape string else empty()
+  derive busy = pending(left) || pending(right)
+  state names = ["Apple", "Berry", "Carrot"]
+  action add:
+    names = names.concat(["Date"])
+  view:
+    column:
+      button "Add" press=add
+      for name in names key=name:
+        column:
+          text name
+          text (busy ? "Checking" : "Ready")
+      text (pending(right) ? "Two" : "Second done")
+"#,
+    );
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    let key = |site: &str| html.split_once(site).unwrap().1.split_once("],").unwrap().0;
+    let (row, label) = (key("kept('n3',k,["), key("kept('n6',k,["));
+    let busy = html
+        .split("function ")
+        .find(|body| body.starts_with("d0("))
+        .unwrap();
+    let counts = crate::tests::run_js(&format!(
+        r#"{EQUALITY}{}
+function {busy}
+const v = "Apple", resources = [{{pending:true}}, {{pending:true}}];
+let rows = 0, labels = 0;
+const update = () => [kept('rows', '', [{row}], () => ++rows),
+                      kept('labels', '', [{label}], () => ++labels)];
+console.log(...update());
+resources[1].pending = false;
+console.log(...update());
+resources[0].pending = false;
+console.log(...update());
+"#,
+        plain_runtime()
+    ));
+    assert_eq!(counts, b"1 1\n1 2\n2 2\n");
+}

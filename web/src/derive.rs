@@ -912,7 +912,7 @@ fn define(plan: &Plan, root: u32) -> Result<(), String> {
                     && (plan.facts.tx_split
                         || plan.facts.release_single_session
                         || crate::routes::joined(plan))
-                    && status_test(plan, d.body));
+                    && status_test(plan, d.body, false));
         let frames = d.owner.is_some() && needs_frames(plan, d.body);
         let params = optional(frames, || {
             crate::shapes::environment(plan, &declared).join(",")
