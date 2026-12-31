@@ -628,19 +628,18 @@ fn a_convex_sign_in_wins_over_a_sign_out_that_still_waits() {
         let id = w.sign_in();
         assert_eq!(w.saw("Ok(Bool(true))"), !asks);
         w.advance(3000.);
+        // The sign-out ends in time, also while nobody answers the new token.
+        assert_eq!(w.seen, ["Ok(Bool(true))"]);
         assert_eq!(w.live(), [id]);
         assert_eq!(w.kept().as_deref(), Some("REFRESH1"));
         if asks {
+            w.seen.clear();
             w.ignores_tokens = false;
             w.answer(
                 id,
                 json!({"type":"Authenticate","baseVersion":0,"value":w.issued[1]}),
             );
-        } else {
-            assert!(
-                !w.saw("Bool(false)"),
-                "the sign-out answered for the sign-in"
-            );
+            assert!(w.saw("Ok(Bool(true))"));
         }
         w.start("messages", &["general"]);
         assert!(w.saw("one"));

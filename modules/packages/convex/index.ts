@@ -344,7 +344,10 @@ export function convexAccount<Login extends unknown[]>(
       return connect(answer)
     },
 
-    /** Rejects if the device may still keep the token. */
+    /**
+     * Resolves to whether a newer sign-in has replaced the connection, without waiting for its
+     * token to be accepted. Rejects if the device may still keep the token.
+     */
     async signOut(): Promise<boolean> {
       const leaving = client
       if (leaving && tokens) {
@@ -355,7 +358,7 @@ export function convexAccount<Login extends unknown[]>(
       // A sign-in that started during the wait has ended the old one, and keeps its own token.
       if (client === leaving) end("")
       if (!tokens) await kept?.remove()
-      return client ? accepted : false
+      return client !== undefined
     },
   }
 }

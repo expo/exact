@@ -1234,6 +1234,18 @@ component App:
   });
 }, 15000);
 
+// Changes the script of a published page to report what it does.
+function instrument(site, code, reporting) {
+  let found = 0;
+  for (const file of readdirSync(site, { recursive: true }).filter(name => /\.(html|m?js)$/.test(name))) {
+    const text = readFileSync(join(site, file), 'utf8').replaceAll('integrity', 'unchecked');
+    const seen = text.replace(code, () => reporting);
+    if (seen !== text) found++;
+    writeFileSync(join(site, file), seen);
+  }
+  expect(found).toBeGreaterThan(0);
+}
+
 test('a field that saves a draft during a reset asks each resource once', async () => {
   site = published(app('draft-reset', mailing, {
     'app.contract': `routes nav:
@@ -1264,14 +1276,7 @@ component App:
     'app.ts': mailbox,
   }));
   // The page skips a job that a later one replaced, so read the jobs where it starts them.
-  let read = 0;
-  for (const file of readdirSync(site, { recursive: true }).filter(name => /\.(html|m?js)$/.test(name))) {
-    const text = readFileSync(join(site, file), 'utf8').replaceAll('integrity', 'unchecked');
-    const seen = text.replace('const jobs=$appPending;', 'const jobs=$appPending;(globalThis.asked??=[]).push(...jobs.map(job=>job[2]));');
-    if (seen !== text) read++;
-    writeFileSync(join(site, file), seen);
-  }
-  expect(read).toBeGreaterThan(0);
+  instrument(site, 'const jobs=$appPending;', 'const jobs=$appPending;(globalThis.asked??=[]).push(...jobs.map(job=>job[2]));');
   await open(async ({ page, press, items }) => {
     await press('Ada');
     await until('the mail', async () => await items() === 'ada 1');
@@ -1331,5 +1336,89 @@ component App:
     expect(await items()).toBe('');
     await press('Kit');
     await until('both new answers', async () => await names() === 'kit/kit' && await items() === 'kit 1');
+  });
+}, 15000);
+
+test('a request that needs the live answer waits for the next client after a reset', async () => {
+  site = published(app('reset-gate', mailing, {
+    'app.contract': `routes nav:
+  home "/"
+
+source sender(folder: number) -> string:
+  url "http://127.0.0.1:${server.port}/sender/{folder}"
+
+component App:
+  state rooms = ["one"]
+  resource inbox = mail(1) as shape string else empty()
+  resource from = sender(1) when current(inbox) else empty()
+  resource names = profile(room) for room in rooms key=room as shape string
+  mutation entered as shape string
+  action enter(name: string):
+    send entered = signIn(name)
+  action leave:
+    nav = reset(nav, "/")
+  view:
+    column:
+      text (current(inbox) ? inbox + from : "waiting") testId="items"
+      text names.join("/") testId="names"
+      button "Ada" press=enter("ada")
+      button "Kit" press=enter("kit")
+      button "Leave" press=leave
+`,
+    'app.ts': mailbox.replace('function profile()', 'function profile(room: string)'),
+  }));
+  await open(async ({ page, press, items, errors }) => {
+    let asked = 0;
+    await page.route('**/sender/1', route => route.fulfill({ json: ` from ${++asked}` }));
+    await press('Ada');
+    await until('the mail and its sender', async () => await items() === 'ada 1 from 1');
+    const shown = await page.getByRole('button', { name: 'Leave' }).evaluate(button => {
+      button.click();
+      return document.querySelector('[data-testid=items]').textContent;
+    });
+    expect(shown).toBe('waiting');
+    // A request from the reset would arrive before the answer to this one.
+    await page.evaluate(() => fetch('/sender/1'));
+    expect(asked).toBe(2);
+    await press('Kit');
+    await until('the next mail and its sender', async () => await items() === 'kit 1 from 3');
+    expect(asked).toBe(3);
+    expect(errors).toEqual([]);
+  });
+}, 15000);
+
+test('a reset clears each item of a list once', async () => {
+  const folders = Array.from({ length: 50 }, (_, i) => i + 1);
+  site = published(app('reset-many', { dataActor: { scope: 'session-reset', sources: ['mail', 'signIn'] } }, {
+    'app.contract': `routes nav:
+  home "/"
+
+component App:
+  state folders = [${folders.join(', ')}]
+  resource inboxes = mail(folder) for folder in folders key=folder as shape string
+  mutation entered as shape string
+  action enter(name: string):
+    send entered = signIn(name)
+  action leave:
+    nav = reset(nav, "/")
+  view:
+    column:
+      text inboxes.join("/") testId="items"
+      button "Ada" press=enter("ada")
+      button "Leave" press=leave
+`,
+    'app.ts': mailbox,
+  }));
+  instrument(site, 'initial:()=>""', 'initial:()=>(globalThis.cleared=(globalThis.cleared??0)+1,"")');
+  await open(async ({ page, press, items }) => {
+    await press('Ada');
+    await until('every inbox', async () => await items() === folders.map(folder => `ada ${folder}`).join('/'));
+    const cleared = await page.getByRole('button', { name: 'Leave' }).evaluate(button => {
+      globalThis.cleared = 0;
+      button.click();
+      return globalThis.cleared;
+    });
+    expect(await items()).toBe('/'.repeat(49));
+    expect(cleared).toBe(50);
   });
 }, 15000);

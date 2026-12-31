@@ -125,15 +125,18 @@ function $clientEnd(){$client?.end();$client=null;}
 /*restart{*/// Invalidate the whole family if one member still depends on the client.
 function $clientRestart(readers=$readers){
   for(const [i,row]of resources.entries()){
-    const open=readers.has(i);
-    if(!$clientSources.includes(row.source)||row.pageLimit||!open&&!row.pending)continue;
-    for(const j of resources[row.family]?.members??[i]){
+    if(row.family!=null||!$clientSources.includes(row.source)||row.pageLimit)continue;
+    const rows=row.members??[i],open=rows.some(j=>readers.has(j));
+    if(!open&&!rows.some(j=>resources[j].pending))continue;
+    for(const j of rows){
       const read=resources[j];
       read.lastKey=read.signature=read.previousArgs=null;
+      // The gate of another resource can read `current` before this one asks again.
+      read.pending=read.enabled;
       // The values can belong to the person who signed out.
       if(open){
         read.value=read.initial();
-        read.answered=null;
+        row.answered=null;
       }
     }
   }
