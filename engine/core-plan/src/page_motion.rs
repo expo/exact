@@ -31,6 +31,15 @@ pub fn only_blocks(plan: &Plan, node: &NodesRow) -> bool {
     only_keys(plan, node, KEYS)
 }
 
+/// As [`only_blocks`], beside the condition of a `pan`. A dialog may have its backdrop there.
+#[cfg(not(exact_core_no_std))]
+pub fn only_pan_condition(plan: &Plan, node: &NodesRow) -> bool {
+    use crate::backdrops::{COLOR, FILTER};
+    const PAN: &str = "exact-pan";
+    only_keys(plan, node, [PAN, KEYS[0], KEYS[1]])
+        || crate::sites::dialog_block(plan, node) && only_keys(plan, node, [PAN, COLOR, FILTER])
+}
+
 /// A literal dataset must round-trip with only the known keys. For a computed
 /// dataset, account for every pair the compiler emits.
 #[cfg(not(exact_core_no_std))]
