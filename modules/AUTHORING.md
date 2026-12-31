@@ -274,12 +274,25 @@ call fails or the user declines.
   For example, use `values[2]` to raise the inner ends of both brows,
   `values[24]` for jaw opening and `values[8]` for left blink. The two stretch
   slots share one mouth width measurement.
-  Other weights stay at zero and both eye rotations stay at identity.
-  These estimates use landmark proportions and can vary by face and angle.
-  The provider requests up to 60 frames a second where the camera allows it
-  and drops late frames.
-  If you already installed the module, copy the `macos` directory from a fresh
-  install to preserve your renderer edits.
+  Other weights stay at zero.
+
+  In your Swift renderer, read the eye joints from the unwrapped sample.
+
+  ```swift
+  let leftEye = simd_quatf(vector: SIMD4(values[56], values[57], values[58], values[59]))
+  let rightEye = simd_quatf(vector: SIMD4(values[60], values[61], values[62], values[63]))
+  ```
+
+  Apply each rotation to the corresponding eye of the person, relative to
+  the head. Positive x turns the eyes down. Positive y turns them toward the
+  right of the unmirrored picture. Each eye holds its last direction during
+  a blink. After face loss, each starts at identity until its pupil is visible.
+
+  The Mac estimates direction from the pupils, lids and visible whites of
+  the eyes. Lighting and camera angle can affect the result. The provider
+  requests up to 60 frames a second where the camera allows it and drops
+  late frames. To update an installed module, bring over `macos/Provider.swift`
+  from a fresh install and reapply your renderer edits.
 - On Android, approve `android.permission.CAMERA` in `android.permissions`.
   The installer supplies the Kotlin files and locked Gradle project.
   Follow the [model and manifest steps](https://github.com/expo/exact/blob/main/modules/examples/face-tracking/README.md#bundle-the-model)

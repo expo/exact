@@ -131,7 +131,146 @@ extension FaceTrackingModule {
 }
 
 @main struct Replay {
+  static func buffer() -> CVPixelBuffer {
+    var buffer: CVPixelBuffer?
+    CVPixelBufferCreate(nil, 480, 560, kCVPixelFormatType_32BGRA, nil, &buffer)
+    return buffer!
+  }
+
+  static func portrait(
+    _ x: CGFloat, _ y: CGFloat, blink: Bool, tilt: CGFloat = 0, wink: Bool = false
+  ) -> CVPixelBuffer {
+    let image = buffer()
+    CVPixelBufferLockBaseAddress(image, [])
+    defer { CVPixelBufferUnlockBaseAddress(image, []) }
+    let c = CGContext(
+      data: CVPixelBufferGetBaseAddress(image), width: 480, height: 560, bitsPerComponent: 8,
+      bytesPerRow: CVPixelBufferGetBytesPerRow(image), space: CGColorSpaceCreateDeviceRGB(),
+      bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue
+        | CGImageAlphaInfo.premultipliedFirst.rawValue)!
+    func oval(
+      _ cx: CGFloat, _ cy: CGFloat, _ rx: CGFloat, _ ry: CGFloat, _ gray: CGFloat,
+      _ edge: CGFloat? = nil
+    ) {
+      c.saveGState()
+      c.translateBy(x: cx, y: cy)
+      c.scaleBy(x: rx, y: ry)
+      let colors = [
+        CGColor(gray: gray, alpha: 1), CGColor(gray: edge ?? gray, alpha: edge == nil ? 0 : 1),
+      ]
+      let gradient = CGGradient(colorsSpace: nil, colors: colors as CFArray, locations: nil)!
+      c.drawRadialGradient(
+        gradient, startCenter: .zero, startRadius: 0, endCenter: .zero, endRadius: 1, options: [])
+      c.restoreGState()
+    }
+    oval(240, 280, 600, 600, 0.6, 0.4)
+    c.translateBy(x: 240, y: 280)
+    c.rotate(by: tilt)
+    c.translateBy(x: -144, y: -168)
+    c.scaleBy(x: 0.6, y: 0.6)
+    oval(240, 330, 176, 220, 0.15, 0.05)
+    oval(240, 270, 161, 218, 0.96, 0.49)
+    for center: CGFloat in [171, 309] {
+      let side: CGFloat = center < 240 ? -1 : 1
+      oval(center + side * 93, 260, 16, 48, 0.72, 0.45)
+      oval(center, 310, 85, 68, 0.15)
+      oval(center, 342, 66, 18, 0.13)
+      oval(center - side * 20, 339, 40, 13, 0.11)
+      oval(center, 307, 49, 20, 0.18)
+      oval(center, 276, 51, 13, 0.47)
+      let blink = blink || (wink && side > 0)
+      let h: CGFloat = blink ? 1 : 15
+      func lid() {
+        c.move(to: CGPoint(x: center - 40, y: 300))
+        c.addQuadCurve(
+          to: CGPoint(x: center + 40, y: 300), control: CGPoint(x: center, y: 300 + 2 * h))
+        c.addQuadCurve(
+          to: CGPoint(x: center - 40, y: 300), control: CGPoint(x: center, y: 300 - 2 * h))
+      }
+      lid()
+      c.setLineWidth(4)
+      c.setStrokeColor(gray: 0.13, alpha: 1)
+      c.drawPath(using: .stroke)
+      if !blink {
+        c.saveGState()
+        lid()
+        c.clip()
+        oval(center, 300, 42, 25, 0.97, 0.68)
+        oval(center + x, 300 + y, 15, 15, 0.48, 0.1)
+        oval(center + x, 300 + y, 8, 8, 0.05, 0.02)
+        oval(center + x - 5, 305 + y, 4, 4, 1)
+        c.restoreGState()
+      }
+      oval(center, 224, 63, 57, 0.84)
+      oval(240 + side * 28, 253, 21, 65, 0.47)
+    }
+    oval(240, 215, 44, 18, 0.17)
+    oval(240, 225, 37, 14, 0.8)
+    oval(220, 218, 11, 6, 0.12)
+    oval(260, 218, 11, 6, 0.12)
+    oval(240, 255, 20, 66, 0.97)
+    oval(240, 233, 24, 19, 1)
+    oval(240, 153, 72, 28, 0.32)
+    oval(240, 148, 48, 12, 0.72)
+    oval(240, 159, 62, 5, 0.08)
+    oval(240, 125, 39, 13, 0.44)
+    oval(240, 107, 55, 29, 0.85)
+    return image
+  }
+
+  // A 40-unit eyeball radius gives 22° of yaw for 15 units of travel
+  // and 14.5° of pitch for 10. Vision sees only the rasterized frames.
+  static func checkGaze() throws {
+    var tracker = FaceTracker()
+    let closed = portrait(0, 0, blink: true, tilt: 0.24)
+    func turns(_ values: SIMD64<Float>) -> [SIMD4<Float>] {
+      [56, 60].map { i in SIMD4(values[i], values[i + 1], values[i + 2], values[i + 3]) }
+    }
+    for (x, y, tilt) in [
+      (0, 0, 0.0), (-15, 0, 0), (15, 0, 0), (0, 10, 0), (0, -10, 0), (15, 0, 0.24), (0, 10, -0.24),
+    ] {
+      let sample = try tracker.detect(portrait(CGFloat(x), CGFloat(y), blink: false, tilt: tilt))!
+      let dx = Float(x) / 40
+      let dy = Float(y) / 40
+      let target = SIMD3<Float>(dx, dy, sqrt(1 - dx * dx - dy * dy))
+      for v in turns(sample) {
+        let gaze = simd_quatf(vector: v).act([0, 0, 1])
+        let error = acos(min(1, simd_dot(gaze, target))) * 180 / .pi
+        precondition(
+          abs(simd_length(v) - 1) < 0.00001 && error < 10,
+          "Target \(target), got \(gaze), off by \(error)°")
+      }
+      let blink = try tracker.detect(closed)!
+      precondition(blink[8] > sample[8] && blink[9] > sample[9] && turns(blink) == turns(sample))
+    }
+    // The subject closes the left eye and looks toward image left with the right.
+    let held = try tracker.detect(closed)!
+    let wink = try tracker.detect(portrait(-12, 0, blink: false, tilt: 0.24, wink: true))!
+    precondition(turns(wink)[0] == turns(held)[0] && wink[61] < -0.08)
+    let identity = SIMD4<Float>(0, 0, 0, 1)
+    let blank = buffer()
+    CVPixelBufferLockBaseAddress(blank, [])
+    memset(CVPixelBufferGetBaseAddress(blank)!, 0, CVPixelBufferGetDataSize(blank))
+    CVPixelBufferUnlockBaseAddress(blank, [])
+    let lost = try tracker.detect(blank)
+    let first = try tracker.detect(closed)!
+    precondition(lost == nil && turns(first) == [identity, identity])
+
+    var face = FaceFrame(
+      rightEye: CGRect(x: 0, y: 0, width: 40, height: 16),
+      leftEye: CGRect(x: 80, y: 0, width: 40, height: 16), lips: .null,
+      rightPupil: CGPoint(x: 12, y: 8), leftPupil: CGPoint(x: 100, y: 4))
+    let both = turns(tracker.sample(face))
+    precondition(both[0].x > 0 && both[0].y == 0 && both[1].x == 0 && both[1].y < 0)
+    face.leftPupil = nil
+    face.rightPupil = CGPoint(x: 28, y: 8)
+    let single = turns(tracker.sample(face))
+    precondition(single[0] == both[0] && single[1].y > 0)
+  }
+
   @MainActor static func main() async throws {
+    try checkGaze()
+    var tracker = FaceTracker()
     // Vision landmark bounds in pixels from five unmirrored 640 × 480 frames.
     func box(_ x: Double, _ y: Double, _ w: Double, _ h: Double) -> CGRect {
       CGRect(x: x, y: y, width: w, height: h)
@@ -140,8 +279,8 @@ extension FaceTrackingModule {
       _ right: CGRect, _ left: CGRect, _ lips: CGRect, _ yaw: Float,
       _ pitch: Float, _ roll: Float
     ) -> SIMD64<Float> {
-      FaceFrame(rightEye: right, leftEye: left, lips: lips, yaw: yaw, pitch: pitch, roll: roll)
-        .values
+      tracker.sample(
+        FaceFrame(rightEye: right, leftEye: left, lips: lips, yaw: yaw, pitch: pitch, roll: roll))
     }
     let recorded = [
       frame(
@@ -166,9 +305,10 @@ extension FaceTrackingModule {
     func detect(_ source: CIImage, tiltedBy angle: CGFloat) throws -> SIMD64<Float> {
       let tilted = source.transformed(by: CGAffineTransform(rotationAngle: angle))
       let image = context.createCGImage(tilted, from: tilted.extent)!
-      return try FaceFrame.detect(
-        VNImageRequestHandler(cgImage: image),
-        size: CGSize(width: image.width, height: image.height))!
+      return try tracker.sample(
+        FaceFrame.detect(
+          VNImageRequestHandler(cgImage: image),
+          size: CGSize(width: image.width, height: image.height))!)
     }
     var hasPitch = false
     for angle in [0.0, -0.35, 0.35] {
@@ -196,12 +336,13 @@ extension FaceTrackingModule {
       rightBrow: brow([(192, 368), (215, 383), (243, 383), (243, 372), (217, 373), (194, 362)]),
       leftBrow: brow([(329, 371), (309, 384), (285, 383), (286, 372), (308, 374), (328, 365)])
     )
-    precondition(relaxed.values[2] < 0.1 && raised.values[2] > 0.65)
+    precondition(relaxed.weightsAndHead[2] < 0.1 && raised.weightsAndHead[2] > 0.65)
     // Pass the five original images, optionally followed by the two brow frames.
     let images = try CommandLine.arguments.dropFirst(2).map { path in
       let url = URL(fileURLWithPath: path)
       let image = CIImage(contentsOf: url)!
-      return try FaceFrame.detect(VNImageRequestHandler(url: url), size: image.extent.size)!
+      return try tracker.sample(
+        FaceFrame.detect(VNImageRequestHandler(url: url), size: image.extent.size)!)
     }
     if let path = CommandLine.arguments.dropFirst(2).first {
       let neutral = CIImage(contentsOf: URL(fileURLWithPath: path))!
@@ -225,14 +366,16 @@ extension FaceTrackingModule {
     precondition(rest[52] < 0 && open[52] > 0 && right[54] < 0)
     for sample in [rest, blink, open, right, left] {
       precondition((0..<52).allSatisfy { (0...1).contains(sample[$0]) })
-      precondition(sample[51] == 0 && sample[59] == 1 && sample[63] == 1)
-      precondition(abs((52..<56).reduce(Float(0)) { $0 + sample[$1] * sample[$1] } - 1) < 0.001)
+      precondition(sample[51] == 0)
+      for i in [52, 56, 60] {
+        precondition(abs((i..<i + 4).reduce(Float(0)) { $0 + sample[$1] * sample[$1] } - 1) < 0.001)
+      }
     }
     let expression = FaceFrame(
       rightEye: box(0, 0, 30, 12), leftEye: box(80, 0, 30, 6), lips: .null,
       mouth: box(0, -60, 40, 20), rightBrow: [CGPoint(x: 0, y: 29), CGPoint(x: 30, y: 35)],
       leftBrow: [CGPoint(x: 80, y: 10), CGPoint(x: 110, y: 14)]
-    ).values
+    ).weightsAndHead
     precondition(expression[4] > 0 && expression[0] > 0 && expression[21] > 0)
     precondition(expression[37] > 0 && expression[24] == 0)
     let module = FaceTrackingModule()
